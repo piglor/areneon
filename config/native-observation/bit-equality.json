@@ -1122,12 +1122,12 @@
     "probe-damage/2"
   ],
   "file_sha256": {
-    "Cargo.lock": "ad0b6fd75820bd3b5d0c65f2b2c7308a4a8f81a4f100d70cff76b02d749f11f4",
+    "Cargo.lock": "b3dd9cc1e53c1ab1438cf96d42efdc337e4d65ec8e4b57e2b690208187fab4e6",
     "Cargo.toml": "9731ae76f74742965f871b8f23c5c906c173db6a4bce8c27db0a5a1922f00c85",
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
   "format": "gen9championsvgc2026regmc",
-  "ninjask_commit": "18da58a5af85de5731c84e0a65c505b7bd7c7490",
+  "ninjask_commit": "63b789094ffb77dad98bc726834f3d4751279215",
   "schema_version": 1,
   "showdown_pin": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 }
