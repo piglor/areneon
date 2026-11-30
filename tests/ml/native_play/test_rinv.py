@@ -50,16 +50,52 @@ def test_a_row_dependent_forward_is_caught() -> None:
     assert 0 < len(report.mismatches) <= rinv.MAX_MISMATCHES_KEPT
 
 
-def test_a_neighbour_dependent_forward_is_caught() -> None:
-    inf = inference(rows=4)
+def _neighbour_leaky(inf: BucketedInference) -> None:
+    """Make every row's logits depend on the VALUES of all rows (the sum of the rows' values).
+
+    The perturbation is a real number of the order of the values, not derived from the padded
+    columns (whose minimum-float entries swamp any mean and make it a function of the padding
+    counts alone, which is how an earlier version of this control passed on CI).
+    """
     real = inf._forward
 
     def leaky(role: str, batch: object) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         logits, value, probabilities = real(role, batch)  # type: ignore[arg-type]
-        return logits + logits.mean() * 1e-3, value, probabilities
+        return logits + value.sum() * 1e-2, value, probabilities
 
     inf._forward = leaky  # type: ignore[method-assign]
-    assert not rinv.run_rinv(inf, pool(), checks=200, seed=2).passed
+
+
+def test_the_neighbour_perturbation_changes_bits_whenever_a_real_neighbour_exists() -> None:
+    """The control's own premise: a real neighbour changes the row's logits, padding does not."""
+    inf = inference(rows=4)
+    first, second = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16][:2]
+    _neighbour_leaky(inf)
+    alone, _, _ = inf.forward_rows("battle", 0, [first])
+    padded, _, _ = inf.forward_rows("battle", 0, [first, inf.filler("battle")])
+    beside, _, _ = inf.forward_rows("battle", 0, [first, second])
+    assert not torch.equal(alone[0], beside[0])
+    assert not torch.equal(padded[0], beside[0])
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_a_neighbour_dependent_forward_is_caught(seed: int) -> None:
+    inf = inference(rows=4)
+    _neighbour_leaky(inf)
+    report = rinv.run_rinv(inf, pool(), checks=200, seed=seed)
+    assert report.modes["full"] > 0  # real neighbours were drawn
+    assert report.modes["partial"] > 0
+    assert not report.passed
+    assert report.mismatch_count > 0
+
+
+def test_the_neighbour_control_works_when_every_query_has_the_same_candidate_count() -> None:
+    """The case that fooled the earlier control on CI: equal padding everywhere."""
+    same = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] == 1]
+    assert same
+    inf = inference(rows=4)
+    _neighbour_leaky(inf)
+    assert not rinv.run_rinv(inf, same, checks=200, seed=2).passed
 
 
 def test_no_queries_is_refused() -> None:
