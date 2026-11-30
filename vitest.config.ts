@@ -17,7 +17,7 @@ export default defineConfig({
       include: ["packages/*/src/**", "packages/*/testing/**", "packages/replay-view/web/**/*.cjs"],
       // Gated by its own run in `make db-test` (packages/rules-store/vitest.config.ts).
       exclude: ["packages/rules-store/**"],
-      thresholds: shard ? undefined : { perFile: true, lines: 90, branches: 90, functions: 90, statements: 90 },
+      ...(shard ? {} : { thresholds: { perFile: true, lines: 90, branches: 90, functions: 90, statements: 90 } }),
     },
   },
 });
