@@ -1,0 +1,277 @@
+"""Bucketed forward passes on static buffers, replayed as CUDA graphs (ADR-032 §2, §3, §4).
+
+One ``BucketedInference`` serves the Battle and Preview networks. For each (role, bucket) it owns a
+static input batch of fixed shape (``rows`` queries, ``token_rows`` Pokémon rows, ``max_candidates``
+candidates), a forward pass over it and the tempered masked softmax. On CUDA the pass is captured
+once as a graph and replayed; the CPU twin runs the same code eagerly on the same static buffers,
+so CI exercises everything but the capture itself.
+
+Everything runs fp32 with TF32 off, on ONE dedicated stream issued from ONE thread (cuBLAS's
+single-stream reproducibility condition). Whether a query's logits depend on its row, its
+neighbours or the padding is measured by ``rinv``; it is never assumed.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import torch
+
+from areneon_ml.model.batch import Batch, collate
+from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.model.network import ROLES, PolicyNetwork
+from areneon_ml.native_play.buckets import (
+    Bucket,
+    Replay,
+    graph_config,
+    graph_config_hash,
+    make_buckets,
+    plan_replays,
+)
+from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM, tempered_masked_softmax
+
+CUBLAS_WORKSPACE = ":4096:8"
+
+
+class InferenceError(RuntimeError):
+    """The inference cannot serve the request (an unsupported layout, a missing role)."""
+
+
+def configure_native_inference(device: torch.device) -> None:
+    """Process-wide setup, once, before the first CUDA call (the learner's rules, TF32 off)."""
+    if device.type == "cuda":
+        if not torch.cuda.is_available():
+            raise InferenceError("cuda was asked for, but this torch has no usable CUDA device")
+        # cuBLAS is deterministic only with a fixed workspace; set before the first CUDA call.
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", CUBLAS_WORKSPACE)
+    torch.use_deterministic_algorithms(True, warn_only=device.type == "cuda")
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
+    torch.set_num_threads(1)
+
+
+@dataclass(frozen=True)
+class Scored:
+    """One query's answer: probabilities over its own candidates (float32) and the value."""
+
+    probabilities: torch.Tensor  # float32 [n_candidates], on the CPU
+    value: float
+
+
+@dataclass
+class _Slot:
+    """The static buffers and forward of one (role, bucket)."""
+
+    static: Batch
+    logits: torch.Tensor
+    value: torch.Tensor
+    probabilities: torch.Tensor
+    graph: Any = None  # torch.cuda.CUDAGraph on CUDA, None for the CPU twin
+
+
+def _new_stream(device: torch.device) -> torch.cuda.Stream | None:
+    """The one dedicated stream of a CUDA device, none for the CPU twin."""
+    if device.type != "cuda":
+        return None
+    return torch.cuda.Stream(device)  # type: ignore[no-untyped-call]  # pragma: no cover
+
+
+def _fields(batch: Batch) -> list[str]:
+    return [
+        f.name
+        for f in dataclasses.fields(batch)
+        if isinstance(getattr(batch, f.name), torch.Tensor)
+    ]
+
+
+def _check_layout(query: EncodedQuery) -> None:
+    if query.thr_idx is not None:
+        raise InferenceError("probe-damage/2 row layouts are not served by the bucketed forward")
+
+
+class BucketedInference:
+    """Fixed-shape forward passes of both networks, with the softmax and the static buffers."""
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        networks: Mapping[str, PolicyNetwork],
+        fillers: Mapping[str, EncodedQuery],
+        device: torch.device,
+        candidate_widths: Sequence[int] = (16, 32, 64, 128, 384),
+        rows: int = 512,
+        temperature_ppm: int = FULL_TEMPERATURE_PPM,
+        graphs: bool | None = None,
+    ) -> None:
+        if set(networks) != set(ROLES) or set(fillers) != set(ROLES):
+            raise InferenceError(f"one network and one filler query per role: {sorted(ROLES)}")
+        for query in fillers.values():
+            _check_layout(query)
+            if query.pending.shape[0] > candidate_widths[0]:
+                raise InferenceError("a filler query must fit the smallest bucket")
+        self.device = device
+        self.buckets: tuple[Bucket, ...] = make_buckets(candidate_widths, rows)
+        self.temperature_ppm = temperature_ppm
+        self.use_graphs = device.type == "cuda" if graphs is None else graphs
+        if self.use_graphs and device.type != "cuda":
+            raise InferenceError("CUDA graphs need a CUDA device")
+        configure_native_inference(device)
+        self.token_rows = 2 * max(n.config.encoder.max_team for n in networks.values())
+        self._fillers = dict(fillers)
+        self._networks = {role: net.to(device).eval() for role, net in networks.items()}
+        self.stream: torch.cuda.Stream | None = _new_stream(device)
+        self.config = graph_config(
+            self.buckets,
+            self.token_rows,
+            {role: net.config.as_dict() for role, net in self._networks.items()},
+            temperature_ppm,
+        )
+        self.config_hash = graph_config_hash(self.config)
+        self._slots: dict[tuple[str, int], _Slot] = {}
+        self.replays = 0
+        pool = torch.cuda.graph_pool_handle() if self.use_graphs else None
+        for role in sorted(self._networks):
+            for index in range(len(self.buckets)):
+                self._slots[(role, index)] = self._build(role, index, pool)
+
+    # -- building --------------------------------------------------------------------------
+
+    def _host_batch(self, role: str, index: int, queries: Sequence[EncodedQuery]) -> Batch:
+        """``queries`` padded with the role's filler to the bucket's fixed shape, on the CPU."""
+        bucket = self.buckets[index]
+        if len(queries) > bucket.rows:
+            raise InferenceError(f"{len(queries)} queries for a bucket of {bucket.rows} rows")
+        padded = [*queries, *([self._fillers[role]] * (bucket.rows - len(queries)))]
+        for query in queries:
+            _check_layout(query)
+            if query.kind != role:
+                raise InferenceError(f"a {query.kind} query for the {role} network")
+            if query.pending.shape[0] > bucket.max_candidates:
+                raise InferenceError("a query has more candidates than its bucket holds")
+            if query.mon_cat.shape[0] > self.token_rows:
+                raise InferenceError("a query has more Pokémon rows than the fixed shape")
+        return collate(padded, self.token_rows, bucket.max_candidates)
+
+    def _forward(self, role: str, batch: Batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        with torch.inference_mode():
+            output = self._networks[role](batch)
+            probabilities = tempered_masked_softmax(
+                output.logits, batch.cand_mask, self.temperature_ppm
+            )
+        return output.logits, output.value, probabilities
+
+    def _build(self, role: str, index: int, pool: Any) -> _Slot:
+        host = self._host_batch(role, index, [])
+        static = dataclasses.replace(
+            host, **{name: getattr(host, name).to(self.device) for name in _fields(host)}
+        )
+        if not self.use_graphs:  # the CPU twin: the same forward, eagerly, on the same buffers
+            logits, value, probabilities = self._forward(role, static)
+            return _Slot(static, logits, value, probabilities)
+        return self._capture(role, static, pool)  # pragma: no cover (needs a CUDA device)
+
+    def _capture(self, role: str, static: Batch, pool: Any) -> _Slot:  # pragma: no cover
+        stream = self.stream
+        assert stream is not None
+        with torch.cuda.stream(stream):
+            for _ in range(3):  # warm-up: cuBLAS handle, workspace and kernel selection
+                self._forward(role, static)
+        stream.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, pool=pool, stream=stream):
+            logits, value, probabilities = self._forward(role, static)
+        stream.synchronize()
+        return _Slot(static, logits, value, probabilities, graph)
+
+    def filler(self, role: str) -> EncodedQuery:
+        """The query that pads the unused rows of ``role``'s replays."""
+        return self._fillers[role]
+
+    # -- running ---------------------------------------------------------------------------
+
+    def prepare(
+        self, role: str, index: int, queries: Sequence[EncodedQuery], pin: bool = False
+    ) -> Batch:
+        """``queries`` padded to the bucket's fixed shape; ``pin`` puts the fields in pinned memory
+        (CUDA only: what the native host hands over ready-made, so its cost is not the GPU's)."""
+        host = self._host_batch(role, index, queries)
+        if not pin or self.stream is None:
+            return host
+        names = _fields(host)  # pragma: no cover (needs a CUDA device)
+        return dataclasses.replace(  # pragma: no cover
+            host, **{name: getattr(host, name).pin_memory() for name in names}
+        )
+
+    def forward_rows(
+        self, role: str, index: int, queries: Sequence[EncodedQuery]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """One replay: the logits [rows, N], values [rows] and probabilities [rows, N] (CPU copies).
+
+        Row ``i`` holds ``queries[i]``; the rows past ``len(queries)`` are filler padding.
+        """
+        return self.replay(role, index, self.prepare(role, index, queries))
+
+    def replay(
+        self, role: str, index: int, host: Batch
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Copy a prepared batch into the static buffers and run the bucket's forward."""
+        slot = self._slots[(role, index)]
+        stream = self.stream
+        if stream is None:
+            for name in _fields(host):
+                getattr(slot.static, name).copy_(getattr(host, name))
+            logits, value, probabilities = self._forward(role, slot.static)
+            self.replays += 1
+            return logits.clone(), value.clone(), probabilities.clone()
+        return self._replay_cuda(slot, host, stream)  # pragma: no cover
+
+    def graph_milliseconds(self, role: str, index: int, repeats: int) -> float:  # pragma: no cover
+        """Mean GPU time of one replay of the bucket's graph, inputs resident (CUDA events)."""
+        slot = self._slots[(role, index)]
+        stream = self.stream
+        assert stream is not None
+        start = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
+        end = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
+        with torch.cuda.stream(stream):
+            slot.graph.replay()
+            start.record(stream)
+            for _ in range(repeats):
+                slot.graph.replay()
+            end.record(stream)
+        end.synchronize()
+        return float(start.elapsed_time(end)) / repeats
+
+    def _replay_cuda(  # pragma: no cover (needs a CUDA device)
+        self, slot: _Slot, host: Batch, stream: torch.cuda.Stream
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        with torch.cuda.stream(stream):
+            for name in _fields(host):
+                getattr(slot.static, name).copy_(getattr(host, name), non_blocking=True)
+            slot.graph.replay()
+            out = tuple(
+                t.to("cpu", non_blocking=True)
+                for t in (slot.logits, slot.value, slot.probabilities)
+            )
+            done = torch.cuda.Event(blocking=True)  # type: ignore[no-untyped-call]
+            done.record(stream)
+        done.synchronize()
+        self.replays += 1
+        return out  # type: ignore[return-value]
+
+    def score(self, items: Sequence[tuple[str, EncodedQuery]]) -> list[Scored]:
+        """Score queries in replays of their buckets; the answers come back in the items' order."""
+        plan: list[Replay] = plan_replays(
+            [(role, query.pending.shape[0]) for role, query in items], self.buckets
+        )
+        answers: list[Scored | None] = [None] * len(items)
+        for replay in plan:
+            members = [items[i][1] for i in replay.members]
+            _, value, probabilities = self.forward_rows(replay.role, replay.bucket, members)
+            for row, position in enumerate(replay.members):
+                n = items[position][1].pending.shape[0]
+                answers[position] = Scored(probabilities[row, :n].clone(), float(value[row].item()))
+        return [a for a in answers if a is not None]
