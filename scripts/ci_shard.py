@@ -124,7 +124,8 @@ def check_vitest(
 
 
 WEIGHTS = ROOT / "scripts" / "ci_vitest_weights.json"
-# A test file the weights do not know yet (a new one) counts as this many seconds.
+# A test file the weights do not know yet counts as this many seconds: a new one, and every file
+# of the private team package, which no other file may name (its packaging test scans for it).
 NEW_FILE_SECONDS = 15
 
 
