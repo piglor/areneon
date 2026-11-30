@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { interpretChannel, ownChannel, type PublicMon, type PublicState, toId, type WorldFacts, worldFacts } from "@areneon/public-state";
+import { createInterpreter, interpretChannel, ownChannel, type PublicMon, type PublicState, toId, type WorldFacts, worldFacts } from "@areneon/public-state";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type BattleStateBinding, type BattleStateSpec, BattleStateSpecError, BOOST_IDS, battleStateSpecHash, bindingFor, coveredKeys, ENGINE_LEVELS, type Field, GROUPS, loadBattleStateSpec, pathKeys, readBattleStateSpec, resolvePath, seatView, vocabularyIds } from "../src/battle-state-spec.ts";
 import { type Engine, loadEngine, STAT_IDS } from "../src/engine.ts";
@@ -22,6 +22,8 @@ import { readWorldFactsData } from "./world-facts-data.ts";
 
 // Replaying every committed corpus (about 250 battles, 8,500 requests) takes about a minute on an idle machine.
 const CORPUS_TIMEOUT_MS = 400_000;
+/** Every n-th request is also read by the full pass, which must agree with the incremental reader. */
+const READER_CHECK_EVERY = 40;
 const SPEC_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v1.json`, import.meta.url);
 const committedSpec = (): any => JSON.parse(readFileSync(SPEC_PATH, "utf8"));
 const SPEC_HASH = "044a8a0863f86c9795740e0f02097cdcee548e121ec99cbc551db5a2fcd574ec";
@@ -503,7 +505,21 @@ describe("the spec against every committed corpus (the drift gate and the indepe
   const compared = { points: 0, skipped: 0, entries: 0, disguised: 0, unseen: 0, sources: new Set<string>() };
   const canary = { states: 0, leaks: [] as string[], control: 0 };
   let requests = 0;
+  let checkedReaders = 0;
+  let visited = 0;
   const data = readWorldFactsData();
+  // A seat's channel at each request extends the one before it, so the reader is fed only the new lines (re-reading the whole
+  // prefix at every request is quadratic in the battle's length and was most of this hook's time).
+  const readers = new Map<string, { interp: ReturnType<typeof createInterpreter>; fed: number; flags: number }>();
+  const readerAt = (key: string, player: Player, channel: string[]): { state: PublicState; flags: number } => {
+    let cur = readers.get(key);
+    if (cur === undefined || cur.fed > channel.length) {
+      cur = { interp: createInterpreter({ player, dex: { terrains: [...data.terrains] } }), fed: 0, flags: 0 };
+      readers.set(key, cur);
+    }
+    for (; cur.fed < channel.length; cur.fed++) if (cur.interp.feed(channel[cur.fed] as string).flagged !== null) cur.flags++;
+    return { state: cur.interp.snapshot(), flags: cur.flags };
+  };
   let slotIds = new Set<string>();
 
   /** A doctored record: one field moved to class public, which the oracle must refuse. */
@@ -561,10 +577,17 @@ describe("the spec against every committed corpus (the drift gate and the indepe
       expect(String(json.prng).split(",")[1]?.length).toBe((binding.counts.prng_words as number) * 8);
 
       // The oracle: every field another seat may see, against that seat's own shared reader and world facts.
-      const run = interpretChannel(player, channel, { terrains: [...data.terrains] });
-      const state = run.frames.at(-1)?.state;
+      const run = readerAt(`${battle}/${player}`, player, channel);
+      const state = run.state;
+      if (++visited % READER_CHECK_EVERY === 0) {
+        // The incremental reader is the same reader fed the same lines: the full pass agrees with it, state and flags alike.
+        const full = interpretChannel(player, channel, { terrains: [...data.terrains] });
+        expect(run.state).toEqual(full.frames.at(-1)?.state);
+        expect(run.flags).toBe(full.flags.length);
+        checkedReaders++;
+      }
       const foe = json.sides.find((s: any) => s.id !== player);
-      if (state === undefined || run.flags.length > 0 || state.request_kind === "preview") {
+      if (state === undefined || run.flags > 0 || state.request_kind === "preview") {
         compared.skipped++; // a flagged channel (the reader's Illusion twin) or Team Preview, before any entry is seen
       } else {
         // The world facts refuse an Illusion |replace|: the facts' fields are not compared there.
@@ -615,6 +638,7 @@ describe("the spec against every committed corpus (the drift gate and the indepe
 
   it("read every request of every corpus", () => {
     expect(requests).toBeGreaterThan(8000);
+    expect(checkedReaders).toBeGreaterThan(100);
   });
 
   it("every key of the engine's state at a classified level is a field's or an omitted key with a reason", () => {
