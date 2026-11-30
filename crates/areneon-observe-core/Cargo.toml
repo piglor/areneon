@@ -1,0 +1,27 @@
+[package]
+name = "areneon-observe-core"
+version = "0.0.0"
+description = "Native observation core (ADR-033): no_std, fixed capacity, no panic path, no engine dependency (step A0: the skeleton)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# The panic-free set (ADR-033 section 1): a panic in the PTX build is a message-less trap, so every failure is a typed Result.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+string_slice = "deny"
+
+[dev-dependencies]
+serde_json = "=1.0.145"

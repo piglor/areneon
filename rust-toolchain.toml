@@ -2,3 +2,5 @@
 channel = "1.97.1"
 components = ["rustfmt", "clippy", "llvm-tools"]
 profile = "minimal"
+# The no_std core is also checked for a target with no std (make rust, ADR-033 section 1).
+targets = ["thumbv7em-none-eabi"]

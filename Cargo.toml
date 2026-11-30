@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/areneon-loop"]
+members = ["crates/areneon-loop", "crates/areneon-observe-core", "crates/areneon-observe"]
 # The vendored Ninjask fork is its own package with its own lock and toolchain, not a member (make ninjask).
 exclude = ["vendor"]
 

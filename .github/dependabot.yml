@@ -17,3 +17,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+  # The root Cargo workspace (ADR-033, crates/): crates.io only, reviewed first, `--locked` in CI.
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }

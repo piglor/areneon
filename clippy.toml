@@ -1,0 +1,6 @@
+# The panic-free lint set (ADR-033 section 1) bans unwrap, expect, panicking indexing and panic! in the
+# observation crates; their tests may use them, a failing test is the point.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
