@@ -25,6 +25,8 @@ export {
   freshCorpusId,
   freshSeed,
   frequent,
+  AUDITS_REQUIRED,
+  FRESH_BATTLES,
   MIN_FRESH_ITEMS,
   N_EXERCISED,
   N_PAIR,
