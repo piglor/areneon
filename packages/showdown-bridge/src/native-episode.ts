@@ -54,7 +54,8 @@ export type NativeRecordCode =
   | "bad_channel"
   | "request_hash_mismatch"
   | "missing_request"
-  | "bad_decision";
+  | "bad_decision"
+  | "bad_shape";
 
 /** Fixed messages only: nothing of a team, a line or a hash is quoted. */
 const MESSAGES: Record<NativeRecordCode, string> = {
@@ -64,6 +65,7 @@ const MESSAGES: Record<NativeRecordCode, string> = {
   request_hash_mismatch: "the recorded request hashes are not those of the channel's request lines",
   missing_request: "a choice or decision names a request the channel does not hold",
   bad_decision: "a decision does not match a submitted choice of its seat",
+  bad_shape: "the record is not shaped like a NativeGameRecord",
 };
 
 export class NativeRecordError extends Error {
@@ -77,7 +79,30 @@ export class NativeRecordError extends Error {
 
 const PLAYERS = ["p1", "p2"] as const;
 
+const isPlayer = (value: unknown): value is Player => value === "p1" || value === "p2";
+const isLines = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/** Spilled JSON is untrusted: refuse a shape the type promises but the bytes may not keep. */
+function assertShape(record: NativeGameRecord): void {
+  const ok =
+    typeof record === "object" &&
+    record !== null &&
+    PLAYERS.every(
+      (p) =>
+        isLines(record.channels?.[p]) &&
+        isLines(record.request_hashes?.[p]) &&
+        typeof record.team_hashes?.[p] === "string" &&
+        Number.isInteger(record.team_indices?.[p]),
+    ) &&
+    Array.isArray(record.choices) &&
+    record.choices.every((c) => typeof c === "object" && c !== null && isPlayer(c.player)) &&
+    Array.isArray(record.decisions) &&
+    record.decisions.every((d) => typeof d === "object" && d !== null && isPlayer(d.player));
+  if (!ok) throw new NativeRecordError("bad_shape");
+}
+
 export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool): EpisodeSource {
+  assertShape(record);
   const regime = sheetRegimeOf(pool.manifest.showdown_commit, pool.manifest.format_id);
   const requests = { p1: [] as { request_hash: string }[], p2: [] as { request_hash: string }[] };
   for (const player of PLAYERS) {

@@ -182,4 +182,17 @@ describe("nativeEpisodeSource refusals", () => {
     b.native.decisions.push({ player: "p2", request_seq: 999, rows: null, tensor_sha256: "1".repeat(64) });
     expect(code(() => nativeEpisodeSource(b.native, b.pool))).toBe("bad_decision");
   });
+
+  it("refuses a record whose JSON is not shaped as typed, with a NativeRecordError", () => {
+    const mutate = (f: (n: NativeGameRecord) => void) => {
+      const { native, pool } = toNative(record, teams);
+      f(native);
+      return code(() => nativeEpisodeSource(native, pool));
+    };
+    expect(mutate((n) => ((n.choices[0] as { player: string }).player = "p3"))).toBe("bad_shape");
+    expect(mutate((n) => ((n.decisions[0] as { player: string }).player = "x"))).toBe("bad_shape");
+    expect(mutate((n) => delete (n.request_hashes as Partial<typeof n.request_hashes>).p2)).toBe("bad_shape");
+    expect(mutate((n) => ((n as { channels: unknown }).channels = null))).toBe("bad_shape");
+    expect(code(() => nativeEpisodeSource(null as never, toNative(record, teams).pool))).toBe("bad_shape");
+  });
 });
