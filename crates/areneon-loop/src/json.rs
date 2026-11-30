@@ -8,6 +8,7 @@ use std::fmt::Write;
 /// A JSON value of the shapes the identity and stream labels use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Json {
+    Null,
     Bool(bool),
     Int(i64),
     Str(String),
@@ -38,6 +39,7 @@ impl Json {
 
     fn write(&self, out: &mut String) {
         match self {
+            Self::Null => out.push_str("null"),
             Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Self::Int(n) => {
                 let _ = write!(out, "{n}");
@@ -98,6 +100,7 @@ mod tests {
     #[test]
     fn keys_sort_by_utf16_units_and_scalars_print_plainly() {
         let value = Json::obj([
+            ("n", Json::Null),
             ("b", Json::Int(-7)),
             ("a", Json::Bool(true)),
             ("\u{10000}", Json::Bool(false)),
@@ -106,7 +109,7 @@ mod tests {
         // U+10000 is the surrogate pair D800 DC00, which sorts before U+FFFF.
         assert_eq!(
             value.jcs(),
-            "{\"a\":true,\"b\":-7,\"\u{10000}\":false,\"\u{ffff}\":[0,\"x\"]}"
+            "{\"a\":true,\"b\":-7,\"n\":null,\"\u{10000}\":false,\"\u{ffff}\":[0,\"x\"]}"
         );
     }
 

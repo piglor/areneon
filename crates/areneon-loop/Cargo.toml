@@ -1,7 +1,7 @@
 [package]
 name = "areneon-loop"
 version = "0.0.0"
-description = "Native training loop (ADR-032): the deterministic sampler and the policy identity (step L0)"
+description = "Native training loop (ADR-032): the deterministic sampler and the policy identity (steps L0 and L2)"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 sha2 = "=0.10.9"
+rayon = "=1.12.0"
 
 [dev-dependencies]
 serde_json = "=1.0.145"
