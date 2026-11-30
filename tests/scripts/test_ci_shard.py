@@ -118,3 +118,32 @@ def test_main_check_vitest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
         ci_shard.main(["x", "check-vitest", str(tmp_path / "nope.json"), str(tmp_path), "1"]) == 2
     )
     assert "nope.json" in capsys.readouterr().err
+
+
+def test_vitest_shards_balance_by_weight_and_are_a_partition() -> None:
+    weights = {"a": 100, "b": 60, "c": 50, "d": 40, "e": 10}
+    shards = ci_shard.vitest_shards(["e", "d", "c", "b", "a", "new"], 2, weights)
+    assert shards == [["a", "d"], ["b", "c", "e", "new"]]
+    assert shards == ci_shard.vitest_shards(["a", "b", "c", "d", "e", "new"], 2, weights)
+    flat = sorted(f for s in ci_shard.vitest_shards(["a", "b", "c"], 5, weights) for f in s)
+    assert flat == ["a", "b", "c"]
+    with pytest.raises(ValueError, match="at least 1"):
+        ci_shard.vitest_shards(["a"], 0, weights)
+
+
+def test_committed_weights_cover_the_whole_suite_and_balance_it() -> None:
+    weights = json.loads(ci_shard.WEIGHTS.read_text())
+    assert all(isinstance(v, int) and v >= 1 for v in weights.values())
+    shards = ci_shard.vitest_shards(sorted(weights), 12, weights)
+    loads = [sum(weights[f] for f in s) for s in shards]
+    # The heaviest file bounds a shard from below; beyond that, at most 10% over the mean.
+    assert max(loads) <= max(*weights.values(), 1.1 * sum(loads) / 12)
+
+
+def test_main_vitest_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    total = tmp_path / "total.json"
+    names = sorted(json.loads(ci_shard.WEIGHTS.read_text()))[:3]
+    _list(total, names, ci_shard.ROOT)
+    assert ci_shard.main(["x", "vitest-files", "1", "1", str(total)]) == 0
+    assert capsys.readouterr().out.split() == names
+    assert ci_shard.main(["x", "vitest-files", "2", "1", str(total)]) == 2

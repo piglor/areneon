@@ -50,7 +50,9 @@ Areneon's own rules (supported formats, forbidden engine rules, regulation sourc
 ## How CI chooses its scope
 
 `.github/workflows/ci.yml` has one required check, `ci`, which needs every job below. The vitest suite and the pytest suite run
-as eight parallel shards each (`vitest --shard i/8`; `scripts/ci_shard.py`, a deterministic split of the test files by size).
+in parallel shards, twelve and eight (`scripts/ci_shard.py`: a deterministic split; vitest files by their measured seconds in
+`scripts/ci_vitest_weights.json`, a new file counts 15 s until the weights are refreshed from a full run's per-file times;
+pytest files by size).
 Every shard writes raw coverage; `ts-coverage` and `python-coverage` merge them and enforce the same thresholds as a
 single run (vitest: per-file 90% lines, branches, functions and statements, `vitest.config.ts`; pytest: 90% total,
 `pyproject.toml`). They also prove that every test file ran in exactly one shard: `scripts/ci_shard.py check` and

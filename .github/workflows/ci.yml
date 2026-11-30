@@ -19,7 +19,7 @@ concurrency:
 env:
   # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
   PYTHON_SHARDS: "8"
-  TS_SHARDS: "8"
+  TS_SHARDS: "12"
 
 jobs:
   # How much of the suite this run needs (#1601, CONTRIBUTING.md "How CI chooses its scope"). Everything but an ordinary
@@ -189,7 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,7 +220,7 @@ jobs:
         uses: ./.github/actions/showdown
       - name: pinned DuckDB command-line tool
         uses: ./.github/actions/duckdb
-      - name: vitest shard ${{ matrix.shard }}/8
+      - name: vitest shard ${{ matrix.shard }}/12
         env:
           # The real-worker test must run here, not be skipped.
           ARENEON_REQUIRE_PYTHON_WORKER: "1"
@@ -234,13 +234,19 @@ jobs:
           set -euo pipefail
           cov=()
           for glob in $TS_COV; do cov+=("--coverage.include=$glob"); done
-          mkdir -p ci-out/lists
+          mkdir -p ci-out/lists ci-out/blob
+          # The whole list of test files in scope, then this shard's part of it (balanced by the committed per-file seconds).
           # shellcheck disable=SC2086
-          pnpm exec vitest list --filesOnly --json $TS_ARGS --shard "${{ matrix.shard }}/$TS_SHARDS" > "ci-out/lists/shard-${{ matrix.shard }}.json"
-          # shellcheck disable=SC2086
-          pnpm exec vitest run $TS_ARGS --shard "${{ matrix.shard }}/$TS_SHARDS" --reporter=default --reporter=blob --coverage "${cov[@]}"
-          mkdir -p ci-out/blob
-          cp .vitest/blob/*.json ci-out/blob/
+          pnpm exec vitest list --filesOnly --json $TS_ARGS > total.json
+          python3 scripts/ci_shard.py vitest-files "${{ matrix.shard }}" "$TS_SHARDS" total.json > files.txt
+          jq -R '{file: .}' files.txt | jq -s . > "ci-out/lists/shard-${{ matrix.shard }}.json"
+          mapfile -t files < files.txt
+          wc -l files.txt
+          # No file for this shard (an affected-only run with few files): run nothing, a bare `vitest run` would run everything.
+          if [[ "${#files[@]}" -gt 0 ]]; then
+            pnpm exec vitest run "${files[@]}" --reporter=default --reporter=blob --coverage "${cov[@]}"
+            cp .vitest/blob/*.json ci-out/blob/
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ts-shard-${{ matrix.shard }}
@@ -273,6 +279,7 @@ jobs:
           set -euo pipefail
           cov=()
           for glob in $TS_COV; do cov+=("--coverage.include=$glob"); done
+          mkdir -p ci-out/blob
           # shellcheck disable=SC2086
           pnpm exec vitest list --filesOnly --json $TS_ARGS > ci-out/total.json
           # The per-file thresholds of vitest.config.ts (unless this is an affected-only run, whose include is the changed

@@ -97,7 +97,7 @@ def test_real_workspace_graph_has_the_known_edges() -> None:
     graph = ci_scope.workspace()
     assert "showdown-bridge" in graph["team-dataset"]
     affected = ci_scope.dependents({"showdown-bridge"}, graph)
-    assert {"team-dataset", "private-team-store", "bot-client"} <= affected
+    assert {"team-dataset", "bot-client", "local-server"} <= affected
     assert "public-state" not in affected
 
 

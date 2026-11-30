@@ -10,6 +10,10 @@ every test file is in exactly one shard (and, with DIR, that the lists the shard
 actually ran, `shard-*.txt` in DIR, are exactly the planned ones), so nothing is silently
 skipped.
 
+`python scripts/ci_shard.py vitest-files I N TOTAL.json` prints the vitest files of shard I of N
+from the whole list (`vitest list --filesOnly --json`), balanced by the measured seconds in
+`scripts/ci_vitest_weights.json`.
+
 `python scripts/ci_shard.py check-vitest TOTAL.json DIR N [RESULTS.json]` does the same
 for the vitest shards: their `vitest list --filesOnly --json` lists against the whole
 suite's, and (with RESULTS) the merged JSON results against both.
@@ -119,6 +123,31 @@ def check_vitest(
     return problems
 
 
+WEIGHTS = ROOT / "scripts" / "ci_vitest_weights.json"
+# A test file the weights do not know yet (a new one) counts as this many seconds.
+NEW_FILE_SECONDS = 15
+
+
+def vitest_shards(
+    files: list[str], count: int, weights: dict[str, int] | None = None
+) -> list[list[str]]:
+    """Vitest files over `count` shards by measured duration (longest first, to the lightest shard).
+
+    A pure function of the file list and the committed weights (seconds per file, from a full run;
+    refresh them when the shards drift apart), so a file moves only when the list or weights change.
+    """
+    if count < 1:
+        raise ValueError("shard count must be at least 1")
+    known = json.loads(WEIGHTS.read_text()) if weights is None else weights
+    bins: list[list[str]] = [[] for _ in range(count)]
+    load = [0] * count
+    for name in sorted(files, key=lambda f: (-known.get(f, NEW_FILE_SECONDS), f)):
+        index = min(range(count), key=lambda i: (load[i], i))
+        bins[index].append(name)
+        load[index] += known.get(name, NEW_FILE_SECONDS)
+    return [sorted(b) for b in bins]
+
+
 def main(argv: list[str]) -> int:
     try:
         if len(argv) == FILES_ARGS and argv[1] == "files":
@@ -132,6 +161,13 @@ def main(argv: list[str]) -> int:
             for problem in problems:
                 print(f"ci_shard: {problem}", file=sys.stderr)
             return 1 if problems else 0
+        if len(argv) == FILES_ARGS + 1 and argv[1] == "vitest-files":
+            index, count = int(argv[2]), int(argv[3])
+            if not 1 <= index <= count:
+                raise ValueError("shard index must be within 1..N")
+            listed = sorted(_vitest_files(Path(argv[4]), ROOT))
+            print("\n".join(vitest_shards(listed, count)[index - 1]))
+            return 0
         if len(argv) in (VITEST_ARGS, VITEST_ARGS + 1) and argv[1] == "check-vitest":
             problems = check_vitest(
                 Path(argv[2]),
@@ -146,7 +182,8 @@ def main(argv: list[str]) -> int:
         print(f"ci_shard: {error}", file=sys.stderr)
         return 2
     print(
-        "usage: ci_shard.py files I N | check N [DIR] | check-vitest TOTAL DIR N [RESULTS]",
+        "usage: ci_shard.py files I N | check N [DIR] | vitest-files I N TOTAL"
+        " | check-vitest TOTAL DIR N [RESULTS]",
         file=sys.stderr,
     )
     return 2
