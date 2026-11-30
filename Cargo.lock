@@ -12,6 +12,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "areneon-observe"
+version = "0.0.0"
+dependencies = [
+ "areneon-observe-core",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "areneon-observe-core"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -70,7 +70,17 @@ check: python ts guards rust
 rust:
 	cargo fmt --all --check
 	cargo clippy --locked --all-targets --workspace -- -D warnings
-	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90
+	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
+	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check --offline
+
+# The native observation bit-equality harness over the real references (ADR-033 A0): each reference against itself and a
+# planted difference in every comparison, then the release identity file's staleness check. Needs `make setup` (uv, node,
+# the built Showdown). CI runs the sweeps with it from #1591; A0 only wires the seam.
+native-observation-harness:
+	cargo test --locked -p areneon-observe --test self_run -- --ignored
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
 
 # Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
 rust-deny:
