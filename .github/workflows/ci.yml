@@ -2,6 +2,8 @@ name: ci
 
 on:
   pull_request:
+  # GitHub's native merge queue; Trunk's test pull requests (branches trunk-merge/*) arrive as pull_request events.
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -12,10 +14,49 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   # Only cancel superseded PR runs; a cancelled main run would show red on a good commit.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'trunk-merge/') }}
+
+env:
+  # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
+  PYTHON_SHARDS: "8"
+  TS_SHARDS: "8"
 
 jobs:
-  python:
+  # How much of the suite this run needs (#1601, CONTRIBUTING.md "How CI chooses its scope"). Everything but an ordinary
+  # pull request, and any pull request this cannot classify, runs the whole suite. The decision script is the BASE
+  # branch's copy, so a pull request cannot edit its own scope; a base without it runs everything.
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      ts: ${{ steps.scope.outputs.ts }}
+      py: ${{ steps.scope.outputs.py }}
+      ts_args: ${{ steps.scope.outputs.ts_args }}
+      ts_cov: ${{ steps.scope.outputs.ts_cov }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            if git cat-file -e "$BASE_SHA:scripts/ci_scope.py" 2>/dev/null; then
+              git show "$BASE_SHA:scripts/ci_scope.py" > scripts/ci_scope.py
+            else
+              echo "the base has no scope script: running everything"
+              EVENT_NAME=bootstrap
+            fi
+          fi
+          python3 scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  python-static:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,15 +64,82 @@ jobs:
           # Source only (no build): the protocol-volatile drift test reads the pinned engine's text.
           submodules: true
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest
       - name: generated pydantic models (ADR-008)
         run: uv run --locked python scripts/contract_models.py
 
-  typescript:
+  # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split by file). A shard writes
+  # raw coverage and the list of files it ran; python-coverage proves the shards partition the test files and enforces
+  # the 90% line threshold on the combined data, exactly as one `uv run pytest` did.
+  python-test:
+    needs: scope
+    if: needs.scope.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: this shard's files
+        run: |
+          set -euo pipefail
+          mkdir -p ci-out/lists
+          python3 scripts/ci_shard.py files "${{ matrix.shard }}" "$PYTHON_SHARDS" > "ci-out/lists/shard-${{ matrix.shard }}.txt"
+          wc -l "ci-out/lists/shard-${{ matrix.shard }}.txt"
+      - name: pytest (raw coverage; the threshold is enforced after the merge)
+        run: |
+          set -euo pipefail
+          mapfile -t files < "ci-out/lists/shard-${{ matrix.shard }}.txt"
+          COVERAGE_FILE="$PWD/ci-out/python-${{ matrix.shard }}.coverage" \
+            uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-shard-${{ matrix.shard }}
+          path: ci-out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  python-coverage:
+    needs: [scope, python-test]
+    if: needs.scope.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-shard-*
+          merge-multiple: true
+          path: ci-out
+      - name: every test file ran in exactly one shard
+        run: python3 scripts/ci_shard.py check "$PYTHON_SHARDS" ci-out/lists
+      - name: combined coverage meets the threshold (90%, as pyproject's addopts did for one run)
+        # The version is the one uv.lock pins for pytest-cov's coverage.
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "coverage"$/ {getline; gsub(/[^0-9.]/, "", $3); print $3; exit}' uv.lock)
+          test -n "$version"
+          export COVERAGE_FILE="$PWD/.coverage"
+          uv run --no-project --python 3.12 --with "coverage==$version" coverage combine ci-out/python-*.coverage
+          uv run --no-project --python 3.12 --with "coverage==$version" coverage report --show-missing --fail-under=90
+
+  # Lint, types and the checks that read the pinned engine or the committed records: one job, always.
+  ts-static:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,51 +147,17 @@ jobs:
           submodules: true
           # The rules channel check rebuilds earlier main snapshots (ADR-007).
           fetch-depth: 0
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      # pnpm comes only from corepack, which checks the packageManager hash.
-      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-      - name: Python policy worker environment, CPU torch only
-        # The worker loads the networks, so it needs the shipped closure of
-        # areneon-ml: CPU torch and safetensors, from the locked CPU index (ADR-010
-        # §5.1). No CUDA package may come with it (§5.2).
-        run: |
-          set -euo pipefail
-          uv sync --locked --package areneon-ml
-          # Capture first: a grep in a pipeline could not fail the step if uv itself failed.
-          installed=$(uv pip list)
-          if grep -i -E '^(nvidia|triton|cuda)' <<<"$installed"; then echo "no CUDA package may be installed here"; exit 1; fi
-          grep -i -E '^(torch|safetensors) ' <<<"$installed"
-      - name: build pinned Showdown
-        run: make showdown
-      - name: pinned DuckDB command-line tool (ADR-013, shard writer; tooling only)
-        # Downloaded by the exact URL in the committed pin and checked against
-        # its SHA-256 (the zip, then the binary) before anything runs it. It is
-        # in no lockfile and no image; the shard tests use it from DUCKDB_BIN.
-        run: |
-          set -euo pipefail
-          pin=packages/team-dataset/scripts/duckdb-pin.json
-          url=$(jq -r '.assets["linux-amd64"].url' "$pin")
-          zip_sha=$(jq -r '.assets["linux-amd64"].zip_sha256' "$pin")
-          bin_sha=$(jq -r '.assets["linux-amd64"].binary_sha256' "$pin")
-          dir="$RUNNER_TEMP/duckdb"
-          mkdir -p "$dir"
-          curl --fail --silent --show-error --location --output "$dir/duckdb.zip" "$url"
-          echo "$zip_sha  $dir/duckdb.zip" | sha256sum --check --strict
-          unzip -q "$dir/duckdb.zip" -d "$dir"
-          echo "$bin_sha  $dir/duckdb" | sha256sum --check --strict
-          echo "DUCKDB_BIN=$dir/duckdb" >> "$GITHUB_ENV"
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
-        env:
-          # The real-worker test must run here, not be skipped.
-          ARENEON_REQUIRE_PYTHON_WORKER: "1"
-          # Likewise the shard tests with the pinned DuckDB tool.
-          ARENEON_REQUIRE_DUCKDB: "1"
       - name: rules records and channel (ADR-007)
         # First parent: the main tip a PR merge commit merges into, or the
         # previous main tip for a squash commit pushed to main.
@@ -106,6 +180,109 @@ jobs:
       - name: probe-outcome feature record against the pinned engine (ADR-022 E-22.5)
         run: node packages/showdown-bridge/scripts/check-outcome-config.ts
 
+  # The vitest suite in TS_SHARDS parallel jobs (`vitest --shard`). Each shard writes a blob report with its raw v8
+  # coverage and the list of files it was given; ts-coverage merges the reports, proves every listed test file reported a
+  # result in exactly one shard, and enforces the per-file 90% thresholds of vitest.config.ts on the whole run.
+  ts-test:
+    needs: scope
+    if: needs.scope.outputs.ts == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Python policy worker environment, CPU torch only
+        # The worker loads the networks, so it needs the shipped closure of
+        # areneon-ml: CPU torch and safetensors, from the locked CPU index (ADR-010
+        # §5.1). No CUDA package may come with it (§5.2).
+        run: |
+          set -euo pipefail
+          uv sync --locked --package areneon-ml
+          # Capture first: a grep in a pipeline could not fail the step if uv itself failed.
+          installed=$(uv pip list)
+          if grep -i -E '^(nvidia|triton|cuda)' <<<"$installed"; then echo "no CUDA package may be installed here"; exit 1; fi
+          grep -i -E '^(torch|safetensors) ' <<<"$installed"
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: pinned DuckDB command-line tool
+        uses: ./.github/actions/duckdb
+      - name: vitest shard ${{ matrix.shard }}/8
+        env:
+          # The real-worker test must run here, not be skipped.
+          ARENEON_REQUIRE_PYTHON_WORKER: "1"
+          # Likewise the shard tests with the pinned DuckDB tool.
+          ARENEON_REQUIRE_DUCKDB: "1"
+          # Raw coverage only; ts-coverage enforces the thresholds on the merged run.
+          ARENEON_COVERAGE_SHARD: "1"
+          TS_ARGS: ${{ needs.scope.outputs.ts_args }}
+          TS_COV: ${{ needs.scope.outputs.ts_cov }}
+        run: |
+          set -euo pipefail
+          cov=()
+          for glob in $TS_COV; do cov+=("--coverage.include=$glob"); done
+          mkdir -p ci-out/lists
+          # shellcheck disable=SC2086
+          pnpm exec vitest list --filesOnly --json $TS_ARGS --shard "${{ matrix.shard }}/$TS_SHARDS" > "ci-out/lists/shard-${{ matrix.shard }}.json"
+          # shellcheck disable=SC2086
+          pnpm exec vitest run $TS_ARGS --shard "${{ matrix.shard }}/$TS_SHARDS" --reporter=default --reporter=blob --coverage "${cov[@]}"
+          mkdir -p ci-out/blob
+          cp .vitest/blob/*.json ci-out/blob/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ts-shard-${{ matrix.shard }}
+          path: ci-out
+          if-no-files-found: error
+          retention-days: 3
+
+  ts-coverage:
+    needs: [scope, ts-test]
+    if: needs.scope.outputs.ts == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ts-shard-*
+          merge-multiple: true
+          path: ci-out
+      - name: merged reports, coverage thresholds and the partition proof
+        env:
+          TS_ARGS: ${{ needs.scope.outputs.ts_args }}
+          TS_COV: ${{ needs.scope.outputs.ts_cov }}
+        run: |
+          set -euo pipefail
+          cov=()
+          for glob in $TS_COV; do cov+=("--coverage.include=$glob"); done
+          # shellcheck disable=SC2086
+          pnpm exec vitest list --filesOnly --json $TS_ARGS > ci-out/total.json
+          # The per-file thresholds of vitest.config.ts (unless this is an affected-only run, whose include is the changed
+          # packages' sources) apply to the combined coverage of every shard; a failing test of any shard fails its job.
+          pnpm exec vitest run --mergeReports ci-out/blob --reporter=default --reporter=json --outputFile.json=ci-out/results.json --coverage "${cov[@]}"
+          python3 scripts/ci_shard.py check-vitest ci-out/total.json ci-out/lists "$TS_SHARDS" ci-out/results.json
+
   # The vendored CPU-native training-play engine (#1531): the Areneon fork of Ninjask builds from its lock with the
   # fork's pinned toolchain, and the module it makes names the Showdown commit this repository pins. The fork's own CI
   # (piglor/ninjask: fmt, clippy, tests, cargo deny, the comparison with Showdown) gates the commit that the gitlink names;
@@ -124,11 +301,12 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      # pnpm comes only from corepack, which checks the packageManager hash.
-      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: supply-chain invariants of the vendored tree, before anything of it is built (no build.rs, no .cargo, no [patch], crates.io with checksums)
         env:
@@ -137,6 +315,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
           toolchain: 1.97.1
+      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.97.1-
       - name: supply chain of the vendored lock (cargo deny, pinned binary)
         # Pinned on purpose: this exact cargo-deny version and the sha256 of its tarball, which equals the digest GitHub
         # publishes for the release. Bump both together, deliberately, when the fork's deny.toml needs a newer cargo-deny
@@ -149,8 +336,8 @@ jobs:
           echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/${tarball}" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
           (cd vendor/ninjask && "$RUNNER_TEMP/$dir/cargo-deny" --locked --all-features check)
-      - name: build Showdown at the pin (the formats are exported from it)
-        run: make showdown
+      - name: build Showdown at the pin (the formats are exported from it; cached by the submodule commit)
+        uses: ./.github/actions/showdown
       - run: make ninjask
       - name: the built module names the pinned Showdown
         run: |
@@ -175,11 +362,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      # pnpm comes only from corepack, which checks the packageManager hash.
-      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+          cache: pnpm
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: pnpm install --frozen-lockfile
       - name: production licences on allowlist (fails closed)
@@ -191,11 +379,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      # pnpm comes only from corepack, which checks the packageManager hash.
-      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: rules store schema, roles and triggers on Postgres 18 (ADR-007)
         run: make db-up db-test
@@ -307,14 +496,52 @@ jobs:
           done
           exit $missing
 
+  # The single required check. A job the scope skipped counts as passed only when the scope said not to run it; any
+  # other skip, failure or cancellation fails. (dco is skipped by design outside pull requests and for Dependabot.)
   ci:
     if: always()
-    needs: [python, typescript, ninjask, database, importer-image, team-guard, licences, gitleaks, osv, dco]
+    needs:
+      - scope
+      - python-static
+      - python-test
+      - python-coverage
+      - ts-static
+      - ts-test
+      - ts-coverage
+      - ninjask
+      - database
+      - importer-image
+      - team-guard
+      - licences
+      - gitleaks
+      - osv
+      - dco
     runs-on: ubuntu-24.04
     steps:
       - name: all required jobs passed
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          RESULTS: ${{ toJSON(needs) }}
+          SCOPE_TS: ${{ needs.scope.outputs.ts }}
+          SCOPE_PY: ${{ needs.scope.outputs.py }}
         run: |
-          echo "$RESULTS"
-          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+          set -euo pipefail
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')
+          if [[ -n "$bad" ]]; then echo "failed or cancelled: $bad"; exit 1; fi
+          result() { echo "$RESULTS" | jq -r --arg j "$1" '.[$j].result'; }
+          # The scope decides which of the suite's jobs must have run.
+          test "$(result scope)" = success
+          want() { # job flag
+            if [[ "$2" == true ]]; then
+              test "$(result "$1")" = success || { echo "$1 must have passed"; exit 1; }
+            else
+              test "$(result "$1")" = skipped || { echo "$1 ran or was lost though the scope skipped it"; exit 1; }
+            fi
+          }
+          want ts-test "$SCOPE_TS"
+          want ts-coverage "$SCOPE_TS"
+          want python-test "$SCOPE_PY"
+          want python-coverage "$SCOPE_PY"
+          for job in python-static ts-static ninjask database importer-image team-guard licences gitleaks osv; do
+            test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
+          done

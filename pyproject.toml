@@ -58,6 +58,9 @@ python_version = "3.12"
 files = ["scripts", "tests", "packages/schema/python/areneon_contracts", "ml/areneon_ml"]
 
 [tool.coverage.run]
+# The measured code, for `coverage report` over the combined data of the CI shards (#1601); a pytest `--cov=` option
+# still names the same packages for a single run. Unexecuted files of these directories count as 0%.
+source = ["scripts", "packages/schema/python/areneon_contracts", "ml/areneon_ml"]
 # Generated declarations would pad the gate; it measures hand-written code.
 omit = ["packages/schema/python/areneon_contracts/models/*"]
 

@@ -47,6 +47,47 @@ Areneon's own rules (supported formats, forbidden engine rules, regulation sourc
 - **Sign off every commit (DCO):** `git commit -s`. By signing off you certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). CI rejects commits without `Signed-off-by`.
 - Keep coverage at ≥90% lines for `packages/*` and `services/*`. Code that cannot be covered should be removed, not exempted.
 
+## How CI chooses its scope
+
+`.github/workflows/ci.yml` has one required check, `ci`, which needs every job below. The vitest suite and the pytest suite run
+as eight parallel shards each (`vitest --shard i/8`; `scripts/ci_shard.py`, a deterministic split of the test files by size).
+Every shard writes raw coverage; `ts-coverage` and `python-coverage` merge them and enforce the same thresholds as a
+single run (vitest: per-file 90% lines, branches, functions and statements, `vitest.config.ts`; pytest: 90% total,
+`pyproject.toml`). They also prove that every test file ran in exactly one shard: `scripts/ci_shard.py check` and
+`check-vitest` compare what each shard listed and what the merged results report with the whole suite, so a file that is
+in no shard, in two, or that reported nothing fails the job. Lint, types, the config checks against the pinned engine,
+licences, the secret scan, the rules store, the importer image and the DCO check run on every run.
+
+The `scope` job decides how much of the test suite a run needs (`scripts/ci_scope.py`, taken from the base branch so a
+pull request cannot edit its own scope):
+
+| Event | Scope |
+| --- | --- |
+| push to `main`, `workflow_dispatch`, `merge_group` | whole suite, every threshold on the whole suite |
+| pull request from a `trunk-merge/*` branch (Trunk's test pull request) | whole suite |
+| any other pull request | affected only, if every changed path is understood; else the whole suite |
+
+An affected-only run tests the changed workspace packages and every package that depends on them (transitively, from the
+`package.json` files), under per-file coverage thresholds on the changed packages' sources. It runs the Python suite only
+when `tests/` or a package the Python tests read changed. It runs the **whole** suite when the changed-file list is
+missing or empty, when the base branch has no scope script, or when a changed path is a shared root or unknown: lockfiles,
+`package.json`, `pyproject.toml`, tsconfig, vitest and eslint config, the Makefile, `.github/`, `config/`, `rules/`,
+`db/`, `docs/`, `evaluation/`, `fixtures/`, `ml/`, `scripts/`, `vendor/` (the Showdown and Ninjask pins) and
+`packages/schema/`. Only licence, readme-style files and issue templates change nothing. `ci` accepts a skipped test job
+only when the scope said not to run it, so a skipped suite cannot pass by accident.
+
+A change to a shared root is checked on the whole suite before it merges. Every merge is also checked on the whole suite
+on `main` and in the merge queue, where the thresholds apply to the full run; that is where a regression that an
+affected-only pull request could not see would surface. The merge queue itself (Trunk or
+GitHub's native one) is the owner's choice: the workflow handles `merge_group` and `trunk-merge/*` either way.
+
+Caches: the pnpm store (`setup-node`), the uv cache (`setup-uv`, keyed by `uv.lock`), the built Showdown
+(`.github/actions/showdown`, keyed by the submodule commit, `.nvmrc` and the Makefile), the pinned DuckDB tool
+(`.github/actions/duckdb`, keyed by its pin file and re-verified against the pinned SHA-256 on every run), and the Ninjask
+cargo registry and build directory (keyed by the fork's `Cargo.lock`).
+
+To add a shard, change the matrix list and `PYTHON_SHARDS` / `TS_SHARDS` together; the merge jobs fail if the two disagree.
+
 ## Licence
 
 By contributing you agree your contributions are licensed under Apache-2.0 (code) or CC0-1.0 (fixtures).

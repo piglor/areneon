@@ -1,0 +1,23 @@
+name: pinned Showdown
+description: >-
+  Builds vendor/pokemon-showdown (make showdown), or restores the build from the cache keyed by the submodule commit,
+  the Node version and the Makefile. The checkout must have the submodule.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          vendor/pokemon-showdown/dist
+          vendor/pokemon-showdown/node_modules
+        key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.pin.outputs.sha }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make showdown
+    - name: the build is for the pinned commit
+      shell: bash
+      run: test -f vendor/pokemon-showdown/dist/sim/index.js

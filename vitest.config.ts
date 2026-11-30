@@ -4,6 +4,10 @@ import { defineConfig } from "vitest/config";
 // (≥90%, AGENTS.md) without each package having to opt in. perFile makes the
 // threshold apply to every source file, so a well-covered package cannot
 // hide an uncovered one.
+// A CI shard (#1601) runs a part of the suite and writes raw coverage; the thresholds are enforced once, on the merged
+// result of every shard (`vitest --mergeReports --coverage`), never on one shard's part.
+const shard = process.env.ARENEON_COVERAGE_SHARD === "1";
+
 export default defineConfig({
   test: {
     // rules-store needs Postgres: it runs in `make db-test` and the CI database job.
@@ -13,7 +17,7 @@ export default defineConfig({
       include: ["packages/*/src/**", "packages/*/testing/**", "packages/replay-view/web/**/*.cjs"],
       // Gated by its own run in `make db-test` (packages/rules-store/vitest.config.ts).
       exclude: ["packages/rules-store/**"],
-      thresholds: { perFile: true, lines: 90, branches: 90, functions: 90, statements: 90 },
+      thresholds: shard ? undefined : { perFile: true, lines: 90, branches: 90, functions: 90, statements: 90 },
     },
   },
 });
