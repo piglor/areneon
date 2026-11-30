@@ -1,0 +1,45 @@
+{
+  "description": "JCS vectors of the native observation writer (ADR-033 section 7): the extras beyond fixtures/contracts/jcs-vectors.json, same shape. The Rust writer, canonical-json.ts and Python must each reproduce `jcs` (null: every one refuses the input).",
+  "vectors": [
+    {
+      "name": "controls-escaped",
+      "json": "\"\\u0000\\u0001\\u0007\\b\\t\\n\\u000b\\f\\r\\u001f \"",
+      "jcs": "\"\\u0000\\u0001\\u0007\\b\\t\\n\\u000b\\f\\r\\u001f \""
+    },
+    {
+      "name": "del-and-line-separators-raw",
+      "json": "\"\\u007f\\u2028\\u2029\"",
+      "jcs": "\"\u007f\u2028\u2029\""
+    },
+    {
+      "name": "quote-and-backslash",
+      "json": "\"\\\"\\\\\\/\"",
+      "jcs": "\"\\\"\\\\/\""
+    },
+    {
+      "name": "supplementary-key-before-e000",
+      "json": "{\"\\ue000\":1,\"\\ud83d\\ude00\":2,\"b\":3}",
+      "jcs": "{\"b\":3,\"\ud83d\ude00\":2,\"\ue000\":1}"
+    },
+    {
+      "name": "supplementary-in-value",
+      "json": "\"\\ud83d\\ude00\"",
+      "jcs": "\"\ud83d\ude00\""
+    },
+    {
+      "name": "lone-high-surrogate-value",
+      "json": "\"\\ud800\"",
+      "jcs": null
+    },
+    {
+      "name": "lone-low-surrogate-key",
+      "json": "{\"\\udc00\":1}",
+      "jcs": null
+    },
+    {
+      "name": "nested-key-order",
+      "json": "{\"b\":{\"d\":1,\"c\":[{\"z\":0,\"y\":null}]},\"a\":true}",
+      "jcs": "{\"a\":true,\"b\":{\"c\":[{\"y\":null,\"z\":0}],\"d\":1}}"
+    }
+  ]
+}
