@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 
@@ -61,3 +62,34 @@ def test_the_r_inv_result_is_an_outcome_not_part_of_the_environment() -> None:
     b = fp.fingerprint(HASH, fp.r_inv_entry(False, 5, "11" * 32))
     assert fp.same_environment(a, b)
     assert not fp.same_environment(a, {**b, "torch_version": "other"})
+
+
+class _Cudart:
+    def __init__(self, status: int, number: int) -> None:
+        self._answer = (status, number)
+
+    def cudaDriverGetVersion(self) -> tuple[int, int]:
+        return self._answer
+
+
+def test_the_driver_version_reads_cuda_bindings_and_fails_soft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(importlib, "import_module", lambda name: _Cudart(0, 13030))
+    assert fp._driver_version() == "13.3"
+    monkeypatch.setattr(importlib, "import_module", lambda name: _Cudart(1, 13030))
+    assert fp._driver_version() is None
+
+    def missing(name: str) -> None:
+        raise ImportError(name)
+
+    monkeypatch.setattr(importlib, "import_module", missing)
+    assert fp._driver_version() is None
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert fp._driver_version() is None
+
+
+def test_the_cudnn_version_is_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.backends.cudnn, "version", lambda: 92400)
+    assert fp._cudnn_version() == "92400"

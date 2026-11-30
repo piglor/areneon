@@ -93,12 +93,16 @@ def test_a_query_alone_in_a_one_row_bucket_is_the_batch_of_one_exactly() -> None
 def test_the_replay_count_follows_the_plan() -> None:
     inf = inference(rows=2)
     queries = [q for q in pool() if q.kind == "preview"][:5]
+    widths = (16, 32, 64, 128, 384)
+    per_bucket: dict[int, int] = {}
+    for query in queries:
+        width = next(w for w in widths if query.pending.shape[0] <= w)
+        per_bucket[width] = per_bucket.get(width, 0) + 1
+    expected = sum(-(-count // 2) for count in per_bucket.values())  # ceil(count / rows)
     before = inf.replays
     inf.score([("preview", q) for q in queries])
-    assert (
-        inf.replays - before == 3 * len({q.pending.shape[0] <= 16 for q in queries})
-        or inf.replays > before
-    )
+    assert inf.replays - before == expected
+    assert expected >= 3  # five queries on two rows need at least three replays
 
 
 def test_the_refusals() -> None:

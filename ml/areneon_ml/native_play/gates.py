@@ -84,7 +84,7 @@ def blocking_wait(variant: str) -> dict[str, Any]:  # pragma: no cover
     }
 
 
-def _timed_copy(
+def _timed_copy(  # pragma: no cover (needs a CUDA device and timing)
     src: torch.Tensor, dst: torch.Tensor, stream: torch.cuda.Stream
 ) -> dict[str, float]:
     """The CPU-side return time of an async H2D copy and its completion time (seconds)."""
