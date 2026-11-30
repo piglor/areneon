@@ -69,22 +69,30 @@ decision, null observation, null policy, the real SHA-256 sampler, `RecordMode::
 `NinjaskEngine` (Showdown candidate strings, the path a real record needs); `loop-split` and `loop-sharded` are the
 two-pool and S-shard variants. The numbers and the machine load are on ticket #1537.
 
-Result (ticket #1537; i7-14700KF, 28 logical CPUs, hybrid, shared with other work at load 3 to 5; fork at 63b78909 built with
-its own release profile; rustc 1.97.1; 4,096 slots, 1,500 games per thread, medians of three; decisions/s per thread):
+Real-engine limits to carry to L3 and L4 (`NinjaskEngine`, `IndexedEngine`): `refused` is the bare `[Unavailable choice]`
+string (the batch API reports that a pick was refused, not the line); `request_hashes` are empty and channels exist only
+with channels on; `request_seq` counts the requests the loop was shown, which drifts from the channel's numbering after a
+wait request. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
+adapter and harness with `make native-loop-ninjask` (needs `vendor/ninjask` at 63b78909 or later; build it once after the
+gitlink bump, #447).
 
-| threads | baseline (observe + step) | loop-indexed | loop-indexed / baseline | raw candidates path | loop-strings |
-|---|---|---|---|---|---|
-| 1 | 57,484 | 98,841 | 172% | 11,897 | 12,263 |
-| 6 | 23,833 | 44,793 | 188% | 7,579 | 8,377 |
-| 12 | 14,243 | 24,932 | 175% | 5,197 | 5,416 |
-| 19 | 10,491 | 17,025 | 162% | 4,631 | 3,895 |
+**G-a rule (owner decision, #1586):** the loop passes when it reaches at least 80% of Ninjask's batch API on the same
+calls without a scheduler (the `raw` path) at 1, 6, 12 and 19 threads; scaling is reported, not gated; multi-process
+sharding is the default shape. Measured on a loaded hybrid machine (load 3-5): i7-14700KF, 28 logical CPUs; fork at
+63b78909, its release profile; rustc 1.97.1; 4,096 slots, 1,500 games per thread, medians of three; decisions/s per thread.
 
-The null-observation loop is at 162% to 188% of the fork's own batch rate per thread (pass, at least 80%). The Showdown-string
-path is at about 21% of it at one thread, and the loop adds nothing over the same engine calls without a scheduler: the cost is
-the fork's `Batch::candidates`, which builds the request JSON and parses it (about 4.7x the index path). Scaling at 19 threads
-against one thread is 0.17x linear for the loop and 0.18x for the fork's own batch API on the same pool: the 0.7x floor is not met
-by either, so it is not the loop's overhead alone. A generation-shaped plan (768 games, all in flight) does not give 19 threads
-enough work per step (unsharded 83k decisions/s at 19 threads); `loop-sharded` (S = threads / 4 independent loops, the ADR's
-`--game-processes`) reaches 414k to 430k at 12 and 19 threads against 186k to 191k for the baseline (load 9 during that run).
-Battle requests can list more than 384 candidates (450 seen; 2 of 7,005 battle rows on random play, 15% fall in the 129 to 384
-bucket), which the default buckets refuse as an attempt failure: the ADR's default needs a wider top bucket (see the ticket).
+| threads | raw (same calls, no scheduler) | loop-strings | loop / raw | verdict | baseline (observe + step) | loop-indexed |
+|---|---|---|---|---|---|---|
+| 1 | 11,897 | 12,263 | 103% | pass | 57,484 | 98,841 |
+| 6 | 7,579 | 8,377 | 111% | pass | 23,833 | 44,793 |
+| 12 | 5,197 | 5,416 | 104% | pass | 14,243 | 24,932 |
+| 19 | 4,631 | 3,895 | 84% | pass | 10,491 | 17,025 |
+
+The Showdown-string path is bound by the fork's `Batch::candidates` (request JSON built and parsed, about 4.7x the index
+path); the loop adds nothing over it. The index path (null observation) is 162% to 188% of the fork's observe + step rate.
+Scaling at 19 threads against one thread (reported): 0.17x loop-indexed, 0.18x the fork's batch API, 0.32x loop-strings,
+0.39x raw. Finding about the shape, not a gate: a 768-game generation (all in flight) does not feed 19 threads in one loop
+(83k decisions/s, load 9); S = threads / 4 loops run as threads of one process (`loop-sharded`) reached 414k to 430k at
+12 and 19 threads against 186k to 191k for the baseline. Battle requests can list more than 384 candidates (450 seen; 2 of
+7,005 battle rows on random play, 15% in the 129 to 384 bucket), which the default buckets refuse as an attempt failure;
+widening them moves the pinned policy-id vector and is a separate change.

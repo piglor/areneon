@@ -1,6 +1,7 @@
 //! The loop on a fake engine and a fake policy (ADR-032 section 8): exact counts, refill order, pending
 //! refusals, the tail, the asynchronous API and byte-identical records for any slot count and thread
-//! count. The reference is a plain sequential loop written here, sharing nothing with `wave.rs`.
+//! count. The reference is a plain sequential loop written here: only the scheduling is independent of `wave.rs`; it reuses
+//! `FakeEngine`, `FakePolicy`, `Scripted`, the sampler and the `Replay` types.
 
 use std::sync::Arc;
 
@@ -736,4 +737,77 @@ fn engine_errors_surface_as_attempt_errors() {
         AttemptError::from(areneon_loop::engine::EngineError("x".into())).to_string(),
         "engine: x"
     );
+}
+
+struct Short(FakeEngine, bool);
+
+impl Engine for Short {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), areneon_loop::engine::EngineError> {
+        self.0.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.0.pending()
+    }
+    fn requests(
+        &mut self,
+        which: &[(Slot, Player)],
+    ) -> Result<Vec<Request>, areneon_loop::engine::EngineError> {
+        let mut r = self.0.requests(which)?;
+        if self.1 {
+            r.pop();
+        }
+        Ok(r)
+    }
+    fn choose(
+        &mut self,
+        picks: &[(Slot, Player, usize)],
+    ) -> Result<Vec<areneon_loop::engine::Picked>, areneon_loop::engine::EngineError> {
+        let mut r = self.0.choose(picks)?;
+        if !self.1 {
+            r.pop();
+        }
+        Ok(r)
+    }
+    fn outcome(&self, slot: Slot) -> Option<areneon_loop::engine::Outcome> {
+        self.0.outcome(slot)
+    }
+    fn channel(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+    ) -> Result<areneon_loop::engine::Channel, areneon_loop::engine::EngineError> {
+        self.0.channel(slot, seat)
+    }
+}
+
+#[test]
+fn a_short_engine_reply_fails_the_attempt() {
+    let cfg = config(SamplingMode::Argmax, RecordMode::Null);
+    for short_requests in [true, false] {
+        let err = run(
+            &pool(1),
+            &cfg,
+            &plan(2),
+            2,
+            |n| Short(FakeEngine::new(n), short_requests),
+            &mut NullPolicy,
+        )
+        .unwrap_err();
+        assert!(matches!(err, AttemptError::ShortReply { .. }), "{err}");
+    }
+}
+
+struct Panics;
+
+impl Policy for Panics {
+    fn infer(&mut self, _replay: &Replay<'_>, _out: &mut [f32]) -> Result<(), PolicyError> {
+        panic!("cuda")
+    }
+}
+
+#[test]
+fn a_policy_panic_fails_the_attempt() {
+    let cfg = config(SamplingMode::Argmax, RecordMode::Null);
+    let err = run(&pool(1), &cfg, &plan(2), 2, FakeEngine::new, &mut Panics).unwrap_err();
+    assert!(matches!(err, AttemptError::Policy(_)));
 }

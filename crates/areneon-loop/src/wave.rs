@@ -42,7 +42,7 @@ pub enum SamplingMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordMode {
     Full,
-    /// No channels or request hashes: the loop is measured without them (gate G-a).
+    /// Measurement only (gate G-a): no channels or request hashes, so the record cannot become an Episode.
     Null,
 }
 
@@ -77,6 +77,12 @@ pub enum AttemptError {
     Stalled,
     /// A job panicked or its handle was dropped.
     Panic,
+    /// The engine answered fewer or more items than were asked.
+    ShortReply {
+        call: &'static str,
+        want: usize,
+        got: usize,
+    },
 }
 
 impl fmt::Display for AttemptError {
@@ -90,6 +96,9 @@ impl fmt::Display for AttemptError {
             Self::BadAnswer { want, got } => write!(f, "{got} probabilities for {want} candidates"),
             Self::Stalled => f.write_str("a live game has no decision to answer"),
             Self::Panic => f.write_str("a loop job panicked"),
+            Self::ShortReply { call, want, got } => {
+                write!(f, "engine {call} answered {got} items for {want}")
+            }
         }
     }
 }
@@ -112,6 +121,10 @@ impl From<SamplerError> for AttemptError {
     fn from(e: SamplerError) -> Self {
         Self::Sampler(e)
     }
+}
+
+fn short(call: &'static str, want: usize, got: usize) -> AttemptError {
+    AttemptError::ShortReply { call, want, got }
 }
 
 /// Rows and padding of one (role, bucket).
@@ -365,6 +378,9 @@ impl<E: Engine> Half<E> {
                 break;
             }
             let requests = self.engine.requests(&pending)?;
+            if requests.len() != pending.len() {
+                return Err(short("requests", pending.len(), requests.len()));
+            }
             let mut picks = Vec::new();
             let mut notes = Vec::new();
             for ((slot, seat), request) in pending.iter().copied().zip(requests) {
@@ -404,6 +420,9 @@ impl<E: Engine> Half<E> {
                 break;
             }
             let picked = self.engine.choose(&picks)?;
+            if picked.len() != picks.len() {
+                return Err(short("choose", picks.len(), picked.len()));
+            }
             for (((slot, seat, _), (request_seq, choice)), answer) in
                 picks.iter().zip(notes).zip(picked)
             {
@@ -514,6 +533,9 @@ impl<E: Engine> Half<E> {
             .map(|(row, index)| (row.slot, row.seat, *index))
             .collect();
         let picked = self.engine.choose(&picks)?;
+        if picked.len() != picks.len() {
+            return Err(short("choose", picks.len(), picked.len()));
+        }
         let rows = std::mem::take(&mut self.rows);
         for ((row, index), answer) in rows.iter().zip(indices).zip(picked) {
             let game = self.games[row.slot]
@@ -596,7 +618,8 @@ fn infer_half<E: Engine>(
     let mut answers = vec![0.0_f32; half.answer_len()];
     for replay in half.replays() {
         let mut out = vec![0.0_f32; replay.total()];
-        policy.infer(&replay, &mut out)?;
+        catch_unwind(AssertUnwindSafe(|| policy.infer(&replay, &mut out)))
+            .unwrap_or(Err(PolicyError("the policy panicked".into())))?;
         let mut at = 0;
         for row in &replay.rows {
             let n = row.candidates.len();
