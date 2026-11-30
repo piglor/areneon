@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e
+.PHONY: setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -60,7 +60,19 @@ migrate-check:
 
 # Every CI gate that works offline (gitleaks and osv-scanner run in CI).
 # CI calls the same targets, so the two cannot drift.
-check: python ts guards
+check: python ts guards rust
+
+# The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
+# rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
+# the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
+rust:
+	cargo fmt --all --check
+	cargo clippy --locked --all-targets --workspace -- -D warnings
+	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90
+
+# Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
+rust-deny:
+	cargo deny --locked --all-features check
 
 python:
 	uv run ruff check .
