@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-loop-ninjask native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -64,14 +64,14 @@ migrate-check:
 # CI calls the same targets, so the two cannot drift.
 check: python ts guards rust
 
-# The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
-# rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
-# the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
 # The G-a harness and the Ninjask engine adapter (outside the root workspace; ADR-032 L2). Needs vendor/ninjask checked out
 # (`make ninjask`) at 63b78909 or later, the batch API (gitlink bump #447): build it once after that bump.
 native-loop-ninjask:
-	cargo build --release --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
+	cargo build --release --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
 
+# The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
+# rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
+# the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
 rust:
 	cargo fmt --all --check
 	cargo clippy --locked --all-targets --workspace -- -D warnings
