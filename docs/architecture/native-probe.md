@@ -16,15 +16,17 @@ Part of the architecture documentation split out of `CLAUDE.md` (index: [README]
 
 **Classes found by the differential (each a regression case in the fork's fixture):** Protean and Libero (the engine's prepare-hit type change, which the read-only calculator does not run); a weather's forme or type change (Forecast, Mimicry, Flower Gift: the engine's setters, clear-then-set on the damage path only; the speed path sets without clearing, and a weather already up is not set again: no event, no draw); a priority move under Psychic Terrain (the dex priority, not the queue's modified one); Armor Tail, Queenly Majesty, Dazzling and Damp (the engine's `TryMove` event with the dex priority; `unsupported query_kind`); the crit vector of a crit-immune defender (the no-crit vector) and the crit rule as the engine's own pair (stage 4 is `1/1`); Expanding Force in Psychic Terrain (the target is drawn again: `random_effect`); tie draws in the event sorts the calculator skips; Beat Up (multi-hit by its `ModifyMove`); charge moves (a stop unless instant in their weather, Electro Shot raising Special Attack first); a move's own `onTryHit` runs inside the hit loop the probe replaces (Brick Break does not break screens in the probe; two screens make the damage events tie: `random_effect`); Magician's after-move sort of two equal-speed targets; one Mega Evolution a side.
 
-## Results (vendored fork commit 18da58a5, pinned Showdown 7244fe8e)
+## Results (vendored fork commit 63b78909, pinned Showdown 7244fe8e)
 
 The vendored gitlink, `PINNED_NINJASK_COMMIT` and the ledger's `backend_commit` are one commit; `packages/team-dataset/test/native-ledger-commit.test.ts` runs always (no build) and fails when the committed ledger names another commit than `git ls-tree HEAD vendor/ninjask`. A bump of the gitlink therefore needs a new fresh corpus and ledger (`differential-native-admission.ts fresh`, then `ledger`; the fresh draw's seed derives from the commit).
+
+**Bump 18da58a5 to 63b78909 (#1533 step 1).** The declared layer (`src/declared`) and the calculators are byte-identical between the two commits (the fork's changes are N1's batch API, seeds, logs and request channels, plus a banner export in `refsim`), so the layer's answers did not change; the fresh corpus and the ledger were regenerated anyway, as the rule above requires (the fresh seed derives from the commit): the draw differs, the result is again zero differences.
 
 **Differential.** Native against the TypeScript probe, byte-equal `MechanicsResult` JCS bytes where the native layer answers.
 
 | Corpus | Issued | Answered | Differences |
 |---|---|---|---|
-| fresh draw (323 battles, generator pool) | 213,471 | 200,000 distinct | 0 (0 count mismatches) |
+| fresh draw (314 battles, generator pool) | 213,124 | 200,000 distinct | 0 (0 count mismatches) |
 | random corpus (40 battles) | 29,006 | 28,856 | 0 |
 | search-fidelity (200 battles) | 126,076 | 124,709 | 0 |
 | unavailable | 1,679 | 1,679 | 0 |
@@ -35,7 +37,7 @@ The vendored gitlink, `PINNED_NINJASK_COMMIT` and the ledger's `backend_commit` 
 
 "200,000 distinct" is the size cap of the fresh corpus (`--size`): the ledger takes the first 200,000 distinct answered queries in battle order. "Issued" counts the queries the builder asked, deduplicated within each shard by query hash (the run used one shard), so it is not a count of every call.
 
-Ledger: 1,275 entities listed, 1,018 admitted; 134,668 pairs listed, 99,711 admitted; 0 revoked. Admission hash 43bf059b... Tier: provisional (one fresh corpus of about 213k queries from 323 battles). The ledger contract has no tier, battles or audits fields yet (ADR-031 E5 part h, #1544), so the battle count is recorded here.
+Ledger: 1,275 entities listed, 1,021 admitted; 134,272 pairs listed, 100,026 admitted; 0 revoked. Admission hash 50382693... Tier: provisional (one fresh corpus of about 213k queries from 314 battles). The ledger contract has no tier, battles or audits fields yet (ADR-031 E5 part h, #1544), so the battle count is recorded here.
 
 **Classes found by the differential, all layer bugs, each with a regression case in the fork's `tests/declared.rs`:** Mega Sol (67 in search-fidelity: the layer did not set the move's current user), Fickle Beam against an immune defender (13 in an earlier fresh draw: the power draw is never reached), and two Damp holders of equal speed (4: the TryMove sort ties and draws). The fresh draw against the first layer commit found the latter two; the corpus above is a new draw against the fixed commit.
 
