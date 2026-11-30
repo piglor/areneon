@@ -42,3 +42,8 @@
 /packages/showdown-bridge/test/ninjask-pin.test.ts  @arceushui
 /packages/showdown-bridge/test/ninjask-tree.test.ts  @arceushui
 /packages/showdown-bridge/test/support/ninjask-guards.ts  @arceushui
+/Cargo.toml  @arceushui
+/Cargo.lock  @arceushui
+/deny.toml  @arceushui
+/rust-toolchain.toml  @arceushui
+/crates/  @arceushui

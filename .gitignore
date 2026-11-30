@@ -27,3 +27,5 @@ dist/
 .tmp/
 skill-observations/
 .vitest/
+# Rust workspace build output (crates/, ADR-032).
+/target/

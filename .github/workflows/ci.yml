@@ -353,6 +353,62 @@ jobs:
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: pnpm exec vitest run packages/showdown-bridge/test/ninjask-pin.test.ts
+      - name: native probe backend and its differential against the Showdown probe (the built process is required)
+        # The probe process and the formats `make ninjask` built; no skip here (ARENEON_REQUIRE_NINJASK=1). Bounded subset
+        # of the admission run (docs/architecture/native-probe.md): the committed corpora, the sweeps and the fixtures,
+        # not the fresh corpus, which is regenerated offline and checked against the vendored commit by an always-run test.
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          test -x "$ARENEON_NINJASK_PROBE"
+          pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts
+
+  # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
+  # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
+  # digest together, deliberately, never by following "latest"). No CUDA, torch or network crate is in the lock.
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_DENY_VERSION: 0.22.1
+      CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
+      CARGO_LLVM_COV_VERSION: 0.8.7
+      CARGO_LLVM_COV_SHA256: 9a75fe29538d3800b3da57f6f6efb64cba5c720a257bf0cb8b51f39d495a9168
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+          components: rustfmt, clippy, llvm-tools
+      - name: cargo registry and the workspace's build directory (keyed by the lock and the toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-root-${{ runner.os }}-1.97.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-root-${{ runner.os }}-1.97.1-
+      - name: pinned cargo-deny and cargo-llvm-cov
+        run: |
+          set -euo pipefail
+          dir="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$RUNNER_TEMP/$dir.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${dir}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/${dir}.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$dir.tar.gz" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.cargo/bin"
+          cp "$RUNNER_TEMP/$dir/cargo-deny" "$HOME/.cargo/bin/"
+          cov="cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$cov" "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/${cov}"
+          echo "${CARGO_LLVM_COV_SHA256}  $RUNNER_TEMP/${cov}" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$cov" -C "$HOME/.cargo/bin"
+      - run: make rust
+      - run: make rust-deny
 
   team-guard:
     runs-on: ubuntu-24.04
@@ -510,6 +566,7 @@ jobs:
       - ts-test
       - ts-coverage
       - ninjask
+      - rust
       - database
       - importer-image
       - team-guard
@@ -543,6 +600,6 @@ jobs:
           want ts-coverage "$SCOPE_TS"
           want python-test "$SCOPE_PY"
           want python-coverage "$SCOPE_PY"
-          for job in python-static ts-static ninjask database importer-image team-guard licences gitleaks osv; do
+          for job in python-static ts-static ninjask rust database importer-image team-guard licences gitleaks osv; do
             test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
           done
