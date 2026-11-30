@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/areneon-loop"]
+# The vendored Ninjask fork is its own package with its own lock and toolchain, not a member (make ninjask).
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"

@@ -25,7 +25,7 @@ packages/rules-importer/     TS: rules importer CLI and image: attested rules Re
 packages/bot-client/         TS: bot client for a local Showdown server (A2, ADR-005): transport port, local-only URL guard, A2 session loop and sparring CLI ([human sparring guide](packages/bot-client/README.md))
 packages/local-server/       TS: pinned local Showdown server for sparring (ADR-005): verified runtime copy outside vendor/, locked-down config, supervised launcher on 127.0.0.1
 rules/                       Areneon's own rules as reviewed JSON records (ADR-007), never code constants
-crates/                      planned: Rust Cargo workspace (calculators, rules catalog, orchestration)
+crates/                      Rust Cargo workspace: `areneon-loop` (native training loop core, ADR-032; [notes](docs/architecture/native-loop.md))
 services/, ml/               planned: Python services, PyTorch training, self-play league and evaluation
 vendor/pokemon-showdown/     pinned upstream simulator (MIT, git submodule)
 fixtures/                    sanitized/synthetic fixtures only (CC0)
