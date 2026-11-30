@@ -24,6 +24,55 @@ DIGEST_CHARS = 64  # a SHA-256 digest in lowercase hex
 MIN_BATCH = 2  # the smallest batched forward pass: batch 1 is stated by omission
 
 
+NATIVE_WAVE = "native-wave"
+HEX_COMMIT_CHARS = 40  # a git commit in lowercase hex
+
+
+def _is_hex(value: Any, length: int) -> bool:
+    return isinstance(value, str) and len(value) == length and not value.strip("0123456789abcdef")
+
+
+def native_wave_wire(inference: dict[str, Any]) -> dict[str, Any]:
+    """The checked preimage member of the ``native-wave`` inference kind (ADR-032 §4).
+
+    ``{kind, device: cuda, precision: fp32, tf32: false, buckets: [{max_candidates, rows}, ...]
+    (strictly ascending by max_candidates), native_observation: {commit, corpus_sha256}}``.
+    """
+    fixed = {"kind": NATIVE_WAVE, "device": GPU_DEVICE, "precision": "fp32", "tf32": False}
+    if set(inference) != {*fixed, "buckets", "native_observation"}:
+        raise ValueError("an unknown inference setting")
+    exact = all(
+        inference[key] == value and type(inference[key]) is type(value)
+        for key, value in fixed.items()
+    )
+    if not exact:
+        raise ValueError("native-wave inference is cuda, fp32, tf32 false")
+    buckets = inference["buckets"]
+    if not isinstance(buckets, list) or not buckets:
+        raise ValueError("inference buckets: at least one")
+    last = 0
+    for bucket in buckets:
+        if not isinstance(bucket, dict) or set(bucket) != {"max_candidates", "rows"}:
+            raise ValueError("an unknown inference bucket")
+        sizes = (bucket["max_candidates"], bucket["rows"])
+        if any(type(n) is not int or n < 1 for n in sizes) or bucket["max_candidates"] <= last:
+            raise ValueError("inference buckets: positive, strictly ascending by max_candidates")
+        last = bucket["max_candidates"]
+    observation = inference["native_observation"]
+    if (
+        not isinstance(observation, dict)
+        or set(observation) != {"commit", "corpus_sha256"}
+        or not _is_hex(observation["commit"], HEX_COMMIT_CHARS)
+        or not _is_hex(observation["corpus_sha256"], DIGEST_CHARS)
+    ):
+        raise ValueError("native_observation: commit is 40, corpus_sha256 is 64 hex digits")
+    return {
+        **fixed,
+        "buckets": [dict(b) for b in buckets],
+        "native_observation": dict(observation),
+    }
+
+
 def policy_id(  # noqa: PLR0912, PLR0913, PLR0917
     preview: str,
     battle: str,
@@ -79,7 +128,9 @@ def policy_id(  # noqa: PLR0912, PLR0913, PLR0917
             if len(value) != DIGEST_CHARS or value.strip("0123456789abcdef"):
                 raise ValueError(f"{key} is {what}: 64 lowercase hex digits")
             body[key] = value
-    if inference is not None:
+    if inference is not None and inference.get("kind") == NATIVE_WAVE:
+        body["inference"] = native_wave_wire(inference)
+    elif inference is not None:
         keys = set(inference)
         if keys not in ({"kind", "max_batch"}, {"kind", "max_batch", "device"}):
             raise ValueError("an unknown inference setting")

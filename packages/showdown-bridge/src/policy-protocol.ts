@@ -123,6 +123,46 @@ export function inferenceWire(inference: InferenceSettings): { kind: "batched"; 
   return { kind: inference.kind, max_batch: inference.max_batch, ...(inference.device === undefined ? {} : { device: inference.device }) };
 }
 
+/**
+ * The `native-wave` inference member of a policy id (ADR-032 section 4): the native training loop's batched GPU forward pass.
+ * It is a preimage member only: the stdio worker handshake never carries it (`inferenceWire` refuses it).
+ */
+export interface NativeWaveInference {
+  kind: "native-wave";
+  device: "cuda";
+  precision: "fp32";
+  tf32: false;
+  /** Strictly ascending by `max_candidates`. */
+  buckets: { max_candidates: number; rows: number }[];
+  native_observation: { commit: string; corpus_sha256: string };
+}
+
+/** The checked wire (preimage) form of a `native-wave` setting, or a `PolicyProtocolError`. */
+export function nativeWaveWire(inference: NativeWaveInference): Json {
+  const bad = (what: string): never => {
+    throw new PolicyProtocolError(`native-wave inference: ${what}`);
+  };
+  const { kind, device, precision, tf32, buckets, native_observation } = inference as unknown as Record<string, unknown>;
+  if (Object.keys(inference).length !== 6) bad("an unknown setting");
+  if (kind !== "native-wave" || device !== "cuda" || precision !== "fp32" || tf32 !== false) bad("cuda, fp32, tf32 false");
+  if (!Array.isArray(buckets) || buckets.length === 0) bad("at least one bucket");
+  let last = 0;
+  const wire: Json[] = [];
+  for (const bucket of buckets as Record<string, unknown>[]) {
+    const { max_candidates, rows } = bucket;
+    if (Object.keys(bucket).length !== 2 || !Number.isSafeInteger(max_candidates) || !Number.isSafeInteger(rows) || (max_candidates as number) < 1 || (rows as number) < 1 || (max_candidates as number) <= last) {
+      bad("positive sizes, strictly ascending by max_candidates");
+    }
+    last = max_candidates as number;
+    wire.push({ max_candidates: max_candidates as number, rows: rows as number });
+  }
+  const observation = native_observation as Record<string, unknown>;
+  if (typeof observation !== "object" || observation === null || Object.keys(observation).length !== 2 || !/^[0-9a-f]{40}$/.test(String(observation.commit)) || !/^[0-9a-f]{64}$/.test(String(observation.corpus_sha256))) {
+    bad("native_observation is a 40-hex commit and a 64-hex corpus_sha256");
+  }
+  return { kind, device, precision, tf32, buckets: wire, native_observation: { commit: observation.commit as string, corpus_sha256: observation.corpus_sha256 as string } } as Json;
+}
+
 /** How a sampled policy is played beyond temperature 1 (ADR-023 §1); both parts optional. */
 export interface PlaySettings {
   /** 1 to 999,999; absent is temperature 1. */
@@ -141,12 +181,12 @@ export interface PlaySettings {
  * by the solver (ADR-029 section 4) adds `preview_solve: <solver identity hash>` (`previewSolveIdentityHash`), independently of
  * `search` (a pair with the solver, with search, or with both are three different policies); it is absent for every other
  * policy, whose id is unchanged. A pair whose self-play forward pass is batched (ADR-028 section 2 F2) adds
- * `inference: {kind, max_batch}` (and `device: "cuda"` when the GPU answers it, ADR-030 step 4), absent for every other policy. The Python
+ * `inference: {kind, max_batch}` (and `device: "cuda"` when the GPU answers it, ADR-030 step 4), absent for every other policy; the native training loop's `native-wave` member (ADR-032 section 4) is `NativeWaveInference`. The Python
  * `areneon_ml.loop.records.policy_id` computes the same value.
  */
-export function policyId(pair: { preview: string; battle: string }, mode: "sample" | "argmax", play: PlaySettings = {}, features?: string, search?: string, previewSolve?: string, inference?: InferenceSettings): string {
+export function policyId(pair: { preview: string; battle: string }, mode: "sample" | "argmax", play: PlaySettings = {}, features?: string, search?: string, previewSolve?: string, inference?: InferenceSettings | NativeWaveInference): string {
   const body: Record<string, Json> = { preview: pair.preview, battle: pair.battle, mode, temperature: 1, precision: "float32" };
-  if (inference !== undefined) body.inference = inferenceWire(inference);
+  if (inference !== undefined) body.inference = inference.kind === "native-wave" ? nativeWaveWire(inference) : inferenceWire(inference);
   if (previewSolve !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(previewSolve)) throw new PolicyProtocolError("preview_solve is a Team Preview solver identity hash: 64 lowercase hex digits");
     body.preview_solve = previewSolve;
