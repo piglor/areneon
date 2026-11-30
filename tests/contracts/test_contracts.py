@@ -30,9 +30,13 @@ REPO = Path(__file__).resolve().parents[2]
 SAMPLES = REPO / "fixtures/contracts"
 GOLDEN = REPO / "fixtures/showdown/gen9championsvgc2026regmc"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
-VECTORS: list[dict[str, Any]] = json.loads(
-    (SAMPLES / "jcs-vectors.json").read_text(encoding="utf-8")
-)["vectors"]
+VECTORS: list[dict[str, Any]] = (
+    json.loads((SAMPLES / "jcs-vectors.json").read_text(encoding="utf-8"))["vectors"]
+    + json.loads(
+        # The native observation writer's extras (ADR-033 section 7), same shape.
+        (REPO / "fixtures/native-observation/jcs-vectors.json").read_text(encoding="utf-8")
+    )["vectors"]
+)
 
 
 def load(path: str) -> Any:
