@@ -28,5 +28,5 @@ string_slice = "deny"
 
 [dependencies]
 areneon-observe-core = { path = "../areneon-observe-core", version = "=0.0.0" }
-serde_json = { version = "=1.0.145", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
