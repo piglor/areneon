@@ -72,13 +72,14 @@ rust:
 	cargo clippy --locked --all-targets --workspace -- -D warnings
 	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
 	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
 	cargo run --locked -q -p areneon-observe --bin bit-equality -- check --offline
 
 # The native observation bit-equality harness over the real references (ADR-033 A0): each reference against itself and a
 # planted difference in every comparison, then the release identity file's staleness check. Needs `make setup` (uv, node,
 # the built Showdown). CI runs the sweeps with it from #1591; A0 only wires the seam.
 native-observation-harness:
-	ARENEON_REQUIRE_REFERENCES=1 cargo test --locked -p areneon-observe --test self_run
+	cargo test --locked -p areneon-observe --test self_run -- --ignored
 	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
 
 # Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn metadata() -> Value {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -33,7 +33,8 @@ fn metadata() -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-/// The names of every package `root` reaches, itself included.
+/// The names of every package `root` reaches through NORMAL dependency edges (dev and build edges are not the crate's
+/// own code), itself included.
 fn closure(meta: &Value, root: &str) -> BTreeSet<String> {
     let nodes = meta["resolve"]["nodes"].as_array().unwrap();
     let packages = meta["packages"].as_array().unwrap();
@@ -54,31 +55,65 @@ fn closure(meta: &Value, root: &str) -> BTreeSet<String> {
             continue;
         }
         let node = nodes.iter().find(|n| n["id"] == id.as_str()).unwrap();
-        todo.extend(
-            node["deps"]
+        for dep in node["deps"].as_array().unwrap() {
+            let normal = dep["dep_kinds"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|d| d["pkg"].as_str().unwrap().to_owned()),
-        );
+                .any(|k| k["kind"].is_null());
+            if normal {
+                todo.push(dep["pkg"].as_str().unwrap().to_owned());
+            }
+        }
     }
     seen.iter().map(|id| name_of(id)).collect()
 }
 
+/// What `closure` of the core may contain: ADR-033 section 1 allows `arrayvec` (no default features) and nothing else.
+fn forbidden(names: &BTreeSet<String>) -> Vec<String> {
+    let allowed = ["areneon-observe-core", "arrayvec"];
+    names
+        .iter()
+        .filter(|n| !allowed.contains(&n.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// A resolve graph with the core, `serde_json` as a dev edge or a normal edge, and `memchr` below it.
+fn graph(serde_json_kind: &Value) -> Value {
+    let package = |name: &str| json!({"id": name, "name": name});
+    json!({
+        "packages": [package("areneon-observe-core"), package("serde_json"), package("memchr")],
+        "resolve": {"nodes": [
+            {"id": "areneon-observe-core", "deps": [{"pkg": "serde_json", "dep_kinds": [{"kind": serde_json_kind.clone()}]}]},
+            {"id": "serde_json", "deps": [{"pkg": "memchr", "dep_kinds": [{"kind": null}]}]},
+            {"id": "memchr", "deps": []},
+        ]},
+    })
+}
+
 #[test]
 fn the_core_depends_on_no_engine_no_std_shell_and_no_network_or_gpu_crate() {
-    let meta = metadata();
-    let names = closure(&meta, "areneon-observe-core");
-    // ADR-033 section 1 allows `arrayvec` (no default features) and nothing else for the core; A0 needs none.
-    // (serde_json and its closure are the dev-dependency of this very test.)
-    let dev: BTreeSet<String> = closure(&meta, "serde_json");
-    let allowed: BTreeSet<String> = ["areneon-observe-core", "arrayvec"]
-        .into_iter()
-        .map(str::to_owned)
-        .chain(dev)
-        .collect();
-    let extra: Vec<_> = names.difference(&allowed).collect();
-    assert!(extra.is_empty(), "the core reaches {extra:?}");
+    let names = closure(&metadata(), "areneon-observe-core");
+    assert!(
+        forbidden(&names).is_empty(),
+        "the core reaches {:?}",
+        forbidden(&names)
+    );
+    assert!(names.contains("areneon-observe-core"));
+}
+
+#[test]
+fn the_check_sees_a_forbidden_normal_dependency_and_ignores_a_dev_one() {
+    // negative control: serde_json (and with it memchr) moved into the core's normal dependencies
+    let normal = closure(&graph(&Value::Null), "areneon-observe-core");
+    assert_eq!(
+        forbidden(&normal),
+        ["memchr".to_owned(), "serde_json".to_owned()]
+    );
+    // the same crate as a dev dependency is not the core's code
+    let dev = closure(&graph(&Value::from("dev")), "areneon-observe-core");
+    assert!(forbidden(&dev).is_empty());
 }
 
 #[test]
@@ -101,10 +136,9 @@ fn no_crate_of_the_workspace_reaches_the_engine() {
 }
 
 #[test]
-fn the_core_is_no_std_and_forbids_unsafe_and_both_crates_carry_the_panic_lints() {
+fn the_core_forbids_unsafe_and_both_crates_carry_the_panic_lints() {
+    // `no_std` itself is checked by compiling for a target with no std (`make rust`: thumbv7em-none-eabi).
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
-    assert!(lib.contains("#![no_std]"));
     for manifest in ["Cargo.toml", "../areneon-observe/Cargo.toml"] {
         let text = std::fs::read_to_string(dir.join(manifest)).unwrap();
         assert!(text.contains("unsafe_code = \"forbid\""), "{manifest}");

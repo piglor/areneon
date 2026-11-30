@@ -177,8 +177,9 @@ fn self_run(
             harness::run_all(left.as_ref(), right.as_ref(), &jobs)
         };
         let _ = write!(out, "{}: {}", view.name(), report.render());
-        // Against itself a view must pass; against the stub nothing is ported, so only a failure counts.
-        if !report.problems().is_empty() || (!flags.rust && !report.passed()) {
+        // A run passes only with at least one equal comparison and no difference or failure, so an
+        // all-NotPorted run (the stub, A0) can never exit 0.
+        if !report.passed() {
             worst = 1;
         }
     }
@@ -274,9 +275,9 @@ mod tests {
         // a malformed answer is a difference even against itself
         let (code, out) = run_self(false, "not json\n");
         assert_eq!(code, 1, "{out}");
-        // against the stub nothing is ported, which is not a failure
+        // against the stub nothing is ported: that never passes
         let (code, out) = run_self(true, "{\"index\":1,\"value\":1}\n");
-        assert_eq!(code, 0);
+        assert_eq!(code, 1);
         assert!(out.contains("not ported "), "{out}");
         let flags = Flags {
             offline: true,

@@ -1,7 +1,7 @@
 //! The harness over the real references (ADR-033 section 8): each reference against itself, and a planted
-//! difference in every comparison. These tests need `uv`, `node` and the built Showdown, so they run only when
-//! `ARENEON_REQUIRE_REFERENCES=1` (`make native-observation-harness`); the harness logic itself is tested without
-//! them in `src/harness.rs`.
+//! difference in every comparison. These tests need `uv`, `node` and the built Showdown, so they are `#[ignore]`d
+//! (they show as ignored, never as passed, in `make rust`) and run by `make native-observation-harness`
+//! (`cargo test -- --ignored`); the harness logic itself is tested without them in `src/harness.rs`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,10 +17,6 @@ use areneon_observe::harness::{
 };
 use areneon_observe::references;
 use areneon_observe_core::View;
-
-fn enabled() -> bool {
-    std::env::var("ARENEON_REQUIRE_REFERENCES").is_ok_and(|v| v == "1")
-}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -51,11 +47,8 @@ fn slice() -> Vec<CorpusFile> {
 }
 
 #[test]
+#[ignore = "needs uv, node and the built Showdown: make native-observation-harness"]
 fn every_reference_agrees_with_itself_on_every_view() {
-    if !enabled() {
-        eprintln!("skipped: ARENEON_REQUIRE_REFERENCES is not 1");
-        return;
-    }
     let root = root();
     let files = slice();
     for view in View::ALL {
@@ -70,11 +63,8 @@ fn every_reference_agrees_with_itself_on_every_view() {
 }
 
 #[test]
+#[ignore = "needs uv, node and the built Showdown: make native-observation-harness"]
 fn a_planted_difference_is_found_in_every_comparison() {
-    if !enabled() {
-        eprintln!("skipped: ARENEON_REQUIRE_REFERENCES is not 1");
-        return;
-    }
     let root = root();
     let files = slice();
     for view in View::ALL {
