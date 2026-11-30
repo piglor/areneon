@@ -1,0 +1,1133 @@
+{
+  "adr": "ADR-033",
+  "corpora": [
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b00.json",
+          "sha256": "a0600faa80709e541bc66fe97749ff5259b3744d6d3ffc80fd05f6c5cae4756d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b01.json",
+          "sha256": "283d19e3f42e137a69dbd908b2b4fd17a71274389b6e2c76b6e8d779a7047481"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b02.json",
+          "sha256": "5b4b59ab314038ed94c3f3eb2ac64b6282f488e5b5f5ddee2f615debfe42b627"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b03.json",
+          "sha256": "f42030b731356600e16caeae8a8eadc03bcea1542fe071a89cfb51aa8d03335b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b04.json",
+          "sha256": "b5b4e31156e30bad9a073283212265e13294f3055d98e40ba8f63c4e5c3986dc"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b05.json",
+          "sha256": "6b2197eb45343e059b5fc40c3f634dbf4255b456cd21601901abacfff71f9894"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b06.json",
+          "sha256": "6bb04303ef7da8d623aceadb2ed39810651e5bcf790f4ebf75c8e622c4ae17f7"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b07.json",
+          "sha256": "f81c2bc6a07709070a8805d69c61b40b194179a66249373871749ddc94e93df3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b08.json",
+          "sha256": "703c48abad3dd5baaf7bb93b396c5c71b05b6ca7eeae473b30461a3f4c85bf3c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b09.json",
+          "sha256": "4473d461a27acf88ecc3765d2a89fde8bb1dea1177a426750f5e746a6641d3c8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b10.json",
+          "sha256": "32fa3d881ab3e8757bc117e31970ad34be849748067a0f77c3b457584fde22e5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b11.json",
+          "sha256": "1a00165aa8079ecc9ca3c5faa6ef11c79580b8bde3bf2185b1eef38f1df8bcd4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b12.json",
+          "sha256": "0dc2f50af9deed5481d7c9d768084dc0d4ef99c7cb4577039b9b7b040be26778"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b13.json",
+          "sha256": "ce21f8dec50cea429bb654dd4589996bd2bcaaf9944088fdc5c7fb99c0a4ec91"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b14.json",
+          "sha256": "6ce030f0cdedd422e0e18fb5a38e05c503bb19889b263aed8de2fbdad5591a04"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b15.json",
+          "sha256": "d2b7909727c8eaf49dc3c06b55b4985a8ce68710e0c1d3d2f19ad705841bc988"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b16.json",
+          "sha256": "4ac04b3e266c6eac4832b61ce94dda8ce7bbd39f835b33a0e8d00c13673c0a8a"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b17.json",
+          "sha256": "fca829473255b74b9b7f11b81963e3282237395ca21dece0c50102454201402a"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b18.json",
+          "sha256": "a4d5bb7218d38caff70d7e1e5348d8d17415f07cb38d3efcabe39bd0e1cc1fe4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b19.json",
+          "sha256": "3fe40bd8ac79a5e00854ccb908aa4714b8ba46f941df4247807fb0acb0a3f4cd"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b20.json",
+          "sha256": "5f38019fbcf6b3dac713a9a4f4c828256e2cf38fb4fc8a8e13cc75a734677a7c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b21.json",
+          "sha256": "51e21045e1a3062259da5fbb0ffe558c2d9a5ec89a90752c2a807c1a16ca106d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b22.json",
+          "sha256": "e2a17317587f22430a4afdfa1046e6300852c23878d9eddfbdc31b11d342df08"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b23.json",
+          "sha256": "df18f0229eea6b10bbfe9e76a0dc3567c6739d490955b10b47924c45f654aa27"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b24.json",
+          "sha256": "ceab04b1c077c3c755472b558c29b0038d3305f93d03f0c4d7269a66c874da56"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b25.json",
+          "sha256": "15f6bf48598710d4cbc07d84c3f45a0af9c19eeeb9a344ff751951119d0e47fe"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b26.json",
+          "sha256": "bf956a219c4ea3d4a51912bfeb4b29949fc84238c2525d75b2b4615887ad8ef5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b27.json",
+          "sha256": "886eb085bcf56eb19b995e28d4adf591fc08fd596361ab47714f51a14f9c7520"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b28.json",
+          "sha256": "86920693387beb378a9cb4971c0dbee2d6030c2794dfc57da1c59f12f04628b9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b29.json",
+          "sha256": "b7a3fae4d945a295bfe80c60f65eced5ef504e043e4c76f3ca4767470ff0a053"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b30.json",
+          "sha256": "ad31048d20b9523d7f51b83058b6cf9dbe694ebdc9c36369fb2c2e90d12d87b9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b31.json",
+          "sha256": "01f583346ddb9c53b9cd98d42f969a5c4ccced185b9ee9800bbd7314d081ab1c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b32.json",
+          "sha256": "6cdb1113747d4c935ebf4159e185c31d325f5106f5c26e6b045a4008a41433b8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b33.json",
+          "sha256": "aeda5222574276f5247a489adf958c27f2d3c0ad156806281461f646e0564249"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b34.json",
+          "sha256": "859f508936fc11d83fa56721592a912069175f4e0b92eed4b680285f6c65855b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b35.json",
+          "sha256": "0140c3583e65b94ce0d2b1b349a04b6cb3f6ad459e59c85d6ab28f01ed7b3d4d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b36.json",
+          "sha256": "b5c3a45fdb465557050ec8049e5daeb973fd73030ac1c5f976a607e8c7f740b9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b37.json",
+          "sha256": "f11cd0f6b3b408c7543c4d00d2978fd6ab3f475c6738c8943fa75d8333245b86"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b38.json",
+          "sha256": "c0b3427f22181a1cb8876fd3f0c203a5203aaecc8539173fbf109f69b5fc4fc3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/random/b39.json",
+          "sha256": "7ed57c1bf8edbb3e78aa09c678379c7ae84bcaaff57c2c4e9f4621c0b9ea59cb"
+        }
+      ],
+      "kind": "channels",
+      "name": "random"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/unavailable/b00.json",
+          "sha256": "d526108930804129aff52849efd2bf432a229692b0017ada87908e99be3a37d2"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/unavailable/b01.json",
+          "sha256": "447dd363ad9d2378bfba78013dc18433e599f1b05e41583aa1fa93f7634c5325"
+        }
+      ],
+      "kind": "channels",
+      "name": "unavailable"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/illusion/battle.json",
+          "sha256": "332b6757c81beb62b817a4593a9c83bd3a8054ac28c159050cea83baaa74352d"
+        }
+      ],
+      "kind": "channels",
+      "name": "illusion"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/transform/battle.json",
+          "sha256": "47f1b073016d6adb7cbefab8baacbda8fd5a6f539e7e66bc2eb1f42cd1c28995"
+        }
+      ],
+      "kind": "channels",
+      "name": "transform"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/baton-pass/battle.json",
+          "sha256": "fba6b07d9fe70e017a9f54e3cd7dee837bcc47664942b76176ed498009597f6b"
+        }
+      ],
+      "kind": "channels",
+      "name": "baton-pass"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/fling/battle.json",
+          "sha256": "69ed40c7f2e6261bfa77c557f3bbee7793096b3c204eda7235b37652c363d705"
+        }
+      ],
+      "kind": "channels",
+      "name": "fling"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json",
+          "sha256": "78393060235578392ffa998abc752aba9c017defd7d6aa9a61d6e3249daede1e"
+        }
+      ],
+      "kind": "channels",
+      "name": "revival"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b00.json",
+          "sha256": "43a223242515ed71a32498a0003a712887e3309621481272fd49d556820740de"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b01.json",
+          "sha256": "4883ce2de57bdd1bc334dd74188e704ca0eef2b660c24b68b7e37a57bc994e8e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b02.json",
+          "sha256": "0b0ddacacb95264abfba5b528acf3ab250bca1bf75a718865a9f33a05e568b87"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b03.json",
+          "sha256": "67eff77482ce310031f28d1dbbaa61efc2cd7c9a0ad02bb73ddf89bc1cc05175"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b04.json",
+          "sha256": "9d1898dae9118fb18980b2e48c7025e78377f0616312a399e737979369ba76a2"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b05.json",
+          "sha256": "7153fa0ab1484791749aa8ce2f2e23f2c76e9201af8afefca91d425e15d72f7c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b06.json",
+          "sha256": "6b93adcc9892af8b3777aac389dc4db1428c4303423776729663160808c22e14"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b07.json",
+          "sha256": "bd32ccf7708550108af06cb304c07fab05895c61368b994d694d3f09e85a88aa"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b08.json",
+          "sha256": "9d7b27efc2140463211164d050e2e7616ebf23918c9db80c24d8a4687bfac90e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b09.json",
+          "sha256": "9bebef1f2259e153cb37cc6bbe335ef0f2578bb1fe1b80c6270e2ba8a8ccd6b9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b10.json",
+          "sha256": "a36805ac4aecf5e1a958f211b68ee2a71089e570fd937cc90ced94f3ca4e0ae8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b100.json",
+          "sha256": "82e9f3960ab0ee29d4e7e3a93a22ae072619f9209cf2e3cf2165ba6a4e72125f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b101.json",
+          "sha256": "bbe852a64cdb4ab9e754bb14cfd8556417ae7cf0895dd4c16e712693e8f555f9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b102.json",
+          "sha256": "a8a0f97af5db42175182a8cf613c8337baf33d3820e8538ccde89322107eb647"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b103.json",
+          "sha256": "e64ecc33604897bde48a1ee0319a290d9eb1d80fce5a36fe3a0fc45203555190"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b104.json",
+          "sha256": "88439edf16883a35ba08bfb8f27b53a5c35dc070d99a29a03a2b63927b9f7e94"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b105.json",
+          "sha256": "f6eab5ad0489dcf8bfe6f1413cb4f3778dc0635893cf90c8afe496ada6b62064"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b106.json",
+          "sha256": "e265837333f104514e119de5c2c30a9d661422431f701c631da1f353f7e0a4d9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b107.json",
+          "sha256": "c156c6dc059d5dce5c88fab21d5656f7522a47e4bdd0498027119309b9641c81"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b108.json",
+          "sha256": "1d05f1bdb90383479254f5efda0d620763d312c36c781e24698b5e88112810d5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b109.json",
+          "sha256": "0485cd4aac9789529c8af7b2b584ca22d397d87bf1e2ad4b7994090611d2183d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b11.json",
+          "sha256": "82d1672fd47b2ae6ada7db7975317d520eac3bff350abf6598b8232e3fb94f40"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b110.json",
+          "sha256": "e69154d776813059a6d7c1331c5650fa1ba01ffa5ca9e9ac24b9f12d02cf8877"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b111.json",
+          "sha256": "6678564ca76f1c3b254aede18670e26310ab3ba817875804588604e252b28347"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b112.json",
+          "sha256": "cfb43d4b602bae60cc1aa315eb36ba370cda15352b58289c21ccef070027f291"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b113.json",
+          "sha256": "852aaacbdac2f44b4afd6b5b22ed5fe5769324610044f01b8edcd93ab9bc44d4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b114.json",
+          "sha256": "772d9b45be8faba094df28e1a1f7862bf9a15db3bb300e9348f0774023255503"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b115.json",
+          "sha256": "3b9c7c1a504455181c9d991cee11b9b7296b71946c6d0f275906165c4a233baf"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b116.json",
+          "sha256": "eded9d85f7486e4444f7f80993e0c9281262e8cef0509e8e63b7abf3c4aaa5b5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b117.json",
+          "sha256": "1bc17f339edf33d430d4c2fe890f1dbaa0a795c1fdef2e989776a71fa43dd94a"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b118.json",
+          "sha256": "85a94453bd2ffee7c76577f761c1dfd696ff3c498d4684e24cb145309cf36af2"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b119.json",
+          "sha256": "5f6b22408a78cd180bba02f4e80d169861ffefed3568b58f6dddf5993bb45fcf"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b12.json",
+          "sha256": "5f8a8aefb0a741c90958fd72df487d96b431932627ba59e98e89d9b8918a6709"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b120.json",
+          "sha256": "28b80d5ee52f20a6400b5edaa4fdec785b9e1c3cab810beb3d7211c37c4e461d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b121.json",
+          "sha256": "687d90210a07bb2fdc60e932be4061bcd47f16f495b1454a9069c8dd788e8d65"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b122.json",
+          "sha256": "6d4feae80548ec60877700a7f7db14b31b4a5ce65a0888ac57e21f5ae1656d17"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b123.json",
+          "sha256": "ee04f37141ceb15349e987fc38d5b12bb8279cf41a741a3b2e0e6527307c8551"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b124.json",
+          "sha256": "835ea4bee0cb74aa4b0636af935b1f00bd113b06996d7fef8136dc135c1d8f37"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b125.json",
+          "sha256": "4231f7bf1abe22dca468e763ae78679312132dad659c6b4fe589e7695bc1620f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b126.json",
+          "sha256": "f0ce95769c04ab691715f8300b79ab9516df9d5b46b2c2c3320909a7852e0eaa"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b127.json",
+          "sha256": "cecced44c8045ed53e06f6c00e656e2fb852150cb25e873410a07d28370a14b1"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b128.json",
+          "sha256": "bbabca7eee20bad20ed4c8ab2cc14ce86808537c7cf80c499ee69be603fc636a"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b129.json",
+          "sha256": "783434ecb9a2b6ed18c917778a22360eb81e7924481d781f23ac7864ecae0a8b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b13.json",
+          "sha256": "2eb8c53759f6fa7f44219760778d7af6ec555a16eeecde80903f3ad1aabaaf51"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b130.json",
+          "sha256": "89a369cf3c387b19eaf318085a744c0f4d8ef34639605298cb92c3a273e61c52"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b131.json",
+          "sha256": "f14001381ed10999d42d9947421f2748cfc385c000f4420e08ac263ffbeab63e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b132.json",
+          "sha256": "bd32a819c94a5df70f4332f266baa73d45b92258efdb41b758a58a59b875dd3e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b133.json",
+          "sha256": "450b83f4415a2ff953e846b4d4ec2eefe134d91045147d9f814092ec9e5e8814"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b134.json",
+          "sha256": "b927ac7f705908ab46683efc41db7f3af52b114ffb0c516bdf07cb7a2283b35d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b135.json",
+          "sha256": "f5251111ad7ae56b02a878eccf4c6f6ebe80b0d1c996c941ac094aa56511a1b0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b136.json",
+          "sha256": "536bad2ecaf657ee8a96644ac818107be541c808e928973dc92fcfdb74c87c92"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b137.json",
+          "sha256": "511b8b926ae5bbf24b8ede1233bd794c8481f4209a4c7024b981e3e8cf73c81d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b138.json",
+          "sha256": "d05eea800604000f2ad3e1cb22337bdb0a5a7691a1ec85939ffdbe5a4750295e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b139.json",
+          "sha256": "95f21edb697b6e25795c7a02f4b3b8313c6a4fee80057b48096d33e55bfcce15"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b14.json",
+          "sha256": "3a5aa736a4e0f64d33c904a16e1a2c39fb5c6d30b756602d3309425d13bf0691"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b140.json",
+          "sha256": "885c52a2f50d13e951a5a2c317e1f0e98bf72361e9ff5e73963d2f3a2f49f25c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b141.json",
+          "sha256": "2275b52626a9a4d8f5815d74ad21051ae296b4a5f44edd13570cd9b4f9e67909"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b142.json",
+          "sha256": "a079389af34435af3c90e3b1fd8e027b9857289e2ae5e75b108504e6ccb3a1de"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b143.json",
+          "sha256": "89d80c8ee3c4f3526bd8ef8536d17d156150915c50ee60815aa6411512fe67ac"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b144.json",
+          "sha256": "e7297743087343f860fb5706462f7e270378668e15b3bd96924f68c797ea2010"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b145.json",
+          "sha256": "1edfe47fe067592c5893bef0933d80b2630439a846aaa569c2c51156919e31a6"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b146.json",
+          "sha256": "28555be273c284703014e8ccc18df35685e985dce3225ff6ee800ed2810a7360"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b147.json",
+          "sha256": "114c158c8123c226d58d5ede5a8f6d7392fdb388fd1296e9756912df5971cadd"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b148.json",
+          "sha256": "a15f0f939b658de1954592ef1c637a53a200ae6678879a3f738e66f1dd875ed3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b149.json",
+          "sha256": "32379125ca88aaf7e525011a3a6bde34804d2b87cbf71df55f00951d5ec2ddea"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b15.json",
+          "sha256": "b8ddf03e92dce7f0596213c6869dcd983e86803fd210391da3370940c0daf757"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b150.json",
+          "sha256": "989f75169f91af7e55bb890802bb371bf33be816d03a53c313c967d977c55843"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b151.json",
+          "sha256": "5d4da8d927df065a563f26802db4e2f9cd6c23258945fff1a36eb94c33d62aa8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b152.json",
+          "sha256": "f690d2c5d115df8c777fbf3ee6b0d0b6bdb9d2c042a96cf7f5c830882e09b7c8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b153.json",
+          "sha256": "2352c48d3db3d6584a0d726ffa7d9ddc941715fe03462c1e311e8cc25884bdef"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b154.json",
+          "sha256": "cac86a9bfe854b3fc9b09fea9eadc10920eee8c9aaaa9e9a4cca7a2364e487af"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b155.json",
+          "sha256": "967a1563d6d6bb9340de927577d84b116f803ccfb0879b78cfd504ecd4f15a92"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b156.json",
+          "sha256": "0ef99a19a4021da1d658305ffb688f0f4c830478f5810e8c06d99e6e3de2e7dc"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b157.json",
+          "sha256": "017d3e97916c6134d890e1ddd388a728da68e1833a98c3e5e002251a941d5651"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b158.json",
+          "sha256": "e17dfe8747a3061d511d647049e91a7df4eac204d06398928cd0d86859144c7d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b159.json",
+          "sha256": "bc4bb77474aebed4a61ddb1f2453eea91a0848b3e3ac684b376a7130fff1e50c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b16.json",
+          "sha256": "a8a6bcb76f595283d68df7fc0e72a57eba5e1bcbe60de91abf4e33216aef699f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b160.json",
+          "sha256": "1d0e92141758670714ce805c73f86a13ad64b30ab1d850e267456480ee907b30"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b161.json",
+          "sha256": "63ad3291fc321851fc8d85a2aa45153ffe6f513c6b7e55c8ab9eab1030e14cbc"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b162.json",
+          "sha256": "de3cf40d785d13ea62088395b999fb608e03033ebd68ffbb9f4bd394b4b62bf2"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b163.json",
+          "sha256": "1aefe0b46acf0faa1ca8e8f1ca28523d7630fefb64385bea92bcd81f0aef095e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b164.json",
+          "sha256": "94142dbea256b2eea02496b04c1d8aa15619ff53816302af1d36b9ea8d5220b0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b165.json",
+          "sha256": "086fe63a6bb9ae736f7f3cf111e592b5d0da413b4af32c7cffa0527133d1fd15"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b166.json",
+          "sha256": "cce037a121c8bd2da3037f96abf6d6ebed2ed04e0e60cf093b0596fa0ffbb31c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b167.json",
+          "sha256": "5c8cad5718e4b4e17343cca03f20e170c5b58619c9765ff0062a425101912a49"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b168.json",
+          "sha256": "78998c3e14747abbb9c6953b6ec71dfd351b1c1dceb4a0b5d4d4eb54356b133d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b169.json",
+          "sha256": "9e9d6b943a99176384cd1dbeeddb852e91816191fc0ea8a44965c5f7a83eb8a9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b17.json",
+          "sha256": "32555066ce0b3161aa5c68f1261fb286ca68372cca08401b4335f9c5fd3c434c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b170.json",
+          "sha256": "5bcd9482233dfb58a60cbb25dc9a8c4ace5df45b9c4cc4fff8a6d9cecb44836c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b171.json",
+          "sha256": "ec21683ee010105c5a00480f3fb410d23e07292ef54723e232968e4537fb6e65"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b172.json",
+          "sha256": "4a0c7c2a9ba713a2efd1a9a6b2ed9038c1f51e97d1dea9c92ed449a11ae67886"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b173.json",
+          "sha256": "93f92bc0c876c02b21fd0913d645dab18006480a880197f9cda2995a015abcbb"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b174.json",
+          "sha256": "9d49586cb14cdd66fa2d92bf58bbe883799842ead43aefd795b4f4789bb3f217"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b175.json",
+          "sha256": "d9f385991b0849dec241141c703a5beca01e351fa6eb3495d6fe16b84363a8be"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b176.json",
+          "sha256": "8455dfed402ab3fc8745e2663311d64eeabb8425b12d6ae4d8bb009d98f720c5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b177.json",
+          "sha256": "951b01b53ed71f9d04c35c36d9656f99f3cb85bbcab16459e68c0ac47c3a9645"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b178.json",
+          "sha256": "cc0f9024e5dbfe05d9a77a85777806eca6c74b800877553cef4d18f37d155793"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b179.json",
+          "sha256": "145541a275bfe422f2a440f9482a2d032a12057cc374fb6505683ee83a191c69"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b18.json",
+          "sha256": "a4e55da276117cee4409e5a5aa14a6378c0eaa1baec0e115520383489ce574de"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b180.json",
+          "sha256": "2ed1be93db4475482e871562b6b90a5c4cc12e44dad83064345e03eabfc59872"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b181.json",
+          "sha256": "d10b378f4055b5a13c623c9bb860abb240afed5b9960df205c8531c1e85eae5b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b182.json",
+          "sha256": "a0fe49ffcd2a53d04a464dc59dc53b42ab8bc54349249351b370ce03dce573c8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b183.json",
+          "sha256": "af1e8913daa37910161c9bc3ede257eea56bde5c95930e400bcf0204070d8e85"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b184.json",
+          "sha256": "79e9534bd96aafebdc3fca29a424e2696e7fd3f720fe51d6161e7310ff87b1f7"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b185.json",
+          "sha256": "01dc47e21fe38ea0bc571f01d30e41b4b0b07902f4dc44335422a29893977ba3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b186.json",
+          "sha256": "b3f5a6c812608fc1667ade9ed9b72d8144fb13741b56c5eeb6b78a057e500118"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b187.json",
+          "sha256": "2ab6d4a98852edf08181f60716d513274d033ffb82077d7764a32de1df13c592"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b188.json",
+          "sha256": "a0392b8e27bfd1b490b7dd8d6bbbcdcd997a9bfe128b1215c1298515402554fc"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b189.json",
+          "sha256": "7e3fde73ea20d2f56b4506c49fe9c2e866e0964b41dba646ae352eaf90696f79"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b19.json",
+          "sha256": "63a4a56fe897795c73e2ed782532172618af1a922c3263e94d205c192366dfd0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b190.json",
+          "sha256": "f7a6b15c064c124cf5f5de84f55f9f71aa91e7eea9b78fbe653c6fdef603775d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b191.json",
+          "sha256": "46191af99573b6b103b5ed088b259c8146068c961136717941774ed04d190fbd"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b192.json",
+          "sha256": "ca4aa1be85cbcc119a2067ef7f7ba4064795c634a3413f37fe7f5fe50b3039ba"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b193.json",
+          "sha256": "7d54c133c355e0d50c9d3e345b5bc5f2d46cb5cd8ea0a0725c428a59336df5e7"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b194.json",
+          "sha256": "725018e9ad78a966ed8136e871b36957def36fdde1f5e93725945de6b243894b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b195.json",
+          "sha256": "c9b850139a19a55096d6e3f88e1d303c1e4312b0a7bd032f0f3e13c4b55f652e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b196.json",
+          "sha256": "909aab0e69af9fcb1a2db4c4906acbd1ef4d7461b08839cadaad6bcd8fca95ab"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b197.json",
+          "sha256": "d27e5ad624a3023b044f6acc98954f06452493d0bbf31713dc31e0fa94bed56b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b198.json",
+          "sha256": "8199dbd1aa24b806d95b1266486b0b850d812feac5dd0efc093c9bbc810bbfa2"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b199.json",
+          "sha256": "139f3ea7fccab1ce54d0cc8be220e2c2732cb3b62ef11508b707792ea47dd435"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b20.json",
+          "sha256": "f3e651b05ae15cec611797432b6c98b9acbd179f5b9a195047ec0de65df56595"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b21.json",
+          "sha256": "369cd079d358a606a12103f84de793d884cec2a2a0c20644286ba2166f942480"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b22.json",
+          "sha256": "22438204e6beecfa16ceaf56062c07c5db90f6e2029bd355ab7c09701922fc96"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b23.json",
+          "sha256": "56ca2e2cb08d098fcf428b1069625583e6de6e1b5015c2068dc54f1520a7f79e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b24.json",
+          "sha256": "12ee0271028b9cf7257bde92ecab395665ea6ba75975a73c07de330852721240"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b25.json",
+          "sha256": "e79bae9939c41b4cbad871dcc12dd40183133ef2b0aff6cc3096cc2f68dd48a8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b26.json",
+          "sha256": "bfbd23a6ad5aff4807f90193424f231915ba7a3edf77f18561f33e37b4d0e2f0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b27.json",
+          "sha256": "f22834526cf9d5aadff29cba5fbb99db443be09e8699293da745e7d8e9dc5277"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b28.json",
+          "sha256": "7cc509ebe20a23f78e7bb570bf2462ed711434c89cdef1881f6507d975ae09bf"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b29.json",
+          "sha256": "88f99c844dfb11cae9f4da0106d1cd08112a10c0d18787652fa8756eb4548b52"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b30.json",
+          "sha256": "a7987c9e7efa6f3060e9cf3bc0b0a9283eb88588b3787101e1eb3a918f6098fe"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b31.json",
+          "sha256": "5d4eb73f1ffc009014368a99450dbbdc601a2e0429123c0dac54ca8ba92d1706"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b32.json",
+          "sha256": "0e608da9dcb124f08b05795ea11569d5a5829f214f71a70dd6e91512dc369ed1"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b33.json",
+          "sha256": "cd4d1f56efac07fb12b9b3a3e142a1207e6f7cc4b90c3a88631ffaa36dd466d1"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b34.json",
+          "sha256": "02eea1b45696ede93f228c5f82491ad0b9eb9e407a1fd686df564a0e2f5a2dc7"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b35.json",
+          "sha256": "5f5bc1c6887e8de2f1b7c0b205f571524e9ff5f3f8188c91bb06972af61fa8d3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b36.json",
+          "sha256": "e4907dcd751a99f8148e816ca9f4747cbd6d289abff6673e644bd9b1926c852d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b37.json",
+          "sha256": "9f9715d1ecc841bb2ab96d0febb7872c192a9338c2d118f5e807ba37c137daae"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b38.json",
+          "sha256": "cc42fcf9c77198d772b6a954fa197d15475cfed7faeb6bc4cf951eab0d2ba538"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b39.json",
+          "sha256": "6ae49736949a058df14aedf7fd3d5a92b20b7266283a40724a71d9e371995e6f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b40.json",
+          "sha256": "1538fd0581aaaff743212e3cf5c930230c70583f87efe514b6cb10334f705321"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b41.json",
+          "sha256": "2f16e12d319d72530df6c3ef632c0832f022d1c9f70097d4ee01179152c99744"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b42.json",
+          "sha256": "a8d5d064dbe908d87153f94b1ac1984fc69a6b0d827a9c94a9aafe94f78f7f93"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b43.json",
+          "sha256": "35da22eb87ee7ce366c3eb6254833b95f85e57488034a2d7958943e340a06be4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b44.json",
+          "sha256": "44913f0ca8f8b2d92b721811d26db6e67e89c5d7e04b2b4c5e3e75f6535e4420"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b45.json",
+          "sha256": "aa07f01f67988c3dd3cef1b3ea98b17a4ecf8be0fc87a8d5ad821aa18279a43c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b46.json",
+          "sha256": "bf89eac64ebd97fcf54b9b64fabdc4c8a81079f62827e730dbae6c2f189e5a31"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b47.json",
+          "sha256": "bf94720c44500a272e34117b37280e460ca358914b07cf72e259ba51e666673c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b48.json",
+          "sha256": "0bfea1505055a700261c775d34f52c9fd5b5a8c4294007cfb50e8e6016a360ef"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b49.json",
+          "sha256": "6a7fa06aa094c7213a07255e4539b86181e72a9cbee690ee114ac39bac49e26a"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b50.json",
+          "sha256": "999ba27b3cad19ab2528a7e24b31f530216e394acaba605e4bc930f0b1e36a98"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b51.json",
+          "sha256": "dded6c4256b3f97258c5555846080efb1668e4cb459e9695af3ba4b599c88be9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b52.json",
+          "sha256": "25629018197b838b5c6cabba890afb74005c035d7cf79a94fe61a07ef4793279"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b53.json",
+          "sha256": "e39380a5f03f3e2237c317c8ad24e29bf10afdce4495fb9b7c3d079a3e760cd8"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b54.json",
+          "sha256": "89dc1b8e070b6da16cbcfb636f85748d3e105f679d1c83661c76396ae1f661f3"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b55.json",
+          "sha256": "f02ff1c2da0bef87090f5685dc9ac78dfc3e1243b6b3e4ddad76caf839d248b4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b56.json",
+          "sha256": "725210647f1fafc445da3a8a76ad6c6d1851ee5798de9c73d5f2a589d8a37aa4"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b57.json",
+          "sha256": "8a2e0d0e40f860e189f75a98cdf7dabe1082920e8f6f1e6c6b412a6e149cfd9b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b58.json",
+          "sha256": "7772dc67dfe23787c3c07c86bfdddefd63e34a6153851a383afdb0be87d4f340"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b59.json",
+          "sha256": "f25bf8f71cc5797a8a327b66012db4df2c40c89600bcbb48d499ac56fc68dac9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b60.json",
+          "sha256": "f33591abb45fe576e2242639e0faa74e29ffdc3467c58d3c1b944f17e95a8427"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b61.json",
+          "sha256": "bc5c2170c155696a16b40df68eb0e621a5ed8fed31aecc055e563f53cd25a393"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b62.json",
+          "sha256": "a6c67600223b6a146c48ada86d1aaf2c2676733fe88d3eddfe83b120e363eaff"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b63.json",
+          "sha256": "4eb7ca91aacccd4d9804a84532bf8ec6c4f4ea59f6ddb7fcf6e7dd55a94bf883"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b64.json",
+          "sha256": "28a46b369c39acd73924d0b786fb3553d787f5d574d8d7875f6195202766e825"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b65.json",
+          "sha256": "a9b002521a532c4c5ef5043b08244b42f9acc49051aeea6e6fd8dd6a53916186"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b66.json",
+          "sha256": "9e348517d4a615dcff5044d94c1aa79f0a6e7654526fb5846ae42f878814532e"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b67.json",
+          "sha256": "5e962a6516ad6570db521167d427d59286f74d3cc7dafde196f7228611165d7f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b68.json",
+          "sha256": "975165e29c7b1fb8122278ec3eb3946b9021fd1b92357b5f731f933e440f5323"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b69.json",
+          "sha256": "2e5d3884192863aa124a0c9557929f34b585264301b3caa6c6dfad322f13cc53"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b70.json",
+          "sha256": "a57f896313df4948e04be9242453c9c290a73b2c905a46117fef483e50664cab"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b71.json",
+          "sha256": "50ac7fe1fa0525c693d75fbfdced7b04fa8f551557bbc2ec60b9a9746cf8db0c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b72.json",
+          "sha256": "4cc5b191c02b2b226c9df428b445e69f30b490ec80bd6941c86c0541ddead20c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b73.json",
+          "sha256": "b59a05ae970ce42c0414489c5cf0faff5c2df5a9525a37ebefd8fb0283b303f0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b74.json",
+          "sha256": "84fd7c184ee28ac66486ed8848b795053778517b7e9e018e58ab180edd9f788d"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b75.json",
+          "sha256": "7e7aaacfa6b7d0451ee0da1c4f36a35fb08a3120096b59995871620b5ab5d0d0"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b76.json",
+          "sha256": "ec63d9084e94bc7fd2b2548622749f2c16cb20ec2ff0638235e9e31c03f1d857"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b77.json",
+          "sha256": "15eb3430a0345852410f288fc8c90a2a3aad02b2152fb96d98b37418ffe97cea"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b78.json",
+          "sha256": "e89e8f7549399acbb65a1b29da0f3e17fe8a7c7cf81a2585a927ee83f9310e44"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b79.json",
+          "sha256": "d90694f57b46a62d0f25596497bb70e8a93e997cf4a6f57872f9f36b99b6e822"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b80.json",
+          "sha256": "0abc0f1d7e757b16b4b3b00e480cc35e1c50b563567f1d83bf945aa9d77d5594"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b81.json",
+          "sha256": "4326ecc7555a1af612f9ad1f6ebce64ca6dfaa82f3712bf3a189982f91ac60b1"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b82.json",
+          "sha256": "db375d288985f26a3a4e20e6868ee8e3ed0e781c1e09bd3fd8043b01b3b31394"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b83.json",
+          "sha256": "305ec917ac4384b06b6a9d572a88113ea4cd605c3ff2dff022de83f6da3a8990"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b84.json",
+          "sha256": "09e5e88b4e9166ed2ef3cfbeae172ada81d5c38e0c4ca1a3416e9489e835d58f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b85.json",
+          "sha256": "0aa6373a51b3907bd7310932ffbe4d004ec87a297f4c9eea92e900f26a0ac8dd"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b86.json",
+          "sha256": "462a2ae688e31e7415c48b48ebf2190c0af5cbb51b25b8741aebd9da46bfa37f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b87.json",
+          "sha256": "0092c95efbdf9cffc0c57512b5db16f65a94c2cfbcc9d345aa514e9a654e1c73"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b88.json",
+          "sha256": "ebd0908ee5ecc245045c203c2d1be525c0ab6e677bd9bd31f83ec13bdad1c261"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b89.json",
+          "sha256": "fc5e8ef7db8ea1c092b1239639b489e869a34d5fced894a1b8e3cd482df79847"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b90.json",
+          "sha256": "b61e88fefd9009f8b4da19c0a5ecf30cff6a50e4da12f4162e2e566229729d68"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b91.json",
+          "sha256": "17fd76c827bfbca0094eb7b0a94643af7d4385c2c5db3c5277df72564c81cfa9"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b92.json",
+          "sha256": "c6c550c8e8bb9d93b61241bb94fe93c1f7a22c801edb18aa03d5e26356ef48b5"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b93.json",
+          "sha256": "5890ac8ce094ad860199208c436ef00919581a6849247d3fe8aa5ec99b7ec8cf"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b94.json",
+          "sha256": "8bc79e343ab2a2add8cb4873b11ed241f216a2162705e397563ebbac2c4c0559"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b95.json",
+          "sha256": "6c9d04a4f05f7c715cb05c4c885def58c76be4b796c355472f6abf2d17914934"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b96.json",
+          "sha256": "0bc8955c53bd3e8af32240b2edafa7b74aaf5de5727659ee106744163480f633"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b97.json",
+          "sha256": "6af71214698ce5608a9f967605d4ea89a5211bddf845b0ecfa58dce931ddf583"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b98.json",
+          "sha256": "6c2f495aba5ebe18e4c191d6fbc30c56c36ff4ec172b6af02f2a17f5e6f55f47"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b99.json",
+          "sha256": "e6b37cb7764d9668632a4ea11a223f2bdf2ee9c5a8487e3788ade971b0efc96e"
+        }
+      ],
+      "kind": "channels",
+      "name": "search-fidelity"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/baton-pass-p1.json",
+          "sha256": "983ffcdb9bead34631ecda9171dfa61f9a7c1d373d1c1d7e9c6b725240ae475f"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/baton-pass-p2.json",
+          "sha256": "d972f2c7d959435822d6f6e570519c5eb021873e91fd35aa500fb491b57594ee"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/baton-pass-volatiles-p1.json",
+          "sha256": "c03f492a8101d2127e8a97f781c33a8850b85c5ead2b6c6f57790153ccb443ab"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/baton-pass-volatiles-p2.json",
+          "sha256": "f6cb53f80d25924e58309294d38eca172501711b468dc8aa75ea728c7749231b"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/fling-p1.json",
+          "sha256": "207e7b2f40026dd29db023999cb968036c7e334e924c2504e3e84a57013d8405"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/fling-p2.json",
+          "sha256": "bc53e8e379b78b297d09bfc2593fe92a42cd489fe930284099da0f980c02a802"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/illusion-p1.json",
+          "sha256": "9765798de56b66a57e6d6310dec5ae6886c88c576efeb9c66a6ebb0302c05036"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/illusion-p2.json",
+          "sha256": "ad4fa243ff10e79df82dd02500a5776728e780e58eee119d37d02d15582de8cb"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/p1.json",
+          "sha256": "124b36b9485adb85c95823eb81cd294ba6415d21a2f413c7961e5b155ae0fa29"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/p2.json",
+          "sha256": "17e68a77134c15ca514d3acb4af770db52a4d3efc0ceff595a555454ddd3b584"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/unavailable-b00-p1.json",
+          "sha256": "097b4af08a512e7a52bc8e37796bfe00e4e28dccb2c3bbbf53dbaf6364106062"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/unavailable-b00-p2.json",
+          "sha256": "978d673a767c04d08108138fe3e91e10dc7713282555b87dd2cf727dc295399c"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/unavailable-b01-p1.json",
+          "sha256": "39b51dc6d44ab77de53f6baabd0f5269cf5503003adde26664b9e43674f5c223"
+        },
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/reduced/unavailable-b01-p2.json",
+          "sha256": "5e5fad8f74824efb079864c1ee56619db1e985438f41ad8441a623aef963e292"
+        }
+      ],
+      "kind": "golden-reduced",
+      "name": "reduced"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/showdown/gen9championsvgc2026regmc/a2-pairs.json",
+          "sha256": "1c088e22cb7ad6d101ceafd03ad2a862b4bb4f23a87eb0771f49a6f857758838"
+        }
+      ],
+      "kind": "a2-pairs",
+      "name": "a2-pairs"
+    }
+  ],
+  "crate_trees": {
+    "areneon-observe": "586555d2f376aaaa5f3aaa5c50757fdd8931b8b0",
+    "areneon-observe-core": "10354b666c75affac6d4c1874a9c4c525e6b9e43"
+  },
+  "encoder_versions": {
+    "harness-default": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
+  },
+  "feature_sets": [
+    "probe-damage/1",
+    "probe-damage/2"
+  ],
+  "file_sha256": {
+    "Cargo.lock": "ad0b6fd75820bd3b5d0c65f2b2c7308a4a8f81a4f100d70cff76b02d749f11f4",
+    "Cargo.toml": "9731ae76f74742965f871b8f23c5c906c173db6a4bce8c27db0a5a1922f00c85",
+    "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
+  },
+  "format": "gen9championsvgc2026regmc",
+  "ninjask_commit": "18da58a5af85de5731c84e0a65c505b7bd7c7490",
+  "schema_version": 1,
+  "showdown_pin": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+}

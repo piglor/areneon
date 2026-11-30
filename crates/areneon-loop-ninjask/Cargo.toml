@@ -1,0 +1,29 @@
+[package]
+name = "areneon-loop-ninjask"
+version = "0.0.0"
+description = "Ninjask (ADR-031) as the native loop's engine port, and the G-a loop-overhead gate (ADR-032 L2)"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.97.1"
+publish = false
+
+# Not a member of the root workspace: it needs the vendored fork (`make ninjask`), which the root workspace
+# excludes, and the fork has its own lock and toolchain. Build it on its own, against the fork at the pin
+# that has the batch API (63b78909 or later):
+#   cargo build --release --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+areneon-loop = { path = "../areneon-loop" }
+ninjask = { path = "../../vendor/ninjask" }
+rayon = "=1.12.0"
+
+# The fork's own release profile, so the baseline is the rate the fork reports.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1

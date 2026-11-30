@@ -1,0 +1,72 @@
+# Native observation crates (`crates/areneon-observe-core`, `crates/areneon-observe`, ADR-033)
+
+Step A0 (#1590): the foundation. There is no reader, encoder, assumed-set or row port yet (A1 to A6); what exists is
+what must exist before any port code, the bit-equality harness and the release identity. Rust never decides mechanics
+or legality.
+
+## `areneon-observe-core`
+
+`#![no_std]`, no `unsafe`, and no engine, std-shell, network or GPU dependency (`tests/no_engine.rs` reads
+`cargo metadata`). The panic-free lint set is on in both crates (`unwrap_used`, `expect_used`, `panic`,
+`indexing_slicing`, `unreachable`, `todo`, `unimplemented`, `string_slice` denied; the root `clippy.toml` lets tests use
+them): every failure is a typed `CoreError`, because a panic in the PTX build is a message-less trap.
+
+- `capacity`: the capacities of ADR-033 section 1. A margin row that overflows is `Overflow(field)`, an observation
+  fallback for the game, never a truncation. The two engine-bound rows come from the condition export at table load.
+- `View`: the seven compared views (reducer, public, world-facts, history-facts, encoder, assumed-sets, rows).
+- `Stub`: the Rust slot of the harness before any port; every view is `NotPorted`.
+
+## `areneon-observe` (std)
+
+- `jcs`: the RFC 8785 writer (ECMAScript `Number::toString`, UTF-16 key order). `serde_json` is built with
+  `float_roundtrip`: without it `9007199254740993.0` parses to the wrong double. It reproduces
+  `fixtures/contracts/jcs-vectors.json` and `fixtures/native-observation/jcs-vectors.json` (the ADR section 7 extras:
+  control escapes, U+007F and U+2028/2029 raw, a supplementary-plane key against U+E000, lone surrogates refused);
+  `canonical-json.ts` and Python reproduce the same two files.
+- `harness`: a `Driver` answers a `Job` (`view`, `corpus`, `file`, `seat`) with JSON Lines, `{"index", "value"}` or
+  `{"index", "refusal": {"class", "message", "line"}}`. `compare` holds two answers equal only on equal indices, equal
+  JCS bytes of each value and equal refusal class, message and line; a reader stops at its first refusal, so a record
+  after one is a difference. `PlantedDriver` plants each kind of difference (the negative controls); a driver that fails
+  is a failed job, never a pass; `NotPorted` counts neither for nor against a run.
+- `corpus`: the committed corpora (random, unavailable, illusion, transform, baton-pass, fling, revival,
+  search-fidelity, `reduced/*.json`, `a2-pairs.json`) and the jobs they make. In A0 the `reduced` corpus compares the
+  golden file with itself (the Python driver returns the committed state); it gets a real comparison when the Rust
+  reducer exists (A2). An empty or missing corpus is an error.
+- `references`: the reference drivers, each run as a subprocess reading one job line on stdin:
+  Python `scripts/native_observation_ref.py` (the reducer view, the golden reduced states, the encoder as per-tensor
+  SHA-256 digests and `encoder_version`) and TypeScript `packages/showdown-bridge/scripts/native-observation-ref.ts`
+  (the public view, world facts, history facts, assumed sets, rows `/1` and `/2`). The harness encoder option set is
+  the small optionless configuration of the encoder tests; the main lineage's option sets arrive with A3.
+- `identity` and the `bit-equality` binary: see below.
+
+With no port yet the harness runs each reference against itself (`make native-observation-harness`, needs uv, node and
+the built Showdown; its tests are `#[ignore]`d so `make rust` shows them as ignored, not passed) and plants a
+difference in every comparison. `bit-equality self-run --rust` compares a reference with the stub and exits 1 while
+nothing is ported: a run with no equal comparison never passes. The CI sweeps are #1591 and the capacity export #1592;
+the seams are `Driver` (a Rust port is one more driver) and `corpus::jobs`.
+
+## Release identity (ADR-033 section 7)
+
+`config/native-observation/bit-equality.json` lists every corpus file with its SHA-256, the feature sets, the harness
+encoder option set with its `encoder_version`, the Showdown pin and Ninjask commit (gitlinks), the git tree hashes of
+both crates and the SHA-256 of `Cargo.lock`, `rust-toolchain.toml` and the root `Cargo.toml`. `corpus_sha256` is the
+SHA-256 of its JCS bytes; the file sits outside the crates, so the identity has no self-reference.
+
+- `bit-equality check` (in `make rust`, `--offline`) fails when the file is stale against the crate trees, the hashed
+  files or the corpora, and names why. `--offline` skips `encoder_versions` (it needs the Python reference): only the
+  full `check` in `make native-observation-harness` compares them.
+- After a crate, lock, toolchain or corpus change: commit that change, then
+  `cargo run -p areneon-observe --bin bit-equality -- generate` (it refuses a dirty commit set, because a tree hash
+  names committed content), then commit the file. That is a release PR; the heavy sweep (#1591) is required of it. By
+  the ADR section 7 rule every crate-touching PR, lock or toolchain change, Dependabot `cargo` PR and PR that rewrites
+  a golden or corpus fixture is a release PR and must regenerate `bit-equality.json`.
+- `bit-equality commit` prints `commit` and `corpus_sha256`. `commit` is
+  `git log -1 --first-parent --format=%H -- <commit set>` (the two crates, `Cargo.lock`, `rust-toolchain.toml`, the
+  root `Cargo.toml`). `derive_commit` refuses a dirty tree over the commit set and `config/native-observation/`, and a
+  shallow clone.
+
+## Gates
+
+`make rust` (fmt, clippy `-D warnings` with the panic lints, `cargo llvm-cov`: 90% of lines in total and per file,
+`scripts/check_rust_coverage.py`; `cargo check` of the core for `thumbv7em-none-eabi`, which has no std; the staleness
+check), `make rust-deny`, Dependabot `cargo`.

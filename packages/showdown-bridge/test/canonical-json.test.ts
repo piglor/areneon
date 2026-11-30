@@ -5,9 +5,15 @@ import * as requestIdentity from "../src/request-identity.ts";
 import * as rules from "../src/rules.ts";
 
 const SOURCE = new URL("../src/canonical-json.ts", import.meta.url);
-const VECTORS = JSON.parse(
-  readFileSync(new URL("../../../fixtures/contracts/jcs-vectors.json", import.meta.url), "utf8"),
-) as { vectors: { name: string; json: string; jcs: string | null }[] };
+type Vectors = { vectors: { name: string; json: string; jcs: string | null }[] };
+const readVectors = (path: string): Vectors => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as Vectors;
+// The shared contract vectors plus the native observation writer's extras (ADR-033 section 7).
+const VECTORS = {
+  vectors: [
+    ...readVectors("../../../fixtures/contracts/jcs-vectors.json").vectors,
+    ...readVectors("../../../fixtures/native-observation/jcs-vectors.json").vectors,
+  ],
+};
 
 describe("canonical-json", () => {
   it("imports nothing, so the bundled builder and archived rules-hash can depend on it", () => {
