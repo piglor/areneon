@@ -80,6 +80,21 @@ describe("TreeWatcher", () => {
     expect(roles.find((r) => r.role === "worker")).toMatchObject({ processes: 1, cpu_ms: 20 });
   });
 
+  it("keeps the role of a process that a walk catches as a zombie (no command line, the thread's name) at the very end of a short arm", () => {
+    drop(1005);
+    put(1006, "node", ["node", "game.ts"], { ppid: 1000, utime: 10 });
+    const watcher = new TreeWatcher(proc(), 1000, roleOf, 4096);
+    watcher.tick();
+    put(1006, "MainThread", [], { ppid: 1000, state: "Z", utime: 14 }); // exited, not yet reaped: cmdline is empty
+    watcher.tick();
+    expect(watcher.rows().find((r) => r.pid === 1006)).toMatchObject({ role: "game", cpu_ms: 140 });
+    // a process first seen with no command line has no earlier role to keep: it is classified as before
+    put(1007, "kworker", [], { ppid: 1000 });
+    const fresh = new TreeWatcher(proc(), 1000, roleOf, 4096);
+    fresh.tick();
+    expect(fresh.rows().some((r) => r.pid === 1007 && r.role === "other")).toBe(true);
+  });
+
   it("sees nothing of a root that is gone", () => {
     expect(new TreeWatcher(proc(), 424_242, roleOf, 4096).tick()).toBe(0);
   });

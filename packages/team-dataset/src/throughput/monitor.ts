@@ -36,7 +36,7 @@ interface Seen {
  * Walks /proc and follows the descendants of one root process. A process is told apart from a later one that reuses its pid by its
  * start time; its CPU is the last reading (so a process that ends between two walks is short by the part after its last walk, which the
  * runner's exact total accounts for), its role is decided again at every walk (a forked child shows its parent's command line until it
- * execs) and its memory is its peak.
+ * execs; a zombie or a process with no command line keeps the role it had) and its memory is its peak.
  */
 export class TreeWatcher {
   private readonly seen = new Map<string, Seen>();
@@ -77,10 +77,14 @@ export class TreeWatcher {
       const bytes = stat.rssPages * this.pageBytes;
       rss += bytes;
       const before = this.seen.get(key);
+      const cmdline = this.proc.cmdline(pid) ?? [];
+      // An exited process that its parent has not reaped yet (a zombie) reads an empty command line and a thread name instead of
+      // its program: the walk that catches a short arm at its very end must not replace the role it was given while it ran.
+      const gone = before !== undefined && (stat.state === "Z" || cmdline.length === 0);
       this.seen.set(key, {
         pid,
         ppid: stat.ppid,
-        role: this.classify(this.proc.cmdline(pid) ?? [], stat.comm),
+        role: gone ? before.role : this.classify(cmdline, stat.comm),
         ticks: stat.utime + stat.stime,
         peakRssBytes: Math.max(before?.peakRssBytes ?? 0, bytes),
         threadsPeak: Math.max(before?.threadsPeak ?? 0, stat.threads),
