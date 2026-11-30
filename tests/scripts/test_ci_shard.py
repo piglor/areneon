@@ -147,3 +147,10 @@ def test_main_vitest_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert ci_shard.main(["x", "vitest-files", "1", "1", str(total)]) == 0
     assert capsys.readouterr().out.split() == names
     assert ci_shard.main(["x", "vitest-files", "2", "1", str(total)]) == 2
+
+
+def test_check_vitest_allows_an_empty_selection_only_when_asked(tmp_path: Path) -> None:
+    total = tmp_path / "total.json"
+    _list(total, [], tmp_path)
+    assert ci_shard.check_vitest(total, tmp_path, 0, None, tmp_path) == ["no vitest file listed"]
+    assert ci_shard.check_vitest(total, tmp_path, 0, None, tmp_path, allow_empty=True) == []

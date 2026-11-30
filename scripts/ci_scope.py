@@ -182,7 +182,11 @@ def decide(  # noqa: PLR0911
     py = py or bool(affected & PYTHON_READS)
     ts = bool(affected)
     ordered = sorted(affected)
-    cov = [f"packages/{p}/{d}" for p in sorted(packages) for d in ("src/**", "testing/**")]
+    cov = [
+        f"packages/{p}/{d}"
+        for p in sorted(packages)
+        for d in ("src/**", "testing/**", "web/**/*.cjs")
+    ]
     return {
         "full": "false",
         "ts": str(ts).lower(),

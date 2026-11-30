@@ -22,6 +22,7 @@ suite's, and (with RESULTS) the merged JSON results against both.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -90,13 +91,18 @@ def _vitest_files(path: Path, root: Path) -> set[str]:
     return {Path(e["file"]).resolve().relative_to(root.resolve()).as_posix() for e in entries}
 
 
-def check_vitest(
-    total: Path, shard_dir: Path, count: int, results: Path | None, root: Path = ROOT
+def check_vitest(  # noqa: PLR0913, PLR0917
+    total: Path,
+    shard_dir: Path,
+    count: int,
+    results: Path | None,
+    root: Path = ROOT,
+    allow_empty: bool = False,
 ) -> list[str]:
     """The vitest shards partition the listed files, and (with results) every one reported."""
     problems: list[str] = []
     every = _vitest_files(total, root)
-    if not every:
+    if not every and not allow_empty:
         problems.append("no vitest file listed")
     seen: dict[str, int] = {}
     for i in range(1, count + 1):
@@ -175,6 +181,7 @@ def main(argv: list[str]) -> int:
                 Path(argv[3]),
                 int(argv[4]),
                 Path(argv[5]) if len(argv) == VITEST_ARGS + 1 else None,
+                allow_empty=os.environ.get("CI_ALLOW_EMPTY_VITEST") == "1",
             )
             for problem in problems:
                 print(f"ci_shard: {problem}", file=sys.stderr)

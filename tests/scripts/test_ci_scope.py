@@ -65,7 +65,9 @@ def test_affected_only_runs_the_package_and_its_dependents() -> None:
     result = pr(["packages/bridge/src/a.ts"])
     assert result["full"] == "false"
     assert result["ts_args"] == "packages/bridge/ packages/data/"
-    assert result["ts_cov"] == "packages/bridge/src/** packages/bridge/testing/**"
+    assert result["ts_cov"] == (
+        "packages/bridge/src/** packages/bridge/testing/** packages/bridge/web/**/*.cjs"
+    )
     assert result["ts"] == "true"
 
 
@@ -79,7 +81,6 @@ def test_python_runs_when_a_read_package_or_a_test_changes(monkeypatch: pytest.M
     monkeypatch.setattr(ci_scope, "PYTHON_READS", frozenset({"bridge"}))
     assert pr(["packages/bridge/src/a.ts"])["py"] == "true"
     assert pr(["packages/schema/src/a.ts"])["full"] == "true"
-    # data depends on bridge, but it is bridge that the Python tests read: a dependent alone
     # does not read it, yet a change of bridge's dependents is covered by affected = {bridge, data}.
     assert pr(["packages/data/src/a.ts"])["py"] == "false"
     result = pr(["tests/scripts/test_x.py"])
@@ -132,3 +133,31 @@ def test_main_writes_outputs_and_fails_closed(
     monkeypatch.setattr(ci_scope, "workspace", lambda: 1 / 0)
     assert ci_scope.main() == 0
     assert "scope could not be decided" in out.read_text()
+
+
+WORKFLOW = (ci_scope.ROOT / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_the_scope_script_runs_isolated() -> None:
+    # -I: a file a pull request adds to scripts/ (json.py) cannot shadow the standard library.
+    assert "python3 -I scripts/ci_scope.py" in WORKFLOW
+    assert "python3 scripts/ci_scope.py" not in WORKFLOW.replace(
+        "python3 -I scripts/ci_scope.py", ""
+    )
+
+
+def test_the_aggregate_job_fails_closed_on_an_unexpected_scope_value() -> None:
+    assert "true) test" in WORKFLOW
+    assert "false) test" in WORKFLOW
+    assert "neither true nor false" in WORKFLOW
+
+
+def test_scope_files_have_code_owners() -> None:
+    owners = (ci_scope.ROOT / ".github" / "CODEOWNERS").read_text()
+    assert "/scripts/ci_*" in owners
+    assert "/scripts/ci_vitest_weights.json" in owners
+
+
+def test_replay_view_coverage_includes_its_web_scripts() -> None:
+    result = pr(["packages/leaf/src/a.ts"])
+    assert "packages/leaf/web/**/*.cjs" in result["ts_cov"].split()

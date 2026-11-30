@@ -88,6 +88,8 @@ Caches: the pnpm store (`setup-node`), the uv cache (`setup-uv`, keyed by `uv.lo
 (`.github/actions/duckdb`, keyed by its pin file and re-verified against the pinned SHA-256 on every run), and the Ninjask
 cargo registry and build directory (keyed by the fork's `Cargo.lock`).
 
+The scope and shard scripts and the weights file (`scripts/ci_*`) are in `.github/CODEOWNERS`. That is advisory today: the repository ruleset does not require code-owner review.
+
 To add a shard, change the matrix list and `PYTHON_SHARDS` / `TS_SHARDS` together; the merge jobs fail if the two disagree.
 
 ## Licence

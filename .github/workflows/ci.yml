@@ -54,7 +54,8 @@ jobs:
               EVENT_NAME=bootstrap
             fi
           fi
-          python3 scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
+          # -I: isolated mode, so a file a pull request adds to scripts/ (json.py, subprocess.py) cannot shadow the standard library.
+          python3 -I scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   python-static:
     runs-on: ubuntu-24.04
@@ -275,6 +276,7 @@ jobs:
         env:
           TS_ARGS: ${{ needs.scope.outputs.ts_args }}
           TS_COV: ${{ needs.scope.outputs.ts_cov }}
+          SCOPE_FULL: ${{ needs.scope.outputs.full }}
         run: |
           set -euo pipefail
           cov=()
@@ -284,7 +286,13 @@ jobs:
           pnpm exec vitest list $TS_ARGS --filesOnly --json > ci-out/total.json
           # The per-file thresholds of vitest.config.ts (unless this is an affected-only run, whose include is the changed
           # packages' sources) apply to the combined coverage of every shard; a failing test of any shard fails its job.
+          if [[ "$(jq length ci-out/total.json)" -eq 0 && "$SCOPE_FULL" != true ]]; then
+            # An affected-only run whose packages have no vitest project (rules-store): nothing was listed and nothing ran.
+            echo "no vitest project is affected: nothing to merge"
+            exit 0
+          fi
           pnpm exec vitest run --mergeReports ci-out/blob --reporter=default --reporter=json --outputFile.json=ci-out/results.json --coverage "${cov[@]}"
+          [[ "$SCOPE_FULL" == true ]] || export CI_ALLOW_EMPTY_VITEST=1
           python3 scripts/ci_shard.py check-vitest ci-out/total.json ci-out/lists "$TS_SHARDS" ci-out/results.json
 
   # The vendored CPU-native training-play engine (#1531): the Areneon fork of Ninjask builds from its lock with the
@@ -589,12 +597,12 @@ jobs:
           result() { echo "$RESULTS" | jq -r --arg j "$1" '.[$j].result'; }
           # The scope decides which of the suite's jobs must have run.
           test "$(result scope)" = success
-          want() { # job flag
-            if [[ "$2" == true ]]; then
-              test "$(result "$1")" = success || { echo "$1 must have passed"; exit 1; }
-            else
-              test "$(result "$1")" = skipped || { echo "$1 ran or was lost though the scope skipped it"; exit 1; }
-            fi
+          want() { # job flag: exactly "true" must have passed, exactly "false" must be skipped, anything else fails
+            case "$2" in
+              true) test "$(result "$1")" = success || { echo "$1 must have passed"; exit 1; } ;;
+              false) test "$(result "$1")" = skipped || { echo "$1 ran or was lost though the scope skipped it"; exit 1; } ;;
+              *) echo "scope output for $1 is neither true nor false"; exit 1 ;;
+            esac
           }
           want ts-test "$SCOPE_TS"
           want ts-coverage "$SCOPE_TS"
