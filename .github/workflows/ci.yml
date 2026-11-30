@@ -237,7 +237,7 @@ jobs:
           mkdir -p ci-out/lists ci-out/blob
           # The whole list of test files in scope, then this shard's part of it (balanced by the committed per-file seconds).
           # shellcheck disable=SC2086
-          pnpm exec vitest list --filesOnly --json $TS_ARGS > total.json
+          pnpm exec vitest list $TS_ARGS --filesOnly --json > total.json
           python3 scripts/ci_shard.py vitest-files "${{ matrix.shard }}" "$TS_SHARDS" total.json > files.txt
           jq -R '{file: .}' files.txt | jq -s . > "ci-out/lists/shard-${{ matrix.shard }}.json"
           mapfile -t files < files.txt
@@ -281,7 +281,7 @@ jobs:
           for glob in $TS_COV; do cov+=("--coverage.include=$glob"); done
           mkdir -p ci-out/blob
           # shellcheck disable=SC2086
-          pnpm exec vitest list --filesOnly --json $TS_ARGS > ci-out/total.json
+          pnpm exec vitest list $TS_ARGS --filesOnly --json > ci-out/total.json
           # The per-file thresholds of vitest.config.ts (unless this is an affected-only run, whose include is the changed
           # packages' sources) apply to the combined coverage of every shard; a failing test of any shard fails its job.
           pnpm exec vitest run --mergeReports ci-out/blob --reporter=default --reporter=json --outputFile.json=ci-out/results.json --coverage "${cov[@]}"
