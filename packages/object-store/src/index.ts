@@ -18,3 +18,4 @@ export {
 export { InMemoryObjectStore } from "./memory-store.ts";
 export { type FetchLike, R2ObjectStore, type R2ClientOptions } from "./r2-client.ts";
 export { CREDENTIAL_REFUSALS, CredentialError, type CredentialRefusal, R2Settings, type SignedRequestInit } from "./r2-settings.ts";
+// scope demonstration (#1601, throwaway)
