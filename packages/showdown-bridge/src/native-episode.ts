@@ -1,0 +1,147 @@
+// The Episode source of a natively played game (ADR-032 §6, step L4).
+//
+// A `NativeGameRecord` is what the native loop spills per finished game: both
+// seats' per-viewer lines, the choices submitted, per-decision rows and tensor
+// digests. It has NO omniscient log and NO hidden verdict. `nativeEpisodeSource`
+// turns it into the `EpisodeSource` that `episodeFromRecord` reads, so there is
+// one Episode definition; every check here is against the pool and the lines.
+import type { Json } from "./canonical-json.ts";
+import type { PokemonSet } from "./engine.ts";
+import type { EpisodeSource } from "./episode-io.ts";
+import type { VersionManifest } from "./formats.ts";
+import { playerChannel } from "./player-channel.ts";
+import { decodeRequest } from "./request.ts";
+import type { Player } from "./runner.ts";
+import { teamHash } from "./team-class.ts";
+import { sheetRegimeOf } from "./team-sheet-binding.ts";
+
+/** Per policy decision: the play-time feature rows and the digest of the encoder tensors. */
+export interface NativeDecisionRecord {
+  player: Player;
+  request_seq: number;
+  rows: Json | null;
+  tensor_sha256: string;
+}
+
+export interface NativeGameRecord {
+  plan_index: number;
+  seed: string;
+  attempt: number;
+  ledger_hash: string;
+  /** Index into the pool's teams, per seat. */
+  team_indices: Record<Player, number>;
+  /** Each seat's own lines, `|error|[Unavailable choice]` lines included. */
+  channels: Record<Player, string[]>;
+  /** `teamHash` of each set array the engine received. */
+  team_hashes: Record<Player, string>;
+  /** `request_hash` of each of the seat's requests, in order, as the loop recorded them. */
+  request_hashes: Record<Player, string[]>;
+  choices: { player: Player; request_seq: number; choice: string; refused?: string }[];
+  decisions: NativeDecisionRecord[];
+  winner: Player | null;
+  turns: number;
+}
+
+/** The verified pool the plan drew from, and the run's version manifest. */
+export interface NativePool {
+  teams: readonly (readonly PokemonSet[])[];
+  manifest: VersionManifest;
+}
+
+export type NativeRecordCode =
+  | "bad_team_index"
+  | "team_hash_mismatch"
+  | "bad_channel"
+  | "request_hash_mismatch"
+  | "missing_request"
+  | "bad_decision"
+  | "bad_shape";
+
+/** Fixed messages only: nothing of a team, a line or a hash is quoted. */
+const MESSAGES: Record<NativeRecordCode, string> = {
+  bad_team_index: "a seat's team index is not in the pool",
+  team_hash_mismatch: "a seat's team hash is not the hash of the pool team the plan names",
+  bad_channel: "a seat's channel is not a valid own channel",
+  request_hash_mismatch: "the recorded request hashes are not those of the channel's request lines",
+  missing_request: "a choice or decision names a request the channel does not hold",
+  bad_decision: "a decision does not match a submitted choice of its seat",
+  bad_shape: "the record is not shaped like a NativeGameRecord",
+};
+
+export class NativeRecordError extends Error {
+  override name = "NativeRecordError";
+  readonly code: NativeRecordCode;
+  constructor(code: NativeRecordCode) {
+    super(MESSAGES[code]);
+    this.code = code;
+  }
+}
+
+const PLAYERS = ["p1", "p2"] as const;
+
+const isPlayer = (value: unknown): value is Player => value === "p1" || value === "p2";
+const isLines = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/** Spilled JSON is untrusted: refuse a shape the type promises but the bytes may not keep. */
+function assertShape(record: NativeGameRecord): void {
+  const ok =
+    typeof record === "object" &&
+    record !== null &&
+    PLAYERS.every(
+      (p) =>
+        isLines(record.channels?.[p]) &&
+        isLines(record.request_hashes?.[p]) &&
+        typeof record.team_hashes?.[p] === "string" &&
+        Number.isInteger(record.team_indices?.[p]),
+    ) &&
+    Array.isArray(record.choices) &&
+    record.choices.every((c) => typeof c === "object" && c !== null && isPlayer(c.player)) &&
+    Array.isArray(record.decisions) &&
+    record.decisions.every((d) => typeof d === "object" && d !== null && isPlayer(d.player));
+  if (!ok) throw new NativeRecordError("bad_shape");
+}
+
+export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool): EpisodeSource {
+  assertShape(record);
+  const regime = sheetRegimeOf(pool.manifest.showdown_commit, pool.manifest.format_id);
+  const requests = { p1: [] as { request_hash: string }[], p2: [] as { request_hash: string }[] };
+  for (const player of PLAYERS) {
+    const team = pool.teams[record.team_indices[player]];
+    if (team === undefined) throw new NativeRecordError("bad_team_index");
+    if (teamHash(team) !== record.team_hashes[player]) throw new NativeRecordError("team_hash_mismatch");
+    try {
+      playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: record.channels[player] }, regime);
+    } catch {
+      throw new NativeRecordError("bad_channel");
+    }
+    for (const line of record.channels[player]) {
+      if (line.startsWith("|request|")) {
+        requests[player].push({ request_hash: decodeRequest(line.slice("|request|".length)).request_hash });
+      }
+    }
+    const recorded = record.request_hashes[player];
+    if (recorded.length !== requests[player].length || recorded.some((hash, i) => hash !== requests[player][i]?.request_hash)) {
+      throw new NativeRecordError("request_hash_mismatch");
+    }
+  }
+  const submitted = new Set<string>();
+  for (const { player, request_seq } of record.choices) {
+    if (!Number.isInteger(request_seq) || request_seq < 1 || request_seq > requests[player].length) {
+      throw new NativeRecordError("missing_request");
+    }
+    submitted.add(`${player}:${request_seq}`);
+  }
+  for (const { player, request_seq } of record.decisions) {
+    if (!submitted.has(`${player}:${request_seq}`)) throw new NativeRecordError("bad_decision");
+  }
+  return {
+    team_hashes: record.team_hashes,
+    seed: record.seed,
+    manifest: pool.manifest,
+    channels: record.channels,
+    choices: record.choices,
+    requests,
+    winner: record.winner,
+    turns: record.turns,
+  };
+}
