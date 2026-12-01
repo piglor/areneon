@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
-import { PAIR_MIXES, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
+import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -158,6 +158,48 @@ describe("the shards record the actor mix", () => {
   }, 300_000);
 });
 
+describe("reading the pair's identity from the interpreter's output", () => {
+  const good = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "e", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+  /** A "python" that prints the given text on stdout and exits 0, or prints stderr and exits 1. */
+  const script = (stdout: string, stderr = "", code = 0): string => {
+    const dir = tmp();
+    writeFileSync(join(dir, "out"), stdout);
+    writeFileSync(join(dir, "err"), stderr);
+    const path = join(dir, "python");
+    writeFileSync(path, `#!/bin/sh\ncat "${join(dir, "err")}" >&2\ncat "${join(dir, "out")}"\nexit ${code}\n`, { mode: 0o755 });
+    return path;
+  };
+  const read = (python: string): PairIdentity => readPairIdentity("/nowhere", 2, "m0", python);
+  it("returns a well formed identity", () => {
+    expect(read(script(JSON.stringify(good)))).toEqual(good);
+    expect(readPairIdentity("/nowhere", 2, null, script(JSON.stringify({ ...good, member: null })))).toEqual({ ...good, member: null });
+  });
+  it("gives the interpreter's stderr when it fails, and a fixed message when it says nothing", () => {
+    expect(() => read(script("", "no member m9\n", 1))).toThrow(new PairError("no member m9"));
+    expect(() => read(script("", "", 1))).toThrow(new PairError("the pair's identity could not be read"));
+    expect(() => read("/nonexistent/python")).toThrow(PairError);
+  });
+  it("wraps output that is not JSON (a traceback) or not an object as a fixed PairError", () => {
+    expect(() => read(script("Traceback (most recent call last):\n  boom\n"))).toThrow(new PairError("the pair identity the run gave is not JSON"));
+    for (const text of ["null", "3", "[]"]) expect(() => read(script(text))).toThrow(new PairError("the pair identity the run gave is not well formed"));
+  });
+  it("refuses each field that is missing or wrong", () => {
+    const bad: Record<string, unknown>[] = [
+      { generation: 3 },
+      { generation: "2" },
+      { checkpoints: undefined },
+      { checkpoints: { preview: "d".repeat(64), battle: "x" } },
+      { checkpoints: { preview: "x", battle: "b".repeat(64) } },
+      { encoder_version: 1 },
+      { policy_id: "policy:x" },
+      { mode: "argmax" },
+      { member: "m1" },
+      { member: null },
+    ];
+    for (const over of bad) expect(() => read(script(JSON.stringify({ ...good, ...over }))), JSON.stringify(over)).toThrow(new PairError("the pair identity the run gave is not well formed"));
+  });
+});
+
 describe.skipIf(!HAVE_PYTHON)("the pair of a committed run (read by the progress evaluation's rules)", () => {
   const read = (generation = 2, member: string | null = "m0", dir = FIXTURE_RUN): PairIdentity => readPairIdentity(dir, generation, member, wrapper({}));
   it("names the fixture run's member by its manifest and writes nothing under the run", () => {
@@ -224,7 +266,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
 
   it("refuses a worker that states another pair than the run's, and starts no worker for a shard without the pair mix", async () => {
     const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
-    await expect(pairWorker(engine, FIXTURE_RUN, wrapper({ checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }), undefined, identity)).rejects.toThrow();
+    await expect(pairWorker(engine, FIXTURE_RUN, wrapper({ checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }), undefined, identity)).rejects.toThrow("the worker loaded other checkpoints");
   }, 120_000);
 
   it("runs a shard and a ledger of a corpus with the pair mix: the pair's battles are played by the worker, the source carries the mix, the ledger checks it", async () => {
