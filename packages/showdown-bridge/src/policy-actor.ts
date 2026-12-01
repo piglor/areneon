@@ -10,7 +10,10 @@ import type { PolicyQuery } from "@areneon/schema/types/v1/policy-query.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { NoCandidateError } from "./actor-rule.ts";
 import { type Json, jcs } from "./canonical-json.ts";
-import { type AnyCandidateFeatures, buildFeatures, isFeatureSetId } from "./feature-build.ts";
+import { type AnyCandidateFeatures, buildFeatures, buildFeaturesG, isFeatureSetId } from "./feature-build.ts";
+import type { WaveSeam } from "./probe-batch.ts";
+import { sheetForChannel, type SheetBuilder } from "./belief-features.ts";
+import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import { createFeatureMemo, type FeatureBuildCode, FeatureBuildError, type FeatureConfigs, type FeatureMemo } from "./candidate-features.ts";
 import { enumerateCandidates } from "./choices.ts";
 import { randomLegalActor } from "./random-legal.ts";
@@ -20,10 +23,12 @@ import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { policyStreamLabel } from "./league-seed.ts";
 import { assertOwnTeamStats, pinnedEngine } from "./own-team-stats.ts";
 import { observe, playerChannel } from "./player-channel.ts";
+import { startTimer, addSince, timed, timedAsync } from "./profile.ts";
 import { type PolicyClient, PolicyReplyError } from "./policy-worker.ts";
-import { PolicyProtocolError, type PlaySettings } from "./policy-protocol.ts";
-import { type Actor, ForfeitSignal, type Player } from "./runner.ts";
+import { type PolicyQueryInput, PolicyProtocolError, type PlaySettings } from "./policy-protocol.ts";
+import { type Actor, declareReadsLegal, ForfeitSignal, type Player } from "./runner.ts";
 import { battleClass, type DataClass, stampTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
+import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
 /** Names the uniformly random Team Preview of the Preview ablation in its stream label and policy id (#940). */
 export const RANDOM_PREVIEW_POLICY = "random-preview@v1";
@@ -73,6 +78,14 @@ export interface ActorFeatures {
   record?: (request_seq: number, features: AnyCandidateFeatures) => void;
 }
 
+/** What a seat needs to build the opponent sheet block (ADR-027 slice 4, ADR-025 erratum E4). */
+export interface ActorSheet {
+  /** This game's builder (its counts are the game's); the block is attached only when the worker stated a source (`client.sheetSource`). */
+  builder: SheetBuilder;
+  /** Called with each decision's block as it is attached to the query. Observes only; never changes a byte. */
+  record?: (request_seq: number, block: OpponentSheet) => void;
+}
+
 export interface PolicyActorOptions {
   client: PolicyClient;
   /** Names this game to the client, which allows one outstanding query per battle. */
@@ -106,6 +119,18 @@ export interface PolicyActorOptions {
    * error of a policy seat as a `crash` too (a defect shows in the detail, not in the cause).
    */
   features?: ActorFeatures;
+  /**
+   * The opponent sheet builder (closed regime). The block is attached to a query only when the worker stated a sheet source
+   * (`client.sheetSource`), and then it must be that source's. A refusal of the belief is the block with source `unknown` and a
+   * fixed code (counted in the builder), never a forfeit and never a rule fallback; a defect of the run propagates to
+   * `guardActor`, which makes it a `crash` of this seat.
+   */
+  sheet?: ActorSheet;
+  /**
+   * Called with each decision's query and the choice the worker answered (not for a Team Preview a `preview_actor` plays). Observes
+   * only; never changes a byte. The batched-inference divergence measure keeps a sample of these (`inference-divergence.ts`).
+   */
+  on_answer?: (query: PolicyQueryInput, choice: string) => void;
   /** The engine that checks the team's stats against the Team Preview request (default: the pinned checkout). */
   engine?: Engine;
   /**
@@ -113,6 +138,13 @@ export interface PolicyActorOptions {
    * player's own request, whose legal choice set the engine judged; the worker is never asked for the Preview.
    */
   preview_actor?: Actor;
+  /**
+   * The wave this game plays in (the batch seam, ADR-030 step 1): the seat's feature build is answered through the wave's one batched
+   * mechanics call and its policy query is issued with the wave's other queries. The values built and the answers are exactly those of a
+   * seat without a seam; only the order of work across the games of the wave differs. The `features.configs` of a seat with a seam should be the
+   * ones `batchRunnerOf` returned (one rules snapshot for every query).
+   */
+  seam?: WaveSeam;
 }
 
 /**
@@ -122,19 +154,21 @@ export interface PolicyActorOptions {
  * request the adapter cannot observe is a harness incident.
  */
 export function policyActor(options: PolicyActorOptions): Actor {
-  const { client, battle, player, team, manifest, channel_class, seed, game, policy_id, sampling, play, engine, preview_actor, features } = options;
+  const { client, battle, player, team, manifest, channel_class, seed, game, policy_id, sampling, play, engine, preview_actor, features, sheet, on_answer, seam } = options;
+  // The channel is judged against the team-sheet regime of the format its manifest names (ADR-027 section 5).
+  const regime = sheetRegimeOf(manifest.showdown_commit, manifest.format_id);
   const memo = features?.memo ?? createFeatureMemo();
   if (sampling === "argmax" && play !== undefined && (play.temperature_ppm !== undefined || play.truncation !== undefined)) {
     throw new PolicyProtocolError("a temperature or a truncation applies to sample mode only");
   }
-  return async (request, context) => {
+  const actor: Actor = async (request, context) => {
     if (context === undefined || context.player !== player) {
       throw new PolicyProtocolError(`the policy actor of ${player} needs its own player's channel`);
     }
     if (preview_actor !== undefined && request.phase === "preview") {
       // The worker is not asked, but the team is still checked against the stats the engine sent this player.
       try {
-        assertOwnTeamStats(engine ?? pinnedEngine(), manifest.format_id, team, playerChannel({ schema_version: 1, data_class: channel_class, player, lines: context.channel }));
+        assertOwnTeamStats(engine ?? pinnedEngine(), manifest.format_id, team, playerChannel({ schema_version: 1, data_class: channel_class, player, lines: context.channel }, regime));
       } catch (error) {
         throw new PolicyProtocolError(`cannot observe the request: ${(error as Error).message}`);
       }
@@ -142,15 +176,16 @@ export function policyActor(options: PolicyActorOptions): Actor {
     }
     let candidates;
     try {
-      candidates = enumerateCandidates(request).candidates;
+      candidates = timed("o_obs", () => enumerateCandidates(request).candidates);
     } catch (error) {
       throw new UnsupportedCandidateError((error as Error).message);
     }
     if (candidates.length === 0) throw new NoCandidateError("the request has no candidate");
     let observation;
     let channel;
+    const observing = startTimer();
     try {
-      channel = playerChannel({ schema_version: 1, data_class: channel_class, player, lines: context.channel });
+      channel = playerChannel({ schema_version: 1, data_class: channel_class, player, lines: context.channel }, regime);
       observation = await observe({ channel, team, manifest });
       // The team the observation records must give the stats the engine sent
       // this player at Team Preview (once per game: the first request).
@@ -158,6 +193,7 @@ export function policyActor(options: PolicyActorOptions): Actor {
     } catch (error) {
       throw new PolicyProtocolError(`cannot observe the request: ${(error as Error).message}`);
     }
+    addSince("o_obs", observing);
     const { identity } = observation;
     if (identity.request_seq !== request.request_seq || identity.request_hash !== request.request_hash) {
       throw new PolicyProtocolError("the observation is of another request than the one asked");
@@ -167,7 +203,11 @@ export function policyActor(options: PolicyActorOptions): Actor {
     if (features !== undefined && stated !== null) {
       try {
         if (!isFeatureSetId(stated.feature_set)) throw new PolicyProtocolError("the worker stated a candidate feature set this side cannot build");
-        candidate_features = buildFeatures(engine ?? pinnedEngine(), features.configs, channel, team.team, candidates, memo, stated.feature_set);
+        const featureSet = stated.feature_set;
+        candidate_features =
+          seam === undefined
+            ? timed("e_probe", () => buildFeatures(engine ?? pinnedEngine(), features.configs, channel, team.team, candidates, memo, featureSet))
+            : await timedAsync("e_probe", () => seam.build(buildFeaturesG(engine ?? pinnedEngine(), features.configs, channel, team.team, candidates, memo, featureSet)));
       } catch (error) {
         if (error instanceof FeatureBuildError) throw new ForfeitSignal("crash", `no candidate features: ${error.code satisfies FeatureBuildCode}`);
         throw error;
@@ -177,12 +217,20 @@ export function policyActor(options: PolicyActorOptions): Actor {
       }
       features.record?.(identity.request_seq, candidate_features);
     }
+    const sheetStated = client.sheetSource ?? null;
+    let opponent_sheet;
+    if (sheet !== undefined && sheetStated !== null) {
+      opponent_sheet = timed("e_probe", () => sheetForChannel(sheet.builder, { player, lines: context.channel, team: team.team }));
+      if (opponent_sheet.source.hash !== sheetStated.feature_set_hash) throw new PolicyProtocolError("the opponent sheet this side builds is of another source than the worker stated");
+      sheet.record?.(identity.request_seq, opponent_sheet);
+    }
     const query = {
       schema_version: 1,
       identity,
       observation,
       candidates: candidates.map(({ choice, pending }) => ({ choice, pending })),
       ...(candidate_features === undefined ? {} : { candidate_features }),
+      ...(opponent_sheet === undefined ? {} : { opponent_sheet }),
       sampling:
         sampling === "argmax"
           ? { kind: "argmax" }
@@ -195,12 +243,16 @@ export function policyActor(options: PolicyActorOptions): Actor {
       policy_id,
     } as Omit<PolicyQuery, "query_id">;
     try {
-      return (await client.ask(battle, query)).choice;
+      const choice = (await timedAsync("ipc_wait", () => (seam === undefined ? client.ask(battle, query) : seam.infer(() => client.ask(battle, query))))).choice;
+      on_answer?.(query, choice);
+      return choice;
     } catch (error) {
       if (error instanceof PolicyReplyError) throw new ForfeitSignal("invalid_reply", error.message);
       throw error;
     }
   };
+  // Only the random Preview reads the legal set; the worker path reads `enumerateCandidates` and the own channel (ADR-028 F4).
+  return declareReadsLegal(actor, preview_actor !== undefined);
 }
 
 /** One seat of a `policyGame`: a learned policy behind a worker. */
@@ -212,6 +264,12 @@ export interface PolicySeat {
   play?: PlaySettings;
   /** The candidate-feature records of this seat (see `PolicyActorOptions.features`); rows go only to a worker that stated a set. */
   features?: ActorFeatures;
+  /** The opponent sheet builder of this seat (see `PolicyActorOptions.sheet`); the block goes only to a worker that stated a source. */
+  sheet?: ActorSheet;
+  /** Observes each decision's query and answer (see `PolicyActorOptions.on_answer`). */
+  on_answer?: (query: PolicyQueryInput, choice: string) => void;
+  /** The wave this seat's game plays in (see `PolicyActorOptions.seam`). */
+  seam?: WaveSeam;
   /** Play the Team Preview uniformly at random among the legal Preview choices (the Preview ablation), seeded per seat. */
   random_preview?: true;
   /**
@@ -235,6 +293,8 @@ export interface PolicyGameOptions {
   seats: Record<Player, PolicySeat | Actor>;
   latency_budget: LatencyBudget;
   maxTurns?: number;
+  /** Training self-play only: skip the CloneJudge for a seat that declared it does not read the legal set (`BattleOptions.skip_unread_judge`). */
+  skip_unread_judge?: true;
 }
 
 /**
@@ -243,7 +303,7 @@ export interface PolicyGameOptions {
  * is guarded as role `policy`. Call `client.beginGame()` before it.
  */
 export async function policyGame(options: PolicyGameOptions): Promise<PlayedGame> {
-  const { engine, formatId, seed, game, teams, known_synthetic, seats, latency_budget, maxTurns } = options;
+  const { engine, formatId, seed, game, teams, known_synthetic, seats, latency_budget, maxTurns, skip_unread_judge } = options;
   const manifest = resolveFormat(engine, formatId).manifest;
   const channel_class = battleClass({ p1: teamHash(teams.p1), p2: teamHash(teams.p2) }, known_synthetic);
   const actorOf = (player: Player): Actor => {
@@ -272,5 +332,6 @@ export async function policyGame(options: PolicyGameOptions): Promise<PlayedGame
     teams,
     actors: { p1: actorOf("p1"), p2: actorOf("p2") },
     ...(maxTurns === undefined ? {} : { maxTurns }),
+    ...(skip_unread_judge === undefined ? {} : { skip_unread_judge }),
   });
 }

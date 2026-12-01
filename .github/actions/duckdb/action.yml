@@ -1,0 +1,29 @@
+name: pinned DuckDB command-line tool
+description: >-
+  ADR-013, the shard writer, tooling only. Downloaded by the exact URL in the committed pin and checked against its
+  SHA-256 (the zip, then the binary) before anything runs it, whether it comes from the download or from the cache. It
+  is in no lockfile and no image; the shard tests use it from DUCKDB_BIN.
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/duckdb
+        key: duckdb-${{ runner.os }}-${{ hashFiles('packages/team-dataset/scripts/duckdb-pin.json') }}
+    - shell: bash
+      run: |
+        set -euo pipefail
+        pin=packages/team-dataset/scripts/duckdb-pin.json
+        url=$(jq -r '.assets["linux-amd64"].url' "$pin")
+        zip_sha=$(jq -r '.assets["linux-amd64"].zip_sha256' "$pin")
+        bin_sha=$(jq -r '.assets["linux-amd64"].binary_sha256' "$pin")
+        dir="$RUNNER_TEMP/duckdb"
+        mkdir -p "$dir"
+        if [[ "${{ steps.cache.outputs.cache-hit }}" != "true" ]]; then
+          curl --fail --silent --show-error --location --output "$dir/duckdb.zip" "$url"
+          echo "$zip_sha  $dir/duckdb.zip" | sha256sum --check --strict
+          unzip -q "$dir/duckdb.zip" -d "$dir"
+        fi
+        echo "$bin_sha  $dir/duckdb" | sha256sum --check --strict
+        echo "DUCKDB_BIN=$dir/duckdb" >> "$GITHUB_ENV"

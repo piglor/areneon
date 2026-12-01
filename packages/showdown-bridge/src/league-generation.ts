@@ -15,23 +15,33 @@ import { join } from "node:path";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { jcs, type Json } from "./canonical-json.ts";
 import { type DamageAwareActor, type DamageAwareOptions, damageAwareActor } from "./damage-aware-actor.ts";
-import { type BeliefFeatureCounts, type BeliefFeatureSetup, createFeatureMemo, type FeatureConfigs, type FeatureMemo, FEATURE_SET_BELIEF } from "./candidate-features.ts";
+import { type BeliefFeatureCounts, type BeliefFeatureSetup, createFeatureMemo, BELIEF_THREATS_PER_FOE, type BeliefThreatsSetup, type FeatureConfigs, type FeatureMemo, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
 import { configuredSetHash } from "./feature-build.ts";
+import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
+import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
+import { checkScenario } from "./mechanics-scenario.ts";
 import { loadDamageAwareConfig, loadDamageAwareConfigV2 } from "./damage-aware-config.ts";
 import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
 import { damageAwarePolicyId } from "./damage-aware-identity.ts";
 import { type BaselineGameReport, buildLeagueRunRecord, type LeagueRunRecord } from "./league-run-record.ts";
-import { loadMechanicsConfig } from "./mechanics-config.ts";
+import { loadMechanicsConfig, withMoveOutcome } from "./mechanics-config.ts";
+import { loadOutcomeConfig } from "./outcome-config.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
-import { leagueGameStreams } from "./league-seed.ts";
+import { leagueGameStreams, privateTeamSource } from "./league-seed.ts";
+import { checkPlanRegimes, planFormats, regimeCounts, resolveRegimes } from "./sheet-regimes.ts";
 import { episodeFromRecord } from "./episode-io.ts";
 import { episodeHash } from "./episode.ts";
+import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./profile.ts";
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
+import { goldenWorldFactsData } from "./world-facts-data.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
+import type { PolicyQueryInput } from "./policy-protocol.ts";
 import { type PolicyGameOptions, policyGame, type PolicySeat } from "./policy-actor.ts";
+import { batchRunnerOf } from "./candidate-features.ts";
+import { type SeamStats, WaveSeam } from "./probe-batch.ts";
 import { readerSha256 } from "@areneon/public-state";
 import { loadRandomCorpus } from "./random-corpus.ts";
 import { randomLegalActor } from "./random-legal.ts";
@@ -41,9 +51,14 @@ import { stampTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
 import { loadTrainingSet, type StoredEpisode, type TrainingSet, writeStoredTrainingStream, writeTrainingStream } from "./training-loader.ts";
 import { type ChunkLimits } from "./chunked-file.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "./feature-recompute.ts";
+import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
+import { readSheetBlocks, writePlaySheets } from "./sheet-recompute.ts";
 import type { AnyCandidateFeatures } from "./feature-build.ts";
 import type { TrainingRunConfig } from "./training-run-config.ts";
 import type { Episode } from "./episode.ts";
+import { loadSearchConfig, type SearchConfig, searchConfigHash } from "./search-config.ts";
+import type { SearchSetup } from "./search-actor.ts";
+import { type LabelContext, type LabelEpisodeRef, LabelError, labelCounts, labelPolicy, type LabelSetup, type LabelTotals, writeLabelFiles, writeLabelStream } from "./search-labeller.ts";
 
 /** The teams a run may draw: synthetic by source, in a fixed order. */
 export interface TrainingPool {
@@ -52,7 +67,29 @@ export interface TrainingPool {
   hashes: readonly string[];
   /** Every team of the pool, proven synthetic by where it was read from. */
   known_synthetic: SyntheticTeamHashes;
+  /**
+   * A private component (ADR-015 erratum E1 item 3): the LAST `count` entries of `teams` and `hashes` are the owner's, none of
+   * them in `known_synthetic`, so `stampTeam` makes each of them `private`. Absent: every team is synthetic and the plan is the old one.
+   */
+  private?: PrivateComponent;
 }
+
+/** The private part of a pool: its size, the share of seats that draw from it and the hold-out flag of each of its teams. */
+export interface PrivateComponent {
+  count: number;
+  /** A seat draws from this component when its `league-team-source/1` draw is below this many permille. */
+  share_permille: number;
+  /** One flag per private team, in the pool's order. */
+  holdout: readonly boolean[];
+}
+
+/** What a plan needs of a pool: its size and its private component, if any. */
+export interface PoolShape {
+  size: number;
+  private?: { count: number; share_permille: number };
+}
+
+export const poolShape = (pool: TrainingPool): PoolShape => ({ size: pool.teams.length, ...(pool.private === undefined ? {} : { private: { count: pool.private.count, share_permille: pool.private.share_permille } }) });
 
 /**
  * The interim team pool (the team generator is ADR-013, not built): the golden
@@ -78,6 +115,22 @@ export function trainingTeamPool(engine: Engine, excludedAbilities: readonly str
   return { teams: hashes.map((hash) => byHash.get(hash) as PokemonSet[]), hashes, known_synthetic: new Set(hashes) };
 }
 
+/**
+ * A generation does not play a pool with a private component yet: its Episodes would be written into the public run directory
+ * before the loader refuses them. The guard goes with the ticket that writes private outputs to the private root (#1063).
+ */
+export function refusePrivatePool(pool: TrainingPool): void {
+  if (pool.private !== undefined) throw new GenerationError("a pool with a private component cannot be played by this generation yet");
+}
+
+/** The sorted hashes of the synthetic teams a plan draws (the cumulative team set): a private team's hash is never in it. */
+export function syntheticDrawnHashes(plan: readonly GamePlan[], pool: TrainingPool): string[] {
+  const syntheticCount = pool.teams.length - (pool.private?.count ?? 0);
+  const drawn = new Set<string>();
+  for (const entry of plan) for (const player of ["p1", "p2"] as const) if (entry.teams[player] < syntheticCount) drawn.add(pool.hashes[entry.teams[player]] as string);
+  return [...drawn].sort();
+}
+
 /** What a team pool is built from: the part of a run config (or a teacher run) that names the format, the dataset and the abilities left out. */
 export interface PoolRequest {
   format_id: string;
@@ -97,16 +150,21 @@ export type DamageAwareSetup = Omit<DamageAwareOptions, "engine" | "seed" | "com
 /**
  * The reviewed records a damage-aware baseline reads, against the golden team vocabulary (the committed
  * export of the one supported format; another format is refused, never given another vocabulary).
- * `version` "v3" is the v1 scorer with the engine's choice-location convention (#1180).
+ * `version` "v3" is the v1 scorer with the engine's choice-location convention (#1180); "v4" is v3 plus the two situational
+ * actions (#1329), which also read the world facts' engine data (the stall moves) from the pinned checkout; "v5" is v4 with every
+ * part scaled by the engine's success chance (#1344), which also reads the `probe-outcome/1` record and a mechanics config that lists `move_outcome`; "v6" is v5 plus the failure charge of a stalling move (#1380); "v7" is v6 plus the stall tie break (#1392).
  */
-export function damageAwareSetup(engine: Engine, formatId: string, version: "v1" | "v3" = "v1"): DamageAwareSetup {
+export function damageAwareSetup(engine: Engine, formatId: string, version: "v1" | "v3" | "v4" | "v5" | "v6" | "v7" = "v1"): DamageAwareSetup {
   if (formatId !== GOLDEN_FORMAT) throw new GenerationError(`the damage-aware baseline has a vocabulary for ${GOLDEN_FORMAT} only, not ${formatId}`);
   const vocabulary = goldenTeamVocabulary();
+  const config = loadDamageAwareConfig(version, vocabulary);
   return {
     vocabulary,
-    config: loadDamageAwareConfig(version, vocabulary),
-    mechanics: loadMechanicsConfig(formatId),
+    config,
+    mechanics: config.success_scaling === undefined ? loadMechanicsConfig(formatId) : withMoveOutcome(loadMechanicsConfig(formatId)),
     snapshot: loadRulesSnapshot(engine.commit),
+    ...(config.situational === undefined ? {} : { facts_data: goldenWorldFactsData() }),
+    ...(config.success_scaling === undefined ? {} : { outcome: { config: loadOutcomeConfig(formatId) } }),
   };
 }
 
@@ -125,25 +183,112 @@ export interface FeatureSetup {
  * `probe-damage-belief/1` (ADR-025 slice 5) also needs the belief port of the composition root (`beliefWorlds`; the bridge does
  * not import the opponent model); its world count and belief come from the committed `damage-aware.v2.json` record.
  */
-export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory): FeatureSetup | undefined {
+export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory): FeatureSetup | undefined {
   const named = config.model.encoder.options?.candidate_features;
   if (named === undefined) return undefined;
   if (config.format_id !== GOLDEN_FORMAT) throw new GenerationError(`the candidate features have a vocabulary for ${GOLDEN_FORMAT} only, not ${config.format_id}`);
   const vocabulary = goldenTeamVocabulary();
-  const configs: FeatureConfigs = {
+  const build = (evidence?: BeliefEvidenceMode): FeatureConfigs => ({
     vocabulary,
     config: loadDamageAwareConfig("v1", vocabulary),
-    mechanics: loadMechanicsConfig(config.format_id),
+    // `probe-outcome/1` also asks the probe's move_outcome kind (the set's identity names it) and reads its reviewed record (E-22.5).
+    mechanics: named.feature_set === FEATURE_SET_OUTCOME ? withMoveOutcome(loadMechanicsConfig(config.format_id)) : loadMechanicsConfig(config.format_id),
+    ...(named.feature_set === FEATURE_SET_OUTCOME ? { outcome: { config: loadOutcomeConfig(config.format_id) } } : {}),
     snapshot: loadRulesSnapshot(engine.commit),
     data_class: "synthetic",
     feature_set: named.feature_set,
     ...(named.feature_set === FEATURE_SET_BELIEF ? { belief: beliefSetup(engine, vocabulary, config.format_id, beliefWorlds) } : {}),
-  };
-  const found = configuredSetHash(engine, configs);
+    ...(named.feature_set === FEATURE_SET_3 ? { belief_threats: beliefThreatsSetup(engine, vocabulary, config.format_id, beliefFeatures, evidence) } : {}),
+  });
+  // Only `probe-damage/3` has a belief mode to choose; the named hash selects it (the informative belief first, else the prior alone, #1309).
+  const modes = named.feature_set === FEATURE_SET_3 ? BELIEF_EVIDENCE_MODES : [undefined];
+  let configs = build();
+  let found = configuredSetHash(engine, configs);
+  const tried = [found];
+  for (const evidence of modes.slice(1)) {
+    if (found === named.feature_set_hash) break;
+    configs = build(evidence);
+    found = configuredSetHash(engine, configs);
+    tried.push(found);
+  }
   if (found !== named.feature_set_hash) {
-    throw new GenerationError(`the run config names the candidate feature set ${named.feature_set} ${named.feature_set_hash}, which this checkout computes as ${found}`);
+    const others = tried.length > 1 ? `; the other mode computes ${tried.slice(1).join(", ")}` : "";
+    throw new GenerationError(`the run config names the candidate feature set ${named.feature_set} ${named.feature_set_hash}, which this checkout computes as ${tried[0]}${others}`);
   }
   return { configs, statement: { feature_set: named.feature_set, feature_set_hash: found } };
+}
+
+/** The factory of the composition root (`packages/team-dataset`) that joins the search's records and the opponent model for a search config. */
+export type SearchSetupFactory = (engine: Engine, formatId: string, config: SearchConfig) => SearchSetup;
+
+/** The name of the label search config (`config/search/rerank-1-label.v1.json`) every run's `generation.search_labels` names. */
+export const LABEL_CONFIG_NAME = "rerank-1-label.v1";
+
+/**
+ * The labelling a run config asks for (`generation.search_labels`, ADR-026 erratum E2), set up through the composition root. None when
+ * the config has no block (nothing below changes). Refused (`GenerationError`) when there is no factory, or when the config's hash is
+ * not the one this checkout computes for the committed label config.
+ */
+export function labelSetup(engine: Engine, config: TrainingRunConfig, pair: { preview: string; battle: string }, factory?: SearchSetupFactory, features?: FeatureConfigs): LabelSetup | undefined {
+  const named = config.generation.search_labels;
+  if (named === undefined) return undefined;
+  const distill = config.ppo.search_distill;
+  if (distill === undefined) throw new GenerationError("generation.search_labels comes with ppo.search_distill");
+  if (config.format_id !== GOLDEN_FORMAT) throw new GenerationError(`the search labels have a vocabulary for ${GOLDEN_FORMAT} only, not ${config.format_id}`);
+  if (factory === undefined) throw new GenerationError("the run config asks for search labels, and this script has no search setup factory");
+  const searchConfig = loadSearchConfig(config.format_id, LABEL_CONFIG_NAME);
+  const found = searchConfigHash(searchConfig);
+  if (found !== named.search_config_hash) throw new GenerationError(`the run config names the label search config ${named.search_config_hash}, which this checkout computes as ${found}`);
+  const temperature = config.generation.play?.temperature_ppm;
+  return {
+    setup: factory(engine, config.format_id, searchConfig),
+    search_config_hash: found,
+    share_ppm: named.label_share_ppm,
+    start_generation: named.start_generation,
+    min_spread_ppm: distill.min_spread_ppm,
+    pair,
+    manifest: resolveFormat(engine, config.format_id).manifest,
+    ...(features === undefined ? {} : { features }),
+    ...(temperature === undefined ? {} : { play: { temperature_ppm: temperature } }),
+  };
+}
+
+/** The opponent sheet source a run reads and what builds its blocks (ADR-027 slice 4). */
+export interface RunSheetSetup {
+  setup: SheetSetup;
+  /** What the policy worker is expected to state at the handshake (and the blocks must be of). */
+  statement: { feature_set: string; feature_set_hash: string };
+}
+
+/**
+ * The opponent sheet source a run config names (`model.encoder.options.opponent_sheet`), set up through the composition root's
+ * factory (the bridge does not import the opponent model), or undefined when the config names none. Fails closed: the hash the
+ * port computes (belief identity, k values, rounding, builder format) must be the one the config names, so a run never plays or
+ * trains on blocks of another source than its checkpoints were made for; a config that names a source with no factory is refused.
+ */
+export function sheetSetup(engine: Engine, config: TrainingRunConfig, factory?: BeliefFeaturesFactory): RunSheetSetup | undefined {
+  const named = config.model.encoder.options?.opponent_sheet;
+  if (named === undefined) return undefined;
+  if (config.format_id !== GOLDEN_FORMAT) throw new GenerationError(`the opponent sheet has a vocabulary for ${GOLDEN_FORMAT} only, not ${config.format_id}`);
+  if (factory === undefined) throw new GenerationError("the run config names an opponent sheet source, and this script has no belief features factory");
+  const vocabulary = goldenTeamVocabulary();
+  const manifest = resolveFormat(engine, config.format_id).manifest;
+  // The named hash selects the mode: the informative belief, else the uninformative one (#1309), each with its own source hash.
+  let port: BeliefFeaturesPort | undefined;
+  const tried: string[] = [];
+  for (const evidence of BELIEF_EVIDENCE_MODES) {
+    const candidate = factory({ engine, vocabulary, reader_sha256: readerSha256(), manifest, ...(evidence === undefined ? {} : { evidence }) });
+    tried.push(candidate.features_hash);
+    if (candidate.features_hash === named.feature_set_hash) {
+      port = candidate;
+      break;
+    }
+  }
+  if (port === undefined) {
+    throw new GenerationError(`the run config names the opponent sheet source ${named.feature_set} ${named.feature_set_hash}, which this checkout computes as ${tried[0]} (informative belief); the other mode computes ${tried.slice(1).join(", ")}`);
+  }
+  const setup: SheetSetup = { engine, vocabulary, port, scenario_id: checkScenario(engine, loadMechanicsConfig(config.format_id)) };
+  return { setup, statement: sheetStatement(setup) };
 }
 
 /** The belief a `probe-damage-belief/1` run samples its worlds from: the v2 record's prior, belief config and world count, through the composition root's factory. */
@@ -154,11 +299,35 @@ function beliefSetup(engine: Engine, vocabulary: ReturnType<typeof goldenTeamVoc
   return { port: beliefWorlds({ engine, vocabulary, config, reader_sha256: readerSha256(), manifest }), worlds: config.assumed_set.worlds };
 }
 
+/**
+ * The belief a `probe-damage/3` run reads its move inclusions from: the committed prior and belief config through the composition
+ * root's factory (the same port the opponent sheet reads), cut to `BELIEF_THREATS_PER_FOE` damaging moves a foe.
+ */
+function beliefThreatsSetup(engine: Engine, vocabulary: ReturnType<typeof goldenTeamVocabulary>, formatId: string, factory: BeliefFeaturesFactory | undefined, evidence?: BeliefEvidenceMode): BeliefThreatsSetup {
+  if (factory === undefined) throw new GenerationError(`the candidate feature set ${FEATURE_SET_3} needs the belief features factory of the composition root (packages/team-dataset)`);
+  const port = factory({ engine, vocabulary, reader_sha256: readerSha256(), manifest: resolveFormat(engine, formatId, loadRulesSnapshot(engine.commit)).manifest, ...(evidence === undefined ? {} : { evidence }) });
+  const inclusions = port.moveInclusions;
+  if (inclusions === undefined) throw new GenerationError(`the belief features port has no move inclusions, which ${FEATURE_SET_3} reads`);
+  return { port: { identity_hash: port.identity_hash, moveInclusions: (input) => inclusions.call(port, input) }, per_foe: BELIEF_THREATS_PER_FOE };
+}
+
 /** The policy id of `damage-aware@v2`, the baseline that plays on sampled belief worlds (ADR-025 section 6). */
 export const DAMAGE_AWARE_V2_POLICY_ID = damageAwarePolicyId("v2");
 
 /** The policy id of `damage-aware@v3`, the v1 scorer with the engine's choice-location convention (#1180, #1183). */
 export const DAMAGE_AWARE_V3_POLICY_ID = damageAwarePolicyId("v3");
+
+/** The policy id of `damage-aware@v4`, v3 plus the switch and Protect values (#1329). */
+export const DAMAGE_AWARE_V4_POLICY_ID = damageAwarePolicyId("v4");
+
+/** The policy id of `damage-aware@v5`, v4 with every part scaled by the engine's success chance (#1344). */
+export const DAMAGE_AWARE_V5_POLICY_ID = damageAwarePolicyId("v5");
+
+/** The policy id of `damage-aware@v6`, v5 with a stalling move charged its failure branch (#1380). */
+export const DAMAGE_AWARE_V6_POLICY_ID = damageAwarePolicyId("v6");
+
+/** The policy id of `damage-aware@v7`, v6 with a failing-chance stall never chosen in a tie or the all-zero fallback (#1392). */
+export const DAMAGE_AWARE_V7_POLICY_ID = damageAwarePolicyId("v7");
 
 /**
  * The records `damage-aware@v2` reads: its config (which names the usage prior and the belief config by hash) and
@@ -192,6 +361,11 @@ export interface GamePlan {
   policy_seat: Player | "both";
   /** Seeds a baseline's stream: random-legal's, or damage-aware's epsilon draws (an unsigned 32-bit integer). */
   baseline_seed: number;
+  /**
+   * Only a run with `sheet_regimes` (ADR-027 5a): the format this game is played and validated under, the closed `format_id` or the
+   * open format; both seats share it. Absent in every other run, so those plans keep their bytes.
+   */
+  format_id?: string;
 }
 
 /**
@@ -199,15 +373,20 @@ export interface GamePlan {
  * listed baseline's games. Every number comes from `leagueGameStreams` (league-seed/1: SHA-256
  * of the JCS of the run key, the generation and the game index), so the plan
  * is reproducible from the config alone. A baseline game alternates the policy's seat.
+ * With `sheet_regimes` each entry also names its game's format (`sheet-regime/1`, see `sheet-regimes.ts`).
  */
-export function planGeneration(config: TrainingRunConfig, generation: number, poolSize: number): GamePlan[] {
+export function planGeneration(config: TrainingRunConfig, generation: number, poolSize: number | PoolShape): GamePlan[] {
   const { games, baseline_games } = config.generation;
   const opponents: GamePlan["opponent"][] = [];
   for (let i = 0; i < games; i++) opponents.push("self");
   for (const baseline of baseline_games) {
     for (let i = 0; i < baseline.games; i++) opponents.push({ actor: baseline.actor, policy_id: baseline.policy_id });
   }
-  return planGames(config.seeds.run_key, generation, poolSize, opponents);
+  const plan = planGames(config.seeds.run_key, generation, poolSize, opponents);
+  const sheet = config.sheet_regimes;
+  if (sheet === undefined) return plan;
+  const formats = planFormats(config, sheet, generation);
+  return plan.map((entry) => ({ ...entry, format_id: formats[entry.game] as string }));
 }
 
 /**
@@ -215,15 +394,22 @@ export function planGeneration(config: TrainingRunConfig, generation: number, po
  * game, in game order (`league-seed/1`; a game's streams depend on those three alone). The pair
  * takes seat p1 of an even game and p2 of an odd one when a baseline is the other seat.
  */
-export function planGames(run_key: string, generation: number, poolSize: number, opponents: readonly GamePlan["opponent"][]): GamePlan[] {
+export function planGames(run_key: string, generation: number, pool: number | PoolShape, opponents: readonly GamePlan["opponent"][]): GamePlan[] {
   if (!Number.isInteger(generation) || generation < 1) throw new RangeError("a generation is numbered from 1");
-  if (!Number.isInteger(poolSize) || poolSize < 1) throw new RangeError("the team pool is empty");
+  const shape: PoolShape = typeof pool === "number" ? { size: pool } : pool;
+  if (!Number.isInteger(shape.size) || shape.size < 1) throw new RangeError("the team pool is empty");
+  const component = shape.private;
+  if (component !== undefined && (!Number.isInteger(component.count) || component.count < 1 || component.count >= shape.size)) throw new RangeError("the private component is empty or the synthetic one is");
+  const synthetic = component === undefined ? shape.size : shape.size - component.count;
+  // The index of a seat's team: within its component, by the existing league-seed/1 draw. Without a private component no further draw is made.
+  const pick = (draw: number, game: number, seat: Player): number =>
+    component !== undefined && privateTeamSource(run_key, generation, game, seat, component.share_permille) ? synthetic + (draw % component.count) : draw % synthetic;
   return opponents.map((opponent, game) => {
     const streams = leagueGameStreams(run_key, generation, game);
     return {
       game,
       seed: streams.seed,
-      teams: { p1: streams.team_draws.p1 % poolSize, p2: streams.team_draws.p2 % poolSize },
+      teams: { p1: pick(streams.team_draws.p1, game, "p1"), p2: pick(streams.team_draws.p2, game, "p2") },
       opponent,
       policy_seat: opponent === "self" ? "both" : game % 2 === 0 ? "p1" : "p2",
       baseline_seed: streams.baseline_seed,
@@ -256,6 +442,14 @@ export interface GenerationOptions {
   damage_aware?: DamageAwareSetup;
   /** `damage-aware@v3`'s records, likewise (#1183). */
   damage_aware_v3?: DamageAwareSetup;
+  /** `damage-aware@v4`'s records, likewise (#1329). */
+  damage_aware_v4?: DamageAwareSetup;
+  /** `damage-aware@v5`'s records, likewise (#1344). */
+  damage_aware_v5?: DamageAwareSetup;
+  /** `damage-aware@v6`'s records, likewise (#1380). */
+  damage_aware_v6?: DamageAwareSetup;
+  /** `damage-aware@v7`'s records, likewise (#1392). */
+  damage_aware_v7?: DamageAwareSetup;
   /** `damage-aware@v2`'s records, likewise (built from `belief_worlds` when a plan game needs them and this is absent). */
   damage_aware_v2?: DamageAwareSetup;
   /**
@@ -263,6 +457,28 @@ export interface GenerationOptions {
    * only for a worker that stated the set, and to the training loader, which recomputes them for every example.
    */
   features?: FeatureConfigs;
+  /**
+   * The opponent sheet the run's pair reads (`sheetSetup`): given to the pair's seats, which attach a block to a query only for a
+   * worker that stated the source, and to the training loader, which recomputes it for every example.
+   */
+  sheet?: SheetSetup;
+  /**
+   * Called with each decision the pair's own seats play: its query and the answered choice (batched-inference divergence, #1195;
+   * `inference-divergence.ts`). Observes only; never changes a byte.
+   */
+  on_answer?: (query: PolicyQueryInput, choice: string) => void;
+  /**
+   * The batch seam (ADR-030 step 1, operational: no config field, no hash moves): each wave of games advances in lockstep, its
+   * pending feature builds answered through ONE batched mechanics call and its policy queries issued together. Every file the generation
+   * writes is the same with it and without it. Absent: each decision calls the probe and the worker by itself, as before.
+   */
+  batch_seam?: boolean;
+  /** Called with each wave's seam statistics (batch sizes; counts only) when `batch_seam` is on. */
+  on_seam_stats?: (stats: SeamStats) => void;
+  /** The wave's seam, made by `playEntries` for the games of one wave (internal). */
+  seam?: WaveSeam;
+  /** Called after each game with the counts of each of the pair's seats' sheet builders (blocks built, refusals by code). */
+  on_sheet_counts?: (game: number, counts: readonly SheetCounts[]) => void;
   /** The belief port factory of the composition root (`packages/team-dataset`); without it a plan that names `damage-aware@v2` is refused. */
   belief_worlds?: BeliefWorldsFactory | undefined;
   /**
@@ -289,6 +505,17 @@ export interface GenerationOptions {
    * never part of the generation, and the stream's bytes do not depend on whether they exist.
    */
   features_dir?: string | undefined;
+  /**
+   * The search labelling of the run (`generation.search_labels`, ADR-026 erratum E2, #1290): from `start_generation` the pair's own
+   * seats' Battle move decisions are labelled by the search after the game, from the stored Episode. Needs `episodes_dir` and
+   * `stream_path`. The labels go to `labels_path` (the generation's `labels.jsonl`) with their manifest in the result; nothing
+   * about the PPO stream, the Episodes or any other file changes.
+   */
+  labels?: LabelSetup;
+  /** The scratch directory the game processes leave their label files in; required with `labels` (at or after its start generation). */
+  labels_dir?: string | undefined;
+  /** Where the label stream is written; `writeGeneration` expects `<dir>/labels.jsonl`. */
+  labels_path?: string;
   /**
    * Ends this process's own games (#1100): checked before each wave and after each worker
    * restart, so a process whose generation has failed finishes its current wave and plays no further one and starts no
@@ -318,6 +545,11 @@ export interface GameRow {
    * Absent for every other run, so those keep their bytes.
    */
   feature_belief?: BeliefRowCounts;
+  /**
+   * Only a game of a pair that reads `opponent_sheet` (ADR-025 erratum E4 point 5): the blocks its seats' builders built in this game
+   * and the refusals by code, summed over the seats. Absent for every other run, so those keep their bytes.
+   */
+  sheet?: SheetCounts;
 }
 
 /** `BeliefFeatureCounts` as a game row holds it: integers, the fallback causes sorted. */
@@ -365,8 +597,12 @@ export interface GenerationResult {
   /** SHA-256 of the TrainingSet's JCS bytes: what `CheckpointRecord.training_set_hashes` holds. */
   training_set_hash: string;
   manifest: VersionManifest;
+  /** Only a run with `sheet_regimes` (ADR-027 5a): the manifests of the run's two formats, sorted by their JCS bytes; `manifest` is the closed one. */
+  game_manifests?: VersionManifest[];
   /** Hashes of the teams the plan drew, sorted and unique. */
   team_hashes: string[];
+  /** Only a labelled generation (`GenerationOptions.labels`, at or after its start): the label stream's manifest (null: nothing was labelled, no label file) and counts. */
+  labels?: { search_config_hash: string; search_identity_hash: string; set: TrainingSet | null; path: string; totals: LabelTotals };
 }
 
 /** A game that could not be played: a harness incident, which fails the generation. */
@@ -378,16 +614,48 @@ type StampSets = Parameters<typeof stampTeam>[0];
 
 const rival = (player: Player): Player => (player === "p1" ? "p2" : "p1");
 
-interface BaselineSeat {
+/** What a baseline game reads of the options: the engine and the damage-aware records. */
+export type BaselineRecordOptions = Pick<GenerationOptions, "engine" | "damage_aware" | "damage_aware_v2" | "damage_aware_v3" | "damage_aware_v4" | "damage_aware_v5" | "damage_aware_v6" | "damage_aware_v7" | "belief_worlds">;
+
+/**
+ * The damage-aware records the config's baselines need and `options` lacks, read once from `config/`
+ * (v2 through the composition root's belief port). Refused when the plan names `damage-aware@v2` and there is no port.
+ */
+export function baselineRecords(options: BaselineRecordOptions, config: Pick<TrainingRunConfig, "format_id" | "generation">): Partial<GenerationOptions> {
+  const named = config.generation.baseline_games.filter((baseline) => baseline.actor === "damage-aware");
+  const needsV1 = named.some((baseline) => baseline.policy_id !== DAMAGE_AWARE_V2_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V3_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V4_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V5_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V6_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V7_POLICY_ID);
+  const needsV3 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V3_POLICY_ID);
+  const needsV4 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V4_POLICY_ID);
+  const needsV5 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V5_POLICY_ID);
+  const needsV6 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V6_POLICY_ID);
+  const needsV7 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V7_POLICY_ID);
+  const needsV2 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V2_POLICY_ID);
+  if (needsV2 && options.damage_aware_v2 === undefined && options.belief_worlds === undefined) throw new GenerationError(`the plan names ${DAMAGE_AWARE_V2_POLICY_ID}: its script needs the belief port of the composition root (packages/team-dataset)`);
+  return {
+    ...(needsV1 && options.damage_aware === undefined ? { damage_aware: damageAwareSetup(options.engine, config.format_id) } : {}),
+    ...(needsV3 && options.damage_aware_v3 === undefined ? { damage_aware_v3: damageAwareSetup(options.engine, config.format_id, "v3") } : {}),
+    ...(needsV4 && options.damage_aware_v4 === undefined ? { damage_aware_v4: damageAwareSetup(options.engine, config.format_id, "v4") } : {}),
+    ...(needsV5 && options.damage_aware_v5 === undefined ? { damage_aware_v5: damageAwareSetup(options.engine, config.format_id, "v5") } : {}),
+    ...(needsV6 && options.damage_aware_v6 === undefined ? { damage_aware_v6: damageAwareSetup(options.engine, config.format_id, "v6") } : {}),
+    ...(needsV7 && options.damage_aware_v7 === undefined ? { damage_aware_v7: damageAwareSetup(options.engine, config.format_id, "v7") } : {}),
+    ...(needsV2 && options.damage_aware_v2 === undefined ? { damage_aware_v2: damageAwareSetupV2(options.engine, config.format_id, options.belief_worlds as BeliefWorldsFactory) } : {}),
+  };
+}
+
+export interface BaselineSeat {
   actor: Actor;
   /** The damage-aware baseline's report once the game is over; absent for the other baselines. */
   report?: () => BaselineGameReport;
 }
 
-function baselineActor(options: GenerationOptions, opponent: BaselineOpponent, plan: GamePlan, budget: LatencyBudget): BaselineSeat {
-  const guarded = (actor: Actor): Actor => guardActor(actor, { role: "scripted", latency_budget: budget });
+export function baselineActor(options: BaselineRecordOptions, opponent: BaselineOpponent, plan: Pick<GamePlan, "baseline_seed">, budget: LatencyBudget): BaselineSeat {
+  // Scripted baseline actors are E_probe in the generation profile (ADR-028 section 1): the wrapper only reads the clock.
+  const guarded = (actor: Actor): Actor => {
+    const inner = guardActor(actor, { role: "scripted", latency_budget: budget });
+    return profiling() ? (request, context) => timedAsync("e_probe", async () => inner(request, context)) : inner;
+  };
   if (opponent.actor !== "damage-aware") return { actor: guarded(opponent.actor === "actor-rule" ? firstLegal : randomLegalActor(plan.baseline_seed)) };
-  const setup = opponent.policy_id === DAMAGE_AWARE_V2_POLICY_ID ? options.damage_aware_v2 : opponent.policy_id === DAMAGE_AWARE_V3_POLICY_ID ? options.damage_aware_v3 : options.damage_aware;
+  const setup = opponent.policy_id === DAMAGE_AWARE_V2_POLICY_ID ? options.damage_aware_v2 : opponent.policy_id === DAMAGE_AWARE_V3_POLICY_ID ? options.damage_aware_v3 : opponent.policy_id === DAMAGE_AWARE_V4_POLICY_ID ? options.damage_aware_v4 : opponent.policy_id === DAMAGE_AWARE_V5_POLICY_ID ? options.damage_aware_v5 : opponent.policy_id === DAMAGE_AWARE_V6_POLICY_ID ? options.damage_aware_v6 : opponent.policy_id === DAMAGE_AWARE_V7_POLICY_ID ? options.damage_aware_v7 : options.damage_aware;
   if (setup === undefined) throw new GenerationError("a damage-aware baseline game needs the baseline's records");
   // A fresh actor per game: it keeps the reader's state, the game's memo and counts. The seed is drawn from only when epsilon_ppm is above 0.
   const damage: DamageAwareActor = damageAwareActor({
@@ -413,6 +681,10 @@ interface PlayedOne extends PlayedGame {
   play_rows?: Partial<Record<Player, ReadonlyMap<number, AnyCandidateFeatures>>>;
   /** The pair's seats' belief counts, when the pair reads `probe-damage-belief/1`. */
   feature_belief?: BeliefRowCounts;
+  /** The pair's seats' sheet block counts, when the pair reads `opponent_sheet`. */
+  sheet?: SheetCounts;
+  /** The pair's seats' sheet blocks as they were attached to the queries (with `features_dir`), per seat. */
+  play_sheets?: Partial<Record<Player, ReadonlyMap<number, OpponentSheet>>>;
 }
 
 async function playOne(options: GenerationOptions, plan: GamePlan, client: PolicyClient): Promise<PlayedOne> {
@@ -424,20 +696,35 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
   const memos: Partial<Record<Player, FeatureMemo>> = {};
   const rows: Partial<Record<Player, Map<number, AnyCandidateFeatures>>> = {};
   const keepRows = options.features !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
+  const builders: ReturnType<typeof createSheetBuilder>[] = [];
+  const keepSheets = options.sheet !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
+  const sheets: Partial<Record<Player, Map<number, OpponentSheet>>> = {};
+  const sheetFor = (player: Player): Pick<PolicySeat, "sheet"> => {
+    if (options.sheet === undefined) return {};
+    const builder = createSheetBuilder(options.sheet);
+    builders.push(builder);
+    if (!keepSheets) return { sheet: { builder } };
+    const kept = new Map<number, OpponentSheet>();
+    sheets[player] = kept;
+    return { sheet: { builder, record: (seq: number, block: OpponentSheet) => void kept.set(seq, block) } };
+  };
+  const observed = { ...(options.on_answer === undefined ? {} : { on_answer: options.on_answer }), ...(options.seam === undefined ? {} : { seam: options.seam }) };
   const seatFor = (player: Player): PolicySeat => {
-    if (options.features === undefined) return { client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }) };
+    if (options.features === undefined) return { client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }), ...observed, ...sheetFor(player) };
     const memo = createFeatureMemo();
     memos[player] = memo;
     const kept = new Map<number, AnyCandidateFeatures>();
     rows[player] = kept;
-    return { client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }), features: { configs: options.features, memo, ...(keepRows ? { record: (seq: number, found: AnyCandidateFeatures) => void kept.set(seq, found) } : {}) } };
+    return { client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }), features: { configs: options.features, memo, ...(keepRows ? { record: (seq: number, found: AnyCandidateFeatures) => void kept.set(seq, found) } : {}) }, ...observed, ...sheetFor(player) };
   };
+  // The open regime's opponent-sheet block (engine-sheet) is a later slice: a run that reads blocks cannot play an open game yet.
+  if (options.sheet !== undefined && plan.format_id !== undefined && plan.format_id !== config.format_id) throw new GenerationError("an open-format game needs the engine-sheet source of the opponent sheet block, which is not built yet");
   const baseline = plan.opponent === "self" ? undefined : baselineActor(options, plan.opponent, plan, budget);
   const seats: PolicyGameOptions["seats"] =
     baseline === undefined ? { p1: seatFor("p1"), p2: seatFor("p2") } : plan.policy_seat === "p1" ? { p1: seatFor("p1"), p2: baseline.actor } : { p1: baseline.actor, p2: seatFor("p2") };
   const played = await policyGame({
     engine,
-    formatId: config.format_id,
+    formatId: plan.format_id ?? config.format_id,
     seed: plan.seed,
     game: plan.game,
     teams: { p1: pool.teams[plan.teams.p1] as PokemonSet[], p2: pool.teams[plan.teams.p2] as PokemonSet[] },
@@ -445,17 +732,30 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     seats,
     latency_budget: budget,
     maxTurns: settings.max_turns,
+    // Training self-play: a seat that does not read the legal set is not judged on a clone (ADR-028 F4).
+    skip_unread_judge: true,
   });
+  const sheetCounts = builders.length === 0 ? undefined : sumSheetCounts(builders.map((b) => b.counts()));
+  options.on_sheet_counts?.(plan.game, builders.map((b) => b.counts()));
   const belief = beliefRowCounts(Object.values(memos));
   return {
     ...played,
     ...(baseline?.report === undefined ? {} : { baseline: baseline.report() }),
     ...(keepRows ? { play_rows: rows } : {}),
+    ...(keepSheets ? { play_sheets: sheets } : {}),
     ...(belief === undefined ? {} : { feature_belief: belief }),
+    ...(sheetCounts === undefined ? {} : { sheet: sheetCounts }),
   };
 }
 
 const idOf = (opponent: GamePlan["opponent"], policy_id: string): string => (opponent === "self" ? policy_id : opponent.policy_id);
+
+/** The seam of one wave: its mechanics batch is the probe of the run's feature configs (none without a feature set: only the policy queries are batched). */
+function waveSeam(options: GenerationOptions): { seam: WaveSeam; features?: GenerationOptions["features"] } {
+  if (options.features === undefined) return { seam: new WaveSeam() };
+  const { configs, batch } = batchRunnerOf(options.engine, options.features);
+  return { seam: new WaveSeam({ batch }), features: configs };
+}
 
 /** A slice of the plan for one game process: games `g` with `g mod of = index`. */
 export interface Shard {
@@ -480,7 +780,7 @@ export interface StoredRef {
   behaviour_policy_id: string;
 }
 
-function checkShard(shard: Shard): void {
+export function checkShard(shard: Shard): void {
   if (!Number.isInteger(shard.of) || shard.of < 1 || !Number.isInteger(shard.index) || shard.index < 0 || shard.index >= shard.of) {
     throw new RangeError("a shard is an index below a positive count");
   }
@@ -503,7 +803,20 @@ export async function seatEpisodes(record: BattleRecord, teams: Record<Player, n
       }),
     );
   }
+  countDecisions(episodes.reduce((total, episode) => total + episode.decisions.length, 0)); // the profile's decision count: both seats, baseline seats included
   return episodes;
+}
+
+/** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
+const formatsOf = (config: TrainingRunConfig): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
+
+/**
+ * A run with `sheet_regimes`: the plan follows the quota, and both formats are resolved once and checked against the engine
+ * (closed record, open record, sheet-variant check). Returns their manifests; undefined for every other run.
+ */
+function checkRegimes(options: GenerationOptions, plan: readonly GamePlan[]): ReturnType<typeof resolveRegimes> | undefined {
+  checkPlanRegimes(plan, options.config, options.generation);
+  return options.config.sheet_regimes === undefined ? undefined : resolveRegimes(options.engine, options.config);
 }
 
 /**
@@ -517,20 +830,12 @@ export async function seatEpisodes(record: BattleRecord, teams: Record<Player, n
  */
 export async function playEntries(options: GenerationOptions, shard: Shard = { index: 0, of: 1 }): Promise<PlayedEntry[]> {
   checkShard(shard);
+  refusePrivatePool(options.pool);
   const { config, generation, policy_id, client } = options;
-  const plan = planGeneration(config, generation, options.pool.teams.length);
+  const plan = planGeneration(config, generation, poolShape(options.pool));
+  checkRegimes(options, plan);
   // The damage-aware records are read once, and only when a game of this process needs them.
-  const named = config.generation.baseline_games.filter((baseline) => baseline.actor === "damage-aware");
-  const needsV1 = named.some((baseline) => baseline.policy_id !== DAMAGE_AWARE_V2_POLICY_ID && baseline.policy_id !== DAMAGE_AWARE_V3_POLICY_ID);
-  const needsV3 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V3_POLICY_ID);
-  const needsV2 = named.some((baseline) => baseline.policy_id === DAMAGE_AWARE_V2_POLICY_ID);
-  if (needsV2 && options.damage_aware_v2 === undefined && options.belief_worlds === undefined) throw new GenerationError(`the plan names ${DAMAGE_AWARE_V2_POLICY_ID}: its script needs the belief port of the composition root (packages/team-dataset)`);
-  const withRecords: GenerationOptions = {
-    ...options,
-    ...(needsV1 && options.damage_aware === undefined ? { damage_aware: damageAwareSetup(options.engine, config.format_id) } : {}),
-    ...(needsV3 && options.damage_aware_v3 === undefined ? { damage_aware_v3: damageAwareSetup(options.engine, config.format_id, "v3") } : {}),
-    ...(needsV2 && options.damage_aware_v2 === undefined ? { damage_aware_v2: damageAwareSetupV2(options.engine, config.format_id, options.belief_worlds as BeliefWorldsFactory) } : {}),
-  };
+  const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
   const { pool } = withRecords;
   const workers = [client, ...(options.peers ?? [])];
   const mine = plan.filter((entry) => entry.game % shard.of === shard.index);
@@ -549,7 +854,10 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       await Promise.all(workers.map((worker) => worker.beginGame?.()));
       stopped(); // a restart that began before the stop must not start games
       // A game stays on one worker, chosen by its place in the wave.
-      played = await Promise.all(wave.map((entry, place) => playOne(withRecords, entry, workers[place % workers.length] as PolicyClient)));
+      const seam = options.batch_seam === true ? waveSeam(withRecords) : undefined;
+      const inWave = seam === undefined ? withRecords : { ...withRecords, seam: seam.seam, ...(seam.features === undefined ? {} : { features: seam.features }) };
+      played = await Promise.all(wave.map((entry, place) => playOne(inWave, entry, workers[place % workers.length] as PolicyClient)));
+      if (seam !== undefined) options.on_seam_stats?.(seam.seam.stats());
     } finally {
       activity.busy--;
     }
@@ -559,7 +867,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       const { outcome, record, baseline } = game;
       const reported = baseline === undefined ? {} : { baseline };
       if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
-      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }) };
+      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
       if (outcome.kind === "forfeit" || record === null) {
         // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
         const kept = options.episodes_dir === undefined ? {} : { stored: [] };
@@ -587,6 +895,15 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
           // Not renamed into place: the directory is the generation's partial one, discarded whole on a restart, and the loader checks each file against its name.
           writeDurable(join(options.episodes_dir, `${hash}.json`), `${jcs(episode as unknown as Json)}\n`);
           stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
+          // The sheet sidecar (#1315), the same way: the blocks the seat built at play time; a gap or a failure leaves the stream writer to recompute.
+          const playedSheets = game.play_sheets?.[seat === 0 ? "p1" : "p2"];
+          if (playedSheets !== undefined && options.sheet !== undefined && options.features_dir !== undefined && episode.provenance.behaviour_policy_id === policy_id) {
+            try {
+              await writePlaySheets(options.sheet.port.features_hash, episode, hash, playedSheets, options.features_dir);
+            } catch (error) {
+              process.stderr.write(`sheet sidecar skipped for game ${entry.game}: ${(error as Error).name}\n`);
+            }
+          }
           // The play-time sidecar: the pair's own seat leaves the rows it attached to its queries (a gap leaves nothing: the post-game pass builds them).
           const played = game.play_rows?.[seat === 0 ? "p1" : "p2"];
           if (played !== undefined && options.features !== undefined && options.features_dir !== undefined && episode.provenance.behaviour_policy_id === policy_id) {
@@ -607,11 +924,42 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ref.behaviour_policy_id === policy_id);
     await writeFeatureRows({ engine: options.engine, configs: options.features, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), options.features_dir, () => options.signal?.aborted === true);
   }
+  if (labelsActive(options) && options.labels_dir !== undefined && options.episodes_dir !== undefined) {
+    const dir = options.episodes_dir;
+    const own = labelRefs(entries, policy_id, dir);
+    // All of this process's workers label (Episodes spread over them); the idle watchdog sees the process busy meanwhile.
+    activity.busy++;
+    try {
+      await writeLabelFiles(labelContext(withRecords, client), own, options.labels_dir, () => options.signal?.aborted === true, workers as LabelContext["client"][]);
+    } finally {
+      activity.busy--;
+    }
+  }
   return entries;
 }
 
+/** Whether this generation is labelled: the run asks for it and the generation is at or after its start. */
+const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">): boolean => options.labels !== undefined && options.generation >= options.labels.start_generation;
+
+/** The pair's own stored Episodes of played entries, with the game that played each. */
+function labelRefs(entries: readonly PlayedEntry[], policy_id: string, dir: string): LabelEpisodeRef[] {
+  return entries.flatMap((entry) => (entry.stored ?? []).filter((ref) => ref.behaviour_policy_id === policy_id).map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`), game: entry.game })));
+}
+
+function labelContext(options: GenerationOptions, client: PolicyClient): LabelContext & { known_synthetic: TrainingPool["known_synthetic"]; behaviour_policy_id: string } {
+  return {
+    engine: options.engine,
+    labels: options.labels as LabelSetup,
+    client: client as LabelContext["client"],
+    run_key: options.config.seeds.run_key,
+    generation: options.generation,
+    known_synthetic: options.pool.known_synthetic,
+    behaviour_policy_id: options.policy_id,
+  };
+}
+
 /** How long a generation may stand with no live game process and no game in flight (#1100). */
-const IDLE_GRACE_MS = 60_000;
+export const IDLE_GRACE_MS = 60_000;
 
 /**
  * The idle watchdog (#1100): while the other game processes' entries are still awaited, a
@@ -619,7 +967,7 @@ const IDLE_GRACE_MS = 60_000;
  * progress is not going to finish. `tripped` rejects after `graceMs` of that state; it never
  * resolves. Without a `live` probe (one game process) there is nothing to watch.
  */
-function watchIdle(live: (() => number) | undefined, activity: { busy: number }, graceMs: number, awaited: Promise<unknown>): { tripped: Promise<never>; stop: () => void } {
+export function watchIdle(live: (() => number) | undefined, activity: { busy: number }, graceMs: number, awaited: Promise<unknown>): { tripped: Promise<never>; stop: () => void } {
   let timer: ReturnType<typeof setInterval> | undefined;
   let settled = false;
   awaited.then(() => (settled = true), () => (settled = true));
@@ -654,7 +1002,9 @@ function watchIdle(live: (() => number) | undefined, activity: { busy: number },
  */
 export async function playGeneration(options: GenerationOptions): Promise<GenerationResult> {
   const { engine, config, generation, policy_id, pool } = options;
-  const plan = planGeneration(config, generation, pool.teams.length);
+  refusePrivatePool(pool);
+  const plan = planGeneration(config, generation, poolShape(pool));
+  const regimes = checkRegimes(options, plan);
   const stop = new AbortController();
   const activity = options.activity ?? { busy: 0 };
   const here = playEntries({ ...options, signal: stop.signal, activity }, options.shard);
@@ -674,6 +1024,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   if (entries.length !== plan.length || entries.some((entry, index) => entry.game !== index)) {
     throw new GenerationError("the played games are not the plan's games, each once");
   }
+  const mergeStart = startTimer();
   const rows = entries.map((entry) => entry.row);
   const spilled = options.episodes_dir !== undefined;
   if (entries.some((entry) => (entry.stored !== undefined) !== spilled || (spilled && entry.episodes.length > 0))) {
@@ -685,18 +1036,40 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   let stream: string | null = null;
   let set: TrainingSet;
   let episodeHashes: string[];
+  let labelled: GenerationResult["labels"];
+  if (labelsActive(options) && options.episodes_dir === undefined) throw new GenerationError("labels need episodes_dir");
+  if (labelsActive(options) && options.labels_dir === undefined) throw new GenerationError("labels need labels_dir: the scratch directory the game processes leave their label files in");
   if (options.episodes_dir !== undefined) {
     if (options.stream_path === undefined) throw new GenerationError("episodes_dir needs stream_path");
     const dir = options.episodes_dir;
     const ownRefs = refs.filter((ref) => ref.behaviour_policy_id === policy_id);
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await writeStoredTrainingStream({ episodes: stored, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }) }, { ...limits, path: options.stream_path });
+    set = await writeStoredTrainingStream({ episodes: stored, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }), ...(options.sheet === undefined ? {} : { sheet: { ...options.sheet, ...(options.features_dir === undefined ? {} : { precomputed: readSheetBlocks(options.sheet.port.features_hash, options.features_dir) }) } }), ...formatsOf(config) }, { ...limits, path: options.stream_path });
     episodeHashes = refs.map((ref) => ref.hash);
+    if (labelsActive(options)) {
+      if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");
+      const labels = options.labels as LabelSetup;
+      try {
+        const written = await writeLabelStream({
+          context: labelContext(options, options.client),
+          clients: [options.client, ...(options.peers ?? [])] as LabelContext["client"][],
+          episodes: labelRefs(entries, policy_id, dir),
+          dir: options.labels_dir as string,
+          path: options.labels_path,
+          limits,
+          ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }),
+        });
+        labelled = { search_config_hash: labels.search_config_hash, search_identity_hash: labelPolicy(labels, options.client).identity_hash, set: written.set, path: options.labels_path, totals: written.totals };
+      } catch (error) {
+        if (error instanceof LabelError) throw new GenerationError(error.message);
+        throw error;
+      }
+    }
   } else {
     const own = episodes.filter((episode) => episode.provenance.behaviour_policy_id === policy_id);
     if (own.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
-    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }) };
+    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }), ...(options.sheet === undefined ? {} : { sheet: options.sheet }), ...formatsOf(config) };
     if (options.stream_path === undefined) {
       ({ stream, set } = await loadTrainingSet(input, limits));
     } else {
@@ -704,9 +1077,8 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     }
     episodeHashes = await Promise.all(episodes.map((episode) => episodeHash(episode, nodeSha256)));
   }
-  const drawn = new Set<string>();
-  for (const entry of plan) for (const player of ["p1", "p2"] as const) drawn.add(pool.hashes[entry.teams[player]] as string);
-  return {
+  const drawn = syntheticDrawnHashes(plan, pool);
+  const result: GenerationResult = {
     generation,
     plan,
     games: rows,
@@ -716,11 +1088,15 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     stream,
     stream_path: options.stream_path ?? null,
     set,
-    run_record: await buildLeagueRunRecord({ config, generation, pair_policy_id: policy_id, plan, games: rows, baseline_reports: entries.flatMap((entry) => (entry.baseline === undefined ? [] : [entry.baseline])) }),
+    run_record: await buildLeagueRunRecord({ config, generation, pair_policy_id: policy_id, plan, games: rows, ...(regimes === undefined ? {} : { regimes: regimeCounts(plan, config), game_manifests: regimes.sorted }), baseline_reports: entries.flatMap((entry) => (entry.baseline === undefined ? [] : [entry.baseline])) }),
     training_set_hash: await nodeSha256(new TextEncoder().encode(jcs(set as unknown as Json))),
     manifest: resolveFormat(engine, config.format_id).manifest,
-    team_hashes: [...drawn].sort(),
+    team_hashes: drawn,
+    ...(regimes === undefined ? {} : { game_manifests: regimes.sorted }),
+    ...(labelled === undefined ? {} : { labels: labelled }),
   };
+  addSince("merge", mergeStart); // the serial tail after the games: stream, hashing, run record
+  return result;
 }
 
 /**
@@ -747,6 +1123,10 @@ export function writeGeneration(dir: string, result: GenerationResult): void {
     throw new GenerationError(`the stream was written to ${result.stream_path}, not to ${streamPath}`);
   }
   put("training-set.json", result.set);
+  if (result.labels !== undefined) {
+    if (result.labels.path !== join(dir, "labels.jsonl")) throw new GenerationError(`the label stream was written to ${result.labels.path}, not to ${join(dir, "labels.jsonl")}`);
+    if (result.labels.set !== null) put("label-set.json", result.labels.set);
+  }
   put("plan.json", result.plan);
   put("league-run.json", result.run_record);
   // generation.json last: it is the file that says the rest is whole.
@@ -762,6 +1142,10 @@ export function writeGeneration(dir: string, result: GenerationResult): void {
     examples: result.set.examples,
     manifest: result.manifest,
     team_hashes: result.team_hashes,
+    // Present only in a mixed-format run, so every other run writes the bytes it always did.
+    ...(result.game_manifests === undefined ? {} : { game_manifests: result.game_manifests }),
+    // Present only in a labelled generation, so every other run writes the bytes it always did.
+    ...(result.labels === undefined ? {} : { search_labels: { search_config_hash: result.labels.search_config_hash, search_identity_hash: result.labels.search_identity_hash, ...labelCounts(result.labels.totals) } }),
   });
   syncDir(episodes);
   syncDir(dir);

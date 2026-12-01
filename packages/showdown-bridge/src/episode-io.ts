@@ -14,7 +14,8 @@ import { buildObservation, type Observation, type PlayerChannel } from "./observ
 import { assertOwnTeamStats, pinnedEngine } from "./own-team-stats.ts";
 import { nodeSha256, playerChannel } from "./player-channel.ts";
 import type { BattleRecord, Player } from "./runner.ts";
-import { higherClass, type StampedTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
+import { sheetRegimeOf, type TeamSheets } from "./team-sheet-binding.ts";
+import { type DataClass, higherClass, type StampedTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
 
 export class EpisodeError extends Error {
   override name = "EpisodeError";
@@ -52,6 +53,10 @@ function cut(channel: PlayerChannel, seq: number): PlayerChannel | undefined {
   return end < 0 ? undefined : { ...channel, lines: channel.lines.slice(0, end + 1) };
 }
 
+/** The Episode's own channel, bound to the team-sheet regime of the format its manifest names (ADR-027 section 5). */
+export const episodeChannel = (episode: Episode, regime: TeamSheets): PlayerChannel =>
+  playerChannel({ schema_version: 1, data_class: episode.data_class, player: episode.player, lines: episode.channel }, regime);
+
 /** The player's observation at their `seq`-th request, built from that prefix of their own channel. */
 async function observeAt(episode: Episode, channel: PlayerChannel, seq: number): Promise<Observation | undefined> {
   const prefix = cut(channel, seq);
@@ -64,7 +69,7 @@ async function observeAt(episode: Episode, channel: PlayerChannel, seq: number):
  * has checked: that is what guarantees every decision has its request.
  */
 export async function decisionObservations(episode: Episode): Promise<Observation[]> {
-  const channel = playerChannel({ schema_version: 1, data_class: episode.data_class, player: episode.player, lines: episode.channel });
+  const channel = episodeChannel(episode, sheetRegimeOf(episode.provenance.manifest.showdown_commit, episode.provenance.manifest.format_id));
   const out: Observation[] = [];
   for (const { identity } of episode.decisions) out.push((await observeAt(episode, channel, identity.request_seq)) as Observation);
   return out;
@@ -108,12 +113,26 @@ export async function decisionObservations(episode: Episode): Promise<Observatio
  */
 export async function readEpisode(
   value: unknown,
-  { known_synthetic, engine }: { known_synthetic: SyntheticTeamHashes; engine?: Engine },
+  options: { known_synthetic: SyntheticTeamHashes; engine?: Engine },
 ): Promise<Episode> {
+  return (await readEpisodeObserved(value, options)).episode;
+}
+
+/**
+ * `readEpisode`, also handing back the observation of each decision that the check built, in decision
+ * order, so a caller that needs them (the training loader) does not build them a second time (#1192).
+ * They are `decisionObservations(episode)` exactly: the same channel prefixes built the same way. They
+ * are `undefined` when the engine's commit is not the one the Episode's manifest names, because the
+ * team-sheet regime of the check then differs from the one `decisionObservations` reads.
+ */
+export async function readEpisodeObserved(
+  value: unknown,
+  { known_synthetic, engine }: { known_synthetic: SyntheticTeamHashes; engine?: Engine },
+): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
   try {
-    const episode = await read(structuredClone(value), engine);
-    assertProven(episode.team, known_synthetic);
-    return episode;
+    const checked = await read(structuredClone(value), engine);
+    assertProven(checked.episode.team, known_synthetic);
+    return checked;
   } catch (error) {
     // An unavailable engine is the host's fault, not a defect of the Episode.
     if (error instanceof EpisodeError || error instanceof EngineError) throw error;
@@ -121,7 +140,7 @@ export async function readEpisode(
   }
 }
 
-async function read(value: unknown, engine: Engine | undefined): Promise<Episode> {
+async function read(value: unknown, engine: Engine | undefined): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
   const version = (value as { schema_version?: unknown } | null)?.schema_version;
   const validate = typeof version === "number" ? READERS[version] : undefined;
   if (!validate) throw new EpisodeError(`no reader for an Episode with schema_version ${JSON.stringify(version)}`);
@@ -134,7 +153,8 @@ async function read(value: unknown, engine: Engine | undefined): Promise<Episode
     throw new EpisodeError("an Episode with a private team is private");
   }
   assertCollection(episode);
-  const channel = playerChannel({ schema_version: 1, data_class: episode.data_class, player: episode.player, lines: episode.channel });
+  const sim = engine ?? pinnedEngine();
+  const channel = episodeChannel(episode, sheetRegimeOf(sim.commit, episode.provenance.manifest.format_id));
   const ended = resultOf(channel.lines);
   if (ended.winner !== episode.result.winner || ended.turns !== episode.result.turns) {
     throw new EpisodeError(`the result ${JSON.stringify(episode.result)} is not the channel's ${JSON.stringify(ended)}`);
@@ -142,10 +162,10 @@ async function read(value: unknown, engine: Engine | undefined): Promise<Episode
   const preview = cut(channel, 1);
   if (!preview) throw new EpisodeError("the channel holds no request");
   await observeAt(episode, channel, 1);
-  const sim = engine ?? pinnedEngine();
   assertSupportedFormat(sim, episode.provenance.manifest.format_id);
   assertOwnTeamStats(sim, episode.provenance.manifest.format_id, episode.team, preview);
   let last = 0;
+  const observations: Observation[] = [];
   for (const decision of episode.decisions) {
     const { identity } = decision;
     if (identity.request_seq <= last) throw new EpisodeError(`decision ${identity.request_seq} is out of request order`);
@@ -154,11 +174,13 @@ async function read(value: unknown, engine: Engine | undefined): Promise<Episode
     if (observation?.identity.request_hash !== identity.request_hash) {
       throw new EpisodeError(`decision ${identity.request_seq} does not answer that request of the channel`);
     }
+    observations.push(observation);
     if (episode.provenance.runtime === "A2" && (!decision.deadline || !decision.decision_context)) {
       throw new EpisodeError(`A2 decision ${identity.request_seq} lacks its deadline record or timer context`);
     }
   }
-  return episode;
+  // `decisionObservations` reads the regime of the manifest's commit; these were built under the engine's.
+  return { episode, observations: sim.commit === episode.provenance.manifest.showdown_commit ? observations : undefined };
 }
 
 const snapshots = new Map<string, RulesSnapshot>();
@@ -189,11 +211,18 @@ function assertCollection({ data_class, team, provenance: { runtime, collection 
     if (data_class !== "private") throw new EpisodeError("a sparring Episode is private: it records a battle against a human");
     return;
   }
+  // The class is at or above the higher team class, never below (ADR-015 erratum E1 item 5): a private run's
+  // Episode is private also when both teams are synthetic (its choices come from a policy with private
+  // ancestry; `episodeFromRecord` takes the floor), but an Episode relabelled below its teams is refused.
   const expected = higherClass(team.data_class, collection.opponent_team_data_class);
-  if (data_class !== expected) {
+  if (higherClass(data_class, expected) !== data_class) {
     throw new EpisodeError(
       `the Episode is labelled ${data_class}, but its own team is ${team.data_class} and its opponent's team is ${collection.opponent_team_data_class}: the class must be ${expected}`,
     );
+  }
+  // The floor is stored in the collection record (a minor change within v1), so a relabel below it is caught here.
+  if (collection.class_floor !== undefined && higherClass(data_class, collection.class_floor) !== data_class) {
+    throw new EpisodeError(`the Episode is labelled ${data_class}, but its collection record's class floor is ${collection.class_floor}`);
   }
   if (runtime === "A1" && collection.seed === null) {
     throw new EpisodeError(`an A1 ${collection.kind} collection record needs the seed the battle ran with`);
@@ -225,7 +254,25 @@ export interface EpisodeOptions {
    * `opponent_team`.
    */
   collection?: CollectionInput;
+  /**
+   * The lowest class the Episode may take (ADR-015 erratum E1 item 5). The Episode's class is the higher of both
+   * teams' classes and this floor: a private run passes `private`, so every Episode it writes is private, also for
+   * a game where both teams are synthetic. Absent, the class is the teams' alone, as before. A floor never lowers a class.
+   * A floor above synthetic is stored in the `league` / `evaluation` collection record (`class_floor`), so `readEpisode` refuses
+   * a stored Episode relabelled below it and the public loader refuses any Episode that carries one.
+   */
+  class_floor?: DataClass;
 }
+
+/**
+ * What `episodeFromRecord` reads of a battle (ADR-032 §6): exactly these
+ * fields, and no omniscient log or hidden verdict. A `BattleRecord` satisfies
+ * it; so does the record `nativeEpisodeSource` builds from a native game.
+ */
+export type EpisodeSource = Pick<
+  BattleRecord,
+  "forfeit" | "team_hashes" | "seed" | "manifest" | "channels" | "choices" | "winner" | "turns"
+> & { requests: Record<Player, Pick<BattleRecord["requests"][Player][number], "request_hash">[]> };
 
 /**
  * A1: one player's Episode of a recorded battle. Only that player's channel,
@@ -238,9 +285,9 @@ export interface EpisodeOptions {
  * proven by `known_synthetic`; anything else is refused.
  */
 export async function episodeFromRecord(
-  record: BattleRecord,
+  record: EpisodeSource,
   player: Player,
-  { team, opponent_team, known_synthetic, behaviour_policy_id, collection }: EpisodeOptions,
+  { team, opponent_team, known_synthetic, behaviour_policy_id, collection, class_floor }: EpisodeOptions,
 ): Promise<Episode> {
   if (record.forfeit !== undefined) {
     throw new EpisodeError("a forfeited game is not an Episode: it is not training data");
@@ -257,13 +304,13 @@ export async function episodeFromRecord(
   }
   const stored =
     collection && collection.kind !== "sparring"
-      ? { ...collection, opponent_team_data_class: opponent_team.data_class }
+      ? { ...collection, opponent_team_data_class: opponent_team.data_class, ...(class_floor === "private" ? { class_floor } : {}) }
       : collection;
-  const data_class = higherClass(team.data_class, opponent_team.data_class);
+  const data_class = higherClass(higherClass(team.data_class, opponent_team.data_class), class_floor ?? "synthetic");
   const decisions = record.choices
     .filter((choice) => choice.player === player)
     .map(({ request_seq, choice, refused }) => {
-      const request = record.requests[player][request_seq - 1] as BattleRecord["requests"][Player][number];
+      const request = record.requests[player][request_seq - 1] as EpisodeSource["requests"][Player][number];
       return {
         identity: { request_seq, request_hash: request.request_hash },
         choice,

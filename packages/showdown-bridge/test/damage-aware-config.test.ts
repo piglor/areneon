@@ -30,8 +30,8 @@ const edited = (change: (copy: DamageAwareConfig) => void): DamageAwareConfig =>
 };
 
 describe("the committed config", () => {
-  it("holds the v1, v2 and v3 records in config/baselines, reads against the vocabulary and equals the corpus sample", () => {
-    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.json", "damage-aware.v2.json", "damage-aware.v3.json"]);
+  it("holds the v1 to v5 records in config/baselines, reads against the vocabulary and equals the corpus sample", () => {
+    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.json", "damage-aware.v2.json", "damage-aware.v3.json", "damage-aware.v4.json", "damage-aware.v5.json", "damage-aware.v6.json", "damage-aware.v7.json"]);
     expect(config).toEqual(sample("valid", "v1"));
   });
 
@@ -42,6 +42,29 @@ describe("the committed config", () => {
 
   it("evaluates with no exploration", () => {
     expect(config.epsilon_ppm).toBe(0);
+  });
+});
+
+describe("the situational weights of damage-aware@v4 (#1329)", () => {
+  const v4 = loadDamageAwareConfig("v4", vocabulary);
+  it("the committed record is v3 plus the two weights, and equals the corpus sample", () => {
+    const { situational, ...rest } = v4;
+    expect(situational).toEqual({ switch_value_ppm: 1_000_000, protect_value_ppm: 600_000 });
+    expect(rest).toEqual(loadDamageAwareConfig("v3", vocabulary));
+    expect(v4).toEqual(sample("valid", "v4"));
+    expect(damageAwareConfigHash(v4)).not.toBe(damageAwareConfigHash(loadDamageAwareConfig("v3", vocabulary)));
+  });
+
+  it("v1 and v3 carry none (their bytes and hashes are unchanged)", () => {
+    expect(loadDamageAwareConfig("v1", vocabulary).situational).toBeUndefined();
+    expect(loadDamageAwareConfig("v3", vocabulary).situational).toBeUndefined();
+  });
+
+  it("refuses weights without the engine's target convention, and a half record", () => {
+    expect(() => readDamageAwareConfig(sample("reader-invalid", "situational-without-engine-convention"), vocabulary)).toThrow("engine's target convention");
+    expect(() => readDamageAwareConfig(sample("invalid", "situational-missing-protect"), vocabulary)).toThrow("invalid DamageAwareConfig");
+    expect(() => readDamageAwareConfig(sample("invalid", "situational-fractional-switch"), vocabulary)).toThrow("invalid DamageAwareConfig");
+    expect(() => readDamageAwareConfig(sample("invalid", "situational-weight-over-one"), vocabulary)).toThrow("invalid DamageAwareConfig");
   });
 });
 
@@ -124,5 +147,67 @@ describe("the v2 record (the belief)", () => {
 
   it("the reader refuses the reader-invalid sample other-format", () => {
     expect(() => read(sample("reader-invalid", "other-format", "damage-aware-config-2"))).toThrow("format_id");
+  });
+});
+
+describe("the success scaling of damage-aware@v5 (#1344)", () => {
+  const v5 = loadDamageAwareConfig("v5", vocabulary);
+  it("the committed record is v4 plus the field, and equals the corpus sample", () => {
+    const { success_scaling, ...rest } = v5;
+    expect(success_scaling).toBe("engine");
+    expect(rest).toEqual(loadDamageAwareConfig("v4", vocabulary));
+    expect(v5).toEqual(sample("valid", "v5"));
+    expect(damageAwareConfigHash(v5)).not.toBe(damageAwareConfigHash(loadDamageAwareConfig("v4", vocabulary)));
+  });
+
+  it("v1 to v4 carry none (their bytes and hashes are unchanged)", () => {
+    for (const version of ["v1", "v3", "v4"]) expect(loadDamageAwareConfig(version, vocabulary).success_scaling).toBeUndefined();
+  });
+
+  it("a record with success scaling but no situational weights is refused by the reader, and an unknown scaling by the schema", () => {
+    expect(() => readDamageAwareConfig(sample("reader-invalid", "success-scaling-without-situational"), vocabulary)).toThrow("situational");
+    expect(() => readDamageAwareConfig(sample("invalid", "success-scaling-unknown"), vocabulary)).toThrow("invalid DamageAwareConfig");
+  });
+});
+
+describe("the stall failure cost of damage-aware@v6 (#1380)", () => {
+  const v5 = loadDamageAwareConfig("v5", vocabulary);
+  const v6 = loadDamageAwareConfig("v6", vocabulary);
+  it("the committed record is v5 plus the field, and equals the corpus sample", () => {
+    const { stall_failure_cost, ...rest } = v6;
+    expect(stall_failure_cost).toBe("threat");
+    expect(rest).toEqual(v5);
+    expect(v6).toEqual(sample("valid", "v6"));
+    expect(damageAwareConfigHash(v6)).not.toBe(damageAwareConfigHash(v5));
+  });
+
+  it("v1 to v5 carry none (their bytes and hashes are unchanged)", () => {
+    for (const version of ["v1", "v3", "v4", "v5"]) expect(loadDamageAwareConfig(version, vocabulary).stall_failure_cost).toBeUndefined();
+  });
+
+  it("a record with the cost but no success scaling is refused by the reader, and an unknown cost by the schema", () => {
+    expect(() => readDamageAwareConfig(sample("reader-invalid", "stall-failure-cost-without-success-scaling"), vocabulary)).toThrow("success scaling");
+    expect(() => readDamageAwareConfig(sample("invalid", "stall-failure-cost-unknown"), vocabulary)).toThrow("invalid DamageAwareConfig");
+  });
+});
+
+describe("the stall tie break of damage-aware@v7 (#1392)", () => {
+  const v6 = loadDamageAwareConfig("v6", vocabulary);
+  const v7 = loadDamageAwareConfig("v7", vocabulary);
+  it("the committed record is v6 plus the field, and equals the corpus sample", () => {
+    const { stall_tie_break, ...rest } = v7;
+    expect(stall_tie_break).toBe("avoid_failing");
+    expect(rest).toEqual(v6);
+    expect(v7).toEqual(sample("valid", "v7"));
+    expect(damageAwareConfigHash(v7)).not.toBe(damageAwareConfigHash(v6));
+  });
+
+  it("v1 to v6 carry none (their bytes and hashes are unchanged)", () => {
+    for (const version of ["v1", "v3", "v4", "v5", "v6"]) expect(loadDamageAwareConfig(version, vocabulary).stall_tie_break).toBeUndefined();
+  });
+
+  it("a record with the tie break but no stall failure cost is refused by the reader, and an unknown tie break by the schema", () => {
+    expect(() => readDamageAwareConfig(sample("reader-invalid", "stall-tie-break-without-stall-failure-cost"), vocabulary)).toThrow("stall failure cost");
+    expect(() => readDamageAwareConfig(sample("invalid", "stall-tie-break-unknown"), vocabulary)).toThrow("invalid DamageAwareConfig");
   });
 });

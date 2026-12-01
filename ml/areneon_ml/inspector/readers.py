@@ -14,6 +14,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
+from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
+from areneon_ml.loop.sheet_counts import SheetCounts, SheetCountsError, read_sheet_counts
+
 HEX64 = re.compile(r"[0-9a-f]{64}")
 SEED = re.compile(r"sodium,[0-9a-f]{32}")
 SEATS = ("p1", "p2")
@@ -21,12 +24,12 @@ SEATS = ("p1", "p2")
 #: Closed key sets of the loop's files: (required, optional).
 PLAN_KEYS = (
     frozenset({"baseline_seed", "game", "opponent", "policy_seat", "seed", "teams"}),
-    frozenset[str](),
+    frozenset({"format_id"}),  # only a run with sheet_regimes (ADR-027 5a)
 )
 BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
-    frozenset({"forfeit", "feature_belief"}),
+    frozenset({"forfeit", "feature_belief", "sheet"}),
 )
 BELIEF_KEYS = (
     frozenset({"decisions", "worlds_sampled", "redraws", "contradicted_worlds", "fallbacks"}),
@@ -47,7 +50,7 @@ GENERATION_KEYS = (
             "team_hashes",
         }
     ),
-    frozenset({"forfeit_causes"}),
+    frozenset({"forfeit_causes", "search_labels", "game_manifests"}),
 )
 VERSION_MANIFEST_KEYS = (
     frozenset({"format_id", "format_rules_hash", "regulation", "ruleset_hash", "showdown_commit"}),
@@ -58,6 +61,29 @@ TEAM_SET_KEYS = (frozenset({"schema_version", "teams"}), frozenset[str]())
 
 class InspectError(ValueError):
     """A run directory, a pool or a page cannot be inspected: the message says why."""
+
+
+#: The inspector and the dashboard read single-lineage runs only; ADR-021 slices 11 and 12 add the
+#: population views.
+POPULATION_REFUSAL = (
+    "a population run is not supported by the inspector yet (ADR-021 slices 11 and 12)"
+)
+_POPULATION_SCHEMA = 2
+
+
+def refuse_population(raw: object) -> None:
+    """Refuse a population run's file.
+
+    That is a config with ``population``, a ``generation.json`` of schema 2 that lists members, or a
+    plan whose entries have seats.
+    """
+    if isinstance(raw, dict) and (
+        "population" in raw
+        or (raw.get("schema_version") == _POPULATION_SCHEMA and "members" in raw)
+    ):
+        raise InspectError(POPULATION_REFUSAL)
+    if isinstance(raw, list) and any(isinstance(item, dict) and "seats" in item for item in raw):
+        raise InspectError(POPULATION_REFUSAL)
 
 
 def closed(
@@ -128,6 +154,8 @@ class GameRow:
     winner: str | None
     turns: int
     forfeit: Forfeit | None
+    #: The opponent sheet block counts of the game (only a pair that reads ``opponent_sheet``).
+    sheet: SheetCounts | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +171,7 @@ class GenerationFile:
 
 
 def read_plan(raw: object) -> tuple[PlanEntry, ...]:
+    refuse_population(raw)
     entries = []
     for index, item in enumerate(array(raw, "plan.json")):
         what = f"plan.json game {index}"
@@ -162,6 +191,8 @@ def read_plan(raw: object) -> tuple[PlanEntry, ...]:
         if integer(entry["game"], f"{what} game") != index:
             raise InspectError(f"{what} is numbered {entry['game']}")
         integer(entry["baseline_seed"], f"{what} baseline_seed")
+        if "format_id" in entry:
+            text(entry["format_id"], f"{what} format_id")
         if SEED.fullmatch(text(entry["seed"], f"{what} seed")) is None:
             raise InspectError(f"{what} seed is not a sodium seed")
         entries.append(
@@ -212,6 +243,13 @@ def _read_game(item: object, index: int) -> GameRow:
             raise InspectError(f"{what} feature_belief fallbacks is not an object")
         for cause, count in fallbacks.items():
             integer(count, f"{what} feature_belief fallback {text(cause, 'cause')}")
+    sheet = None
+    if "sheet" in row:
+        # The opponent sheet blocks the pair's seats built in this game (E4 point 5).
+        try:
+            sheet = read_sheet_counts(row["sheet"], f"{what} sheet")
+        except SheetCountsError as exc:
+            raise InspectError(str(exc)) from exc
     return GameRow(
         index,
         text(row["seed"], f"{what} seed"),
@@ -220,10 +258,12 @@ def _read_game(item: object, index: int) -> GameRow:
         row["winner"],
         integer(row["turns"], f"{what} turns"),
         forfeit,
+        sheet,
     )
 
 
 def read_generation(raw: object, generation: int) -> GenerationFile:
+    refuse_population(raw)
     body = closed(raw, GENERATION_KEYS, "generation.json")
     if body["schema_version"] != 1 or body["generation"] != generation:
         raise InspectError(f"generation.json is not schema 1 of generation {generation}")
@@ -236,10 +276,17 @@ def read_generation(raw: object, generation: int) -> GenerationFile:
             text(k, "forfeit_causes key"): integer(v, "forfeit_causes value")
             for k, v in causes.items()
         }
+    if "search_labels" in body:
+        try:
+            read_label_counts(body["search_labels"], "generation.json search_labels")
+        except LabelCountsError as exc:
+            raise InspectError(str(exc)) from exc
     for name in ("episode_hashes", "team_hashes"):
         for item in array(body[name], name):
             hash64(item, f"{name} entry")
     manifest = closed(body["manifest"], VERSION_MANIFEST_KEYS, "generation.json manifest")
+    for listed in array(body.get("game_manifests", []), "game_manifests"):
+        closed(listed, VERSION_MANIFEST_KEYS, "generation.json game_manifests entry")
     hash64(body["training_set_hash"], "training_set_hash")
     return GenerationFile(
         generation,

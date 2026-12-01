@@ -28,6 +28,79 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("reads the search distillation blocks and refuses a lone block or a run that cannot carry them (ADR-026 erratum E2)", async () => {
+    const config = readTrainingRunConfig(sample("search-distill"));
+    expect(config.ppo.search_distill).toEqual({ coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 4 });
+    expect(config.generation.search_labels?.start_generation).toBe(3);
+    expect(readTrainingRunConfig(sample("tiny"))).not.toHaveProperty("ppo.search_distill");
+    expect(await runConfigHash(config)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("value-warmup"))));
+    const withFeatures = (feature_set: string) => ({
+      ...config,
+      model: { ...config.model, encoder: { ...config.model.encoder, options: { candidate_features: { feature_set, feature_set_hash: "c".repeat(64) } } } },
+    });
+    for (const allowed of ["probe-damage/1", "probe-damage-belief/1"]) expect(readTrainingRunConfig(withFeatures(allowed)).ppo.search_distill).toBeDefined();
+    for (const refused of ["probe-damage/2", "probe-damage/3", "probe-outcome/1"]) expect(() => readTrainingRunConfig(withFeatures(refused))).toThrow("its value reads candidate rows");
+  });
+
+  it("reads ppo.shaping, hashes it apart from none and refuses it with search distillation (ADR-010 erratum A11.1)", async () => {
+    const shaped = readTrainingRunConfig(sample("potential"));
+    expect(shaped.ppo.shaping).toEqual({ coef_micro: 1000000 });
+    expect(readTrainingRunConfig(sample("tiny"))).not.toHaveProperty("ppo.shaping");
+    expect(await runConfigHash(shaped)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    const refused = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/reader-invalid/potential-search-distill.json"), "utf8"));
+    expect(() => readTrainingRunConfig(refused)).toThrow("ppo.shaping cannot be combined with ppo.search_distill");
+    for (const name of ["zero", "fractional", "extra-field"]) {
+      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/invalid/potential-${name}.json`), "utf8"));
+      expect(() => readTrainingRunConfig(raw)).toThrow(TrainingRunConfigError);
+    }
+  });
+
+  it("reads ppo.aux_moves with its head, hashes it apart from none and refuses either alone (ADR-010 erratum A12.2)", async () => {
+    const aux = readTrainingRunConfig(sample("aux-moves"));
+    expect(aux.ppo.aux_moves).toEqual({ coef_micro: 50000 });
+    expect(aux.model.options).toEqual({ aux_move_head: true });
+    expect(readTrainingRunConfig(sample("aux-moves-warm-start")).ppo.value_warmup).toEqual({ generations: 2 });
+    expect(await runConfigHash(aux)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    const read = (dir: string, name: string) => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/${dir}/${name}.json`), "utf8"));
+    expect(() => readTrainingRunConfig(read("reader-invalid", "aux-moves-no-head"))).toThrow("ppo.aux_moves needs model.options.aux_move_head");
+    expect(() => readTrainingRunConfig(read("reader-invalid", "aux-move-head-no-term"))).toThrow("head nothing trains");
+    for (const name of ["aux-moves-zero", "aux-moves-extra-field", "aux-move-head-false"]) {
+      expect(() => readTrainingRunConfig(read("invalid", name))).toThrow(TrainingRunConfigError);
+    }
+  });
+
+  it("reads ppo.uniform_kl with both schedules, hashes it apart from none and refuses the profile's violations (ADR-010 erratum A14.1)", async () => {
+    const constant = readTrainingRunConfig(sample("uniform-kl-constant"));
+    expect(constant.ppo.uniform_kl).toEqual({ coef_micro: 10000, schedule: { kind: "constant" } });
+    expect(readTrainingRunConfig(sample("uniform-kl-linear")).ppo.uniform_kl).toEqual({
+      coef_micro: 10000,
+      schedule: { kind: "linear", final_micro: 0, generations: 20 },
+    });
+    expect(await runConfigHash(constant)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    expect(readTrainingRunConfig(sample("tiny")).ppo).not.toHaveProperty("uniform_kl");
+    for (const name of ["zero", "above-cap", "float", "no-schedule", "extra-field"]) {
+      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/invalid/uniform-kl-${name}.json`), "utf8"));
+      expect(() => readTrainingRunConfig(raw)).toThrow(TrainingRunConfigError);
+    }
+  });
+
+  it("reads ppo.aux_opponent with its heads, hashes it apart from none and refuses either alone (ADR-010 erratum A14.2)", async () => {
+    const opp = readTrainingRunConfig(sample("aux-opponent"));
+    expect(opp.ppo.aux_opponent).toEqual({ action_micro: 50000, item_micro: 25000, ability_micro: 25000 });
+    expect(opp.model.options).toEqual({ aux_opponent_heads: true });
+    expect(readTrainingRunConfig(sample("aux-opponent-action-only")).ppo.aux_opponent).toEqual({ action_micro: 50000 });
+    const both = readTrainingRunConfig(sample("aux-opponent-with-aux-moves-warm-start"));
+    expect(both.model.options).toEqual({ aux_move_head: true, aux_opponent_heads: true });
+    expect(await runConfigHash(opp)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    const read = (dir: string, name: string) => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/${dir}/${name}.json`), "utf8"));
+    expect(() => readTrainingRunConfig(read("reader-invalid", "aux-opponent-no-heads"))).toThrow("ppo.aux_opponent needs model.options.aux_opponent_heads");
+    expect(() => readTrainingRunConfig(read("reader-invalid", "aux-opponent-heads-no-term"))).toThrow("heads nothing trains");
+    expect(() => readTrainingRunConfig(read("reader-invalid", "aux-opponent-empty"))).toThrow("at least one of");
+    for (const name of ["aux-opponent-zero", "aux-opponent-extra-field", "aux-opponent-heads-false"]) {
+      expect(() => readTrainingRunConfig(read("invalid", name))).toThrow(TrainingRunConfigError);
+    }
+  });
+
   it("reads a warm start, hashes it apart from none and refuses the same checkpoint for both roles (ADR-010 erratum A2)", async () => {
     const warm = readTrainingRunConfig(sample("warm-start"));
     expect(warm.warm_start).toEqual({ preview: "a".repeat(64), battle: "b".repeat(64) });
@@ -75,10 +148,43 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     expect(await runConfigHash(constant)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("warm-start"))));
     const tiny = sample("tiny") as { ppo: Record<string, unknown> };
     expect(() => readTrainingRunConfig({ ...tiny, ppo: { ...tiny.ppo, anchor: { kl_micro: 1, schedule: { kind: "constant" } } } })).toThrow(/needs warm_start/);
-    for (const name of ["zero-kl", "no-schedule", "linear-zero-generations", "extra-field"]) {
+    for (const name of ["negative-kl", "no-schedule", "linear-zero-generations", "extra-field", "threatened-zero-kl", "threatened-no-schedule", "threatened-extra-field"]) {
       const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/invalid/anchor-${name}.json`), "utf8"));
       expect(() => readTrainingRunConfig(raw)).toThrow(TrainingRunConfigError);
     }
+  });
+
+  it("reads the teacher imitation mix only with a warm start and takes a population (ADR-010 erratum A11.3)", async () => {
+    const constant = readTrainingRunConfig(sample("imitation-constant"));
+    expect(constant.ppo.imitation).toMatchObject({ coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" } });
+    const linear = readTrainingRunConfig(sample("imitation-linear"));
+    expect(linear.ppo.imitation?.schedule).toEqual({ kind: "linear", final_micro: 0, generations: 10 });
+    expect(readTrainingRunConfig(sample("warm-start-battle-only")).ppo).not.toHaveProperty("imitation");
+    expect(await runConfigHash(constant)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("warm-start-battle-only"))));
+    const populated = readTrainingRunConfig(sample("imitation-population"));
+    expect(populated.population).toBeDefined();
+    expect(populated.ppo.imitation).toMatchObject({ coef_micro: 100000, share_ppm: 250000 });
+    const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/reader-invalid/imitation-no-warm-start.json"), "utf8"));
+    expect(() => readTrainingRunConfig(raw)).toThrow(/needs warm_start/);
+    for (const name of ["zero-share", "short-hash", "extra-field"]) {
+      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/invalid/imitation-${name}.json`), "utf8"));
+      expect(() => readTrainingRunConfig(raw)).toThrow(TrainingRunConfigError);
+    }
+  });
+
+  it("reads a threat-targeted anchor with its own rules (ADR-010 erratum A11.2)", async () => {
+    const both = readTrainingRunConfig(sample("anchor-threatened"));
+    expect(both.ppo.anchor).toEqual({ kl_micro: 100000, schedule: { kind: "constant" }, threatened: { kl_micro: 1000000, schedule: { kind: "constant" } } });
+    const only = readTrainingRunConfig(sample("anchor-threatened-only"));
+    expect(only.ppo.anchor?.kl_micro).toBe(0);
+    expect(await runConfigHash(both)).not.toBe(await runConfigHash(only));
+    const reject = (name: string, message: RegExp): void => {
+      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/reader-invalid/${name}.json`), "utf8"));
+      expect(() => readTrainingRunConfig(raw), name).toThrow(message);
+    };
+    reject("anchor-zero-kl", /needs ppo.anchor.threatened/);
+    reject("anchor-threatened-no-features", /probe-damage\/2 or probe-outcome\/1/);
+    reject("anchor-threatened-features-1", /probe-damage\/2 or probe-outcome\/1/);
   });
 
   it("reads damage-aware as a scripted baseline and refuses a fourth entry (ADR-018 section 7)", () => {
@@ -170,5 +276,32 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     expect(await runConfigHash(config)).toMatch(/^[0-9a-f]{64}$/);
     const changed = readTrainingRunConfig({ ...config, ppo: { ...config.ppo, epochs: config.ppo.epochs + 1 } });
     expect(await runConfigHash(changed)).not.toBe(await runConfigHash(config));
+  });
+
+  it("keeps a config without population as it was and reads the population samples (ADR-021)", async () => {
+    const tiny = readTrainingRunConfig(sample("tiny"));
+    expect(tiny).not.toHaveProperty("population");
+    expect(await runConfigHash(tiny)).toBe("853e9e39b7ed10ee57224d43d247e309da5819d713951cbbade42d0556aade16");
+    for (const name of ["population", "population-single", "population-member-ppo-exploiters"]) {
+      const config = readTrainingRunConfig(sample(name));
+      expect(config.population?.shares.ladder_ppm).toBeGreaterThanOrEqual(0);
+      expect(await runConfigHash(config)).not.toBe(await runConfigHash(tiny));
+    }
+    expect(readTrainingRunConfig(sample("population-member-ppo-exploiters")).population?.member_ppo).toHaveLength(2);
+  });
+
+  it("takes a Battle-only warm start with a population and refuses a two-role one (ADR-021 slice 5: members need distinct pairs)", () => {
+    expect(readTrainingRunConfig(sample("population-warm-start-battle-only")).warm_start).toEqual({ battle: "b".repeat(64) });
+    const both = { ...sample("population"), warm_start: { preview: "a".repeat(64), battle: "b".repeat(64) } };
+    expect(() => readTrainingRunConfig(both)).toThrow("would give every member the same pair");
+  });
+
+  it("refuses the population samples the schema refuses", () => {
+    const dir = join(SAMPLES_DIR, "v1/training-run-config/invalid");
+    const files = readdirSync(dir).filter((f) => f.startsWith("population-"));
+    expect(files).toHaveLength(8);
+    for (const file of files) {
+      expect(() => readTrainingRunConfig(JSON.parse(readFileSync(join(dir, file), "utf8")))).toThrow(TrainingRunConfigError);
+    }
   });
 });

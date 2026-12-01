@@ -12,7 +12,18 @@ The record is the ``RunMetrics`` contract (integers only). A rate is the count t
 divided by the phase's milliseconds, truncated, and 0 when the phase took no time. A CUDA
 learner's generation that trains nothing (generation 0) records a peak of 0. The optional
 ``peak_accelerator_reserved_bytes`` and ``peak_rss_bytes`` (#1069) are diagnostics, written only
-when measured. A failed write
+when measured. The optional ``profile`` (ADR-028 section 1, #1191) is written only by a run
+started with ``--profile``: where a generation's time goes, by phase and process, for the
+loop-share measurement (``loop/share.py``). It is outside every hash like the rest of the
+record. The optional
+``inference_divergence`` (ADR-028 section 2 F2, #1195) is written only by a run whose config
+says ``generation.inference``: the share of a deterministic sample of the generation's
+decisions whose choice differs when scored again at batch 1, and the largest prior difference
+(with ``device`` for a GPU-inference run, ADR-030 step 4). The optional ``inference_device``
+(#1458) is written only by a run whose config says ``generation.inference.device``: where its
+policy workers' batched passes ran (on the device, or on a worker's CPU path after an allocation
+failure or under the rollback flag).
+A failed write
 raises out of ``Loop.run`` after the commit: the generation is whole and a resume continues.
 """
 
@@ -25,6 +36,7 @@ from typing import Any
 
 from areneon_contracts.contracts import ContractError, jcs, validate
 
+from areneon_ml import stopwatch
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 
@@ -64,13 +76,24 @@ class Counts:
 class Peaks:
     """The peak memory figures of a generation; only ``accelerator`` is a required key.
 
-    ``reserved`` and ``rss`` are the optional keys of #1069, written only when given, so a record
-    without them keeps its bytes.
+    ``reserved`` and ``rss`` are the optional keys of #1069 and ``profile`` the optional one of
+    #1191, written only when given, so a record without them keeps its bytes.
     """
 
     accelerator: int | None = None
     reserved: int | None = None
     rss: dict[str, int] | None = None
+    #: The ``profile`` value (``profile_record``) of a run started with ``--profile`` (#1191).
+    profile: dict[str, Any] | None = None
+    #: The ``inference_divergence`` value of a run whose config says ``generation.inference``
+    #: (ADR-028 section 2 F2, #1195): how far batched self-play strayed from batch 1.
+    inference: dict[str, Any] | None = None
+    #: ``--learner-micro-batch`` of the run (operational): recorded so a run says how it was
+    #: trained; written only when set, so every other record keeps its bytes.
+    learner_micro_batch: int | None = None
+    #: The ``inference_device`` value of a run whose config says ``generation.inference.device``
+    #: (ADR-030 step 4, #1458): where its policy workers' batched passes ran.
+    inference_device: dict[str, Any] | None = None
 
 
 def build_metrics(
@@ -106,8 +129,42 @@ def build_metrics(
         record["peak_accelerator_reserved_bytes"] = peaks.reserved
     if peaks.rss:
         record["peak_rss_bytes"] = dict(sorted(peaks.rss.items()))
+    if peaks.profile is not None:
+        record["profile"] = peaks.profile
+    if peaks.inference is not None:
+        record["inference_divergence"] = peaks.inference
+    if peaks.learner_micro_batch is not None:
+        record["learner_micro_batch"] = peaks.learner_micro_batch
+    if peaks.inference_device is not None:
+        record["inference_device"] = peaks.inference_device
     validate("run-metrics", record)
     return record
+
+
+def profile_record(play: dict[str, Any], load: dict[str, dict[str, int]]) -> dict[str, Any] | None:
+    """The ``profile`` value: the play script's figures and the load phase's split.
+
+    ``play`` is the script's ``profile`` line (None when it reported none: a run whose play
+    side is a stand-in has no profile) and ``load`` the stop-watch totals of the load phase
+    (``validate``, ``reduce`` and ``encode``; a name never timed counts as 0).
+    """
+    if not play:
+        return None
+
+    def at(name: str, key: str) -> int:
+        return stopwatch.ms(load.get(name, {}).get(key, 0))
+
+    return {
+        **play,
+        "load": {
+            "validate_ms": at("validate", "wall_ns"),
+            "reduce_ms": at("reduce", "wall_ns"),
+            "encode_ms": at("encode", "wall_ns"),
+            "validate_cpu_ms": at("validate", "cpu_ns"),
+            "reduce_cpu_ms": at("reduce", "cpu_ns"),
+            "encode_cpu_ms": at("encode", "cpu_ns"),
+        },
+    }
 
 
 def write_metrics(run_dir: Path, record: dict[str, Any]) -> Path:
@@ -151,4 +208,80 @@ def read_run_metrics(raw: object, config: RunConfig, generation: int) -> dict[st
             )
         if raw["peak_accelerator_reserved_bytes"] < raw["peak_accelerator_memory_bytes"]:
             raise MetricsError("the allocator cannot have reserved less than the tensors used")
+    if "profile" in raw:
+        check_profile(raw["profile"])
+    if "inference_divergence" in raw:
+        check_divergence(raw["inference_divergence"], config)
+    if "inference_device" in raw:
+        check_inference_device(raw["inference_device"], config)
     return raw
+
+
+def check_divergence(found: dict[str, Any], config: RunConfig) -> None:
+    """The divergence record is of the config's batching and its counts nest (nothing else)."""
+    if found["max_batch"] != config.generation.inference_max_batch:
+        raise MetricsError("the divergence record is not of the config's batching")
+    if found.get("device") != config.generation.inference_device:
+        raise MetricsError("the divergence record is not of the config's inference device")
+    if not found["differing"] <= found["sampled"] <= found["decisions"]:
+        raise MetricsError("the divergence counts must satisfy differing <= sampled <= decisions")
+
+
+def check_inference_device(found: dict[str, Any], config: RunConfig) -> None:
+    """The device counts belong to a GPU-inference run and agree with themselves (ADR-030 step 4).
+
+    Each worker falls back to its CPU path at most once; a rolled-back (``forced``) generation
+    ran no batch on the device, so no worker of it had an allocation to fail; and a generation
+    whose workers left no counts (``workers`` 0) has none to report.
+    """
+    if config.generation.inference_device is None or found["device"] != (
+        config.generation.inference_device
+    ):
+        raise MetricsError("inference device counts are recorded for the config's device only")
+    if found["allocation_fallbacks"] > found["workers"]:
+        raise MetricsError("a worker makes at most one allocation fallback to its CPU path")
+    if found["forced"] and (found["device_batches"] != 0 or found["allocation_fallbacks"] != 0):
+        raise MetricsError(
+            "a forced (rolled back) generation runs no batch on the device and has no "
+            "allocation fallback"
+        )
+    if found["workers"] == 0 and (
+        found["device_batches"] or found["cpu_batches"] or found["allocation_fallbacks"]
+    ):
+        raise MetricsError("no worker reported counts, so there are none to record")
+
+
+def answered_on(found: dict[str, Any]) -> str:
+    """Where a GPU-inference generation's passes ran, from its ``inference_device`` counts.
+
+    The policy id and the divergence record of such a generation say ``device: cuda`` however it
+    ran (the setting is the run's identity); this is what the dashboard shows beside them, so a
+    rolled-back or fallen-back generation is not read as the GPU worker's.
+    """
+    workers, fallbacks = found["workers"], found["allocation_fallbacks"]
+    if workers == 0:
+        return "no worker reported"
+    if found["forced"]:
+        return "CPU path (rolled back)"
+    if found["device_batches"] == 0:
+        if found["cpu_batches"] == 0:
+            return "no batched pass"
+        return "CPU path (every worker fell back)"
+    if fallbacks:
+        return f"GPU ({fallbacks} of {workers} workers fell back to the CPU path)"
+    return "GPU"
+
+
+def check_profile(profile: dict[str, Any]) -> None:
+    """The profile's lists agree with its totals (the profile is a diagnostic: nothing else)."""
+    games, workers = profile["game_processes"], profile["policy_workers"]
+    if games["processes"] != len(games["per_process"]):
+        raise MetricsError("the profile's game process count is not its list's length")
+    if workers["workers"] != len(workers["per_process"]):
+        raise MetricsError("the profile's policy worker count is not its list's length")
+    if profile["decisions"] != sum(p["decisions"] for p in games["per_process"]):
+        raise MetricsError("the profile's decisions are not the game processes' sum")
+    if games["cpu_ms"] != sum(p["cpu_ms"] for p in games["per_process"]):
+        raise MetricsError("the profile's game process CPU is not the processes' sum")
+    if workers["cpu_ms"] != sum(p["cpu_ms"] for p in workers["per_process"]):
+        raise MetricsError("the profile's policy worker CPU is not the workers' sum")

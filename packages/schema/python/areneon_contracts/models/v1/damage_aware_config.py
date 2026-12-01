@@ -48,6 +48,24 @@ class FixedItem(BaseModel):
     """
 
 
+class Situational(BaseModel):
+    """
+    The two situational actions of damage-aware@v4 (#1329): the value of switching a Threatened own active out to a bench Pokemon the same foes' revealed moves do not threaten, and of a stalling move by a Threatened own active. Absent: the record scores a switch and a status move 0 (v1 and v3). A record that has it must select target_convention engine (reader rule) and is damage-aware@v4. A minor change within v1: an older reader refuses such a record.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    switch_value_ppm: Ppm
+    """
+    The score of a switch of a Threatened own active to a bench Pokemon no revealed foe move reaches, times one minus the bench Pokemon's threat share (the largest mean share of its hit points a revealed foe move takes).
+    """
+    protect_value_ppm: Ppm
+    """
+    The score of a stalling move (the engine's stall list) by a Threatened own active that did not use a stalling move successfully last turn.
+    """
+
+
 class StatPointsModel(BaseModel):
     """
     The Stat Point spread of every assumed set. The sum and each value must pass the target format's validator; the reader checks the sum against the format's Stat Point limit.
@@ -132,6 +150,22 @@ class DamageAwareConfig(BaseModel):
     target_convention: Literal["engine"] | MISSING = MISSING
     """
     Which foe a choice location names (#1180). Absent: the legacy numbering that damage-aware@v1 played, location 1 being the foe in the LAST active slot (the reverse of the engine's; kept bug-for-bug so that record's behaviour and identity stand). "engine": the pinned engine's convention (Pokemon.getAtLoc: location L is the foe in active slot L - 1); a record that says so is damage-aware@v3. A minor change within v1: an older reader refuses such a record.
+    """
+    situational: Situational | MISSING = MISSING
+    """
+    The two situational actions of damage-aware@v4 (#1329): the value of switching a Threatened own active out to a bench Pokemon the same foes' revealed moves do not threaten, and of a stalling move by a Threatened own active. Absent: the record scores a switch and a status move 0 (v1 and v3). A record that has it must select target_convention engine (reader rule) and is damage-aware@v4. A minor change within v1: an older reader refuses such a record.
+    """
+    success_scaling: Literal["engine"] | MISSING = MISSING
+    """
+    How damage-aware@v5 weighs a part's chance to work (ADR-022 erratum E-22.5, #1344). Absent: the record does not scale (v1 to v4). "engine": every damaging part's value and every situational part's value is multiplied by the engine's success chance of the part (the move_outcome probe, the success_ppm of the probe-outcome/1 feature builder, under the branch of the targeted foe's first revealed damaging move, else the switch branch), damage values are computed with the player's own channel history declared, ties are broken by the higher summed success chance, and a candidate with a part that cannot work in any branch is never played while another candidate exists. A record that has it must carry situational and select target_convention engine (reader rule) and is damage-aware@v5. A minor change within v1: an older reader refuses such a record.
+    """
+    stall_failure_cost: Literal["threat"] | MISSING = MISSING
+    """
+    How damage-aware@v6 charges a stalling move's failure branch (ADR-022 erratum E-22.6, #1380). Absent: no charge (v1 to v5). "threat": a stalling move (the engine's stall list) by a Threatened own active whose engine success chance s is computed is worth floor(P*s/10^6) - floor(T*(10^6-s)/10^6), P the situational protect value and T the largest value (mean share plus the KO weight times the reaching rolls over 16) of the threat rows that make the slot Threatened. A record that has it must carry success_scaling (reader rule) and is damage-aware@v6. A minor change within v1: an older reader refuses such a record.
+    """
+    stall_tie_break: Literal["avoid_failing"] | MISSING = MISSING
+    """
+    How damage-aware@v7 breaks a tie among stalling candidates (ADR-022 erratum E-22.8, #1392). Absent: no rule (v1 to v6). "avoid_failing": in a tie for the best score and in the all-zero fallback, a candidate with a stalling part (the engine's stall list) whose computed success chance is below 10^6 is never chosen while another legal non-pending candidate is available; a failing-chance stall is played only when it strictly scores best. An unread outcome is not excluded. A record that has it must carry stall_failure_cost (reader rule) and is damage-aware@v7. A minor change within v1: an older reader refuses such a record.
     """
     assumed_set: AssumedSet
     """

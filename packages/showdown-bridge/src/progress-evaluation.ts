@@ -18,12 +18,17 @@ import { join } from "node:path";
 import { readerSha256 } from "@areneon/public-state";
 import { enumerateCandidates } from "./choices.ts";
 import { type Json, jcs } from "./canonical-json.ts";
+import { createSheetBuilder, type SheetBuilder, type SheetSetup } from "./belief-features.ts";
 import type { FeatureConfigs } from "./candidate-features.ts";
+import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
 import { type DamageAwareActor, damageAwareActor } from "./damage-aware-actor.ts";
 import { damageAwareIdentity, damageAwareIdentityHash, damageAwarePolicyId } from "./damage-aware-identity.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { resolveFormat } from "./formats.ts";
+import { checkSheetVariants } from "./sheet-variants.ts";
+import { teamSheetsOf } from "./rules.ts";
+import { loadRulesSnapshot } from "./rules-load.ts";
 import { firstLegal } from "./golden.ts";
 import type { DamageAwareSetup } from "./league-generation.ts";
 import type { PlaySettings } from "./policy-protocol.ts";
@@ -31,11 +36,13 @@ import { type PolicyClient } from "./policy-worker.ts";
 import { type ActorFeatures, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { type ExtraPlay, matchSuffix } from "./progress-modes.ts";
 import { PROGRESS_PAIRING, PROGRESS_SEED_DERIVATION, progressGameStreams, progressPairs } from "./progress-seed.ts";
-import { type BaselineCounts, omniscientLogHash, type SearchCounts, sumSearchCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
+import { OPEN_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
 import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, Player } from "./runner.ts";
 import { searchPolicy, type SearchActor, type SearchSetup } from "./search-actor.ts";
 import { controlSeat, searchCountsRecord, searchSeat, type ControlTally } from "./search-progress.ts";
+import { type PreviewSolveActor, previewSolveBudgetMs, previewSolvePolicy, type PreviewSolveSetup } from "./preview-solve.ts";
+import { solveControlSeat, solveCountsRecord, solveSeat, type SolveControlTally } from "./preview-solve-progress.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { teamHash } from "./team-class.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
@@ -65,9 +72,9 @@ export const PROGRESS_BASELINES = [
 /** The damage-aware baseline's policy id (ADR-018 section 5; the opt-in third baseline of the progress evaluation). */
 export const DAMAGE_AWARE_POLICY_ID = damageAwarePolicyId("v1");
 /** The versions of the baseline a progress evaluation can play (#1183): v1 is the default and keeps every record's bytes. */
-export const DAMAGE_AWARE_VERSIONS = ["v1", "v3"] as const;
+export const DAMAGE_AWARE_VERSIONS = ["v1", "v3", "v4", "v5", "v6", "v7"] as const;
 export type DamageAwareVersion = (typeof DAMAGE_AWARE_VERSIONS)[number];
-/** The baseline's policy id for a version: `damage-aware@v1` or `damage-aware@v3`. */
+/** The baseline's policy id for a version: `damage-aware@v1`, `@v3`, `@v4`, `@v5`, `@v6` or `@v7`. */
 export const damageAwareVersionPolicyId = (version: DamageAwareVersion): string => damageAwarePolicyId(version);
 /** The opponent id its matches are named by: `damage-aware` (v1, as always) or `damage-aware-v3`, so the ids cannot collide. */
 export const damageAwareMatchPrefix = (version: DamageAwareVersion): string => (version === "v1" ? "damage-aware" : `damage-aware-${version}`);
@@ -119,6 +126,13 @@ export interface ProgressOptions {
    */
   features?: FeatureConfigs;
   /**
+   * The opponent sheet the run's pair reads (`sheetSetup(engine, config).setup`; absent: the pair reads none). The run's own seats
+   * (the candidate, the previous generation, the anchors and the ablation's Previews) build the block with the builder `policyActor`
+   * uses in training, a fresh one per game, for a worker that stated the source. The candidate seat's counts go in the game rows and
+   * the match (E4 point 5). A search candidate refuses such a pair.
+   */
+  sheet?: SheetSetup;
+  /**
    * The previous generation's frozen pair (G >= 1; absent at G = 0), behind a worker of its own
    * (a worker session holds one pair). Its matches are played sample against sample and argmax
    * against argmax, on the same plan as the baselines'.
@@ -154,10 +168,14 @@ export interface ProgressOptions {
     run_config_hash: string;
     generation: number;
     checkpoints: { preview: string; battle: string };
+    /** The population member (ADR-021) of the other run whose pair plays; named in the opponent entry (absent for a single-lineage run). */
+    member?: string;
     policy_ids: Record<ProgressMode, string>;
     client: PolicyClient & { beginGame?: () => Promise<void> };
     /** The other run's own candidate features (from ITS run config; absent: its pair reads none): each run's seat has its own statement. */
     features?: FeatureConfigs;
+    /** The other run's own opponent sheet (from ITS run config; absent: its pair reads none). Its counts are not recorded. */
+    sheet?: SheetSetup;
   };
   /** Games in every cross-run match: even, laid out as `games`. Required with `versus`. */
   run_games?: number;
@@ -174,6 +192,15 @@ export interface ProgressOptions {
    * (`plan.evaluation_key`) and in every stored game; sampling labels and the run id are unchanged.
    */
   evaluation_key?: string;
+  /**
+   * The open-sheet format to play an open twin of every match in (ADR-027 section 5a, ADR-017 erratum E4; `--team-sheets open`):
+   * the engine's open-sheet variant of the run's closed format (`checkSheetVariants` must pass). Each match against a scripted
+   * baseline or another run's pair is played a second time as `open-<match id>` with `team_sheets: open`, on the same pairs, seeds
+   * and seats, and the record lists both formats' manifests in `game_manifests`. The closed matches and their bytes are unchanged;
+   * the regimes are never pooled. Refused with the search, solver and ablation candidates, anchors, a previous generation and a
+   * pair that reads `opponent_sheet` (the open block's builder is a later slice). Absent: today's record.
+   */
+  open_format?: string;
   /**
    * The Team Preview ablation (ticket #940): instead of the usual matches, the generation's Battle network plays
    * `random-legal` and `actor-rule` (argmax) with (i) its own learned Preview, (ii) a uniformly random Preview and
@@ -207,6 +234,20 @@ export interface ProgressOptions {
    */
   search?: {
     setup: SearchSetup;
+    mode: ProgressMode;
+    play?: PlaySettings;
+  };
+  /**
+   * The Team Preview solver as the candidate (ADR-029 section 8, #1260): the evaluated generation's frozen pair in ONE play `mode`,
+   * its Team Preview chosen by `previewSolveActor` with the reviewed records of `setup`. Evaluated alone (no ablation, no search, no
+   * anchors, no previous generation, no extra modes; its matches are `psolve-<opponent>-<mode>`), against the same baselines and
+   * pairs as the pair itself and head to head against the control `self-no-solve`: the same pair in the same mode without the
+   * solver. The games of such an evaluation run with a Team Preview budget of at least the config's `budget_ms`
+   * (`previewSolveBudgetMs`), the control's included. A pair that reads the opponent sheet is refused; a pair that reads candidate features is solved with rows built
+   * on the hypothetical channels by its own builder (`features`).
+   */
+  preview_solve?: {
+    setup: PreviewSolveSetup;
     mode: ProgressMode;
     play?: PlaySettings;
   };
@@ -263,7 +304,7 @@ export function damageAwareBaseline(args: { engine: Engine; setup: DamageAwareSe
 } {
   const { engine, setup, manifest, data_class, budget } = args;
   const policyId = args.policy_id ?? DAMAGE_AWARE_POLICY_ID;
-  const identity = damageAwareIdentityHash(damageAwareIdentity({ config: setup.config, mechanics: setup.mechanics, manifest, reader_sha256: readerSha256() }));
+  const identity = damageAwareIdentityHash(damageAwareIdentity({ config: setup.config, mechanics: setup.mechanics, manifest, reader_sha256: readerSha256(), ...(setup.outcome === undefined ? {} : { outcome_config: setup.outcome.config }) }));
   return {
     identity,
     seat: (seed) => {
@@ -308,6 +349,9 @@ export interface GameFacts {
   /** Only a game of a search candidate: its seat, the search identity hash and its counts; and the self-no-search control's, if it played. */
   search?: { seat: Player; identity_hash: string; counts: SearchCounts };
   opponent_search?: { seat: Player; identity_hash: string; counts: SearchCounts };
+  /** Only a game of a Team Preview solver candidate: its seat, the solver identity hash and its counts; and the self-no-solve control's, if it played. */
+  solve?: { seat: Player; identity_hash: string; counts: SolveCounts };
+  opponent_solve?: { seat: Player; identity_hash: string; counts: SolveCounts };
 }
 
 /** Build the ProgressGameRecord of a played or forfeited game, and read it back so a bad one cannot leave. */
@@ -355,6 +399,8 @@ export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
     ...(facts.baseline === undefined ? {} : { baseline: facts.baseline }),
     ...(facts.search === undefined ? {} : { search: facts.search }),
     ...(facts.opponent_search === undefined ? {} : { opponent_search: facts.opponent_search }),
+    ...(facts.solve === undefined ? {} : { solve: facts.solve }),
+    ...(facts.opponent_solve === undefined ? {} : { opponent_solve: facts.opponent_solve }),
   });
 }
 
@@ -424,6 +470,24 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   const plan = progressPlan(options);
   const budget: LatencyBudget = { preview_ms: config.generation.latency_budget_ms.preview_ms, battle_ms: config.generation.latency_budget_ms.battle_ms };
   const manifest = resolveFormat(engine, config.format_id).manifest;
+  const openFormat = options.open_format;
+  let openManifest: ReturnType<typeof resolveFormat>["manifest"] | undefined;
+  if (openFormat !== undefined) {
+    if (options.ablation !== undefined || options.search !== undefined || options.preview_solve !== undefined) throw new ProgressError("open-sheet matches are not played with the Preview ablation, the search candidate or the Team Preview solver candidate");
+    if (options.previous !== undefined || anchors.length > 0) throw new ProgressError("open-sheet matches are played against the scripted baselines and another run's pair: no anchors and no previous-generation matches");
+    if (options.sheet !== undefined || options.versus?.sheet !== undefined) throw new ProgressError("a pair that reads opponent_sheet is not played in the open format here: its open block is a later slice");
+    try {
+      checkSheetVariants(engine, config.format_id, openFormat);
+    } catch (error) {
+      throw new ProgressError(`the open format is not the run's format plus the sheet rules: ${(error as Error).message}`);
+    }
+    const snapshot = loadRulesSnapshot(engine.commit);
+    if (teamSheetsOf(snapshot.formats[config.format_id] ?? {}) !== "closed" || teamSheetsOf(snapshot.formats[openFormat] ?? {}) !== "open") throw new ProgressError("--team-sheets open needs the run's format closed and the other format open");
+    openManifest = resolveFormat(engine, openFormat, snapshot).manifest;
+  }
+  // The solver builds its table inside the Team Preview decision: its games run with at least the config's budget there (the control's too).
+  const solveBudgetMs = options.preview_solve === undefined ? undefined : previewSolveBudgetMs(options.preview_solve.setup);
+  const gameBudget: LatencyBudget = solveBudgetMs === undefined ? budget : { preview_ms: Math.max(budget.preview_ms, solveBudgetMs), battle_ms: budget.battle_ms };
   const matches: ProgressEvaluationRecordV2["matches"] = [];
   const rows: Row[] = [];
   const rowsByMatch = new Map<string, Row[]>();
@@ -431,7 +495,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   const wall_ms: Record<string, number> = {};
   const game_ms: Record<string, { mean: number; max: number }> = {};
   const clock = options.damage_aware?.clock ?? (() => performance.now());
-  type Seat = { seat: PolicySeat | Actor; report?: () => BaselineReport; control?: () => SearchCounts };
+  type Seat = { seat: PolicySeat | Actor; report?: () => BaselineReport; control?: () => SearchCounts; solveControl?: () => SolveCounts };
   type Opponent = {
     id: string;
     anchored?: true;
@@ -454,7 +518,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   }));
   const extraModes = options.extra_modes ?? [];
   if (extraModes.length > 0) {
-    if (ablation !== undefined || options.search !== undefined) throw new ProgressError("extra play modes are not played with the Preview ablation or the search candidate");
+    if (ablation !== undefined || options.search !== undefined || options.preview_solve !== undefined) throw new ProgressError("extra play modes are not played with the Preview ablation, the search candidate or the Team Preview solver candidate");
     const names = extraModes.map((extra) => matchSuffix(extra.play));
     if (names.some((name) => name === "") || new Set(names).size !== names.length) throw new ProgressError("an extra play mode sets a temperature or a threshold, and is given once");
     if (extraModes.some((extra) => (extra.versus_policy_id === undefined) === (versus !== undefined))) throw new ProgressError("an extra mode names the other run's policy id exactly when another run's pair is played");
@@ -480,16 +544,35 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     });
   }
   const { previous, search } = options;
+  const solve = options.preview_solve;
+  if (solve !== undefined) {
+    if (ablation !== undefined || search !== undefined) throw new ProgressError("the Team Preview solver candidate is evaluated alone: no Preview ablation and no search");
+    if (previous !== undefined || anchors.length > 0) throw new ProgressError("the Team Preview solver candidate is evaluated alone: no anchors and no previous-generation matches");
+    if (options.sheet !== undefined) throw new ProgressError("a pair that reads opponent_sheet is not solved: the solver refuses it");
+    if (!PROGRESS_MODES.includes(solve.mode)) throw new ProgressError("the solver mode is argmax or sample");
+    opponents.push({
+      id: "self-no-solve",
+      opponent: (mode) => ({ kind: "self-no-solve", policy_id: options.policy_ids[mode], checkpoints: options.checkpoints, mode }),
+      seat: (mode) => {
+        let tally: SolveControlTally | undefined;
+        const seat = solveControlSeat({ client, policy_id: options.policy_ids[mode], mode, ...(solve.play === undefined ? {} : { play: solve.play }), ...ownFeatures, onTally: (made) => (tally = made) });
+        return { seat, solveControl: () => (tally as SolveControlTally).counts() };
+      },
+      policies: (mode) => options.policy_ids[mode],
+      begin: () => Promise.resolve(),
+    });
+  }
   if (search !== undefined) {
     if (ablation !== undefined) throw new ProgressError("the search candidate is evaluated alone: no Preview ablation");
-    if (options.features !== undefined) throw new ProgressError("a pair that reads candidate features is not searched: the search refuses it");
+    if (options.sheet !== undefined) throw new ProgressError("a pair that reads opponent_sheet is not searched: the search refuses it");
+    if (client.featureSet != null && client.featureSet.feature_set !== "probe-damage/1") throw new ProgressError("the search plays a pair that reads no candidate features or probe-damage/1 only");
     if (!PROGRESS_MODES.includes(search.mode)) throw new ProgressError("the search mode is argmax or sample");
     opponents.push({
       id: "self-no-search",
       opponent: (mode) => ({ kind: "self-no-search", policy_id: options.policy_ids[mode], checkpoints: options.checkpoints, mode }),
       seat: (mode) => {
         let tally: ControlTally | undefined;
-        const seat = controlSeat({ client, policy_id: options.policy_ids[mode], mode, ...(search.play === undefined ? {} : { play: search.play }), onTally: (made) => (tally = made) });
+        const seat = controlSeat({ client, policy_id: options.policy_ids[mode], mode, ...ownFeatures, ...(search.play === undefined ? {} : { play: search.play }), onTally: (made) => (tally = made) });
         return { seat, control: () => (tally as ControlTally).counts() };
       },
       policies: (mode) => options.policy_ids[mode],
@@ -498,16 +581,30 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   }
   // Rows are built per seat from the seat's own run config; a seat of a pair without the option carries none.
   const ownFeatures: { features?: ActorFeatures } = options.features === undefined ? {} : { features: { configs: options.features } };
+  // The sheet builder of a seat, fresh per game; the candidate seat's are kept for the game's counts.
+  const sheetSeat = (setup: SheetSetup | undefined, keep?: SheetBuilder[]): Pick<PolicySeat, "sheet"> => {
+    if (setup === undefined) return {};
+    const builder = createSheetBuilder(setup);
+    keep?.push(builder);
+    return { sheet: { builder } };
+  };
   // The candidates: the generation's own pair, or the three Previews of the ablation (argmax only, against the baselines).
-  type Candidate = { prefix: string; client: PolicyClient & { beginGame?: () => Promise<void> }; policy_ids: Record<ProgressMode, string>; random_preview?: true; candidate_preview?: Match["candidate_preview"]; search?: { identity_hash: string } };
+  type Candidate = { prefix: string; client: PolicyClient & { beginGame?: () => Promise<void> }; policy_ids: Record<ProgressMode, string>; random_preview?: true; candidate_preview?: Match["candidate_preview"]; search?: { identity_hash: string }; solve?: { identity_hash: string } };
   const candidates: Candidate[] = [{ prefix: "", client, policy_ids: options.policy_ids }];
   let modes: readonly ProgressMode[] = PROGRESS_MODES;
   if (search !== undefined) {
     // The search policy's id carries the search identity (ADR-026 section 5); the control keeps the pair's own id.
-    const named = searchPolicy(search.setup, manifest, options.checkpoints, search.mode, search.play ?? {});
+    const named = searchPolicy(search.setup, manifest, options.checkpoints, search.mode, search.play ?? {}, client.featureSet?.feature_set_hash);
     modes = [search.mode];
     candidates.length = 0;
     candidates.push({ prefix: "search-", client, policy_ids: { ...options.policy_ids, [search.mode]: named.policy_id }, search: { identity_hash: named.identity_hash } });
+  }
+  if (solve !== undefined) {
+    // The solver policy's id carries the solver identity (ADR-029 section 4); the control keeps the pair's own id.
+    const named = previewSolvePolicy(solve.setup, manifest, options.checkpoints, solve.mode, solve.play ?? {}, undefined, client.featureSet?.feature_set_hash);
+    modes = [solve.mode];
+    candidates.length = 0;
+    candidates.push({ prefix: "psolve-", client, policy_ids: { ...options.policy_ids, [solve.mode]: named.policy_id }, solve: { identity_hash: named.identity_hash } });
   }
   if (ablation !== undefined) {
     modes = ["argmax"];
@@ -527,7 +624,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     opponents.push({
       id: "previous",
       opponent: (mode) => ({ kind: "previous", policy_id: previous.policy_ids[mode], checkpoints: previous.checkpoints }),
-      seat: (mode) => ({ seat: { client: previous.client, policy_id: previous.policy_ids[mode], sampling: mode, ...ownFeatures } }),
+      seat: (mode) => ({ seat: { client: previous.client, policy_id: previous.policy_ids[mode], sampling: mode, ...ownFeatures, ...sheetSeat(options.sheet) } }),
       policies: (mode) => previous.policy_ids[mode],
       begin: async () => {
         await previous.client.beginGame?.();
@@ -539,7 +636,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       id: `anchor-g${anchor.generation}`,
       anchored: true,
       opponent: (mode) => ({ kind: "anchor", generation: anchor.generation, policy_id: anchor.policy_ids[mode], checkpoints: anchor.checkpoints }),
-      seat: (mode) => ({ seat: { client: anchor.client, policy_id: anchor.policy_ids[mode], sampling: mode, ...ownFeatures } }),
+      seat: (mode) => ({ seat: { client: anchor.client, policy_id: anchor.policy_ids[mode], sampling: mode, ...ownFeatures, ...sheetSeat(options.sheet) } }),
       policies: (mode) => anchor.policy_ids[mode],
       begin: async () => {
         await anchor.client.beginGame?.();
@@ -552,9 +649,9 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       id: "run",
       cross: true,
       extras: true,
-      opponent: (mode, extra) => ({ kind: "run", run_id: versus.run_id, run_config_hash: versus.run_config_hash, generation: versus.generation, policy_id: versusId(mode, extra), checkpoints: versus.checkpoints }),
+      opponent: (mode, extra) => ({ kind: "run", run_id: versus.run_id, run_config_hash: versus.run_config_hash, generation: versus.generation, policy_id: versusId(mode, extra), checkpoints: versus.checkpoints, ...(versus.member === undefined ? {} : { member: versus.member }) }),
       // Both sides play the extra mode: the other run's pair samples at the same temperature and threshold.
-      seat: (mode, _game, extra) => ({ seat: { client: versus.client, policy_id: versusId(mode, extra), sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...(versus.features === undefined ? {} : { features: { configs: versus.features } }) } }),
+      seat: (mode, _game, extra) => ({ seat: { client: versus.client, policy_id: versusId(mode, extra), sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...(versus.features === undefined ? {} : { features: { configs: versus.features } }), ...sheetSeat(versus.sheet) } }),
       policies: (mode, extra) => versusId(mode, extra),
       begin: async () => {
         await versus.client.beginGame?.();
@@ -567,16 +664,22 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     const count = baseline.cross === true ? runGames : baseline.anchored === true ? anchorGames : games;
     const recorded = Math.min(record_games, count);
     // The plain modes, then (against the opponents that take them) each extra mode: a sample with declared play settings.
-    const runs: { mode: ProgressMode; extra?: ExtraMode }[] = [...modes.map((mode) => ({ mode })), ...(baseline.extras === true ? extraModes.map((extra) => ({ mode: "sample" as const, extra })) : [])];
-    for (const { mode, extra } of runs) {
-      const match_id = `${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
+    const closedRuns: { mode: ProgressMode; extra?: ExtraMode }[] = [...modes.map((mode) => ({ mode })), ...(baseline.extras === true ? extraModes.map((extra) => ({ mode: "sample" as const, extra })) : [])];
+    // The open twins (ADR-027 section 5a): the same matches in the open-sheet format, for the opponents that play it as they play the closed one.
+    const runs = [...closedRuns.map((run) => ({ ...run, open: false })), ...(openFormat !== undefined && baseline.extras === true ? closedRuns.map((run) => ({ ...run, open: true })) : [])];
+    for (const { mode, extra, open } of runs) {
+      const formatId = open ? (openFormat as string) : config.format_id;
+      const match_id = `${open ? OPEN_PREFIX : ""}${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
       const policy_id = extra?.policy_id ?? candidateKind.policy_ids[mode];
       const opponent_policy = baseline.policies(mode, extra);
       const matchRows: Row[] = [];
       const hashes: string[] = [];
       const reports: BaselineReport[] = [];
       const searches: SearchCounts[] = [];
+      const sheets: SheetCounts[] = [];
       const controls: SearchCounts[] = [];
+      const solves: SolveCounts[] = [];
+      const solveControls: SolveCounts[] = [];
       const gameMs: number[] = [];
       const started = clock();
       for (let game = 0; game < count; game++) {
@@ -588,22 +691,26 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
         const teams: Record<Player, PokemonSet[]> = { p1: first.sets, p2: second.sets };
         const streams = progressGameStreams(planKey, pair);
         let searcher: SearchActor | undefined;
+        let solver: PreviewSolveActor | undefined;
+        const candidateBuilders: SheetBuilder[] = [];
         const seat: PolicySeat =
-          candidateKind.search !== undefined && search !== undefined
-            ? searchSeat({ setup: search.setup, client: candidateKind.client as PolicyClient & Parameters<typeof searchSeat>[0]["client"], policy_id, identity_hash: candidateKind.search.identity_hash, mode, ...(search.play === undefined ? {} : { play: search.play }), onActor: (made) => (searcher = made) })
-            : { client: candidateKind.client, policy_id, sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...ownFeatures, ...(candidateKind.random_preview === undefined ? {} : { random_preview: true }) };
+          candidateKind.solve !== undefined && solve !== undefined
+            ? solveSeat({ setup: solve.setup, client: candidateKind.client as PolicyClient & Parameters<typeof solveSeat>[0]["client"], policy_id, identity_hash: candidateKind.solve.identity_hash, mode, ...ownFeatures, ...(solve.play === undefined ? {} : { play: solve.play }), onActor: (made) => (solver = made) })
+            : candidateKind.search !== undefined && search !== undefined
+            ? searchSeat({ setup: search.setup, client: candidateKind.client as PolicyClient & Parameters<typeof searchSeat>[0]["client"], policy_id, identity_hash: candidateKind.search.identity_hash, mode, pair: options.checkpoints, ...ownFeatures, ...(search.play === undefined ? {} : { play: search.play }), onActor: (made) => (searcher = made) })
+            : { client: candidateKind.client, policy_id, sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...ownFeatures, ...sheetSeat(options.sheet, candidateBuilders), ...(candidateKind.random_preview === undefined ? {} : { random_preview: true }) };
         await candidateKind.client.beginGame?.();
         await baseline.begin();
         const opposing = baseline.seat(mode, pair, extra);
         const played = await policyGame({
           engine,
-          formatId: config.format_id,
+          formatId,
           seed: streams.seed,
           game: pair,
           teams,
           known_synthetic: pool.known_synthetic,
           seats: { [candidate]: seat, [rival(candidate)]: opposing.seat } as Record<Player, PolicySeat | Actor>,
-          latency_budget: budget,
+          latency_budget: gameBudget,
           maxTurns: config.generation.max_turns,
         });
         // The baseline's own report of this game (an incident game throws in `rowOf` first, with its message).
@@ -616,10 +723,21 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
           if (made === undefined || made.policy_id !== policy_id || made.identity_hash !== candidateKind.search.identity_hash) throw new ProgressError("a search game carries another policy id or search identity than the evaluation names");
           searched = searchCountsRecord(made.counts);
         }
+        let solved: SolveCounts | undefined;
+        if (candidateKind.solve !== undefined) {
+          const made = (solver as PreviewSolveActor | undefined)?.report();
+          if (made === undefined || made.policy_id !== policy_id || made.identity_hash !== candidateKind.solve.identity_hash) throw new ProgressError("a solver game carries another policy id or solver identity than the evaluation names");
+          solved = solveCountsRecord(made.counts);
+          solves.push(solved);
+        }
+        const solveControlled = opposing.solveControl?.();
+        if (solveControlled !== undefined) solveControls.push(solveControlled);
         const controlled = opposing.control?.();
         controls.push(...(controlled === undefined ? [] : [controlled]));
         if (searched !== undefined) searches.push(searched);
-        matchRows.push({ ...row, ...(report === undefined ? {} : { baseline_counts: report.counts }), ...(searched === undefined ? {} : { search: searched }), ...(controlled === undefined ? {} : { opponent_search: controlled }) });
+        const sheeted = candidateBuilders.length === 0 ? undefined : sumSheetCounts(candidateBuilders.map((builder) => builder.counts()));
+        if (sheeted !== undefined) sheets.push(sheeted);
+        matchRows.push({ ...row, ...(sheeted === undefined ? {} : { sheet: sheeted }), ...(report === undefined ? {} : { baseline_counts: report.counts }), ...(searched === undefined ? {} : { search: searched }), ...(controlled === undefined ? {} : { opponent_search: controlled }), ...(solved === undefined ? {} : { solve: solved }), ...(solveControlled === undefined ? {} : { opponent_solve: solveControlled }) });
         const now = clock();
         gameMs.push(now - gameStarted);
         // A match that outruns its budget fails the evaluation (fail closed): no partial record leaves.
@@ -641,6 +759,8 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
             ...(report === undefined ? {} : { baseline: { seat: rival(candidate), identity_hash: report.identity_hash, counts: report.counts } }),
             ...(searched === undefined || candidateKind.search === undefined ? {} : { search: { seat: candidate, identity_hash: candidateKind.search.identity_hash, counts: searched } }),
             ...(controlled === undefined || candidateKind.search === undefined ? {} : { opponent_search: { seat: rival(candidate), identity_hash: candidateKind.search.identity_hash, counts: controlled } }),
+            ...(solved === undefined || candidateKind.solve === undefined ? {} : { solve: { seat: candidate, identity_hash: candidateKind.solve.identity_hash, counts: solved } }),
+            ...(solveControlled === undefined || candidateKind.solve === undefined ? {} : { opponent_solve: { seat: rival(candidate), identity_hash: candidateKind.solve.identity_hash, counts: solveControlled } }),
           });
           stored.set(`${match_id}-${game}.json`, stored_game);
           hashes.push(progressRecordHash(stored_game));
@@ -649,7 +769,8 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       rowsByMatch.set(match_id, matchRows);
       wall_ms[match_id] = Math.round(clock() - started);
       game_ms[match_id] = { mean: Math.round(gameMs.reduce((a, b) => a + b, 0) / gameMs.length), max: Math.round(Math.max(...gameMs)) };
-      matches.push(summarise(match_id, policy_id, baseline.opponent(mode, extra), mode, matchRows, hashes, config.generation.max_turns, candidateKind.candidate_preview, reports, candidateKind.search === undefined ? undefined : { identity_hash: candidateKind.search.identity_hash, searches, controls }, extra?.play));
+      const summary = summarise(match_id, policy_id, baseline.opponent(mode, extra), mode, matchRows, hashes, config.generation.max_turns, candidateKind.candidate_preview, reports, candidateKind.search === undefined ? undefined : { identity_hash: candidateKind.search.identity_hash, searches, controls }, extra?.play, sheets, candidateKind.solve === undefined ? undefined : { identity_hash: candidateKind.solve.identity_hash, solves, controls: solveControls });
+      matches.push(open ? { ...summary, team_sheets: "open" } : summary);
     }
     }
   }
@@ -665,6 +786,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     generation_manifest_sha256: options.generation_manifest_sha256,
     checkpoints: options.checkpoints,
     version_manifest: manifest,
+    ...(openManifest === undefined ? {} : { game_manifests: [manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1)) }),
     teams: {
       dataset_hash: ownDataset ?? pool.dataset_hash,
       ...(evaluationDataset === undefined ? {} : { evaluation_dataset_hash: evaluationDataset }),
@@ -678,6 +800,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       recorded_games_per_match: record_games,
       ...(anchors.length === 0 ? {} : { anchor_games_per_match: anchorGames }),
       ...(versus === undefined ? {} : { run_games_per_match: runGames }),
+      ...(solveBudgetMs === undefined ? {} : { preview_solve_budget_ms: gameBudget.preview_ms }),
       ...(evaluationKey === undefined ? {} : { evaluation_key: evaluationKey }),
       max_turns: config.generation.max_turns,
       latency_budget_ms: budget,
@@ -688,7 +811,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   return { record, game_records: stored, wall_ms, game_ms };
 }
 
-function summarise(match_id: string, policy_id: string, opponent: Match["opponent"], mode: ProgressMode, rows: readonly Row[], hashes: string[], maxTurns: number, candidate_preview: Match["candidate_preview"] | undefined, reports: readonly BaselineReport[], search?: { identity_hash: string; searches: readonly SearchCounts[]; controls: readonly SearchCounts[] }, play?: ExtraPlay): Match {
+function summarise(match_id: string, policy_id: string, opponent: Match["opponent"], mode: ProgressMode, rows: readonly Row[], hashes: string[], maxTurns: number, candidate_preview: Match["candidate_preview"] | undefined, reports: readonly BaselineReport[], search?: { identity_hash: string; searches: readonly SearchCounts[]; controls: readonly SearchCounts[] }, play?: ExtraPlay, sheets: readonly SheetCounts[] = [], solve?: { identity_hash: string; solves: readonly SolveCounts[]; controls: readonly SolveCounts[] }): Match {
   return {
     match_id,
     policy_id,
@@ -702,7 +825,10 @@ function summarise(match_id: string, policy_id: string, opponent: Match["opponen
     game_record_hashes: hashes.sort(),
     ...(reports.length === 0 ? {} : { baseline: { identity_hash: (reports[0] as BaselineReport).identity_hash, counts: sumBaselineCounts(reports.map((report) => report.counts)) } }),
     ...(search === undefined ? {} : { search: { identity_hash: search.identity_hash, counts: sumSearchCounts(search.searches) } }),
+    ...(sheets.length === 0 ? {} : { sheet: sumSheetCounts(sheets) }),
     ...(search === undefined || search.controls.length === 0 ? {} : { opponent_search: { identity_hash: search.identity_hash, counts: sumSearchCounts(search.controls) } }),
+    ...(solve === undefined ? {} : { solve: { identity_hash: solve.identity_hash, counts: sumSolveCounts(solve.solves) } }),
+    ...(solve === undefined || solve.controls.length === 0 ? {} : { opponent_solve: { identity_hash: solve.identity_hash, counts: sumSolveCounts(solve.controls) } }),
   };
 }
 

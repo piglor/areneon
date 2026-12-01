@@ -99,6 +99,14 @@ export interface TrainingRunConfig {
        * ADR-010 erratum A4 item 7. The scorer's last layer(s) start at this many millionths of their default initial weights (10000 is 1/100), so the initial policy is near uniform. Initial weights only: no tensor name changes, but it is part of the config and the checkpoint format. 1,000,000 is the default and is not a value (leave the key out).
        */
       policy_output_scale_ppm?: number;
+      /**
+       * ADR-010 erratum A12.2. The Battle network gains a training-only move-reveal head (aux_moves.*: Linear, GELU, Linear over the move vocabulary on each opponent token's final trunk output), built last so every other seeded weight and logit equals the network's without it. forward never computes it and the worker never reads it; the learner trains it under ppo.aux_moves. The Preview network ignores it. Only true is a value (leave the key out for none). Layout changing: it adds tensors and changes the checkpoint format.
+       */
+      aux_move_head?: true;
+      /**
+       * ADR-010 erratum A14.2. The Battle network gains three training-only opponent heads (aux_action.*, aux_item.*, aux_ability.*: Linear, GELU, Linear on each opponent token's final trunk output; out = the move vocabulary plus one SWITCH index, the item vocabulary, the ability vocabulary), built last (after aux_moves) so every other seeded weight and logit equals the network's without them. forward never computes them and the worker never reads them; the learner trains them under ppo.aux_opponent. The Preview network ignores it. Only true is a value (leave the key out for none). Layout changing: it adds tensors and changes the checkpoint format.
+       */
+      aux_opponent_heads?: true;
     };
   };
   /**
@@ -146,6 +154,37 @@ export interface TrainingRunConfig {
        * Play temperature in millionths, 1 to 999,999 (a reader rule refuses 1,000,000, the default).
        */
       temperature_ppm: number;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-028 section 2 F2, ADR-010 section 2, #1195): the policy worker batches the forward pass of the frozen pair's self-play and baseline games on the CPU (float32, deterministic algorithms), or on the GPU with device cuda (ADR-030 step 4, #1458): it answers up to max_batch queued queries in one padded forward pass. Only the network's forward pass batches; reduction and encoding stay per query. max_batch is 2 to n_parallel (a reader rule). The pair's behaviour_policy_id gains inference: {kind, max_batch} in its preimage (so a stream played this way is refused by a learner that expects another id), the worker states it in the handshake, and every evaluation path builds batch-1 clients. A batched generation is NOT byte-reproducible: the plan, seeds, teams and policy ids are, the choices, Episodes and training stream are not, and the killed-generation-resumes-to-equal-bytes and any-S-and-K claims do not hold; retraining from a committed stream does reproduce the learner-state hash, and every committed generation verifies. Absent means batch 1 and today's bytes, ids and run_config_hash. A config that carries it is a new run from generation 0. Not combined with a population.
+     */
+    inference?: {
+      kind: "batched";
+      /**
+       * Most queries answered in one forward pass: 2 to n_parallel (a reader rule).
+       */
+      max_batch: number;
+      /**
+       * Optional (ADR-030 step 4, #1458): cuda answers the batched forward pass on the GPU, from a policy worker of the unshipped ml/gpu-env environment (CUDA torch; ADR-010 section 5.2: never in the shipped closure), beside the learner. Absent is the CPU (the batching of #1195, its id and run_config_hash unchanged). The device enters the pair's behaviour_policy_id with the batching, the worker states it in the handshake (so every batch-1 evaluation client refuses such a worker), and GPU and CPU results are not guaranteed equal: the divergence record names the device. On an allocation failure the worker fails closed to its CPU path for the rest of its session, and the operational rollback flag (--inference-cpu) starts it there; both keep the stated setting and are counted in run metrics (inference_device).
+       */
+      device?: "cuda";
+    };
+    /**
+     * Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
+     */
+    search_labels?: {
+      /**
+       * SHA-256 of the JCS bytes of the label search config.
+       */
+      search_config_hash: string;
+      /**
+       * Share of the eligible decisions that are selected for a label, in parts per million (1 to 1,000,000).
+       */
+      label_share_ppm: number;
+      /**
+       * First generation whose games are labelled; at least ppo.value_warmup.generations + 1 (a reader rule), because a cloned value head is untrained until the warm-up ends.
+       */
+      start_generation: number;
     };
   };
   /**
@@ -228,10 +267,104 @@ export interface TrainingRunConfig {
      */
     anchor?: {
       /**
-       * beta at anchor update 0, in millionths.
+       * beta at anchor update 0, in millionths, on every decision that is not Threatened. 0 is allowed only together with `threatened` (no anchor outside Threatened decisions; a reader rule keeps it at least 1 otherwise).
        */
       kl_micro: number;
       schedule: AnchorSchedule;
+      /**
+       * Optional (a minor change within v1, ADR-010 erratum A11.2, #1366): a separate anchor weight on Threatened decisions. The anchor term of a minibatch becomes (1/|B|) * sum over its decisions d of beta(d) * KL(pi_theta || pi_anchor)(d), with beta(d) = beta_threatened(t) for a Threatened decision and beta_other(t) (the anchor's own kl_micro and schedule) otherwise, each on the integer rule above with the anchor update index t; not renormalised. A Battle decision is Threatened when some living own active slot of its move request is Threatened under the one definition of packages/showdown-bridge/src/situation.ts (classifySlot), read from the TrainingExample's own candidate_features arrays threats, speeds and foe_priorities (a reader rule requires model.encoder.options.candidate_features of probe-damage/2 or probe-outcome/1); a Preview decision and a request that is not a move request are never Threatened. Absent keeps every byte, hash and report; a config that carries it is a new run.
+       */
+      threatened?: {
+        /**
+         * beta_threatened at anchor update 0, in millionths.
+         */
+        kl_micro: number;
+        schedule: AnchorSchedule;
+      };
+    };
+    /**
+     * Optional (a minor change within v1, ADR-026 erratum E2 decisions 5 and 8, ADR-010 erratum A10, #1291): the Battle role's loss gains lambda * mean over the labelled decisions of a minibatch of KL(pi' || pi_theta), both over every real candidate (pending included, padding masked) at the run's play temperature tau (generation.play, else 1). The target is a function of the stored label alone: z(c) = ln(max(prior_ppm(c), 1) / 10^6); q_hat(c) = q(c) for a searched candidate and, for every other one, the prior-weighted mean of the searched q (weights prior_ppm); x(c) = (q_hat(c) - q_min) / (q_max - q_min) over the searched set; a label whose q_max - q_min is below min_spread_ppm is not used; pi' = softmax(z / tau + c_scale * x). Play-time truncation is ignored. lambda = coef_micro / 10^6 and c_scale = c_scale_micro / 10^6. The learner reads the label streams of the current and the previous aggregate_generations - 1 generations. Battle role only; under shared_trunk the gradient reaches the trunk. Comes with generation.search_labels (both or neither). Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    search_distill?: {
+      /**
+       * lambda in millionths.
+       */
+      coef_micro: number;
+      /**
+       * c_scale in millionths: the logit gap the best searched candidate gains over the worst (4,000,000 is the ADR's 4).
+       */
+      c_scale_micro: number;
+      /**
+       * A label whose q_max - q_min (ppm) is below this is not used (0 keeps every label).
+       */
+      min_spread_ppm: number;
+      /**
+       * Label streams of this many generations (the current one and the previous ones) feed each update; at least 1.
+       */
+      aggregate_generations: number;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-010 erratum A11.1, #1365): potential-based reward shaping on the Battle role. With w = coef_micro / 10^6 and Phi(o) = w * d(o) / 10^6, where d(o) is the centred HP and knock-out differential of ADR-026's non-learned leaf (hpKoDifferential minus 500,000) read from the reduced state of the Battle decision's observation (own exact hit points and standing from the last request, the opponent's shown share, every brought opponent Pokemon not yet seen counted full and standing), each Battle trajectory's reward is r'_t = r_t + gamma * Phi(o_{t+1}) - Phi(o_t) with Phi of the state after the last decision 0 and gamma the GAE discount (ppo.discount_micro). GAE and the value target use r'. The value head then estimates the shaped return (the score minus Phi at gamma 1): the Preview bootstrap reads V + Phi and the calibration bins compare V + Phi with the score. The Preview role is untouched. Refused with ppo.search_distill. Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    shaping?: {
+      /**
+       * w in millionths.
+       */
+      coef_micro: number;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-010 erratum A11.3, #1367): the Battle role's loss gains lambda_im(t) * the mean over the teacher steps of a minibatch of -log pi_theta(teacher choice | example), the softmax over the example's real candidates at the run's play temperature (generation.play, else 1), padding masked: a supervised term on the fixed states of a scripted teacher's TrainingSet (the set the warm start was cloned from), mixed into PPO. No clip and no value term. The set is copied into the run directory by `python -m areneon_ml.loop import-teacher` (nothing is fetched) and read at the start of every update through the stream reader with its manifest; it must hash to training_set_hash (the SHA-256 of the manifest's JCS bytes, as CloneRunConfig.teacher.training_set_hash), be synthetic and learner_ready and be played by a scripted teacher (`<name>@<version>`, never a learned `policy:` id). The teacher's Team Preview examples are not used. Per update K = floor(share_ppm * N_battle / 10^6) teacher steps (N_battle the update's Battle steps, at most the set's size) are drawn without replacement by a generator seeded from the learner seed, the update index and the purpose `imitation/1`, shuffled per epoch and spread over the Battle minibatches; the learner's own generator is untouched. lambda_im(t) = coef_micro / 10^6 for a constant schedule; for a linear one, with t the policy update index from 0, coef_micro + trunc((final_micro - coef_micro) * min(t, generations) / generations) in exact integers (the anchor's rule). Off during ppo.value_warmup (t counts from the first policy update, as the anchor's does); under shared_trunk its gradient reaches the shared trunk. Needs warm_start with a battle checkpoint. Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    imitation?: {
+      /**
+       * SHA-256 of the teacher TrainingSet manifest's JCS bytes.
+       */
+      training_set_hash: string;
+      /**
+       * lambda_im at policy update 0, in millionths.
+       */
+      coef_micro: number;
+      /**
+       * The teacher steps of an update as a share of its Battle steps, in parts per million.
+       */
+      share_ppm: number;
+      schedule: AnchorSchedule;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-010 erratum A14.1, #1433): a zero-avoiding term. The Battle role's loss gains lambda(t) * the mean over its decisions with at least two non-pending candidates of KL(u || pi_theta) = -ln n - (1/n) * sum over the n non-pending real candidates of ln pi_i, where u is uniform on the non-pending real candidates and pi_theta is the softmax over ALL real candidates (pending ones included) at the play temperature (generation.play); a decision with fewer than two non-pending candidates has no term. lambda = coef_micro / 10^6 for a constant schedule; for a linear one, with t the update index from 0, lambda(t) = coef_micro + trunc((final_micro - coef_micro) * min(t, generations) / generations) in exact integers (the rule of the anchor's schedule). The term is off (lambda 0) during ppo.value_warmup and t counts from the first policy update, as the anchor's does. It needs no warm start. Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    uniform_kl?: {
+      /**
+       * lambda at update 0, in millionths.
+       */
+      coef_micro: number;
+      schedule: AnchorSchedule;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-010 erratum A12.2, #1384): the Battle role's loss gains coef * the mean cross-entropy of the auxiliary move-reveal head (model.options.aux_move_head) over the unmasked (decision, opponent entry) targets of a minibatch: a softmax over the move vocabulary with the entry's already revealed moves masked, against the uniform distribution over the moves it first reveals at the next later decision where it reveals any. The labels come from the player's own later channel; an entry never revealing a move later, a Transformed one and Struggle are masked, never a negative. coef = coef_micro / 10^6. During ppo.value_warmup the term trains the head alone (the trunk is frozen). Needs model.options.aux_move_head, and the head needs this term (both readers). Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    aux_moves?: {
+      /**
+       * coef in millionths.
+       */
+      coef_micro: number;
+    };
+    /**
+     * Optional (a minor change within v1, ADR-010 erratum A14.2, #1434): the Battle role's loss gains, for each key present, coef * the mean cross-entropy of that opponent head (model.options.aux_opponent_heads) over the unmasked (decision, opponent entry) targets of a minibatch: action_micro (the entry's next action: a move id or SWITCH, read from the player's own channel between this decision's request and the next one), item_micro and ability_micro (the item or ability the channel first shows as the entry's own later in the game, while unrevealed at the decision). Reserved indices are masked in each softmax. Entries with no label (no later event, a forced move, a called move's source, a fainted or disguised entry, a transferred, copied or changed item or ability, a Mega Evolution or Transform before an ability reveal) are masked, never a negative. coef = key / 10^6. During ppo.value_warmup the terms train the heads alone (the trunk is frozen). At least one key (reader rule); needs model.options.aux_opponent_heads, and the heads need this block (both readers). Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+     */
+    aux_opponent?: {
+      /**
+       * action head weight in millionths.
+       */
+      action_micro?: number;
+      /**
+       * item head weight in millionths.
+       */
+      item_micro?: number;
+      /**
+       * ability head weight in millionths.
+       */
+      ability_micro?: number;
     };
   };
   /**
@@ -259,6 +392,299 @@ export interface TrainingRunConfig {
      * Checkpoint id (SHA-256 of the safetensors file) of the cloned Battle network.
      */
     battle: string;
+  };
+  /**
+   * Optional (a minor change within v1; ADR-027 section 5, ADR-010 erratum A8, #1153): the run trains on games of two sheet regimes. `format_id` stays the closed (target) format; `open_format` is the engine's open-sheet format of the same regulation (its rules record says `team_sheets: open` and the sheet-variant check passes: the engine-side checks are made where an engine is loaded, the readers check the shape). Each generation's self-play games are assigned a regime by the purpose `sheet-regime/1` over the run key, generation and game: generations 1 to `open_only_generations` are open only, then exactly round(games * closed_share_ppm / 10^6) closed games, chosen by hash order. Baseline games are always played in the closed format. `closed_sheet_source` names the block source of the closed games (`belief` is accepted by the contract and refused by the readers until it is built). Absent keeps today's plan, records and bytes. An older reader refuses a config that has it.
+   */
+  sheet_regimes?: {
+    /**
+     * The open-sheet Showdown format; differs from format_id.
+     */
+    open_format: string;
+    /**
+     * The share of self-play games, after the open-only generations, that are played in the closed format, in parts per million (the count is round(games * share / 10^6), half up).
+     */
+    closed_share_ppm: number;
+    /**
+     * Generations 1 to this number play their self-play games in the open format only (0: none).
+     */
+    open_only_generations: number;
+    /**
+     * The source of the opponent-sheet block in closed games.
+     */
+    closed_sheet_source: "revealed-only/1" | "belief";
+  };
+  /**
+   * Optional (a minor change within v1; ADR-021 sections 2, 3, 5, 6 and 8, ADR-010 erratum A3, #982): the run is a population of learning members on one ladder instead of one lineage. Every value is config data; code holds only the outer bounds (members 1 to 16, exploiters 0 to 2). Integers only; shares and thresholds are parts per million. Absent keeps today's single-lineage loop and its bytes and run_config_hash; a config that carries it is a new run, and the loop driver refuses it until the scheduler lands (slice 5). Reader rules (both readers): the three opponent shares sum to 1,000,000; min_roots is at most members; every explore bound contains its starting value (the member's override, else the ppo value; shares start from population.shares); past_pool.max_past_per_member is at most past_pool.max_size; member_ppo is sorted by member, unique, and each member is below members.
+   */
+  population?: {
+    /**
+     * Learning members M (code bound 1 to 16; ADR-021 recommends a start of 4).
+     */
+    members: number;
+    /**
+     * Exploiter seats (code bound 0 to 2).
+     */
+    exploiters: number;
+    /**
+     * Policy seats per member per generation, the unit the shares divide (ADR-021 section 3).
+     */
+    seats_per_member: number;
+    /**
+     * Opponent shares of a member's policy seats, in parts per million; they sum to 1,000,000.
+     */
+    shares: {
+      /**
+       * Current members, uniform, whole team pairs from both seats.
+       */
+      ladder_ppm: number;
+      /**
+       * The member's own frozen pair.
+       */
+      self_play_ppm: number;
+      /**
+       * PFSP over frozen snapshots of any member.
+       */
+      past_pool_ppm: number;
+    };
+    /**
+     * The frozen past pool (ADR-021 section 3).
+     */
+    past_pool: {
+      /**
+       * Generations between snapshots of each member's frozen pair.
+       */
+      snapshot_every: number;
+      /**
+       * Cap on pairs in the pool (oldest evicted first, generation-0 pairs never).
+       */
+      max_size: number;
+      /**
+       * Distinct snapshots drawn per member per generation (at most max_size).
+       */
+      max_past_per_member: number;
+      /**
+       * The PFSP f_hard exponent p.
+       */
+      pfsp_power: number;
+      /**
+       * Least PFSP weight in parts per million, so no snapshot is starved.
+       */
+      floor_ppm: number;
+    };
+    /**
+     * Integer Bradley-Terry rating inputs (ADR-021 section 4).
+     */
+    rating: {
+      /**
+       * Generations of results a strength is fitted on.
+       */
+      window: number;
+      /**
+       * Pairs per anchor pair in the generation-0 anchor calibration.
+       */
+      calibration_pairs: number;
+      /**
+       * Percentile bootstrap resamples over pairs.
+       */
+      bootstrap_resamples: number;
+    };
+    /**
+     * The conservative copy rule (ADR-021 section 6).
+     */
+    selection: {
+      /**
+       * Generations since a member's last copy before it may be replaced.
+       */
+      ready_generations: number;
+      /**
+       * Least head-to-head pairs in the window for a copy decision.
+       */
+      n_min: number;
+      /**
+       * Margin above 500,000 the donor's one-sided lower bound must clear.
+       */
+      margin_ppm: number;
+      /**
+       * One-sided level of the bootstrap bound, in parts per million.
+       */
+      alpha_ppm: number;
+      /**
+       * Distinct generation-0 roots that must remain after a copy (at most members).
+       */
+      min_roots: number;
+    };
+    /**
+     * The explore step (ADR-021 section 6).
+     */
+    explore: {
+      /**
+       * Inclusive bounds the explore step clamps to; each must contain its starting value. target_kl_micro is allowed only when ppo.target_kl_micro is set.
+       */
+      bounds: {
+        /**
+         * Bounds of ppo.learning_rate_micro.
+         */
+        learning_rate_micro: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of ppo.entropy_coef_micro.
+         */
+        entropy_coef_micro: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of ppo.epochs.
+         */
+        epochs: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of ppo.clip_micro.
+         */
+        clip_micro: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of ppo.target_kl_micro.
+         */
+        target_kl_micro?: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of the ladder share.
+         */
+        ladder_ppm: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of the self-play share.
+         */
+        self_play_ppm: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+        /**
+         * Bounds of the past-pool share.
+         */
+        past_pool_ppm: {
+          /**
+           * Lowest value the explore step may set.
+           */
+          min: number;
+          /**
+           * Highest value the explore step may set (a reader rule requires min <= the starting value <= max).
+           */
+          max: number;
+        };
+      };
+    };
+    /**
+     * Health stops that quarantine a member (ADR-021 section 6).
+     */
+    health: {
+      /**
+       * Clip fraction, in parts per million, above which a generation counts as unhealthy.
+       */
+      clip_ppm: number;
+      /**
+       * Approximate KL, in millionths, above which a generation counts as unhealthy.
+       */
+      kl_ppm: number;
+      /**
+       * Share of a member's games, in parts per million, that may be policy forfeits.
+       */
+      forfeit_ppm: number;
+    };
+    /**
+     * Exploiter seat settings.
+     */
+    exploiter: {
+      /**
+       * Generations after which an exploiter seat is reset (ADR-021 default 10).
+       */
+      reset_every: number;
+    };
+    /**
+     * Optional starting PPO overrides per member, sorted by member and unique; a field not given keeps the ppo value.
+     *
+     * @maxItems 16
+     */
+    member_ppo?: {
+      /**
+       * Member index, from 0 below members.
+       */
+      member: number;
+      /**
+       * Starting ppo.learning_rate_micro of this member.
+       */
+      learning_rate_micro?: number;
+      /**
+       * Starting ppo.entropy_coef_micro of this member.
+       */
+      entropy_coef_micro?: number;
+      /**
+       * Starting ppo.epochs of this member.
+       */
+      epochs?: number;
+      /**
+       * Starting ppo.clip_micro of this member.
+       */
+      clip_micro?: number;
+      /**
+       * Starting ppo.target_kl_micro of this member (needs ppo.target_kl_micro).
+       */
+      target_kl_micro?: number;
+    }[];
   };
   /**
    * Where the learner runs (ADR-010 section 4). A cuda run is not claimed to be bit-reproducible, and its hash differs from a cpu run's.
@@ -314,10 +740,10 @@ export interface Encoder {
    */
   options?: {
     /**
-     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts.
+     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
      */
     candidate_features?: {
-      feature_set: "probe-damage/1" | "probe-damage/2" | "probe-damage-belief/1";
+      feature_set: "probe-damage/1" | "probe-damage/2" | "probe-damage/3" | "probe-damage-belief/1" | "probe-outcome/1";
       feature_set_hash: string;
     };
     /**
@@ -333,9 +759,20 @@ export interface Encoder {
      */
     recent_history?: true;
     /**
+     * ADR-022 erratum E-22.5.4. The Pokemon and field tokens also carry the reducer's history facts from the player's own channel (history-facts/1): per Pokemon in play the move actions since its switch-in, the stall counter, hits taken, whether it was hurt and by which positions this turn, whether its last move failed, stat changes this turn, own moves used, volatiles held and their age; per Pokemon the berry it ate and the item it last used up; on the field each side's faints, the battle's last move and the remaining turns of pending slot effects. A fact the channel cannot settle is its own category or flag, never a guess. Counts are scaled by the encoder's turn scale and fixed divisors hashed into the encoder version. Only true is a value (leave the key out for none). Layout changing: it changes the encoder version and the checkpoint format.
+     */
+    history_facts?: true;
+    /**
      * ADR-010 erratum A4 item 7. Volatiles and field and side conditions are exact vocabulary ids (one column per id of the engine data: its conditions, moves, abilities and items) instead of SHA-256 buckets, and a Pokemon token also carries the types a typechange set. Needs a version 2 engine-data table; an id the vocabulary does not resolve fails closed. Only true is a value (leave the key out for none). Layout changing: it changes the encoder version and the checkpoint format.
      */
     exact_volatiles?: true;
+    /**
+     * ADR-027 slice 4, ADR-025 erratum E4: each opponent Pokemon token also reads its slot of the opponent sheet block, which the Node side builds from the opponent belief (PolicyQuery.opponent_sheet). feature_set is opponent-sheet/1 and feature_set_hash the feature set hash the builder computes (it names the belief identity, the k values and the rounding), so a new usage prior, belief config, reader change or pin bump is another set and a fresh run. Layout changing: it changes the encoder version and the checkpoint format.
+     */
+    opponent_sheet?: {
+      feature_set: "opponent-sheet/1";
+      feature_set_hash: string;
+    };
   };
 }
 /**

@@ -11,6 +11,9 @@
   run directory, so a run config with ``warm_start`` can start generation 0 from them (ADR-010
   erratum A2). Never fetched: the clone directory is a local path. Prints the ids by role.
   ``--roles battle`` imports the Battle checkpoint and record alone (a Battle-only warm start).
+* ``import-teacher``: copy a teacher TrainingSet's ``stream.jsonl`` and ``training-set.json`` into
+  ``<run dir>/teacher/<hash>/``, so a run config with ``ppo.imitation`` can read them (ADR-010
+  erratum A11.3). Never fetched; checked against the manifest and the config; a rerun is a no-op.
 * ``provenance``: write the run's CheckpointRecords and its sources registry into a
   directory, ready for ``python -m areneon_ml.checkpoint classify|independent``.
 * ``report``: write the run dashboard (training curves and, with a progress root, the progress
@@ -45,23 +48,35 @@ from areneon_ml.checkpoint.provenance import ProvenanceError
 from areneon_ml.checkpoint.record import RecordError
 from areneon_ml.inspector.command import inspect_run
 from areneon_ml.inspector.progress_replay_command import replay_progress
-from areneon_ml.inspector.readers import InspectError
+from areneon_ml.inspector.readers import InspectError, refuse_population
 from areneon_ml.inspector.replay_command import Selection, parse_games, replay_games
 from areneon_ml.inspector.resimulate import node_runner
 from areneon_ml.inspector.resimulate_command import parse_target, resimulate_game
-from areneon_ml.learner.config import RunConfigError, read_run_config
+from areneon_ml.learner.__main__ import MAX_MICRO_BATCH
+from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
-from areneon_ml.loop.driver import Loop, LoopError, export_provenance
+from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
+from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.play import NodePlayer, PlayError
+from areneon_ml.loop.population import PopulationLoop
+from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
 from areneon_ml.private.private_test import PrivateTestRequest, private_test_main
 from areneon_ml.progress import evaluation_key as evaluation_key_option
+from areneon_ml.progress.best_response import (
+    MODES,
+    OWN_RULES,
+    BestResponseError,
+    BestResponseRequest,
+    best_response,
+)
 from areneon_ml.progress.eval_dataset import EvalDatasetError
 from areneon_ml.progress.eval_dataset import add_arguments as eval_dataset_arguments
 from areneon_ml.progress.eval_dataset import from_values as eval_dataset_from
@@ -87,16 +102,31 @@ from areneon_ml.progress.scripted import ARMS as SCRIPTED_ARMS
 from areneon_ml.progress.scripted import ScriptedError, ScriptedRequest, scripted_h2h
 from areneon_ml.report.command import report_run
 from areneon_ml.report.dominated import progress_diagnostics
+from areneon_ml.report.situational import SituationalError
+from areneon_ml.report.situational_run import situational_generation
 
 EXIT_REFUSED = 3
 EXIT_PLAY = 4
 REPO = Path(__file__).resolve().parents[3]
 
 
+def _workers(text: str) -> int | str:
+    """A positive count, or ``auto``."""
+    return text if text == "auto" else _positive(text)
+
+
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _micro_batch(text: str) -> int:
+    """1 to the run-metrics contract's cap, so a too-large value fails at parse time."""
+    value = _positive(text)
+    if value > MAX_MICRO_BATCH:
+        raise argparse.ArgumentTypeError(f"must be at most {MAX_MICRO_BATCH}")
     return value
 
 
@@ -167,6 +197,21 @@ def _add_run(commands: Any) -> None:
         "(operational: the generation's files are the same for any number)",
     )
     run.add_argument(
+        "--max-concurrent-starts",
+        type=_positive,
+        default=None,
+        help="policy workers starting (handshaking) at once across all game processes; passed "
+        "to the play script only when given (its default is 2; operational: the generation's "
+        "files are the same for any number)",
+    )
+    run.add_argument(
+        "--no-memory-guard",
+        action="store_true",
+        help="skip the check that the game processes fit the memory available (MemAvailable + "
+        "swap against an estimate per process; operational, for experts: see "
+        "docs/training-run.md, sizing a run to a machine)",
+    )
+    run.add_argument(
         "--generation-timeout-minutes",
         type=_positive,
         default=180,
@@ -176,17 +221,57 @@ def _add_run(commands: Any) -> None:
     )
     run.add_argument(
         "--load-processes",
-        type=_positive,
+        type=_workers,
         default=1,
-        help="worker processes that check and encode a generation's stream in the load phase "
-        "(operational: the trajectories and every hash are the same for any number; each worker "
+        help="worker processes that check and encode a generation's stream in the load phase, "
+        "or 'auto': sized at each load phase from the usable cores (half, at most 16) and the "
+        "memory available at that moment (an estimate), capped by --load-memory-mb (default 1; "
+        "operational: the trajectories and every hash are the same for any number; each worker "
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
+    )
+    run.add_argument(
+        "--learner-micro-batch",
+        type=_micro_batch,
+        default=None,
+        help="run each learner minibatch through the network in chunks of at most this many "
+        "decisions, accumulating the gradient (operational, not a config field: it bounds the "
+        "activation memory, e.g. 64 on a 16 GB card; the gradients equal the single pass's up "
+        "to float rounding, so a run is reproducible only for the same value; default: one "
+        "pass; recorded in metrics/g*.json)",
     )
     run.add_argument(
         "--load-memory-mb",
         type=_positive,
         help="cap the memory the load workers may add (about 400 MB each): fewer workers run "
         "when --load-processes would not fit (operational)",
+    )
+    run.add_argument(
+        "--profile",
+        action="store_true",
+        help="time the phases and the processes of each generation and record the result in "
+        "its metrics file, under 'profile' (operational and outside every hash: the "
+        "generation's files are the same; docs/training-run.md, P0 measurement)",
+    )
+    run.add_argument(
+        "--batch-seam",
+        action="store_true",
+        help="advance the games of a wave in lockstep: their feature builds are answered through "
+        "one batched mechanics call and their policy queries are issued together (ADR-030 step 1; "
+        "operational: the generation's files are the same with it and without it; each game "
+        "process writes its batch-size counts to its stderr)",
+    )
+    run.add_argument(
+        "--inference-worker-python",
+        help="for a run whose config says generation.inference.device: the Python of the unshipped "
+        "ml/gpu-env environment (CUDA torch) its play workers start from (ADR-030 step 4; the "
+        "batch-1 control worker of the divergence measure stays on --worker-python)",
+    )
+    run.add_argument(
+        "--inference-cpu",
+        action="store_true",
+        help="rollback of a GPU-inference run: its play workers start on their CPU path "
+        "(operational: the stated setting and the policy id are unchanged; counted in each "
+        "generation's run metrics, under inference_device)",
     )
     run.add_argument(
         "--node-heap-mb",
@@ -235,17 +320,70 @@ def _add_scripted_parser(commands: Any) -> None:
     scripted.add_argument("--node", default="node")
 
 
+def _add_best_response_parser(commands: Any) -> None:
+    """The ``best-response`` command (ADR-029 section 2): BRG, the blind control and the room R."""
+    parser = commands.add_parser(
+        "best-response",
+        help="evaluation-only responder against a frozen pair: best-response gain, the blind "
+        "control, the exploitation margin and the room for the table (both seats)",
+    )
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--generation", type=int, required=True, help="the committed generation")
+    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument(
+        "--pairs", type=_positive, required=True, help="validation pairs; 2 x pairs games per arm"
+    )
+    parser.add_argument(
+        "--worlds", type=_positive, required=True, help="opponent teams sampled per decision"
+    )
+    parser.add_argument(
+        "--k-own", type=_positive, required=True, help="the responder's own strategies"
+    )
+    parser.add_argument("--own-rule", choices=OWN_RULES, required=True)
+    parser.add_argument(
+        "--leaf", required=True, help="first-request or rollout:<turns> (the payoff table's leaf)"
+    )
+    parser.add_argument(
+        "--preview-budget-ms",
+        type=_positive,
+        default=3_600_000,
+        help="the Team Preview latency budget of every game (the table is built inside it; "
+        "default 3,600,000)",
+    )
+    parser.add_argument(
+        "--out", type=Path, required=True, help="a new directory; never overwritten"
+    )
+    parser.add_argument("--engine-data", type=Path, required=True)
+    parser.add_argument("--node", default="node", help="the node executable")
+    parser.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+    eval_dataset_arguments(parser)
+    evaluation_key_option.add_argument(parser)
+    parser.add_argument(
+        "--looks", type=Path, help="the validation look log (default <out>.looks.jsonl)"
+    )
+
+
 def _add_owner_and_scripted_parsers(commands: Any) -> None:
     eval_dataset_arguments(commands.choices["progress"])
     evaluation_key_option.add_argument(commands.choices["progress"])
     _add_private_test_parser(commands)
     _add_scripted_parser(commands)
+    _add_best_response_parser(commands)
 
 
 def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     parser = argparse.ArgumentParser(prog="areneon_ml.loop")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_run(commands)
+    share = commands.add_parser(
+        "loop-share",
+        help="the loop share L of each profiled generation of a run (ADR-028 section 1); "
+        "reads the metrics files only",
+    )
+    share.add_argument("--run-dir", type=Path, required=True)
+    share.add_argument(
+        "--generation", type=_generation_list, help="only these generations (e.g. 3,4)"
+    )
     provenance = commands.add_parser("provenance", help="export the records and sources registry")
     provenance.add_argument("--run-dir", type=Path, required=True)
     provenance.add_argument("--out", type=Path, required=True)
@@ -261,6 +399,13 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="`battle` imports only the Battle checkpoint and record, for a Battle-only "
         "warm_start (default: both)",
     )
+    teacher = commands.add_parser(
+        "import-teacher",
+        help="copy a teacher TrainingSet's stream and manifest into a run directory "
+        "(for ppo.imitation)",
+    )
+    teacher.add_argument("--stream-dir", type=Path, required=True, help="a `teacher-run` output")
+    teacher.add_argument("--run-dir", type=Path, required=True)
     inspect = commands.add_parser(
         "inspect", help="write the training-data inspector's static pages"
     )
@@ -287,8 +432,52 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--out", type=Path, help="a .html file or a directory (default beside the run)"
     )
     report.add_argument("--inspect-dir", type=Path, help="an inspector output to link to")
+    report.add_argument(
+        "--allow-pruned",
+        action="store_true",
+        help="read-only: a generation older than the newest may lack its bulk files (stream.jsonl, "
+        "learner-<g>.safetensors, episodes/, at the generation root or under members/<m>/), which "
+        "the storage rule deletes after a run; every file present must still match its manifest, "
+        "and the evaluated and the newest generation are always verified whole",
+    )
+    report.add_argument(
+        "--situational",
+        type=Path,
+        help="a situational move-use summary (python -m areneon_ml.report.situational --out)",
+    )
     progress = commands.add_parser("progress", help="progress evaluation of a committed generation")
     progress.add_argument("--run-dir", type=Path, required=True)
+    progress.add_argument(
+        "--allow-pruned",
+        action="store_true",
+        help="read-only: a generation older than the newest may lack its bulk files (stream.jsonl, "
+        "learner-<g>.safetensors, episodes/, at the generation root or under members/<m>/), which "
+        "the storage rule deletes after a run; every file present must still match its manifest, "
+        "and the evaluated and the newest generation are always verified whole"
+        + " (used for the head-to-head lineage check of both runs)",
+    )
+    progress.add_argument(
+        "--situational",
+        action="store_true",
+        help="also run the situational move-use diagnostic (engine re-simulation of every stored "
+        "game, minutes, nice 19): the summary goes to <progress root>.situational/ and its "
+        "Protect and switch rates into the printed result. It runs after the generation is "
+        "committed: a failure exits 3 with the progress record already in place, "
+        "and a rerun is safe",
+    )
+    progress.add_argument(
+        "--situational-history",
+        action="store_true",
+        help="with --situational, also the history rows (#1345: stall repeats, history-scaled "
+        "power, parts that fail in every branch, conditional parts; a second feature build per "
+        "decision); the summary is g<N>.history.json",
+    )
+    progress.add_argument(
+        "--situational-max-games",
+        type=int,
+        help="at most this many stored games per match for --situational (the summary is "
+        "g<N>.max<M>.json, so a capped run never overwrites a full one)",
+    )
     which = progress.add_mutually_exclusive_group(required=True)
     which.add_argument("--generation", type=int, help="the generation to evaluate")
     which.add_argument(
@@ -340,7 +529,20 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         choices=DAMAGE_AWARE_VERSIONS,
         default=None,
         help="with --damage-aware: which baseline record plays, v1 (default; matches "
-        "damage-aware-<mode>) or v3 (the corrected scorer, #1180; matches damage-aware-v3-<mode>)",
+        "damage-aware-<mode>) v3 (the corrected scorer, #1180; matches damage-aware-v3-<mode>) "
+        "v4 (v3 plus switch and Protect values, #1329; matches damage-aware-v4-<mode>) "
+        "v5 (v4 scaled by the engine's success chance, #1344; matches damage-aware-v5-<mode>) "
+        "v6 (v5 with a stalling move charged its failure branch, #1380; "
+        "matches damage-aware-v6-<mode>) "
+        "or v7 (v6 with no failing-chance stall in a tie or the all-zero fallback, #1392; "
+        "matches damage-aware-v7-<mode>)",
+    )
+    progress.add_argument(
+        "--member",
+        default=None,
+        help="a population run only (ADR-021): the member (m<k>) whose frozen pair is evaluated; "
+        "the default is the ladder top of the evaluated generation (highest strength, ties by "
+        "member index)",
     )
     progress.add_argument(
         "--search-mode",
@@ -355,6 +557,18 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "of its own",
     )
     progress.add_argument(
+        "--preview-solve",
+        choices=("argmax", "sample"),
+        default=None,
+        help="evaluate the pair played with the Team Preview solver (ADR-029, the committed "
+        "preview-solve-1 config) in this play mode, instead of the pair itself: matches "
+        "psolve-<opponent>-<mode> against the baselines, --versus-run-dir and the control "
+        "self-no-solve (the same pair, same mode, without the solver); learned pair with a Team "
+        "Preview solver (decision-time, one-shot), the belief matched to the synthetic generator: "
+        "solver results are never held-out evidence. Alone: no --anchors, --previous-matches, "
+        "--preview-ablation, --search-mode or --modes; use a progress directory of its own",
+    )
+    progress.add_argument(
         "--modes",
         default=None,
         help="extra play modes (ADR-023, #1044), comma separated: sample at a declared "
@@ -363,8 +577,20 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "listed). Played against every scripted baseline and, with --versus-run-dir, against the "
         "other run's pair with both sides in the mode, on the same pairs, seats and seeds; "
         "matches <opponent>-sample-t<ppm>[-th<ppm>]. Anchor and previous-generation matches keep "
-        "their two modes. Not with --preview-ablation or --search-mode; use a progress directory "
-        "of its own for a generation already committed",
+        "their two modes. Not with --preview-ablation, --search-mode or --preview-solve; use a "
+        "progress directory of its own for a generation already committed",
+    )
+    progress.add_argument(
+        "--team-sheets",
+        choices=("open",),
+        default=None,
+        help="also play the open twin (open-<match id>, team_sheets: open) of every match "
+        "against a scripted baseline and --versus-run-dir in the engine's open-sheet format "
+        "(ADR-027 section 5a, ADR-017 erratum E4), on the same pairs, seeds and seats; the closed "
+        "matches are unchanged and the two formats are never pooled (the result's team_sheets "
+        "row puts the damage-aware score in both side by side). Not with --preview-ablation, "
+        "--anchors, --previous-matches, --search-mode or --preview-solve; use a progress "
+        "directory of its own for a generation already committed",
     )
     progress.add_argument(
         "--damage-aware-budget-minutes",
@@ -383,6 +609,18 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     progress.add_argument(
         "--versus-generation", type=int, help="the other run's generation (with --versus-run-dir)"
+    )
+    progress.add_argument(
+        "--versus-member",
+        help="with --versus-run-dir, when the other run is a population run (ADR-021): the member "
+        "(m<k>) whose pair plays (default: the ladder top of --versus-generation, as --member "
+        "does for the evaluated run); refused for a single-lineage run",
+    )
+    progress.add_argument(
+        "--versus-engine-data",
+        type=Path,
+        help="with --versus-run-dir: the other run's engine-data table, when its checkpoints were "
+        "made for another one than --engine-data (default: --engine-data)",
     )
     progress.add_argument(
         "--run-games",
@@ -419,10 +657,15 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--game",
         help="game numbers, e.g. 3 or 2,5-7 (default: every played game of the generation)",
     )
+    replay.add_argument(
+        "--member",
+        help="a population run: only the games where this learning member (e.g. m1) holds a seat",
+    )
     replay.add_argument("--out", type=Path, help="default: <run-dir>.inspect/, beside the run")
     replay.add_argument(
         "--engine-data", type=Path, help="default: the committed export for the run's format"
     )
+    replay.add_argument("--node", default="node", help="the node executable (a population run)")
     return parser
 
 
@@ -432,6 +675,41 @@ def _generation_list(text: str) -> tuple[int, ...]:
         return tuple(int(part) for part in text.split(","))
     except ValueError as exc:
         raise argparse.ArgumentTypeError("--anchors takes comma-separated integers") from exc
+
+
+def _versus_spec(args: argparse.Namespace, game: GameData) -> VersusSpec | None:
+    """The head-to-head request of the command line (``--versus-*``), or None without one."""
+    if (args.versus_run_dir is None) != (args.versus_generation is None):
+        raise ProgressError("--versus-run-dir and --versus-generation go together")
+    versus = None
+    if args.versus_engine_data is not None and args.versus_run_dir is None:
+        raise ProgressError("--versus-engine-data needs --versus-run-dir")
+    if args.versus_member is not None and args.versus_run_dir is None:
+        raise ProgressError("--versus-member needs --versus-run-dir")
+    if args.versus_run_dir is not None:
+        if args.all:
+            raise ProgressError("--versus-run-dir needs --generation, not --all")
+        other_dir = args.versus_run_dir.resolve()
+        other = read_run_config(layout.read_json(other_dir / layout.CONFIG))
+        other_game = game
+        if args.versus_engine_data is not None:
+            try:
+                other_game = GameData.from_table(
+                    json.loads(args.versus_engine_data.read_text(encoding="utf-8"))
+                )
+            except Exception as exc:  # a missing, malformed or off-contract table
+                raise ProgressError(
+                    "--versus-engine-data is not a readable engine-data table"
+                ) from exc
+        versus = VersusSpec(
+            other_dir,
+            args.versus_generation,
+            args.run_games,
+            encoder_version(other_game, other.model.encoder),
+            None if args.versus_engine_data is None else args.versus_engine_data.resolve(),
+            args.versus_member,
+        )
+    return versus
 
 
 def _progress(args: argparse.Namespace) -> dict[str, object]:
@@ -449,6 +727,10 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
     )
     if args.preview_ablation and args.all:
         raise ProgressError("--preview-ablation needs --generation, not --all")
+    if args.situational_max_games is not None and not args.situational:
+        raise ProgressError("--situational-max-games needs --situational")
+    if args.situational_history and not args.situational:
+        raise ProgressError("--situational-history needs --situational")
     if args.damage_aware_budget_minutes is not None and not args.damage_aware:
         raise ProgressError("--damage-aware-budget-minutes needs --damage-aware")
     if args.damage_aware_version is not None and not args.damage_aware:
@@ -462,20 +744,7 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
         if args.damage_aware
         else None
     )
-    if (args.versus_run_dir is None) != (args.versus_generation is None):
-        raise ProgressError("--versus-run-dir and --versus-generation go together")
-    versus = None
-    if args.versus_run_dir is not None:
-        if args.all:
-            raise ProgressError("--versus-run-dir needs --generation, not --all")
-        other_dir = args.versus_run_dir.resolve()
-        other = read_run_config(layout.read_json(other_dir / layout.CONFIG))
-        versus = VersusSpec(
-            other_dir,
-            args.versus_generation,
-            args.run_games,
-            encoder_version(game, other.model.encoder),
-        )
+    versus = _versus_spec(args, game)
     try:
         modes = parse_modes(() if args.modes is None else args.modes.split(","))
     except ModeError as exc:
@@ -505,6 +774,10 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
             damage_aware_version=args.damage_aware_version or "v1",
             search_mode=args.search_mode,
             modes=modes,
+            member=args.member,
+            preview_solve=args.preview_solve,
+            team_sheets_open=args.team_sheets == "open",
+            allow_pruned=args.allow_pruned,
         )
         for g in generations
     ]
@@ -512,6 +785,20 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
         number = int(result["generation"])
         # one pass over the stored games, one parsed game alive at a time
         result["move_use"], result["dominated"] = progress_diagnostics(root, number, config)
+    if args.situational:  # opt-in (#1286): outside the manifest, never part of a hash
+        for result in done:
+            try:
+                result["situational"] = situational_generation(
+                    root,
+                    int(result["generation"]),
+                    run_dir,
+                    repo=REPO,
+                    node=args.node,
+                    max_games=args.situational_max_games,
+                    history=args.situational_history,
+                )
+            except SituationalError as exc:
+                raise ProgressError(f"--situational: {exc}") from exc
     # Everything above succeeded, so a validation result is about to be shown: log the look.
     looks = [
         Look(int(r["generation"]), str(m["match_id"]), int(m["games"]), args.evaluation_key)
@@ -522,12 +809,40 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
     return {"progress_dir": str(root), "generations": done, "looks": state.count}
 
 
+def gpu_flags_problem(
+    config: RunConfig, inference_worker_python: str | None, inference_cpu: bool
+) -> str | None:
+    """Why the GPU-inference flags do not fit the run's config, or None (ADR-030 step 4).
+
+    They belong to a run whose ``generation.inference`` says ``device``; such a run needs the
+    ``ml/gpu-env`` Python for its play workers unless it is rolled back to their CPU path.
+    """
+    given = inference_worker_python is not None or inference_cpu
+    if config.generation.inference_device is None:
+        if given:
+            return (
+                "--inference-worker-python and --inference-cpu are for a run whose "
+                "generation.inference says device: cuda"
+            )
+        return None
+    if inference_worker_python is None and not inference_cpu:
+        return (
+            "a run whose generation.inference says device: cuda needs "
+            "--inference-worker-python (the ml/gpu-env Python), or --inference-cpu to roll back "
+            "to the CPU path"
+        )
+    return None
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+    problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
+    if problem is not None:
+        raise LoopError(problem)
     game = GameData.from_table(json.loads(args.engine_data.read_text(encoding="utf-8")))
     player = NodePlayer(
         repo=REPO,
@@ -540,6 +855,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         policy_workers=args.policy_workers,
         game_processes=args.game_processes,
         node_heap_mb=args.node_heap_mb,
+        max_concurrent_starts=args.max_concurrent_starts,
+        memory_guard=not args.no_memory_guard,
+        profile=args.profile,
+        batch_seam=args.batch_seam,
+        gpu_inference=config.generation.inference_device is not None,
+        inference_worker_python=args.inference_worker_python,
+        inference_cpu=args.inference_cpu,
         generation_timeout_s=args.generation_timeout_minutes * 60.0,
         play_script=(
             "packages/team-dataset/scripts/play-generation.ts"
@@ -547,11 +869,53 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             else "packages/showdown-bridge/scripts/play-generation.ts"
         ),
     )
+    auto = args.load_processes == "auto"
+    load_processes = 1 if auto else args.load_processes
+    if config.population:
+        if args.profile:
+            raise LoopError("population: --profile does not apply to a population run")
+        if args.batch_seam:
+            raise LoopError("population: --batch-seam does not apply to a population run")
+        pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
+        pop.load_processes = load_processes
+        pop.load_auto = auto
+        pop.load_memory_mb = args.load_memory_mb
+        pop.learner_micro_batch = args.learner_micro_batch
+        return pop.run(args.generations).as_dict(pop.frozen)
     loop = Loop(config, args.run_dir.resolve(), game, player)
-    loop.load_processes = args.load_processes
+    loop.load_processes = load_processes
+    loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
+    loop.learner_micro_batch = args.learner_micro_batch
+    loop.profile = args.profile
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
+
+
+#: Commands that read a run directory with a single lineage's layout. Slice 11 gave the dashboard
+#: (``report``) and slice 12b the inspector (``inspect``, ``replay``) their population views, so
+#: none is refused as a whole; only the engine re-simulation (``inspect --resimulate``) and the
+#: progress-game replay (``replay --progress-dir``) read one lineage's files and are refused.
+_SINGLE_LINEAGE_ONLY: tuple[str, ...] = ()
+
+
+def _single_lineage_command(args: argparse.Namespace) -> bool:
+    if args.command in _SINGLE_LINEAGE_ONLY:
+        return True
+    if args.command == "inspect":
+        return bool(args.resimulate is not None)
+    return bool(args.command == "replay" and args.progress_dir is not None)
+
+
+def _refuse_population_dir(args: argparse.Namespace) -> None:
+    run_dir: Path | None = getattr(args, "run_dir", None)
+    if run_dir is None or not _single_lineage_command(args):
+        return
+    try:
+        stored = json.loads((run_dir / layout.CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # no readable config: the command reports that in its own words
+    refuse_population(stored)
 
 
 def _private_test(args: argparse.Namespace) -> int:
@@ -590,13 +954,19 @@ def _private_test(args: argparse.Namespace) -> int:
 
 def _records(args: argparse.Namespace) -> dict[str, object]:
     """``import-clone`` and ``provenance``: the commands that move records, not battles."""
+    if args.command == "import-teacher":
+        return dict(import_teacher(args.stream_dir, args.run_dir))
     if args.command == "import-clone":
         return {
             "checkpoints": import_clone(
                 args.clone_dir, args.run_dir, ("battle",) if args.roles == "battle" else ROLES
             )
         }
-    return {"sources_hash": export_provenance(args.run_dir, args.out)}
+    out: dict[str, object] = {"sources_hash": export_provenance(args.run_dir, args.out)}
+    steps = population_learner_steps(args.run_dir)
+    if steps:  # a population run only: a single lineage's output keeps its bytes
+        out["learner_steps"] = steps
+    return out
 
 
 def _scripted(args: argparse.Namespace) -> dict[str, object]:
@@ -617,7 +987,40 @@ def _scripted(args: argparse.Namespace) -> dict[str, object]:
     )
 
 
-_SIMPLE = {"progress": _progress, "scripted-h2h": _scripted}
+def _best_response(args: argparse.Namespace) -> dict[str, object]:
+    return best_response(
+        BestResponseRequest(
+            run_dir=args.run_dir,
+            generation=args.generation,
+            mode=args.mode,
+            pairs=args.pairs,
+            worlds=args.worlds,
+            k_own=args.k_own,
+            own_rule=args.own_rule,
+            leaf=args.leaf,
+            preview_budget_ms=args.preview_budget_ms,
+            out=args.out,
+            engine_data=args.engine_data,
+            worker_python=args.worker_python,
+            eval_dataset=eval_dataset_from(args.eval_dataset_dir, args.eval_dataset_hash),
+            evaluation_key=args.evaluation_key,
+            looks=args.looks,
+        ),
+        repo=REPO,
+        node=args.node,
+    )
+
+
+def _loop_share(args: argparse.Namespace) -> dict[str, object]:
+    return run_loop_share(args.run_dir, args.generation)
+
+
+_SIMPLE = {
+    "loop-share": _loop_share,
+    "progress": _progress,
+    "scripted-h2h": _scripted,
+    "best-response": _best_response,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -626,6 +1029,7 @@ def main(argv: list[str] | None = None) -> int:
         # Its own wrapper: the guard runs first and only fixed words are ever shown.
         return _private_test(args)
     try:
+        _refuse_population_dir(args)
         if args.command == "run":
             out = _run(args)
         elif args.command == "inspect" and args.resimulate is not None:
@@ -640,7 +1044,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "inspect":
             out = inspect_run(args.run_dir, args.out, repo=REPO, node=args.node)
         elif args.command == "report":
-            out = report_run(args.run_dir, args.progress_dir, args.out, args.inspect_dir)
+            out = report_run(
+                args.run_dir,
+                args.progress_dir,
+                args.out,
+                args.inspect_dir,
+                args.situational,
+                allow_pruned=args.allow_pruned,
+            )
         elif args.command in _SIMPLE:
             out = _SIMPLE[args.command](args)
         elif args.command == "replay" and args.progress_dir is not None:
@@ -660,9 +1071,10 @@ def main(argv: list[str] | None = None) -> int:
             out = replay_games(
                 args.run_dir,
                 args.out,
-                Selection(args.generation, parse_games(args.game)),
+                Selection(args.generation, parse_games(args.game), args.member),
                 repo=REPO,
                 engine_data=args.engine_data,
+                node=args.node,
             )
         else:
             out = _records(args)
@@ -685,8 +1097,10 @@ def main(argv: list[str] | None = None) -> int:
         ProgressError,
         ProgressRecordError,
         ScriptedError,
+        BestResponseError,
         EvalDatasetError,
         LookError,
+        MetricsError,
         OSError,
         json.JSONDecodeError,
     ) as exc:

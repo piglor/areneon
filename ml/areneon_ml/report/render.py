@@ -13,14 +13,24 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
+from typing import Any
 
 from areneon_ml.inspector.page import esc
+from areneon_ml.loop.metrics import answered_on
+from areneon_ml.loop.share import loop_share
 from areneon_ml.progress.gap import GAP_LABEL, SAME_MODE_NOTE
 from areneon_ml.progress.records import (
     SEARCH_EVIDENCE_NOTE,
     SEARCH_LABEL,
     SEARCH_PRIOR_LABEL,
+    SOLVE_CONTROL_LABEL,
+    SOLVE_EVIDENCE_NOTE,
+    SOLVE_LABEL,
+    SOLVE_LATENCY_INVALID,
+    SOLVE_PRIOR_LABEL,
 )
+from areneon_ml.progress.team_sheets import OPEN_LABEL
+from areneon_ml.progress.team_sheets import VIEW_LABEL as TEAM_SHEETS_LABEL
 from areneon_ml.report.charts import Pt, Series, Stack, Tips, line_chart, stacked_chart
 from areneon_ml.report.dominated import INTERVAL_LABEL as DOMINATED_INTERVAL_LABEL
 from areneon_ml.report.dominated import LABEL as DOMINATED_LABEL
@@ -292,7 +302,11 @@ def _progress_section(model: ReportModel, tips: Tips) -> str:  # noqa: PLR0915
                         )
             if pts:
                 series.append(Series(mode, slot, shape, tuple(pts)))
-        title = f"Score vs {stem}" + (f" ({seen_label})" if seen_label else "")
+        title = (
+            f"Score vs {stem}"
+            + (f" ({seen_label})" if seen_label else "")
+            + (" (open-sheet format)" if stem.startswith("open-") else "")
+        )
         charts.append(
             line_chart(
                 title,
@@ -319,7 +333,18 @@ def _progress_section(model: ReportModel, tips: Tips) -> str:  # noqa: PLR0915
                     str(g),
                     esc(m.match_id)
                     + (f' <span class="muted">({esc(m.seen_label)})</span>' if m.seen_label else "")
-                    + (f' <span class="muted">({esc(SEARCH_LABEL)})</span>' if m.search else ""),
+                    + (
+                        f' <span class="muted">({esc(OPEN_LABEL)})</span>'
+                        if m.team_sheets == "open"
+                        else ""
+                    )
+                    + (f' <span class="muted">({esc(SEARCH_LABEL)})</span>' if m.search else "")
+                    + (f' <span class="muted">({esc(SOLVE_LABEL)})</span>' if m.solve else "")
+                    + (
+                        f' <span class="muted">({esc(SOLVE_LATENCY_INVALID)})</span>'
+                        if _solve_latency_invalid(m)
+                        else ""
+                    ),
                     esc(_mode(m)),
                     str(m.games),
                     f"{m.wins} / {m.ties} / {m.losses}",
@@ -356,9 +381,11 @@ def _progress_section(model: ReportModel, tips: Tips) -> str:  # noqa: PLR0915
         ).replace('<td class="txt">', '<td class="txt">')
     )
     out.append(_gap_section(model, done))
+    out.append(_team_sheets_section(model, done))
     out.append(_anchor_section(model, done))
     out.append(_damage_aware_section(model, done))
     out.append(_search_section(model, done))
+    out.append(_solve_section(model, done))
     out.append(_versus_section(model, done))
     out.append("<h3>Score by seat (diagnostic)</h3>")
     out.append(
@@ -536,6 +563,76 @@ def _cause_stacks(played: list[GenerationFacts]) -> list[Stack]:
     return stacks
 
 
+def _sheet_section(model: ReportModel) -> str:
+    """The opponent sheet blocks per generation and E4's validity rule (empty for a pair that reads none)."""
+    rows = [g for g in model.generations if g.sheet is not None]
+    if not rows:
+        return ""
+    body = []
+    for g in rows:
+        counts = g.sheet
+        assert counts is not None
+        by_code = ", ".join(f"{code} {n}" for code, n in counts.refusals) or "none"
+        body.append(
+            [
+                f"g{g.number}",
+                str(counts.requests),
+                str(counts.refused),
+                pct(counts.refused_share_ppm),
+                esc(by_code),
+                "valid" if counts.valid else "INVALID: refused share above 1%",
+            ]
+        )
+    return "<h2>Opponent sheet blocks</h2>" + _table(
+        [
+            ("Generation", False),
+            ("Blocks", True),
+            ("Refused", True),
+            ("Refused share", True),
+            ("By code", False),
+            ("E4 validity", False),
+        ],
+        body,
+        "A refused belief is the unknown block with a fixed code, never a rule fallback. "
+        "A refused share above 1% of the requests invalidates the experiment (ADR-025 erratum E4).",
+    )
+
+
+def _progress_sheet_section(model: ReportModel) -> str:
+    """The candidate seat's opponent sheet blocks per evaluated match, with E4's validity rule."""
+    body = []
+    for g in sorted(model.progress):
+        for m in model.progress[g].matches:
+            if m.sheet is None:
+                continue
+            by_code = ", ".join(f"{code} {n}" for code, n in m.sheet.refusals) or "none"
+            body.append(
+                [
+                    f"g{g} {m.match_id}",
+                    str(m.sheet.requests),
+                    str(m.sheet.refused),
+                    pct(m.sheet.refused_share_ppm),
+                    esc(by_code),
+                    "valid" if m.sheet.valid else "INVALID: refused share above 1%",
+                ]
+            )
+    if not body:
+        return ""
+    return "<h2>Opponent sheet blocks in the progress evaluation</h2>" + _table(
+        [
+            ("Match", False),
+            ("Blocks", True),
+            ("Refused", True),
+            ("Refused share", True),
+            ("By code", False),
+            ("E4 validity", False),
+        ],
+        body,
+        "The candidate seat's blocks. A refused belief is the unknown block with a fixed code. "
+        "A refused share above 1% of the requests invalidates the experiment (ADR-025 erratum E4).",
+    )
+
+
 def _forfeit_section(model: ReportModel, tips: Tips) -> str:
     played = [g for g in model.generations if g.number > 0]
     out = ["<h2>Training forfeits by cause</h2>"]
@@ -625,6 +722,27 @@ def _counts_section(model: ReportModel, tips: Tips) -> str:
     return "".join(out)
 
 
+_GAME_PHASES = ("e_sim", "e_judge", "e_probe", "o_obs", "ipc_wait", "pool_load", "merge")
+_PROFILE_LABELS = (
+    "E_sim",
+    "E_judge",
+    "E_probe",
+    "O_obs",
+    "IPC wait",
+    "Pool load",
+    "Merge",
+    "W_enc",
+    "W_fwd",
+    "Load: validate",
+    "Load: reduce",
+    "Load: encode",
+    "CPU (processes and workers)",
+    "Decisions",
+    "c",
+    "L",
+)
+
+
 def _seconds(ms: int) -> str:
     return f"{ms // 1000}.{ms % 1000:03d} s"
 
@@ -701,6 +819,165 @@ def _metrics_section(model: ReportModel) -> str:
             rows,
             "Wall-clock time per phase of each committed generation, and the throughput that follows.",
         )
+    )
+
+
+def _percent(ppm: int) -> str:
+    return f"{ppm // 10_000}.{ppm // 100 % 100:02d} %"
+
+
+def _profile_section(model: ReportModel) -> str:
+    """Where a profiled generation's time went (ADR-028 section 1); nothing for a run without."""
+    rows = []
+    for g in model.generations:
+        m = g.metrics
+        if m is None or "profile" not in m:
+            continue
+        found = loop_share(m)
+        games, workers, load = (
+            m["profile"][k] for k in ("game_processes", "policy_workers", "load")
+        )
+        rows.append(
+            [
+                str(g.number),
+                *(_seconds(games[f"{name}_ms"]) for name in _GAME_PHASES),
+                _seconds(workers["w_enc_ms"]),
+                _seconds(workers["w_fwd_ms"]),
+                *(_seconds(load[f"{name}_ms"]) for name in ("validate", "reduce", "encode")),
+                _seconds(games["cpu_ms"] + workers["cpu_ms"]),
+                str(m["profile"]["decisions"]),
+                f"{_percent(found['c_ppm'])} ({found['c_source']})",
+                _percent(found["l_ppm"]),
+            ]
+        )
+    if not rows:
+        return ""
+    heads = [("Generation", True)] + [(label, True) for label in _PROFILE_LABELS]
+    return (
+        "<h2>Where the time went (profile)</h2>"
+        '<p class="note">From the optional <code>profile</code> of <code>metrics/gNNNNNN.json</code>, '
+        "written only by a run started with <code>--profile</code>; diagnostics outside every hash. "
+        "Game-process phases are wall time summed over the processes (IPC wait overlaps the "
+        "workers' own time and, with several games in flight, can exceed the play phase); worker "
+        "and load figures are wall time summed over the workers; CPU is user plus system time of "
+        "every game process and worker (worker CPU is after the session began, so start-up is left out; the game processes still include Node and engine start-up). c is the CPU share of E_sim, E_judge, O_obs, W_enc and W_fwd "
+        "during play (the smaller of the CPU reading and the wall reading, which is an upper bound because waits overlap across games in flight) and L = c x play / T "
+        "(<code>python -m areneon_ml.loop loop-share</code> prints the same figures).</p>"
+        + _table(
+            heads,
+            rows,
+            "Time per phase, process and worker of each profiled generation, and the loop share.",
+        )
+    )
+
+
+def _answered_on(model: ReportModel, number: int) -> str:
+    """Where a GPU-inference generation's passes ran (``answered_on``), or ``not recorded``."""
+    for g in model.generations:
+        if g.number == number:
+            found = None if g.metrics is None else g.metrics.get("inference_device")
+            return "not recorded" if found is None else answered_on(found)
+    return "not recorded"
+
+
+def _inference_section(model: ReportModel) -> str:
+    """Batched self-play inference (ADR-028 section 2 F2): the note, and the divergence of each
+    generation that recorded one. Nothing for a run at batch 1."""
+    if model.inference_max_batch is None:
+        return ""
+    rows = []
+    for g in model.generations:
+        found = None if g.metrics is None else g.metrics.get("inference_divergence")
+        if found is None:
+            continue
+        rows.append(
+            [
+                str(g.number),
+                str(found["decisions"]),
+                str(found["sampled"]),
+                str(found["differing"]),
+                str(found["max_prior_diff_ppm"]),
+                "yes" if found["target_met"] else "no",
+                *([esc(_answered_on(model, g.number))] if model.inference_device else []),
+            ]
+        )
+    heads = [
+        ("Generation", True),
+        ("Decisions", True),
+        ("Sampled", True),
+        ("Differing choices", True),
+        ("Largest prior difference (ppm)", True),
+        ("Sample target met", False),
+        *([("Answered on", False)] if model.inference_device else []),
+    ]
+    table = (
+        _table(heads, rows, "Batched inference against batch 1 on a sample of each generation.")
+        if rows
+        else '<p class="note">No generation recorded a divergence yet.</p>'
+    )
+    return (
+        "<h2>Batched inference: not byte-reproducible</h2>"
+        f'<p class="note">This run batches its self-play forward pass (up to {model.inference_max_batch} '
+        "queries per pass, <code>generation.inference</code>): a rerun, another process count or a "
+        "resumed generation gives other bytes, because what is grouped depends on timing and a padded "
+        "batch is not bit-identical to batch 1. Plan, seeds, teams and policy ids still repeat. "
+        "Each sampled decision was scored again at batch 1 with its own sampling draw; the batched "
+        "priors it is compared with depend on timing, so the largest prior difference is a noisy "
+        "diagnostic, not a bound. From the optional <code>inference_divergence</code> of "
+        "<code>metrics/gNNNNNN.json</code>, outside every hash.</p>" + table + _device_part(model)
+    )
+
+
+def _device_part(model: ReportModel) -> str:
+    """A GPU-inference run (ADR-030 step 4): the note and the workers' device counts of every
+    played generation, the ones without counts flagged. Nothing for a run on the CPU."""
+    if model.inference_device is None:
+        return ""
+    rows = []
+    for g in model.generations:
+        if g.number == 0:
+            continue  # the seeded pair: no play
+        found = None if g.metrics is None else g.metrics.get("inference_device")
+        if found is None:
+            rows.append([str(g.number), "not recorded", "-", "-", "-", "-"])
+            continue
+        rows.append(
+            [
+                str(g.number),
+                esc(answered_on(found)),
+                str(found["workers"]),
+                str(found["device_batches"]),
+                str(found["cpu_batches"]),
+                str(found["allocation_fallbacks"]),
+            ]
+        )
+    heads = [
+        ("Generation", True),
+        ("Answered on", False),
+        ("Workers", True),
+        ("Passes on the device", True),
+        ("Passes on the CPU path", True),
+        ("Allocation fallbacks", True),
+    ]
+    table = (
+        _table(heads, rows, "Where the play workers' batched passes ran, per generation.")
+        if rows
+        else '<p class="note">No generation recorded its device counts yet.</p>'
+    )
+    return (
+        f'<p class="note">The batched passes are asked of the GPU (<code>device: '
+        f"{esc(model.inference_device)}</code>, ADR-030 step 4): GPU and CPU results are not "
+        "guaranteed equal. For a generation answered on the GPU the differing choices above are "
+        "the GPU worker's against the CPU at batch 1. A worker that meets an allocation failure "
+        "answers the rest of its session on its CPU path, and the rollback flag "
+        "(<code>--inference-cpu</code>) starts every worker there: a generation marked "
+        "<code>CPU path</code> measures the CPU batched path against batch 1 and says nothing about "
+        "the GPU, and one marked <code>GPU (n of m workers fell back &hellip;)</code> mixes the two. "
+        "Both keep the policy id and the divergence record's <code>device: cuda</code>, because the "
+        "setting is the run's identity; this table says where the passes ran. A generation whose "
+        "workers left no counts shows <code>not recorded</code> or <code>no worker reported</code>. "
+        "From the optional <code>inference_device</code> of the metrics files, outside every "
+        "hash.</p>" + table
     )
 
 
@@ -900,6 +1177,10 @@ def _inputs(model: ReportModel) -> str:
 
 
 def build_report(model: ReportModel, links: Links | None = None) -> str:
+    if model.population is not None:
+        from areneon_ml.report.ladder_view import build_population_report  # noqa: PLC0415
+
+        return build_population_report(model)
     links = links or Links()
     tips = Tips()
     evaluated = len(model.progress)
@@ -923,10 +1204,15 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
         [
             head,
             _progress_section(model, tips),
+            _situational_section(model),
             _training_section(model, tips),
             _forfeit_section(model, tips),
+            _sheet_section(model),
+            _progress_sheet_section(model),
             _counts_section(model, tips),
             _metrics_section(model),
+            _profile_section(model),
+            _inference_section(model),
             _diagnostics_section(model, tips),
             _comparison(model, links),
             _inputs(model),
@@ -1050,6 +1336,73 @@ def _search_section(model: ReportModel, done: list[int]) -> str:
     )
 
 
+def _solve_latency_invalid(m: Any) -> bool:
+    """A solver match whose solver seat lost a game to the latency budget (shown, never a stop)."""
+    return m.solve is not None and any(
+        side == "candidate" and cause == "latency_overrun" for side, cause, _ in m.forfeits
+    )
+
+
+def _solve_section(model: ReportModel, done: list[int]) -> str:
+    """The Team Preview solver's counts per match (ADR-029 section 8), summed over its games, and
+    the no-solve control's beside them (solved 0). Labelled, never held-out evidence; wall time is
+    not recorded."""
+    rows = []
+    for g in done:
+        for m in model.progress[g].matches:
+            for who, block in (("solver", m.solve), ("control", m.opponent_solve)):
+                if block is None:
+                    continue
+                c = block["counts"]
+                rows.append(
+                    [
+                        str(g),
+                        esc(m.match_id),
+                        who,
+                        str(c["decisions"]),
+                        str(c["previews"]),
+                        str(c["solved"]),
+                        str(sum(c["fallbacks"].values())),
+                        str(c["worlds_asked"]),
+                        str(c["worlds_refused"] + c["worlds_unstarted"]),
+                        str(c["payoff"]["value_queries"]),
+                        esc(SOLVE_LATENCY_INVALID if _solve_latency_invalid(m) else "valid")
+                        if who == "solver"
+                        else "",
+                        f'<span class="m">{esc(block["identity_hash"][:16])}</span>',
+                    ]
+                )
+    if not rows:
+        return ""
+    return (
+        f"<h3>Team Preview solver counts</h3>"
+        f'<p class="note">{esc(SOLVE_LABEL)}. Prior: {esc(SOLVE_PRIOR_LABEL)}. '
+        f"{esc(SOLVE_EVIDENCE_NOTE.capitalize())}. {esc(SOLVE_CONTROL_LABEL.capitalize())}: its "
+        "decisions and Team Previews are counted, nothing else.</p>"
+        + _table(
+            [
+                ("Generation", True),
+                ("Match", False),
+                ("Side", False),
+                ("Decisions", True),
+                ("Team Previews", True),
+                ("Solved", True),
+                ("Fallbacks", True),
+                ("Worlds asked", True),
+                ("Worlds lost", True),
+                ("Value queries", True),
+                ("Status", False),
+                ("Solver identity (first 16 hex)", False),
+            ],
+            rows,
+            "Summed over each match's games, as the record states them. Fallbacks are Team "
+            "Previews the pair played itself (a belief refusal, too few worlds, a worker or "
+            "engine failure, the clock floor); worlds lost are draws the belief refused or the "
+            "engine could not start; wall time is printed by the command, never stored.",
+        )
+    )
+
+
 def _gap_section(model: ReportModel, done: list[int]) -> str:
     """The play-mode gap (ADR-023 section 2, #1042): argmax minus each other mode on the same
     pairs, per scripted baseline and for the cross-run head-to-head. Derived on display."""
@@ -1095,6 +1448,46 @@ def _gap_section(model: ReportModel, done: list[int]) -> str:
     if unavailable:
         out.append(f'<p class="muted">{esc("; ".join(unavailable))}.</p>')
     return "".join(out)
+
+
+def _team_sheets_section(model: ReportModel, done: list[int]) -> str:
+    """The closed-versus-open row of each generation (ADR-027 section 8): the score against the
+    damage-aware baseline in the closed (target) and in the open-sheet format, side by side, each
+    with its own pair-level interval. Descriptive; no difference and no combined score."""
+    rows = []
+    for g in done:
+        for r in model.progress[g].team_sheets.get("rows", []):
+            closed, opened = r["closed"], r["open"]
+            rows.append(
+                [
+                    str(g),
+                    esc(r["opponent"]),
+                    esc(r["mode"]),
+                    str(r["pairs"]),
+                    f"{pct(closed['score_ppm'])} ({pct(closed['low_ppm'], down=True)} to "
+                    f"{pct(closed['high_ppm'], up=True)})",
+                    f"{pct(opened['score_ppm'])} ({pct(opened['low_ppm'], down=True)} to "
+                    f"{pct(opened['high_ppm'], up=True)})",
+                ]
+            )
+    if not rows:
+        return ""
+    return (
+        f'<h3>Closed versus open team sheets</h3><p class="note">{esc(TEAM_SHEETS_LABEL)}.</p>'
+        + _table(
+            [
+                ("Generation", True),
+                ("Opponent", False),
+                ("Mode", False),
+                ("Pairs", True),
+                ("Closed format (target)", True),
+                ("Open-sheet format", True),
+            ],
+            rows,
+            f"{OPEN_LABEL}. Each score has its own pair-level interval ({PAIRS}). The scripted "
+            "baseline plays the open battles without using the sheets.",
+        )
+    )
 
 
 def _anchor_section(model: ReportModel, done: list[int]) -> str:
@@ -1329,6 +1722,118 @@ def _rate(part: int, interval: dict[str, int] | None) -> str:
     return (
         f"{part} ({pct(interval['ppm'])}; {pct(interval['low_ppm'], down=True)} to "
         f"{pct(interval['high_ppm'], up=True)})"
+    )
+
+
+_HISTORY_NAMES = [
+    ("stall_repeat", "Stall at counter > 1"),
+    ("stall_fresh", "Stall, fresh"),
+    ("stall_repeat_success", "Success of repeat stalls"),
+    ("stall_repeat_minus_fresh", "Repeat minus fresh"),
+    ("power_up", "Scaled up"),
+    ("power_down", "Scaled down"),
+    ("power_up_minus_down", "Up minus down"),
+    ("fails_all", "Fails every branch"),
+    ("fails_all_acted", "Fails, actor acted"),
+    ("fails_all_fresh", "Fails, actor fresh"),
+    ("fails_all_item", "Fails, item history"),
+    ("fails_all_ppm_of_decisions", "Failing chosen, ppm of decisions"),
+    ("history_build_failed", "History build failed, share of decisions"),
+    ("conditional", "Conditional"),
+    ("conditional_chosen_pass_share", "Chosen conditional branches passing"),
+]
+
+
+def _history_table(found: dict[str, Any]) -> str:
+    """The history rows of the situational diagnostic (#1345), beside its table; empty without them."""
+    rows = [
+        [
+            str(found["generation"]),
+            esc(match_id),
+            esc(policy[:24]),
+            str(body["pairs"]),
+            *(_situational_cell(body["history"]["statistics"][name]) for name, _ in _HISTORY_NAMES),
+        ]
+        for match_id, policies in found["matches"].items()
+        for policy, body in policies.items()
+        if "history" in body
+    ]
+    if not rows:
+        return ""
+    return (
+        "<h4>History groups</h4>"
+        "<p class=\"note\">Groups come from the engine's answers on the seat's own channel "
+        "(probe-outcome/1: stall counter, history-scaled damage against the default-history "
+        "damage, outcomes that fail in every branch or differ by branch); chosen per offered "
+        "part, in parts per million. Descriptive only; never a gate by itself.</p>"
+        + _table(
+            [
+                ("Generation", True),
+                ("Match", False),
+                ("Policy", False),
+                ("Pairs", True),
+                *((label, True) for _, label in _HISTORY_NAMES),
+            ],
+            rows,
+            "History rows, from the stored games re-simulated on the pinned engine.",
+        )
+    )
+
+
+def _situational_cell(stat: dict[str, Any]) -> str:
+    if stat["mean_ppm"] is None:
+        return "none offered"
+    iv = stat["interval"]
+    span = "no interval" if iv is None else f"{iv['low_ppm']} to {iv['high_ppm']}"
+    return f"{stat['mean_ppm']} ppm ({span})"
+
+
+def _situational_section(model: ReportModel) -> str:
+    """The situational move-use diagnostic (#1283), from a summary file given to the command."""
+    found = model.situational
+    if found is None:
+        return ""
+    names = [
+        ("protect_threatened", "Protect, Threatened"),
+        ("protect_safe", "Protect, Safe"),
+        ("protect_threatened_minus_safe", "Threatened minus Safe"),
+        ("repeat_protect", "Repeat Protect"),
+        ("switch_bad_matchup", "Switch, Bad matchup"),
+        ("switch_not_threatened", "Switch, not threatened"),
+        ("switch_bad_matchup_minus_not_threatened", "Bad matchup minus not threatened"),
+    ]
+
+    rows = [
+        [
+            str(found["generation"]),
+            esc(match_id),
+            esc(policy[:24]),
+            str(body["pairs"]),
+            *(_situational_cell(body["statistics"][name]) for name, _ in names),
+        ]
+        for match_id, policies in found["matches"].items()
+        for policy, body in policies.items()
+    ]
+    return (
+        "<h3>Situational move-use</h3>"
+        f'<p class="banner">{esc(found["label"])}</p>'
+        '<p class="note">Threatened: a revealed foe damaging move reaches the Pokemon\'s HP and '
+        "acts first (priority 0 for the own action). Bad matchup: Threatened and a switch "
+        "candidate names a bench Pokemon no revealed foe move reaches. Intervals are "
+        "pair-level percentile bootstrap, descriptive, conditional on the fixed validation plan; "
+        "values are in parts per million.</p>"
+        + _table(
+            [
+                ("Generation", True),
+                ("Match", False),
+                ("Policy", False),
+                ("Pairs", True),
+                *((label, True) for _, label in names),
+            ],
+            rows,
+            "Rates over offered decisions, from the stored games re-simulated on the pinned engine.",
+        )
+        + _history_table(found)
     )
 
 

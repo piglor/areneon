@@ -63,8 +63,10 @@ def test_only_the_registered_options_exist() -> None:
     assert set(REGISTRY["encoder"]) == {
         "candidate_matchup",
         "candidate_features",
+        "opponent_sheet",
         "candidate_target",
         "recent_history",
+        "history_facts",
         "exact_volatiles",
     }
     assert set(REGISTRY["network"]) == {
@@ -72,6 +74,8 @@ def test_only_the_registered_options_exist() -> None:
         "separate_value",
         "policy_output_scale_ppm",
         "shared_trunk",
+        "aux_move_head",
+        "aux_opponent_heads",
     }
     with pytest.raises(OptionError, match="unknown network option 'x'"):
         read_options("network", {"x": 1})

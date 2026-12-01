@@ -43,6 +43,8 @@ from .errors import (
     UnknownLineError,
     VocabularyError,
 )
+from .history import HistoryTracker
+from .sheet import SheetMon, parse_sheet
 from .state import STAT_KEYS, BattleState, PokemonState, Recent, SideState, zero_boosts
 from .vocab import Vocabulary, to_id
 
@@ -218,6 +220,9 @@ def _parse_line(raw: str) -> _Line:
     kind, _, rest = raw[1:].partition("|")
     if kind == "request":
         return _Line(raw, kind, [rest])
+    if kind == "showteam":  # `|showteam|SIDE|PACKED`: the packed team holds `|` itself
+        side, bar, packed = rest.partition("|")
+        return _Line(raw, kind, [side, packed] if bar else [side])
     parts = raw[1:].split("|")[1:]
     if kind in _FREE_TEXT:
         return _Line(raw, kind, parts)
@@ -266,6 +271,7 @@ class _Reducer:
         self.state.own = SideState(player=player)
         self.state.opponent = SideState(player="p2" if player == "p1" else "p1")
         self._preview_own: set[int] = set()
+        self._team = team
         # By (player, position letter): the name the position shows, and its unsettled disguise.
         self._shown: dict[tuple[str, str], str] = {}
         self._disguise: dict[tuple[str, str], _Disguise] = {}
@@ -276,6 +282,13 @@ class _Reducer:
         self._actions = 0
         self._actor: PokemonState | None = None
         self._stalling: PokemonState | None = None
+        self._stalling_move = ""
+        self._stalling_player = ""
+        # The (player, move id) of the side-condition stalling moves (Quick Guard, Wide Guard) whose
+        # `-singleturn` was printed this turn: the condition is up for the rest of the turn (#1281).
+        self._guards: set[tuple[str, str]] = set()
+        if vocab.history_data is not None:
+            self.state.history = HistoryTracker(player, dict(vocab.history_data))
         for pokemon_set in team:
             self.state.own.roster.append(self._own_mon(pokemon_set))
         names = [mon.name for mon in self.state.own.roster]
@@ -292,6 +305,7 @@ class _Reducer:
             "poke": self._poke,
             "teampreview": self._teampreview,
             "teamsize": self._teamsize,
+            "showteam": self._showteam,
             "start": self._start,
             "turn": self._turn,
             "win": self._win,
@@ -369,6 +383,8 @@ class _Reducer:
                     "an unresolved |split| holds the opponent's secret half", raw
                 )
             line = _parse_line(raw)
+            if self.state.history is not None:
+                self.state.history.feed(raw)
             if line.kind in _NO_STATE:
                 _arity(line, *_NO_STATE[line.kind])
                 if line.kind in _OBSERVED:
@@ -586,6 +602,49 @@ class _Reducer:
         _arity(line, 2, 2)
         self._side(line.args[0], line).teamsize = _integer(line.args[1], line)
 
+    def _showteam(self, line: _Line) -> None:
+        """The engine-sent sheet of one side (ADR-027 section 5): once per side, before `|start`."""
+        _arity(line, 2, 2)
+        if self.state.started:
+            raise MalformedLineError("a team sheet after |start", line.raw)
+        side = self._side(line.args[0], line)
+        if side.sheet is not None:
+            raise MalformedLineError("a second team sheet for one side", line.raw)
+        sheet = parse_sheet(line.args[1], self.vocab, line.raw)
+        if side is self.state.own:
+            self._check_own_sheet(sheet, line)
+        elif side.roster:
+            self._check_preview(side, sheet, line)
+        side.sheet = sheet
+
+    def _check_preview(self, side: SideState, sheet: list[SheetMon], line: _Line) -> None:
+        """The sheet lists the preview's Pokemon, in the preview's order."""
+        bases = [self.vocab.base_species(mon.species) for mon in sheet]
+        if bases != [mon.base_species for mon in side.roster]:
+            raise MalformedLineError("a team sheet that is not the team preview's", line.raw)
+
+    def _check_own_sheet(self, sheet: list[SheetMon], line: _Line) -> None:
+        """The own sheet is the own team without Stat Points, IVs and nickname (a consistency
+        check, never an input). An unset gender in the team is the engine's draw, so it is open; `N`
+        (genderless) is shown as no gender."""
+        problem = "the own team sheet is not the own team"
+        if len(sheet) != len(self._team):
+            raise MalformedLineError(problem, line.raw)
+        for shown, given in zip(sheet, self._team, strict=True):
+            gender = str(given["gender"])
+            nature = to_id(str(given.get("nature", "")))
+            same = (
+                shown.species == self.vocab.species(str(given["species"]))
+                and shown.item == (self.vocab.item(str(given["item"])) if given["item"] else None)
+                and shown.ability == self.vocab.ability(str(given["ability"]))
+                and list(shown.moves) == [self.vocab.move(str(m)) for m in given["moves"]]
+                and shown.level == int(given["level"])
+                and (not gender or shown.gender == (None if gender == "N" else gender))
+                and (not nature or shown.nature == nature)
+            )
+            if not same:
+                raise MalformedLineError(problem, line.raw)
+
     def _start(self, line: _Line) -> None:
         _arity(line, 0, 0)
         self.state.started = True
@@ -595,6 +654,7 @@ class _Reducer:
         self._require_stall_outcome(line)
         self.state.turn = _integer(line.args[0], line)
         self._actions, self._actor = 0, None
+        self._guards.clear()
         for side in (self.state.own, self.state.opponent):
             for mon in side.roster:
                 recent = mon.recent
@@ -609,9 +669,39 @@ class _Reducer:
     def _require_stall_outcome(self, line: _Line) -> None:
         """The engine prints `-singleturn` (success) or `-fail` right after every stalling move,
         so another action, the turn's end or the game's end with neither is a log the reducer
-        cannot read (the world facts' `stall_unresolved`)."""
-        if self._stalling is not None:
-            raise MalformedLineError("a stalling move with no -singleturn or -fail", line.raw)
+        cannot read (the world facts' `stall_unresolved`), with one exception (#1281): a stalling
+        move whose target is the user's own side (Quick Guard, Wide Guard) prints nothing when
+        that side's condition is already up this turn, because `Side.addSideCondition` then
+        returns false without a message while the move's `onHitSide` still adds the user's
+        `stall` volatile and the move does not fail. Such a use is a success for the stall
+        counter. It is accepted only when an earlier `-singleturn` of the same move on the same
+        side this turn shows the condition was up; any other silence still raises.
+        Instruct (#1377) is the other silent case: it queues the user's last move again in the
+        turn it already ran. The engine runs it as a normal action: `onPrepareHit` (Protect,
+        Endure) passes while another action is queued and `onHit` restarts the user's `stall`
+        volatile (its counter triples), but the move's own volatile is still up from the first
+        use, so `addVolatile` returns false (no `onRestart`) and `onStart` prints no
+        `-singleturn`. A stalling move by a Pokemon whose stalling use already succeeded THIS
+        turn is therefore a silent success (a Pokemon acts once a turn but for Instruct; a
+        failed stall roll still prints `-fail`, which `_observe` still takes). It counts as one
+        more use for the streak, as the engine's counter triples per use."""
+        mon = self._stalling
+        if mon is None:
+            return
+        if mon.recent.stall_turn == self.state.turn or (
+            self._stalling_move in self.vocab.ally_side_moves
+            and (self._stalling_player, self._stalling_move) in self._guards
+        ):
+            self._stall_succeeded(mon)
+            self._stalling = None
+            return
+        raise MalformedLineError("a stalling move with no -singleturn or -fail", line.raw)
+
+    def _stall_succeeded(self, mon: PokemonState) -> None:
+        recent = mon.recent
+        kept = recent.stall_turn is not None and recent.stall_turn >= self.state.turn - 1
+        recent.protect_streak = recent.protect_streak + 1 if kept else 1
+        recent.stall_turn = self.state.turn
 
     def _end_move_action(self, line: _Line) -> None:
         """A switch ends the running move: no stalling move may be waiting, no damage is its."""
@@ -625,17 +715,18 @@ class _Reducer:
             self._acted(self._mon(line.args[0], line))
         elif line.kind == "upkeep":
             self._actor = None
-        elif self._stalling is not None and line.args:  # -singleturn, -fail
+        elif line.kind == "-singleturn":
+            side, _, _ = self._ref(line.args[0], line)
+            shown = to_id(line.args[1].removeprefix("move: "))
+            if shown in self.vocab.ally_side_moves:
+                self._guards.add((side.player, shown))
+            if self._stalling is not None and self._mon(line.args[0], line) is self._stalling:
+                self._stall_succeeded(self._stalling)
+                self._stalling = None
+        elif self._stalling is not None and line.args:  # -fail
             if self._mon(line.args[0], line) is self._stalling:
                 recent = self._stalling.recent
-                if line.kind == "-fail":
-                    recent.protect_streak, recent.stall_turn = 0, None
-                else:
-                    kept = (
-                        recent.stall_turn is not None and recent.stall_turn >= self.state.turn - 1
-                    )
-                    recent.protect_streak = recent.protect_streak + 1 if kept else 1
-                    recent.stall_turn = self.state.turn
+                recent.protect_streak, recent.stall_turn = 0, None
                 self._stalling = None
 
     def _acted(self, mon: PokemonState) -> None:
@@ -1217,7 +1308,8 @@ class _Reducer:
         recent.last_move, recent.last_target, recent.last_move_turn = move, shown, self.state.turn
         self._acted(mon)
         if move in self.vocab.stall_moves:
-            self._stalling = mon
+            self._stalling, self._stalling_move = mon, move
+            self._stalling_player = self._ref(line.args[0], line)[0].player
 
     def _faint(self, line: _Line) -> None:
         _arity(line, 1, 1)

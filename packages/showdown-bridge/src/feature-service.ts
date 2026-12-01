@@ -4,25 +4,29 @@
 // probe memo per game (a pure function of the query, so no row depends on it) and measures the time of each build.
 // Nothing here reads an opponent team, a verdict or a seed: a task holds the same inputs `candidateFeatures` takes.
 // The worker-thread pool (`feature-pool.ts`) runs one service per thread.
-import { type BeliefFeatureCounts, type BeliefFeatureSetup, type CandidateFeatures, candidateFeatures, createFeatureMemo, emptyBeliefCounts, type FeatureBuildCode, FeatureBuildError, type FeatureConfigs, type FeatureMemo, FEATURE_SET_BELIEF } from "./candidate-features.ts";
+import { type CandidateFeatures3, candidateFeatures3 } from "./candidate-features-3.ts";
+import { type BeliefThreatsSetup, type BeliefFeatureCounts, type BeliefFeatureSetup, type CandidateFeatures, candidateFeatures, createFeatureMemo, emptyBeliefCounts, type FeatureBuildCode, FeatureBuildError, type FeatureConfigs, type FeatureMemo, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
 import { candidateFeaturesBelief, type CandidateFeaturesBelief } from "./candidate-features-belief.ts";
+import { candidateFeaturesOutcome, type CandidateFeaturesOutcome } from "./candidate-features-outcome.ts";
 import { type CandidateFeatures2, candidateFeatures2, type CostTrace, emptyTrace } from "./candidate-features-2.ts";
 import type { Candidate } from "./choices.ts";
 import { loadDamageAwareConfig } from "./damage-aware-config.ts";
 import { type ProbeCounts } from "./damage-aware-view.ts";
 import { type Engine, loadEngine, type PokemonSet } from "./engine.ts";
 import { goldenTeamVocabulary, GOLDEN_FORMAT } from "./golden.ts";
-import { loadMechanicsConfig } from "./mechanics-config.ts";
+import { loadMechanicsConfig, withMoveOutcome } from "./mechanics-config.ts";
+import { loadOutcomeConfig } from "./outcome-config.ts";
 import { playerChannel } from "./player-channel.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import type { Player } from "./runner.ts";
+import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
 /** What a service is built from. Plain data, so it crosses to a worker thread. */
 export interface FeatureServiceSpec {
   format_id: string;
   data_class: "synthetic" | "private";
   /** The feature set the service builds; default `probe-damage/1`. */
-  feature_set?: "probe-damage/1" | "probe-damage/2" | typeof FEATURE_SET_BELIEF;
+  feature_set?: "probe-damage/1" | "probe-damage/2" | typeof FEATURE_SET_3 | typeof FEATURE_SET_BELIEF | typeof FEATURE_SET_OUTCOME;
   /** Another built checkout than the default (the engine loader's argument). */
   showdown_dir?: string;
 }
@@ -38,7 +42,7 @@ export interface FeatureTask {
   final?: boolean;
 }
 
-export type FeatureOutcome = { kind: "features"; features: CandidateFeatures | CandidateFeatures2 | CandidateFeaturesBelief } | { kind: "error"; code: FeatureBuildCode };
+export type FeatureOutcome = { kind: "features"; features: CandidateFeatures | CandidateFeatures2 | CandidateFeatures3 | CandidateFeaturesBelief | CandidateFeaturesOutcome } | { kind: "error"; code: FeatureBuildCode };
 
 export interface FeatureResult {
   outcome: FeatureOutcome;
@@ -50,6 +54,8 @@ export interface FeatureResult {
   parts?: CostTrace;
   /** `probe-damage-belief/1` only: the world counts this task added (the fallbacks by cause). */
   belief?: BeliefFeatureCounts;
+  /** `probe-outcome/1` only (#1353): outcome rows skipped or folded, parts asked in full, and the probe runs that refused or were `history_unknown`, by cause. */
+  outcome_counts?: { skipped: number; folded: number; asked_all: number; causes: Record<string, number> };
 }
 
 export interface FeatureService {
@@ -59,20 +65,25 @@ export interface FeatureService {
 /** What cannot cross to a worker thread: the belief port of `probe-damage-belief/1`, given by the composition root. */
 export interface FeatureServiceExtras {
   belief?: BeliefFeatureSetup;
+  /** The belief threats port of `probe-damage/3`. */
+  belief_threats?: BeliefThreatsSetup;
 }
 
 export function createFeatureService(spec: FeatureServiceSpec, engineOverride?: Engine, extras: FeatureServiceExtras = {}): FeatureService {
   if ((spec.feature_set === FEATURE_SET_BELIEF) !== (extras.belief !== undefined)) throw new Error("the belief port goes with the feature set probe-damage-belief/1 and with no other");
+  if ((spec.feature_set === FEATURE_SET_3) !== (extras.belief_threats !== undefined)) throw new Error("the belief threats port goes with the feature set probe-damage/3 and with no other");
   if (spec.format_id !== GOLDEN_FORMAT) throw new Error(`the feature builder has a vocabulary for ${GOLDEN_FORMAT} only, not ${spec.format_id}`);
   const engine = engineOverride ?? loadEngine(spec.showdown_dir);
   const vocabulary = goldenTeamVocabulary();
   const configs: FeatureConfigs = {
     vocabulary,
     config: loadDamageAwareConfig("v1", vocabulary),
-    mechanics: loadMechanicsConfig(spec.format_id),
+    mechanics: spec.feature_set === FEATURE_SET_OUTCOME ? withMoveOutcome(loadMechanicsConfig(spec.format_id)) : loadMechanicsConfig(spec.format_id),
+    ...(spec.feature_set === FEATURE_SET_OUTCOME ? { outcome: { config: loadOutcomeConfig(spec.format_id) } } : {}),
     snapshot: loadRulesSnapshot(engine.commit),
     data_class: spec.data_class,
     ...(extras.belief === undefined ? {} : { belief: extras.belief }),
+    ...(extras.belief_threats === undefined ? {} : { belief_threats: extras.belief_threats }),
   };
   const memos = new Map<string, FeatureMemo>();
   return {
@@ -81,13 +92,17 @@ export function createFeatureService(spec: FeatureServiceSpec, engineOverride?: 
       if (memo === undefined) memos.set(task.game, (memo = createFeatureMemo()));
       const before = { ...memo.counts };
       const beforeBelief = structuredClone(memo.belief ?? emptyBeliefCounts());
+      const beforeOutcome = { skipped: memo.outcome?.skipped ?? 0, folded: memo.outcome?.folded ?? 0, asked_all: memo.outcome?.asked_all ?? 0 };
+      const beforeCauses = { ...(memo.counts.causes ?? {}) };
       const started = performance.now();
       let outcome: FeatureOutcome;
-      const parts = spec.feature_set === "probe-damage/2" ? emptyTrace() : undefined;
+      const parts = spec.feature_set === "probe-damage/2" || spec.feature_set === FEATURE_SET_3 || spec.feature_set === FEATURE_SET_OUTCOME ? emptyTrace() : undefined;
       try {
-        const channel = playerChannel({ schema_version: 1, data_class: spec.data_class, player: task.player, lines: task.lines });
+        const channel = playerChannel({ schema_version: 1, data_class: spec.data_class, player: task.player, lines: task.lines }, sheetRegimeOf(engine.commit, spec.format_id));
         const features =
           spec.feature_set === FEATURE_SET_BELIEF ? candidateFeaturesBelief(engine, configs, channel, task.team, task.candidates, memo)
+          : spec.feature_set === FEATURE_SET_OUTCOME ? candidateFeaturesOutcome(engine, configs, channel, task.team, task.candidates, memo, parts)
+          : spec.feature_set === FEATURE_SET_3 ? candidateFeatures3(engine, configs, channel, task.team, task.candidates, memo, parts)
           : parts === undefined ? candidateFeatures(engine, configs, channel, task.team, task.candidates, memo)
           : candidateFeatures2(engine, configs, channel, task.team, task.candidates, memo, parts);
         outcome = { kind: "features", features };
@@ -98,11 +113,15 @@ export function createFeatureService(spec: FeatureServiceSpec, engineOverride?: 
       const ms = performance.now() - started;
       if (task.final === true) memos.delete(task.game);
       const counts = { queries: memo.counts.queries - before.queries, probe_runs: memo.counts.probe_runs - before.probe_runs, unsupported_queries: memo.counts.unsupported_queries - before.unsupported_queries, probe_refusals: memo.counts.probe_refusals - before.probe_refusals };
+      const outcomeNow = memo.outcome;
+      const outcomeCounts = spec.feature_set === FEATURE_SET_OUTCOME && outcomeNow !== undefined ? { skipped: outcomeNow.skipped - beforeOutcome.skipped, folded: outcomeNow.folded - beforeOutcome.folded, asked_all: outcomeNow.asked_all - beforeOutcome.asked_all, causes: causesDelta(beforeCauses, memo.counts.causes ?? {}) } : undefined;
       const belief = memo.belief === undefined ? undefined : beliefDelta(beforeBelief, memo.belief);
-      return { outcome, ms, counts, ...(parts === undefined ? {} : { parts }), ...(belief === undefined ? {} : { belief }) };
+      return { outcome, ms, counts, ...(parts === undefined ? {} : { parts }), ...(belief === undefined ? {} : { belief }), ...(outcomeCounts === undefined ? {} : { outcome_counts: outcomeCounts }) };
     },
   };
 }
+
+const causesDelta = (before: Record<string, number>, after: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(after).map(([cause, count]) => [cause, count - (before[cause] ?? 0)]).filter(([, count]) => (count as number) > 0));
 
 const beliefDelta = (before: BeliefFeatureCounts, after: BeliefFeatureCounts): BeliefFeatureCounts => ({
   decisions: after.decisions - before.decisions,

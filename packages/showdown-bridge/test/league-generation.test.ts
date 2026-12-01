@@ -10,6 +10,11 @@ import {
   damageAwareSetup,
   damageAwareSetupV2,
   DAMAGE_AWARE_V3_POLICY_ID,
+  DAMAGE_AWARE_V4_POLICY_ID,
+  DAMAGE_AWARE_V5_POLICY_ID,
+  DAMAGE_AWARE_V6_POLICY_ID,
+  DAMAGE_AWARE_V7_POLICY_ID,
+  baselineRecords,
   forfeitCauses,
   GenerationError,
   type GenerationOptions,
@@ -27,6 +32,7 @@ import { UnsupportedCandidateError } from "../src/evaluation-harness.ts";
 import { loadTrainingSet, readTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { startShard } from "../src/generation-cli.ts";
+import { readPoolFile, writePoolFile } from "../src/pool-share.ts";
 import { teamHash } from "../src/team-class.ts";
 import { fakePort } from "./damage-aware-world-support.ts";
 
@@ -468,6 +474,14 @@ describe("Episodes kept on disk as their games finish (#1069)", () => {
 
 describe("several workers and game processes (#957)", () => {
   const opts = (change: Partial<GenerationOptions> = {}): GenerationOptions => ({ engine, config, generation: 1, policy_id: POLICY, client: actorClient(), pool, ...change });
+  it("reports each decision of the pair's seats to on_answer and changes no byte (#1195)", async () => {
+    const seen: string[] = [];
+    const watched = await playEntries(opts({ on_answer: (_query, choice) => void seen.push(choice) }));
+    const plain = await playEntries(opts());
+    expect(seen.length).toBeGreaterThan(0);
+    expect(JSON.stringify(watched)).toBe(JSON.stringify(plain));
+  });
+
   let single: GenerationResult;
   beforeAll(async () => {
     single = await playGeneration(opts());
@@ -491,6 +505,29 @@ describe("several workers and game processes (#957)", () => {
     expect(workers.map((w) => w.asked > 0)).toEqual([true, true, true]);
     expect(seen.size).toBeGreaterThan(0);
     for (const ids of seen.values()) expect(ids.size).toBe(1);
+  });
+
+  it("gives the same generation, file for file, from the pool a further game process reads back as from the pool it loads itself (#1192)", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "areneon-shared-pool-"));
+    try {
+      const request = { format_id: config.format_id, generation: config.generation };
+      const file = join(scratch, "pool.json");
+      const shared = readPoolFile(file, request, writePoolFile(file, pool, request));
+      const write = async (name: string, used: TrainingPool): Promise<string[]> => {
+        const out = join(scratch, name);
+        const episodes = join(out, "episodes");
+        mkdirSync(episodes, { recursive: true });
+        // A slice played from the shared pool and the rest from it too, as the processes of one generation are.
+        const there = playEntries(opts({ pool: used, episodes_dir: episodes, peers: [actorClient()] }), { index: 1, of: 2 });
+        writeGeneration(out, await playGeneration(opts({ pool: used, episodes_dir: episodes, stream_path: join(out, "stream.jsonl"), shard: { index: 0, of: 2 }, others: there })));
+        return ["stream.jsonl", "training-set.json", "plan.json", "league-run.json", "generation.json", ...readdirSync(episodes).sort().map((n) => `episodes/${n}`)].map((n) => `${n}\n${readFileSync(join(out, n), "utf8")}`);
+      };
+      const own = await write("own", pool);
+      expect(await write("shared", shared)).toEqual(own);
+      expect(own.length).toBeGreaterThan(10);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it("gives the same generation when game processes each play a slice, in whatever order they finish", async () => {
@@ -630,6 +667,98 @@ describe("damage-aware@v3 as a training opponent (#1183)", () => {
 
   it("never hands a v1 record to a config that names v3", async () => {
     await expect(play(v3Config(), { damage_aware_v3: damageAwareSetup(engine, "gen9championsvgc2026regmc") })).rejects.toThrow(/names another record version/);
+  }, 120_000);
+});
+
+describe("damage-aware@v4 as a training opponent (#1329)", () => {
+  const v4Config = () =>
+    readTrainingRunConfig({
+      ...(sample("tiny") as object),
+      generation: { ...config.generation, games: 2, baseline_games: [{ actor: "damage-aware", policy_id: DAMAGE_AWARE_V4_POLICY_ID, games: 2 }] },
+    });
+  const play = (cfg = v4Config(), extra: Partial<Parameters<typeof playGeneration>[0]> = {}) =>
+    playGeneration({ engine, config: cfg, generation: 1, policy_id: POLICY, client: actorClient(), pool, ...extra });
+
+  it("plays the v4 record: its own opponent entry and identity, byte-identical on a rerun", async () => {
+    const first = await play();
+    expect((await play()).stream).toBe(first.stream);
+    const record = readLeagueRunRecord(first.run_record);
+    expect(record.opponents).toContainEqual({ opponent_policy_id: DAMAGE_AWARE_V4_POLICY_ID, games: 2 });
+    const entry = at(record.baselines ?? [], 0);
+    expect(entry).toMatchObject({ policy_id: DAMAGE_AWARE_V4_POLICY_ID, games: 2 });
+    expect(entry.counts.decisions).toBeGreaterThan(0);
+    await expect(checkLeagueRunRecord(record, v4Config())).resolves.toBeUndefined();
+    const v3 = await play(readTrainingRunConfig({ ...(sample("tiny") as object), generation: { ...config.generation, games: 2, baseline_games: [{ actor: "damage-aware", policy_id: DAMAGE_AWARE_V3_POLICY_ID, games: 2 }] } }));
+    expect(entry.identity_hash).not.toBe(at(readLeagueRunRecord(v3.run_record).baselines ?? [], 0).identity_hash);
+  }, 400_000);
+
+  it("never hands a v3 record to a config that names v4", async () => {
+    await expect(play(v4Config(), { damage_aware_v4: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v3") })).rejects.toThrow(/names another record version/);
+  }, 120_000);
+});
+
+describe("damage-aware@v5 as a training opponent (#1344)", () => {
+  const v5Config = () =>
+    readTrainingRunConfig({
+      ...(sample("tiny") as object),
+      generation: { ...config.generation, games: 2, baseline_games: [{ actor: "damage-aware", policy_id: DAMAGE_AWARE_V5_POLICY_ID, games: 2 }] },
+    });
+
+  it("builds the v5 setup (the record, a mechanics config that lists move_outcome and the outcome record) when a plan names it", () => {
+    const records = baselineRecords({ engine }, v5Config());
+    const setup = records.damage_aware_v5 as ReturnType<typeof damageAwareSetup>;
+    expect((setup.config as { success_scaling?: string }).success_scaling).toBe("engine");
+    expect(setup.outcome?.config.format_id).toBe("gen9championsvgc2026regmc");
+    expect(setup.mechanics.scope.query_kinds.some((entry) => entry.kind === "move_outcome")).toBe(true);
+    expect(records.damage_aware).toBeUndefined();
+    expect(damageAwareSetup(engine, "gen9championsvgc2026regmc", "v4").outcome).toBeUndefined();
+  });
+
+  it("never hands a v4 record to a config that names v5", async () => {
+    const play = playGeneration({ engine, config: v5Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v5: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v4") });
+    await expect(play).rejects.toThrow(/names another record version|probe-outcome|only a record with success scaling/);
+  }, 120_000);
+});
+
+describe("damage-aware@v6 as a training opponent (#1380)", () => {
+  const v6Config = () =>
+    readTrainingRunConfig({
+      ...(sample("tiny") as object),
+      generation: { ...config.generation, games: 2, baseline_games: [{ actor: "damage-aware", policy_id: DAMAGE_AWARE_V6_POLICY_ID, games: 2 }] },
+    });
+
+  it("builds the v6 setup (the record with the stall failure cost) when a plan names it, and no other", () => {
+    const records = baselineRecords({ engine }, v6Config());
+    const setup = records.damage_aware_v6 as ReturnType<typeof damageAwareSetup>;
+    expect((setup.config as { stall_failure_cost?: string }).stall_failure_cost).toBe("threat");
+    expect(records.damage_aware).toBeUndefined();
+    expect(records.damage_aware_v5).toBeUndefined();
+  });
+
+  it("never hands a v5 record to a config that names v6", async () => {
+    const play = playGeneration({ engine, config: v6Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v6: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v5") });
+    await expect(play).rejects.toThrow(/names another record version/);
+  }, 120_000);
+});
+
+describe("damage-aware@v7 as a training opponent (#1392)", () => {
+  const v7Config = () =>
+    readTrainingRunConfig({
+      ...(sample("tiny") as object),
+      generation: { ...config.generation, games: 2, baseline_games: [{ actor: "damage-aware", policy_id: DAMAGE_AWARE_V7_POLICY_ID, games: 2 }] },
+    });
+
+  it("builds the v7 setup (the record with the stall tie break) when a plan names it, and no other", () => {
+    const records = baselineRecords({ engine }, v7Config());
+    const setup = records.damage_aware_v7 as ReturnType<typeof damageAwareSetup>;
+    expect((setup.config as { stall_tie_break?: string }).stall_tie_break).toBe("avoid_failing");
+    expect(records.damage_aware).toBeUndefined();
+    expect(records.damage_aware_v6).toBeUndefined();
+  });
+
+  it("never hands a v6 record to a config that names v7", async () => {
+    const play = playGeneration({ engine, config: v7Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v7: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v6") });
+    await expect(play).rejects.toThrow(/names another record version/);
   }, 120_000);
 });
 

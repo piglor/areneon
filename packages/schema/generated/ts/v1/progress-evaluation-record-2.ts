@@ -6,7 +6,8 @@
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
  * via the `definition` "Opponent".
  */
-export type Opponent = BaselineOpponent | PreviousOpponent | AnchorOpponent | RunOpponent | SelfNoSearchOpponent;
+export type Opponent =
+  BaselineOpponent | PreviousOpponent | AnchorOpponent | RunOpponent | SelfNoSearchOpponent | SelfNoSolveOpponent;
 /**
  * Which Team Preview the candidate's Battle network played with in an ablation match (ADR-017 erratum E1). Absent: the candidate's own learned Preview, as in every other match.
  *
@@ -49,6 +50,13 @@ export interface ProgressEvaluationRecordV2 {
   generation_manifest_sha256: string;
   checkpoints: Checkpoints;
   version_manifest: VersionManifest;
+  /**
+   * Only a record with open-sheet matches (ADR-027 section 5a, ADR-017 erratum E4): the version manifests of its games, the closed one (version_manifest) and the open format's, sorted by their JCS bytes. A match's games use the manifest its team_sheets names. A minor change within version 2: absent keeps every existing record's bytes; a reader older than the field rejects a record that carries it.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  game_manifests?: [VersionManifest, VersionManifest, ...VersionManifest[]];
   teams: Teams;
   plan: Plan;
   /**
@@ -149,6 +157,10 @@ export interface Plan {
    */
   run_games_per_match?: number;
   /**
+   * The Team Preview latency budget the games of the solver matches ran with (ADR-029 section 8), in ms: the larger of the run config's latency_budget_ms.preview_ms and the solver config's budget_ms, for every seat of those matches, the control's included. Present exactly when the record has solver matches. Reader rule: at least latency_budget_ms.preview_ms (the solver config is not named by the record, so its budget_ms is not checked there; the command raises the budget to it before the games). latency_budget_ms itself stays the run config's.
+   */
+  preview_solve_budget_ms?: number;
+  /**
    * The turn cap of the run's TrainingRunConfig.generation: a game still running past it is a tie.
    */
   max_turns: number;
@@ -173,6 +185,10 @@ export interface Match {
    * Names the match: <opponent>-<mode>, e.g. random-legal-sample or anchor-g10-sample; a cross-run match is run-<mode>. Unique in the record; names the stored game files.
    */
   match_id: string;
+  /**
+   * Only a match played in the open-sheet format (ADR-027 section 5a, ADR-017 erratum E4): open. Absent means the closed (target) format, so every existing match keeps its bytes; the writer never states closed. An open match is named open-<name of its closed twin> and its games use the open manifest of game_manifests; its score is never pooled with the closed match's. A minor change within version 2. Readers refuse an explicit closed: the value is listed only so the union is spelled out, and absence means closed.
+   */
+  team_sheets?: "closed" | "open";
   /**
    * The candidate's policy id in this match's mode: policy: plus SHA-256 of the JCS of {preview, battle, mode, temperature, precision}; for a candidate_preview of kind random the preview is the word random-preview@v1, for kind generation that generation's Preview checkpoint id.
    */
@@ -217,6 +233,9 @@ export interface Match {
   baseline?: BaselineSummary;
   search?: SearchSummary;
   opponent_search?: SearchSummary1;
+  solve?: SolveSummary;
+  opponent_solve?: SolveSummary1;
+  sheet?: SheetCounts;
 }
 /**
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
@@ -284,6 +303,10 @@ export interface RunOpponent {
    */
   policy_id: string;
   checkpoints: Checkpoints;
+  /**
+   * The population member (ADR-021) whose pair played, when the other run is a population run (a minor change within v2: absent for a single-lineage run, so every such record keeps its bytes).
+   */
+  member?: string;
 }
 /**
  * The control opponent of a search policy (ADR-026 section 5, finding N-C): the very pair the search policy wraps, played without search. A minor change within v2: a reader older than it rejects a record that carries it.
@@ -300,6 +323,24 @@ export interface SelfNoSearchOpponent {
   checkpoints: Checkpoints;
   /**
    * The pair's no-search play mode: the control's mode, the one the search policy falls back to.
+   */
+  mode: "sample" | "argmax";
+}
+/**
+ * The control opponent of a Team Preview solver policy (ADR-029 section 8): the very pair the solver policy wraps, played without the solver. A minor change within v2: a reader older than it rejects a record that carries it.
+ *
+ * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
+ * via the `definition` "SelfNoSolveOpponent".
+ */
+export interface SelfNoSolveOpponent {
+  kind: "self-no-solve";
+  /**
+   * The same frozen pair played WITHOUT the solver, in the mode the match played (its ordinary policy id).
+   */
+  policy_id: string;
+  checkpoints: Checkpoints;
+  /**
+   * The pair's play mode: the control's mode, the one the solver policy plays every other decision in.
    */
   mode: "sample" | "argmax";
 }
@@ -530,6 +571,107 @@ export interface SearchSummary1 {
   counts: SearchCounts;
 }
 /**
+ * Only a match of a Team Preview solver candidate (match_id starts with psolve-): the candidate's identity hash and its game counts summed.
+ */
+export interface SolveSummary {
+  /**
+   * The solver identity hash (ADR-029 section 4; the preview_solve: member of the candidate's policy id). On the opponent side of a self-no-solve match it names the solver policy the control belongs to.
+   */
+  identity_hash: string;
+  counts: SolveCounts;
+}
+/**
+ * The integer counts of one game of a Team Preview solver policy (ADR-029 section 8), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+ *
+ * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
+ * via the `definition` "SolveCounts".
+ */
+export interface SolveCounts {
+  /**
+   * Requests answered, every phase.
+   */
+  decisions: number;
+  /**
+   * Team Preview requests answered (the one phase the solver acts in; the no-solve control counts them too).
+   */
+  previews: number;
+  /**
+   * Team Preview decisions the solver chose (0 for the self-no-solve control).
+   */
+  solved: number;
+  /**
+   * Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.
+   */
+  fallbacks: {
+    belief_refusal: number;
+    clock_floor: number;
+    engine_failure: number;
+    too_few_worlds: number;
+    worker_failure: number;
+  };
+  /**
+   * Belief refusals behind belief_refusal fallbacks, by the opponent model's code, sorted and unique by key.
+   */
+  belief_refusals: CountEntry[];
+  worlds_asked: number;
+  worlds_refused: number;
+  worlds_unstarted: number;
+  /**
+   * The payoff table builder's counts, summed over the solves tried.
+   */
+  payoff: {
+    back_draws: number;
+    clamped: number;
+    clamped_high: number;
+    clamped_low: number;
+    engine_refusals: number;
+    entries: number;
+    entry_attempts: number;
+    game_end_entries: number;
+    missing_entries: number;
+    not_move_request: number;
+    preview_queries: number;
+    rollout_capped: number;
+    rollout_choices: number;
+    value_queries: number;
+    worlds_asked: number;
+    worlds_dropped: number;
+    worlds_used: number;
+  };
+  /**
+   * Sum over the solved decisions of the matrix exploitability in ppm (divide by solved).
+   */
+  exploitability_ppm: number;
+  /**
+   * Sum over the solved decisions of the support size of our mixture (divide by solved).
+   */
+  support_size: number;
+}
+/**
+ * Only a self-no-solve match: the control's counts (solved 0) summed over the match's games.
+ */
+export interface SolveSummary1 {
+  /**
+   * The solver identity hash (ADR-029 section 4; the preview_solve: member of the candidate's policy id). On the opponent side of a self-no-solve match it names the solver policy the control belongs to.
+   */
+  identity_hash: string;
+  counts: SolveCounts;
+}
+/**
+ * Only a match of a pair that reads opponent_sheet: the candidate seat's block counts summed over the match's games. The refused share is derived on display, with E4's 1% validity rule.
+ */
+export interface SheetCounts {
+  requests: number;
+  refused: number;
+  /**
+   * @maxItems 16
+   */
+  refusals: {
+    code: string;
+    count: number;
+  }[];
+}
+/**
  * One game's result: the per-game results table of protocol section 8.1.
  *
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
@@ -553,6 +695,9 @@ export interface GameRow {
   baseline_counts?: BaselineCounts1;
   search?: SearchCounts1;
   opponent_search?: SearchCounts2;
+  solve?: SolveCounts1;
+  opponent_solve?: SolveCounts2;
+  sheet?: SheetCounts1;
 }
 /**
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
@@ -780,6 +925,148 @@ export interface SearchCounts2 {
   replies_uniform: number;
 }
 /**
+ * The integer counts of one game of a Team Preview solver policy (ADR-029 section 8), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+ */
+export interface SolveCounts1 {
+  /**
+   * Requests answered, every phase.
+   */
+  decisions: number;
+  /**
+   * Team Preview requests answered (the one phase the solver acts in; the no-solve control counts them too).
+   */
+  previews: number;
+  /**
+   * Team Preview decisions the solver chose (0 for the self-no-solve control).
+   */
+  solved: number;
+  /**
+   * Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.
+   */
+  fallbacks: {
+    belief_refusal: number;
+    clock_floor: number;
+    engine_failure: number;
+    too_few_worlds: number;
+    worker_failure: number;
+  };
+  /**
+   * Belief refusals behind belief_refusal fallbacks, by the opponent model's code, sorted and unique by key.
+   */
+  belief_refusals: CountEntry[];
+  worlds_asked: number;
+  worlds_refused: number;
+  worlds_unstarted: number;
+  /**
+   * The payoff table builder's counts, summed over the solves tried.
+   */
+  payoff: {
+    back_draws: number;
+    clamped: number;
+    clamped_high: number;
+    clamped_low: number;
+    engine_refusals: number;
+    entries: number;
+    entry_attempts: number;
+    game_end_entries: number;
+    missing_entries: number;
+    not_move_request: number;
+    preview_queries: number;
+    rollout_capped: number;
+    rollout_choices: number;
+    value_queries: number;
+    worlds_asked: number;
+    worlds_dropped: number;
+    worlds_used: number;
+  };
+  /**
+   * Sum over the solved decisions of the matrix exploitability in ppm (divide by solved).
+   */
+  exploitability_ppm: number;
+  /**
+   * Sum over the solved decisions of the support size of our mixture (divide by solved).
+   */
+  support_size: number;
+}
+/**
+ * The integer counts of one game of a Team Preview solver policy (ADR-029 section 8), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+ */
+export interface SolveCounts2 {
+  /**
+   * Requests answered, every phase.
+   */
+  decisions: number;
+  /**
+   * Team Preview requests answered (the one phase the solver acts in; the no-solve control counts them too).
+   */
+  previews: number;
+  /**
+   * Team Preview decisions the solver chose (0 for the self-no-solve control).
+   */
+  solved: number;
+  /**
+   * Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.
+   */
+  fallbacks: {
+    belief_refusal: number;
+    clock_floor: number;
+    engine_failure: number;
+    too_few_worlds: number;
+    worker_failure: number;
+  };
+  /**
+   * Belief refusals behind belief_refusal fallbacks, by the opponent model's code, sorted and unique by key.
+   */
+  belief_refusals: CountEntry[];
+  worlds_asked: number;
+  worlds_refused: number;
+  worlds_unstarted: number;
+  /**
+   * The payoff table builder's counts, summed over the solves tried.
+   */
+  payoff: {
+    back_draws: number;
+    clamped: number;
+    clamped_high: number;
+    clamped_low: number;
+    engine_refusals: number;
+    entries: number;
+    entry_attempts: number;
+    game_end_entries: number;
+    missing_entries: number;
+    not_move_request: number;
+    preview_queries: number;
+    rollout_capped: number;
+    rollout_choices: number;
+    value_queries: number;
+    worlds_asked: number;
+    worlds_dropped: number;
+    worlds_used: number;
+  };
+  /**
+   * Sum over the solved decisions of the matrix exploitability in ppm (divide by solved).
+   */
+  exploitability_ppm: number;
+  /**
+   * Sum over the solved decisions of the support size of our mixture (divide by solved).
+   */
+  support_size: number;
+}
+/**
+ * Only a game of a pair that reads opponent_sheet: the candidate seat's block counts for this game.
+ */
+export interface SheetCounts1 {
+  requests: number;
+  refused: number;
+  /**
+   * @maxItems 16
+   */
+  refusals: {
+    code: string;
+    count: number;
+  }[];
+}
+/**
  * A probability threshold: candidates below min_ppm of the probability are dropped (the first highest is always kept) and the rest renormalised.
  *
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
@@ -801,4 +1088,34 @@ export interface SearchSummary2 {
    */
   identity_hash: string;
   counts: SearchCounts;
+}
+/**
+ * The opponent sheet blocks a pair's seat built (ADR-025 erratum E4 point 5): the requests answered with a block, those among them whose belief was refused (the unknown block, never a rule fallback) and the refusals by their fixed code, sorted by code and unique. Reader rules: refused is at most requests and the refusals add up to refused. A game's counts, or the sum of a match's games'. Added within v2 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+ *
+ * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
+ * via the `definition` "SheetCounts".
+ */
+export interface SheetCounts2 {
+  requests: number;
+  refused: number;
+  /**
+   * @maxItems 16
+   */
+  refusals: {
+    code: string;
+    count: number;
+  }[];
+}
+/**
+ * A Team Preview solver policy's identity hash and its per-game counts summed over the match's games (ADR-029 section 8). Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+ *
+ * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema
+ * via the `definition` "SolveSummary".
+ */
+export interface SolveSummary2 {
+  /**
+   * The solver identity hash (ADR-029 section 4; the preview_solve: member of the candidate's policy id). On the opponent side of a self-no-solve match it names the solver policy the control belongs to.
+   */
+  identity_hash: string;
+  counts: SolveCounts;
 }

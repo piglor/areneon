@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -96,6 +97,19 @@ def test_the_plan_refuses(change: Any, message: str) -> None:
         readers.read_plan({})
 
 
+def block(**change: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "search_config_hash": "a" * 64,
+        "search_identity_hash": "b" * 64,
+        "selected": 2,
+        "labelled": 1,
+        "refused": [{"reason": "spread_below_min", "count": 1}],
+        "recomputed": 0,
+    }
+    found.update(change)
+    return found
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -112,6 +126,24 @@ def test_the_plan_refuses(change: Any, message: str) -> None:
         ),
         (lambda g: g.update(episode_hashes=["x"]), "SHA-256"),
         (lambda g: g.update(forfeit_causes=[]), "forfeit_causes"),
+        (
+            lambda g: g.update(search_labels={"search_config_hash": "a" * 64}),
+            "keys are not exactly",
+        ),
+        (lambda g: g.update(search_labels=block(search_identity_hash="x")), "not a SHA-256"),
+        (lambda g: g.update(search_labels=block(extra=1)), "keys are not exactly"),
+        (lambda g: g.update(search_labels=block(selected=3, labelled=1)), "is not selected"),
+        (lambda g: g.update(search_labels=block(recomputed=-1)), "non-negative"),
+        (
+            lambda g: g.update(
+                search_labels=block(
+                    selected=3,
+                    labelled=1,
+                    refused=[{"reason": "b", "count": 1}, {"reason": "a", "count": 1}],
+                )
+            ),
+            "sorted",
+        ),
         (lambda g: g.update(examples=True), "examples"),
         (lambda g: g.update(training_set_hash="x"), "training_set_hash"),
     ],
@@ -121,6 +153,12 @@ def test_the_generation_refuses(change: Any, message: str) -> None:
     change(generation)
     with pytest.raises(InspectError, match=message):
         readers.read_generation(generation, 1)
+
+
+def test_the_search_labels_block_of_a_labelled_generation_is_read() -> None:
+    generation = load("generation.json")
+    generation["search_labels"] = block()
+    assert readers.read_generation(generation, 1).games
 
 
 def test_a_forfeit_row_is_read() -> None:
@@ -182,5 +220,38 @@ def test_a_belief_pair_game_row_is_read_and_checked() -> None:
         copy = dict(belief, fallbacks=dict(belief["fallbacks"]))
         change(copy)
         broken["games"][0]["feature_belief"] = copy
+        with pytest.raises(InspectError, match=message):
+            readers.read_generation(broken, 1)
+
+
+def test_a_sheet_pair_game_row_is_read_and_checked() -> None:
+    generation = load("generation.json")
+    sheet: dict[str, Any] = {
+        "requests": 40,
+        "refused": 3,
+        "refusals": [
+            {"code": "evidence_has_no_support", "count": 1},
+            {"code": "reader_flagged", "count": 2},
+        ],
+    }
+    generation["games"][0]["sheet"] = sheet
+    row = readers.read_generation(generation, 1).games[0]
+    assert row.sheet is not None
+    assert (row.sheet.requests, row.sheet.refused, row.sheet.refused_share_ppm) == (40, 3, 75000)
+    assert not row.sheet.valid
+    changes: list[tuple[Callable[[dict[str, Any]], object], str]] = [
+        (lambda b: b.update(extra=1), "exactly"),
+        (lambda b: b.pop("refused"), "exactly"),
+        (lambda b: b.update(requests=-1), "requests"),
+        (lambda b: b.update(requests=2), "more than it built"),
+        (lambda b: b.update(refused=2), "add up"),
+        (lambda b: b.update(refusals=[sheet["refusals"][1], sheet["refusals"][0]]), "sorted"),
+        (lambda b: b.update(refusals=[{"code": "x"}]), "code and count"),
+    ]
+    for change, message in changes:
+        broken = load("generation.json")
+        copy = json.loads(json.dumps(sheet))
+        change(copy)
+        broken["games"][0]["sheet"] = copy
         with pytest.raises(InspectError, match=message):
             readers.read_generation(broken, 1)

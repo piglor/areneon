@@ -166,6 +166,10 @@ class RunOpponent(BaseModel):
     The other run's pair, in the mode the match played.
     """
     checkpoints: Checkpoints
+    member: Annotated[StrictStr | MISSING, Field(pattern="^m[0-9]{1,6}$")] = MISSING
+    """
+    The population member (ADR-021) whose pair played, when the other run is a population run (a minor change within v2: absent for a single-lineage run, so every such record keeps its bytes).
+    """
 
 
 class ForfeitCount(BaseModel):
@@ -483,6 +487,149 @@ class SelfNoSearchOpponent(BaseModel):
     """
 
 
+class Refusal(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    code: Annotated[StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z_]+$")]
+    count: Annotated[StrictInt, Field(ge=1, le=1000000000)]
+
+
+class SheetCounts(BaseModel):
+    """
+    The opponent sheet blocks a pair's seat built (ADR-025 erratum E4 point 5): the requests answered with a block, those among them whose belief was refused (the unknown block, never a rule fallback) and the refusals by their fixed code, sorted by code and unique. Reader rules: refused is at most requests and the refusals add up to refused. A game's counts, or the sum of a match's games'. Added within v2 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    requests: Annotated[StrictInt, Field(ge=0, le=1000000000)]
+    refused: Annotated[StrictInt, Field(ge=0, le=1000000000)]
+    refusals: Annotated[list[Refusal], Field(max_length=16)]
+
+
+class Fallbacks1(BaseModel):
+    """
+    Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    belief_refusal: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    clock_floor: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    engine_failure: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    too_few_worlds: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worker_failure: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+
+
+class Payoff(BaseModel):
+    """
+    The payoff table builder's counts, summed over the solves tried.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    back_draws: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    clamped: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    clamped_high: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    clamped_low: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    engine_refusals: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    entries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    entry_attempts: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    game_end_entries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    missing_entries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    not_move_request: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    preview_queries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    rollout_capped: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    rollout_choices: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    value_queries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worlds_asked: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worlds_dropped: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worlds_used: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+
+
+class SolveCounts(BaseModel):
+    """
+    The integer counts of one game of a Team Preview solver policy (ADR-029 section 8), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    decisions: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests answered, every phase.
+    """
+    previews: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Team Preview requests answered (the one phase the solver acts in; the no-solve control counts them too).
+    """
+    solved: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Team Preview decisions the solver chose (0 for the self-no-solve control).
+    """
+    fallbacks: Fallbacks1
+    """
+    Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.
+    """
+    belief_refusals: list[CountEntry]
+    """
+    Belief refusals behind belief_refusal fallbacks, by the opponent model's code, sorted and unique by key.
+    """
+    worlds_asked: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worlds_refused: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    worlds_unstarted: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    payoff: Payoff
+    """
+    The payoff table builder's counts, summed over the solves tried.
+    """
+    exploitability_ppm: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Sum over the solved decisions of the matrix exploitability in ppm (divide by solved).
+    """
+    support_size: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Sum over the solved decisions of the support size of our mixture (divide by solved).
+    """
+
+
+class SolveSummary(BaseModel):
+    """
+    A Team Preview solver policy's identity hash and its per-game counts summed over the match's games (ADR-029 section 8). Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    identity_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The solver identity hash (ADR-029 section 4; the preview_solve: member of the candidate's policy id). On the opponent side of a self-no-solve match it names the solver policy the control belongs to.
+    """
+    counts: SolveCounts
+
+
+class SelfNoSolveOpponent(BaseModel):
+    """
+    The control opponent of a Team Preview solver policy (ADR-029 section 8): the very pair the solver policy wraps, played without the solver. A minor change within v2: a reader older than it rejects a record that carries it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["self-no-solve"]
+    policy_id: Annotated[StrictStr, Field(pattern="^policy:[0-9a-f]{64}$")]
+    """
+    The same frozen pair played WITHOUT the solver, in the mode the match played (its ordinary policy id).
+    """
+    checkpoints: Checkpoints
+    mode: Literal["sample", "argmax"]
+    """
+    The pair's play mode: the control's mode, the one the solver policy plays every other decision in.
+    """
+
+
 class Plan(BaseModel):
     """
     What every match played: derivations, sizes and caps.
@@ -519,6 +666,12 @@ class Plan(BaseModel):
     """
     Games in every cross-run match (even), laid out as games_per_match. Present exactly when the record has cross-run matches.
     """
+    preview_solve_budget_ms: Annotated[
+        StrictInt | MISSING, Field(ge=1, le=9007199254740991)
+    ] = MISSING
+    """
+    The Team Preview latency budget the games of the solver matches ran with (ADR-029 section 8), in ms: the larger of the run config's latency_budget_ms.preview_ms and the solver config's budget_ms, for every seat of those matches, the control's included. Present exactly when the record has solver matches. Reader rule: at least latency_budget_ms.preview_ms (the solver config is not named by the record, so its budget_ms is not checked there; the command raises the budget to it before the games). latency_budget_ms itself stays the run config's.
+    """
     max_turns: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
     """
     The turn cap of the run's TrainingRunConfig.generation: a game still running past it is a tie.
@@ -533,10 +686,11 @@ class Opponent(
         | AnchorOpponent
         | RunOpponent
         | SelfNoSearchOpponent
+        | SelfNoSolveOpponent
     ]
 ):
     root: Annotated[
-        BaselineOpponent | PreviousOpponent | AnchorOpponent | RunOpponent | SelfNoSearchOpponent,
+        BaselineOpponent | PreviousOpponent | AnchorOpponent | RunOpponent | SelfNoSearchOpponent | SelfNoSolveOpponent,
         Field(discriminator="kind"),
     ]
     """
@@ -578,6 +732,18 @@ class GameRow(BaseModel):
     """
     Only a game of a self-no-search match: the control's counts for this game.
     """
+    solve: SolveCounts | MISSING = MISSING
+    """
+    Only a game of a match with the solver: the candidate's counts for this game.
+    """
+    opponent_solve: SolveCounts | MISSING = MISSING
+    """
+    Only a game of a self-no-solve match: the control's counts for this game.
+    """
+    sheet: SheetCounts | MISSING = MISSING
+    """
+    Only a game of a pair that reads opponent_sheet: the candidate seat's block counts for this game.
+    """
 
 
 class CandidatePreview(RootModel[LearnedPreview | RandomPreview | GenerationPreview]):
@@ -596,6 +762,10 @@ class Match(BaseModel):
     match_id: Annotated[StrictStr, Field(pattern="^[a-z0-9][a-z0-9_-]{0,63}$")]
     """
     Names the match: <opponent>-<mode>, e.g. random-legal-sample or anchor-g10-sample; a cross-run match is run-<mode>. Unique in the record; names the stored game files.
+    """
+    team_sheets: Literal["closed", "open"] | MISSING = MISSING
+    """
+    Only a match played in the open-sheet format (ADR-027 section 5a, ADR-017 erratum E4): open. Absent means the closed (target) format, so every existing match keeps its bytes; the writer never states closed. An open match is named open-<name of its closed twin> and its games use the open manifest of game_manifests; its score is never pooled with the closed match's. A minor change within version 2. Readers refuse an explicit closed: the value is listed only so the union is spelled out, and absence means closed.
     """
     policy_id: Annotated[StrictStr, Field(pattern="^policy:[0-9a-f]{64}$")]
     """
@@ -650,6 +820,18 @@ class Match(BaseModel):
     """
     Only a self-no-search match: the control's counts (searched_decisions 0) summed over the match's games.
     """
+    solve: SolveSummary | MISSING = MISSING
+    """
+    Only a match of a Team Preview solver candidate (match_id starts with psolve-): the candidate's identity hash and its game counts summed.
+    """
+    opponent_solve: SolveSummary | MISSING = MISSING
+    """
+    Only a self-no-solve match: the control's counts (solved 0) summed over the match's games.
+    """
+    sheet: SheetCounts | MISSING = MISSING
+    """
+    Only a match of a pair that reads opponent_sheet: the candidate seat's block counts summed over the match's games. The refused share is derived on display, with E4's 1% validity rule.
+    """
 
 
 class ProgressEvaluationRecordV2(BaseModel):
@@ -683,6 +865,12 @@ class ProgressEvaluationRecordV2(BaseModel):
     """
     checkpoints: Checkpoints
     version_manifest: VersionManifest
+    game_manifests: Annotated[
+        list[VersionManifest] | MISSING, Field(max_length=2, min_length=2)
+    ] = MISSING
+    """
+    Only a record with open-sheet matches (ADR-027 section 5a, ADR-017 erratum E4): the version manifests of its games, the closed one (version_manifest) and the open format's, sorted by their JCS bytes. A match's games use the manifest its team_sheets names. A minor change within version 2: absent keeps every existing record's bytes; a reader older than the field rejects a record that carries it.
+    """
     teams: Teams
     plan: Plan
     matches: list[Match]

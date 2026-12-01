@@ -12,7 +12,7 @@ import type { Engine } from "./engine.ts";
 import { playGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, syntheticTeam } from "./golden.ts";
 import { buildProgressGameRecord } from "./progress-evaluation.ts";
-import { omniscientLogHash, progressRecordHash, type SearchCounts, sumSearchCounts } from "./progress-records.ts";
+import { omniscientLogHash, progressRecordHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts } from "./progress-records.ts";
 import { progressGameStreams } from "./progress-seed.ts";
 
 const hexOf = (c: string): string => c.repeat(64);
@@ -177,6 +177,25 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       e.games.forEach((g: any) => (g.baseline_counts = { ...gameCounts }));
       change?.(e);
     });
+  const sheetGame = { requests: 10, refused: 1, refusals: [{ code: "reader_flagged", count: 1 }] };
+  const v2Sheet = (change?: (e: Record<string, any>) => void) =>
+    withV2((e) => {
+      e.games.forEach((g: any) => (g.sheet = structuredClone(sheetGame)));
+      e.matches[0].sheet = { requests: 10 * e.games.length, refused: e.games.length, refusals: [{ code: "reader_flagged", count: e.games.length }] };
+      change?.(e);
+    });
+  // The open-sheet format (ADR-027 section 5a, ADR-017 erratum E4): the closed match and its open twin, on the same pairs, and both manifests.
+  const openManifest = { ...(evaluation.version_manifest as unknown as Record<string, string>), format_id: "gen9championsvgc2026regmcbo3", ruleset_hash: hexOf("e"), format_rules_hash: hexOf("f") };
+  const canon = (m: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(m).sort()));
+  const manifestsOf = (...manifests: Record<string, string>[]) => manifests.sort((a, b) => (canon(a) < canon(b) ? -1 : 1));
+  const v2Open = (change?: (e: Record<string, any>) => void) =>
+    withV2((e) => {
+      const twin = { ...structuredClone(e.matches[0]), match_id: "open-actor-rule-argmax", team_sheets: "open" };
+      e.matches.push(twin);
+      e.games.push(...e.games.map((g: any) => ({ ...structuredClone(g), match_id: "open-actor-rule-argmax" })));
+      e.game_manifests = manifestsOf(e.version_manifest, openManifest);
+      change?.(e);
+    });
   const v2DamageV3 = () =>
     withV2((e) => {
       renameMatch(e, "damage-aware-v3-argmax");
@@ -269,6 +288,74 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       g.opponent_search.counts = controlCountsOf(g.decisions.filter((d: any) => d.player === "p2").length);
       change(g);
     });
+  // The Team Preview solver (ADR-029 section 8, #1260): the candidate's match against a baseline, and against the self-no-solve control.
+  const solveHash = hexOf("c");
+  const solvePolicyId = `policy:${hexOf("9")}`;
+  const solveCountsOf = (decisions: number): SolveCounts => ({
+    decisions,
+    previews: 1,
+    solved: 1,
+    fallbacks: { belief_refusal: 0, clock_floor: 0, engine_failure: 0, too_few_worlds: 0, worker_failure: 0 },
+    belief_refusals: [],
+    worlds_asked: 16,
+    worlds_refused: 1,
+    worlds_unstarted: 0,
+    payoff: { back_draws: 0, clamped: 2, clamped_high: 1, clamped_low: 1, engine_refusals: 0, entries: 900, entry_attempts: 900, game_end_entries: 0, missing_entries: 0, not_move_request: 0, preview_queries: 16, rollout_capped: 0, rollout_choices: 0, value_queries: 900, worlds_asked: 16, worlds_dropped: 0, worlds_used: 15 },
+    exploitability_ppm: 4200,
+    support_size: 3,
+  });
+  const solveControlCountsOf = (decisions: number): SolveCounts => ({
+    ...solveCountsOf(decisions),
+    solved: 0,
+    worlds_asked: 0,
+    worlds_refused: 0,
+    payoff: { back_draws: 0, clamped: 0, clamped_high: 0, clamped_low: 0, engine_refusals: 0, entries: 0, entry_attempts: 0, game_end_entries: 0, missing_entries: 0, not_move_request: 0, preview_queries: 0, rollout_capped: 0, rollout_choices: 0, value_queries: 0, worlds_asked: 0, worlds_dropped: 0, worlds_used: 0 },
+    exploitability_ppm: 0,
+    support_size: 0,
+  });
+  const v2Solve = (change?: (e: Record<string, any>) => void) =>
+    withV2((e) => {
+      renameMatch(e, "psolve-actor-rule-argmax");
+      const per = solveCountsOf(answered("p1"));
+      e.plan.preview_solve_budget_ms = 30000;
+      Object.assign(e.matches[0], { policy_id: solvePolicyId, solve: { identity_hash: solveHash, counts: sumSolveCounts([per, per, per, per]) } });
+      e.games.forEach((g: any) => (g.solve = structuredClone(per)));
+      change?.(e);
+    });
+  const v2SolveControl = (change?: (e: Record<string, any>) => void) =>
+    withV2((e) => {
+      renameMatch(e, "psolve-self-no-solve-argmax");
+      const per = solveCountsOf(answered("p1"));
+      const control = solveControlCountsOf(answered("p2"));
+      e.plan.preview_solve_budget_ms = 30000;
+      Object.assign(e.matches[0], {
+        policy_id: solvePolicyId,
+        opponent: { kind: "self-no-solve", policy_id: `policy:${hexOf("b")}`, checkpoints, mode: "argmax" },
+        solve: { identity_hash: solveHash, counts: sumSolveCounts([per, per, per, per]) },
+        opponent_solve: { identity_hash: solveHash, counts: sumSolveCounts([control, control, control, control]) },
+      });
+      e.games.forEach((g: any) => Object.assign(g, { solve: structuredClone(per), opponent_solve: structuredClone(control) }));
+      change?.(e);
+    });
+  const solveGame = mutated(game, (g) => {
+    g.match_id = "psolve-actor-rule-argmax";
+    g.policies.p1 = solvePolicyId;
+    g.solve = { seat: "p1", identity_hash: solveHash, counts: solveCountsOf(answered("p1")) };
+  }) as unknown as typeof game;
+  const solveControlGame = mutated(solveGame, (g) => {
+    g.match_id = "psolve-self-no-solve-argmax";
+    g.policies.p2 = `policy:${hexOf("b")}`;
+    g.opponent_solve = { seat: "p2", identity_hash: solveHash, counts: solveControlCountsOf(answered("p2")) };
+  }) as unknown as typeof game;
+  const shortSolve = (change: (g: Record<string, any>) => void) =>
+    mutated(solveControlGame, (g) => {
+      g.omniscient_log = g.omniscient_log.slice(0, 3);
+      g.omniscient_log_sha256 = omniscientLogHash(g.omniscient_log);
+      g.decisions = g.decisions.slice(0, 2);
+      g.solve.counts = solveCountsOf(g.decisions.filter((d: any) => d.player === "p1").length);
+      g.opponent_solve.counts = solveControlCountsOf(g.decisions.filter((d: any) => d.player === "p2").length);
+      change(g);
+    });
   const withEval = (change: (e: Record<string, any>) => void) => mutated(evaluation, change);
   const withGame = (change: (g: Record<string, any>) => void) => mutated(game, change);
   // A faulty sample whose fault does not depend on the log's length carries a few lines, so the corpus stays small.
@@ -293,6 +380,8 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-evaluation-record-2/previous-match": v2Previous,
       "progress-evaluation-record-2/anchor-match": v2Anchor(),
       "progress-evaluation-record-2/run-match": v2Run(),
+      // The other run is a population run (ADR-021): the opponent names the member whose pair played.
+      "progress-evaluation-record-2/run-match-member": v2Run((e) => (e.matches[0].opponent.member = "m2")),
       "progress-evaluation-record-2/ablation-match": v2Ablation(),
       "progress-evaluation-record-2/extra-mode-match": v2Extra(),
       "progress-evaluation-record-2/extra-mode-temperature-match": v2Extra((e) => {
@@ -305,9 +394,15 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
         e.matches[0].truncation = { kind: "threshold", min_ppm: 30000 };
       }),
       "progress-evaluation-record-2/damage-aware-match": v2Damage(),
+      "progress-evaluation-record-2/sheet-match": v2Sheet(),
+      "progress-evaluation-record-2/open-match": v2Open(),
       "progress-evaluation-record-2/damage-aware-v3-match": v2DamageV3(),
       "progress-evaluation-record-2/search-match": v2Search(),
       "progress-evaluation-record-2/search-self-no-search-match": v2SearchControl(),
+      "progress-evaluation-record-2/psolve-match": v2Solve(),
+      "progress-evaluation-record-2/psolve-self-no-solve-match": v2SolveControl(),
+      "progress-game-record/psolve": solveGame,
+      "progress-game-record/psolve-control": solveControlGame,
       "progress-game-record/search": searchGame,
       "progress-game-record/search-control": searchControlGame,
       "progress-game-record/damage-aware": damageGame,
@@ -332,6 +427,7 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-evaluation-record-2/evaluation-dataset-not-hash": withV2((e) => (e.teams.evaluation_dataset_hash = "not-a-hash")),
       "progress-evaluation-record-2/anchor-no-generation": v2Anchor((e) => delete e.matches[0].opponent.generation),
       "progress-evaluation-record-2/run-no-run-id": v2Run((e) => delete e.matches[0].opponent.run_id),
+      "progress-evaluation-record-2/run-member-malformed": v2Run((e) => (e.matches[0].opponent.member = "top")),
       "progress-evaluation-record-2/ablation-no-checkpoint": v2Ablation((e) => delete e.matches[0].candidate_preview.checkpoint),
       "progress-evaluation-record-2/extra-mode-temperature-default": v2Extra((e) => (e.matches[0].temperature_ppm = 1000000)),
       "progress-evaluation-record-2/extra-mode-temperature-zero": v2Extra((e) => (e.matches[0].temperature_ppm = 0)),
@@ -343,10 +439,20 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-game-record/plan-label-malformed": withShortGame((g) => ((g.game = 1), (g.pair = 0), (g.evaluation_key = ""))),
       "progress-evaluation-record-2/fractional-wins": withV2((e) => (e.matches[0].wins = 0.5)),
       "progress-evaluation-record-2/baseline-fractional-count": v2Damage((e) => (e.games[0].baseline_counts.queries = 0.5)),
+      "progress-evaluation-record-2/open-team-sheets-unknown": v2Open((e) => (e.matches[1].team_sheets = "both")),
+      "progress-evaluation-record-2/open-one-manifest": v2Open((e) => (e.game_manifests = [e.version_manifest])),
+      "progress-evaluation-record-2/open-manifest-extra-field": v2Open((e) => (e.game_manifests[0].note = "x")),
+      "progress-evaluation-record-2/sheet-fractional-count": v2Sheet((e) => (e.games[0].sheet.requests = 0.5)),
+      "progress-evaluation-record-2/sheet-unknown-field": v2Sheet((e) => (e.games[0].sheet.rate = 1)),
       "progress-evaluation-record-2/search-fractional-count": v2Search((e) => (e.games[0].search.turns = 0.5)),
       "progress-evaluation-record-2/search-no-fallbacks": v2Search((e) => delete e.games[0].search.fallbacks),
       "progress-evaluation-record-2/self-no-search-no-mode": v2SearchControl((e) => delete e.matches[0].opponent.mode),
       "progress-game-record/search-no-identity": shortSearch((g) => delete g.search.identity_hash),
+      "progress-evaluation-record-2/psolve-fractional-count": v2Solve((e) => (e.games[0].solve.solved = 0.5)),
+      "progress-evaluation-record-2/psolve-no-fallbacks": v2Solve((e) => delete e.games[0].solve.fallbacks),
+      "progress-evaluation-record-2/psolve-unknown-payoff-field": v2Solve((e) => (e.games[0].solve.payoff.rate = 1)),
+      "progress-evaluation-record-2/self-no-solve-no-mode": v2SolveControl((e) => delete e.matches[0].opponent.mode),
+      "progress-game-record/psolve-no-identity": shortSolve((g) => delete g.solve.identity_hash),
       "progress-game-record/baseline-no-identity": shortDamage((g) => delete g.baseline.identity_hash),
       "progress-game-record/public-class": withShortGame((g) => (g.data_class = "public")),
       "progress-game-record/extra-field": withShortGame((g) => (g.notes = "x")),
@@ -399,6 +505,32 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-evaluation-record-2/baseline-on-other-match": withV2((e) => (e.matches[0].baseline = { identity_hash: identity, counts: gameCounts })),
       "progress-evaluation-record-2/baseline-probe-runs-exceed-queries": v2Damage((e) => ((e.games[0].baseline_counts.probe_runs = 13), (e.matches[0].baseline.counts.probe_runs += 4))),
       "progress-evaluation-record-2/baseline-identities-differ": v2DamageBoth((e) => (e.matches[1].baseline.identity_hash = hexOf("8"))),
+      "progress-evaluation-record-2/open-stated-closed": v2Open((e) => (e.matches[0].team_sheets = "closed")),
+      "progress-evaluation-record-2/open-misnamed": v2Open((e) => {
+        e.matches[1].match_id = "random-legal-argmax";
+        e.games.forEach((g: any, i: number) => i >= 4 && (g.match_id = "random-legal-argmax"));
+      }),
+      "progress-evaluation-record-2/open-name-without-field": v2Open((e) => delete e.matches[1].team_sheets),
+      "progress-evaluation-record-2/open-manifests-missing": v2Open((e) => delete e.game_manifests),
+      "progress-evaluation-record-2/manifests-without-open-match": withV2((e) => (e.game_manifests = manifestsOf(e.version_manifest, openManifest))),
+      "progress-evaluation-record-2/open-manifests-unsorted": v2Open((e) => e.game_manifests.reverse()),
+      "progress-evaluation-record-2/open-manifests-lack-closed": v2Open((e) => (e.game_manifests = manifestsOf(openManifest, { ...openManifest, format_id: "gen9championsvgc2026regmcbo5" }))),
+      "progress-evaluation-record-2/open-manifests-one-format": v2Open((e) => (e.game_manifests = manifestsOf(e.version_manifest, { ...e.version_manifest, ruleset_hash: hexOf("e") }))),
+      "progress-evaluation-record-2/open-manifests-other-commit": v2Open((e) => (e.game_manifests = manifestsOf(e.version_manifest, { ...openManifest, showdown_commit: hexOf("1").slice(0, 40) }))),
+      "progress-evaluation-record-2/open-vs-anchor": v2Open((e) => {
+        Object.assign(e.matches[1], { match_id: "open-anchor-g0-argmax", opponent: { kind: "anchor", generation: 0, policy_id: `policy:${hexOf("b")}`, checkpoints: { preview: hexOf("6"), battle: hexOf("7") } } });
+        e.games.forEach((g: any, i: number) => i >= 4 && (g.match_id = "open-anchor-g0-argmax"));
+        e.plan.anchor_games_per_match = 4;
+      }),
+      "progress-evaluation-record-2/open-with-sheet-counts": v2Open((e) => {
+        e.games.forEach((g: any, i: number) => i >= 4 && (g.sheet = structuredClone(sheetGame)));
+        e.matches[1].sheet = { requests: 40, refused: 4, refusals: [{ code: "reader_flagged", count: 4 }] };
+      }),
+      "progress-evaluation-record-2/sheet-counts-disagree": v2Sheet((e) => (e.matches[0].sheet.requests += 1)),
+      "progress-evaluation-record-2/sheet-row-missing": v2Sheet((e) => delete e.games[0].sheet),
+      "progress-evaluation-record-2/sheet-on-rows-only": withV2((e) => (e.games[0].sheet = structuredClone(sheetGame))),
+      "progress-evaluation-record-2/sheet-refused-over-requests": v2Sheet((e) => ((e.games[0].sheet.requests = 0), (e.matches[0].sheet.requests -= 10))),
+      "progress-evaluation-record-2/sheet-refusals-do-not-add-up": v2Sheet((e) => ((e.games[0].sheet.refusals[0].count = 2), (e.matches[0].sheet.refusals[0].count += 1))),
       "progress-evaluation-record-2/search-counts-disagree": v2Search((e) => (e.matches[0].search.counts.turns += 1)),
       "progress-evaluation-record-2/search-row-missing": v2Search((e) => delete e.games[0].search),
       "progress-evaluation-record-2/search-misnamed": v2Search((e) => renameMatch(e, "actor-rule-argmax")),
@@ -439,6 +571,61 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-game-record/search-control-same-seat": shortSearch((g) => (g.opponent_search.seat = "p1")),
       "progress-game-record/search-control-other-identity": shortSearch((g) => (g.opponent_search.identity_hash = hexOf("d"))),
       "progress-game-record/search-control-without-search": shortSearch((g) => delete g.search),
+      "progress-evaluation-record-2/psolve-counts-disagree": v2Solve((e) => (e.matches[0].solve.counts.worlds_asked += 1)),
+      "progress-evaluation-record-2/psolve-row-missing": v2Solve((e) => delete e.games[0].solve),
+      "progress-evaluation-record-2/psolve-misnamed": v2Solve((e) => renameMatch(e, "actor-rule-argmax")),
+      "progress-evaluation-record-2/psolve-on-plain-match": withV2((e) => ((e.plan.preview_solve_budget_ms = 30000), (e.matches[0].solve = { identity_hash: solveHash, counts: solveCountsOf(5) }))),
+      "progress-evaluation-record-2/psolve-budget-below-preview": v2Solve((e) => (e.plan.preview_solve_budget_ms = e.plan.latency_budget_ms.preview_ms - 1)),
+      "progress-evaluation-record-2/psolve-no-budget": v2Solve((e) => delete e.plan.preview_solve_budget_ms),
+      "progress-evaluation-record-2/budget-on-plain-record": withV2((e) => (e.plan.preview_solve_budget_ms = 30000)),
+      "progress-evaluation-record-2/psolve-mixed-with-plain": v2Solve((e) => {
+        const plain = { ...structuredClone(e.matches[0]), match_id: "actor-rule-argmax" };
+        delete plain.solve;
+        const rows = e.games.map((g: any) => {
+          const row = { ...structuredClone(g), match_id: "actor-rule-argmax" };
+          delete row.solve;
+          return row;
+        });
+        e.matches = [plain, e.matches[0]];
+        e.games = [...rows, ...e.games];
+      }),
+      "progress-evaluation-record-2/psolve-solved-over-previews": v2Solve((e) => {
+        e.games[0].solve.solved = 2;
+        e.matches[0].solve.counts.solved += 1;
+      }),
+      "progress-evaluation-record-2/psolve-unsorted-refusals": v2Solve((e) => {
+        for (const c of [e.games[0].solve, e.matches[0].solve.counts]) {
+          c.previews = 2;
+          c.fallbacks.belief_refusal = 2;
+          c.solved = 0;
+          c.belief_refusals = [{ key: "b", count: 1 }, { key: "a", count: 1 }];
+        }
+      }),
+      "progress-evaluation-record-2/psolve-refusals-over-fallbacks": v2Solve((e) => {
+        for (const c of [e.games[0].solve, e.matches[0].solve.counts]) c.belief_refusals = [{ key: "a", count: 1 }];
+      }),
+      "progress-evaluation-record-2/psolve-control-without-solve": v2SolveControl((e) => {
+        e.matches[0].match_id = "self-no-solve-argmax";
+        delete e.matches[0].solve;
+        e.games.forEach((g: any) => ((g.match_id = "self-no-solve-argmax"), delete g.solve));
+        delete e.plan.preview_solve_budget_ms;
+      }),
+      "progress-evaluation-record-2/psolve-control-row-missing": v2SolveControl((e) => delete e.games[0].opponent_solve),
+      "progress-evaluation-record-2/psolve-control-solves": v2SolveControl((e) => {
+        e.games[0].opponent_solve.solved = 1;
+        e.matches[0].opponent_solve.counts.solved += 1;
+      }),
+      "progress-evaluation-record-2/psolve-control-other-identity": v2SolveControl((e) => (e.matches[0].opponent_solve.identity_hash = hexOf("d"))),
+      "progress-evaluation-record-2/psolve-control-mode-differs": v2SolveControl((e) => (e.matches[0].opponent.mode = "sample")),
+      "progress-evaluation-record-2/psolve-control-counts-on-baseline": v2Solve((e) => (e.matches[0].opponent_solve = { identity_hash: solveHash, counts: e.matches[0].solve.counts })),
+      "progress-evaluation-record-2/psolve-with-search": v2Solve((e) => {
+        e.matches[0].search = { identity_hash: searchHash, counts: sumSearchCounts([searchCountsOf(1)]) };
+      }),
+      "progress-game-record/psolve-decisions-differ": shortSolve((g) => (g.solve.counts.decisions += 5)),
+      "progress-game-record/psolve-control-same-seat": shortSolve((g) => (g.opponent_solve.seat = "p1")),
+      "progress-game-record/psolve-control-other-identity": shortSolve((g) => (g.opponent_solve.identity_hash = hexOf("d"))),
+      "progress-game-record/psolve-control-without-solve": shortSolve((g) => delete g.solve),
+      "progress-game-record/psolve-control-solves": shortSolve((g) => (g.opponent_solve.counts.solved = 1)),
       "progress-game-record/baseline-seat-wrong": shortDamage((g) => (g.baseline.seat = "p1")),
       "progress-game-record/baseline-missing": shortDamage((g) => delete g.baseline),
       "progress-game-record/baseline-decisions-differ": shortDamage((g) => (g.baseline.counts.decisions += 5)),

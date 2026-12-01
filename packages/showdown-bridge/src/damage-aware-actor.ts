@@ -20,15 +20,26 @@
 // holds no opponent team, omniscient log, hidden verdict or seed (`runner.ts`); the probe takes only
 // a query read from declared sets and state.
 
-import { createInterpreter, type PublicFlag, type PublicInterpreter, type PublicMon, type PublicState, readerSha256 } from "@areneon/public-state";
+import { createInterpreter, type PublicFlag, type PublicInterpreter, type PublicMon, type PublicState, readerSha256, type WorldFacts, type WorldFactsData, WorldFactsReader } from "@areneon/public-state";
 import { actorRule, NoCandidateError } from "./actor-rule.ts";
+import { candidateFeatures2 } from "./candidate-features-2.ts";
+import { candidateFeaturesOutcome, declarerOf } from "./candidate-features-outcome.ts";
+import type { HistoryDeclarer } from "./candidate-history.ts";
+import type { PlayerChannel } from "./observation.ts";
+import type { SituationRows } from "./situation.ts";
+import { type FeatureConfigs, type FeatureMemo, FeatureBuildError, type OutcomeSetup } from "./candidate-features.ts";
+import { avoidFailingStalls, type PartSuccess, partSuccess, scaled } from "./damage-aware-success.ts";
 import { parseJointChoice, type SlotPart } from "./damage-aware-choice.ts";
+import { situationalScore, stallCharge, stallThreat } from "./damage-aware-situational.ts";
+import { classifySlot } from "./situation.ts";
+import { playerChannel } from "./player-channel.ts";
+import { sheetRegimeOf } from "./team-sheet-binding.ts";
 import { type AssumedSet, AssumedSetError, buildWorldAssumedSet, WorldMismatchError } from "./damage-aware-assumed-set.ts";
 import type { AnyDamageAwareConfig } from "./damage-aware-config.ts";
 import { BELIEF_DEFECTS, type BeliefWorldsPort, refusalCode, type WorldLike, worldsStream } from "./damage-aware-worlds.ts";
 import { type DamageAwareIdentity, damageAwareIdentity, damageAwareIdentityHash, damageAwarePolicyId } from "./damage-aware-identity.ts";
 import { actsBefore, canKnockOut, damageValue, discounted, PPM, type SpeedOrderAnswer } from "./damage-aware-score.ts";
-import { array, DamageAwareError, damageView, type Foe, foesHit, isRandomFoe, object, type OwnSlot, ProbeRefusal, ReaderGap, text } from "./damage-aware-view.ts";
+import { array, DamageAwareError, damageView, type Foe, foesHit, isRandomFoe, object, type OwnSlot, type ProbeMemo, ProbeRefusal, ReaderGap, text } from "./damage-aware-view.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { resolveFormat } from "./formats.ts";
 import { type MechanicsConfig } from "./mechanics-config.ts";
@@ -37,7 +48,7 @@ import { type ParsedMechanicsQuery } from "./mechanics-query.ts";
 import { randomBelow, type RandomLegalState, randomLegal } from "./random-legal.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import type { RulesSnapshot } from "./rules.ts";
-import type { Actor, ActorContext, Player, RequestRecord } from "./runner.ts";
+import { type Actor, type ActorContext, declareReadsLegal, type Player, type RequestRecord } from "./runner.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
 export { DamageAwareError };
@@ -92,7 +103,57 @@ export interface DamageAwareReport {
   counts: DamageAwareCounts;
   /** Present for `damage-aware@v2` only; v1's report has no such key. */
   belief?: BeliefCounts;
+  /** Present for `damage-aware@v4` and `@v5` (not a stored count): what its situational part could not score. */
+  situational?: SituationalCounts;
+  /** Present for `damage-aware@v5` only (not a stored count): what its success scaling read. */
+  success?: SuccessCounts;
 }
+
+/**
+ * The counts a report hands to the closed records (`BaselineCounts`): the view's `causes` table (`probe-outcome/1` runs that ended in a
+ * refusal or `history_unknown`, by cause, #1353) is a diagnostic of the feature builder like `success`, not a stored count, so it stays out (#1379).
+ */
+function storedCounts(counts: DamageAwareCounts): DamageAwareCounts {
+  const copy: DamageAwareCounts & { causes?: unknown } = { ...counts };
+  delete copy.causes;
+  return copy;
+}
+
+/** What `damage-aware@v5` reports beside the nine counts. Integers. */
+export interface SuccessCounts {
+  /** Move parts scaled by a computed success chance. */
+  parts_scaled: number;
+  /** Move parts with no reading (no outcome row, or an `unsupported` one): counted as certain. */
+  parts_unread: number;
+  /** Stalling parts of Threatened slots whose chosen branch had no computed outcome (the history was unknown or the row unsupported): their situational value is 0, as v4's was with no facts. */
+  stall_unread: number;
+  /** `damage-aware@v6` only: stalling parts of Threatened slots charged a failure cost (distinct parts per request). */
+  stall_charged?: number;
+  /** `damage-aware@v7` only: requests where a failing-chance stall candidate was left out of a tie for the best score or of the all-zero fallback (not stored). */
+  stall_tie_avoided?: number;
+  /** Candidates left out of the choice because a part of them cannot work in any branch (while another candidate existed). */
+  dead_candidates: number;
+  /** Requests where the best total was shared and the higher summed success chance decided. */
+  chance_ties: number;
+}
+
+/** What `damage-aware@v4` reports beside the nine counts. Integers. */
+export interface SituationalCounts {
+  /** Threatened slots with a stalling move offered whose Protect streak was unknown (the world facts were unavailable): the move was not scored. Always 0 for v5, which reads no streak. */
+  protect_no_facts: number;
+}
+
+/** One candidate's score: the sum of its parts' values (v5: scaled by their success chances), the summed chance of its parts (PPM for a part that is not a move) and whether a part of it cannot work in any branch. */
+interface Scored {
+  total: number;
+  chance: number;
+  dead: boolean;
+  /** v7: a part is a stalling move whose computed success chance is below certain. */
+  failing: boolean;
+  pending: boolean;
+}
+
+type SituationalWeights = { switch_value_ppm: number; protect_value_ppm: number };
 
 export type DamageAwareActor = Actor & { report(): DamageAwareReport };
 
@@ -115,6 +176,10 @@ export interface DamageAwareOptions {
   /** Test seams: the probe (default `probeMechanics`) and the random draws (default the `random-legal` stream's). */
   probe?: (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome;
   random?: { below: typeof randomBelow; legal: typeof randomLegal };
+  /** The world facts' engine data (the stall moves); required by a record with `situational` weights (v4, v5) and refused for any other. v5 reads only the stall list: the engine's chance replaces the Protect streak. */
+  facts_data?: WorldFactsData;
+  /** The `probe-outcome/1` record (and, optionally, the history facts' engine data); required by a record with `success_scaling` (v5) and refused for any other. Its `mechanics` must list `move_outcome` (`withMoveOutcome`). */
+  outcome?: OutcomeSetup;
   /** Test seam (v1 only): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
   assume?: (mon: PublicMon) => AssumedSet;
 }
@@ -153,12 +218,26 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   const manifest = resolveFormat(engine, config.format_id, snapshot).manifest;
   // A policy id that names a record version (`v1`, `v2-x`) must be the version of the record the actor plays: a v1 record never plays as damage-aware@v2.
   // A v1-shaped record that selects the engine's target convention (`target_convention: "engine"`) is `damage-aware@v3` (#1180); one without it is `v1`.
-  const recordVersion = v1?.target_convention === "engine" ? "3" : String(config.schema_version);
+  // A record with `situational` weights is `damage-aware@v4` (#1329); it must also select the engine convention (the reader says so).
+  const situational = v1?.situational ?? null;
+  if (situational !== null && v1?.target_convention !== "engine") throw new DamageAwareError("a record with situational weights selects the engine's target convention");
+  if (situational !== null && options.facts_data === undefined) throw new DamageAwareError("a record with situational weights needs the world facts' engine data (the stall moves)");
+  if (situational === null && options.facts_data !== undefined) throw new DamageAwareError("only a record with situational weights takes the world facts' engine data");
+  const scaling = v1?.success_scaling !== undefined;
+  if (scaling && situational === null) throw new DamageAwareError("a record with success scaling carries the situational weights");
+  if (scaling && options.outcome === undefined) throw new DamageAwareError("a record with success scaling needs the probe-outcome record");
+  if (!scaling && options.outcome !== undefined) throw new DamageAwareError("only a record with success scaling takes the probe-outcome record");
+  if (scaling && !mechanics.scope.query_kinds.some((entry) => entry.kind === "move_outcome")) throw new DamageAwareError("a record with success scaling needs a mechanics config that lists move_outcome in scope");
+  const charging = v1?.stall_failure_cost !== undefined;
+  if (charging && !scaling) throw new DamageAwareError("a record with a stall failure cost carries success scaling");
+  const avoiding = v1?.stall_tie_break !== undefined;
+  if (avoiding && !charging) throw new DamageAwareError("a record with a stall tie break carries a stall failure cost");
+  const recordVersion = avoiding ? "7" : charging ? "6" : scaling ? "5" : situational !== null ? "4" : v1?.target_convention === "engine" ? "3" : String(config.schema_version);
   const commit = options.commit ?? `v${recordVersion}`;
   const named = /^v(\d+)(?:-|$)/.exec(commit);
   if (named !== null ? named[1] !== recordVersion : v2 !== null) throw new DamageAwareError("the policy id names another record version than the record the actor plays");
   const policy_id = damageAwarePolicyId(commit);
-  const identity = damageAwareIdentity({ config, mechanics, manifest, reader_sha256: readerSha256(), ...(worlds === undefined ? {} : { belief_identity_hash: worlds.identity_hash }) });
+  const identity = damageAwareIdentity({ config, mechanics, manifest, reader_sha256: readerSha256(), ...(worlds === undefined ? {} : { belief_identity_hash: worlds.identity_hash }), ...(options.outcome === undefined ? {} : { outcome_config: options.outcome.config }) });
   const identity_hash = damageAwareIdentityHash(identity);
   const counts: DamageAwareCounts = {
     decisions: 0, preview_decisions: 0, scored_decisions: 0, queries: 0, probe_runs: 0,
@@ -172,14 +251,30 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   // Every line this game's reader flagged, in channel order (the belief refuses while any is on record).
   const flagList: PublicFlag[] = [];
   // Probe results by query hash: a pure function of the query on a pin and config, so a memo changes no answer.
-  const view = damageView({ engine, vocabulary, config, v1, mechanics, snapshot, data_class, probe, counts, memo: new Map(), engine_targets: v1?.target_convention === "engine", ...(options.assume === undefined ? {} : { assume: options.assume }) });
+  // v4 only: this game's world facts (the Protect streak) and the feature memo its `probe-damage/2` reading shares across decisions.
+  const stall = new Set(options.facts_data?.stall_moves ?? []);
+  let factsReader: WorldFactsReader | null = null;
+  let factsFed = 0;
+  // The world facts before the request being answered (feed all but its own line, read, then feed it); null when the facts reader refused.
+  let facts: WorldFacts | null = null;
+  const situationalCounts: SituationalCounts = { protect_no_facts: 0 };
+  const successCounts: SuccessCounts = { parts_scaled: 0, parts_unread: 0, dead_candidates: 0, chance_ties: 0, stall_unread: 0, ...(v1?.stall_failure_cost === undefined ? {} : { stall_charged: 0 }), ...(v1?.stall_tie_break === undefined ? {} : { stall_tie_avoided: 0 }) };
+  // v5 only: the history the player's own channel declares in every damage and speed-order query of the request being answered.
+  let currentHistory: HistoryDeclarer | null = null;
+  // The feature reading shares the actor's probe memo and counts (a memo keyed by query hash changes no answer), so a query is asked once.
+  const probeMemo: ProbeMemo = new Map();
+  const featureMemo: FeatureMemo = { results: probeMemo, counts };
+  const view = damageView({ engine, vocabulary, config, v1, mechanics, snapshot, data_class, probe, counts, memo: probeMemo, engine_targets: v1?.target_convention === "engine", ...(scaling ? { history: (sides: Parameters<HistoryDeclarer>[0]) => {
+        if (currentHistory === null) throw new DamageAwareError("a success-scaled query was asked before the request's history was declared");
+        return currentHistory(sides);
+      } } : {}), ...(options.assume === undefined ? {} : { assume: options.assume }) });
   const { dex, query, damageOf, combatant, field, ownSlots, assumedFor, statusBlocked, foesOf } = view;
 
   /**
    * The score of every legal choice of one request, in the legal set's order, against the foes `foesNow`
    * gives (built on first use). Throws `AssumedSetError` for the caller's fallback.
    */
-  function scoreChoices(request: RequestRecord, state: PublicState, own: readonly OwnSlot[], foesNow: () => Foe[]): number[] {
+  function scoreChoices(request: RequestRecord, state: PublicState, own: readonly OwnSlot[], foesNow: () => Foe[], extra?: (slot: number, part: SlotPart) => number, success?: (slot: number, part: Extract<SlotPart, { kind: "move" }>) => PartSuccess, failure?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => number, failing?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => boolean): Scored[] {
     const body = object(request.request, "request");
     const active = array(body.active, "active");
     const scores = new Map<string, number>();
@@ -246,7 +341,25 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
     return (request.legal as NonNullable<RequestRecord["legal"]>).choices.map((choice) => {
       const parts = parseJointChoice(choice);
       if (parts.length !== active.length) throw new DamageAwareError("a choice has a different number of parts than the request has active Pokemon");
-      return parts.reduce((sum, part, slot) => sum + (part.kind === "move" ? moveScore(slot, part) : 0), 0);
+      let total = 0;
+      let chance = 0;
+      let dead = false;
+      let stalls = false;
+      parts.forEach((part, slot) => {
+        const value = (part.kind === "move" ? moveScore(slot, part) : 0) + (extra?.(slot, part) ?? 0);
+        if (success === undefined || part.kind !== "move") {
+          total += value;
+          chance += PPM;
+          return;
+        }
+        // v5: the part's value times the engine's chance that it works (the same chance breaks ties, a part that cannot work in any branch is dead).
+        const read = success(slot, part);
+        total += scaled(value, read.ppm) - (failure?.(slot, part, read) ?? 0);
+        chance += read.ppm;
+        dead ||= read.dead;
+        stalls ||= failing?.(slot, part, read) ?? false;
+      });
+      return { total, chance, dead, failing: stalls, pending: (request.legal as NonNullable<RequestRecord["legal"]>).pending.includes(choice) };
     });
   }
 
@@ -259,11 +372,158 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
     return (request.legal as NonNullable<RequestRecord["legal"]>).choices[pick] as string;
   }
 
+  /**
+   * v5: the best total among the candidates that can work (a candidate with a part that cannot work in any branch is left out while
+   * another candidate exists), the higher summed success chance deciding a shared best total, then the legal set's order.
+   */
+  function bestScored(request: RequestRecord, scored: readonly Scored[]): string {
+    const choices = (request.legal as NonNullable<RequestRecord["legal"]>).choices;
+    const living = scored.some((entry) => !entry.dead);
+    const eligible = scored.map((entry, index) => ({ entry, index })).filter(({ entry }) => !living || !entry.dead);
+    successCounts.dead_candidates += scored.length - eligible.length;
+    const top = eligible.reduce((best, item) => (item.entry.total > best ? item.entry.total : best), -Infinity);
+    const tied = eligible.filter((item) => item.entry.total === top);
+    // v7: a failing-chance stall never wins a tie (or the all-zero fallback) while a tied candidate that is neither failing nor pending exists.
+    const pool = avoiding ? avoidFailingStalls(tied, (item) => item.entry) : tied;
+    if (pool.length < tied.length) (successCounts.stall_tie_avoided as number) += 1;
+    const pick = pool.reduce((best, item) => (item.entry.chance > best.entry.chance ? item : best), pool[0] as (typeof pool)[number]);
+    if (pick !== pool[0]) successCounts.chance_ties += 1;
+    return choices[pick.index] as string;
+  }
+
   /** v1: score one request's candidates on the record's assumed sets. Throws `AssumedSetError` for the caller's fallback. */
-  function score(request: RequestRecord, state: PublicState, team: readonly Readonly<PokemonSet>[]): string {
+  function score(request: RequestRecord, state: PublicState, team: readonly Readonly<PokemonSet>[], context: ActorContext): string {
     let foes: Foe[] | null = null;
     const foesNow = (): Foe[] => (foes ??= foesOf(state, (mon) => assumedFor(mon, state)));
-    return best(request, scoreChoices(request, state, ownSlots(request.request, state, team), foesNow));
+    if (scaling) {
+      const { extra, success, failure, failing } = successPart(request, team, context, state, foesNow, situational as SituationalWeights);
+      return bestScored(request, scoreChoices(request, state, ownSlots(request.request, state, team), foesNow, extra, success, failure, failing));
+    }
+    const extra = situational === null ? undefined : situationalPart(request, team, context, situational);
+    return best(request, scoreChoices(request, state, ownSlots(request.request, state, team), foesNow, extra).map((entry) => entry.total));
+  }
+
+  /**
+   * v4: the situational value of each slot part (a switch out of a Threatened slot to a safe bench Pokemon, a stalling move by a
+   * Threatened slot), read from the `probe-damage/2` arrays of this request: the same threats, speed relations and priorities,
+   * on the same assumed opponent sets, that the situational diagnostic classifies by. A request the builder cannot read throws
+   * the builder's refusal, which `decide` turns into the `actor-rule` candidate and a count.
+   */
+  function situationalPart(request: RequestRecord, team: readonly Readonly<PokemonSet>[], context: ActorContext, weights: { switch_value_ppm: number; protect_value_ppm: number }): (slot: number, part: SlotPart) => number {
+    const legal = request.legal as NonNullable<RequestRecord["legal"]>;
+    const channel = ownChannel(context);
+    const features = candidateFeatures2(
+      engine,
+      { vocabulary, config: v1 as NonNullable<typeof v1>, mechanics, snapshot, data_class, probe, ...(options.assume === undefined ? {} : { assume: options.assume }) },
+      channel,
+      team,
+      legal.choices.map((choice) => ({ choice, pending: legal.pending.includes(choice) })),
+      featureMemo,
+    );
+    const active = array(object(request.request, "request").active, "active");
+    const streaks = streaksNow(active.length);
+    const moveId = (slot: number, index: number): string | null => {
+      // a missing entry is "not a stalling move", as in the situational diagnostic
+      const moves = (active[slot] as { moves?: unknown } | undefined)?.moves;
+      const id = Array.isArray(moves) ? (moves[index - 1] as { id?: unknown } | undefined)?.id : undefined;
+      return typeof id === "string" ? id : null;
+    };
+    const unknown = new Set<number>();
+    return (slot, part) => {
+      if (part.kind === "move" && streaks[slot] === null && !unknown.has(slot) && stall.has(moveId(slot, part.index) ?? "") && classifySlot(features, slot).situation === "threatened") {
+        unknown.add(slot);
+        situationalCounts.protect_no_facts += 1;
+      }
+      return situationalScore({ rows: features, streaks, stall, moveId, weights }, slot, part);
+    };
+  }
+
+  /** The player's own channel as the observation reader takes it; a channel it refuses is the state reader's limit: the `actor-rule` candidate, counted as a reader fallback. */
+  function ownChannel(context: ActorContext): PlayerChannel {
+    try {
+      return playerChannel({ schema_version: 1, data_class, player: context.player, lines: context.channel }, sheetRegimeOf(engine.commit, config.format_id));
+    } catch {
+      throw new FeatureBuildError("reader_flagged");
+    }
+  }
+
+  /**
+   * v5: the history of the player's own channel is declared in every damage and speed-order query of this request, the `probe-outcome/1`
+   * arrays (threats, speeds, priorities, outcomes) are read for it, and the two hooks of `scoreChoices` come back: the situational value
+   * of a part (no Protect streak rule: the engine's chance scales it) and the part's success chance, under the branch of the targeted foe's
+   * first revealed damaging move (else the `switch` branch). Throws the builder's refusal like `situationalPart`.
+   */
+  function successPart(request: RequestRecord, team: readonly Readonly<PokemonSet>[], context: ActorContext, state: PublicState, foesNow: () => Foe[], weights: SituationalWeights): { extra: (slot: number, part: SlotPart) => number; success: (slot: number, part: Extract<SlotPart, { kind: "move" }>) => PartSuccess; failure?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => number; failing?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => boolean } {
+    const setup = options.outcome as OutcomeSetup;
+    const legal = request.legal as NonNullable<RequestRecord["legal"]>;
+    const channel = ownChannel(context);
+    const configs: FeatureConfigs = { vocabulary, config: v1 as NonNullable<typeof v1>, mechanics, snapshot, data_class, probe, outcome: setup, ...(options.assume === undefined ? {} : { assume: options.assume }) };
+    currentHistory = declarerOf(engine, configs, setup, channel);
+    const features = candidateFeaturesOutcome(engine, configs, channel, team, legal.choices.map((choice) => ({ choice, pending: legal.pending.includes(choice) })), featureMemo);
+    // the widened reason of an `unsupported` row is never read by the situation (an unsupported row never threatens)
+    const rows = features as unknown as SituationRows;
+    const active = array(object(request.request, "request").active, "active");
+    const moveId = (slot: number, index: number): string | null => {
+      const moves = (active[slot] as { moves?: unknown } | undefined)?.moves;
+      const id = Array.isArray(moves) ? (moves[index - 1] as { id?: unknown } | undefined)?.id : undefined;
+      return typeof id === "string" ? id : null;
+    };
+    const known = new Map<string, PartSuccess>();
+    const unreadStall = new Set<string>();
+    const chargedStall = new Set<string>();
+    const success = (slot: number, part: Extract<SlotPart, { kind: "move" }>): PartSuccess => {
+      const key = `${slot}/${part.index}/${part.target}/${part.mega}`;
+      let read = known.get(key);
+      if (read === undefined) {
+        const foes = foesNow();
+        const aimed = part.target !== null && part.target > 0 ? foes.find((foe) => foe.loc === part.target) : [...foes].sort((a, b) => a.loc - b.loc)[0];
+        const revealed = aimed?.assumed.revealed_moves.map((id) => view.dex.moves.get(id)).find((move) => move.exists && move.category !== "Status");
+        read = partSuccess(features.outcomes, { slot, move: part.index, target: part.target, mega: part.mega }, revealed === undefined ? null : revealed.id);
+        if (read.known) successCounts.parts_scaled += 1;
+        else successCounts.parts_unread += 1;
+        known.set(key, read);
+      }
+      return read;
+    };
+    return {
+      // An unread outcome never raises a stalling part's value: with no computed row for the chosen branch (unknown history) the Protect value is 0, v4's fail-safe.
+      extra: (slot, part) => {
+        const value = situationalScore({ rows, streaks: null, stall, moveId, weights }, slot, part);
+        if (value === 0 || part.kind !== "move" || success(slot, part).known) return value;
+        const key = `${slot}/${part.index}`;
+        if (!unreadStall.has(key)) {
+          unreadStall.add(key);
+          successCounts.stall_unread += 1;
+        }
+        return 0;
+      },
+      success,
+      // v7: a stalling part (the engine's stall list) with a computed chance below certain makes its candidate a failing stall (E-22.8.1).
+      ...(!avoiding ? {} : { failing: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess): boolean => read.known && read.ppm < PPM && stall.has(moveId(slot, part.index) ?? "") }),
+      // v6: a stalling part of a Threatened slot with a computed chance also gives back the hit it avoids when it fails (E-22.6.1).
+      ...(!charging
+        ? {}
+        : {
+            failure: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess): number => {
+              const id = moveId(slot, part.index);
+              if (!read.known || id === null || !stall.has(id)) return 0;
+              const threat = stallThreat(rows, slot, config.scoring.ko_weight_ppm);
+              if (threat === 0) return 0;
+              const charge = stallCharge(threat, read.ppm);
+              const key = `${slot}/${part.index}/${part.target}/${part.mega}`;
+              if (charge > 0 && !chargedStall.has(key)) {
+                chargedStall.add(key);
+                (successCounts.stall_charged as number) += 1;
+              }
+              return charge;
+            },
+          }),
+    };
+  }
+
+  /** The world facts' Protect streak of each own active slot at this request; null where the facts are unavailable (a refusal of the facts reader). */
+  function streaksNow(slots: number): (number | null)[] {
+    return Array.from({ length: slots }, (_, slot) => facts?.own.active[String.fromCharCode(97 + slot)]?.protect_streak ?? null);
   }
 
   /**
@@ -303,7 +563,7 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
         counted.contradicted_worlds += 1;
         continue;
       }
-      scoreChoices(request, state, own, () => foes).forEach((total, index) => {
+      scoreChoices(request, state, own, () => foes).forEach(({ total }, index) => {
         sums[index] = (sums[index] as number) + total;
       });
       used += 1;
@@ -340,6 +600,18 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
       }
     }
     fed = context.channel.length;
+    if (situational !== null && !scaling) {
+      const reader2 = (factsReader ??= new WorldFactsReader(context.player, options.facts_data as WorldFactsData));
+      const last = context.channel.length - 1;
+      for (; factsFed < last; factsFed++) reader2.feed(context.channel[factsFed] as string);
+      try {
+        facts = reader2.facts();
+      } catch {
+        facts = null;
+      }
+      if (factsFed === last) reader2.feed(context.channel[factsFed] as string);
+      factsFed = context.channel.length;
+    }
     return { flagged, state: reader.snapshot(), flags: flagList };
   }
 
@@ -370,11 +642,16 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
       return actorRule(legal);
     }
     try {
-      const choice = v2 === null ? score(request, state, context.team) : scoreWorlds(request, state, context.team, flags);
+      const choice = v2 === null ? score(request, state, context.team, context) : scoreWorlds(request, state, context.team, flags);
       counts.scored_decisions += 1;
       return choice;
     } catch (error) {
-      if (error instanceof ReaderGap) counts.reader_fallbacks += 1;
+      if (error instanceof FeatureBuildError) {
+        // v4's `probe-damage/2` reading could not be built for this request: the same three causes as the scorer's own, counted alike.
+        if (error.code === "assumed_set") counts.assumed_set_fallbacks += 1;
+        else if (error.code === "probe_refused") counts.probe_refusals += 1;
+        else counts.reader_fallbacks += 1;
+      } else if (error instanceof ReaderGap) counts.reader_fallbacks += 1;
       else if (error instanceof AssumedSetError) counts.assumed_set_fallbacks += 1;
       else if (error instanceof ProbeRefusal) counts.probe_refusals += 1;
       else if (!(error instanceof BeliefFallback)) throw error;
@@ -382,14 +659,16 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
     }
   }
 
-  const actor: Actor = (request, context) => decide(request, context);
+  const actor: Actor = declareReadsLegal((request, context) => decide(request, context), true);
   return Object.assign(actor, {
     report: (): DamageAwareReport => ({
       policy_id,
       identity,
       identity_hash,
-      counts: { ...counts },
+      counts: storedCounts(counts),
       ...(belief === null ? {} : { belief: { ...belief, refusals: { ...belief.refusals } } }),
+      ...(situational === null ? {} : { situational: { ...situationalCounts } }),
+      ...(scaling ? { success: { ...successCounts } } : {}),
     }),
   });
 }

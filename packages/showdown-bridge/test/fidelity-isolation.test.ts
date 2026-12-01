@@ -9,16 +9,25 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 
 /** What only the oracle (test/fidelity/oracle.ts) may name. */
-export const ORACLE_IDENTIFIERS = ["copyRandomState", "captureDecisions", "translateChoice", "stateDelta", "OracleSpec", "prng.clone("] as const;
+export const ORACLE_IDENTIFIERS = ["copyRandomState", "captureDecisions", "translateChoice", "stateDelta", "OracleSpec", "prng.clone(", "oracleRollout", "oracleValues", "foeChannelAt", "rolloutSeed"] as const;
 
 /** Files outside tests that may rebuild a battle from JSON: each forks a battle IT built (a scenario world or a probe clone), reviewed here. */
-export const FROM_JSON_ALLOWED = ["choice-judge.ts", "mechanics-damage.ts", "reply-model.ts", "search-turn.ts"];
-/** Files outside tests that may assign a battle's `prng`: the mechanics probes install their own recording source. */
-export const PRNG_ASSIGN_ALLOWED = ["mechanics-damage.ts", "mechanics-speed.ts", "search-turn.ts"];
+export const FROM_JSON_ALLOWED = ["choice-judge.ts", "mechanics-damage.ts", "mechanics-scenario.ts", "reply-model.ts", "search-turn.ts"];
+/** Files outside tests that may assign a battle's `prng`: the mechanics probes install their own recording source (mechanics-outcome.ts also replaces `hitStepAccuracy`, `moveHit` and `getRandomTarget` on its own scenario battle). */
+export const PRNG_ASSIGN_ALLOWED = ["battle-trace.ts", "mechanics-damage.ts", "mechanics-history.ts", "mechanics-outcome.ts", "mechanics-speed.ts", "search-turn.ts"];
+// battle-trace.ts (ADR-028 section 5 F0, ADR-030 G2, #1462): `installSource` puts the trace recorder's recording source (on a battle `runBattle`
+// plays, the engine's own generator underneath) or the battle backend's forcing source (on its own replay battle) in place; it copies no
+// random state from any battle, and battle-trace-isolation.test.ts keeps both off every evaluation, progress, private-test, sealed and A2 path.
+// mechanics-scenario.ts (#1453): `keptScenario` and `restoreScenario` rebuild a probe's OWN kept scenario start (the serialisation of a scenario battle the probe started itself), never a live battle.
+// mechanics-history.ts (ADR-022 E-22.5): `withStartDraws` wraps the PRNG of the probe's OWN scenario battle (never a live battle) in a Proxy that answers a declared
+// volatile's start handler at one end of its draws, and puts the scenario's source back afterwards; it copies no random state from any battle.
 // search-turn.ts (ADR-026 slice R): clones the search's OWN scenario world (a battle the world builder made, never the live battle) and installs
 // the declared per-world engine seed (`search-engine/1`, the harness's search stream) as its generator; it copies no random state from any battle.
 // hypothetical-preview.ts (ADR-029) forks no battle itself: it builds a Team Preview battle of its own and clones it only through search-turn.ts's `cloneWorld`,
 // so it needs no entry here; a direct `fromJSON` call there would be flagged by this scan.
+
+/** The S0 oracle's own identifiers, as whole words (not the substring "rollout"). */
+export const S0_ORACLE_WORDS = /\b(oracleRollout|oracleValues|foeChannelAt|rolloutSeed)\b/;
 
 export interface Finding {
   file: string;
@@ -71,6 +80,18 @@ describe("the fork oracle and the random-state copy are reachable only from test
     expect(index).not.toMatch(/fidelity|oracle/i);
   });
 
+  it("the S0 oracle tools (rollouts from the fork, the real opponent policy) live under test/ and no shipped file names them", () => {
+    for (const f of ["packages/team-dataset/test/s0/rollout.ts", "packages/team-dataset/test/s0/measure.ts", "packages/team-dataset/test/s0/s0-cli.ts"]) expect(statSync(join(ROOT, f)).isFile()).toBe(true);
+    const names = shipped().map((f) => relative(ROOT, f));
+    // the arithmetic and the cost sink ship (they read no oracle) and are inside the scan
+    for (const f of ["packages/showdown-bridge/src/s0-measures.ts", "packages/showdown-bridge/src/search-cost.ts", "packages/team-dataset/scripts/search-budget.ts"]) expect(names).toContain(f);
+    expect(names.some((n) => /(^|\/)test\/s0\//.test(n))).toBe(false);
+    const index = readFileSync(join(ROOT, "packages/showdown-bridge/src/index.ts"), "utf8");
+    // Whole words only: the index legitimately exports other things with "rollout" in their names (the Team Preview payoff table's leaf).
+    expect(index).not.toMatch(S0_ORACLE_WORDS);
+    expect(index).not.toMatch(/test\/s0\//);
+  });
+
   it("negative controls: the scan flags each way the oracle could leak into shipped code", () => {
     const clean = "export const x = 1;\n";
     expect(scanSource("src/a.ts", clean)).toEqual([]);
@@ -80,6 +101,11 @@ describe("the fork oracle and the random-state copy are reachable only from test
     expect(scanSource("src/choice-judge.ts", "Battle.fromJSON(x);")).toEqual([]);
     expect(scanSource("src/a.ts", "world.battle.prng = live.prng;").map((f) => f.what)).toEqual(["assigns a battle's random-number source"]);
     expect(scanSource("src/mechanics-speed.ts", "battle.prng = refusing;")).toEqual([]);
+    // The S0 words are whole-word matches: a planted S0 identifier is flagged, an unrelated name containing "rollout" is not.
+    expect(S0_ORACLE_WORDS.test("export { oracleRollout } from './x.ts';")).toBe(true);
+    expect(S0_ORACLE_WORDS.test("import { rolloutSeed } from './x.ts';")).toBe(true);
+    expect(S0_ORACLE_WORDS.test("export { payoffRollout, rolloutLeaf } from './preview-payoff.ts';")).toBe(false);
+    expect(scanSource("src/a.ts", "oracleValues(x);").map((f) => f.what)).toEqual(["names the oracle identifier oracleValues"]);
     // The world builder is in no allowlist: forking or copying there would be a finding.
     expect(scanSource("src/world-builder.ts", "x.prng = y;").length).toBe(1);
     expect(scanSource("src/world-builder.ts", "x.fromJSON(y);").length).toBe(1);

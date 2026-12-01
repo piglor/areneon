@@ -10,7 +10,15 @@ import time
 from pathlib import Path
 
 import pytest
-from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest, _descendants
+from areneon_ml.loop.play import (
+    MemberPair,
+    NodePlayer,
+    PlayError,
+    PlayRequest,
+    PopulationCalibrationRequest,
+    PopulationPlayRequest,
+    _descendants,
+)
 
 # "node" here is Python and the "scripts" are small Python programs, so the arguments the
 # player builds can be seen without a Node install; the real scripts run in the end-to-end test.
@@ -58,6 +66,54 @@ def test_play_passes_the_whole_request_and_the_run_as_flags(tmp_path: Path) -> N
         "--worker-python": "/venv/python",
         "--out": str(tmp_path / "work"),
     }
+
+
+def test_play_population_passes_a_member_flag_per_member_and_no_pair_flags(tmp_path: Path) -> None:
+    """The worker and process counts go to the play script only when they are not 1 (#1333)."""
+    out = tmp_path / "args.json"
+    script = f"import sys, json; open({str(out)!r}, 'w').write(json.dumps(sys.argv[1:]))"
+    members = (
+        MemberPair("m0", "policy:" + "1" * 64, "a" * 64, "b" * 64),
+        MemberPair("m1", "policy:" + "2" * 64, "c" * 64, "d" * 64),
+    )
+    chosen = player(tmp_path, "", script)
+    NodePlayer(**{**chosen.__dict__, "policy_workers": 3, "game_processes": 2}).play_population(
+        PopulationPlayRequest(2, members, tmp_path / "work")
+    )
+    argv = json.loads(out.read_text())
+    assert [argv[i + 1] for i, a in enumerate(argv) if a == "--member"] == [
+        f"m0,{'a' * 64},{'b' * 64},policy:{'1' * 64}",
+        f"m1,{'c' * 64},{'d' * 64},policy:{'2' * 64}",
+    ]
+    for absent in ("--policy-id", "--preview", "--battle"):
+        assert absent not in argv
+    flags = {a: argv[i + 1] for i, a in enumerate(argv) if a.startswith("--") and a != "--member"}
+    assert flags["--generation"] == "2"
+    assert flags["--out"] == str(tmp_path / "work")
+    assert flags["--policy-workers"] == "3"
+    assert flags["--game-processes"] == "2"
+    chosen.play_population(PopulationPlayRequest(2, members, tmp_path / "work"))
+    plain = json.loads(out.read_text())
+    assert "--policy-workers" not in plain
+    assert "--game-processes" not in plain
+
+
+def test_calibrate_population_plays_generation_zero_with_the_calibrate_flag(tmp_path: Path) -> None:
+    out = tmp_path / "args.json"
+    script = f"import sys, json; open({str(out)!r}, 'w').write(json.dumps(sys.argv[1:]))"
+    chosen = player(tmp_path, "", script)
+    NodePlayer(
+        **{**chosen.__dict__, "policy_workers": 3, "game_processes": 2}
+    ).calibrate_population(PopulationCalibrationRequest(tmp_path / "work"))
+    argv = json.loads(out.read_text())
+    assert "--calibrate" in argv
+    flags = {
+        a: argv[i + 1] for i, a in enumerate(argv) if a.startswith("--") and a != "--calibrate"
+    }
+    assert flags["--generation"] == "0"
+    assert flags["--out"] == str(tmp_path / "work")
+    for absent in ("--member", "--policy-id", "--preview", "--battle", "--policy-workers"):
+        assert absent not in argv
 
 
 def test_play_passes_worker_and_process_counts_only_when_not_one(tmp_path: Path) -> None:
@@ -222,3 +278,35 @@ def test_descendants_are_found_and_an_unreadable_proc_finds_none(
     finally:
         child.kill()
         child.wait()
+
+
+def test_the_batch_seam_flag_is_passed_only_when_asked(tmp_path: Path) -> None:
+    node, record = fake_node(tmp_path, '{"generation": 3}')
+    request = PlayRequest(3, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work")
+    base = player(tmp_path, "", "", node=node)
+    base.play(request)
+    assert "--batch-seam" not in record.read_text().splitlines()
+    seamed = NodePlayer(**{**base.__dict__, "batch_seam": True, "last_profile": {}})
+    seamed.play(request)
+    assert "--batch-seam" in record.read_text().splitlines()
+
+
+def test_the_profile_flag_is_passed_only_when_asked_and_its_line_is_kept(tmp_path: Path) -> None:
+    line = '{"profile": {"decisions": 4}}'
+    node, record = fake_node(tmp_path, "\n".join(['{"generation": 3}', "not json", line, "[1]"]))
+    request = PlayRequest(3, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work")
+    base = player(tmp_path, "", "", node=node)
+    base.play(request)
+    assert "--profile" not in record.read_text().splitlines()
+    assert base.last_profile == {}
+    profiled = NodePlayer(**{**base.__dict__, "profile": True, "last_profile": {}})
+    profiled.play(request)
+    assert "--profile" in record.read_text().splitlines()
+    assert profiled.last_profile == {"decisions": 4}
+    # A script that reports none leaves it empty, and a later call starts afresh.
+    quiet, _ = fake_node(tmp_path, "{}")
+    again = NodePlayer(
+        **{**profiled.__dict__, "node": quiet, "last_profile": profiled.last_profile}
+    )
+    again.play(request)
+    assert again.last_profile == {}

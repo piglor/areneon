@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs
 from areneon_ml.inspector.readers import InspectError
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import main
@@ -27,7 +28,7 @@ from areneon_ml.progress.stats import (
     match_pair_scores,
     pair_interval,
 )
-from areneon_ml.report import charts, page
+from areneon_ml.report import charts, page, situational
 from areneon_ml.report.command import inspector_links, report_run
 from areneon_ml.report.model import (
     GenerationFacts,
@@ -446,6 +447,142 @@ def test_a_changed_file_is_refused_by_the_manifest(tmp_path: Path) -> None:
         read_report_model(run_dir, None)
 
 
+def test_the_search_distillation_keys_are_read_together_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(search_labels=0, search_kl_before=0.0, search_kl_after=0.0)
+    assert read_train_report(raw).roles["battle"]["steps"] == raw["battle"]["steps"]
+    raw["battle"].update(search_labels=12, search_kl_before=0.25, search_kl_after=0.125)
+    read_train_report(raw)
+
+
+def test_the_imitation_keys_are_read_together_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(IMITATION)
+    read_train_report(raw)
+    raw["battle"].update(imitation_steps=0, imitation_coef_micro=0, imitation_top1_ppm=0)
+    read_train_report(raw)
+
+
+def test_the_shaping_keys_are_read_together_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(shaping_coef_micro=1_000_000, shaping_mean_abs_micro=1234)
+    read_train_report(raw)
+
+
+def test_the_aux_opponent_keys_are_read_per_head_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(
+        aux_action_steps=12, aux_action_loss=4.5, aux_action_top1=0.25, aux_action_masked=7
+    )
+    read_train_report(raw)  # one head alone is a valid report
+    raw["battle"].update(
+        aux_item_steps=0,
+        aux_item_loss=0.0,
+        aux_item_top1=0.0,
+        aux_item_masked=0,
+        aux_ability_steps=3,
+        aux_ability_loss=1.0,
+        aux_ability_top1=1.0,
+        aux_ability_masked=1,
+    )
+    read_train_report(raw)
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda r: r["battle"].update(aux_item_steps=5), "aux_item keys come together"),
+        (
+            lambda r: r["preview"].update(
+                aux_action_steps=5, aux_action_loss=1.0, aux_action_top1=0.5, aux_action_masked=0
+            ),
+            "aux_action keys come together",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_ability_steps=-1,
+                aux_ability_loss=1.0,
+                aux_ability_top1=0.5,
+                aux_ability_masked=0,
+            ),
+            "integer",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_action_steps=1, aux_action_loss=-1.0, aux_action_top1=0.5, aux_action_masked=0
+            ),
+            "cannot be negative",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_item_steps=1, aux_item_loss=1.0, aux_item_top1=1.5, aux_item_masked=0
+            ),
+            "between 0 and 1",
+        ),
+    ],
+)
+def test_a_malformed_aux_opponent_report_is_refused(edit: Any, message: str) -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    edit(raw)
+    with pytest.raises(InspectError, match=message):
+        read_train_report(raw)
+
+
+def test_the_aux_moves_keys_are_read_together_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(
+        aux_moves_steps=12, aux_moves_loss=4.5, aux_moves_top1=0.25, aux_moves_masked=7
+    )
+    read_train_report(raw)
+    raw["battle"].update(
+        aux_moves_steps=0, aux_moves_loss=0.0, aux_moves_top1=0.0, aux_moves_masked=0
+    )
+    read_train_report(raw)
+
+
+UNIFORM_KL = {
+    "uniform_kl": 0.5,
+    "uniform_kl_coef_micro": 10_000,
+    "uniform_kl_steps": 40,
+    "uniform_floor_ppm": 25_000,
+}
+
+
+def test_the_uniform_kl_keys_are_read_together_on_the_battle_role() -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    raw["battle"].update(UNIFORM_KL)
+    read_train_report(raw)
+    raw["battle"].update(uniform_kl=0.0, uniform_kl_coef_micro=0, uniform_kl_steps=0)
+    read_train_report(raw)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda r: r["battle"].update(uniform_kl=0.5), "uniform_kl keys come together"),
+        (lambda r: r["preview"].update(UNIFORM_KL), "uniform_kl keys come together"),
+        (lambda r: r["battle"].update({**UNIFORM_KL, "uniform_kl": -0.5}), "cannot be negative"),
+        (lambda r: r["battle"].update({**UNIFORM_KL, "uniform_kl_steps": -1}), "integer"),
+        (lambda r: r["battle"].update({**UNIFORM_KL, "uniform_floor_ppm": 1_000_001}), "at most"),
+    ],
+)
+def test_the_uniform_kl_keys_are_checked(change: Any, message: str) -> None:
+    raw = json.loads(json.dumps(TRAIN_REPORT))
+    change(raw)
+    with pytest.raises(InspectError, match=message):
+        read_train_report(raw)
+
+
+SEARCH_KLS = {"search_kl_before": 0.25, "search_kl_after": 0.125}
+IMITATION = {
+    "imitation_steps": 13,
+    "imitation_coef_micro": 100_000,
+    "imitation_ce_before": 1.5,
+    "imitation_ce_after": 1.25,
+    "imitation_top1_ppm": 400_000,
+}
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -465,6 +602,59 @@ def test_a_changed_file_is_refused_by_the_manifest(tmp_path: Path) -> None:
         (lambda r: r["battle"].update(anchor_kl=-0.1, anchor_beta_micro=5), "cannot be negative"),
         (lambda r: r["battle"].update(anchor_kl=True, anchor_beta_micro=5), "finite"),
         (lambda r: r["battle"].update(anchor_kl=0.1, anchor_beta_micro=-5), "integer"),
+        (lambda r: r["battle"].update(search_labels=3), "come together"),
+        (lambda r: r["battle"].update(shaping_coef_micro=5), "shaping keys come together"),
+        (lambda r: r["battle"].update(aux_moves_steps=5), "aux_moves keys come together"),
+        (
+            lambda r: r["preview"].update(
+                aux_moves_steps=5, aux_moves_loss=1.0, aux_moves_top1=0.5, aux_moves_masked=0
+            ),
+            "aux_moves keys come together",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_moves_steps=-1, aux_moves_loss=1.0, aux_moves_top1=0.5, aux_moves_masked=0
+            ),
+            "integer",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_moves_steps=1, aux_moves_loss=-1.0, aux_moves_top1=0.5, aux_moves_masked=0
+            ),
+            "cannot be negative",
+        ),
+        (
+            lambda r: r["battle"].update(
+                aux_moves_steps=1, aux_moves_loss=1.0, aux_moves_top1=1.5, aux_moves_masked=0
+            ),
+            "between 0 and 1",
+        ),
+        (
+            lambda r: r["preview"].update(shaping_coef_micro=5, shaping_mean_abs_micro=1),
+            "shaping keys come together",
+        ),
+        (
+            lambda r: r["battle"].update(shaping_coef_micro=5, shaping_mean_abs_micro=-1),
+            "integer",
+        ),
+        (lambda r: r["battle"].update(search_labels=-1, **SEARCH_KLS), "integer"),
+        (
+            lambda r: r["battle"].update(
+                search_labels=1, **{**SEARCH_KLS, "search_kl_after": -0.5}
+            ),
+            "cannot be negative",
+        ),
+        (
+            lambda r: r["battle"].update(
+                search_labels=1, **{**SEARCH_KLS, "search_kl_before": float("inf")}
+            ),
+            "finite",
+        ),
+        (lambda r: r["preview"].update(search_labels=1, **SEARCH_KLS), "come together"),
+        (lambda r: r["battle"].update(imitation_steps=3), "come together"),
+        (lambda r: r["preview"].update(IMITATION), "come together"),
+        (lambda r: r["battle"].update({**IMITATION, "imitation_steps": -1}), "integer"),
+        (lambda r: r["battle"].update({**IMITATION, "imitation_ce_after": -0.5}), "negative"),
     ],
 )
 def test_the_train_report_is_read_strictly(change: Any, message: str) -> None:
@@ -999,3 +1189,38 @@ def test_the_dashboard_shows_explained_variance_and_the_last_calibration(tmp_pat
     assert "0.3 to 0.4" in text
     assert "0.3500" in text
     assert "Diagnostic, not skill" in text
+
+
+# --- the situational move-use section (#1283) ---
+
+
+def test_situational_summary_is_shown_and_hashed(run: Path, tmp_path: Path) -> None:
+    raw = {
+        "format": situational.FORMAT,
+        "generation": 1,
+        "run_id": "r",
+        "pin": "x",
+        "games": [
+            {
+                "match_id": "m",
+                "game": g,
+                "pair": g >> 1,
+                "seats": {
+                    "p1": {"policy": "policy:aa", "counts": {"protect.safe.fresh.offered": 2}},
+                    "p2": {"policy": "actor-rule@v1", "counts": {}},
+                },
+            }
+            for g in range(4)
+        ],
+    }
+    summary = tmp_path / "summary.json"
+    summary.write_bytes(jcs(situational.summarise(raw, b_boot=20)))
+    out = tmp_path / "out" / "report.html"
+    report_run(run, None, out, None, summary)
+    text = out.read_text()
+    assert "Situational move-use" in text
+    assert situational.LABEL in text
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}")
+    with pytest.raises(ReportError, match="situational summary is unusable"):
+        report_run(run, None, tmp_path / "o2.html", None, bad)

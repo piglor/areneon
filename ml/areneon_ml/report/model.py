@@ -23,9 +23,10 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from areneon_contracts.contracts import sha256_hex
 
@@ -38,6 +39,7 @@ from areneon_ml.inspector.readers import (
     integer,
     read_generation,
     read_plan,
+    refuse_population,
 )
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
@@ -49,17 +51,24 @@ from areneon_ml.loop.league import (
 )
 from areneon_ml.loop.metrics import METRICS_DIR, MetricsError, metrics_path, read_run_metrics
 from areneon_ml.loop.records import family_label
+from areneon_ml.loop.sheet_counts import SheetCounts, read_sheet_counts
+from areneon_ml.loop.sheet_counts import total as sheet_total
 from areneon_ml.progress.ablation import ablation_summary
 from areneon_ml.progress.gap import play_mode_gap
 from areneon_ml.progress.modes import match_extra, match_stem
 from areneon_ml.progress.records import (
     ProgressRecordError,
+    is_open,
     preview_variant,
     read_progress_record,
 )
 from areneon_ml.progress.run import summary_of
+from areneon_ml.progress.team_sheets import team_sheets_view
 from areneon_ml.report.dominated import config_file, progress_diagnostics
 from areneon_ml.report.move_use import class_files
+
+if TYPE_CHECKING:
+    from areneon_ml.report.population import PopulationFacts
 
 NOT_RECORDED = "not recorded"
 ROLES = ("battle", "preview")
@@ -68,6 +77,12 @@ STEPS_KEYS = ("steps", "optimiser_steps")
 KL_STOP_KEYS = ("epochs_run", "kl_stopped")  # only when ppo.target_kl_micro is set (ADR-010 A1)
 VALUE_WARMUP_KEY = "value_warmup"  # only on a value warm-up update (ADR-019 section 4)
 ANCHOR_KEYS = ("anchor_kl", "anchor_beta_micro")  # only when ppo.anchor is set (ADR-019 section 4)
+#: Battle role only, and only under ppo.anchor.threatened (ADR-010 erratum A11.2).
+THREATENED_KEYS = (
+    "anchor_threatened_steps",
+    "anchor_kl_threatened",
+    "anchor_threatened_beta_micro",
+)
 ENTROPY_SCHEDULE_KEY = "entropy_coef_micro"  # only under a linear ppo.entropy_schedule (ADR-023)
 PREVIEW_BOOTSTRAP_KEY = "preview_bootstrap_micro"  # Preview only, when set (A4)
 TEMPERATURE_KEY = "temperature_ppm"  # only for a run that declares generation.play (ADR-023)
@@ -76,6 +91,30 @@ OPTIONAL_INTEGER_KEYS = (
     (PREVIEW_BOOTSTRAP_KEY, 0),
     (ENTROPY_SCHEDULE_KEY, 0),
     (TEMPERATURE_KEY, 1),
+)
+#: Battle role only, and only under ppo.search_distill (ADR-026 erratum E2, ADR-010 A10).
+SEARCH_KEYS = ("search_labels", "search_kl_before", "search_kl_after")
+#: Battle role only, and only under ppo.imitation (ADR-010 erratum A11.3).
+IMITATION_KEYS = (
+    "imitation_steps",
+    "imitation_coef_micro",
+    "imitation_ce_before",
+    "imitation_ce_after",
+    "imitation_top1_ppm",
+)
+#: Battle role only, and only under ppo.shaping (ADR-010 erratum A11.1).
+SHAPING_KEYS = ("shaping_coef_micro", "shaping_mean_abs_micro")
+#: Battle role only, and only under ppo.aux_moves (ADR-010 erratum A12.2).
+AUX_MOVES_KEYS = ("aux_moves_steps", "aux_moves_loss", "aux_moves_top1", "aux_moves_masked")
+#: Battle role only, and only under ppo.uniform_kl (ADR-010 erratum A14.1).
+UNIFORM_KL_KEYS = ("uniform_kl", "uniform_kl_coef_micro", "uniform_kl_steps", "uniform_floor_ppm")
+#: Battle role only, and only under ppo.aux_opponent (ADR-010 erratum A14.2): per head with a
+#: coefficient, its four keys together.
+AUX_OPPONENT_HEADS = ("action", "item", "ability")
+AUX_OPPONENT_KEYS = tuple(
+    f"aux_{head}_{key}"
+    for head in AUX_OPPONENT_HEADS
+    for key in ("steps", "loss", "top1", "masked")
 )
 VALUE_KEYS = ("explained_variance", "value_calibration")  # value-head diagnostics (ADR-010 A4)
 CALIBRATION_BINS = 10
@@ -90,6 +129,13 @@ TRAIN_ROLE_KEYS = (
             ENTROPY_SCHEDULE_KEY,
             PREVIEW_BOOTSTRAP_KEY,
             TEMPERATURE_KEY,
+            *SEARCH_KEYS,
+            *IMITATION_KEYS,
+            *SHAPING_KEYS,
+            *THREATENED_KEYS,
+            *AUX_MOVES_KEYS,
+            *UNIFORM_KL_KEYS,
+            *AUX_OPPONENT_KEYS,
             *VALUE_KEYS,
         }
     ),
@@ -157,6 +203,9 @@ class GenerationFacts:
     train: TrainFacts | None
     #: The RunMetrics record as stored; None when the generation has no metrics file.
     metrics: dict[str, Any] | None = None
+    #: The opponent sheet blocks the pair's seats built in the games, summed (None for a pair that
+    #: does not read ``opponent_sheet``), with E4's validity rule (``loop/sheet_counts``).
+    sheet: SheetCounts | None = None
 
 
 @dataclass(frozen=True)
@@ -208,6 +257,16 @@ class MatchFacts:
     stem: str = ""
     #: Anchor and previous-generation matches: the play-mode gap is not read from them.
     gap_note: str | None = None
+    #: A match of a pair that reads ``opponent_sheet``: the candidate seat's block counts summed
+    #: over the match (E4 point 5); None for every other match.
+    sheet: SheetCounts | None = None
+    #: A Team Preview solver match (ADR-029): the solver identity hash and the counts summed over
+    #: its games, and for a self-no-solve match the control's; None for every other match.
+    solve: dict[str, Any] | None = None
+    opponent_solve: dict[str, Any] | None = None
+    #: ``open`` for a match played in the engine's open-sheet format (ADR-027 section 5a); the
+    #: closed (target) format otherwise. The two are never pooled.
+    team_sheets: str = "closed"
 
 
 @dataclass(frozen=True)
@@ -235,6 +294,9 @@ class ProgressFacts:
     #: The statically dominated damaging-move rate (#1025, ADR-022 M2), as ``dominated_rates``
     #: returns it; None when the generation stores no game or the repository has no config.
     dominated: dict[str, Any] | None = None
+    #: The closed-versus-open row against the damage-aware baseline (``team_sheets_view``:
+    #: integers only, derived on display, never pooled); empty without open matches.
+    team_sheets: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -251,6 +313,21 @@ class ReportModel:
     looks: int | None = None
     #: The family label of a pair that reads a candidate feature set (ADR-022 §6); None otherwise.
     family: str | None = None
+    #: The situational move-use summary (#1283; ``report.situational.summarise``) given with
+    #: ``--situational``; None when none was given. Its file is among ``inputs``.
+    situational: dict[str, Any] | None = None
+    #: A population run's ladder facts (ADR-021 slice 11, ``report.population``); None for a
+    #: single-lineage run, which renders exactly as before.
+    population: PopulationFacts | None = None
+    #: ``generation.inference.max_batch`` of the run (ADR-028 section 2 F2): None for the default
+    #: batch 1. A batched run is not byte-reproducible and the page says so.
+    inference_max_batch: int | None = None
+    #: ``generation.inference.device`` of the run (ADR-030 step 4): ``"cuda"`` for a GPU worker,
+    #: None for the CPU; the page then names the device and shows the workers' device counts.
+    inference_device: str | None = None
+    #: A population run's progress roots: generation -> the member (``m<k>``) whose frozen pair
+    #: the generation's record evaluates (#1335); empty for a single-lineage run.
+    progress_members: dict[int, str] = field(default_factory=dict)
 
 
 def _json(path: Path) -> Any:
@@ -283,6 +360,99 @@ def _calibration(raw: object, role: str) -> tuple[tuple[int, float, float], ...]
     return tuple(bins)
 
 
+def _check_search_keys(values: dict[str, Any], role: str) -> None:
+    """The search-distillation keys come together, on the Battle role, with sane values."""
+    if not set(SEARCH_KEYS) & set(values):
+        return
+    if set(SEARCH_KEYS) - set(values) or role != "battle":
+        raise ReportError(f"{role} search_labels and both search KLs come together (Battle)")
+    integer(values["search_labels"], f"{role} search_labels")
+    for key in SEARCH_KEYS[1:]:
+        if _number(values[key], f"{role} {key}") < 0:
+            raise ReportError(f"{role} {key} is a KL divergence and cannot be negative")
+
+
+def _check_imitation_keys(values: dict[str, Any], role: str) -> None:
+    """The imitation keys come together, on the Battle role, with sane values."""
+    if not set(IMITATION_KEYS) & set(values):
+        return
+    if set(IMITATION_KEYS) - set(values) or role != "battle":
+        raise ReportError(f"{role} imitation keys come together (Battle)")
+    integer(values["imitation_steps"], f"{role} imitation_steps")
+    integer(values["imitation_coef_micro"], f"{role} imitation_coef_micro")
+    integer(values["imitation_top1_ppm"], f"{role} imitation_top1_ppm")
+    for key in ("imitation_ce_before", "imitation_ce_after"):
+        if _number(values[key], f"{role} {key}") < 0:
+            raise ReportError(f"{role} {key} is a cross-entropy and cannot be negative")
+
+
+def _check_shaping_keys(values: dict[str, Any], role: str) -> None:
+    """The shaping keys come together, on the Battle role, as non-negative integers."""
+    if not set(SHAPING_KEYS) & set(values):
+        return
+    if set(SHAPING_KEYS) - set(values) or role != "battle":
+        raise ReportError(f"{role} shaping keys come together (Battle)")
+    for key in SHAPING_KEYS:
+        integer(values[key], f"{role} {key}")
+
+
+def _check_aux_moves_keys(values: dict[str, Any], role: str) -> None:
+    """The move-reveal keys come together, on the Battle role; the top-1 share is within 0..1."""
+    if not set(AUX_MOVES_KEYS) & set(values):
+        return
+    if set(AUX_MOVES_KEYS) - set(values) or role != "battle":
+        raise ReportError(f"{role} aux_moves keys come together (Battle)")
+    integer(values["aux_moves_steps"], f"{role} aux_moves_steps")
+    integer(values["aux_moves_masked"], f"{role} aux_moves_masked")
+    if _number(values["aux_moves_loss"], f"{role} aux_moves_loss") < 0:
+        raise ReportError(f"{role} aux_moves_loss is a cross-entropy and cannot be negative")
+    if not 0 <= _number(values["aux_moves_top1"], f"{role} aux_moves_top1") <= 1:
+        raise ReportError(f"{role} aux_moves_top1 is a share between 0 and 1")
+
+
+def _check_uniform_kl_keys(values: dict[str, Any], role: str) -> None:
+    """The zero-avoiding keys come together, on the Battle role; the KL is not negative."""
+    if not set(UNIFORM_KL_KEYS) & set(values):
+        return
+    if set(UNIFORM_KL_KEYS) - set(values) or role != "battle":
+        raise ReportError(f"{role} uniform_kl keys come together (Battle)")
+    for key in UNIFORM_KL_KEYS[1:]:
+        integer(values[key], f"{role} {key}")
+    if _number(values["uniform_kl"], f"{role} uniform_kl") < 0:
+        raise ReportError(f"{role} uniform_kl is a KL divergence and cannot be negative")
+    if integer(values["uniform_floor_ppm"], f"{role} uniform_floor_ppm") > 1_000_000:  # noqa: PLR2004 - parts per million
+        raise ReportError(f"{role} uniform_floor_ppm is a share, at most 1,000,000")
+
+
+def _check_aux_opponent_keys(values: dict[str, Any], role: str) -> None:
+    """Each opponent head's four keys come together, on the Battle role."""
+    for head in AUX_OPPONENT_HEADS:
+        keys = {f"aux_{head}_{key}" for key in ("steps", "loss", "top1", "masked")}
+        if not keys & set(values):
+            continue
+        if keys - set(values) or role != "battle":
+            raise ReportError(f"{role} aux_{head} keys come together (Battle)")
+        integer(values[f"aux_{head}_steps"], f"{role} aux_{head}_steps")
+        integer(values[f"aux_{head}_masked"], f"{role} aux_{head}_masked")
+        if _number(values[f"aux_{head}_loss"], f"{role} aux_{head}_loss") < 0:
+            raise ReportError(f"{role} aux_{head}_loss is a cross-entropy and cannot be negative")
+        if not 0 <= _number(values[f"aux_{head}_top1"], f"{role} aux_{head}_top1") <= 1:
+            raise ReportError(f"{role} aux_{head}_top1 is a share between 0 and 1")
+
+
+def _check_threatened_keys(values: dict[str, Any], role: str) -> None:
+    if not set(THREATENED_KEYS) & set(values):
+        return
+    if set(THREATENED_KEYS) - set(values) or role != "battle" or "anchor_kl" not in values:
+        raise ReportError(
+            f"{role} the Threatened anchor keys come together, with the anchor (Battle)"
+        )
+    integer(values["anchor_threatened_steps"], f"{role} anchor_threatened_steps")
+    integer(values["anchor_threatened_beta_micro"], f"{role} anchor_threatened_beta_micro")
+    if _number(values["anchor_kl_threatened"], f"{role} anchor_kl_threatened") < 0:
+        raise ReportError(f"{role} anchor_kl_threatened is a KL divergence and cannot be negative")
+
+
 def read_train_report(raw: object) -> TrainFacts:
     """``train-report.json`` with closed key sets: both roles, each with exactly the known keys."""
     body = closed(raw, TRAIN_KEYS, "train-report.json")
@@ -305,6 +475,13 @@ def read_train_report(raw: object) -> TrainFacts:
         for key, minimum in OPTIONAL_INTEGER_KEYS:
             if key in values:
                 integer(values[key], f"{role} {key}", minimum)
+        _check_search_keys(values, role)
+        _check_imitation_keys(values, role)
+        _check_shaping_keys(values, role)
+        _check_threatened_keys(values, role)
+        _check_aux_moves_keys(values, role)
+        _check_uniform_kl_keys(values, role)
+        _check_aux_opponent_keys(values, role)
         if set(VALUE_KEYS) & set(values):
             if set(VALUE_KEYS) - set(values):
                 raise ReportError(f"{role} explained_variance and value_calibration come together")
@@ -346,10 +523,20 @@ def _tallies(
     return made.pop("self-play", Tally()), dict(sorted(made.items())), dict(sorted(causes.items()))
 
 
+def _sheet_total(games: Sequence[Any]) -> SheetCounts | None:
+    found = [g.sheet for g in games if g.sheet is not None]
+    return sheet_total(found) if found else None
+
+
 def _played_generation(
     number: int, path: Path, config: RunConfig, manifest_sha: str, inputs: dict[str, str]
 ) -> GenerationFacts:
     plan_raw = _json(path / "plan.json")
+    try:
+        refuse_population(plan_raw)
+        refuse_population(_json(path / "generation.json"))
+    except InspectError as exc:
+        raise ReportError(f"g{number:06d}: {exc}") from exc
     try:
         record: LeagueRunRecord = read_league_run_record(_json(path / "league-run.json"), config)
         check_generation_plan(record, plan_raw, config)
@@ -397,6 +584,7 @@ def _played_generation(
         baselines,
         causes,
         train,
+        sheet=_sheet_total(file.games),
     )
 
 
@@ -486,6 +674,10 @@ def _progress_facts(
                 match_extra(match) is not None,
                 match_stem(match),
                 summary.get("play_mode_gap"),
+                read_sheet_counts(match["sheet"]) if "sheet" in match else None,
+                match.get("solve"),
+                match.get("opponent_solve"),
+                "open" if is_open(match) else "closed",
             )
         )
     plan = record["plan"]
@@ -502,13 +694,51 @@ def _progress_facts(
         plan.get("evaluation_key"),
         play_mode_gap(record),
         dominated,
+        team_sheets_view(record) if any(is_open(m) for m in record["matches"]) else {},
     )
 
 
+@dataclass
+class MemberTie:
+    """What ties a population run's progress records to members (#1335).
+
+    ``manifests`` are the run's verified generation manifests; ``found`` is filled with the
+    member each progress generation evaluates.
+    """
+
+    manifests: dict[int, dict[str, Any]]
+    found: dict[int, str] = field(default_factory=dict)
+
+
+def _member_of(manifest: dict[str, Any], number: int, checkpoints: dict[str, str]) -> str:
+    """The member of a population generation whose frozen pair a progress record names.
+
+    The record names the pair by its checkpoint ids (``progress`` writes no member field), and the
+    generation's manifest says which member holds them: exactly one must.
+    """
+    held = manifest.get("members")
+    if not isinstance(held, dict) or not all(isinstance(e, dict) for e in held.values()):
+        raise ReportError(f"g{number:06d}: its manifest has no well-formed members")
+    found = [m for m, entry in held.items() if entry.get("checkpoints") == checkpoints]
+    if not found:
+        raise ReportError(f"g{number:06d}: the progress record's pair is no member's frozen pair")
+    if len(found) > 1:
+        raise ReportError(f"g{number:06d}: several members share this frozen pair")
+    return str(found[0])
+
+
 def read_progress_root(
-    root: Path, config: RunConfig, manifest_shas: dict[int, str], inputs: dict[str, str]
+    root: Path,
+    config: RunConfig,
+    manifest_shas: dict[int, str],
+    inputs: dict[str, str],
+    tie: MemberTie | None = None,
 ) -> dict[int, ProgressFacts]:
-    """Every committed generation of a progress root, verified against its manifest and the run."""
+    """Every committed generation of a progress root, verified against its manifest and the run.
+
+    For a population run pass ``tie``: each record is also tied to the member whose frozen pair of
+    that generation it names, stored in ``tie.found`` (#1335).
+    """
     found: dict[int, ProgressFacts] = {}
     for path in sorted(root.iterdir()):
         if path.name.startswith("."):
@@ -530,6 +760,8 @@ def read_progress_root(
             raise ReportError(f"{path.name}: its record is not of the run's committed generation")
         for name in ("progress.json", layout.MANIFEST):
             inputs[f"progress/{path.name}/{name}"] = sha256_hex((path / name).read_bytes())
+        if tie is not None:
+            tie.found[number] = _member_of(tie.manifests[number], number, record["checkpoints"])
         used, rates = progress_diagnostics(root, number, config, record)  # one pass, both
         if used is not None:
             for file in class_files(config.format_id):
@@ -550,7 +782,12 @@ def read_progress_root(
 
 
 def read_metrics(
-    run_dir: Path, config: RunConfig, numbers: list[int], inputs: dict[str, str]
+    run_dir: Path,
+    config: RunConfig,
+    numbers: list[int],
+    inputs: dict[str, str],
+    *,
+    population: bool = False,
 ) -> dict[int, dict[str, Any]]:
     """The run-metrics record of each generation that has one; none is estimated for the rest.
 
@@ -567,6 +804,8 @@ def read_metrics(
     for path in sorted(base.iterdir()):
         if path.name.startswith("."):
             continue  # a write that was interrupted
+        if population and path.name == "members" and path.is_dir() and not path.is_symlink():
+            continue  # a population run's per-member counts (report.population reads them)
         match = _METRICS_FILE.fullmatch(path.name)
         if match is None or not path.is_file() or path.is_symlink():
             raise ReportError(f"{METRICS_DIR}/{path.name} is not a metrics file of this run")
@@ -583,22 +822,40 @@ def read_metrics(
     return found
 
 
-def read_report_model(run_dir: Path, progress_dir: Path | None) -> ReportModel:
-    """Read ``run_dir`` (and ``progress_dir`` if given) read-only; refuse anything inconsistent."""
+def read_report_model(
+    run_dir: Path, progress_dir: Path | None, *, allow_pruned: bool = False
+) -> ReportModel:
+    """Read ``run_dir`` (and ``progress_dir`` if given) read-only; refuse anything inconsistent.
+
+    ``allow_pruned`` (``report --allow-pruned``) lets a generation older than the newest lack its
+    bulk files (``layout.prunable``); the newest is always verified whole.
+
+    A population run (ADR-021) is read by ``report.population``: the ladder view. A progress root
+    (``progress`` on the ladder top or a named member) is accepted for it when each generation's
+    record names exactly one member's frozen pair of that generation (#1335).
+    """
     if progress_dir is not None and not progress_dir.is_dir():
         raise ReportError("the progress directory does not exist")
-    config = read_run_dir_config(run_dir)
+    config = read_run_dir_config(run_dir, allow_population=True)
     refuse_non_public(config)
+    population = isinstance(config.raw.get("population"), dict)
     inputs: dict[str, str] = {layout.CONFIG: sha256_hex((run_dir / layout.CONFIG).read_bytes())}
     generations = []
     shas: dict[int, str] = {}
-    for number in generation_numbers(run_dir):
+    tie = MemberTie({}) if population else None
+    numbers = generation_numbers(run_dir)
+    for number in numbers:
         path = layout.generation_dir(run_dir, number)
         try:
-            layout.verify_generation(path, number)
+            verified = layout.verify_generation(
+                path, number, allow_pruned=allow_pruned and number < numbers[-1]
+            )
         except (layout.RunDirError, OSError, json.JSONDecodeError) as exc:
             raise ReportError(str(exc)) from exc
-        _check_synthetic(path, number)
+        if tie is not None:
+            tie.manifests[number] = verified
+        if not population:
+            _check_synthetic(path, number)
         shas[number] = sha256_hex((path / layout.MANIFEST).read_bytes())
         inputs[f"generations/g{number:06d}/{layout.MANIFEST}"] = shas[number]
         if number == 0:
@@ -607,11 +864,17 @@ def read_report_model(run_dir: Path, progress_dir: Path | None) -> ReportModel:
                     0, shas[0], None, None, None, None, None, None, None, {}, None, None
                 )
             )
-        else:
+        elif not population:
             generations.append(_played_generation(number, path, config, shas[number], inputs))
-    metrics = read_metrics(run_dir, config, sorted(shas), inputs)
+    facts = None
+    if population:
+        from areneon_ml.report.population import read_population_model  # noqa: PLC0415
+
+        built, facts = read_population_model(run_dir, config, numbers, shas, inputs)
+        generations = list(built)
+    metrics = read_metrics(run_dir, config, sorted(shas), inputs, population=population)
     progress = (
-        {} if progress_dir is None else read_progress_root(progress_dir, config, shas, inputs)
+        {} if progress_dir is None else read_progress_root(progress_dir, config, shas, inputs, tie)
     )
     return ReportModel(
         config.run_key,
@@ -623,4 +886,8 @@ def read_report_model(run_dir: Path, progress_dir: Path | None) -> ReportModel:
         progress_dir is not None,
         dict(sorted(inputs.items())),
         family=family_label(config),
+        population=facts,
+        inference_max_batch=config.generation.inference_max_batch,
+        inference_device=config.generation.inference_device,
+        progress_members=tie.found if tie is not None else {},
     )

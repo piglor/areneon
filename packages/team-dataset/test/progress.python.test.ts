@@ -4,6 +4,7 @@
 // and the real policy worker. It needs the project's Python environment (`make setup`, uv sync); without it the file
 // is skipped, unless ARENEON_REQUIRE_PYTHON_WORKER=1 (the typescript CI job sets it).
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ import { engine, FORMAT } from "./support.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const DATA2 = join(ROOT, "fixtures/showdown", FORMAT, "engine-data-2.json");
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
 
@@ -134,6 +136,32 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(refused.stderr).toMatch(/needs --damage-aware/);
   }, 900_000);
 
+  it("plays the open-sheet twins with --team-sheets open through the Python command: both manifests, a closed-versus-open row, byte-identical on rerun, never pooled (ADR-027 section 5a)", () => {
+    const a = join(dir, "oa.progress");
+    const b = join(dir, "ob.progress");
+    const flags = ["--generation", "1", "--damage-aware", "--damage-aware-budget-minutes", "30", "--team-sheets", "open"];
+    const printed = progress(a, ...flags) as unknown as { generations: { matches: { match_id: string; team_sheets?: string }[]; team_sheets: { rows: { opponent: string; mode: string; closed: { score_ppm: number }; open: { score_ppm: number } }[] } }[] };
+    const done = printed.generations[0] as (typeof printed.generations)[number];
+    const opened = ["actor-rule", "damage-aware", "random-legal"].flatMap((opponent) => ["argmax", "sample"].map((mode) => `open-${opponent}-${mode}`));
+    expect(done.matches.filter((m) => m.team_sheets === "open").map((m) => m.match_id)).toEqual(opened);
+    expect(done.team_sheets.rows.map((r) => [r.opponent, r.mode])).toEqual([["damage-aware@v1", "argmax"], ["damage-aware@v1", "sample"]]);
+    progress(b, ...flags);
+    const files = tree(join(a, gen(1)));
+    expect(tree(join(b, gen(1)))).toEqual(files);
+    for (const file of files) expect(readFileSync(join(a, gen(1), file), "utf8"), file).toBe(readFileSync(join(b, gen(1), file), "utf8"));
+    const record = readProgressEvaluationRecordV2(json<ProgressEvaluationRecordV2>(a, gen(1), "progress.json"));
+    expect(record.game_manifests).toHaveLength(2);
+    const open = readProgressGameRecord(json(a, gen(1), "games", "open-damage-aware-sample-1.json"));
+    const closed = readProgressGameRecord(json(a, gen(1), "games", "damage-aware-sample-1.json"));
+    expect(open.version_manifest.format_id).not.toBe(closed.version_manifest.format_id);
+    expect(open.seed).toBe(closed.seed);
+    // A committed root is kept only for the same kind of request.
+    expect(progress(a, "--generation", "1", "--damage-aware", "--damage-aware-budget-minutes", "30", "--team-sheets", "open").generations.map((g) => g.skipped)).toEqual([true]);
+    const refused = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "progress", "--run-dir", runDir, "--engine-data", DATA, "--generation", "1", "--damage-aware", "--damage-aware-budget-minutes", "30", "--progress-dir", a], { encoding: "utf8", env, cwd: ROOT });
+    expect(refused.status).toBe(3);
+    expect(refused.stderr).toMatch(/already holds a record with open-sheet matches/);
+  }, 1_200_000);
+
   it("plays damage-aware@v3 through the Python command, twice with byte-identical files, and a lone version is a usage error (#1183)", () => {
     const a = join(dir, "d3a.progress");
     const b = join(dir, "d3b.progress");
@@ -180,6 +208,35 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(mixed.status).toBe(3);
     expect(mixed.stderr).toMatch(/search record of another kind/);
     const alone = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "progress", "--run-dir", runDir, "--engine-data", DATA, "--generation", "1", "--search-mode", "argmax", "--anchors", "0", "--progress-dir", join(dir, "sc.progress")], { encoding: "utf8", env, cwd: ROOT });
+    expect(alone.status).toBe(3);
+    expect(alone.stderr).toMatch(/evaluated alone/);
+  }, 900_000);
+
+  it("evaluates the pair with the Team Preview solver (ADR-029 section 8): both sides' counts, the control, byte-identical on rerun, refusals", () => {
+    const a = join(dir, "pa.progress");
+    const b = join(dir, "pb.progress");
+    const more = ["--generation", "1", "--preview-solve", "argmax"];
+    const printed = progress(a, ...more);
+    expect(printed.generations[0]?.matches.map((m) => m.match_id)).toEqual(["psolve-actor-rule-argmax", "psolve-random-legal-argmax", "psolve-self-no-solve-argmax"]);
+    progress(b, ...more);
+    const files = tree(join(a, gen(1)));
+    expect(tree(join(b, gen(1)))).toEqual(files);
+    for (const file of files) expect(readFileSync(join(a, gen(1), file), "utf8"), file).toBe(readFileSync(join(b, gen(1), file), "utf8"));
+    const record = readProgressEvaluationRecordV2(json<ProgressEvaluationRecordV2>(a, gen(1), "progress.json"));
+    expect(record.plan.preview_solve_budget_ms).toBeGreaterThan(0);
+    const control = record.matches.find((m) => m.match_id === "psolve-self-no-solve-argmax") as (typeof record.matches)[number];
+    expect(control.opponent.kind).toBe("self-no-solve");
+    expect(control.solve?.counts.decisions).toBeGreaterThan(0);
+    expect(control.opponent_solve?.counts.solved).toBe(0);
+    const stored = readProgressGameRecord(json(a, gen(1), "games", "psolve-self-no-solve-argmax-1.json"));
+    expect(stored.solve?.identity_hash).toBe(control.solve?.identity_hash);
+    expect(stored.opponent_solve?.seat).not.toBe(stored.solve?.seat);
+    expect(progress(a, ...more).generations.map((g) => g.skipped)).toEqual([true]);
+    // A solver record is its own kind; the solver is evaluated alone.
+    const mixed = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "progress", "--run-dir", runDir, "--engine-data", DATA, "--generation", "1", "--games", "4", "--record-games", "2", "--progress-dir", a, "--node", process.execPath, "--worker-python", PYTHON], { encoding: "utf8", env, cwd: ROOT });
+    expect(mixed.status).toBe(3);
+    expect(mixed.stderr).toMatch(/solver record of another kind/);
+    const alone = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "progress", "--run-dir", runDir, "--engine-data", DATA, "--generation", "1", "--preview-solve", "argmax", "--anchors", "0", "--progress-dir", join(dir, "pc.progress")], { encoding: "utf8", env, cwd: ROOT });
     expect(alone.status).toBe(3);
     expect(alone.stderr).toMatch(/evaluated alone/);
   }, 900_000);
@@ -251,6 +308,40 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     loop("progress", "--run-dir", runDir, "--engine-data", DATA, "--games", "4", "--record-games", "2", "--generation", "1", "--versus-run-dir", otherDir, "--versus-generation", "1", "--run-games", "4", "--progress-dir", again, "--node", process.execPath, "--worker-python", PYTHON);
     for (const file of tree(join(h, gen(1)))) expect(readFileSync(join(h, gen(1), file), "utf8"), file).toBe(readFileSync(join(again, gen(1), file), "utf8"));
     expect(tree(otherDir).map((f) => [f, readFileSync(join(otherDir, f), "utf8")])).toEqual(before);
+  }, 900_000);
+
+  it("plays a run made for the version 2 engine-data table against a version 1 run with --versus-engine-data, byte-identical on rerun, refused without it (#1306)", () => {
+    const otherDir = join(dir, "v2-run");
+    const tiny = json<{ seeds: Record<string, unknown>; model: { encoder: object } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const otherConfig = join(dir, "v2-config.json");
+    const model = { ...tiny.model, encoder: { ...tiny.model.encoder, options: { exact_volatiles: true } } };
+    writeFileSync(otherConfig, JSON.stringify({ ...tiny, model, seeds: { ...tiny.seeds, run_key: "v2-table-run", init_preview: 31, init_battle: 32 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
+    loop("run", "--config", otherConfig, "--run-dir", otherDir, "--engine-data", DATA2, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);
+    const flagsFor = (out: string, ...more: string[]): string[] => ["progress", "--run-dir", runDir, "--engine-data", DATA, "--games", "4", "--record-games", "2", "--generation", "1", "--versus-run-dir", otherDir, "--versus-generation", "1", "--run-games", "4", "--progress-dir", out, "--node", process.execPath, "--worker-python", PYTHON, ...more];
+    // Without the option the other run's worker is given the evaluated run's table and its checkpoints are refused.
+    const refused = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(join(dir, "t0.progress"))], { encoding: "utf8", env, cwd: ROOT });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toMatch(/engine.data|encoder.version|handshake/i);
+    expect(existsSync(join(dir, "t0.progress", gen(1)))).toBe(false);
+    const a = join(dir, "t1.progress");
+    const printed = JSON.parse(execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(a, "--versus-engine-data", DATA2)], { encoding: "utf8", env, cwd: ROOT })) as { generations: { matches: { match_id: string }[] }[] };
+    expect((printed.generations[0] as { matches: { match_id: string }[] }).matches.map((m) => m.match_id)).toEqual(expect.arrayContaining(["run-argmax", "run-sample"]));
+    const tableHash = createHash("sha256").update(jcs(JSON.parse(readFileSync(DATA2, "utf8")) as Json)).digest("hex");
+    expect((printed.generations[0] as unknown as { head_to_head: { engine_data_hash: string } }).head_to_head.engine_data_hash).toBe(tableHash);
+    const record = readProgressEvaluationRecordV2(json<ProgressEvaluationRecordV2>(a, gen(1), "progress.json"));
+    for (const m of record.matches.filter((x) => x.opponent.kind === "run")) expect(m.opponent).toMatchObject({ kind: "run", run_id: "v2-table-run" });
+    const b = join(dir, "t2.progress");
+    execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(b, "--versus-engine-data", DATA2)], { encoding: "utf8", env, cwd: ROOT });
+    for (const file of tree(join(a, gen(1)))) expect(readFileSync(join(a, gen(1), file), "utf8"), file).toBe(readFileSync(join(b, gen(1), file), "utf8"));
+    // The option alone, and an unreadable table, are refused before any work.
+    const lone = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "progress", "--run-dir", runDir, "--engine-data", DATA, "--generation", "1", "--versus-engine-data", DATA2, "--progress-dir", join(dir, "t3.progress")], { encoding: "utf8", env, cwd: ROOT });
+    expect(lone.status).not.toBe(0);
+    expect(lone.stderr).toMatch(/--versus-engine-data needs --versus-run-dir/);
+    const junk = join(dir, "junk.json");
+    writeFileSync(junk, "{}");
+    const bad = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(join(dir, "t4.progress"), "--versus-engine-data", junk)], { encoding: "utf8", env, cwd: ROOT });
+    expect(bad.status).not.toBe(0);
+    expect(bad.stderr).toMatch(/--versus-engine-data is not a readable engine-data table/);
   }, 900_000);
 
   it("plays extra modes with the real workers (--modes): head to head in the mode on both sides, byte-identical on rerun, today's bytes without the flag (#1044)", () => {
@@ -517,6 +608,14 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       mkdirSync(bare, { recursive: true });
       await expect(run("v6", all({ "--versus-dir": bare }))).rejects.toThrow(/no readable run-config\.json/);
       await expect(run("v7", all({ "--versus-dir": runDir }))).rejects.toThrow(/another run config/);
+      // The other run's population member (#1442): m<k>, and only with --versus.
+      await expect(run("v8", all({ "--versus-member": "top" }))).rejects.toThrow(/--versus-member must be m<k>/);
+      await expect(run("v8b", ["--versus-member", "m0"])).rejects.toThrow(/--versus-member must be m<k> and needs --versus/);
+      // The other run's table (#1306): only with --versus, and a readable engine-data table.
+      await expect(run("v9", ["--versus-engine-data", DATA])).rejects.toThrow(/--versus-engine-data needs --versus/);
+      const junk = join(dir, "junk-table.json");
+      writeFileSync(junk, "{}");
+      await expect(run("v10", [...all(), "--versus-engine-data", junk])).rejects.toThrow(/not a readable engine-data table/);
       // A run config that names a feature set this checkout does not compute is a usage error before any worker starts.
       const wrong = join(dir, "wrong-features.json");
       const own = json<{ model: { encoder: object } }>(runDir, "run-config.json");

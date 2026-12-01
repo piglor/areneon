@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 import torch
-from areneon_contracts.contracts import jcs, sha256_hex
-from areneon_contracts.training import stream_split_points
+from areneon_contracts.contracts import jcs, parse, sha256_hex
+from areneon_contracts.training import StreamChecker, stream_split_points
 from areneon_ml.learner import parallel
 from areneon_ml.learner.data import (
     Collected,
@@ -84,6 +84,37 @@ def test_the_workers_give_the_serial_trajectories_tensor_for_tensor(tmp_path: Pa
         same(serial, trajectories(path, manifest, encoders(), POLICY, processes=processes))
     # ... and the string form is still served by one process.
     same(serial, trajectories(text, manifest, encoders(), POLICY, processes=4))
+
+
+def test_the_workers_carry_the_shaping_potential_of_every_battle_step(tmp_path: Path) -> None:
+    text, manifest = stream_of(examples_of())
+    path, manifest = write(tmp_path, text, manifest)
+    serial = trajectories(path, manifest, encoders(), POLICY, shaping=True)
+    found = trajectories(path, manifest, encoders(), POLICY, processes=3, shaping=True)
+    same(serial, found)
+    potentials = [[s.potential_d for s in t.steps] for t in found]
+    assert potentials == [[s.potential_d for s in t.steps] for t in serial]
+    assert any(d is not None for row in potentials for d in row)
+    plain = trajectories(path, manifest, encoders(), POLICY, processes=3)
+    assert all(s.potential_d is None for t in plain for s in t.steps)
+
+
+def test_the_default_worker_count_and_the_cheaper_reader_change_no_tensor(tmp_path: Path) -> None:
+    text, manifest = stream_of(examples_of())
+    path, manifest = write(tmp_path, text, manifest)
+    serial = trajectories(path, manifest, encoders(), POLICY)
+    same(
+        serial,
+        trajectories(path, manifest, encoders(), POLICY, processes=parallel.auto_processes()),
+    )
+    # The reader's shortcuts hand over the very model the whole check builds, line by line.
+    checker = StreamChecker(manifest)
+    for number, line in enumerate(text.split("\n")[:-1], start=1):
+        _, model = checker.line(number, line)
+        whole = parse("training-example", json.loads(line))
+        assert model.model_dump(mode="json", by_alias=True) == whole.model_dump(
+            mode="json", by_alias=True
+        )
 
 
 def test_the_pieces_are_cut_between_episodes_and_cover_the_file(tmp_path: Path) -> None:
@@ -321,6 +352,45 @@ def test_the_memory_cap_leaves_at_least_one_worker_and_never_more_than_asked() -
     assert parallel.fit_processes(6, 1) == 1
 
 
+def test_the_default_worker_count_follows_the_cores_and_the_free_memory() -> None:
+    ample = 100 * parallel.WORKER_MB + parallel.AUTO_RESERVE_MB
+    assert parallel.auto_processes(1, ample) == 1
+    assert parallel.auto_processes(2, ample) == 1
+    assert parallel.auto_processes(28, ample) == 14
+    assert parallel.auto_processes(200, ample) == parallel.MAX_AUTO_WORKERS
+    # Memory above the reserve is shared out at WORKER_MB a worker; at or under it one worker runs.
+    assert parallel.auto_processes(28, parallel.AUTO_RESERVE_MB + 3 * parallel.WORKER_MB) == 3
+    assert parallel.auto_processes(28, parallel.AUTO_RESERVE_MB) == 1
+    assert parallel.auto_processes(28, 0) == 1
+    # Unknown memory caps nothing.
+    assert parallel.auto_processes(28, None) == parallel.auto_processes(28, ample)
+
+
+def test_the_machine_probes_answer_sensibly(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert parallel.usable_cores() >= 1
+    found = parallel.available_memory_mb()
+    assert found is None or found > 0
+    assert 1 <= parallel.auto_processes() <= parallel.MAX_AUTO_WORKERS
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1, 2})
+    assert parallel.usable_cores() == 3
+
+    def broken(_pid: int) -> set[int]:
+        raise OSError
+
+    monkeypatch.setattr(os, "sched_getaffinity", broken)
+    assert parallel.usable_cores() == max(1, os.cpu_count() or 1)
+
+    real_open = Path.open
+
+    def opener(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if str(self) == "/proc/meminfo":
+            raise OSError
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", opener)
+    assert parallel.available_memory_mb() is None
+
+
 def killed(piece: tuple[int, int, int]) -> bytes:
     os.kill(os.getpid(), signal.SIGKILL)
     return b""
@@ -334,3 +404,13 @@ def test_a_worker_the_system_kills_is_a_refusal_not_a_hang(
     path, manifest = write(tmp_path, text, manifest)
     with pytest.raises(LearnerDataError, match="died"):
         trajectories(path, manifest, encoders(), POLICY, processes=3)
+
+
+def test_pieces_join_the_label_class_of_a_stream() -> None:
+    """A stream whose pieces disagree on search_target is refused as one pass would (ADR-026 E2)."""
+    _, manifest = stream_of(examples_of(episodes=[(0, "p1")]))
+    hashes = set(manifest["episode_hashes"])
+    labelled = parallel._Piece(Collected([], {}, {}), hashes, {"labels:y"})
+    plain = parallel._Piece(Collected([], {}, {}), set(), {"labels:"})
+    with pytest.raises(LearnerDataError, match="on every line"):
+        parallel._join([labelled, plain], manifest)

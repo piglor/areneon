@@ -24,6 +24,7 @@ from typing import Any, cast
 import torch
 from torch import nn
 
+from areneon_ml.model import sheet as sheet_of
 from areneon_ml.model.batch import Batch
 from areneon_ml.model.candidates import EVENTS, SLOTS
 from areneon_ml.model.encoder import (
@@ -37,12 +38,22 @@ from areneon_ml.model.encoder import (
     Layout,
 )
 from areneon_ml.model.features import (
+    BELIEF_REFUSAL_CATEGORIES,
+    BRANCH_KIND_CATEGORIES,
     KIND_CATEGORIES,
+    KIND_CATEGORIES_OUTCOME,
+    OUTCOME_KIND_CATEGORIES,
+    OUTCOME_PRE_CATEGORIES,
     PROBE_KIND_CATEGORIES,
+    PROBE_KIND_CATEGORIES_OUTCOME,
     SPEED_CATEGORIES,
+    SPEED_CATEGORIES_OUTCOME,
 )
 from areneon_ml.model.gamedata import RESERVED, GameData
+from areneon_ml.model.history import STATE_CATEGORIES
 from areneon_ml.model.options import (
+    AUX_MOVE_HEAD,
+    AUX_OPPONENT_HEADS,
     CANDIDATE_MATCHUP,
     FACTORED_PREVIEW,
     POLICY_OUTPUT_SCALE_PPM,
@@ -56,6 +67,7 @@ from areneon_ml.model.options import (
     layout_changing,
     option_value,
     read_options,
+    sheet_set,
     with_options,
 )
 
@@ -298,6 +310,12 @@ class PolicyNetwork(nn.Module):
             "target": TARGET_CODES,
             "event": len(EVENTS) + 1,
         }
+        if (
+            sheet_set(enc.options) is not None
+        ):  # opponent_sheet: the sheet columns are on every token
+            sizes["sheet_source"] = sheet_of.SOURCE_CATEGORIES
+            sizes["sheet_refusal"] = sheet_of.REFUSAL_CATEGORIES
+            sizes["sheet_nature"] = sheet_of.NATURE_CATEGORIES
         extra = len(self.layout.cand_cat) - BASE_CAND_COLUMNS  # option columns of a candidate
         if role == "battle" and is_set(enc.options, CANDIDATE_MATCHUP):
             # Cell categories: the reserved indices plus one per code of the export's chart.
@@ -305,12 +323,25 @@ class PolicyNetwork(nn.Module):
             sizes["same_type"] = RESERVED + 2
         numbers = len(self.layout.cand_num) if role == "battle" else 0
         targeted = role == "battle" and len(self.layout.cand_tok) > BASE_CAND_TOKENS
+        outcome = self.layout.outcome  # probe-outcome/1 has one more reason in every kind
         if numbers:
-            sizes["feature_kind"] = KIND_CATEGORIES
+            sizes["feature_kind"] = KIND_CATEGORIES_OUTCOME if outcome else KIND_CATEGORIES
+            if outcome:
+                sizes["outcome_kind"] = OUTCOME_KIND_CATEGORIES
+                sizes["outcome_pre"] = OUTCOME_PRE_CATEGORIES
+                sizes["outcome_branch_kind"] = BRANCH_KIND_CATEGORIES
         if self.layout.thr_num:  # probe-damage/2: every token has speed columns, the Battle rest
-            sizes["speed_relation"] = SPEED_CATEGORIES
+            sizes["speed_relation"] = SPEED_CATEGORIES_OUTCOME if outcome else SPEED_CATEGORIES
             if role == "battle":
-                sizes["probe_kind"] = PROBE_KIND_CATEGORIES
+                sizes["probe_kind"] = (
+                    PROBE_KIND_CATEGORIES_OUTCOME if outcome else PROBE_KIND_CATEGORIES
+                )
+        if any(
+            kind == "history_state" for _, kind in (*self.layout.mon_cat, *self.layout.field_cat)
+        ):
+            sizes["history_state"] = STATE_CATEGORIES  # history_facts
+        if any(kind == "belief_refusal" for _, kind in self.layout.field_cat):
+            sizes["belief_refusal"] = BELIEF_REFUSAL_CATEGORIES
         self.targeted = targeted
         # factored_preview: only the Preview network is factored; the Battle network ignores it.
         self.factored = (
@@ -337,8 +368,25 @@ class PolicyNetwork(nn.Module):
         )
         for kind in kinds:  # derived from the engine data: not part of a checkpoint
             self.register_buffer(f"attributes_{kind}", tables[kind], persistent=False)
-        self.mon_cat = nn.Linear(len(self.layout.mon_cat) * d, d)
-        self.mon_num = nn.Linear(len(self.layout.mon_num), d)
+        # opponent_sheet: the entry ids and weights are read apart (`_sheet_sums`, a weighted sum);
+        # the other columns are embedded and concatenated as always.
+        self.sheet_fields = (
+            sheet_of.entry_columns(self.layout.mon_cat, self.layout.mon_num)
+            if sheet_set(enc.options) is not None
+            else []
+        )
+        plain_cat, plain_num = sheet_of.plain_columns(self.layout.mon_cat, self.layout.mon_num)
+        if self.sheet_fields:
+            self.sheet_other = nn.Embedding(len(sheet_of.ENTRY_FIELDS), d)
+            self.register_buffer("_plain_cat", torch.tensor(plain_cat), persistent=False)
+            self.register_buffer("_plain_num", torch.tensor(plain_num), persistent=False)
+        else:
+            plain_cat, plain_num = (
+                list(range(len(self.layout.mon_cat))),
+                list(range(len(self.layout.mon_num))),
+            )
+        self.mon_cat = nn.Linear((len(plain_cat) + len(self.sheet_fields)) * d, d)
+        self.mon_num = nn.Linear(len(plain_num), d)
         self.side = nn.Embedding(2, d)
         self.field_cat = nn.Linear(len(self.layout.field_cat) * d, d)
         self.field_num = nn.Linear(len(self.layout.field_num), d)
@@ -393,6 +441,28 @@ class PolicyNetwork(nn.Module):
             with torch.no_grad():
                 for head in heads:
                     cast(nn.Linear, head[-1]).weight.mul_(scale / PPM)
+        # aux_move_head (ADR-010 erratum A12.2): built LAST (after every other module, the separate
+        # value network included), so the seeded weights of everything else, and with them the
+        # logits and the value, are those of the network without it. The Battle network only.
+        self.aux_moves: nn.Sequential | None = None
+        if role == "battle" and not value_only and is_set(config.options, AUX_MOVE_HEAD):
+            self.aux_moves = nn.Sequential(
+                nn.Linear(d, d), nn.GELU(), nn.Linear(d, len(game.moves))
+            )
+        # aux_opponent_heads (ADR-010 erratum A14.2): built after aux_moves, so it too leaves every
+        # other seeded weight, logit and value untouched. The Battle network only; the action head
+        # has one extra output (the last index, SWITCH) after the move vocabulary.
+        self.aux_action: nn.Sequential | None = None
+        self.aux_item: nn.Sequential | None = None
+        self.aux_ability: nn.Sequential | None = None
+        if role == "battle" and not value_only and is_set(config.options, AUX_OPPONENT_HEADS):
+            self.aux_action = nn.Sequential(
+                nn.Linear(d, d), nn.GELU(), nn.Linear(d, len(game.moves) + 1)
+            )
+            self.aux_item = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, len(game.items)))
+            self.aux_ability = nn.Sequential(
+                nn.Linear(d, d), nn.GELU(), nn.Linear(d, len(game.abilities))
+            )
 
     # -- shared trunk --------------------------------------------------------
 
@@ -410,7 +480,15 @@ class PolicyNetwork(nn.Module):
         kinds = self.trunk_kinds()
         prefixes = [f"embeddings.{kind}." for kind in kinds]
         prefixes += [f"attribute_projections.{kind}." for kind in kinds]
-        prefixes += ["mon_cat.", "mon_num.", "side.", "field_cat.", "field_num.", "blocks."]
+        prefixes += [
+            "mon_cat.",
+            "mon_num.",
+            "sheet_other.",
+            "side.",
+            "field_cat.",
+            "field_num.",
+            "blocks.",
+        ]
         prefixes.append("final_norm.")
         return tuple(
             key
@@ -439,6 +517,32 @@ class PolicyNetwork(nn.Module):
         return torch.cat(
             [self.embed(kind, values[..., i]) for i, (_, kind) in enumerate(columns)], -1
         )
+
+    def _columns_at(
+        self, columns: tuple[tuple[str, str], ...], values: torch.Tensor, keep: torch.Tensor
+    ) -> torch.Tensor:
+        """``_columns`` of the columns whose layout indices are ``keep``."""
+        return torch.cat(
+            [self.embed(columns[int(i)][1], values[..., int(i)]) for i in keep.tolist()], -1
+        )
+
+    def _sheet_sums(self, batch: Batch) -> torch.Tensor:
+        """ADR-027 section 2: per field the probability-weighted sum of its entries' embeddings plus
+        ``other_ppm`` times a learned "other" embedding, [B, M, fields * d]. An own token or an
+        unknown field has weight 0 everywhere and so contributes zero."""
+        sums = []
+        others = {name: i for i, (name, _, _, _) in enumerate(sheet_of.ENTRY_FIELDS)}
+        for field, kind, ids, weights, other in self.sheet_fields:
+            vectors = self.embed(kind, batch.mon_cat[..., ids])  # [B, M, K, d]
+            total = (vectors * batch.mon_num[..., weights].unsqueeze(-1)).sum(-2)
+            if other is not None:
+                total = (
+                    total
+                    + batch.mon_num[..., other].unsqueeze(-1)
+                    * self.sheet_other.weight[others[field]]
+                )
+            sums.append(total)
+        return torch.cat(sums, -1)
 
     # -- candidates ----------------------------------------------------------
 
@@ -562,8 +666,19 @@ class PolicyNetwork(nn.Module):
         b = batch.size
         d = self.config.d_model
         side = self.side((~batch.own_mask).long())
-        mons = self.mon_cat(self._columns(self.layout.mon_cat, batch.mon_cat))
-        mons = mons + self.mon_num(batch.mon_num) + side
+        if self.sheet_fields:
+            plain = self._columns_at(
+                self.layout.mon_cat, batch.mon_cat, cast(torch.Tensor, self._plain_cat)
+            )
+            tokens = self.mon_cat(torch.cat([plain, self._sheet_sums(batch)], -1))
+            mons = (
+                tokens
+                + self.mon_num(batch.mon_num[..., cast(torch.Tensor, self._plain_num)])
+                + side
+            )
+        else:
+            mons = self.mon_cat(self._columns(self.layout.mon_cat, batch.mon_cat))
+            mons = mons + self.mon_num(batch.mon_num) + side
         mega = None
         if self.probing:
             added, mega = self._probe_summaries(batch, mons)
@@ -592,8 +707,73 @@ class PolicyNetwork(nn.Module):
         value: torch.Tensor = self.value(self._trunk(batch)[2]).squeeze(-1)
         return value
 
+    def value_output(self, batch: Batch) -> torch.Tensor:
+        """The value [B] from the trunk and the value head alone: no candidate is scored.
+
+        Equal, bit for bit, to ``forward(batch).value`` for the same state, since the trunk reads
+        nothing of the candidates (ADR-026 erratum E2 decision 7); a batch needs no candidates.
+        """
+        return self._value(batch, self._trunk(batch)[2])
+
     def forward(self, batch: Batch) -> PolicyOutput:
-        x, mask, state, mons, mega = self._trunk(batch)
+        return self._policy(batch, self._trunk(batch))
+
+    def forward_aux(self, batch: Batch) -> tuple[PolicyOutput, torch.Tensor]:
+        """``forward`` and ``aux_logits`` from ONE trunk pass (the learner's call; ADR-010 A12.2).
+
+        The policy output equals ``forward(batch)`` bit for bit; the auxiliary logits are
+        [B, M, |moves|] over every token row (the learner reads the rows it has labels for).
+        """
+        trunk = self._trunk(batch)
+        return self._policy(batch, trunk), self._aux(trunk[3])
+
+    def forward_opponent(
+        self,
+        batch: Batch,
+        picks: Mapping[str, tuple[torch.Tensor, torch.Tensor]],
+        moves: bool = False,
+    ) -> tuple[PolicyOutput, torch.Tensor | None, dict[str, torch.Tensor]]:
+        """``forward`` plus the opponent heads from ONE trunk pass (the learner's call; A14.2).
+
+        ``picks`` maps a head (``action``, ``item``, ``ability``) to (batch index, token row) of the
+        targets it is trained on: the head is applied to those rows only and returns [K, out]
+        logits in that order. ``moves`` also returns the A12.2 move-reveal logits [B, M, |moves|]
+        (computed exactly as ``forward_aux`` does). The policy output equals ``forward(batch)``.
+        """
+        trunk = self._trunk(batch)
+        mons = trunk[3]
+        extra = self._aux(mons) if moves else None
+        out: dict[str, torch.Tensor] = {}
+        for head, (index, rows) in picks.items():
+            out[head] = self._opponent_head(head)(mons[index, rows])
+        return self._policy(batch, trunk), extra, out
+
+    def _opponent_head(self, head: str) -> nn.Module:
+        module: nn.Module | None = {
+            "action": self.aux_action,
+            "item": self.aux_item,
+            "ability": self.aux_ability,
+        }[head]
+        if module is None:
+            raise ValueError("this network was built without aux_opponent_heads")
+        return module
+
+    def aux_logits(self, batch: Batch) -> torch.Tensor:
+        """The move-reveal head's logits [B, M, |moves|] (``aux_move_head``); learner only."""
+        return self._aux(self._trunk(batch)[3])
+
+    def _aux(self, mons: torch.Tensor) -> torch.Tensor:
+        if self.aux_moves is None:
+            raise ValueError("this network was built without aux_move_head")
+        out: torch.Tensor = self.aux_moves(mons)
+        return out
+
+    def _policy(
+        self,
+        batch: Batch,
+        trunk: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None],
+    ) -> PolicyOutput:
+        x, mask, state, mons, mega = trunk
         value = self._value(batch, state)
         if self.factored:
             logits = self._factored_logits(batch, mons)
@@ -629,6 +809,9 @@ def tie_trunk(shared: PolicyNetwork, other: PolicyNetwork) -> None:
     for name in ("mon_cat", "mon_num", "side", "field_cat", "field_num", "blocks", "final_norm"):
         setattr(other, name, getattr(shared, name))
     other.aggregate = shared.aggregate
+    # opponent_sheet: the "other" embedding is trunk too (`trunk_keys` names `sheet_other.`)
+    if hasattr(shared, "sheet_other"):
+        other.sheet_other = shared.sheet_other
 
 
 def check_shared_trunk(networks: Mapping[str, PolicyNetwork]) -> None:

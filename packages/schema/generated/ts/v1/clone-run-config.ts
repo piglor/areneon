@@ -75,6 +75,14 @@ export interface CloneRunConfig {
        * ADR-010 erratum A4 item 7. The scorer's last layer(s) start at this many millionths of their default initial weights (10000 is 1/100), so the initial policy is near uniform. Initial weights only: no tensor name changes, but it is part of the config and the checkpoint format. 1,000,000 is the default and is not a value (leave the key out).
        */
       policy_output_scale_ppm?: number;
+      /**
+       * ADR-010 erratum A12.2. The Battle network gains a training-only move-reveal head (aux_moves.*: Linear, GELU, Linear over the move vocabulary on each opponent token's final trunk output), built last so every other seeded weight and logit equals the network's without it. forward never computes it and the worker never reads it; the learner trains it under ppo.aux_moves. The Preview network ignores it. Only true is a value (leave the key out for none). Layout changing: it adds tensors and changes the checkpoint format.
+       */
+      aux_move_head?: true;
+      /**
+       * ADR-010 erratum A14.2. The Battle network gains three training-only opponent heads (aux_action.*, aux_item.*, aux_ability.*: Linear, GELU, Linear on each opponent token's final trunk output; out = the move vocabulary plus one SWITCH index, the item vocabulary, the ability vocabulary), built last (after aux_moves) so every other seeded weight and logit equals the network's without them. forward never computes them and the worker never reads them; the learner trains them under ppo.aux_opponent. The Preview network ignores it. Only true is a value (leave the key out for none). Layout changing: it adds tensors and changes the checkpoint format.
+       */
+      aux_opponent_heads?: true;
     };
   };
   /**
@@ -135,6 +143,19 @@ export interface CloneRunConfig {
        */
       ppm: number;
     };
+    /**
+     * Optional per-decision weights of the cloning loss (ADR-010 erratum A13): a Battle decision in the streak situation (some living own active has protect_streak >= 1 and a stalling move offered) weighs streak_ppm, a Threatened one (ADR-010 erratum A11.2) threatened_ppm, every other decision 1,000,000, in millionths. The loss is mean((w_i / w_bar) * CE_i) with w_bar the mean weight over the role's training part. Needs recent_history; threatened_ppm needs a feature set with threat rows (reader rules). Absent: every byte of a clone is unchanged.
+     */
+    situation_weights?: {
+      /**
+       * Weight of a streak decision, in millionths.
+       */
+      streak_ppm: number;
+      /**
+       * Weight of a Threatened decision that is not a streak one, in millionths.
+       */
+      threatened_ppm?: number;
+    };
   };
   /**
    * Where the learner runs (ADR-010 section 4). A cuda run is not claimed to be bit-reproducible, and its hash differs from a cpu run's.
@@ -190,10 +211,10 @@ export interface Encoder {
    */
   options?: {
     /**
-     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts.
+     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
      */
     candidate_features?: {
-      feature_set: "probe-damage/1" | "probe-damage/2" | "probe-damage-belief/1";
+      feature_set: "probe-damage/1" | "probe-damage/2" | "probe-damage/3" | "probe-damage-belief/1" | "probe-outcome/1";
       feature_set_hash: string;
     };
     /**
@@ -209,8 +230,19 @@ export interface Encoder {
      */
     recent_history?: true;
     /**
+     * ADR-022 erratum E-22.5.4. The Pokemon and field tokens also carry the reducer's history facts from the player's own channel (history-facts/1): per Pokemon in play the move actions since its switch-in, the stall counter, hits taken, whether it was hurt and by which positions this turn, whether its last move failed, stat changes this turn, own moves used, volatiles held and their age; per Pokemon the berry it ate and the item it last used up; on the field each side's faints, the battle's last move and the remaining turns of pending slot effects. A fact the channel cannot settle is its own category or flag, never a guess. Counts are scaled by the encoder's turn scale and fixed divisors hashed into the encoder version. Only true is a value (leave the key out for none). Layout changing: it changes the encoder version and the checkpoint format.
+     */
+    history_facts?: true;
+    /**
      * ADR-010 erratum A4 item 7. Volatiles and field and side conditions are exact vocabulary ids (one column per id of the engine data: its conditions, moves, abilities and items) instead of SHA-256 buckets, and a Pokemon token also carries the types a typechange set. Needs a version 2 engine-data table; an id the vocabulary does not resolve fails closed. Only true is a value (leave the key out for none). Layout changing: it changes the encoder version and the checkpoint format.
      */
     exact_volatiles?: true;
+    /**
+     * ADR-027 slice 4, ADR-025 erratum E4: each opponent Pokemon token also reads its slot of the opponent sheet block, which the Node side builds from the opponent belief (PolicyQuery.opponent_sheet). feature_set is opponent-sheet/1 and feature_set_hash the feature set hash the builder computes (it names the belief identity, the k values and the rounding), so a new usage prior, belief config, reader change or pin bump is another set and a fresh run. Layout changing: it changes the encoder version and the checkpoint format.
+     */
+    opponent_sheet?: {
+      feature_set: "opponent-sheet/1";
+      feature_set_hash: string;
+    };
   };
 }

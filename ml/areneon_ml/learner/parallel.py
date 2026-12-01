@@ -28,7 +28,7 @@ import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,11 @@ from areneon_contracts.training import (
     stream_split_points,
 )
 
+from areneon_ml import stopwatch
+from areneon_ml.learner.aux_moves import AuxTarget
+from areneon_ml.learner.aux_opponent import OppLabels
 from areneon_ml.learner.data import Collected, LearnerDataError, Step, Trajectory, _Collector
+from areneon_ml.learner.situation import Groups
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 
 #: Pieces per worker: more pieces than workers keep them all busy when Episodes differ in size.
@@ -65,6 +69,56 @@ def fit_processes(requested: int, memory_mb: int | None) -> int:
     return max(1, min(requested, memory_mb // WORKER_MB))
 
 
+#: Load workers with ``--load-processes auto``: one per this many usable cores (the rest stay for
+#: whatever else runs beside the load phase, such as game processes), and never more than
+#: ``MAX_AUTO_WORKERS`` (measured on a 28-core machine: 6 workers 23 s, 12 workers 16 s).
+CORES_PER_WORKER = 2
+MAX_AUTO_WORKERS = 16
+#: Memory kept free of the default workers, in MB: what is available above this is shared out at
+#: ``WORKER_MB`` a worker.
+AUTO_RESERVE_MB = 2048
+
+
+def usable_cores() -> int:
+    """The cores this process may run on (its affinity set where the system reports one)."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def available_memory_mb() -> int | None:
+    """``MemAvailable`` in MB from ``/proc/meminfo``, or None where it cannot be read."""
+    try:
+        with Path("/proc/meminfo").open(encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def auto_processes(cores: int | None = None, available_mb: int | None = None) -> int:
+    """The load workers ``auto`` picks for a machine as of this moment: cores, then free memory.
+
+    ``cores // CORES_PER_WORKER`` workers (at most ``MAX_AUTO_WORKERS``), fewer if ``WORKER_MB``
+    each does not fit in what is available above ``AUTO_RESERVE_MB`` (unknown memory caps
+    nothing; the figures are estimates, not a guarantee). Operational only: the trajectories are
+    the same for any number of workers.
+    """
+    cores = usable_cores() if cores is None else cores
+    memory = available_memory_mb() if available_mb is None else available_mb
+    wanted = max(1, min(cores // CORES_PER_WORKER, MAX_AUTO_WORKERS))
+    return fit_processes(wanted, None if memory is None else max(0, memory - AUTO_RESERVE_MB))
+
+
+def load_workers(requested: int, auto: bool, memory_mb: int | None) -> int:
+    """The workers for one load phase, decided now: ``requested``, or, with ``auto``, what the
+    machine can spare at this moment (``auto_processes``). ``memory_mb`` caps either one."""
+    return fit_processes(auto_processes() if auto else requested, memory_mb)
+
+
 @dataclass
 class _Piece:
     """What one worker saw of its piece of the stream."""
@@ -76,6 +130,8 @@ class _Piece:
     contract_error: str | None = None
     #: The first error of the encoder or the collector: its class (module and name) and message.
     encode_error: tuple[str, str] | None = None
+    #: The stop-watch totals of the piece (``stopwatch.take``), empty unless the profile is on.
+    timings: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 # What the workers inherit by fork; set before the pool starts, cleared after.
@@ -94,10 +150,23 @@ def _run_piece(piece: tuple[int, int, int]) -> bytes:
 
 def _check_piece(piece: tuple[int, int, int]) -> _Piece:
     """Check and encode the lines in bytes ``[start, end)``, the first being line ``first``."""
+    stopwatch.reset()  # a forked worker starts from nothing; the parent absorbs what it took
+    result = _check_lines(piece)
+    result.timings = stopwatch.take()
+    return result
+
+
+def _check_lines(piece: tuple[int, int, int]) -> _Piece:
     start, end, first = piece
     torch.set_num_threads(1)
-    checker = StreamChecker(_SHARED["manifest"])
-    collector = _Collector(_SHARED["encoders"])
+    checker = StreamChecker(_SHARED["manifest"], _SHARED.get("private_pool", False))
+    collector = _Collector(
+        _SHARED["encoders"],
+        _SHARED.get("shaping", False),
+        _SHARED.get("aux_moves", False),
+        _SHARED.get("groups"),
+        _SHARED.get("aux_opponent", ()),
+    )
     result = _Piece(collector.collected(), checker.seen, checker.classes)
     with Path(_SHARED["path"]).open("rb") as handle:
         handle.seek(start)
@@ -108,17 +177,22 @@ def _check_piece(piece: tuple[int, int, int]) -> _Piece:
         except UnicodeDecodeError:
             result.contract_error = "the stream is not UTF-8"
             return result
+        mark = stopwatch.begin()
         try:
             raw, _ = checker.line(number, text)
         except TrainingStreamError as error:
             result.contract_error = str(error)
             return result
+        stopwatch.end("validate", mark)
         if result.encode_error is None:
             try:
                 collector.add(raw)
             except Exception as error:  # re-raised by the caller, in line order
                 kind = type(error)
                 result.encode_error = (f"{kind.__module__}.{kind.__qualname__}", str(error))
+    if result.encode_error is None:
+        # The move-reveal labels need the whole Episode (the dicts are shared: made in place).
+        collector.finish()
     return result
 
 
@@ -160,7 +234,35 @@ def pack_piece(piece: _Piece) -> bytes:
                 else v
                 for f in dataclasses.fields(step.query)
             }
-            coded.append([step.chosen, fields])
+            # potential_d and the Threatened flag (None, 0 or 1) travel as entries 3 and 4, the
+            # move-reveal targets (ppo.aux_moves; None or [row, known, next] lists) as entry 5 and
+            # their masked count as entry 6, the situation group (clone.situation_weights) as entry
+            # 7, the streak step's per-candidate stall flags (None or 0/1 list) as entry 8 and the
+            # count of request slots no roster entry names as entry 9 and the opponent-head targets
+            # (ppo.aux_opponent; None or [action, item, ability, masked]) as entry 10.
+            coded.append(
+                [
+                    step.chosen,
+                    fields,
+                    step.potential_d,
+                    None if step.threatened is None else int(step.threatened),
+                    None
+                    if step.aux is None
+                    else [[t.row, list(t.known), list(t.next)] for t in step.aux],
+                    step.aux_masked,
+                    step.group,
+                    None if step.stall is None else [int(flag) for flag in step.stall],
+                    step.unmatched,
+                    None
+                    if step.opp is None
+                    else [
+                        [list(pair) for pair in step.opp.action],
+                        [list(pair) for pair in step.opp.item],
+                        [list(pair) for pair in step.opp.ability],
+                        list(step.opp.masked),
+                    ],
+                ]
+            )
         steps.append([episode, role, coded])
     header = json.dumps(
         {
@@ -171,6 +273,7 @@ def pack_piece(piece: _Piece) -> bytes:
             "classes": sorted(piece.classes),
             "contract_error": piece.contract_error,
             "encode_error": piece.encode_error,
+            "timings": piece.timings,
         },
         separators=(",", ":"),
     ).encode("utf-8")
@@ -197,8 +300,29 @@ def unpack_piece(blob: bytes) -> _Piece:
             Step(
                 EncodedQuery(**_decoded(fields, tensor)),
                 chosen,
+                potential,
+                None if threatened is None else bool(threatened),
+                None
+                if aux is None
+                else tuple(AuxTarget(row, tuple(known), tuple(nxt)) for row, known, nxt in aux),
+                masked,
+                group,
+                None if stall is None else tuple(bool(flag) for flag in stall),
+                unmatched,
+                opp=_opp(opponent),
             )
-            for chosen, fields in coded
+            for (
+                chosen,
+                fields,
+                potential,
+                threatened,
+                aux,
+                masked,
+                group,
+                stall,
+                unmatched,
+                opponent,
+            ) in coded
         ]
     return _Piece(
         Collected(header["order"], header["scores"], steps),
@@ -206,6 +330,20 @@ def unpack_piece(blob: bytes) -> _Piece:
         set(header["classes"]),
         header["contract_error"],
         None if header["encode_error"] is None else tuple(header["encode_error"]),
+        header["timings"],
+    )
+
+
+def _opp(coded: list[Any] | None) -> OppLabels | None:
+    """The opponent-head targets ``pack_piece`` made (``None`` without the option)."""
+    if coded is None:
+        return None
+    action, item, ability, masked = coded
+    return OppLabels(
+        tuple((r, label) for r, label in action),
+        tuple((r, label) for r, label in item),
+        tuple((r, label) for r, label in ability),
+        (masked[0], masked[1], masked[2]),
     )
 
 
@@ -229,8 +367,17 @@ def _raised(kind: str, message: str) -> Exception:
     return LearnerDataError(message)
 
 
-def parallel_trajectories(
-    path: Path, manifest: dict[str, Any], encoders: dict[str, Encoder], processes: int
+def parallel_trajectories(  # noqa: PLR0913
+    path: Path,
+    manifest: dict[str, Any],
+    encoders: dict[str, Encoder],
+    processes: int,
+    *,
+    private_pool: bool = False,
+    shaping: bool = False,
+    aux_moves: bool = False,
+    groups: Groups | None = None,
+    aux_opponent: tuple[str, ...] = (),
 ) -> list[Trajectory] | None:
     """The trajectories of a stream file read by ``processes`` workers; None if it cannot be cut.
 
@@ -243,12 +390,23 @@ def parallel_trajectories(
     points = _coarsen(points)
     if workers < MIN_WORKERS or len(points) < MIN_POINTS:
         return None
+    mark = stopwatch.begin()
     try:
-        marks = check_stream_digest(path, manifest, points[:-1])
+        marks = check_stream_digest(path, manifest, points[:-1], private_pool)
     except TrainingStreamError as exc:
         raise LearnerDataError(str(exc)) from exc
+    stopwatch.end("validate", mark)
     pieces = [(points[i], points[i + 1], marks[i] + 1) for i in range(len(points) - 1)]
-    _SHARED.update(manifest=manifest, encoders=encoders, path=str(path))
+    _SHARED.update(
+        manifest=manifest,
+        encoders=encoders,
+        path=str(path),
+        private_pool=private_pool,
+        shaping=shaping,
+        aux_moves=aux_moves,
+        groups=groups,
+        aux_opponent=aux_opponent,
+    )
     try:
         context = multiprocessing.get_context("fork")
         # An executor, not a Pool: a worker the operating system kills (the out-of-memory
@@ -259,7 +417,7 @@ def parallel_trajectories(
         raise LearnerDataError("a load worker died before it finished its piece") from exc
     finally:
         _SHARED.clear()
-    return _join(results, manifest)
+    return _join(results, manifest, private_pool)
 
 
 def _coarsen(points: list[int]) -> list[int]:
@@ -272,12 +430,16 @@ def _coarsen(points: list[int]) -> list[int]:
     return kept
 
 
-def _join(results: list[_Piece], manifest: dict[str, Any]) -> list[Trajectory] | None:
+def _join(
+    results: list[_Piece], manifest: dict[str, Any], private_pool: bool = False
+) -> list[Trajectory] | None:
     """Put the pieces back together the way one pass over the whole stream would have."""
+    for piece in results:
+        stopwatch.absorb(piece.timings)
     for piece in results:
         if piece.contract_error is not None:
             raise LearnerDataError(piece.contract_error)
-    whole = StreamChecker(manifest)
+    whole = StreamChecker(manifest, private_pool)
     for piece in results:
         whole.seen |= piece.seen
         whole.classes |= piece.classes

@@ -22,7 +22,15 @@ from areneon_ml.progress.ablation import ablation_summary
 from areneon_ml.progress.eval_dataset import EvalDataset
 from areneon_ml.progress.gap import GAP_LABEL, SAME_MODE_NOTE, play_mode_gap
 from areneon_ml.progress.modes import ExtraMode
-from areneon_ml.progress.records import CONTROL_LABEL, SEARCH_LABEL, SEARCH_PRIOR_LABEL
+from areneon_ml.progress.records import (
+    CONTROL_LABEL,
+    SEARCH_LABEL,
+    SEARCH_PRIOR_LABEL,
+    SOLVE_CONTROL_LABEL,
+    SOLVE_EVIDENCE_NOTE,
+    SOLVE_LABEL,
+    SOLVE_PRIOR_LABEL,
+)
 from areneon_ml.progress.run import CROSS_RUN_LABEL, VersusSpec, summary_of
 from areneon_ml.progress.stats import PPM
 from areneon_ml.report.command import report_run
@@ -374,6 +382,39 @@ def test_the_decision_time_search_is_labelled_and_its_counts_and_the_controls_ar
     assert CONTROL_LABEL in text
 
 
+def test_the_team_preview_solver_is_labelled_and_its_counts_and_the_controls_are_shown(
+    run: Path, tmp_path: Path
+) -> None:
+    """ADR-029 section 8: the solver matches say what they are, never held-out evidence, and the
+    control's counts (solved 0) sit beside the solver's."""
+    root = tmp_path / "progress"
+    played(run, root, 1, preview_solve="argmax")
+    model = read_report_model(run, root)
+    found = {m.match_id: m for m in model.progress[1].matches}
+    assert sorted(found) == [
+        "psolve-actor-rule-argmax",
+        "psolve-random-legal-argmax",
+        "psolve-self-no-solve-argmax",
+    ]
+    control = found["psolve-self-no-solve-argmax"]
+    assert control.opponent_solve is not None
+    assert control.opponent_solve["counts"]["solved"] == 0
+    assert found["psolve-actor-rule-argmax"].opponent_solve is None
+    text = text_of(run, root)
+    assert "Team Preview solver counts" in text
+    assert SOLVE_LABEL in text
+    assert SOLVE_PRIOR_LABEL in text
+    assert SOLVE_EVIDENCE_NOTE.capitalize() in text
+    assert SOLVE_CONTROL_LABEL.capitalize() in text
+    assert f'<td class="n">{control.solve["counts"]["decisions"]}</td>' in text  # type: ignore[index]
+
+
+def test_a_page_without_the_solver_has_no_solver_table(run: Path, tmp_path: Path) -> None:
+    root = tmp_path / "progress"
+    played(run, root, 1)
+    assert "Team Preview solver counts" not in text_of(run, root)
+
+
 def test_a_page_without_search_has_no_search_table(run: Path, tmp_path: Path) -> None:
     root = tmp_path / "progress"
     played(run, root, 1)
@@ -471,3 +512,35 @@ def test_a_page_without_a_comparison_has_no_gap_section(run: Path, tmp_path: Pat
     root = tmp_path / "progress"
     played(run, root, 2, games=4, preview_ablation=True)
     assert "Play-mode gap" not in text_of(run, root)
+
+
+def test_open_sheet_matches_have_their_own_rows_and_a_closed_versus_open_row(
+    run: Path, tmp_path: Path
+) -> None:
+    from tests.ml.progress.test_team_sheets import add_open  # noqa: PLC0415
+
+    root = tmp_path / "progress"
+    fake = FakeProgressPlayer(_config(run), committed_manifest(run, 0), add_open, previous=False)
+    run_module.progress_generation(
+        run, 1, root, fake, 2, 1, (), 4, damage_aware_budget_minutes=30, team_sheets_open=True
+    )
+    model = read_report_model(run, root)
+    found = {m.match_id: m for m in model.progress[1].matches}
+    assert found["open-damage-aware-argmax"].team_sheets == "open"
+    assert found["damage-aware-argmax"].team_sheets == "closed"
+    rows = model.progress[1].team_sheets["rows"]
+    assert [r["mode"] for r in rows] == ["argmax", "sample"]
+    text = text_of(run, root)
+    assert "Closed versus open team sheets" in text
+    assert "never pooled with it" in text
+    assert "(open-sheet format)" in text
+    closed = rows[0]["closed"]["score_ppm"]
+    assert f"{closed // 10000}" in text
+
+
+def test_a_page_without_open_matches_has_no_closed_versus_open_section(
+    run: Path, tmp_path: Path
+) -> None:
+    root = tmp_path / "progress"
+    played(run, root, 1, damage_aware_budget_minutes=30)
+    assert "Closed versus open team sheets" not in text_of(run, root)

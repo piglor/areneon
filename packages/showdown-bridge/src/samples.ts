@@ -24,12 +24,22 @@ import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
 import { usageWeightTableSamples } from "./usage-weight-table-samples.ts";
 import { worldWritersSamples } from "./world-writers-samples.ts";
+import { backendAdmissionSamples } from "./backend-admission-samples.ts";
+import { backendEventSamples } from "./backend-event-samples.ts";
+import { battleStateSpecSamples } from "./battle-state-spec-samples.ts";
+import { battleTraceSamples } from "./battle-trace-samples.ts";
 import { searchConfigSamples } from "./search-config-samples.ts";
+import { previewSolveConfigSamples } from "./preview-solve-config-samples.ts";
 import { mechanicsSamples } from "./mechanics-samples.ts";
 import { observe, recordedChannel } from "./player-channel.ts";
 import { privateSamples, privateSnapshotSamples } from "./private-samples.ts";
 import { privateTestSamples } from "./private-test-samples.ts";
+import { ladderRecordSamples } from "./ladder-record-samples.ts";
+import { runInputManifestSamples } from "./run-input-manifest-samples.ts";
+import { bestResponseSamples } from "./best-response-samples.ts";
 import { scriptedH2HSamples } from "./scripted-h2h-samples.ts";
+import { throughputSamples } from "./throughput-samples.ts";
+import { leagueRunV2Samples } from "./league-run-v2-samples.ts";
 import { progressSamples } from "./progress-samples.ts";
 import { contractVersions } from "./policy-protocol.ts";
 import { battleClass, stampTeam, teamHash } from "./team-class.ts";
@@ -42,6 +52,9 @@ import type { RequestRecord } from "./runner.ts";
 
 export const SAMPLES_DIR = fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url));
 export const SAMPLE_HASHES = "hashes.json";
+
+/** The bytes a sample file holds: two-space JSON and a newline. */
+export const sampleBytes = (content: unknown): string => `${JSON.stringify(content, null, 2)}\n`;
 
 const TIMER = { starting: 420, grace: 90, add_per_turn: 0, max_per_turn: 55, max_first_turn: 90, tick: 5 };
 
@@ -238,13 +251,119 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       foe_priorities: foes.flatMap((foe) => foeMoves.map((move) => ({ kind: "computed", foe, move, priority: move === "protect" ? 4 : 0 }))),
     };
   })();
+  // `probe-damage/3` (ADR-022): `/2`'s arrays and `belief_threats`: moves the belief says a foe may hold (never one of the revealed
+  // threats above), each with its inclusion in ppm. A shape sample: the moves and numbers are invented.
+  const feature3Ref = { feature_set: "probe-damage/3", feature_set_hash: createHash("sha256").update("probe-damage/3 sample").digest("hex") };
+  const beliefMoves: [string, number][] = [["icebeam", 600000], ["surf", 300000]]; // sorted by id
+  const beliefThreats = (() => {
+    const owns = [...new Map((arrays2.threats as { own: number; mega: boolean }[]).map((t) => [`${t.own}/${t.mega}`, t])).values()];
+    return owns.flatMap((t, i) =>
+      [1, 2].flatMap((foe) =>
+        beliefMoves.map(([move, inclusion_ppm], j) =>
+          (i + foe + j) % 4 === 0
+            ? { kind: "unsupported", own: t.own, mega: t.mega, foe, move, inclusion_ppm, reason: "random_effect" }
+            : { kind: "computed", own: t.own, mega: t.mega, foe, move, inclusion_ppm, mean_ppm: 60000 + 5000 * (i + j), max_ppm: 75000 + 5000 * (i + j), min_ppm: 50000 + 5000 * (i + j), ohko_rolls: 0 },
+        ),
+      ),
+    );
+  })();
+  const with3 = (query: Record<string, unknown>, parts: Record<string, unknown> = {}): unknown => ({ ...query, candidate_features: { ...feature3Ref, rows: featureRows, ...arrays2, belief_threats: beliefThreats, ...parts } });
+  const example3 = (parts: Record<string, unknown> = {}): unknown => ({ ...exampleOf("battle"), candidate_features: { ...feature3Ref, rows: featureRows, ...arrays2, belief_threats: beliefThreats, ...parts } });
+  type Keyed = { own: number; mega: boolean; foe: number; move: string };
+  const sortedBelief = (rows: Record<string, unknown>[]): unknown[] =>
+    [...rows].sort((x, y) => {
+      const a = x as unknown as Keyed;
+      const b = y as unknown as Keyed;
+      return a.own - b.own || Number(a.mega) - Number(b.mega) || a.foe - b.foe || (a.move < b.move ? -1 : a.move > b.move ? 1 : 0);
+    });
+  const beliefRow = (change: Record<string, unknown>): Record<string, unknown> => ({ ...(beliefThreats[0] as Record<string, unknown>), ...change });
   const with2 = (query: Record<string, unknown>, parts: Record<string, unknown> = {}, rows: unknown = featureRows): unknown => ({ ...query, candidate_features: { ...feature2Ref, rows, ...arrays2, ...parts } });
   const dropArray = (value: unknown, name: keyof typeof arrays2): unknown => mutated(value as Record<string, unknown>, (v) => (v.candidate_features = Object.fromEntries(Object.entries(v.candidate_features as Record<string, unknown>).filter(([key]) => key !== name))));
   const example2 = (parts: Record<string, unknown> = {}): unknown => ({ ...exampleOf("battle"), candidate_features: { ...feature2Ref, rows: featureRows, ...arrays2, ...parts } });
   const reversed = (list: unknown[]): unknown[] => [...list].reverse();
+  // ADR-022 erratum E-22.5.3: `probe-outcome/1` holds the four arrays of `/2` and `outcomes`, one block of rows per own move part of the
+  // candidates (the golden turn's own parts and targets) and opposing-action branch: `switch`, then the targeted foe's revealed moves in id
+  // order, or one assumed branch. A shape sample: the moves and numbers are invented.
+  const featureOutcomeRef = { feature_set: "probe-outcome/1", feature_set_hash: createHash("sha256").update("probe-outcome/1 sample").digest("hex") };
+  const outcomeRows = (() => {
+    const parts = new Map<string, { slot: number; move: number; target: number; mega: boolean }>();
+    for (const { choice } of battleQuery.candidates) {
+      parseJointChoice(choice).forEach((part, slot) => {
+        if (part.kind !== "move") return;
+        const target = part.target ?? 0;
+        parts.set(`${slot}/${part.index}/${target}/${part.mega}`, { slot, move: part.index, target, mega: part.mega });
+      });
+    }
+    const sorted = [...parts.values()].sort((a, b) => a.slot - b.slot || a.move - b.move || a.target - b.target || Number(a.mega) - Number(b.mega));
+    return sorted.flatMap((key, i) => {
+      const switchRow = { kind: "computed", ...key, action: "switch", foe_move: null, assumed: false, precondition: "passes", precondition_ppm: 1000000, hit_ppm: 950000, success_ppm: 950000 };
+      if (i % 3 === 2) return [switchRow, { kind: "computed", ...key, action: "move", foe_move: "protect", assumed: true, precondition: "passes", precondition_ppm: 1000000, hit_ppm: 1000000, success_ppm: 1000000 }];
+      const protect = i % 4 === 1 ? { precondition: "fails", precondition_ppm: 0, hit_ppm: 0, success_ppm: 0 } : { precondition: "chance", precondition_ppm: 500000, hit_ppm: 1000000, success_ppm: 500000 };
+      const thunderbolt = i % 5 === 3 ? { kind: "unsupported", reason: "history_unknown" } : { kind: "computed", precondition: "passes", precondition_ppm: 1000000, hit_ppm: 800000, success_ppm: 800000 };
+      const branch = (foe_move: string, values: Record<string, unknown>) => ({ kind: "computed", ...key, action: "move", foe_move, assumed: false, ...values });
+      return [switchRow, branch("protect", protect), branch("thunderbolt", thunderbolt)];
+    });
+  })();
+  const withOutcome = (query: Record<string, unknown>, parts: Record<string, unknown> = {}): unknown => ({ ...query, candidate_features: { ...featureOutcomeRef, rows: featureRows, ...arrays2, outcomes: outcomeRows, ...parts } });
+  const exampleOutcome = (parts: Record<string, unknown> = {}): unknown => ({ ...exampleOf("battle"), candidate_features: { ...featureOutcomeRef, rows: featureRows, ...arrays2, outcomes: outcomeRows, ...parts } });
+  const outcomeRow = (index: number, change: Record<string, unknown>): Record<string, unknown> => ({ ...(outcomeRows[index] as Record<string, unknown>), ...change });
+  const unsupportedOutcome = (index: number, reason: string): Record<string, unknown> => {
+    const { slot, move, target, mega, action, foe_move, assumed } = outcomeRows[index] as Record<string, unknown>;
+    return { kind: "unsupported", slot, move, target, mega, action, foe_move, assumed, reason };
+  };
+  const swapped = (rows: unknown[]): unknown[] => [rows[1], rows[0], ...rows.slice(2)];
+  const firstPart = (rows: Record<string, unknown>[]): Record<string, unknown>[] => rows.filter((r) => r.slot === rows[0]?.slot && r.move === rows[0]?.move && r.target === rows[0]?.target && r.mega === rows[0]?.mega);
   const withFeatures = (query: Record<string, unknown>, rows: unknown): unknown => ({ ...query, candidate_features: { ...featureSetRef, rows } });
   const featuresOnExample = (rows: unknown): unknown => ({ ...exampleOf("battle"), candidate_features: { ...featureSetRef, rows } });
   const rowAt = (index: number): Record<string, unknown> => featureRows[index] as Record<string, unknown>;
+
+  // ADR-027 section 2, ADR-025 erratum E4: the opponent sheet block. Shape samples with invented numbers: the species are
+  // generic ids, the ppm values follow the rounding and ordering rules the readers hold (sorted by ppm then id, other_ppm the rest).
+  const sheetHash = createHash("sha256").update("opponent-sheet sample").digest("hex");
+  const SHEET_SPECIES = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+  const sheetSlot = (species: string, change: Record<string, unknown> = {}): Record<string, unknown> => ({
+    species,
+    brought_ppm: 666667,
+    brought_source: "predicted",
+    item: { source: "predicted", entries: [{ id: "ix", ppm: 600000 }, { id: null, ppm: 300000 }], other_ppm: 100000 },
+    ability: { source: "revealed", entries: [{ id: "a1", ppm: 1000000 }], other_ppm: 0 },
+    nature: { source: "predicted", entries: [{ id: "adamant", ppm: 250000 }, { id: "jolly", ppm: 250000 }], other_ppm: 500000 },
+    moves: { source: "predicted", entries: [{ id: "protect", inclusion_ppm: 1000000 }, { id: "surf", inclusion_ppm: 700000 }, { id: "icebeam", inclusion_ppm: 300000 }], slots_known: 1 },
+    ...change,
+  });
+  const sheetOf = (kind: string, slot: (species: string) => Record<string, unknown>, source: Record<string, unknown> = {}): Record<string, unknown> => ({
+    source: { kind, hash: sheetHash, ...source },
+    slots: SHEET_SPECIES.map(slot),
+  });
+  const unknownSlot = (species: string): Record<string, unknown> => ({
+    species,
+    brought_ppm: 0,
+    brought_source: "unknown",
+    item: { source: "unknown", entries: [], other_ppm: 0 },
+    ability: { source: "unknown", entries: [], other_ppm: 0 },
+    nature: { source: "unknown", entries: [], other_ppm: 0 },
+    moves: { source: "unknown", entries: [], slots_known: 0 },
+  });
+  const exactSlot = (species: string): Record<string, unknown> =>
+    sheetSlot(species, {
+      item: { source: "sheet", entries: [{ id: "ix", ppm: 1000000 }], other_ppm: 0 },
+      ability: { source: "sheet", entries: [{ id: "a1", ppm: 1000000 }], other_ppm: 0 },
+      nature: { source: "sheet", entries: [{ id: "jolly", ppm: 1000000 }], other_ppm: 0 },
+      moves: { source: "sheet", entries: ["icebeam", "protect", "surf", "thunderbolt"].map((id) => ({ id, inclusion_ppm: 1000000 })), slots_known: 4 },
+    });
+  const revealedOnlySlot = (species: string): Record<string, unknown> =>
+    sheetSlot(species, {
+      brought_ppm: 0,
+      brought_source: "unknown",
+      item: { source: "revealed", entries: [{ id: "ix", ppm: 1000000 }], other_ppm: 0 },
+      ability: { source: "unknown", entries: [], other_ppm: 0 },
+      nature: { source: "unknown", entries: [], other_ppm: 0 },
+      moves: { source: "revealed", entries: ["icebeam", "protect", "surf", "thunderbolt"].map((id) => ({ id, inclusion_ppm: 1000000 })), slots_known: 4 },
+    });
+  const beliefSheet = sheetOf("belief", sheetSlot);
+  const sheetSetRef = { feature_set: "opponent-sheet/1", feature_set_hash: sheetHash };
+  const sheetWith = (change: (slot: Record<string, unknown>) => void, base: Record<string, unknown> = beliefSheet): unknown => mutated(base, (b) => change((b.slots as Record<string, unknown>[])[0] as Record<string, unknown>));
+  const field = (slot: Record<string, unknown>, name: string): Record<string, unknown> => slot[name] as Record<string, unknown>;
   const withRqid = (line: string): string =>
     line.startsWith("|request|") ? `|request|${JSON.stringify({ ...JSON.parse(line.slice("|request|".length)), rqid: 7 })}` : line;
   const battleQueryA2 = mutated(battleQuery, (q) => {
@@ -267,6 +386,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const replyOf = (reply: unknown) => ({ schema_version: 1, query_id: 1, reply });
   // ADR-026 section 5: an evaluate query is answered by an EvaluationReply, one prior entry per candidate (invented numbers).
   const evalQuery = queryOf("battle", { kind: "evaluate" });
+  // ADR-026 erratum E2 decision 7: a value query has no candidate and no rows; its reply is a value.
+  const valueQuery = { ...queryOf("battle", { kind: "value" }), candidates: [] };
+  const valueOf = (value_ppm: number) => ({
+    schema_version: 1,
+    query_id: 1,
+    reply: { kind: "value", value: { identity: battleQuery.identity, value_ppm } },
+  });
   const evaluationOf = (prior_ppm: number[], value_ppm: number) => ({
     schema_version: 1,
     query_id: 1,
@@ -298,6 +424,19 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
 
   // A CheckpointRecord (ADR-010 section 5): ids are placeholders, the shape is what the corpus pins.
   const hexOf = (c: string): string => c.repeat(64);
+  // ADR-026 erratum E2 decision 4: the search label. Shape samples with invented numbers over the golden battle example's candidates.
+  const priorPpm = (n: number): number[] => Array.from({ length: n }, (_, i) => (i === 0 ? 1000000 - (n - 1) * 1000 : 1000));
+  const battleCandidates = (exampleOf("battle").candidates ?? []).length;
+  const targetOf = (change: (t: { prior_ppm: number[]; entries: { candidate: number; q_ppm: number }[] }) => void): Record<string, unknown> => {
+    const target = { prior_ppm: priorPpm(battleCandidates), entries: [{ candidate: 0, q_ppm: 620000 }, { candidate: 3, q_ppm: 480000 }, { candidate: 5, q_ppm: 510000 }] };
+    change(target);
+    return { ...exampleOf("battle"), search_target: target };
+  };
+  const labelsSet = (change: (l: Record<string, unknown>) => void = () => {}): Record<string, unknown> => {
+    const labels: Record<string, unknown> = { search_identity_hash: hexOf("c"), labelled: training.set.examples, refused: [{ reason: "belief_refused", count: 1 }, { reason: "below_min_valid", count: 2 }] };
+    change(labels);
+    return { ...training.set, search_labels: labels };
+  };
   const checkpointRecord = {
     schema_version: 1,
     checkpoint_id: hexOf("1"),
@@ -314,6 +453,11 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     manifest: record.manifest,
   };
   const recordWith = (change: (r: Record<string, unknown>) => void) => mutated(checkpointRecord, change);
+  // Simulators (ADR-031 section 4), sorted by their JCS bytes: backend_commit and admission_hash decide the order here.
+  const nativeSimulators = [
+    { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a") },
+    { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b") },
+  ];
 
   // The team system's records (ADR-013 section 4). The team is the golden
   // synthetic one; ids and keys that name no real artefact are placeholders.
@@ -593,11 +737,128 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     device: "cpu",
     threads: 1,
   };
+  // A profiled generation (ADR-028 section 1): invented figures of two game processes, one policy worker and the load split.
+  const profileSample = (): Record<string, unknown> => ({
+    decisions: 480,
+    game_processes: {
+      processes: 2,
+      cpu_ms: 61_000,
+      e_sim_ms: 9_000,
+      e_judge_ms: 6_500,
+      e_probe_ms: 11_000,
+      o_obs_ms: 4_000,
+      ipc_wait_ms: 38_000,
+      pool_load_ms: 2_100,
+      merge_ms: 900,
+      per_process: [
+        { cpu_ms: 31_000, peak_rss_bytes: 629_145_600, decisions: 250 },
+        { cpu_ms: 30_000, peak_rss_bytes: 612_368_384, decisions: 230 },
+      ],
+    },
+    policy_workers: {
+      workers: 1,
+      queries: 480,
+      cpu_ms: 36_000,
+      w_enc_ms: 14_000,
+      w_fwd_ms: 21_000,
+      w_enc_cpu_ms: 13_800,
+      w_fwd_cpu_ms: 20_500,
+      per_process: [{ cpu_ms: 36_000, peak_rss_bytes: 452_984_832 }],
+    },
+    load: { validate_ms: 700, reduce_ms: 410, encode_ms: 640, validate_cpu_ms: 690, reduce_cpu_ms: 405, encode_cpu_ms: 630 },
+  });
   const runMetricsWith = (change: (r: Record<string, unknown>) => void) => mutated(runMetrics, change);
   const leagueRunWith = (change: (r: Record<string, unknown>) => void) => mutated(leagueRun, change);
   const runConfigWith = (change: (c: Record<string, unknown>) => void) => mutated(runConfig, change);
   const runSection = (c: Record<string, unknown>, name: string) => c[name] as Record<string, unknown>;
+  // ADR-010 erratum A11.2 (#1366): a Battle-only warm start with a KL anchor, the probe-damage/2 feature set that carries the threat rows, and `change` on the anchor.
+  const threatening = (change: (anchor: Record<string, unknown>, c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("c") } };
+      const anchor: Record<string, unknown> = { kl_micro: 100000, schedule: { kind: "constant" } };
+      runSection(c, "ppo").anchor = anchor;
+      change(anchor, c);
+    });
+  // ADR-027 section 5 (#1153): a mixed-format run's config, and the records it writes. The open format differs from the
+  // closed manifest in its format id and its rules hash; the manifests are listed in the order of their JCS bytes.
+  const sheetRegimes = { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500000, open_only_generations: 10, closed_sheet_source: "revealed-only/1" };
+  const sheetRegimesWith = (change: (c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      c.sheet_regimes = { ...sheetRegimes };
+      change(c);
+    });
+  const openManifest = { ...record.manifest, format_id: sheetRegimes.open_format, format_rules_hash: hexOf("d") };
+  const gameManifests = [record.manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1));
+  const sheetRunConfigHash = await runConfigHash(sheetRegimesWith(() => undefined) as unknown as TrainingRunConfig);
+  const sheetLeagueRun = {
+    schema_version: 1,
+    run_id: "tiny-run",
+    run_config_hash: sheetRunConfigHash,
+    generation: 11,
+    seed_derivation: LEAGUE_SEED_DERIVATION,
+    plan_hash: "b".repeat(64),
+    pair_policy_id: pairId,
+    games: 6,
+    played: 6,
+    forfeits: 0,
+    episodes: 12,
+    opponents: [
+      { opponent_policy_id: pairId, games: 4 },
+      { opponent_policy_id: "random-legal@tiny", games: 2 },
+    ],
+    regimes: { open: 2, closed: 4 },
+    game_manifests: gameManifests,
+  };
+  // ADR-026 erratum E2 (#1291): a search-distilling run's two blocks, on a warm start with a value warm-up.
+  const distilling = (edit?: (c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
+      c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") };
+      runSection(c, "ppo").value_warmup = { generations: 2 };
+      runSection(c, "ppo").search_distill = { coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 4 };
+      runSection(c, "generation").search_labels = { search_config_hash: hexOf("d"), label_share_ppm: 40000, start_generation: 3 };
+      edit?.(c);
+    });
+  // ADR-021: a population block for the tiny run's PPO values (learning rate 1000, entropy 10000, 2 epochs, clip 200000).
+  const range = (min: number, max: number) => ({ min, max });
+  const populationBlock = (): Record<string, unknown> => ({
+    members: 4,
+    exploiters: 0,
+    seats_per_member: 512,
+    shares: { ladder_ppm: 500000, self_play_ppm: 250000, past_pool_ppm: 250000 },
+    past_pool: { snapshot_every: 5, max_size: 32, max_past_per_member: 4, pfsp_power: 2, floor_ppm: 50000 },
+    rating: { window: 3, calibration_pairs: 100, bootstrap_resamples: 1000 },
+    selection: { ready_generations: 3, n_min: 96, margin_ppm: 50000, alpha_ppm: 50000, min_roots: 2 },
+    explore: {
+      bounds: {
+        learning_rate_micro: range(500, 2000),
+        entropy_coef_micro: range(5000, 20000),
+        epochs: range(1, 4),
+        clip_micro: range(100000, 300000),
+        ladder_ppm: range(450000, 550000),
+        self_play_ppm: range(200000, 300000),
+        past_pool_ppm: range(200000, 300000),
+      },
+    },
+    health: { clip_ppm: 500000, kl_ppm: 100000, forfeit_ppm: 50000 },
+    exploiter: { reset_every: 10 },
+  });
+  const populated = (change: (population: Record<string, unknown>, c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      const population = populationBlock();
+      change(population, c);
+      c.population = population;
+    });
+  const bounds = (population: Record<string, unknown>) => (population.explore as { bounds: Record<string, unknown> }).bounds;
   const cloneWith = (change: (c: Record<string, unknown>) => void) => mutated(cloneConfig, change);
+  // ADR-010 erratum A13: clone.situation_weights; the encoder option and the feature set it reads are set per sample.
+  const weighted = (weights: Record<string, unknown>, options: Record<string, unknown>) =>
+    cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = options;
+      runSection(c, "clone").situation_weights = weights;
+    });
+  const outcomeFeatures = { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") };
 
   const valid: Record<string, unknown> = {
     "engine-data/golden": engineData,
@@ -608,6 +869,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       delete r.parent;
       r.league_opponents = [];
     }),
+    "checkpoint-record/simulators": recordWith((r) => (r.simulators = nativeSimulators.slice(0, 1))),
     "checkpoint-record/exploiter": recordWith((r) => {
       r.lineage_id = "exploiter-of-main-0";
       r.exploiter_target = hexOf("2");
@@ -641,9 +903,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     ),
     "training-run-config/preview-bootstrap": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 500000)),
     "training-run-config/preview-bootstrap-zero": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 0)),
+    "training-run-config/potential": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 1000000 })),
     "training-run-config/entropy-constant": runConfigWith((c) => (runSection(c, "ppo").entropy_schedule = { kind: "constant" })),
     "training-run-config/constant-schedule": runConfigWith((c) => (runSection(c, "ppo").learning_rate_schedule = { kind: "constant" })),
     "training-run-config/play-temperature": runConfigWith((c) => (runSection(c, "generation").play = { temperature_ppm: 500000 })),
+    "training-run-config/inference-batched": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
+    "training-run-config/inference-gpu": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2, device: "cuda" })),
     "training-run-config/damage-aware": runConfigWith((c) => {
       runSection(c, "generation").baseline_games = [
         { actor: "random-legal", policy_id: "random-legal@tiny", games: 2 },
@@ -671,6 +936,37 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/separate-value": runConfigWith((c) => {
       runSection(c, "model").options = { separate_value: "network" };
     }),
+    "training-run-config/uniform-kl-constant": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 10000, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/uniform-kl-linear": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 10000, schedule: { kind: "linear", final_micro: 0, generations: 20 } };
+    }),
+    "training-run-config/aux-moves": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+      runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
+    }),
+    "training-run-config/aux-moves-warm-start": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+      runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
+      runSection(c, "ppo").value_warmup = { generations: 2 };
+      c.warm_start = { battle: hexOf("b") };
+    }),
+    "training-run-config/aux-opponent": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+      runSection(c, "ppo").aux_opponent = { action_micro: 50000, item_micro: 25000, ability_micro: 25000 };
+    }),
+    "training-run-config/aux-opponent-action-only": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+      runSection(c, "ppo").aux_opponent = { action_micro: 50000 };
+    }),
+    "training-run-config/aux-opponent-with-aux-moves-warm-start": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true, aux_opponent_heads: true };
+      runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
+      runSection(c, "ppo").aux_opponent = { action_micro: 50000, item_micro: 25000, ability_micro: 25000 };
+      runSection(c, "ppo").value_warmup = { generations: 2 };
+      c.warm_start = { battle: hexOf("b") };
+    }),
     "training-run-config/policy-output-scale": runConfigWith((c) => {
       runSection(c, "model").options = { policy_output_scale_ppm: 10000 };
     }),
@@ -689,11 +985,24 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/candidate-features-2": runConfigWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("c") } };
     }),
+    "training-run-config/candidate-features-3": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/3", feature_set_hash: hexOf("c") } };
+    }),
     "training-run-config/candidate-features-belief": runConfigWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage-belief/1", feature_set_hash: hexOf("c") } };
     }),
+    "training-run-config/candidate-features-outcome": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
+    }),
+    "training-run-config/history-facts": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { history_facts: true };
+    }),
+    "training-run-config/history-facts-outcome": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { history_facts: true, candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
+    }),
     "training-run-config/team-dataset": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") })),
     "training-run-config/warm-start": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
+    "training-run-config/search-distill": distilling(),
     "training-run-config/value-warmup": runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
       runSection(c, "ppo").value_warmup = { generations: 2 };
@@ -706,6 +1015,45 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
       runSection(c, "ppo").value_warmup = { generations: 2 };
       runSection(c, "ppo").anchor = { kl_micro: 100000, schedule: { kind: "linear", final_micro: 0, generations: 10 } };
+    }),
+    "training-run-config/imitation-constant": runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/imitation-linear": runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").value_warmup = { generations: 2 };
+      runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 250000, schedule: { kind: "linear", final_micro: 0, generations: 10 } };
+    }),
+    "training-run-config/anchor-threatened": threatening((a) => (a.threatened = { kl_micro: 1000000, schedule: { kind: "constant" } })),
+    "training-run-config/anchor-threatened-only": threatening((a, c) => {
+      runSection(c, "ppo").value_warmup = { generations: 2 };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
+      a.kl_micro = 0;
+      a.schedule = { kind: "constant" };
+      a.threatened = { kl_micro: 1000000, schedule: { kind: "linear", final_micro: 0, generations: 10 } };
+    }),
+    "training-run-config/population": populated(() => {}),
+    "training-run-config/population-single": populated((p) => {
+      p.members = 1;
+      p.shares = { ladder_ppm: 0, self_play_ppm: 750000, past_pool_ppm: 250000 };
+      (p.selection as Record<string, unknown>).min_roots = 1;
+      bounds(p).ladder_ppm = range(0, 0);
+      bounds(p).self_play_ppm = range(700000, 800000);
+    }),
+    "training-run-config/population-warm-start-battle-only": populated((_p, c) => (c.warm_start = { battle: hexOf("b") })),
+    "training-run-config/imitation-population": populated((_p, c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/population-member-ppo-exploiters": populated((p, c) => {
+      p.exploiters = 2;
+      runSection(c, "ppo").target_kl_micro = 20000;
+      bounds(p).target_kl_micro = range(10000, 40000);
+      p.member_ppo = [
+        { member: 1, learning_rate_micro: 700, epochs: 3 },
+        { member: 3, entropy_coef_micro: 15000, clip_micro: 250000, target_kl_micro: 30000 },
+      ];
     }),
     "training-run-config/warm-start-battle-only": runConfigWith((c) => (c.warm_start = { battle: hexOf("b") })),
     "training-run-config/battle-only-warmup-anchor": runConfigWith((c) => {
@@ -730,6 +1078,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "clone-run-config/separate-value": cloneWith((c) => {
       runSection(c, "model").options = { separate_value: "network" };
     }),
+    "clone-run-config/aux-move-head": cloneWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+    }),
+    "clone-run-config/aux-opponent-heads": cloneWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+    }),
     "clone-run-config/policy-output-scale": cloneWith((c) => {
       runSection(c, "model").options = { policy_output_scale_ppm: 10000 };
     }),
@@ -748,9 +1102,23 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "clone-run-config/candidate-features-2": cloneWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("c") } };
     }),
+    "clone-run-config/candidate-features-3": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/3", feature_set_hash: hexOf("c") } };
+    }),
     "clone-run-config/candidate-features-belief": cloneWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage-belief/1", feature_set_hash: hexOf("c") } };
     }),
+    "clone-run-config/candidate-features-outcome": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
+    }),
+    "clone-run-config/history-facts": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { history_facts: true };
+    }),
+    "clone-run-config/history-facts-outcome": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { history_facts: true, candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
+    }),
+    "clone-run-config/situation-weights": weighted({ streak_ppm: 5000000, threatened_ppm: 2000000 }, { recent_history: true, candidate_features: outcomeFeatures }),
+    "clone-run-config/situation-weights-streak-only": weighted({ streak_ppm: 5000000 }, { recent_history: true }),
     "clone-run-config/no-holdout": cloneWith((c) => (runSection(c, "clone").holdout = { key: "d".repeat(64), ppm: 0 })),
     "run-metrics/cpu": runMetrics,
     "run-metrics/cuda": runMetricsWith((r) => {
@@ -764,6 +1132,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.peak_rss_bytes = { driver: 2_147_483_648, game_process: 629_145_600, policy_worker: 452_984_832 };
     }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
+    "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
+    "run-metrics/inference-divergence": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2000, sampled: 256, differing: 3, max_prior_diff_ppm: 41, target_met: true })),
+    "run-metrics/inference-device": runMetricsWith((r) => {
+      r.inference_divergence = { max_batch: 2, device: "cuda", decisions: 2000, sampled: 256, differing: 5, max_prior_diff_ppm: 63, target_met: true };
+      r.inference_device = { device: "cuda", workers: 4, device_batches: 900, cpu_batches: 30, allocation_fallbacks: 1, forced: false };
+    }),
     "run-metrics/seeded-pair": runMetricsWith((r) => {
       r.generation = 0;
       r.phase_ms = { play: 0, write: 95, load: 0, train: 0, seal: 60 };
@@ -780,6 +1154,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.opponents = [{ opponent_policy_id: pairId, games: 4 }];
     }),
     "league-run-record/damage-aware": damageRun,
+    "league-run-record/sheet-regimes": sheetLeagueRun,
+    "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
+    "checkpoint-record/game-manifests": recordWith((r) => (r.game_manifests = gameManifests)),
     "league-run-record/damage-aware-refusals": damageEntryWith((e) => (e.counts = { ...baselineCounts, probe_refusals: 4 })),
     "league-run-record/mixed-causes": leagueRunWith((r) => {
       r.games = 8;
@@ -820,10 +1197,33 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/battle-features-2": with2(battleQuery),
     "policy-query/preview-features-2": { ...previewQuery, candidate_features: { ...feature2Ref, rows: [], threats: [], speeds: [], own_priorities: [], foe_priorities: [] } },
     "training-example/battle-features-2": example2(),
+    // ADR-022: probe-damage/3 adds belief_threats to the four arrays.
+    "policy-query/battle-features-3": with3(battleQuery),
+    "policy-query/preview-features-3": { ...previewQuery, candidate_features: { ...feature3Ref, rows: [], threats: [], speeds: [], own_priorities: [], foe_priorities: [], belief_threats: [] } },
+    "training-example/battle-features-3": example3(),
+    "policy-query/battle-features-3-refused": with3(battleQuery, { belief_threats: [], belief_threats_refused: "evidence_has_no_support" }),
+    "training-example/battle-features-3-refused": example3({ belief_threats: [], belief_threats_refused: "reader_flagged" }),
+    // ADR-022 erratum E-22.5.3: probe-outcome/1 adds outcomes to the four arrays; the reason history_unknown is its alone.
+    "policy-query/battle-features-outcome": withOutcome(battleQuery),
+    "policy-query/preview-features-outcome": { ...previewQuery, candidate_features: { ...featureOutcomeRef, rows: [], threats: [], speeds: [], own_priorities: [], foe_priorities: [], outcomes: [] } },
+    "training-example/battle-features-outcome": exampleOutcome(),
     "training-example/battle-features": featuresOnExample(featureRows),
     "policy-query/battle-evaluate": evalQuery,
     "policy-query/preview-evaluate": queryOf("preview", { kind: "evaluate" }),
     "policy-query/battle-features-evaluate": withFeatures(evalQuery, featureRows),
+    "policy-query/battle-value": valueQuery,
+    "evaluation-reply/value": valueOf(620000),
+    // ADR-027 section 2, ADR-025 erratum E4: the optional opponent_sheet (absent in every sample above, so their digests are unchanged).
+    "opponent-sheet/belief": beliefSheet,
+    "opponent-sheet/refused": sheetOf("belief", unknownSlot, { refusal: "disguise_unsettled" }),
+    "opponent-sheet/revealed-only": sheetOf("revealed-only", revealedOnlySlot),
+    "opponent-sheet/engine-sheet": sheetOf("engine-sheet", exactSlot),
+    "opponent-sheet/oracle-diagnostic": sheetOf("oracle-diagnostic", exactSlot),
+    "policy-query/battle-opponent-sheet": { ...battleQuery, opponent_sheet: beliefSheet },
+    "policy-query/battle-opponent-sheet-oracle": { ...battleQuery, opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
+    "training-example/battle-search-target": targetOf(() => {}),
+    "training-set/search-labels": labelsSet(),
+    "training-example/battle-opponent-sheet": { ...exampleOf("battle"), opponent_sheet: beliefSheet },
     "evaluation-reply/evaluation": evaluationOf(priorOf(battleQuery.candidates.length), 620000),
     "evaluation-reply/value-out-of-unit": evaluationOf(priorOf(battleQuery.candidates.length), -150000),
     "evaluation-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
@@ -834,6 +1234,20 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-handshake/ready": ready,
     "policy-handshake/ready-features": readyWith((m) => (m.feature_set = featureSetRef)),
     "policy-handshake/ready-features-2": readyWith((m) => (m.feature_set = feature2Ref)),
+    "policy-handshake/ready-features-3": readyWith((m) => (m.feature_set = feature3Ref)),
+    "policy-handshake/ready-features-outcome": readyWith((m) => (m.feature_set = featureOutcomeRef)),
+    "policy-handshake/ready-sheet": readyWith((m) => (m.opponent_sheet = sheetSetRef)),
+    "policy-handshake/ready-value-query": readyWith((m) => (m.value_query = true)),
+    "policy-handshake/hello-inference": helloWith((m) => (m.inference = { kind: "batched", max_batch: 2 })),
+    "policy-handshake/ready-inference": readyWith((m) => (m.inference = { kind: "batched", max_batch: 2 })),
+    "policy-handshake/hello-inference-gpu": helloWith((m) => (m.inference = { kind: "batched", max_batch: 2, device: "cuda" })),
+    "policy-handshake/ready-inference-gpu": readyWith((m) => (m.inference = { kind: "batched", max_batch: 2, device: "cuda" })),
+    "training-run-config/opponent-sheet": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: sheetSetRef };
+    }),
+    "clone-run-config/opponent-sheet": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: sheetSetRef };
+    }),
     "recommendation/in-budget": {
       schema_version: 1,
       identity,
@@ -850,7 +1264,26 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   // No valid sparring sample exists: it must be private, and the data-class
   // guard refuses a committed "data_class": "private".
   const readerInvalid: Record<string, unknown> = {
+    // Schema-valid, refused by the opponent_sheet reader rules (ADR-027 section 2; the TS and Python readers agree).
+    "opponent-sheet/unsorted-entries": sheetWith((slot) => (field(slot, "item").entries = [{ id: null, ppm: 300000 }, { id: "ix", ppm: 600000 }])),
+    "opponent-sheet/duplicate-entry": sheetWith((slot) => (field(slot, "ability").entries = [{ id: "a1", ppm: 500000 }, { id: "a1", ppm: 500000 }])),
+    "opponent-sheet/other-ppm-wrong": sheetWith((slot) => (field(slot, "item").other_ppm = 99999)),
+    "opponent-sheet/revealed-two-entries": sheetWith((slot) => {
+      field(slot, "ability").entries = [{ id: "a1", ppm: 600000 }, { id: "a2", ppm: 400000 }];
+    }),
+    "opponent-sheet/unknown-with-entries": sheetWith((slot) => (field(slot, "nature").source = "unknown")),
+    "opponent-sheet/belief-sheet-source": sheetWith((slot) => (field(slot, "item").source = "sheet")),
+    "opponent-sheet/refusal-not-unknown": mutated(sheetOf("belief", unknownSlot, { refusal: "reader_flagged" }), (b) => ((b.slots as Record<string, unknown>[])[0] as Record<string, unknown>).brought_ppm = 1),
+    "opponent-sheet/refusal-on-sheet": mutated(sheetOf("engine-sheet", exactSlot), (b) => ((b.source as Record<string, unknown>).refusal = "reader_flagged")),
+    "opponent-sheet/engine-sheet-predicted-field": sheetWith((slot) => (field(slot, "item").source = "predicted"), sheetOf("engine-sheet", exactSlot)),
+    "opponent-sheet/revealed-only-predicted": sheetWith((slot) => (field(slot, "item").source = "predicted"), sheetOf("revealed-only", revealedOnlySlot)),
+    "opponent-sheet/slots-known-over-certain": sheetWith((slot) => (field(slot, "moves").slots_known = 2)),
+    "opponent-sheet/brought-unknown-nonzero": sheetWith((slot) => (slot.brought_source = "unknown")),
+    "policy-query/opponent-sheet-unsorted": { ...battleQuery, opponent_sheet: sheetWith((slot) => (field(slot, "item").entries = [{ id: null, ppm: 300000 }, { id: "ix", ppm: 600000 }])) },
+    "training-example/opponent-sheet-other-wrong": { ...exampleOf("battle"), opponent_sheet: sheetWith((slot) => (field(slot, "item").other_ppm = 99999)) },
     // Schema-valid, refused by the CheckpointRecord reader: the arrays are sorted and unique, and no id refers to the record itself.
+    "checkpoint-record/simulators-unsorted": recordWith((r) => (r.simulators = [...nativeSimulators].reverse())),
+    "checkpoint-record/simulators-duplicate": recordWith((r) => (r.simulators = [nativeSimulators[0], nativeSimulators[0]])),
     "checkpoint-record/unsorted-league-opponents": recordWith((r) => (r.league_opponents = [hexOf("4"), hexOf("3")])),
     // Schema-valid, refused by the TrainingRunConfig reader: the model, encoder and baseline rules the profile cannot say.
     "training-run-config/heads-do-not-divide-width": runConfigWith((c) => (runSection(c, "model").n_heads = 3)),
@@ -863,15 +1296,89 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       const games = runSection(c, "generation");
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
+    "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = GOLDEN_FORMAT)),
+    "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
+    "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
+    "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
+    "league-run-record/regimes-do-not-sum": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 3 })),
+    "league-run-record/regimes-without-manifests": mutated(sheetLeagueRun, (r) => delete r.game_manifests),
+    "league-run-record/manifests-unsorted": mutated(sheetLeagueRun, (r) => (r.game_manifests = [...gameManifests].reverse())),
+    "checkpoint-record/game-manifests-unsorted": recordWith((r) => (r.game_manifests = [...gameManifests].reverse())),
+    "checkpoint-record/game-manifests-lack-manifest": recordWith((r) => (r.game_manifests = [openManifest])),
     "training-run-config/warm-start-same-id": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("a") })),
     // Schema-valid, refused by the CloneRunConfig reader: the model rules the profile cannot say.
     "training-run-config/shared-trunk-warm-start": runConfigWith((c) => {
       runSection(c, "model").options = { shared_trunk: true };
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
     }),
+    "training-run-config/aux-moves-no-head": runConfigWith((c) => {
+      runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
+    }),
+    "training-run-config/aux-move-head-no-term": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+    }),
+    "training-run-config/aux-opponent-no-heads": runConfigWith((c) => {
+      runSection(c, "ppo").aux_opponent = { action_micro: 50000 };
+    }),
+    "training-run-config/aux-opponent-heads-no-term": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+    }),
+    "training-run-config/aux-opponent-empty": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+      runSection(c, "ppo").aux_opponent = {};
+    }),
+    "training-run-config/potential-search-distill": distilling((c) => (runSection(c, "ppo").shaping = { coef_micro: 1000000 })),
+    "training-run-config/search-distill-labels-only": distilling((c) => delete runSection(c, "ppo").search_distill),
+    "training-run-config/search-distill-config-only": distilling((c) => delete runSection(c, "generation").search_labels),
+    "training-run-config/search-distill-no-warm-start": distilling((c) => {
+      delete c.warm_start;
+      delete runSection(c, "ppo").value_warmup;
+    }),
+    "training-run-config/search-distill-no-value-warmup": distilling((c) => delete runSection(c, "ppo").value_warmup),
+    "training-run-config/search-distill-start-in-warmup": distilling((c) => (runSection(c, "generation").search_labels = { search_config_hash: hexOf("d"), label_share_ppm: 40000, start_generation: 2 })),
+    "training-run-config/search-distill-opponent-sheet": distilling((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } };
+    }),
+    "training-run-config/search-distill-features-2": distilling((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("c") } };
+    }),
+    "training-run-config/search-distill-population": distilling((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      c.population = populationBlock();
+    }),
+    "training-run-config/search-distill-no-team-dataset": distilling((c) => delete c.team_dataset),
     "training-run-config/value-warmup-no-warm-start": runConfigWith((c) => (runSection(c, "ppo").value_warmup = { generations: 2 })),
     "training-run-config/anchor-no-warm-start": runConfigWith((c) => (runSection(c, "ppo").anchor = { kl_micro: 100000, schedule: { kind: "constant" } })),
+    "training-run-config/imitation-no-warm-start": runConfigWith((c) => (runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" } })),
+    "training-run-config/anchor-zero-kl": runConfigWith((c) => {
+      c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
+      runSection(c, "ppo").anchor = { kl_micro: 0, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/anchor-threatened-no-features": threatening((a, c) => {
+      a.threatened = { kl_micro: 1000000, schedule: { kind: "constant" } };
+      delete runSection(runSection(c, "model"), "encoder").options;
+    }),
+    "training-run-config/anchor-threatened-features-1": threatening((a, c) => {
+      a.threatened = { kl_micro: 1000000, schedule: { kind: "constant" } };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hexOf("c") } };
+    }),
+    "training-run-config/population-warm-start-both": populated((_p, c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
+    "training-run-config/population-shares-sum": populated((p) => (p.shares = { ladder_ppm: 500000, self_play_ppm: 250000, past_pool_ppm: 200000 })),
+    "training-run-config/population-roots-exceed-members": populated((p) => ((p.selection as Record<string, unknown>).min_roots = 5)),
+    "training-run-config/population-past-over-pool": populated((p) => ((p.past_pool as Record<string, unknown>).max_past_per_member = 33)),
+    "training-run-config/population-bound-excludes-start": populated((p) => (bounds(p).learning_rate_micro = range(1100, 2000))),
+    "training-run-config/population-share-bound-excludes-start": populated((p) => (bounds(p).ladder_ppm = range(0, 400000))),
+    "training-run-config/population-override-outside-bound": populated((p) => (p.member_ppo = [{ member: 2, epochs: 5 }])),
+    "training-run-config/population-target-kl-bound-unset": populated((p) => (bounds(p).target_kl_micro = range(1, 10))),
+    "training-run-config/population-member-ppo-unsorted": populated((p) => (p.member_ppo = [{ member: 2, epochs: 3 }, { member: 1, epochs: 3 }])),
+    "training-run-config/population-member-ppo-duplicate": populated((p) => (p.member_ppo = [{ member: 1, epochs: 3 }, { member: 1, epochs: 2 }])),
+    "training-run-config/population-member-ppo-out-of-range": populated((p) => (p.member_ppo = [{ member: 4, epochs: 3 }])),
     "training-run-config/play-temperature-default": runConfigWith((c) => (runSection(c, "generation").play = { temperature_ppm: 1000000 })),
+    "training-run-config/inference-above-parallel": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 3 })),
+    "training-run-config/inference-search-labels": distilling((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
+    "training-run-config/inference-population": populated((_p, c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
+    "clone-run-config/situation-weights-no-recent-history": weighted({ streak_ppm: 5000000 }, {}),
+    "clone-run-config/situation-weights-no-threat-rows": weighted({ streak_ppm: 5000000, threatened_ppm: 2000000 }, { recent_history: true }),
     "clone-run-config/heads-do-not-divide-width": cloneWith((c) => (runSection(c, "model").n_heads = 3)),
     "clone-run-config/picks-exceed-team": cloneWith((c) => {
       const encoder = runSection(runSection(c, "model"), "encoder");
@@ -939,6 +1446,36 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/features-2-missing-foe-priority": with2(battleQuery, { foe_priorities: arrays2.foe_priorities.slice(1) }),
     "policy-query/features-2-missing-own-priority": with2(battleQuery, { own_priorities: arrays2.own_priorities.slice(1) }),
     "policy-query/features-2-foreign-own": with2(battleQuery, { threats: [...arrays2.threats, { ...(arrays2.threats[0] as Record<string, unknown>), own: 5 }] }),
+    "policy-query/features-3-missing-belief-threats": mutated(with3(battleQuery) as Record<string, unknown>, (v) => delete (v.candidate_features as Record<string, unknown>).belief_threats),
+    "policy-query/features-3-refused-with-rows": with3(battleQuery, { belief_threats_refused: "evidence_has_no_support" }),
+    "policy-query/features-3-refused-under-2": with2(battleQuery, { belief_threats_refused: "evidence_has_no_support" }),
+    "policy-query/features-3-belief-under-2": with2(battleQuery, { belief_threats: beliefThreats }),
+    "policy-query/features-3-belief-unsorted": with3(battleQuery, { belief_threats: reversed(beliefThreats) }),
+    "policy-query/features-3-belief-repeats-revealed": with3(battleQuery, { belief_threats: sortedBelief([...beliefThreats, beliefRow({ move: "thunderbolt", foe: 1 })]) }),
+    "policy-query/features-3-belief-foreign-own": with3(battleQuery, { belief_threats: [...beliefThreats, beliefRow({ own: 5 })] }),
+    "training-example/features-3-belief-under-2": example2({ belief_threats: beliefThreats }),
+    "training-example/features-3-belief-unsorted": example3({ belief_threats: reversed(beliefThreats) }),
+    // probe-outcome/1 (erratum E-22.5.3): the arrays present exactly then, outcomes sorted, with its branches and values consistent, covering the request.
+    "policy-query/features-outcome-under-2": with2(battleQuery, { outcomes: outcomeRows }),
+    "policy-query/features-outcome-missing-array": dropArray(withOutcome(battleQuery) as never, "outcomes" as never),
+    "policy-query/features-outcome-missing-speeds": dropArray(withOutcome(battleQuery) as never, "speeds"),
+    "policy-query/features-outcome-unsorted": withOutcome(battleQuery, { outcomes: swapped(outcomeRows) }),
+    "policy-query/features-outcome-duplicate": withOutcome(battleQuery, { outcomes: [outcomeRows[0], ...outcomeRows] }),
+    "policy-query/features-outcome-missing-switch-branch": withOutcome(battleQuery, { outcomes: outcomeRows.slice(1) }),
+    "policy-query/features-outcome-missing-move-branch": withOutcome(battleQuery, { outcomes: [outcomeRows[0], ...outcomeRows.slice(3)] }),
+    "policy-query/features-outcome-assumed-with-revealed": withOutcome(battleQuery, { outcomes: [outcomeRows[0], outcomeRow(1, { assumed: true }), ...outcomeRows.slice(2)] }),
+    "policy-query/features-outcome-switch-with-foe-move": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { foe_move: "protect" }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-success-mismatch": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { success_ppm: 950001 }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-precondition-mismatch": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { precondition: "chance" }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-missing-part": withOutcome(battleQuery, { outcomes: outcomeRows.filter((r) => !firstPart(outcomeRows as Record<string, unknown>[]).includes(r)) }),
+    "policy-query/features-outcome-foreign-part": withOutcome(battleQuery, { outcomes: [...outcomeRows, ...(firstPart(outcomeRows as Record<string, unknown>[]).map((r) => ({ ...r, slot: 3 })) as unknown[])] }),
+    "policy-query/features-outcome-history-unknown-under-2": with2(battleQuery, { threats: [{ kind: "unsupported", own: 0, mega: false, foe: 1, move: "protect", reason: "history_unknown" }, ...arrays2.threats.slice(1)] }),
+    "training-example/features-outcome-under-2": example2({ outcomes: outcomeRows }),
+    "training-example/features-outcome-missing-array": mutated(exampleOutcome() as Record<string, unknown>, (v) => delete (v.candidate_features as Record<string, unknown>).outcomes),
+    "training-example/features-outcome-unsorted": exampleOutcome({ outcomes: swapped(outcomeRows) }),
+    "training-example/features-outcome-missing-switch-branch": exampleOutcome({ outcomes: outcomeRows.slice(1) }),
+    "training-example/features-outcome-success-mismatch": exampleOutcome({ outcomes: [outcomeRow(0, { success_ppm: 950001 }), ...outcomeRows.slice(1)] }),
+    "training-example/features-outcome-history-unknown-under-2": example2({ rows: [{ kind: "unsupported", slot: (featureRows[0] as { slot: number }).slot, move: (featureRows[0] as { move: number }).move, target: (featureRows[0] as { target: number }).target, mega: false, reason: "history_unknown" }, ...featureRows.slice(1)] }),
     "training-example/features-2-array-under-1": { ...exampleOf("battle"), candidate_features: { ...featureSetRef, rows: featureRows, threats: arrays2.threats } },
     "training-example/features-2-missing-array": dropArray(example2(), "speeds"),
     "training-example/features-2-speeds-unsorted": example2({ speeds: reversed(arrays2.speeds) }),
@@ -946,6 +1483,11 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     // The default temperature has one encoding: absent.
     "policy-query/temperature-explicit-default": queryOf("battle", { ...sampleBy, temperature_ppm: 1000000 }),
     "policy-query/evaluate-duplicate-candidate": mutated(evalQuery, (q) => ((q.candidates as unknown[])[1] = (evalQuery.candidates as unknown[])[0])),
+    // Empty candidates are for a value query alone; a value query is value-only (no candidates, no rows, no sheet).
+    "policy-query/no-candidates": { ...battleQuery, candidates: [] },
+    "policy-query/value-with-candidates": { ...valueQuery, candidates: battleQuery.candidates },
+    "policy-query/value-with-features": { ...valueQuery, candidate_features: { ...featureSetRef, rows: [] } },
+    "policy-query/value-with-sheet": { ...valueQuery, opponent_sheet: beliefSheet },
     "policy-query/duplicate-candidate": mutated(battleQuery, (q) => ((q.candidates as unknown[])[1] = (battleQuery.candidates as unknown[])[0])),
     "policy-handshake/unsorted-contracts": helloWith((m) => (m.contracts = contractsOf().reverse())),
     "policy-handshake/duplicate-contracts": helloWith((m) => (m.contracts = [contractsOf()[0], contractsOf()[0]])),
@@ -1010,13 +1552,46 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "team-snapshot-manifest/cells-out-of-order": snapshotWith((s) => (s.cells = [{ split: "dev", stratum: 7, rows: 2 }, { split: "dev", stratum: 0, rows: 3 }])),
     "team-snapshot-manifest/shards-out-of-order": mutated(extendedSnapshot, (s) => (s.shards = [...(extendedSnapshot.shards as unknown[])].reverse())),
     "team-snapshot-manifest/duplicate-shard": mutated(snapshot, (s) => (s.shards = [snapshotBase.shards[0], { ...snapshotBase.shards[0], split: "validation" }])),
+    // ADR-026 erratum E2: schema-valid, refused by the readers (a label's candidate rules; a label manifest's sums and order).
+    "training-example/search-target-prior-short": targetOf((t) => t.prior_ppm.pop()),
+    "training-example/search-target-unsorted": targetOf((t) => (t.entries = [{ candidate: 3, q_ppm: 480000 }, { candidate: 0, q_ppm: 620000 }])),
+    "training-example/search-target-duplicate": targetOf((t) => (t.entries = [{ candidate: 3, q_ppm: 480000 }, { candidate: 3, q_ppm: 490000 }])),
+    "training-example/search-target-out-of-range": targetOf((t) => (t.entries = [{ candidate: 0, q_ppm: 620000 }, { candidate: battleCandidates, q_ppm: 480000 }])),
+    "training-example/search-target-pending": mutated(targetOf(() => {}), (e) => (((e.candidates as Record<string, unknown>[])[3] as Record<string, unknown>).pending = true)),
+    "training-example/search-target-no-candidates": mutated(targetOf(() => {}), (e) => delete e.candidates),
+    "training-example/search-target-prior-zero": targetOf((t) => (t.prior_ppm = t.prior_ppm.map(() => 0))),
+    "training-set/search-labels-unsorted": labelsSet((l) => (l.refused = [{ reason: "below_min_valid", count: 2 }, { reason: "belief_refused", count: 1 }])),
+    "training-set/search-labels-duplicate-reason": labelsSet((l) => (l.refused = [{ reason: "belief_refused", count: 1 }, { reason: "belief_refused", count: 2 }])),
+    "training-set/search-labels-count-mismatch": labelsSet((l) => (l.labelled = training.set.examples + 1)),
     "training-set/unsorted-episodes": { ...training.set, episode_hashes: [hashB, hashA] },
     "training-set/duplicate-manifests": { ...training.set, evaluation_manifest_hashes: [hashA, hashA] },
     "episode/sparring-synthetic": collected({ kind: "sparring", session_id: "sparring-session-1" }),
     "episode/class-below-opponent": collected({ ...league, opponent_team_data_class: "private" }),
+    // A private run's league Episode (ADR-015 erratum E1, #1062) whose opponent's team is private, kept synthetic-labelled: the
+    // class may rise above its teams (a floor) but never fall below them. The private loader's tests flip the label in code.
+    "episode/class-below-floor": collected({ ...league, run_id: "private-run-1", opponent_team_data_class: "private" }),
+    // The floor a private run's Episode carries (ADR-015 erratum E1 item 5), with the label flipped to synthetic: both teams are
+    // synthetic, so only the stored floor makes the Episode refusable.
+    "episode/class-below-stored-floor": collected({ ...league, ...classed, run_id: "private-run-1", class_floor: "private" }),
   };
   const invalid: Record<string, unknown> = {
+    "opponent-sheet/extra-slot-field": sheetWith((slot) => (slot.real_item = "ix")),
+    "opponent-sheet/float-ppm": sheetWith((slot) => (slot.brought_ppm = 666666.5)),
+    "opponent-sheet/zero-entry-ppm": sheetWith((slot) => (field(slot, "item").entries = [{ id: "ix", ppm: 0 }])),
+    "opponent-sheet/no-slots": mutated(beliefSheet, (b) => (b.slots = [])),
+    "opponent-sheet/unknown-source-kind": mutated(beliefSheet, (b) => ((b.source as Record<string, unknown>).kind = "sampled-world")),
+    "opponent-sheet/unknown-refusal": mutated(sheetOf("belief", unknownSlot, { refusal: "format_mismatch" }), () => undefined),
+    "opponent-sheet/too-many-entries": sheetWith((slot) => (field(slot, "ability").entries = "abcdefghi".split("").map((id) => ({ id: `a${id}`, ppm: 1 })))),
+    "opponent-sheet/null-item-field": sheetWith((slot) => (slot.item = null)),
+    "policy-query/opponent-sheet-null": { ...battleQuery, opponent_sheet: null },
+    "training-example/opponent-sheet-oracle-kind": { ...exampleOf("battle"), opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
     "checkpoint-record/no-manifest": recordWith((r) => delete r.manifest),
+    "checkpoint-record/simulators-empty": recordWith((r) => (r.simulators = [])),
+    "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
+    "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
+    "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
+    "league-run-record/regimes-extra-field": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 4, other: 0 })),
+    "checkpoint-record/game-manifests-empty": recordWith((r) => (r.game_manifests = [])),
     "checkpoint-record/short-checkpoint-id": recordWith((r) => (r.checkpoint_id = "abc")),
     "checkpoint-record/uppercase-parent": recordWith((r) => (r.parent = hexOf("A"))),
     "checkpoint-record/unknown-role": recordWith((r) => (r.role = "value")),
@@ -1024,8 +1599,21 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/blank-lineage": recordWith((r) => (r.lineage_id = "")),
     "checkpoint-record/no-learner-state": recordWith((r) => delete r.learner_state_hash),
     "run-metrics/extra-field": runMetricsWith((r) => (r.notes = "x")),
+    "run-metrics/inference-divergence-extra-field": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0, target_met: true, share: 1 })),
+    "run-metrics/inference-device-extra-field": runMetricsWith((r) => (r.inference_device = { device: "cuda", workers: 1, device_batches: 1, cpu_batches: 0, allocation_fallbacks: 0, forced: false, seconds: 1 })),
+    "run-metrics/inference-divergence-fractional": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0.5, target_met: true })),
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
+    "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
+    "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
+      const profile = profileSample();
+      (profile.game_processes as Record<string, unknown>).e_sim_ms = 1.5;
+      r.profile = profile;
+    }),
+    "run-metrics/profile-no-workers": runMetricsWith((r) => {
+      const { policy_workers: _workers, ...rest } = profileSample();
+      r.profile = rest;
+    }),
     "run-metrics/unknown-rss-field": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1, kernel: 2 })),
     "run-metrics/fractional-rss": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1.5 })),
     "run-metrics/negative-memory": runMetricsWith((r) => (r.peak_accelerator_memory_bytes = -1)),
@@ -1070,9 +1658,17 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "clone-run-config/exact-volatiles-false": cloneWith(
       (c) => (runSection(runSection(c, "model"), "encoder").options = { exact_volatiles: false }),
     ),
+    "clone-run-config/history-facts-false": cloneWith(
+      (c) => (runSection(runSection(c, "model"), "encoder").options = { history_facts: false }),
+    ),
     "clone-run-config/candidate-features-unknown-set": cloneWith((c) => {
-      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/3", feature_set_hash: hexOf("c") } };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
     }),
+    "clone-run-config/situation-weights-float": weighted({ streak_ppm: 5000000.5 }, { recent_history: true }),
+    "clone-run-config/situation-weights-zero": weighted({ streak_ppm: 0 }, { recent_history: true }),
+    "clone-run-config/situation-weights-over-cap": weighted({ streak_ppm: 100000001 }, { recent_history: true }),
+    "clone-run-config/situation-weights-extra-field": weighted({ streak_ppm: 5000000, other_ppm: 1 }, { recent_history: true }),
+    "clone-run-config/situation-weights-threatened-alone": weighted({ threatened_ppm: 2000000 }, { recent_history: true, candidate_features: outcomeFeatures }),
     "clone-run-config/extra-field": cloneWith((c) => (c.notes = "x")),
     "clone-run-config/fractional-rate": cloneWith((c) => (runSection(c, "clone").learning_rate_micro = 0.5)),
     "clone-run-config/zero-epochs": cloneWith((c) => (runSection(c, "clone").epochs = 0)),
@@ -1098,6 +1694,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     ),
     "training-run-config/preview-bootstrap-above-one": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 1000001)),
     "training-run-config/preview-bootstrap-fractional": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 0.5)),
+    "training-run-config/potential-zero": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 0 })),
+    "training-run-config/potential-fractional": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 0.5 })),
+    "training-run-config/potential-extra-field": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 1000000, schedule: { kind: "constant" } })),
     "training-run-config/entropy-unknown-kind": runConfigWith((c) => (runSection(c, "ppo").entropy_schedule = { kind: "cosine" })),
     "training-run-config/schedule-unknown-kind": runConfigWith((c) => (runSection(c, "ppo").learning_rate_schedule = { kind: "cosine" })),
     "training-run-config/unknown-model-option": runConfigWith((c) => (runSection(c, "model").options = { wide: 1 })),
@@ -1107,6 +1706,49 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     ),
     "training-run-config/factored-preview-false": runConfigWith(
       (c) => (runSection(c, "model").options = { factored_preview: false }),
+    ),
+    "training-run-config/uniform-kl-zero": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 0, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/uniform-kl-above-cap": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 1000001, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/uniform-kl-float": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 10000.5, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/uniform-kl-no-schedule": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 10000 };
+    }),
+    "training-run-config/uniform-kl-extra-field": runConfigWith((c) => {
+      runSection(c, "ppo").uniform_kl = { coef_micro: 10000, schedule: { kind: "constant" }, support: "all" };
+    }),
+    "training-run-config/aux-moves-zero": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+      runSection(c, "ppo").aux_moves = { coef_micro: 0 };
+    }),
+    "training-run-config/aux-moves-extra-field": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_move_head: true };
+      runSection(c, "ppo").aux_moves = { coef_micro: 50000, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/aux-move-head-false": runConfigWith(
+      (c) => (runSection(c, "model").options = { aux_move_head: false }),
+    ),
+    "training-run-config/aux-opponent-zero": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+      runSection(c, "ppo").aux_opponent = { action_micro: 0 };
+    }),
+    "training-run-config/aux-opponent-extra-field": runConfigWith((c) => {
+      runSection(c, "model").options = { aux_opponent_heads: true };
+      runSection(c, "ppo").aux_opponent = { action_micro: 50000, target_micro: 1 };
+    }),
+    "training-run-config/aux-opponent-heads-false": runConfigWith(
+      (c) => (runSection(c, "model").options = { aux_opponent_heads: false }),
+    ),
+    "clone-run-config/aux-opponent-heads-false": cloneWith(
+      (c) => (runSection(c, "model").options = { aux_opponent_heads: false }),
+    ),
+    "clone-run-config/aux-move-head-false": cloneWith(
+      (c) => (runSection(c, "model").options = { aux_move_head: false }),
     ),
     "training-run-config/shared-trunk-false": runConfigWith(
       (c) => (runSection(c, "model").options = { shared_trunk: false }),
@@ -1126,6 +1768,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/exact-volatiles-false": runConfigWith(
       (c) => (runSection(runSection(c, "model"), "encoder").options = { exact_volatiles: false }),
     ),
+    "training-run-config/history-facts-false": runConfigWith(
+      (c) => (runSection(runSection(c, "model"), "encoder").options = { history_facts: false }),
+    ),
     "training-run-config/candidate-features-true": runConfigWith(
       (c) => (runSection(runSection(c, "model"), "encoder").options = { candidate_features: true }),
     ),
@@ -1133,7 +1778,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: "abc" } };
     }),
     "training-run-config/candidate-features-unknown-set": runConfigWith((c) => {
-      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/3", feature_set_hash: hexOf("c") } };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
     }),
     "training-run-config/zero-games": runConfigWith((c) => (runSection(c, "generation").games = 0)),
     "training-run-config/unknown-device": runConfigWith((c) => (runSection(c, "learner").device = "tpu")),
@@ -1151,10 +1796,22 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     }),
     "training-run-config/dataset-short-hash": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: "abc" })),
     "training-run-config/dataset-no-path": runConfigWith((c) => (c.team_dataset = { dataset_hash: hexOf("5") })),
+    "training-run-config/population-members-zero": populated((p) => (p.members = 0)),
+    "training-run-config/population-members-seventeen": populated((p) => (p.members = 17)),
+    "training-run-config/population-three-exploiters": populated((p) => (p.exploiters = 3)),
+    "training-run-config/population-extra-field": populated((p) => (p.snapshots = 1)),
+    "training-run-config/population-missing-shares": populated((p) => delete p.shares),
+    "training-run-config/population-fractional-share": populated((p) => (p.shares = { ladder_ppm: 500000.5, self_play_ppm: 250000, past_pool_ppm: 249999.5 })),
+    "training-run-config/population-bound-missing-max": populated((p) => (bounds(p).epochs = { min: 1 })),
+    "training-run-config/population-override-no-member": populated((p) => (p.member_ppo = [{ epochs: 3 }])),
     "training-run-config/warm-start-short-id": runConfigWith((c) => (c.warm_start = { preview: "abc", battle: hexOf("b") })),
     "training-run-config/warm-start-upper-case": runConfigWith((c) => (c.warm_start = { preview: "A".repeat(64), battle: hexOf("b") })),
     "training-run-config/warm-start-missing-battle": runConfigWith((c) => (c.warm_start = { preview: hexOf("a") })),
     "training-run-config/warm-start-extra-field": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b"), anchor: hexOf("c") })),
+    "training-run-config/search-distill-zero-share": distilling((c) => (runSection(c, "generation").search_labels = { search_config_hash: hexOf("d"), label_share_ppm: 0, start_generation: 3 })),
+    "training-run-config/search-distill-zero-aggregate": distilling((c) => (runSection(c, "ppo").search_distill = { coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 0 })),
+    "training-run-config/search-distill-extra-field": distilling((c) => (runSection(c, "ppo").search_distill = { coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 4, anneal: 1 })),
+    "training-run-config/search-distill-short-hash": distilling((c) => (runSection(c, "generation").search_labels = { search_config_hash: "abc", label_share_ppm: 40000, start_generation: 3 })),
     "training-run-config/value-warmup-zero": runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
       runSection(c, "ppo").value_warmup = { generations: 0 };
@@ -1167,10 +1824,25 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
       runSection(c, "ppo").value_warmup = { generations: 1.5 };
     }),
-    "training-run-config/anchor-zero-kl": runConfigWith((c) => {
+    "training-run-config/anchor-negative-kl": runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
-      runSection(c, "ppo").anchor = { kl_micro: 0, schedule: { kind: "constant" } };
+      runSection(c, "ppo").anchor = { kl_micro: -1, schedule: { kind: "constant" } };
     }),
+    "training-run-config/imitation-zero-share": runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 0, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/imitation-short-hash": runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").imitation = { training_set_hash: "abc", coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" } };
+    }),
+    "training-run-config/imitation-extra-field": runConfigWith((c) => {
+      c.warm_start = { battle: hexOf("b") };
+      runSection(c, "ppo").imitation = { training_set_hash: hexOf("e"), coef_micro: 100000, share_ppm: 250000, schedule: { kind: "constant" }, anneal: 1 };
+    }),
+    "training-run-config/anchor-threatened-zero-kl": threatening((a) => (a.threatened = { kl_micro: 0, schedule: { kind: "constant" } })),
+    "training-run-config/anchor-threatened-no-schedule": threatening((a) => (a.threatened = { kl_micro: 1000000 })),
+    "training-run-config/anchor-threatened-extra-field": threatening((a) => (a.threatened = { kl_micro: 1000000, schedule: { kind: "constant" }, role: "battle" })),
     "training-run-config/anchor-no-schedule": runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
       runSection(c, "ppo").anchor = { kl_micro: 100000 };
@@ -1270,6 +1942,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/too-many-candidates": { ...exampleOf("battle"), candidates: candidatesOf(1025) },
     "training-example/candidate-no-pending": mutated(exampleOf("battle"), (e) => delete (e.candidates as Record<string, unknown>[])[0]?.pending),
     "training-example/candidate-verdict": mutated(exampleOf("battle"), (e) => ((e.candidates as Record<string, unknown>[])[0] as Record<string, unknown>).legal = true),
+    "training-example/search-target-one-entry": targetOf((t) => (t.entries = [{ candidate: 0, q_ppm: 620000 }])),
+    "training-example/search-target-too-many": targetOf((t) => (t.entries = Array.from({ length: 17 }, (_, i) => ({ candidate: i, q_ppm: 500000 })))),
+    "training-example/search-target-q-over": targetOf((t) => ((t.entries[0] as { q_ppm: number }).q_ppm = 1000001)),
+    "training-example/search-target-float": targetOf((t) => ((t.entries[0] as { q_ppm: number }).q_ppm = 0.5)),
+    "training-example/search-target-extra-field": targetOf((t) => Object.assign(t, { seed: 1 })),
+    "training-set/search-labels-no-hash": labelsSet((l) => delete l.search_identity_hash),
+    "training-set/search-labels-zero-count": labelsSet((l) => (l.refused = [{ reason: "belief_refused", count: 0 }])),
     "training-example/unknown-outcome": { ...exampleOf("battle"), outcome: "draw" },
     "training-set/learner-ready-false": { ...training.set, learner_ready: false },
     "training-set/empty-policy-id": { ...training.set, behaviour_policy_id: "" },
@@ -1286,6 +1965,21 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/features-null": { ...battleQuery, candidate_features: null },
     "policy-query/features-no-rows": { ...battleQuery, candidate_features: featureSetRef },
     // probe-damage/2: the arrays are closed and integer-only, their enums closed.
+    "policy-query/features-3-refused-unknown-code": with3(battleQuery, { belief_threats: [], belief_threats_refused: "no_idea" }),
+    "policy-query/features-3-belief-float": with3(battleQuery, { belief_threats: [beliefRow({ kind: "computed", mean_ppm: 60000.5, max_ppm: 1, min_ppm: 1, ohko_rolls: 0 }), ...beliefThreats.slice(1)] }),
+    "policy-query/features-3-belief-no-inclusion": with3(battleQuery, { belief_threats: [Object.fromEntries(Object.entries(beliefRow({})).filter(([key]) => key !== "inclusion_ppm")), ...beliefThreats.slice(1)] }),
+    "policy-query/features-3-belief-zero-inclusion": with3(battleQuery, { belief_threats: [beliefRow({ inclusion_ppm: 0 }), ...beliefThreats.slice(1)] }),
+    "policy-query/features-3-belief-limit-reason": with3(battleQuery, { belief_threats: [beliefRow({ kind: "unsupported", reason: "unqueueable" }), ...beliefThreats.slice(1)] }),
+    // probe-outcome/1: the outcomes are closed and integer-only, their enums closed.
+    "policy-query/features-outcome-unknown-precondition": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { precondition: "maybe" }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-unknown-reason": withOutcome(battleQuery, { outcomes: [unsupportedOutcome(0, "guess"), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-unknown-action": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { action: "pass" }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-float": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { hit_ppm: 950000.5 }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-ppm-out-of-range": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { success_ppm: 1000001 }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-extra-field": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { crit_ppm: 1 }), ...outcomeRows.slice(1)] }),
+    "policy-query/features-outcome-bad-foe-move": withOutcome(battleQuery, { outcomes: [outcomeRow(1, { foe_move: "Thunder Bolt" }), ...outcomeRows.slice(2)] }),
+    "policy-query/features-outcome-computed-with-reason": withOutcome(battleQuery, { outcomes: [outcomeRow(0, { reason: "query_kind" }), ...outcomeRows.slice(1)] }),
+    "training-example/features-outcome-float": exampleOutcome({ outcomes: [outcomeRow(0, { precondition_ppm: 1000000.5 }), ...outcomeRows.slice(1)] }),
     "policy-query/features-2-unknown-relation": with2(battleQuery, { speeds: [{ ...(arrays2.speeds[0] as Record<string, unknown>), kind: "computed", relation: "faster" }, ...arrays2.speeds.slice(1)] }),
     "policy-query/features-2-float": with2(battleQuery, { threats: [{ ...(arrays2.threats[0] as Record<string, unknown>), kind: "computed", mean_ppm: 90000.5, max_ppm: 1, min_ppm: 1, ohko_rolls: 0 }, ...arrays2.threats.slice(1)] }),
     "policy-query/features-2-unknown-reason": with2(battleQuery, { own_priorities: [{ kind: "unsupported", slot: 0, move: 1, mega: false, reason: "guess" }, ...arrays2.own_priorities.slice(1)] }),
@@ -1295,8 +1989,26 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/features-2-bad-move-id": with2(battleQuery, { foe_priorities: [{ kind: "computed", foe: 1, move: "Thunder Bolt", priority: 0 }, ...arrays2.foe_priorities.slice(1)] }),
     "training-example/features-2-float": example2({ own_priorities: [{ kind: "computed", slot: 0, move: 1, mega: false, priority: 0.5 }, ...arrays2.own_priorities.slice(1)] }),
     "training-example/features-float": featuresOnExample([{ ...rowAt(0), max_ppm: 1.5 }, ...featureRows.slice(1)]),
+    "policy-handshake/ready-short-sheet-hash": readyWith((m) => (m.opponent_sheet = { ...sheetSetRef, feature_set_hash: "abc" })),
+    "training-run-config/opponent-sheet-true": runConfigWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: true })),
+    "training-run-config/opponent-sheet-unknown-set": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { ...sheetSetRef, feature_set: "opponent-sheet/2" } };
+    }),
+    "clone-run-config/opponent-sheet-short-hash": cloneWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { ...sheetSetRef, feature_set_hash: "abc" } };
+    }),
     "policy-handshake/ready-short-feature-hash": readyWith((m) => (m.feature_set = { ...featureSetRef, feature_set_hash: "abc" })),
-    "policy-query/no-candidates": { ...battleQuery, candidates: [] },
+    "policy-query/value-with-u": queryOf("battle", { kind: "value", u: 1 }),
+    "evaluation-reply/value-float": valueOf(0.5),
+    "evaluation-reply/value-no-identity": mutated(valueOf(0), (r) => delete ((r.reply as Record<string, Record<string, unknown>>).value as Record<string, unknown>).identity),
+    "policy-handshake/ready-value-query-false": readyWith((m) => (m.value_query = false)),
+    "policy-handshake/hello-inference-one": helloWith((m) => (m.inference = { kind: "batched", max_batch: 1 })),
+    "policy-handshake/ready-inference-unknown-kind": readyWith((m) => (m.inference = { kind: "streamed", max_batch: 2 })),
+    "policy-handshake/ready-inference-unknown-device": readyWith((m) => (m.inference = { kind: "batched", max_batch: 2, device: "rocm" })),
+    "training-run-config/inference-max-batch-one": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 1 })),
+    "training-run-config/inference-unknown-kind": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "async", max_batch: 2 })),
+    "training-run-config/inference-extra-field": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2, threads: 2 })),
+    "training-run-config/inference-device-cpu": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2, device: "cpu" })),
     "policy-query/too-many-candidates": { ...battleQuery, candidates: candidatesOf(1025) },
     "policy-query/seed": { ...battleQuery, seed: record.seed },
     "policy-query/candidate-verdict": mutated(battleQuery, (q) => ((q.candidates as Record<string, unknown>[])[0] as Record<string, unknown>).legal = true),
@@ -1366,6 +2078,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "episode/collection-bad-seed": collected({ ...league, ...classed, seed: "1,2,3,4" }),
     "episode/collection-no-opponent-class": collected(league),
     "episode/collection-bad-opponent-class": collected({ ...league, opponent_team_data_class: "public" }),
+    "episode/collection-floor-synthetic": collected({ ...league, ...classed, class_floor: "synthetic" }),
     "episode/collection-unknown-kind": collected({ ...classed, kind: "training", run_id: "league-run-1" }),
     "episode/collection-sparring-run-id": collected({ kind: "sparring", session_id: "s", run_id: "r" }),
   };
@@ -1379,20 +2092,31 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const usagePriorOnes = usagePriorSamples(vocabulary as never);
   const usageWeightOnes = usageWeightTableSamples(vocabulary as never);
   const worldWritersOnes = worldWritersSamples(engine, GOLDEN_FORMAT);
+  const admissionOnes = backendAdmissionSamples();
+  const eventOnes = backendEventSamples();
+  const battleStateOnes = battleStateSpecSamples(engine, GOLDEN_FORMAT);
+  const battleTraceOnes = battleTraceSamples();
   const searchConfigOnes = searchConfigSamples(GOLDEN_FORMAT);
+  const previewSolveOnes = previewSolveConfigSamples(GOLDEN_FORMAT);
   const privateManifests = privateSnapshotSamples({ manifest: record.manifest, vocabularyHash: teamVocabularyHash(vocabulary as never), labelSetHash });
   const privateTests = privateTestSamples();
+  const leagueV2Ones = leagueRunV2Samples({ population: await runConfigHash(populated((p) => { p.members = 2; p.exploiters = 1; }) as unknown as TrainingRunConfig), single: await runConfigHash(populated((p) => { p.members = 1; p.shares = { ladder_ppm: 0, self_play_ppm: 750000, past_pool_ppm: 250000 }; (p.selection as Record<string, unknown>).min_roots = 1; bounds(p).ladder_ppm = range(0, 0); bounds(p).self_play_ppm = range(700000, 800000); }) as unknown as TrainingRunConfig) }, baselineCounts);
   const scriptedOnes = scriptedH2HSamples();
+  const throughputOnes = throughputSamples();
+  const bestOnes = bestResponseSamples();
+  const ladderOnes = ladderRecordSamples();
+  const runInputOnes = runInputManifestSamples();
   for (const kind of ["valid", "invalid", "readerInvalid"] as const) Object.assign(privateOnes[kind], privateManifests[kind], privateTests[kind]);
-  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...searchConfigOnes.valid, ...scriptedOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...searchConfigOnes.invalid, ...scriptedOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
+  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
     for (const [key, value] of Object.entries(cases)) {
       const [contract, name] = key.split("/") as [string, string];
       samples[`v1/${contract}/${kind}/${name}.json`] = value;
     }
   }
+  // Sorted by path (code units), so the committed file's key order never depends on the order the samples are built in (#1298).
   const hashes: Record<string, string> = {};
-  for (const [path, value] of Object.entries(samples)) {
-    hashes[path] = createHash("sha256").update(jcs(value as Json)).digest("hex");
+  for (const path of Object.keys(samples).sort()) {
+    hashes[path] = createHash("sha256").update(jcs(samples[path] as Json)).digest("hex");
   }
   samples[SAMPLE_HASHES] = hashes;
   return samples;

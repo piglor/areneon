@@ -10,6 +10,10 @@ Under ``probe-damage/2`` (ADR-022 erratum E-22.3.2) the object also carries ``th
 ``own_priorities`` and ``foe_priorities``: present exactly then, each sorted and unique by its key
 (``rows_problem``); and, for a query, the own positions, Mega flags, own-priority rows and speed
 rows the request and the candidates imply (``coverage_problem``).
+
+Under ``probe-outcome/1`` (ADR-022 erratum E-22.5.3) the object carries those four arrays and
+``outcomes`` (one row per own move part of the candidates and opposing-action branch); the reason
+``history_unknown`` of an unsupported row is that set's alone.
 """
 
 from __future__ import annotations
@@ -46,7 +50,19 @@ def _key(row: dict[str, Any]) -> tuple[int, int, int, int]:
 
 #: The feature set whose object carries the four extra arrays, and their names.
 FEATURE_SET_WITH_ARRAYS = "probe-damage/2"
+#: ``probe-damage/3`` carries these and ``belief_threats``.
+FEATURE_SET_WITH_BELIEF_THREATS = "probe-damage/3"
+#: ``probe-outcome/1`` carries the four arrays and ``outcomes``; its reason alone is
+#: ``history_unknown``.
+FEATURE_SET_WITH_OUTCOMES = "probe-outcome/1"
+HISTORY_UNKNOWN = "history_unknown"
+#: The most branches one own move part has in the ``outcomes`` (the reviewed record's ceiling).
+MAX_OUTCOME_BRANCHES = 5
+_MILLION = 1_000_000
 _ARRAYS = ("threats", "speeds", "own_priorities", "foe_priorities")
+_BELIEF_ARRAYS = (*_ARRAYS, "belief_threats")
+_OUTCOME_ARRAYS = (*_ARRAYS, "outcomes")
+_EVERY_ARRAY = (*_ARRAYS, "belief_threats", "outcomes")
 
 # The sort key of each array's rows (a Mega flag sorts false first).
 _ARRAY_KEYS: dict[str, Callable[[dict[str, Any]], tuple[Any, ...]]] = {
@@ -54,10 +70,78 @@ _ARRAY_KEYS: dict[str, Callable[[dict[str, Any]], tuple[Any, ...]]] = {
     "speeds": lambda r: (r["own"], int(r["mega"]), r["foe"]),
     "own_priorities": lambda r: (r["slot"], r["move"], int(r["mega"])),
     "foe_priorities": lambda r: (r["foe"], r["move"]),
+    "belief_threats": lambda r: (r["own"], int(r["mega"]), r["foe"], r["move"]),
+    "outcomes": lambda r: (
+        r["slot"],
+        r["move"],
+        r["target"],
+        int(r["mega"]),
+        int(r["action"] != "switch"),
+        r["foe_move"] or "",
+    ),
 }
 
 
-def rows_problem(features: dict[str, Any]) -> str | None:
+def _wanted_arrays(feature_set: Any) -> tuple[str, ...]:
+    if feature_set == FEATURE_SET_WITH_BELIEF_THREATS:
+        return _BELIEF_ARRAYS
+    if feature_set == FEATURE_SET_WITH_OUTCOMES:
+        return _OUTCOME_ARRAYS
+    return _ARRAYS if feature_set == FEATURE_SET_WITH_ARRAYS else ()
+
+
+def _row_problem(r: dict[str, Any]) -> str | None:
+    """The rule of one outcome row alone: branch shape, precondition against its ppm, success."""
+    if r["action"] == "switch":
+        if r["foe_move"] is not None or r["assumed"]:
+            return _fixed("outcomes: a switch branch has no foe move and is not assumed")
+    elif r["foe_move"] is None:
+        return _fixed("outcomes: a move branch names its foe move")
+    if r["kind"] != "computed":
+        return None
+    pre = r["precondition_ppm"]
+    if r["precondition"] == "passes":
+        fits = pre == _MILLION
+    elif r["precondition"] == "fails":
+        fits = pre == 0
+    else:
+        fits = 0 < pre < _MILLION
+    if not fits:
+        return _fixed("outcomes: the precondition does not fit its ppm")
+    if r["success_ppm"] != pre * r["hit_ppm"] // _MILLION:
+        return _fixed("outcomes: success_ppm must be floor(precondition_ppm x hit_ppm / 10^6)")
+    return None
+
+
+def _branches_problem(group: list[dict[str, Any]]) -> str | None:
+    """The branches of one own move part: its switch branch, then one to four move branches."""
+    moves = group[1:]
+    if group[0]["action"] != "switch":
+        return _fixed("outcomes: each own move part starts with its switch branch")
+    if not 1 <= len(moves) <= MAX_OUTCOME_BRANCHES - 1 or any(r["action"] != "move" for r in moves):
+        return _fixed(
+            "outcomes: each own move part has a switch branch and one to four move branches"
+        )
+    if any(r["assumed"] for r in moves) and (len(moves) != 1 or not moves[0]["assumed"]):
+        return _fixed("outcomes: an assumed branch is the only move branch of its part")
+    return None
+
+
+def _outcomes_problem(rows: list[dict[str, Any]]) -> str | None:
+    """The ``outcomes`` rules that need no request (``outcomesProblem`` in feature-rows.ts)."""
+    for r in rows:
+        problem = _row_problem(r)
+        if problem is not None:
+            return problem
+    parts = itertools.groupby(rows, key=lambda r: (r["slot"], r["move"], r["target"], r["mega"]))
+    for _, group in parts:
+        problem = _branches_problem(list(group))
+        if problem is not None:
+            return problem
+    return None
+
+
+def rows_problem(features: dict[str, Any]) -> str | None:  # noqa: PLR0911
     """None when the rows are strictly ascending by (slot, move, target, mega false first).
 
     Under ``probe-damage/2`` the four arrays must be present and strictly ascending by their keys
@@ -71,21 +155,40 @@ def rows_problem(features: dict[str, Any]) -> str | None:
                 "the candidate_features rows must be sorted and unique by "
                 "(slot, move, target, mega)"
             )
-    present = [name for name in _ARRAYS if name in features]
-    if features.get("feature_set") == FEATURE_SET_WITH_ARRAYS:
-        wrong = len(present) != len(_ARRAYS)
-    else:
-        wrong = bool(present)
-    if wrong:
+    present = [name for name in _EVERY_ARRAY if name in features]
+    if present != list(_wanted_arrays(features.get("feature_set"))):
         return (
             f"the candidate_features arrays {', '.join(_ARRAYS)} "
-            f"are present exactly under {FEATURE_SET_WITH_ARRAYS}"
+            f"are present exactly under {FEATURE_SET_WITH_ARRAYS}, and with belief_threats "
+            f"under {FEATURE_SET_WITH_BELIEF_THREATS}, and with outcomes "
+            f"under {FEATURE_SET_WITH_OUTCOMES}"
         )
     for name in present:
         for before, now in itertools.pairwise(features[name]):
             if not _ARRAY_KEYS[name](before) < _ARRAY_KEYS[name](now):
                 return f"the candidate_features {name} must be sorted and unique by their key"
-    return None
+    if "belief_threats_refused" in features and (
+        features.get("feature_set") != FEATURE_SET_WITH_BELIEF_THREATS
+        or features.get("belief_threats")
+    ):
+        return (
+            "a candidate_features belief_threats_refused is a probe-damage/3 field and means "
+            "the belief_threats are empty"
+        )
+    revealed = {(r["foe"], r["move"]) for r in features.get("threats", [])}
+    if any((r["foe"], r["move"]) in revealed for r in features.get("belief_threats", [])):
+        return (
+            "a candidate_features belief_threats row repeats a move already in threats for that foe"
+        )
+    if features.get("feature_set") != FEATURE_SET_WITH_OUTCOMES and any(
+        r.get("reason") == HISTORY_UNKNOWN
+        for rows in (features["rows"], *(features.get(name, []) for name in _ARRAYS))
+        for r in rows
+    ):
+        return (
+            f"a candidate_features reason {HISTORY_UNKNOWN} is a {FEATURE_SET_WITH_OUTCOMES} value"
+        )
+    return _outcomes_problem(features.get("outcomes", []))
 
 
 def coverage_problem(
@@ -110,7 +213,10 @@ def coverage_problem(
             for slot, action in enumerate(parse_choice(candidate["choice"]).slots):
                 if action.kind != "move":
                     continue
-                move = active[slot]["moves"][(action.index or 1) - 1]
+                moves = active[slot]["moves"] if slot < len(active) else []
+                if (action.index or 1) > len(moves):
+                    return "a candidate names a move slot or move the request does not list"
+                move = moves[(action.index or 1) - 1]
                 if not damaging(move["id"]):
                     continue
                 if action.target is not None:
@@ -119,13 +225,21 @@ def coverage_problem(
                     aims_at_foe = move.get("target") in FOE_SPREAD_TARGET_TYPES
                 if aims_at_foe and (slot, action.index, int(action.event == "mega")) not in some:
                     return "a damaging move part of a candidate has no candidate_features row"
-    if features.get("feature_set") == FEATURE_SET_WITH_ARRAYS:
+    if _wanted_arrays(features.get("feature_set")):
         return _array_problem(request, query["candidates"], features)
     return None
 
 
 def _fixed(text: str) -> str:
     return f"the candidate_features {text}"
+
+
+def _alive(pokemon: list[dict[str, Any]], position: int) -> bool:
+    """Whether the request's Pokemon at ``position`` lives; one the request lacks does not."""
+    if not 0 <= position < len(pokemon):
+        return False
+    condition = pokemon[position].get("condition")
+    return isinstance(condition, str) and not condition.endswith(" fnt")
 
 
 def _implied(
@@ -141,9 +255,8 @@ def _implied(
     slots = active if active is not None else request.get("forceSwitch")
     pokemon = request.get("side", {}).get("pokemon", [])
 
-    def alive(position: int) -> bool:
-        condition = pokemon[position].get("condition")
-        return isinstance(condition, str) and not condition.endswith(" fnt")
+    if len(active or []) > len(pokemon):
+        return None  # an active slot with no Pokemon in the request: a malformed query
 
     variants: set[tuple[int, int]] = set()
     mega_slots: set[int] = set()
@@ -160,10 +273,10 @@ def _implied(
                 position = (action.index or 1) - 1
                 if position >= len(pokemon):
                     return None
-                if alive(position):
+                if _alive(pokemon, position):
                     variants.add((position, 0))
     for slot in range(len(active or [])):
-        if alive(slot):
+        if _alive(pokemon, slot):
             variants.add((slot, 0))
             if slot in mega_slots:
                 variants.add((slot, 1))
@@ -194,6 +307,12 @@ def _array_problem(  # noqa: PLR0911
     )
     if any((row["own"], int(row["mega"])) not in variants for row in threats):
         return _fixed("threats name an own Pokemon or Mega variant the request does not imply")
+    if any(
+        (row["own"], int(row["mega"])) not in variants for row in features.get("belief_threats", [])
+    ):
+        return _fixed(
+            "belief_threats name an own Pokemon or Mega variant the request does not imply"
+        )
     expected_speeds = sorted((o, m, f) for o, m in variants for f in locations)
     if [(r["own"], int(r["mega"]), r["foe"]) for r in speeds] != expected_speeds:
         return _fixed("speeds must hold exactly one row per own position, own Mega flag and foe")
@@ -208,4 +327,40 @@ def _array_problem(  # noqa: PLR0911
             return _fixed(
                 "foe_priorities must hold a row for the foe move of every threat in a move request"
             )
+    if "outcomes" in _wanted_arrays(features.get("feature_set")):
+        return _outcome_coverage(request, candidates, features, locations)
+    return None
+
+
+def _outcome_coverage(
+    request: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    features: dict[str, Any],
+    locations: set[int],
+) -> str | None:
+    """One block of ``outcomes`` per own move part of the candidates that has a foe to ask about.
+
+    The part's Pokemon must live and its foe location hold a living foe (an untargeted or
+    ally-targeted part is about the lowest foe, always present); a request with no move to score has
+    none.
+    """
+    expected: set[tuple[int, int, int, int]] = set()
+    pokemon = request.get("side", {}).get("pokemon", [])
+    if request.get("active") is not None and locations:
+        for candidate in candidates:
+            for slot, action in enumerate(parse_choice(candidate["choice"]).slots):
+                target = action.target or 0
+                lives = _alive(pokemon, slot)
+                if action.kind == "move" and lives and (target <= 0 or target in locations):
+                    expected.add((slot, action.index or 1, target, int(action.event == "mega")))
+    shown: list[tuple[int, int, int, int]] = []
+    for row in features["outcomes"]:
+        part = (row["slot"], row["move"], row["target"], int(row["mega"]))
+        if not shown or shown[-1] != part:
+            shown.append(part)
+    if shown != sorted(expected):
+        return _fixed(
+            "outcomes must hold the rows of exactly the own move parts of the candidates that "
+            "have a foe to ask about"
+        )
     return None

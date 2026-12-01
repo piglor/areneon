@@ -172,13 +172,15 @@ export interface RunStats {
   parts?: Record<string, { queries: number; probe_runs: number; ms: number }>;
   /** `probe-damage-belief/1` only: the world counts summed over the decisions (fallbacks by cause). */
   belief?: { decisions: number; worlds_sampled: number; redraws: number; contradicted_worlds: number; fallbacks: Record<string, number> };
+  /** `probe-outcome/1` only (#1353): rows skipped (proved by data) or folded into the `switch` answer, parts asked in full, and probe runs that refused or were `history_unknown`, by cause. */
+  outcome?: { skipped: number; folded: number; asked_all: number; causes: Record<string, number> };
   total_builder_ms: number;
   /** SHA-256 of the JSON of every outcome in decision order: equal for equal rows. */
   rows_digest: string;
 }
 
-/** The arrays `probe-damage/2` adds to `rows`. */
-const ARRAYS_2 = ["threats", "speeds", "own_priorities", "foe_priorities"] as const;
+/** The arrays `probe-damage/2` adds to `rows` (and `probe-outcome/1`'s `outcomes`). */
+const ARRAYS_2 = ["threats", "speeds", "own_priorities", "foe_priorities", "outcomes"] as const;
 
 export function statsOf(results: readonly FeatureResult[]): RunStats {
   const errors: Record<string, number> = {};
@@ -191,6 +193,7 @@ export function statsOf(results: readonly FeatureResult[]): RunStats {
   let refusals = 0;
   const arrays: NonNullable<RunStats["arrays"]> = {};
   let belief: RunStats["belief"];
+  let outcome: RunStats["outcome"];
   const parts: NonNullable<RunStats["parts"]> = {};
   for (const r of results) {
     for (const [name, cost] of Object.entries(r.parts ?? {})) {
@@ -206,6 +209,13 @@ export function statsOf(results: readonly FeatureResult[]): RunStats {
       belief.redraws += r.belief.redraws;
       belief.contradicted_worlds += r.belief.contradicted_worlds;
       for (const [cause, count] of Object.entries(r.belief.fallbacks)) belief.fallbacks[cause] = (belief.fallbacks[cause] ?? 0) + count;
+    }
+    if (r.outcome_counts !== undefined) {
+      outcome ??= { skipped: 0, folded: 0, asked_all: 0, causes: {} };
+      outcome.skipped += r.outcome_counts.skipped;
+      outcome.folded += r.outcome_counts.folded;
+      outcome.asked_all += r.outcome_counts.asked_all;
+      for (const [cause, count] of Object.entries(r.outcome_counts.causes)) outcome.causes[cause] = (outcome.causes[cause] ?? 0) + count;
     }
     queries += r.counts.queries;
     runs += r.counts.probe_runs;
@@ -241,6 +251,7 @@ export function statsOf(results: readonly FeatureResult[]): RunStats {
     ...(Object.keys(arrays).length === 0 ? {} : { arrays }),
     ...(Object.keys(parts).length === 0 ? {} : { parts: Object.fromEntries(Object.entries(parts).map(([name, sum]) => [name, { ...sum, ms: Math.round(sum.ms) }])) }),
     ...(belief === undefined ? {} : { belief }),
+    ...(outcome === undefined ? {} : { outcome }),
     total_builder_ms: Math.round(results.reduce((a, r) => a + r.ms, 0)),
     rows_digest: sha256Hex(JSON.stringify(results.map((r) => r.outcome))),
   };
@@ -274,7 +285,7 @@ export async function runBench(spec: FeatureServiceSpec, decisions: readonly Ben
   decisions.forEach((d, k) => {
     const outcome = (results[k] as FeatureResult).outcome;
     if (outcome.kind !== "features") return;
-    addDominated((dominated[d.seat] ??= emptyDominated()), outcome.features, d.chosen);
+    addDominated((dominated[d.seat] ??= emptyDominated()), outcome.features as unknown as Pick<CandidateFeatures, "rows">, d.chosen); // `probe-outcome/1`'s rows add the reason history_unknown: the rate only reads computed rows
   });
   const pools: PoolRun[] = [];
   for (const size of poolSizes) {
@@ -316,10 +327,11 @@ export interface WallTimeEstimate {
  * the control generation at the sample's mean cost per decision (a decision that is not a move request costs
  * nothing, so the mean is over all sample decisions the caller passes), divided over `threads`; the limit is
  * 1.5 times the control's play plus load. Estimate: builder time on otherwise idle threads, no overlap with play.
+ * `passes` is how often the rows are built: 2 without the play-time sidecar (#1271), 1 with it (the rows built at play are kept).
  */
-export function estimateWallTime(control: ControlPhases, meanMsPerDecision: number, threads: readonly number[], limitPermille = 1500): WallTimeEstimate {
+export function estimateWallTime(control: ControlPhases, meanMsPerDecision: number, threads: readonly number[], limitPermille = 1500, passes = 2): WallTimeEstimate {
   const base = control.play_ms + control.load_ms;
-  const cpu = 2 * meanMsPerDecision * control.decisions;
+  const cpu = passes * meanMsPerDecision * control.decisions;
   return {
     control_play_plus_load_ms: base,
     limit_ms: Math.floor((base * limitPermille) / 1000),

@@ -20,22 +20,28 @@
 // Not here: incoming threats and turn order (`probe-damage/2`, `candidate-features-2.ts`, which reuses the
 // pieces exported below), the belief-based sets (ADR-025 slice 5), the transport field, the encoder and the worker pool.
 
-import { createInterpreter, type PublicFlag, type PublicMon, type PublicState, readerSha256 } from "@areneon/public-state";
+import { createInterpreter, HISTORY_FACTS_FORMAT, historyFactsSha256, type PublicFlag, type PublicMon, type PublicState, readerSha256, WORLD_FACTS_FORMAT, worldFactsSha256 } from "@areneon/public-state";
 import { type Json, jcs } from "./canonical-json.ts";
 import { type AssumedSet, AssumedSetError } from "./damage-aware-assumed-set.ts";
 import { parseJointChoice } from "./damage-aware-choice.ts";
 import { type DamageAwareConfig, damageAwareConfigHash } from "./damage-aware-config.ts";
 import { PPM, rollsValue } from "./damage-aware-score.ts";
+import type { BeliefThreatsPort } from "./belief-features.ts";
 import type { BeliefWorldsPort } from "./damage-aware-worlds.ts";
-import { array, DamageAwareError, type DamageView, damageView, type Foe, foesHit, object, type OwnSlot, ProbeRefusal, type ProbeMemo, type ProbeCounts, ReaderGap, text } from "./damage-aware-view.ts";
+import type { HistoryDeclarer } from "./candidate-history.ts";
+import type { HistoryFactsData, WorldFactsData } from "@areneon/public-state";
+import { type OutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";
+import { OUTCOME_FORMAT } from "./mechanics-outcome.ts";
+import { array, DamageAwareError, type DamageView, damageView, type Foe, foesHitG, object, type OwnSlot, ProbeRefusal, type ProbeMemo, type ProbeCounts, ReaderGap, text } from "./damage-aware-view.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { Candidate } from "./choices.ts";
 import { type VersionManifest, resolveFormat } from "./formats.ts";
 import { type MechanicsConfig, mechanicsConfigHash } from "./mechanics-config.ts";
 import { type MechanicsContext, type ProbeOutcome, probeMechanics } from "./mechanics-probe.ts";
 import { type ParsedMechanicsQuery } from "./mechanics-query.ts";
-import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult } from "./mechanics-result.ts";
+import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult, type PlainReason, plainReason } from "./mechanics-result.ts";
 import type { PlayerChannel } from "./observation.ts";
+import { type BatchRunner, batchOf, driveSync, type Gen, type ProbeRunner, pure } from "./probe-batch.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import type { RulesSnapshot } from "./rules.ts";
 import { sha256Hex } from "./rules.ts";
@@ -44,7 +50,19 @@ import type { TeamVocabulary } from "./team-vocabulary.ts";
 /** The feature set this module builds (ADR-022 section 3). A change of what a row holds is a new id. */
 export const FEATURE_SET = "probe-damage/1";
 /** The ids a feature set identity can carry: `probe-damage/2` is built by `candidate-features-2.ts`. */
-export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATURE_SET_BELIEF;
+export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATURE_SET_3 | typeof FEATURE_SET_BELIEF | typeof FEATURE_SET_OUTCOME;
+/**
+ * `probe-outcome/1` (ADR-022 erratum E-22.5, `candidate-features-outcome.ts`): `probe-damage/2`'s five arrays recomputed with the
+ * history facts of the player's own channel declared, plus `outcomes`, the engine's answer to "does this move work now" per
+ * opposing-action branch.
+ */
+export const FEATURE_SET_OUTCOME = "probe-outcome/1";
+/** `probe-damage/2`'s arrays plus `belief_threats` (`candidate-features-3.ts`): the damage of moves the belief says a foe may hold. */
+export const FEATURE_SET_3 = "probe-damage/3";
+/** Bumped when `probe-damage/3` chooses, cuts or values its belief threats differently for the same input: part of its identity. */
+export const BELIEF_THREATS_FORMAT = 1;
+/** The reviewed per-foe cut of `probe-damage/3`: at most this many belief moves a foe, after the damaging filter. */
+export const BELIEF_THREATS_PER_FOE = 4;
 /** The belief-world set (ADR-025 slice 5, `candidate-features-belief.ts`): `probe-damage/1`'s rows as the mean over sampled worlds. */
 export const FEATURE_SET_BELIEF = "probe-damage-belief/1";
 /** Bumped when the belief set aggregates, samples or falls back differently for the same input: part of its identity. */
@@ -55,6 +73,25 @@ export interface BeliefFeatureSetup {
   port: BeliefWorldsPort;
   /** Worlds per request (the v2 record's `assumed_set.worlds`). */
   worlds: number;
+}
+
+/** The belief a `probe-damage/3` run reads its move inclusions from (the composition root builds the port). */
+export interface BeliefThreatsSetup {
+  port: BeliefThreatsPort;
+  /** Belief moves kept per foe, after the damaging filter and before the rows are made (reviewed; named by the identity). */
+  per_foe: number;
+}
+
+/** What `probe-outcome/1` reads besides the other sets' records: its reviewed record, and the history facts' engine data (default: read from the pinned engine). */
+export interface OutcomeSetup {
+  config: OutcomeConfig;
+  history_data?: HistoryFactsData;
+  /** The world facts' engine data (the last move of each Pokemon); default: read from the pinned engine. */
+  world_data?: WorldFactsData;
+  /** Test seam (#1353): false asks every outcome query, even one the engine's data proves (the differential tests compare the two). Default true. */
+  skip?: boolean;
+  /** Test seam (#1353): false asks every opposing branch, even when the `switch` branch's run never read the queue. Default true. */
+  fold?: boolean;
 }
 
 /** What the belief set counts about its worlds, per game (a service reports the delta of a task). All integers. */
@@ -104,6 +141,10 @@ export interface FeatureConfigs {
   feature_set?: FeatureSetId;
   /** The belief `probe-damage-belief/1` samples its worlds from; required by that set and refused for the others' identity. */
   belief?: BeliefFeatureSetup;
+  /** The belief `probe-damage/3` reads its move inclusions from; required by that set. */
+  belief_threats?: BeliefThreatsSetup;
+  /** The record `probe-outcome/1` reads; required by that set. Its `mechanics` must list `speed_order` and `move_outcome` (`withMoveOutcome`). */
+  outcome?: OutcomeSetup;
   /** Test seam: the probe (default `probeMechanics`). */
   probe?: (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome;
   /** Test seam (the negative control of the invariance test): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
@@ -113,7 +154,7 @@ export interface FeatureConfigs {
 /** One row: a damaging move part of some candidate against one opposing target. */
 export type FeatureRow = { slot: number; move: number; target: number; mega: boolean } & (
   | { kind: "computed"; mean_ppm: number; max_ppm: number; min_ppm: number; ohko_rolls: number | null }
-  | { kind: "unsupported"; reason: Extract<MechanicsResult, { kind: "unsupported" }>["reason"] }
+  | { kind: "unsupported"; reason: PlainReason }
 );
 
 export interface CandidateFeatures {
@@ -129,6 +170,8 @@ export interface FeatureMemo {
   counts: ProbeCounts & { probe_refusals: number };
   /** `probe-damage-belief/1` only: this game's world counts (created by the first belief build). */
   belief?: BeliefFeatureCounts;
+  /** `probe-outcome/1` only: outcome rows made without a query because the engine's data proves them (`skipped`) or folded into a sibling branch's answer (`folded`). */
+  outcome?: { skipped: number; folded: number; /** Parts whose `switch` branch read the queue, so every branch was asked. */ asked_all: number };
 }
 export const createFeatureMemo = (): FeatureMemo => ({ results: new Map(), counts: { queries: 0, probe_runs: 0, unsupported_queries: 0, probe_refusals: 0 } });
 
@@ -144,12 +187,28 @@ export interface FeatureSetIdentity {
   belief_identity_hash?: string;
   worlds?: number;
   belief_features_format?: number;
+  /** `probe-damage/3` only (likewise absent from the other sets' preimages): the belief the inclusions come from, the cut and the builder format. */
+  belief_threats_identity_hash?: string;
+  belief_threats_per_foe?: number;
+  belief_threats_format?: number;
+  /** `probe-outcome/1` only (likewise absent from the other sets' preimages): the probe's outcome format, the history facts' format and file hash, and the reviewed record. */
+  outcome_format?: number;
+  history_facts_format?: string;
+  history_facts_sha256?: string;
+  world_facts_format?: string;
+  world_facts_sha256?: string;
+  outcome_config_hash?: string;
 }
 
-export function featureSetIdentity(engine: Engine, configs: Pick<FeatureConfigs, "config" | "mechanics" | "snapshot" | "belief">, featureSet: FeatureSetId = FEATURE_SET): FeatureSetIdentity {
+export function featureSetIdentity(engine: Engine, configs: Pick<FeatureConfigs, "config" | "mechanics" | "snapshot" | "belief" | "belief_threats" | "outcome">, featureSet: FeatureSetId = FEATURE_SET): FeatureSetIdentity {
   if (featureSet === FEATURE_SET_BELIEF && configs.belief === undefined) throw new DamageAwareError("probe-damage-belief/1 needs the belief port");
   // `probe-damage/2` asks speed orders (ADR-022 erratum E-22.3.1): a config that does not list the kind would answer every such row `query_kind`.
-  if (featureSet === "probe-damage/2" && !configs.mechanics.scope.query_kinds.some((entry) => entry.kind === "speed_order")) throw new DamageAwareError("the mechanics config does not list speed_order in scope");
+  if (featureSet === FEATURE_SET_3 && configs.belief_threats === undefined) throw new DamageAwareError("probe-damage/3 needs the belief threats port");
+  if (featureSet === FEATURE_SET_OUTCOME) {
+    if (configs.outcome === undefined) throw new DamageAwareError("probe-outcome/1 needs its reviewed record");
+    if (!configs.mechanics.scope.query_kinds.some((entry) => entry.kind === "move_outcome")) throw new DamageAwareError("the mechanics config does not list move_outcome in scope");
+  }
+  if ((featureSet === "probe-damage/2" || featureSet === FEATURE_SET_3 || featureSet === FEATURE_SET_OUTCOME) && !configs.mechanics.scope.query_kinds.some((entry) => entry.kind === "speed_order")) throw new DamageAwareError("the mechanics config does not list speed_order in scope");
   const snapshot = configs.snapshot ?? loadRulesSnapshot(engine.commit);
   return {
     feature_set: featureSet,
@@ -159,6 +218,12 @@ export function featureSetIdentity(engine: Engine, configs: Pick<FeatureConfigs,
     reader_sha256: readerSha256(),
     version_manifest: resolveFormat(engine, configs.config.format_id, snapshot).manifest,
     ...(featureSet === FEATURE_SET_BELIEF && configs.belief !== undefined ? { belief_identity_hash: configs.belief.port.identity_hash, worlds: configs.belief.worlds, belief_features_format: BELIEF_FEATURES_FORMAT } : {}),
+    ...(featureSet === FEATURE_SET_3 && configs.belief_threats !== undefined
+      ? { belief_threats_identity_hash: configs.belief_threats.port.identity_hash, belief_threats_per_foe: configs.belief_threats.per_foe, belief_threats_format: BELIEF_THREATS_FORMAT }
+      : {}),
+    ...(featureSet === FEATURE_SET_OUTCOME && configs.outcome !== undefined
+      ? { outcome_format: OUTCOME_FORMAT, history_facts_format: HISTORY_FACTS_FORMAT, history_facts_sha256: historyFactsSha256(), world_facts_format: WORLD_FACTS_FORMAT, world_facts_sha256: worldFactsSha256(), outcome_config_hash: outcomeConfigHash(configs.outcome.config) }
+      : {}),
   };
 }
 
@@ -186,13 +251,14 @@ export function lastRequest(channel: PlayerChannel): Record<string, unknown> {
 }
 
 /** The view of one request: the shared damage view (with this game's memo) and the reader's state, fed the whole channel. */
-export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
+export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
   const view = damageView({
     engine, vocabulary: configs.vocabulary, config: configs.config, v1: configs.config, mechanics: configs.mechanics, snapshot,
     data_class: configs.data_class, probe: configs.probe ?? probeMechanics, counts: memo.counts, memo: memo.results,
     // The engine's choice-location convention (#1180), whatever the assumed-set record says. This changes which foe a row's `target` names
     // while `feature_set_hash` stays: ticket #1180 decided so because no run, checkpoint or stored record used the rows yet.
     engine_targets: true,
+    ...(history === undefined ? {} : { history }),
     ...(configs.assume === undefined ? {} : { assume: configs.assume }),
   });
 
@@ -213,15 +279,29 @@ export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: R
   return { view, state: reader.snapshot(), allFlags };
 }
 
+/** The builder's refusal a baseline fall-back signal stands for, or `error` itself. */
+function refusal(error: unknown): unknown {
+  if (error instanceof ReaderGap) return new FeatureBuildError("reader_gap");
+  if (error instanceof AssumedSetError) return new FeatureBuildError("assumed_set");
+  if (error instanceof ProbeRefusal) return new FeatureBuildError("probe_refused");
+  return error;
+}
+
 /** Run `build`, turning the baseline's fall-back signals into the builder's refusals (the caller decides what then). */
 export function refusing<T>(build: () => T): T {
   try {
     return build();
   } catch (error) {
-    if (error instanceof ReaderGap) throw new FeatureBuildError("reader_gap");
-    if (error instanceof AssumedSetError) throw new FeatureBuildError("assumed_set");
-    if (error instanceof ProbeRefusal) throw new FeatureBuildError("probe_refused");
-    throw error;
+    throw refusal(error);
+  }
+}
+
+/** `refusing` for a build that asks the probe (a generator: see `probe-batch.ts`). */
+export function* refusingG<T>(build: () => Gen<T>): Gen<T> {
+  try {
+    return yield* build();
+  } catch (error) {
+    throw refusal(error);
   }
 }
 
@@ -229,31 +309,35 @@ export function refusing<T>(build: () => T): T {
  * The rows of one move request: one damage query per distinct (slot, move position, target position, Mega flag) that some
  * candidate uses with a damaging move into an opposing active, in canonical order. `own` are the request's actives (`view.ownSlots`).
  */
-export function damageRows(view: DamageView, state: PublicState, body: Record<string, unknown>, own: readonly OwnSlot[], foesNow: () => readonly Foe[], candidates: readonly Pick<Candidate, "choice" | "pending">[]): FeatureRow[] {
+export function* damageRowsG(view: DamageView, state: PublicState, body: Record<string, unknown>, own: readonly OwnSlot[], foesNow: () => Gen<readonly Foe[]>, candidates: readonly Pick<Candidate, "choice" | "pending">[]): Gen<FeatureRow[]> {
   const active = array(body.active, "active");
   const rows = new Map<string, FeatureRow>();
   for (const { choice } of candidates) {
     const parts = parseJointChoice(choice);
     if (parts.length !== active.length) throw new DamageAwareError("a choice has a different number of parts than the request has active Pokemon");
-    parts.forEach((part, slot) => {
-      if (part.kind !== "move") return;
+    for (const [slot, part] of parts.entries()) {
+      if (part.kind !== "move") continue;
       const moves = array(object(active[slot], "an active entry").moves, "moves");
       const slotMove = object(moves[part.index - 1], "a move of the request");
       const id = text(slotMove.id, "a move id");
       const data = view.dex.moves.get(id);
-      if (!data.exists || data.category === "Status") return;
+      if (!data.exists || data.category === "Status") continue;
       const type = typeof slotMove.target === "string" ? slotMove.target : undefined;
-      for (const foe of foesHit(type, part.target, foesNow)) {
+      for (const foe of yield* foesHitG(type, part.target, foesNow)) {
         const key = `${slot}/${part.index}/${foe.loc}/${part.mega}`;
         if (rows.has(key)) continue;
         const mine = (own[slot] as OwnSlot).fighter;
-        const values = damageValuesOf(view, () => view.damageResult({ ...mine, mega: mine.mega || part.mega }, foe.fighter, id, state, true));
+        const values = yield* damageValuesOfG(view, () => view.damageResultG({ ...mine, mega: mine.mega || part.mega }, foe.fighter, id, state, true));
         rows.set(key, { slot, move: part.index, target: foe.loc, mega: part.mega, ...values });
       }
-    });
+    }
   }
   return [...rows.values()].sort((a, b) => a.slot - b.slot || a.move - b.move || a.target - b.target || Number(a.mega) - Number(b.mega));
 }
+
+/** `damageRowsG` with the probe called inline. */
+export const damageRows = (view: DamageView, state: PublicState, body: Record<string, unknown>, own: readonly OwnSlot[], foesNow: () => readonly Foe[], candidates: readonly Pick<Candidate, "choice" | "pending">[]): FeatureRow[] =>
+  view.run(damageRowsG(view, state, body, own, () => pure(foesNow()), candidates));
 
 /**
  * The rows of one decision: one damage query per distinct (slot, move position, target position, Mega flag) that
@@ -269,6 +353,35 @@ export function candidateFeatures(
   candidates: readonly Pick<Candidate, "choice" | "pending">[],
   memo: FeatureMemo = createFeatureMemo(),
 ): CandidateFeatures {
+  const inline = inlineProbe(engine, configs);
+  return driveSync(candidateFeaturesG(engine, inline.configs, channel, team, candidates, memo), inline.run);
+}
+
+/**
+ * The probe as a builder driven inline calls it: `configs` with the rules snapshot fixed (the one object every query of the
+ * build uses) and the runner that asks `configs.probe` (default the engine's) for one query's result.
+ */
+export function inlineProbe(engine: Engine, configs: FeatureConfigs): { configs: FeatureConfigs; run: ProbeRunner } {
+  const snapshot = configs.snapshot ?? loadRulesSnapshot(engine.commit);
+  const probe = configs.probe ?? probeMechanics;
+  return { configs: { ...configs, snapshot }, run: (query) => probe({ engine, config: configs.mechanics, snapshot }, query).result };
+}
+
+/** The batched mechanics call of the wave (`probe-batch.ts`) whose implementation is the probe of `configs`. */
+export function batchRunnerOf(engine: Engine, configs: FeatureConfigs): { configs: FeatureConfigs; batch: BatchRunner } {
+  const inline = inlineProbe(engine, configs);
+  return { configs: inline.configs, batch: batchOf(inline.run) };
+}
+
+/** `candidateFeatures` as a generator: its mechanics queries are yielded (see `probe-batch.ts`). */
+export function* candidateFeaturesG(
+  engine: Engine,
+  configs: FeatureConfigs,
+  channel: PlayerChannel,
+  team: readonly Readonly<PokemonSet>[],
+  candidates: readonly Pick<Candidate, "choice" | "pending">[],
+  memo: FeatureMemo = createFeatureMemo(),
+): Gen<CandidateFeatures> {
   const snapshot = configs.snapshot ?? loadRulesSnapshot(engine.commit);
   const identity = featureSetIdentity(engine, { ...configs, snapshot });
   const out = (rows: FeatureRow[]): CandidateFeatures => ({ feature_set: FEATURE_SET, feature_set_hash: featureSetHash(identity), rows });
@@ -277,22 +390,24 @@ export function candidateFeatures(
   // Only a move request has a damaging move to featurise; the others have no active entries to read.
   if (body.teamPreview !== undefined || body.active === undefined) return out([]);
   const { view, state } = openRequest(engine, configs, snapshot, channel, memo);
-  return refusing(() => {
+  return yield* refusingG(function* () {
     const own = view.ownSlots(body, state, team);
     let foes: Foe[] | null = null;
-    const foesNow = (): Foe[] => (foes ??= view.foesOf(state, (mon) => view.assumedFor(mon, state)));
-    return out(damageRows(view, state, body, own, foesNow, candidates));
+    const foesNow = function* (): Gen<Foe[]> {
+      return (foes ??= yield* view.foesOfG(state, (mon) => view.assumedForG(mon, state)));
+    };
+    return out(yield* damageRowsG(view, state, body, own, foesNow, candidates));
   });
 }
 
 /** The values of a computed damage answer or the probe's closed reason, the part of a row every damage-based array shares. */
 export type DamageValues =
   | { kind: "computed"; mean_ppm: number; max_ppm: number; min_ppm: number; ohko_rolls: number | null }
-  | { kind: "unsupported"; reason: Extract<MechanicsResult, { kind: "unsupported" }>["reason"] };
+  | { kind: "unsupported"; reason: PlainReason };
 
 /** Integers from the engine's rolls, or the probe's closed reason. */
-export function damageValues(result: MechanicsResult | null): DamageValues {
-  if (result?.kind === "unsupported") return { kind: "unsupported", reason: result.reason };
+export function damageValues(result: MechanicsResult | null, reasonOf: (reason: Parameters<typeof plainReason>[0]) => PlainReason = plainReason): DamageValues {
+  if (result?.kind === "unsupported") return { kind: "unsupported", reason: reasonOf(result.reason) };
   if (result?.kind !== "computed" || result.answer.kind !== "damage") throw new DamageAwareError("the probe gave no damage answer to a damage query");
   const { no_crit: rolls, hp_current: hp, ko } = result.answer;
   return {
@@ -308,9 +423,20 @@ export function damageValues(result: MechanicsResult | null): DamageValues {
  * `damageValues` of one damage query, asked here. A state the probe refuses to declare (`ProbeRefusal`, #1246) makes only this
  * row `unsupported` (`query_kind`: the probe cannot answer this query), never the whole request, so the seat is not forfeited for it.
  */
-export function damageValuesOf(view: Pick<DamageView, "noteRefused">, ask: () => MechanicsResult | null): DamageValues {
+export function damageValuesOf(view: Pick<DamageView, "noteRefused"> & Partial<Pick<DamageView, "reasonOf">>, ask: () => MechanicsResult | null): DamageValues {
   try {
-    return damageValues(ask());
+    return damageValues(ask(), view.reasonOf);
+  } catch (error) {
+    if (!(error instanceof ProbeRefusal)) throw error;
+    view.noteRefused();
+    return { kind: "unsupported", reason: "query_kind" };
+  }
+}
+
+/** `damageValuesOf` for a query asked as a generator. */
+export function* damageValuesOfG(view: Pick<DamageView, "noteRefused"> & Partial<Pick<DamageView, "reasonOf">>, ask: () => Gen<MechanicsResult | null>): Gen<DamageValues> {
+  try {
+    return damageValues(yield* ask(), view.reasonOf);
   } catch (error) {
     if (!(error instanceof ProbeRefusal)) throw error;
     view.noteRefused();

@@ -11,11 +11,14 @@ import type { PublicMon, PublicState } from "@areneon/public-state";
 import { type AssumedSet, assumedHp, buildAssumedSet } from "./damage-aware-assumed-set.ts";
 import type { AnyDamageAwareConfig, DamageAwareConfig } from "./damage-aware-config.ts";
 import type { DamageAnswer } from "./damage-aware-score.ts";
+import type { HistoryDeclarer } from "./candidate-history.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
+import { DECLARED_FACT } from "./mechanics-error.ts";
 import { type MechanicsContext, MechanicsProbeError, type ProbeOutcome } from "./mechanics-probe.ts";
+import { driveSync, type Gen, noteQueryHash, pure } from "./probe-batch.ts";
 import { type MechanicsQuery, mechanicsQueryHash, type ParsedMechanicsQuery, readMechanicsQuery } from "./mechanics-query.ts";
 import type { MechanicsConfig } from "./mechanics-config.ts";
-import type { MechanicsResult } from "./mechanics-result.ts";
+import { type MechanicsResult, type PlainReason, plainReason } from "./mechanics-result.ts";
 import type { RulesSnapshot } from "./rules.ts";
 import { exportPaste } from "./teams.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
@@ -68,6 +71,13 @@ export interface Fighter {
   status: string | null;
   boosts: Record<"atk" | "def" | "spa" | "spd" | "spe", number>;
   mega: boolean;
+  /**
+   * Where the Pokemon is, for the history declarations of the feature set `probe-outcome/1` (absent for a placeholder): its side, the
+   * position letter of its active slot (null for a benched Pokemon) and the name the channel shows it under. Never part of a query.
+   */
+  at?: { own: boolean; letter: string | null; name: string };
+  /** A foe's revealed moves the assumed set holds (the moves it was seen to use), for the unknown `moves_used` of an opponent. */
+  revealed?: string[];
 }
 export interface OwnSlot {
   fighter: Fighter;
@@ -100,6 +110,43 @@ const CONFIG_DEFECT = "the mechanics config is for another format";
 
 type DamageState = Extract<MechanicsQuery["query"], { kind: "damage" }>["state"];
 type Combatant = Extract<MechanicsQuery["query"], { kind: "damage" }>["attacker"];
+type BattleHistory = NonNullable<Extract<MechanicsQuery["query"], { kind: "damage" }>["history"]>;
+
+/** Histories a declarer marked unknown (a Pokemon that is unsettled and could be under any condition the move path reads): every answer of a query that holds one is `history_unknown`. */
+export const UNKNOWN_HISTORIES = new WeakSet<object>();
+
+/** The query with the declared facts that name engine ids removed (volatiles, used moves, last items, slot conditions, the last move): the rest of the history, for the identity of the answer. */
+export function withoutVolatiles(value: MechanicsQuery): MechanicsQuery {
+  const copy = structuredClone(value) as MechanicsQuery;
+  const strip = (combatant: object): void => {
+    const history = (combatant as { history?: Record<string, unknown> }).history;
+    for (const key of ["volatiles", "moves_used", "last_item"]) delete history?.[key];
+  };
+  const query = copy.query;
+  if (query.kind === "damage") [query.attacker, query.defender].forEach(strip);
+  else if (query.kind === "speed_order" || query.kind === "move_outcome") query.sides.flat().forEach(strip);
+  if (query.kind !== "stats" && query.history !== undefined) {
+    delete query.history.field_last_move;
+    for (const side of query.history.sides ?? []) delete side.pending_slots;
+    delete query.history.turn;
+  }
+  return copy;
+}
+
+/** Whether a query declares volatiles, used moves, last items, slot conditions or a last move (the facts that name engine ids). */
+export function declaresIds(value: MechanicsQuery): boolean {
+  const query = value.query;
+  const holders = query.kind === "damage" ? [query.attacker, query.defender] : query.kind === "stats" ? [] : query.sides.flat();
+  if (holders.some((h) => ["volatiles", "moves_used", "last_item"].some((key) => (h.history as Record<string, unknown> | undefined)?.[key] !== undefined))) return true;
+  return query.kind !== "stats" && query.history !== undefined && (query.history.field_last_move !== undefined || (query.history.sides ?? []).some((side) => side.pending_slots !== undefined));
+}
+
+/** `result` as the answer of a query that declares an unknown fact: `unsupported`, `history_unknown` (a result that is not `computed` is kept as it is). */
+export function unknownVolatiles(result: MechanicsResult): MechanicsResult {
+  if (result.kind !== "computed") return result;
+  const { answer: _answer, ...identity } = result;
+  return { ...identity, kind: "unsupported", reason: "history_unknown", position: null } as MechanicsResult;
+}
 
 /** The probe's two speed-order limits (ADR-022 erratum E-22.3): an action it cannot queue, and one whose priority is not a whole number. */
 export type SpeedLimit = "unqueueable" | "fractional_priority";
@@ -117,6 +164,8 @@ export interface ProbeCounts {
   unsupported_queries: number;
   /** Refusals a feature builder turned into `unsupported` rows (`noteRefused`; the baselines do not use it). */
   probe_refusals?: number;
+  /** A view that declares history only (`probe-outcome/1`, #1353): probe runs that ended in a refusal or `history_unknown`, by cause (a closed word, or the refusal's words up to their first digit). */
+  causes?: Record<string, number>;
 }
 
 export interface DamageViewOptions {
@@ -134,6 +183,8 @@ export interface DamageViewOptions {
    * active slot L - 1); absent or false keeps the legacy reversed numbering that `damage-aware@v1` and `@v2` played (#1180).
    */
   engine_targets?: boolean;
+  /** The history facts the queries declare (the feature set `probe-outcome/1`); absent: no query carries a `history` block, byte for byte as before. */
+  history?: HistoryDeclarer;
   /** Test seam (v1 only): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
   assume?: (mon: PublicMon) => AssumedSet;
   counts: ProbeCounts;
@@ -151,6 +202,18 @@ export function foesHit(type: string | undefined, target: number | null, foes: (
     return foes().filter((foe) => foe.loc === target);
   }
   if (EVERY_FOE.has(type) || RANDOM_FOE.has(type)) return [...foes()];
+  if (!NO_FOE.has(type)) throw new DamageAwareError("a move target type the baseline does not know");
+  return [];
+}
+
+/** `foesHit` for foes whose building asks the probe: `foes` is a generator, read only for the target types that need foes. */
+export function* foesHitG(type: string | undefined, target: number | null, foes: () => Gen<readonly Foe[]>): Gen<Foe[]> {
+  if (type === undefined) return [];
+  if (SINGLE.has(type)) {
+    if (target === null) throw new DamageAwareError("a move that needs a target has none");
+    return (yield* foes()).filter((foe) => foe.loc === target);
+  }
+  if (EVERY_FOE.has(type) || RANDOM_FOE.has(type)) return [...(yield* foes())];
   if (!NO_FOE.has(type)) throw new DamageAwareError("a move target type the baseline does not know");
   return [];
 }
@@ -177,25 +240,66 @@ export function damageView(options: DamageViewOptions) {
    * queues more than a move and a Mega Evolution, as Focus Punch does, or one with a fractional priority): counted as `unsupported`.
    * Any other `MechanicsProbeError` throws `ProbeRefusal` (the request falls back); every other failure is a defect and propagates.
    */
-  function askLimited(value: MechanicsQuery): MechanicsResult | { limit: SpeedLimit } {
+  function* askLimitedG(value: MechanicsQuery): Gen<MechanicsResult | { limit: SpeedLimit }> {
     const query = readMechanicsQuery(value);
-    const key = mechanicsQueryHash(query);
+    // A marked query is another question than the same bytes unmarked: its memo key says so.
+    const marked = options.history !== undefined && value.query.kind !== "stats" && value.query.history !== undefined && UNKNOWN_HISTORIES.has(value.query.history);
+    const hash = mechanicsQueryHash(query);
+    noteQueryHash(query, hash); // the wave's batch dedups by this hash and does not compute it again
+    const key = hash + (marked ? ":unknown" : "");
     counts.queries += 1;
     let result = memo.get(key);
+    let noted = false;
+    const note = (cause: string): void => {
+      noted = true;
+      if (options.history !== undefined) {
+        const table = (counts.causes ??= {});
+        table[cause] = (table[cause] ?? 0) + 1;
+      }
+    };
     if (result === undefined) {
       counts.probe_runs += 1;
+      if (marked) note("history_unknown:marked");
       try {
-        result = probe({ engine, config: mechanics, snapshot }, query).result;
+        // A marked query is asked without the facts that name engine ids and answered `history_unknown`: the question cannot be settled.
+        result = marked ? unknownVolatiles(yield readMechanicsQuery(withoutVolatiles(value))) : yield query;
       } catch (error) {
         if (!(error instanceof MechanicsProbeError) || error.message.startsWith(CONFIG_DEFECT)) throw error; // a wrong config is a defect of the run, not of a state
         if (query.query.kind === "speed_order" && error.message.startsWith(UNQUEUEABLE)) result = { limit: "unqueueable" };
         else if (query.query.kind === "speed_order" && error.message.startsWith(FRACTIONAL)) result = { limit: "fractional_priority" };
-        else {
+        else if (options.history !== undefined && error.code === DECLARED_FACT) {
+          // A declared volatile the engine will not take in this scenario (a start handler that needs a battle's worth of state): its fact is
+          // unknown, not dropped, so the answer is `history_unknown` (ADR-022 E-22.5.3); the rest of the request is unaffected.
+          note(`history_unknown:declared_fact_refused:${error.message.slice(0, 100) ?? ""}`);
+          try {
+            result = unknownVolatiles(yield readMechanicsQuery(withoutVolatiles(value)));
+          } catch (again) {
+            if (!(again instanceof MechanicsProbeError)) throw again;
+            note(`refused:${/^[^0-9:]*/.exec(again.message)?.[0].trim().slice(0, 70) ?? ""}`);
+            memo.set(key, { refused: again.message });
+            throw new ProbeRefusal(again.message);
+          }
+        } else {
           // Any other refusal of a state the caller declared: this request falls back.
+          note(`refused:${/^[^0-9:]*/.exec(error.message)?.[0].trim().slice(0, 70) ?? ""}`);
           memo.set(key, { refused: error.message });
           throw new ProbeRefusal(error.message);
         }
       }
+      // A declared volatile whose start handler draws (a confusion or sleep duration) answers `random_effect`: if the query without the
+      // engine-id facts is computed, the volatile is what could not be declared, so the answer is `history_unknown` (ADR-022 E-22.5.3).
+      if (options.history !== undefined && "kind" in result && result.kind === "unsupported" && result.reason === "random_effect" && declaresIds(value)) {
+        try {
+          const stripped = yield readMechanicsQuery(withoutVolatiles(value));
+          if (stripped.kind === "computed") {
+            result = unknownVolatiles(stripped);
+            note("history_unknown:declared_draw");
+          }
+        } catch (again) {
+          if (!(again instanceof MechanicsProbeError)) throw again;
+        }
+      }
+      if (!marked && "kind" in result && result.kind === "unsupported" && result.reason === "history_unknown" && !noted) note("history_unknown:ends_differ");
       memo.set(key, result);
     }
     if ("limit" in result) {
@@ -207,35 +311,56 @@ export function damageView(options: DamageViewOptions) {
     if (result.kind === "unsupported") counts.unsupported_queries += 1;
     return result;
   }
-  /** `askLimited` with a speed-order limit as `null` (no discount is applied). */
-  function ask(value: MechanicsQuery): MechanicsResult | null {
-    const result = askLimited(value);
+  /** Run `gen` with the probe called inline for each query it yields: the generator forms below as plain calls. */
+  const run = <T>(gen: Gen<T>): T => driveSync(gen, (query) => probe({ engine, config: mechanics, snapshot }, query).result);
+  /** `askLimitedG` with a speed-order limit as `null` (no discount is applied). */
+  function* askG(value: MechanicsQuery): Gen<MechanicsResult | null> {
+    const result = yield* askLimitedG(value);
     return "limit" in result ? null : result;
   }
   const wrap = (body: MechanicsQuery["query"]): MechanicsQuery => ({ schema_version: 1, data_class, format_id: config.format_id, query: body }) as MechanicsQuery;
-  const query = (body: MechanicsQuery["query"]): MechanicsResult | null => ask(wrap(body));
-  /** As `query`, with the probe's speed-order limit named instead of `null`. */
-  const queryLimited = (body: MechanicsQuery["query"]): MechanicsResult | { limit: SpeedLimit } => askLimited(wrap(body));
+  const queryG = (body: MechanicsQuery["query"]): Gen<MechanicsResult | null> => askG(wrap(body));
+  /** As `queryG`, with the probe's speed-order limit named instead of `null`. */
+  const queryLimitedG = (body: MechanicsQuery["query"]): Gen<MechanicsResult | { limit: SpeedLimit }> => askLimitedG(wrap(body));
+  const query = (body: MechanicsQuery["query"]): MechanicsResult | null => run(queryG(body));
+  const queryLimited = (body: MechanicsQuery["query"]): MechanicsResult | { limit: SpeedLimit } => run(queryLimitedG(body));
 
   /** The probe's whole answer to one damage query (a `computed` or `unsupported` result); a memoised refusal throws `ProbeRefusal`. */
-  const damageResult = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): MechanicsResult | null =>
-    query({ kind: "damage", attacker: combatant(attacker), defender: combatant(defender), move, state: field(state, attackerIsOwn) });
+  function* damageResultG(attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): Gen<MechanicsResult | null> {
+    const { sides, history } = declared([[attacker], [defender]], [attacker]);
+    return yield* queryG({ kind: "damage", attacker: sides[0]?.[0] as Combatant, defender: sides[1]?.[0] as Combatant, move, state: field(state, attackerIsOwn), ...(history === undefined ? {} : { history }) });
+  }
+  const damageResult = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): MechanicsResult | null => run(damageResultG(attacker, defender, move, state, attackerIsOwn));
 
-  const damageOf = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): DamageAnswer | null => {
-    const result = damageResult(attacker, defender, move, state, attackerIsOwn);
+  function* damageOfG(attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): Gen<DamageAnswer | null> {
+    const result = yield* damageResultG(attacker, defender, move, state, attackerIsOwn);
     return result?.kind === "computed" && result.answer.kind === "damage" ? result.answer : null;
-  };
+  }
+  const damageOf = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): DamageAnswer | null => run(damageOfG(attacker, defender, move, state, attackerIsOwn));
   const maxHp = new Map<string, number>();
-  const maxHpOf = (paste: string): number => {
+  function* maxHpOfG(paste: string): Gen<number> {
     let hp = maxHp.get(paste);
     if (hp === undefined) {
-      const result = query({ kind: "stats", set: paste });
+      const result = yield* queryG({ kind: "stats", set: paste });
       if (result?.kind !== "computed" || result.answer.kind !== "stats") throw new DamageAwareError("the probe could not give an assumed set's maximum hit points");
       hp = result.answer.stats.hp;
       maxHp.set(paste, hp);
     }
     return hp;
-  };
+  }
+
+  /**
+   * The query's Pokemon (`sides`, each side's declared fighters) as combatants and, when the view declares history, with their
+   * history blocks and the battle's. Without `options.history` this is `combatant` on each fighter and no history (the old queries, byte for byte).
+   */
+  function declared(sides: readonly (readonly Fighter[])[], acting: readonly Fighter[] = []): { sides: Combatant[][]; history: BattleHistory | undefined } {
+    const out = sides.map((list) => list.map(combatant));
+    if (options.history === undefined) return { sides: out, history: undefined };
+    const { combatants, battle, unknown } = options.history(sides, acting);
+    if (unknown && battle !== undefined) UNKNOWN_HISTORIES.add(battle);
+    combatants.forEach((list, s) => list.forEach((block, p) => block !== undefined && Object.assign((out[s] as Combatant[])[p] as Combatant, { history: block })));
+    return { sides: out, history: battle };
+  }
 
   function combatant(fighter: Fighter): Combatant {
     return { set: fighter.paste, boosts: { ...fighter.boosts }, status: fighter.status, hp: fighter.hp, mega: fighter.mega };
@@ -287,6 +412,7 @@ export function damageView(options: DamageViewOptions) {
         status: status === undefined || status === "fnt" ? null : status,
         boosts: shown === undefined || bench ? { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 } : boostsOf(shown),
         mega: shown?.mega ?? false,
+        at: { own: true, letter: bench ? null : String.fromCharCode(97 + slot), name },
       },
     };
   }
@@ -310,61 +436,71 @@ export function damageView(options: DamageViewOptions) {
    * next ability is refused alike and the request ends in the `assumed_set_fallbacks` count, never a crash.
    * Its probe queries add to `queries` and `probe_runs` for every request with a statused foe.
    */
-  function assumedFor(mon: PublicMon, state: PublicState): AssumedSet {
+  function* assumedForG(mon: PublicMon, state: PublicState): Gen<AssumedSet> {
     const record = v1 as DamageAwareConfig;
     const assume = options.assume ?? ((shown: PublicMon) => buildAssumedSet({ engine, vocabulary, config: record }, shown));
     let set = assume(mon);
     if (mon.status === null || mon.ability !== null || options.assume !== undefined) return set;
     const ruledOut: string[] = [];
-    while (statusBlocked(set, mon, state)) {
+    while (yield* statusBlockedG(set, mon, state)) {
       ruledOut.push(set.set.ability);
       set = buildAssumedSet({ engine, vocabulary, config: record }, mon, ruledOut);
     }
     return set;
   }
+  const assumedFor = (mon: PublicMon, state: PublicState): AssumedSet => run(assumedForG(mon, state));
 
   /**
    * True when the engine refuses the Pokemon's public status on this assumed set (its ability blocks it): the
    * status is a fact the player saw, so such a set cannot be the Pokemon. Any other refusal is not about the ability:
    * scoring meets it and falls back.
    */
-  function statusBlocked(set: AssumedSet, mon: PublicMon, state: PublicState): boolean {
+  function* statusBlockedG(set: AssumedSet, mon: PublicMon, state: PublicState): Gen<boolean> {
     const fighter: Fighter = { paste: set.paste, hp: null, status: null, boosts: boostsOf(mon), mega: set.mega };
     const move = dex.moves.get(set.set.moves[0] as string).id;
     try {
-      damageOf(fighter, { ...fighter, status: mon.status }, move, state, false);
+      yield* damageOfG(fighter, { ...fighter, status: mon.status }, move, state, false);
       return false;
     } catch (error) {
       return error instanceof ProbeRefusal && error.message.startsWith(STATUS_REFUSED);
     }
   }
+  const statusBlocked = (set: AssumedSet, mon: PublicMon, state: PublicState): boolean => run(statusBlockedG(set, mon, state));
 
   /**
    * The opposing active Pokemon with their assumed sets, by choice location. `assumedOf` gives the set of the
    * Pokemon at a roster position: v1's field rules, or a sampled world's set. Throws `AssumedSetError` when none can be built.
    */
-  function foesOf(state: PublicState, assumedOf: (mon: PublicMon, position: number) => AssumedSet): Foe[] {
+  function* foesOfG(state: PublicState, assumedOf: (mon: PublicMon, position: number) => Gen<AssumedSet>): Gen<Foe[]> {
     const letters = Object.keys(state.opponent.slots).sort();
     const out: Foe[] = [];
-    letters.forEach((letter, position) => {
+    for (const [position, letter] of letters.entries()) {
       const index = state.opponent.slots[letter];
       const mon = index === null || index === undefined ? undefined : state.opponent.roster[index];
-      if (mon === undefined || mon.fainted) return;
-      const assumed = assumedOf(mon, index as number);
+      if (mon === undefined || mon.fainted) continue;
+      const assumed = yield* assumedOf(mon, index as number);
       const percent = assumed.shown_hp_percent;
-      if (percent === null || percent === 0) return;
-      const max = maxHpOf(assumed.paste);
+      if (percent === null || percent === 0) continue;
+      const max = yield* maxHpOfG(assumed.paste);
       const hp = assumedHp(percent, max, config.hp_rounding);
-      const fighter: Fighter = { paste: assumed.paste, hp: hp === max ? null : hp, status: mon.status, boosts: boostsOf(mon), mega: assumed.mega };
+      const fighter: Fighter = { paste: assumed.paste, hp: hp === max ? null : hp, status: mon.status, boosts: boostsOf(mon), mega: assumed.mega, at: { own: false, letter, name: mon.name ?? "" }, revealed: [...new Set(assumed.revealed_moves)].sort() };
       out.push({ mon, assumed, fighter, loc: options.engine_targets === true ? position + 1 : letters.length - position });
-    });
+    }
     return out;
   }
+  const foesOf = (state: PublicState, assumedOf: (mon: PublicMon, position: number) => AssumedSet): Foe[] =>
+    run(foesOfG(state, (mon, position) => pure(assumedOf(mon, position))));
+
+  /**
+   * The reason of an `unsupported` answer as a row's reason. `history_unknown` answers only a query that declares an unknown history
+   * fact, so it is a row reason only under a view that declares history (`probe-outcome/1`, whose row types widen the reason); anywhere else it is a defect.
+   */
+  const reasonOf = (reason: Parameters<typeof plainReason>[0]): PlainReason => (reason === "history_unknown" && options.history !== undefined ? (reason as unknown as PlainReason) : plainReason(reason));
 
   /** A caller turned a `ProbeRefusal` into an `unsupported` row instead of refusing the request. */
   const noteRefused = (): void => void (counts.probe_refusals = (counts.probe_refusals ?? 0) + 1);
 
-  return { dex, noteRefused, query, queryLimited, damageResult, damageOf, combatant, field, boostsOf, ownSlots, ownBench, assumedFor, statusBlocked, foesOf };
+  return { dex, noteRefused, reasonOf, run, query, queryLimited, damageResult, damageOf, combatant, declared, field, boostsOf, ownSlots, ownBench, assumedFor, statusBlocked, foesOf, queryG, queryLimitedG, damageResultG, damageOfG, assumedForG, statusBlockedG, foesOfG };
 }
 
 export type DamageView = ReturnType<typeof damageView>;

@@ -119,8 +119,39 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("warm-start-same-id.json", "one checkpoint for both roles"),
         ("value-warmup-no-warm-start.json", "needs warm_start"),
         ("anchor-no-warm-start.json", "ppo.anchor needs warm_start"),
+        ("imitation-no-warm-start.json", r"ppo\.imitation needs warm_start"),
+        ("anchor-threatened-features-1.json", "needs candidate_features of probe-damage/2"),
+        ("anchor-threatened-no-features.json", "needs candidate_features of probe-damage/2"),
+        ("anchor-zero-kl.json", "needs ppo.anchor.threatened"),
         ("play-temperature-default.json", "is the default"),
+        ("inference-above-parallel.json", "cannot exceed generation.n_parallel"),
+        ("inference-population.json", "cannot be combined with a population"),
+        ("inference-search-labels.json", "cannot be combined with generation.search_labels"),
         ("shared-trunk-warm-start.json", "shared_trunk cannot be combined"),
+        ("population-shares-sum.json", "must sum to 1000000"),
+        ("population-roots-exceed-members.json", "min_roots cannot exceed members"),
+        ("population-past-over-pool.json", "cannot exceed past_pool.max_size"),
+        ("population-bound-excludes-start.json", "explore.bounds.learning_rate_micro must contain"),
+        ("population-share-bound-excludes-start.json", "explore.bounds.ladder_ppm must contain"),
+        ("population-override-outside-bound.json", "explore.bounds.epochs must contain"),
+        ("population-target-kl-bound-unset.json", "needs ppo.target_kl_micro"),
+        ("population-member-ppo-unsorted.json", "sorted by member and unique"),
+        ("population-member-ppo-duplicate.json", "sorted by member and unique"),
+        ("population-member-ppo-out-of-range.json", "at or above members"),
+        ("population-warm-start-both.json", "would give every member the same pair"),
+        ("potential-search-distill.json", "ppo.shaping cannot be combined with ppo.search_distill"),
+        ("aux-moves-no-head.json", "ppo.aux_moves needs model.options.aux_move_head"),
+        ("aux-move-head-no-term.json", "head nothing trains"),
+        (
+            "aux-opponent-no-heads.json",
+            r"ppo\.aux_opponent needs model\.options\.aux_opponent_heads",
+        ),
+        ("aux-opponent-heads-no-term.json", "heads nothing trains"),
+        ("aux-opponent-empty.json", "at least one of action_micro"),
+        ("sheet-regimes-same-format.json", "open_format must be another format"),
+        ("sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"),
+        ("sheet-regimes-population.json", "cannot be combined with a population"),
+        ("sheet-regimes-opponent-sheet.json", "cannot be combined with the opponent_sheet"),
     ],
 )
 def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> None:
@@ -130,7 +161,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 8
+    assert len(READER_INVALID) == 45
 
 
 @pytest.mark.parametrize("name", INVALID)
@@ -178,3 +209,32 @@ def test_the_candidate_matchup_encoder_option_is_read_and_only_true_is_a_value()
     assert config.hash != read_run_config(raw()).hash
     with pytest.raises(RunConfigError):
         read_run_config(raw("invalid/candidate-matchup-false.json"))
+
+
+# ADR-021: ``population`` is optional; absent keeps today's record, bytes and hash.
+TINY_HASH = "853e9e39b7ed10ee57224d43d247e309da5819d713951cbbade42d0556aade16"
+
+
+def test_a_config_without_population_keeps_its_bytes_and_hash() -> None:
+    config = read_run_config(raw())
+    assert config.population is False
+    assert "population" not in config.raw
+    assert config.hash == sha256_hex(jcs(raw()))
+    assert config.hash == TINY_HASH
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "population.json",
+        "population-single.json",
+        "population-member-ppo-exploiters.json",
+        "population-warm-start-battle-only.json",
+        "imitation-population.json",
+    ],
+)
+def test_the_population_samples_are_read_and_hash_apart(name: str) -> None:
+    config = read_run_config(raw(f"valid/{name}"))
+    assert config.population is True
+    assert config.hash != read_run_config(raw()).hash
+    assert config.raw["population"]["members"] in (1, 4)

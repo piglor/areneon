@@ -306,7 +306,9 @@ def test_two_runs_give_byte_identical_checkpoints_and_outputs(
     assert names == sorted(
         p.relative_to(tmp_path / "b") for p in (tmp_path / "b").rglob("*") if p.is_file()
     )
-    assert len(names) == 9  # 2 checkpoints, 2 records, sources, state (2), report, config
+    assert (
+        len(names) == 10
+    )  # 2 checkpoints, 2 records, sources, state (2), report, config, provenance
     for relative in names:
         assert (tmp_path / "a" / relative).read_bytes() == (tmp_path / "b" / relative).read_bytes()
 
@@ -492,6 +494,15 @@ def test_the_checkpoint_cli_accepts_the_written_directory(
     result = json.loads(printed)
     assert result["independent"] is False  # the two roles of one run share its source
     assert result["shared_sources"]
+    # a warm-start clone's teacher set maps to [] and a doctored registry is refused
+    sources = tmp_path / "one/sources.json"
+    assert json.loads(sources.read_text()) == {key: [] for key in json.loads(sources.read_text())}
+    sources.write_bytes(jcs({"0" * 64: []}))
+    args = ["independent", "--records", str(tmp_path / "one/records")]
+    args += ["--sources", str(sources), "--a", ids[0], "--b", ids[1]]
+    status, _, error = run_main(checkpoint_main, args)
+    assert status == 3
+    assert "differs from the one the run exported" in error
 
 
 def test_an_existing_output_is_never_overwritten_and_a_bad_record_commits_nothing(
@@ -581,3 +592,97 @@ def test_a_clone_with_the_value_options_runs_an_epoch_and_loads_under_them(
         "battle",
     }
     assert report["checkpoints"]
+
+
+def test_a_clone_with_the_move_head_has_the_policy_tensors_of_a_clone_without_it(
+    stream: tuple[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    """ADR-010 erratum A12.2: the clone trains no head (no term), so the head stays at its seeded
+    init and every other tensor of the two clones is equal byte for byte."""
+    text, manifest = stream
+    base = copy.deepcopy(config_for(manifest, epochs=1).raw)
+    with_head = copy.deepcopy(base)
+    with_head["model"]["options"] = {"aux_move_head": True}
+    plain_config, head_config = read_clone_config(base), read_clone_config(with_head)
+    outs = {}
+    for name, config in (("plain", plain_config), ("head", head_config)):
+        cloned = clone(config, game(), text, manifest)
+        write_clone(tmp_path / name, config, game(), cloned, VERSION)
+        outs[name] = {
+            record.role: load_checkpoint(
+                (
+                    tmp_path / name / "checkpoints" / f"{record.checkpoint_id}.safetensors"
+                ).read_bytes(),
+                game(),
+                record.checkpoint_id,
+                record.role,
+                configured=config.model,
+            )
+            for record in records(tmp_path / name)
+        }
+    for role in ROLES:
+        plain_state, head_state = outs["plain"][role].state_dict(), outs["head"][role].state_dict()
+        assert set(head_state) - set(plain_state) == (
+            {n for n in head_state if n.startswith("aux_moves.")} if role == "battle" else set()
+        )
+        for name, tensor in plain_state.items():
+            assert torch.equal(tensor, head_state[name]), (role, name)
+    battle = outs["head"]["battle"].state_dict()
+    assert any(n.startswith("aux_moves.") for n in battle)
+
+
+def test_a_micro_batch_gives_the_same_loss_curve_and_counts(
+    stream: tuple[str, dict[str, Any]],
+) -> None:
+    text, manifest = stream
+    config = config_for(manifest, epochs=3)
+    whole = clone(config, game(), text, manifest)
+    chunked = clone(config, game(), text, manifest, micro_batch=5)
+    for role in ROLES:
+        one, many = whole.roles[role], chunked.roles[role]
+        assert one.optimiser_steps == many.optimiser_steps
+        assert one.train.steps == many.train.steps
+        for a, b in zip(one.epoch_loss, many.epoch_loss, strict=True):
+            assert math.isclose(a, b, rel_tol=5e-2, abs_tol=1e-3)
+    # a chunk larger than the minibatch is the single pass
+    big = clone(config, game(), text, manifest, micro_batch=10_000)
+    for role in ROLES:
+        assert big.roles[role].epoch_loss == whole.roles[role].epoch_loss
+
+
+def test_a_clone_with_the_opponent_heads_has_the_policy_tensors_of_a_clone_without_them(
+    stream: tuple[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    """ADR-010 erratum A14.2: the clone trains no head (no term), so the heads stay at their
+    seeded init and every other tensor of the two clones is equal byte for byte."""
+    text, manifest = stream
+    base = copy.deepcopy(config_for(manifest, epochs=1).raw)
+    with_heads = copy.deepcopy(base)
+    with_heads["model"]["options"] = {"aux_opponent_heads": True}
+    plain_config, head_config = read_clone_config(base), read_clone_config(with_heads)
+    outs = {}
+    for name, config in (("plain", plain_config), ("heads", head_config)):
+        cloned = clone(config, game(), text, manifest)
+        write_clone(tmp_path / name, config, game(), cloned, VERSION)
+        outs[name] = {
+            record.role: load_checkpoint(
+                (
+                    tmp_path / name / "checkpoints" / f"{record.checkpoint_id}.safetensors"
+                ).read_bytes(),
+                game(),
+                record.checkpoint_id,
+                record.role,
+                configured=config.model,
+            )
+            for record in records(tmp_path / name)
+        }
+    heads = ("aux_action.", "aux_item.", "aux_ability.")
+    for role in ROLES:
+        plain_state, head_state = outs["plain"][role].state_dict(), outs["heads"][role].state_dict()
+        assert set(head_state) - set(plain_state) == (
+            {n for n in head_state if n.startswith(heads)} if role == "battle" else set()
+        )
+        for name, tensor in plain_state.items():
+            assert torch.equal(tensor, head_state[name]), (role, name)
+    battle = outs["heads"]["battle"].state_dict()
+    assert {n.split(".")[0] for n in battle if n.startswith(heads)} == {h[:-1] for h in heads}

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,10 +32,13 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout
-from areneon_ml.loop.driver import sources_registry
+from areneon_ml.loop.driver import provenance_inputs
+from areneon_ml.loop.ladder_write import json_hash
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.records import features_hash, policy_id
-from areneon_ml.model.network import ROLES
+from areneon_ml.loop.sheet_counts import read_sheet_counts
+from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.options import sheet_set
 from areneon_ml.progress import evaluation_key as ekey
 from areneon_ml.progress.ablation import ablation_summary, expected_ablation_matches
 from areneon_ml.progress.eval_dataset import EvalDataset, EvalDatasetError, validation_teams
@@ -49,14 +53,24 @@ from areneon_ml.progress.records import (
     SEARCH_LABEL,
     SEARCH_PREFIX,
     SEARCH_PRIOR_LABEL,
+    SOLVE_CONTROL_LABEL,
+    SOLVE_EVIDENCE_NOTE,
+    SOLVE_LABEL,
+    SOLVE_LATENCY_INVALID,
+    SOLVE_PREFIX,
+    SOLVE_PRIOR_LABEL,
     ProgressRecordError,
     check_game_baseline,
     check_game_search,
+    check_game_solve,
+    game_manifest,
     is_damage_aware,
+    is_open,
     is_v2,
     read_game_record,
     read_progress_record,
     record_hash,
+    solve_latency_invalid,
 )
 from areneon_ml.progress.seeds import check_not_training_seeds
 from areneon_ml.progress.stats import (
@@ -67,6 +81,13 @@ from areneon_ml.progress.stats import (
     match_pair_scores,
     pair_interval,
     wilson,
+)
+from areneon_ml.progress.team_sheets import (
+    OPEN_LABEL,
+    TeamSheetsError,
+    check_team_sheets,
+    closed_view,
+    team_sheets_view,
 )
 
 PROGRESS = "progress.json"
@@ -86,7 +107,7 @@ DEFAULT_DAMAGE_AWARE_BUDGET_MINUTES = 30
 DAMAGE_AWARE_POLICY = "damage-aware@v1"
 #: The versions of the baseline an evaluation can play (#1183); v1 is the default and keeps every
 #: record's bytes.
-DAMAGE_AWARE_VERSIONS = ("v1", "v3")
+DAMAGE_AWARE_VERSIONS = ("v1", "v3", "v4", "v5", "v6", "v7")
 #: The damage-aware baseline's match ids.
 DAMAGE_AWARE_MATCHES = ("damage-aware-argmax", "damage-aware-sample")
 
@@ -113,6 +134,39 @@ SEEN_LABEL = "seen, same-lineage comparison: it can cycle"
 CROSS_RUN_LABEL = "cross-run comparison"
 #: Games per cross-run match (even): each of this many / 2 validation pairs from both seats.
 DEFAULT_RUN_GAMES = 200
+
+
+#: What the sheet counts of a match say, printed beside them.
+SHEET_NOTE = (
+    "opponent sheet blocks of the candidate seat; "
+    "a refused share above 1% invalidates the experiment"
+)
+
+
+#: The marker of a candidate match whose refused share is above 1% (ADR-025 erratum E4 point 5).
+INVALID_SHEET = "INVALID: refused share above 1% of the opponent sheet blocks"
+
+
+def sheet_status(record: dict[str, Any]) -> dict[str, Any]:
+    """The matches of a record whose sheet counts break E4's 1% rule; empty without sheet counts.
+
+    A command that evaluates a sheet pair prints this and a warning on stderr: an invalid match
+    invalidates the experiment (the files are kept; discarding the result is the experiment's)."""
+    counted = [m for m in record["matches"] if "sheet" in m]
+    if not counted:
+        return {}
+    bad = [m["match_id"] for m in counted if not read_sheet_counts(m["sheet"]).valid]
+    return {"sheet_status": {"valid": not bad, "invalid_matches": bad}}
+
+
+def solve_status(record: dict[str, Any]) -> dict[str, Any]:
+    """The solver matches of a record that lost a candidate-seat game to the latency budget;
+    empty without solver matches. Shown and warned, never a stop: the files are kept."""
+    counted = [m for m in record["matches"] if "solve" in m]
+    if not counted:
+        return {}
+    bad = [m["match_id"] for m in counted if solve_latency_invalid(m)]
+    return {"solve_status": {"valid": not bad, "invalid_matches": bad}}
 
 
 class ProgressError(ValueError):
@@ -149,6 +203,12 @@ class VersusSpec:
     games: int
     #: The other run's encoder version (from its own config): its worker is checked against it.
     encoder_version: str
+    #: The other run's engine-data table when its checkpoints were made for another one than the
+    #: evaluated run's (#1306); None: the evaluated run's table, and no argument is passed.
+    engine_data: Path | None = None
+    #: The other run's population member (``m<k>``, ADR-021): None takes the generation's ladder
+    #: top. Refused for a single-lineage run.
+    member: str | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +228,10 @@ class RunPair:
     games: int
     #: The other run's candidate-features hash (None: its pair reads none), for its policy ids.
     features: str | None = None
+    #: The other run's own engine-data table (None: the evaluated run's).
+    engine_data: Path | None = None
+    #: The population member (``m<k>``) of the other run whose pair this is (None: a single run).
+    member: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,9 +293,16 @@ class ProgressRequest:
     #: (``argmax`` or ``sample``) with the committed ``rerank-1`` config, against the baselines and
     #: the control ``self-no-search``; its matches are ``search-<opponent>-<mode>``.
     search_mode: str | None = None
+    #: The Team Preview solver as the candidate (ADR-029 section 8): the pair in this one play mode
+    #: (``argmax`` or ``sample``) with the committed solver config, against the baselines and the
+    #: control ``self-no-solve``; its matches are ``psolve-<opponent>-<mode>``.
+    preview_solve_mode: str | None = None
     #: Extra play modes (#1044): samples at a declared temperature and/or threshold, played against
     #: the baselines and the other run's pair beside argmax and sample; empty plays today's matches.
     extra_modes: tuple[PlayMode, ...] = ()
+    #: Also play the open twin (``open-<match id>``) of every baseline and cross-run match in the
+    #: engine's open-sheet format (ADR-027 section 5a, ADR-017 erratum E4).
+    team_sheets_open: bool = False
 
 
 class ProgressPlayer(Protocol):
@@ -295,8 +366,14 @@ class NodeProgressPlayer(NodePlayer):
                 f"{versus.battle},{versus.policy_id_sample},{versus.policy_id_argmax}",
                 *("--versus-dir", str(versus.run_dir)),
                 *("--versus-encoder-version", versus.encoder_version),
+                *(
+                    ()
+                    if versus.engine_data is None
+                    else ("--versus-engine-data", str(versus.engine_data))
+                ),
                 *("--versus-team-set", str(versus.team_set)),
                 *("--run-games", str(versus.games)),
+                *(() if versus.member is None else ("--versus-member", versus.member)),
             )
         )
         out = self._run(
@@ -323,7 +400,13 @@ class NodeProgressPlayer(NodePlayer):
             *cross,
             *(() if request.eval_dataset is None else request.eval_dataset.node_args()),
             *ekey.node_args(request.evaluation_key),
+            *(("--team-sheets", "open") if request.team_sheets_open else ()),
             *(() if request.search_mode is None else ("--search-mode", request.search_mode)),
+            *(
+                ()
+                if request.preview_solve_mode is None
+                else ("--preview-solve", request.preview_solve_mode)
+            ),
             *(
                 arg
                 for extra in request.extra_modes
@@ -399,6 +482,26 @@ def max_pairs(config: RunConfig, eval_dataset: EvalDataset | None = None) -> int
         raise ProgressError(str(exc)) from exc
 
 
+def refuse_shaped_value(config: RunConfig, consumer: str) -> None:
+    """A pair from a run with ``ppo.shaping`` has a value head that estimates the shaped return
+    (the score minus Phi), not the score: the consumers that read it as a score refuse it (ADR-010
+    erratum A11.1)."""
+    if config.ppo.shaping is not None:
+        raise ProgressError(
+            f"{consumer} reads the value head as a score: the run config names ppo.shaping"
+        )
+
+
+def refuse_shaped_pair(
+    config: RunConfig, search_mode: str | None, preview_solve: str | None
+) -> None:
+    """The search candidate and the Team Preview solver read the value head as a score."""
+    if search_mode is not None:
+        refuse_shaped_value(config, "the search candidate")
+    if preview_solve is not None:
+        refuse_shaped_value(config, "the Team Preview solver")
+
+
 def _read_config(run_dir: Path) -> RunConfig:
     stored = layout.read_json(run_dir / layout.CONFIG)
     config = read_run_config(stored)
@@ -418,17 +521,25 @@ class _Source:
     version_manifest: dict[str, Any]
     #: ``private`` when either checkpoint record has private ancestry (only with ``allow_private``).
     data_class: str = "synthetic"
+    #: The population member whose pair this is (``m<k>``); None for a single-lineage run.
+    member: str | None = None
 
 
-def _source(
+def _source(  # noqa: PLR0913
     run_dir: Path,
     config: RunConfig,
     generation: int,
     *,
     allow_private: bool = False,
     needs_dataset: bool = True,
+    member: str | None = None,
+    allow_pruned: bool = False,
 ) -> _Source:
     """Verify the committed generation and its records; refuse a non-synthetic run.
+
+    ``allow_pruned`` is for an OPPONENT's generation only (a previous, anchor or ablation pair,
+    under ``--allow-pruned``): it may then lack its bulk files (``layout.prunable``); the
+    evaluated generation and the newest are always verified whole.
 
     The private test (ADR-015 erratum E1) reads a pair with ``allow_private`` and, for a source
     other than the public dataset, ``needs_dataset=False``; it learns the pair's class from
@@ -445,17 +556,29 @@ def _source(
     facts = (
         newest.manifest
         if newest.generation == generation
-        else layout.verify_generation(path, generation)
+        else layout.verify_generation(path, generation, allow_pruned=allow_pruned)
     )
     if facts.get("run_config_hash") != config.hash:
         raise ProgressError("the generation was committed under another run config")
-    checkpoints = facts.get("checkpoints")
+    records = path / "records"
+    if "members" in facts:
+        # A population run (ADR-021): the pair is one member's, by default the ladder top.
+        member = member or ladder_top(path, facts, generation)
+        entry = facts["members"].get(member)
+        if not isinstance(entry, dict):
+            raise ProgressError(f"generation {generation} has no member {member}")
+        checkpoints = entry.get("checkpoints")
+        records = path / "members" / member / "records"
+    elif member is not None:
+        raise ProgressError("--member names a member of a population run: this run has none")
+    else:
+        checkpoints = facts.get("checkpoints")
     if not isinstance(checkpoints, dict) or set(checkpoints) != {"preview", "battle"}:
         raise ProgressError("the generation's manifest names no frozen pair")
     version_manifest: dict[str, Any] = {}
     data_class = "synthetic"
     for role in ("preview", "battle"):
-        record = read_record(layout.read_json(path / "records" / f"{role}.json"))
+        record = read_record(layout.read_json(records / f"{role}.json"))
         version_manifest = record.manifest
         if record.data_class != "synthetic":
             if not allow_private:
@@ -475,7 +598,51 @@ def _source(
         team_set,
         version_manifest,
         data_class,
+        member,
     )
+
+
+def ladder_top(path: Path, facts: dict[str, Any], generation: int) -> str:
+    """The member with the highest committed strength in the generation's ``ladder.json``.
+
+    Ties go to the lower member index (ADR-021 section 10). The strength is the one the ladder
+    fitted for the member's slot in this generation's games; the pair evaluated is the member's
+    pair frozen at the end of the generation. Generation 0 has no ladder (only the anchors'
+    calibration): name a member there.
+    """
+    if generation == 0:
+        raise ProgressError("generation 0 has no ladder: name the member with --member")
+    raw = layout.read_json(path / "ladder.json")
+    if facts.get("ladder_hash") != json_hash(raw):
+        raise ProgressError(f"generation {generation}: ladder.json differs from its manifest")
+    members = raw.get("members")
+    if not isinstance(members, list) or not members:
+        raise ProgressError(f"generation {generation}: ladder.json lists no members")
+    best = min(members, key=lambda m: (-m["strength"]["strength"], int(m["member"][1:])))
+    return str(best["member"])
+
+
+MEMBER_LABEL = (
+    "selected by the strength the generation's games gave; the pair evaluated is the member's "
+    "pair frozen at the end of the generation"
+)
+
+
+def _member_part(member: str | None) -> dict[str, Any]:
+    """The printed member of a population run (a single lineage's result has no such keys)."""
+    return {} if member is None else {"member": member, "member_label": MEMBER_LABEL}
+
+
+def _recorded_member(run_dir: Path, generation: int, checkpoints: dict[str, str]) -> str | None:
+    """The member of a population run whose frozen pair a committed record names (else None)."""
+    manifest = layout.read_json(layout.generation_dir(run_dir, generation) / layout.MANIFEST)
+    held = manifest.get("members") if isinstance(manifest, dict) else None
+    if held is None:
+        return None
+    found = [m for m, entry in held.items() if entry.get("checkpoints") == checkpoints]
+    if len(found) != 1:
+        raise ProgressError("the record's pair is not exactly one member's frozen pair")
+    return str(found[0])
 
 
 def _check_previous(record: dict[str, Any], previous: PreviousPair | None, *, legacy: bool) -> None:
@@ -513,15 +680,51 @@ def _is_search(record: dict[str, Any]) -> bool:
     return any("search" in m for m in record["matches"])
 
 
+def _is_solve(record: dict[str, Any]) -> bool:
+    """Whether the record is a solver record: the Team Preview solver candidate's matches, alone."""
+    return any("solve" in m for m in record["matches"])
+
+
 def _bare(match: dict[str, Any]) -> str:
-    """The match id without the search candidate's ``search-`` prefix."""
+    """The match id without a candidate prefix (``search-`` or ``psolve-``)."""
     name: str = match["match_id"]
-    return name.removeprefix(SEARCH_PREFIX) if "search" in match else name
+    if "search" in match:
+        return name.removeprefix(SEARCH_PREFIX)
+    return name.removeprefix(SOLVE_PREFIX) if "solve" in match else name
 
 
 def _modes(record: dict[str, Any]) -> set[str]:
-    """The modes a record's matches are played in: the one search mode, else both."""
-    return {m["mode"] for m in record["matches"]} if _is_search(record) else {"argmax", "sample"}
+    """The modes a record's matches are played in: the one search or solver mode, else both."""
+    if _is_search(record) or _is_solve(record):
+        return {m["mode"] for m in record["matches"]}
+    return {"argmax", "sample"}
+
+
+def _check_solve(record: dict[str, Any], asked: str | None, *, legacy: bool) -> None:
+    """A solver record (ADR-029 section 8) holds the Team Preview solver candidate's matches alone,
+    in the one mode asked for, with the control ``psolve-self-no-solve-<mode>`` (the policy ids and
+    the control's pair are tied to the run by the record reader).
+
+    ``asked`` is the mode, or None for no solver; ``legacy`` is a committed record (any one mode).
+    """
+    solved = _is_solve(record)
+    if asked is None and not legacy:
+        if solved:
+            raise ProgressError("this evaluation asks for no Team Preview solver")
+        return
+    if not solved:
+        if asked is not None:
+            raise ProgressError("the record holds no solver matches")
+        return
+    modes = {m["mode"] for m in record["matches"]}
+    if len(modes) != 1 or (asked is not None and modes != {asked}):
+        raise ProgressError("a solver record plays the one mode asked for")
+    mode = next(iter(modes))
+    controls = [
+        m["match_id"] for m in record["matches"] if m["opponent"]["kind"] == "self-no-solve"
+    ]
+    if controls != [f"{SOLVE_PREFIX}self-no-solve-{mode}"]:
+        raise ProgressError(f"a solver record holds the control match psolve-self-no-solve-{mode}")
 
 
 def _check_search(record: dict[str, Any], asked: str | None, *, legacy: bool) -> None:
@@ -616,11 +819,13 @@ def _damage_budget_ms(minutes: int | None, preview_ablation: bool, version: str)
     return minutes * 60_000
 
 
-def _previous_pair(run_dir: Path, config: RunConfig, generation: int) -> PreviousPair | None:
+def _previous_pair(
+    run_dir: Path, config: RunConfig, generation: int, *, allow_pruned: bool = False
+) -> PreviousPair | None:
     """The frozen pair of generation ``generation - 1`` (verified), or None at generation 0."""
-    if generation == 0:
-        return None
-    before = _source(run_dir, config, generation - 1)
+    if generation == 0 or config.population:
+        return None  # a population run has no single previous pair (refused when asked for)
+    before = _source(run_dir, config, generation - 1, allow_pruned=allow_pruned)
     return PreviousPair(
         before.preview,
         before.battle,
@@ -629,9 +834,11 @@ def _previous_pair(run_dir: Path, config: RunConfig, generation: int) -> Previou
     )
 
 
-def _anchor_pair(run_dir: Path, config: RunConfig, generation: int) -> AnchorPair:
+def _anchor_pair(
+    run_dir: Path, config: RunConfig, generation: int, *, allow_pruned: bool = False
+) -> AnchorPair:
     """The frozen pair of a committed generation (verified), as an opponent."""
-    found = _source(run_dir, config, generation)
+    found = _source(run_dir, config, generation, allow_pruned=allow_pruned)
     return AnchorPair(
         generation,
         found.preview,
@@ -653,8 +860,13 @@ def _versus_pair(
     config: RunConfig,
     spec: VersusSpec,
     eval_dataset: EvalDataset | None = None,
+    *,
+    allow_pruned: bool = False,
 ) -> RunPair:
     """The other run's frozen pair, verified; refuses a run that cannot be compared.
+
+    ``allow_pruned``: an older generation of the other run (an opponent) may lack its bulk files;
+    its newest generation is always verified whole.
 
     Both runs must name the same format and the same team dataset (so the validation split
     is one and the same) unless ``eval_dataset`` supplies the common validation split (the two
@@ -667,6 +879,10 @@ def _versus_pair(
     if other_dir == run_dir.resolve():
         raise ProgressError("the other run is the evaluated run itself")
     other = _read_config(other_dir)
+    if spec.member is not None and not other.population:
+        raise ProgressError(
+            "--versus-member names a member of a population run: the other has none"
+        )
     if other.run_key == config.run_key:
         raise ProgressError("the other run has the same run key as the evaluated one")
     if other.format_id != config.format_id:
@@ -681,7 +897,9 @@ def _versus_pair(
             "--eval-dataset-hash is the other run's own training dataset: its teams are not "
             "held out from that run"
         )
-    found = _source(other_dir, other, spec.generation)
+    found = _source(
+        other_dir, other, spec.generation, member=spec.member, allow_pruned=allow_pruned
+    )
     return RunPair(
         other.run_key,
         other.hash,
@@ -695,20 +913,9 @@ def _versus_pair(
         spec.encoder_version,
         spec.games,
         features_hash(other),
+        spec.engine_data,
+        found.member,
     )
-
-
-def _run_records(run_dir: Path) -> list[CheckpointRecord]:
-    newest = layout.latest_complete(run_dir)
-    if newest is None:
-        raise ProgressError(f"{run_dir} holds no committed generation")
-    return [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
-        )
-        for g in range(newest.generation + 1)
-        for role in ROLES
-    ]
 
 
 RELATED_LABEL = "related lineage: shared start"
@@ -729,7 +936,9 @@ def _merged_records(
     return list(found.values())
 
 
-def versus_relation(run_dir: Path, source: _Source, pair: RunPair) -> dict[str, str]:
+def versus_relation(
+    run_dir: Path, source: _Source, pair: RunPair, *, allow_pruned: bool = False
+) -> dict[str, str]:
     """How the two compared pairs relate, from the C1/C6 checker given both runs' records.
 
     The comparison is refused when the two frozen pairs share a checkpoint, or when one of
@@ -737,19 +946,21 @@ def versus_relation(run_dir: Path, source: _Source, pair: RunPair) -> dict[str, 
     A shared older ancestor (the seeded generation-0 pair of runs started from equal seeds, or
     any earlier common generation) is a relation to label, not a refusal: ``independent
     lineage`` when the ancestries are disjoint (C6), else ``related lineage: shared start``.
-    Every committed generation of both runs is verified by ``sources_registry``.
+    Every committed generation of both runs is verified by ``sources_registry``; with
+    ``allow_pruned`` (``progress --allow-pruned``) one older than its run's newest may lack its
+    bulk files (``layout.prunable``).
     """
     candidate = [source.preview, source.battle]
     opponent = [pair.preview, pair.battle]
     if set(candidate) & set(opponent):
         raise ProgressError("the two compared pairs share a checkpoint: not two different pairs")
     registry: dict[str, list[str]] = {}
-    for part in (sources_registry(run_dir), sources_registry(pair.run_dir)):
+    mine = provenance_inputs(run_dir, allow_pruned=allow_pruned)
+    theirs = provenance_inputs(pair.run_dir, allow_pruned=allow_pruned)
+    for part in (mine[1], theirs[1]):
         for key, generators in part.items():
             registry[key] = sorted({*registry.get(key, []), *generators})
-    graph = ProvenanceGraph(
-        _merged_records(_run_records(run_dir), _run_records(pair.run_dir)), registry
-    )
+    graph = ProvenanceGraph(_merged_records(mine[0], theirs[0]), registry)
     if set(opponent) & graph.ancestry(candidate).checkpoints or set(candidate) & (
         graph.ancestry(opponent).checkpoints
     ):
@@ -792,7 +1003,7 @@ def _check_versus(record: dict[str, Any], versus: RunPair | None, *, legacy: boo
             "generation": versus.generation,
             "policy_id": ids[match["mode"]],
             "checkpoints": {"preview": versus.preview, "battle": versus.battle},
-        }:
+        } | ({} if versus.member is None else {"member": versus.member}):
             raise ProgressError(f"{match['match_id']}: the opponent is not the other run's pair")
 
 
@@ -832,6 +1043,7 @@ def _check_extra_modes(
         and match_extra(m) is None
         and m["opponent"]["kind"] in ("baseline", "run")
         and "search" not in m
+        and "solve" not in m
         and m.get("candidate_preview") is None
     }
     for match in found.values():
@@ -856,7 +1068,12 @@ def _check_extra_modes(
 
 
 def _check_anchors(
-    record: dict[str, Any], anchors: Sequence[AnchorPair] | None, run_dir: Path, config: RunConfig
+    record: dict[str, Any],
+    anchors: Sequence[AnchorPair] | None,
+    run_dir: Path,
+    config: RunConfig,
+    *,
+    allow_pruned: bool = False,
 ) -> None:
     """Every anchor match plays exactly its generation's frozen pair, read from its own records.
 
@@ -872,7 +1089,7 @@ def _check_anchors(
     for generation, modes in found.items():
         if set(modes) != {"argmax", "sample"}:
             raise ProgressError(f"anchor g{generation}: both sample and argmax must be played")
-        pair = _anchor_pair(run_dir, config, generation)
+        pair = _anchor_pair(run_dir, config, generation, allow_pruned=allow_pruned)
         ids = {"sample": pair.policy_id_sample, "argmax": pair.policy_id_argmax}
         for mode, match in modes.items():
             opponent = match["opponent"]
@@ -902,6 +1119,10 @@ def _verify_output(  # noqa: PLR0913, PLR0917
     evaluation_key: str | None = None,
     search_mode: str | None = None,
     extra_modes: Sequence[PlayMode] = (),
+    preview_solve: str | None = None,
+    team_sheets_open: bool = False,
+    *,
+    allow_pruned: bool = False,
 ) -> dict[str, Any]:
     """The simulator side's files are the record's: read both kinds, check every hash and name."""
     record = read_progress_record(layout.read_json(work / PROGRESS), config)
@@ -917,15 +1138,18 @@ def _verify_output(  # noqa: PLR0913, PLR0917
         raise ProgressError("progress.json is not the record asked for")
     if record["schema_version"] != SCHEMA_V2:
         raise ProgressError("a new evaluation is a schema version 2 record")
-    _check_previous(record, previous, legacy=False)
-    _check_anchors(record, anchors, run_dir, config)
+    _check_team_sheets(record, team_sheets_open, legacy=False)
+    closed = closed_view(record)  # the checks below were written for the closed matches
+    _check_previous(closed, previous, legacy=False)
+    _check_anchors(closed, anchors, run_dir, config, allow_pruned=allow_pruned)
     if plan.get("anchor_games_per_match", 0) != anchor_games:
         raise ProgressError("progress.json is not the record asked for")
-    _check_ablation(record, ablation, run_dir, config, fresh=True)
-    _check_search(record, search_mode, legacy=False)
-    _check_damage_aware(record, damage_aware, legacy=False)
-    _check_versus(record, versus, legacy=False)
-    _check_extra_modes(record, extra_modes, versus, legacy=False)
+    _check_ablation(closed, ablation, run_dir, config, fresh=True, allow_pruned=allow_pruned)
+    _check_search(closed, search_mode, legacy=False)
+    _check_solve(closed, preview_solve, legacy=False)
+    _check_damage_aware(closed, damage_aware, legacy=False)
+    _check_versus(closed, versus, legacy=False)
+    _check_extra_modes(closed, extra_modes, versus, legacy=False)
     _check_eval_dataset(record, eval_dataset, config, strict=True)
     _check_evaluation_key(record, evaluation_key, strict=True)
     rows = {(r["match_id"], r["game"]): r for r in record["games"]}
@@ -943,12 +1167,13 @@ def _verify_output(  # noqa: PLR0913, PLR0917
                 or stored["game"] != game
                 or stored.get("pair") != game // 2
                 or stored.get("evaluation_key") != evaluation_key
-                or stored["version_manifest"] != record["version_manifest"]
+                or stored["version_manifest"] != game_manifest(record, match)
             ):
                 raise ProgressError(f"games/{name} is not the game it is named for")
             try:
                 check_game_baseline(stored, match, rows[(match["match_id"], game)])
                 check_game_search(stored, match, rows[(match["match_id"], game)])
+                check_game_solve(stored, match, rows[(match["match_id"], game)])
             except ProgressRecordError as exc:
                 raise ProgressError(f"games/{name}: {exc}") from exc
             listed.append(record_hash(stored))
@@ -1017,13 +1242,14 @@ def _check_evaluation_key(
         )
 
 
-def _check_ablation(
+def _check_ablation(  # noqa: PLR0913
     record: dict[str, Any],
     ablation: AblationSpec | None,
     run_dir: Path,
     config: RunConfig,
     *,
     fresh: bool,
+    allow_pruned: bool = False,
 ) -> None:
     """The Preview ablation matches are exactly the six asked for (a fresh evaluation), and an
     earlier generation's Preview is that generation's own, read from its records."""
@@ -1037,7 +1263,9 @@ def _check_ablation(
     for match in found:
         preview = match["candidate_preview"]
         if preview["kind"] == "generation":
-            theirs = _source(run_dir, config, preview["generation"]).preview
+            theirs = _source(
+                run_dir, config, preview["generation"], allow_pruned=allow_pruned
+            ).preview
             if preview["checkpoint"] != theirs:
                 raise ProgressError(
                     f"{match['match_id']}: the Preview is not generation "
@@ -1107,6 +1335,29 @@ def summary_of(record: dict[str, Any]) -> list[dict[str, Any]]:
                 else {}
             )
             | (
+                {"comparison": SOLVE_CONTROL_LABEL, "opponent_solve": match["opponent_solve"]}
+                if match["opponent"]["kind"] == "self-no-solve"
+                else {}
+            )
+            | ({"sheet": _sheet_summary(match["sheet"])} if "sheet" in match else {})
+            | ({"team_sheets": "open", "format": OPEN_LABEL} if is_open(match) else {})
+            | (
+                {
+                    "solve": {
+                        "label": SOLVE_LABEL,
+                        "prior_label": SOLVE_PRIOR_LABEL,
+                        "note": SOLVE_EVIDENCE_NOTE,
+                        "identity_hash": match["solve"]["identity_hash"],
+                        "counts": match["solve"]["counts"],
+                        "status": SOLVE_LATENCY_INVALID
+                        if solve_latency_invalid(match)
+                        else "valid",
+                    }
+                }
+                if "solve" in match
+                else {}
+            )
+            | (
                 {
                     "search": {
                         "label": SEARCH_LABEL,
@@ -1123,6 +1374,29 @@ def summary_of(record: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _sheet_summary(raw: dict[str, Any]) -> dict[str, Any]:
+    """The candidate seat's opponent sheet blocks with E4's validity rule: a refused share above
+    1% of the requests invalidates the experiment (ADR-025 erratum E4 point 5)."""
+    counts = read_sheet_counts(raw)
+    return counts.as_dict() | {
+        "refused_share_ppm": counts.refused_share_ppm,
+        "valid": counts.valid,
+        "status": "valid" if counts.valid else INVALID_SHEET,
+        "note": SHEET_NOTE,
+    }
+
+
+def _warned(status: dict[str, Any]) -> dict[str, Any]:
+    """``status`` itself; an invalid sheet match is also said on stderr, where a reader sees it."""
+    bad = status.get("sheet_status", {}).get("invalid_matches", [])
+    if bad:
+        print(f"progress: {INVALID_SHEET} in {', '.join(bad)}", file=sys.stderr)
+    late = status.get("solve_status", {}).get("invalid_matches", [])
+    if late:
+        print(f"progress: {SOLVE_LATENCY_INVALID} in {', '.join(late)}", file=sys.stderr)
+    return status
+
+
 def _pair_stats(record: dict[str, Any], match: dict[str, Any]) -> dict[str, Any]:
     scores = match_pair_scores(record, match["match_id"])
     interval = pair_interval(
@@ -1136,7 +1410,13 @@ def _pair_stats(record: dict[str, Any], match: dict[str, Any]) -> dict[str, Any]
         "interval_high_ppm": interval.high_ppm,
         "interval": PAIR_INTERVAL_LABEL,
     }
-    if match["opponent"]["kind"] in ("previous", "anchor", "run", "self-no-search"):
+    if match["opponent"]["kind"] in (
+        "previous",
+        "anchor",
+        "run",
+        "self-no-search",
+        "self-no-solve",
+    ):
         # pair score minus 1/2: the same resamples, shifted, so the bounds shift exactly
         out |= {
             "diff_mean_ppm": interval.mean_ppm - PPM // 2,
@@ -1156,25 +1436,42 @@ def verify_progress_dir(  # noqa: PLR0913, PLR0917
     *,
     strict_dataset: bool = False,
     evaluation_key: str | None = None,
+    allow_pruned: bool = False,
 ) -> dict[str, Any]:
-    """A committed progress directory, checked against its manifest and the run."""
+    """A committed progress directory, checked against its manifest and the run.
+
+    ``allow_pruned``: an opponent's generation (previous, anchor, ablation) may lack its bulk
+    files; the evaluated generation is verified whole.
+    """
     manifest = layout.verify_generation(target, generation)
-    source = _source(run_dir, config, generation)
     record = read_progress_record(layout.read_json(target / PROGRESS), config)
+    source = _source(
+        run_dir,
+        config,
+        generation,
+        member=_recorded_member(run_dir, generation, record["checkpoints"]),
+    )
     if (
         record["generation_manifest_sha256"] != source.manifest_sha256
         or record["generation"] != generation
     ):
         raise ProgressError(f"{target.name}: the record is not of the committed generation")
+    _check_team_sheets(record, False, legacy=True)
+    closed = closed_view(record)  # the open twins are checked above; the rest read closed matches
     # Previous-generation matches are optional (a record may hold them or not).
-    _check_previous(record, _previous_pair(run_dir, config, generation), legacy=True)
-    _check_anchors(record, None, run_dir, config)
-    _check_ablation(record, None, run_dir, config, fresh=False)
-    _check_search(record, None, legacy=True)
+    _check_previous(
+        closed,
+        _previous_pair(run_dir, config, generation, allow_pruned=allow_pruned),
+        legacy=True,
+    )
+    _check_anchors(closed, None, run_dir, config, allow_pruned=allow_pruned)
+    _check_ablation(closed, None, run_dir, config, fresh=False, allow_pruned=allow_pruned)
+    _check_search(closed, None, legacy=True)
+    _check_solve(closed, None, legacy=True)
     # The damage-aware matches are optional (a record may hold them or not), never half a set.
-    _check_damage_aware(record, None, legacy=True)
-    _check_versus(record, versus, legacy=True)
-    _check_extra_modes(record, (), versus, legacy=True)
+    _check_damage_aware(closed, None, legacy=True)
+    _check_versus(closed, versus, legacy=True)
+    _check_extra_modes(closed, (), versus, legacy=True)
     _check_eval_dataset(record, eval_dataset, config, strict=strict_dataset)
     _check_evaluation_key(record, evaluation_key, strict=strict_dataset)
     rows = {(r["match_id"], r["game"]): r for r in record["games"]}
@@ -1195,10 +1492,13 @@ def verify_progress_dir(  # noqa: PLR0913, PLR0917
                 raise ProgressError(f"games/{name}: its evaluation key is not the record's")
             if is_v2(record) and stored.get("pair") != stored["game"] // 2:
                 raise ProgressError(f"games/{name}: a both-seats game must name its pair")
+            if is_v2(record) and stored["version_manifest"] != game_manifest(record, match):
+                raise ProgressError(f"games/{name}: its version manifest is not its match's")
             if is_v2(record):
                 try:
                     check_game_baseline(stored, match, rows[(match["match_id"], stored["game"])])
                     check_game_search(stored, match, rows[(match["match_id"], stored["game"])])
+                    check_game_solve(stored, match, rows[(match["match_id"], stored["game"])])
                 except (ProgressRecordError, KeyError) as exc:
                     raise ProgressError(f"games/{name}: {exc}") from exc
     owned = {f"{m['match_id']}-{g}.json" for m in record["matches"] for g in range(m["games"])}
@@ -1210,12 +1510,30 @@ def verify_progress_dir(  # noqa: PLR0913, PLR0917
     return record
 
 
-def _check_asked(
+def _check_team_sheets(record: dict[str, Any], asked: bool, *, legacy: bool) -> None:
+    """The open-sheet matches are the open twins asked for (``asked``) or, for a committed record,
+    all of them or none."""
+    try:
+        check_team_sheets(record, asked, legacy=legacy)
+    except TeamSheetsError as exc:
+        raise ProgressError(str(exc)) from exc
+
+
+def _team_sheets_part(record: dict[str, Any]) -> dict[str, Any]:
+    """The closed-versus-open row of the generation (ADR-027 section 8), derived; absent without
+    an open match against the damage-aware baseline."""
+    view = team_sheets_view(record)
+    return {"team_sheets": view} if view["rows"] else {}
+
+
+def _check_asked(  # noqa: PLR0912, PLR0913, PLR0917
     generation: int,
     sizes: tuple[int, int, int],
     asked: tuple[Sequence[int], bool, bool, VersusSpec | None],
     search_mode: str | None = None,
     modes: Sequence[ExtraMode] = (),
+    preview_solve: str | None = None,
+    team_sheets_open: bool = False,
 ) -> tuple[list[int], list[int]]:
     """Refuse a request that cannot be played; returns the anchors played and left out."""
     games, record_games, anchor_games = sizes
@@ -1239,10 +1557,32 @@ def _check_asked(
             "no --anchors and no --previous-matches (the baselines, the control and "
             "--versus-run-dir are played)"
         )
-    if modes and (preview_ablation or search_mode is not None):
+    if preview_solve is not None and preview_solve not in ("argmax", "sample"):
+        raise ProgressError("--preview-solve must be argmax or sample")
+    if preview_solve is not None and (
+        preview_ablation or anchors or previous_matches or search_mode is not None
+    ):
+        raise ProgressError(
+            "the Team Preview solver candidate is evaluated alone, in one mode: no "
+            "--preview-ablation, no --search-mode, no --anchors and no --previous-matches "
+            "(the baselines, the control and --versus-run-dir are played)"
+        )
+    if modes and (preview_ablation or search_mode is not None or preview_solve is not None):
         raise ProgressError(
             "--modes names extra play modes for the baselines and the head-to-head: "
-            "not with --preview-ablation or --search-mode"
+            "not with --preview-ablation, --search-mode or --preview-solve"
+        )
+    if team_sheets_open and (
+        preview_ablation
+        or anchors
+        or previous_matches
+        or search_mode is not None
+        or preview_solve is not None
+    ):
+        raise ProgressError(
+            "--team-sheets open plays the scripted baselines and --versus-run-dir in the "
+            "open-sheet format: no --preview-ablation, --anchors, --previous-matches, "
+            "--search-mode or --preview-solve"
         )
     if len(set(modes)) != len(modes):
         raise ProgressError("an extra play mode is listed once")
@@ -1276,8 +1616,24 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
     damage_aware_version: str = "v1",
     search_mode: str | None = None,
     modes: Sequence[ExtraMode] = (),
+    member: str | None = None,
+    preview_solve: str | None = None,
+    team_sheets_open: bool = False,
+    allow_pruned: bool = False,
 ) -> dict[str, Any]:
     """Evaluate one generation into ``root``; a committed directory is verified and kept.
+
+    ``allow_pruned`` (``--allow-pruned``) lets the head to head's lineage check read runs whose
+    generations older than the newest lack their bulk files; the evaluated generation, the other
+    run's generation and each run's newest are always verified whole.
+
+    A population run (ADR-021, slice 12) evaluates ONE member's frozen pair: ``member`` (``m<k>``),
+    by default the ladder top of the generation (``ladder_top``). The record is the ordinary
+    version 2 record of that pair; it names the member by its checkpoints (the generation's
+    manifest says which member holds them), and the printed result by ``member``. A population
+    run is evaluated against the baselines (and the damage-aware baseline, extra modes) only: no
+    anchors, previous-generation matches, Preview ablation, head to head or search, which read a
+    single lineage's pair per generation. A progress directory holds one member per generation.
 
     ``modes`` (ADR-023 section 1, #1044) adds extra play modes, each a sample at a declared
     temperature and/or threshold (``progress/modes.py``), played against every scripted baseline
@@ -1292,6 +1648,14 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
     holds nothing else (use a progress directory of its own); each match carries the search
     identity hash and counts. Labelled "learned pair with decision-time search (one-ply re-rank)";
     search results are never held-out evidence.
+
+    ``team_sheets_open`` (ADR-027 section 5a, ADR-017 erratum E4) also plays the open twin
+    (``open-<match id>``, ``team_sheets: "open"``) of every match against a scripted baseline or
+    the other run's pair, in the engine's open-sheet variant of the run's format, on the same
+    pairs, seeds and seats; the closed matches are unchanged and the regimes are never pooled
+    (a generation row puts the damage-aware score closed and open side by side). Not with the
+    ablation, search, solver, anchors or previous generation; a committed generation is never
+    rewritten.
 
     ``eval_dataset`` measures on the validation split of another verified dataset than the run's
     own (ADR-020 E-17.1; the same refusals, plus: the dataset is not the run's own training
@@ -1326,12 +1690,30 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
         (anchors, previous_matches, preview_ablation, versus),
         search_mode,
         modes,
+        preview_solve,
+        team_sheets_open,
     )
     damage_budget_ms = _damage_budget_ms(
         damage_aware_budget_minutes, preview_ablation, damage_aware_version
     )
     config = _read_config(run_dir)
-    modes = _with_run_mode(config, modes, preview_ablation or search_mode is not None)
+    if config.population and (
+        anchors or previous_matches or preview_ablation or search_mode or preview_solve
+    ):
+        raise ProgressError(
+            "a population run is evaluated against the baselines and --versus-run-dir only: "
+            "no --anchors, --previous-matches, --preview-ablation, --search-mode "
+            "or --preview-solve"
+        )
+    refuse_shaped_pair(config, search_mode, preview_solve)
+    if preview_solve is not None and sheet_set(config.model.encoder.options) is not None:
+        raise ProgressError(
+            "the Team Preview solver is not played for a pair that reads the opponent sheet: "
+            "the run's config names one"
+        )
+    modes = _with_run_mode(
+        config, modes, preview_ablation or search_mode is not None or preview_solve is not None
+    )
     try:
         evaluation_key = ekey.check(evaluation_key, config.run_key)
     except ekey.EvaluationKeyError as exc:
@@ -1364,13 +1746,29 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 evaluation_key,
                 search_mode,
                 modes,
+                member,
+                preview_solve,
+                team_sheets_open,
+                allow_pruned=allow_pruned,
             )
-        source = _source(run_dir, config, generation)
-        previous = _previous_pair(run_dir, config, generation) if previous_matches else None
-        ablation = _ablation_spec(run_dir, config, source) if preview_ablation else None
-        anchor_pairs = tuple(_anchor_pair(run_dir, config, a) for a in wanted)
+        source = _source(run_dir, config, generation, member=member)
+        previous = (
+            _previous_pair(run_dir, config, generation, allow_pruned=allow_pruned)
+            if previous_matches
+            else None
+        )
+        ablation = (
+            _ablation_spec(run_dir, config, source, allow_pruned=allow_pruned)
+            if preview_ablation
+            else None
+        )
+        anchor_pairs = tuple(
+            _anchor_pair(run_dir, config, a, allow_pruned=allow_pruned) for a in wanted
+        )
         played_anchor_games = anchor_games if wanted else 0
-        other_pair, relation = _open_versus(run_dir, config, source, versus, eval_dataset)
+        other_pair, relation = _open_versus(
+            run_dir, config, source, versus, eval_dataset, allow_pruned=allow_pruned
+        )
         played_run_games = 0 if versus is None else versus.games
         extra_modes = _play_modes(modes, source, config, other_pair)
         needed = max(games, played_anchor_games, played_run_games) // 2
@@ -1422,7 +1820,9 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                     eval_dataset=eval_dataset,
                     evaluation_key=evaluation_key,
                     search_mode=search_mode,
+                    preview_solve_mode=preview_solve,
                     extra_modes=extra_modes,
+                    team_sheets_open=team_sheets_open,
                 )
             )
             record = _verify_output(
@@ -1442,6 +1842,9 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 evaluation_key,
                 search_mode,
                 extra_modes,
+                preview_solve,
+                team_sheets_open,
+                allow_pruned=allow_pruned,
             )
             layout.fsync_tree(work)
             layout.write_json(
@@ -1470,9 +1873,12 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 "game_ms": facts.get("game_ms", {}),
                 "matches": summary_of(record),
             }
+            | _member_part(source.member)
             | _gap_part(record)
+            | _team_sheets_part(record)
             | _ablation_part(record)
-            | _versus_part(record, relation)
+            | _versus_part(record, relation, versus)
+            | _warned(sheet_status(record) | solve_status(record))
         )
 
 
@@ -1488,9 +1894,18 @@ def _skipped(  # noqa: PLR0913, PLR0917
     evaluation_key: str | None = None,
     search_mode: str | None = None,
     modes: Sequence[ExtraMode] = (),
+    member: str | None = None,
+    preview_solve: str | None = None,
+    team_sheets_open: bool = False,
+    *,
+    allow_pruned: bool = False,
 ) -> dict[str, Any]:
     """A committed directory is verified and reported, never rewritten."""
-    pair = None if versus is None else _versus_pair(run_dir, config, versus, eval_dataset)
+    pair = (
+        None
+        if versus is None
+        else _versus_pair(run_dir, config, versus, eval_dataset, allow_pruned=allow_pruned)
+    )
     record = verify_progress_dir(
         target,
         config,
@@ -1500,16 +1915,39 @@ def _skipped(  # noqa: PLR0913, PLR0917
         eval_dataset,
         strict_dataset=True,
         evaluation_key=evaluation_key,
+        allow_pruned=allow_pruned,
     )
     held = None
+    kept = _recorded_member(run_dir, generation, record["checkpoints"])
+    if member is not None and kept != member:
+        raise ProgressError(
+            f"{target.name} already holds {kept or 'a single lineage'}'s pair: use a progress "
+            f"directory of its own to evaluate {member}"
+        )
     if pair is not None and any(m["opponent"]["kind"] == "run" for m in record["matches"]):
-        held = versus_relation(run_dir, _source(run_dir, config, generation), pair)
+        held = versus_relation(
+            run_dir, _source(run_dir, config, generation), pair, allow_pruned=allow_pruned
+        )
     if (search_mode is not None) != _is_search(record) or (
         search_mode is not None and {m["mode"] for m in record["matches"]} != {search_mode}
     ):
         raise ProgressError(
             f"{target.name} already holds "
             f"{'a search record of another kind' if _is_search(record) else 'a normal record'}: "
+            "use a progress directory of its own for the other kind"
+        )
+    if (preview_solve is not None) != _is_solve(record) or (
+        preview_solve is not None and {m["mode"] for m in record["matches"]} != {preview_solve}
+    ):
+        raise ProgressError(
+            f"{target.name} already holds "
+            f"{'a solver record of another kind' if _is_solve(record) else 'a normal record'}: "
+            "use a progress directory of its own for the other kind"
+        )
+    if team_sheets_open != any(is_open(m) for m in record["matches"]):
+        raise ProgressError(
+            f"{target.name} already holds a record "
+            f"{'with' if team_sheets_open is False else 'without'} open-sheet matches: "
             "use a progress directory of its own for the other kind"
         )
     if preview_ablation != bool(ablation_summary(record)):
@@ -1527,26 +1965,32 @@ def _skipped(  # noqa: PLR0913, PLR0917
             "damage_aware": _damage_aware_status(record),
             "matches": summary_of(record),
         }
+        | _member_part(kept)
         | _gap_part(record)
-        | _modes_status(record, modes)
+        | _team_sheets_part(record)
+        | _modes_status(closed_view(record), modes)
         | _ablation_part(record)
-        | _versus_part(record, held)
+        | _versus_part(record, held, versus)
+        | sheet_status(record)
+        | solve_status(record)
     )
 
 
-def _open_versus(
+def _open_versus(  # noqa: PLR0913
     run_dir: Path,
     config: RunConfig,
     source: _Source,
     versus: VersusSpec | None,
     eval_dataset: EvalDataset | None = None,
+    *,
+    allow_pruned: bool = False,
 ) -> tuple[RunPair | None, dict[str, str] | None]:
     """The other run's pair and its lineage relation, with its team set checked; (None, None)
     without ``versus``."""
     if versus is None:
         return None, None
-    pair = _versus_pair(run_dir, config, versus, eval_dataset)
-    relation = versus_relation(run_dir, source, pair)
+    pair = _versus_pair(run_dir, config, versus, eval_dataset, allow_pruned=allow_pruned)
+    relation = versus_relation(run_dir, source, pair, allow_pruned=allow_pruned)
     teams = layout.read_json(pair.team_set)
     manifest = layout.read_json(pair.team_set.parent / layout.MANIFEST)
     if sha256_hex(jcs(teams)) != manifest.get("team_set_manifest_hash"):
@@ -1554,9 +1998,11 @@ def _open_versus(
     return pair, relation
 
 
-def _ablation_spec(run_dir: Path, config: RunConfig, source: _Source) -> AblationSpec:
+def _ablation_spec(
+    run_dir: Path, config: RunConfig, source: _Source, *, allow_pruned: bool = False
+) -> AblationSpec:
     """Generation 0's Preview (verified) with this generation's Battle, and the random Preview."""
-    first = _source(run_dir, config, 0)
+    first = _source(run_dir, config, 0, allow_pruned=allow_pruned)
     return AblationSpec(
         0,
         first.preview,
@@ -1565,8 +2011,14 @@ def _ablation_spec(run_dir: Path, config: RunConfig, source: _Source) -> Ablatio
     )
 
 
-def _versus_part(record: dict[str, Any], relation: dict[str, str] | None = None) -> dict[str, Any]:
-    """The head-to-head header: the other run, the games, the label and the lineage relation."""
+def _versus_part(
+    record: dict[str, Any],
+    relation: dict[str, str] | None = None,
+    spec: VersusSpec | None = None,
+) -> dict[str, Any]:
+    """The head-to-head header: the other run, the games, the label and the lineage relation.
+
+    With ``--versus-engine-data`` it also names that table's hash (display only, #1306)."""
     found = [m for m in record["matches"] if m["opponent"]["kind"] == "run"]
     if not found:
         return {}
@@ -1579,6 +2031,15 @@ def _versus_part(record: dict[str, Any], relation: dict[str, str] | None = None)
             "games_per_match": record["plan"]["run_games_per_match"],
             "lineage": relation,
         }
+        | (
+            {}
+            if spec is None or spec.engine_data is None
+            else {
+                "engine_data_hash": GameData.from_table(
+                    json.loads(spec.engine_data.read_text(encoding="utf-8"))
+                ).engine_data_hash
+            }
+        )
     }
 
 
