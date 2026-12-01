@@ -39,9 +39,9 @@ class MoveRequestData(BaseModel):
     )
     move: StrictStr
     id: StrictStr
-    pp: Annotated[StrictInt | MISSING, Field(ge=-9007199254740991, le=9007199254740991)] = (
-        MISSING
-    )
+    pp: Annotated[
+        StrictInt | MISSING, Field(ge=-9007199254740991, le=9007199254740991)
+    ] = MISSING
     maxpp: Annotated[
         StrictInt | MISSING, Field(ge=-9007199254740991, le=9007199254740991)
     ] = MISSING

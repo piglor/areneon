@@ -290,9 +290,29 @@ class Rates(BaseModel):
 
 
 class VoidReason(
-    RootModel[Literal["aborted", "accounting_mismatch", "arm_failed", "memory_run", "no_decisions", "other_run", "survivors", "swap_growth"]]
+    RootModel[
+        Literal[
+            "aborted",
+            "accounting_mismatch",
+            "arm_failed",
+            "memory_run",
+            "no_decisions",
+            "other_run",
+            "survivors",
+            "swap_growth",
+        ]
+    ]
 ):
-    root: Literal["aborted", "accounting_mismatch", "arm_failed", "memory_run", "no_decisions", "other_run", "survivors", "swap_growth"]
+    root: Literal[
+        "aborted",
+        "accounting_mismatch",
+        "arm_failed",
+        "memory_run",
+        "no_decisions",
+        "other_run",
+        "survivors",
+        "swap_growth",
+    ]
 
 
 class Arm(BaseModel):

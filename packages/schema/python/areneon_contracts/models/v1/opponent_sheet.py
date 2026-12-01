@@ -26,9 +26,21 @@ class SheetSource(BaseModel):
     )
     kind: Literal["engine-sheet", "belief", "revealed-only", "oracle-diagnostic"]
     hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
-    refusal: Literal["reader_flagged", "team_size", "species_not_in_prior", "forme_not_in_prior", "brought_exceeds_picked", "disguise_assignments_exceeded", "evidence_has_no_support", "legality_redraws_exhausted", "empty_distribution", "disguise_unsettled"] | MISSING = (
-        MISSING
-    )
+    refusal: (
+        Literal[
+            "reader_flagged",
+            "team_size",
+            "species_not_in_prior",
+            "forme_not_in_prior",
+            "brought_exceeds_picked",
+            "disguise_assignments_exceeded",
+            "evidence_has_no_support",
+            "legality_redraws_exhausted",
+            "empty_distribution",
+            "disguise_unsettled",
+        ]
+        | MISSING
+    ) = MISSING
 
 
 class SheetFieldSource(RootModel[Literal["sheet", "revealed", "predicted", "unknown"]]):

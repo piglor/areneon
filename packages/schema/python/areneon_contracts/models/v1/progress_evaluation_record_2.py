@@ -690,7 +690,12 @@ class Opponent(
     ]
 ):
     root: Annotated[
-        BaselineOpponent | PreviousOpponent | AnchorOpponent | RunOpponent | SelfNoSearchOpponent | SelfNoSolveOpponent,
+        BaselineOpponent
+        | PreviousOpponent
+        | AnchorOpponent
+        | RunOpponent
+        | SelfNoSearchOpponent
+        | SelfNoSolveOpponent,
         Field(discriminator="kind"),
     ]
     """
