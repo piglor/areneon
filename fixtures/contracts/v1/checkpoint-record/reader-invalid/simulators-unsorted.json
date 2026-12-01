@@ -29,9 +29,7 @@
       "kind": "battle-native",
       "backend_format": 1,
       "backend_commit": "2222222222222222222222222222222222222222",
-      "admission_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "routing_format": 2,
-      "tier": "full"
+      "admission_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     },
     {
       "kind": "battle-native",

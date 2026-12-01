@@ -190,6 +190,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/checkpoint-record/reader-invalid/opponent-is-self.json",
       "v1/checkpoint-record/reader-invalid/parent-is-self.json",
       "v1/checkpoint-record/reader-invalid/simulators-duplicate.json",
+      "v1/checkpoint-record/reader-invalid/simulators-routed-unsorted.json",
       "v1/checkpoint-record/reader-invalid/simulators-unsorted.json",
       "v1/checkpoint-record/reader-invalid/unsorted-league-opponents.json",
       "v1/clone-run-config/reader-invalid/heads-do-not-divide-width.json",
