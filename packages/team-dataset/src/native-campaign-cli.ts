@@ -16,13 +16,16 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
-import { type Engine, committedBattles, loadEngine } from "@areneon/showdown-bridge";
+import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { armPool } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
+import { type FreshMix } from "./differential-battle.ts";
+import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
 import { auditHashes, type CampaignBattle, battleVerifier, campaignBattle, CampaignError, type CampaignSource, campaignLedger, campaignSeed, ledgerCounts } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -42,6 +45,13 @@ const OPTIONS = {
   "native-module": { type: "string" },
   "native-start-ms": { type: "string", default: "30000" },
   "native-threads": { type: "string", default: String(DEFAULT_NATIVE_THREADS) },
+  // The learned pair's sampled play as a fourth mix (#1607): a run directory (read only), its generation (default the newest committed
+  // one), the Python that runs the policy worker and the engine-data table the pair's checkpoints were made for.
+  "pair-run-dir": { type: "string" },
+  "pair-generation": { type: "string" },
+  "pair-member": { type: "string" },
+  "pair-python": { type: "string" },
+  "pair-engine-data": { type: "string" },
 } as const;
 
 /** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
@@ -188,7 +198,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
   const pool = armPool(engine, values.dataset);
   const classes = loadInteractionClasses();
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns };
+  // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
+  const pairDir = values["pair-run-dir"];
+  // The generation and the member are named, never "the newest": a run that advances must not change what a resumed shard was drawn from.
+  if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-member"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation, --pair-member and --pair-python");
+  const pair = pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string);
+  if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
+  const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
@@ -196,10 +213,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     const seed = campaignSeed({ backend_commit: fork });
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
+    // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the pair mix starts none.
+    let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
+      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
       const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
         const t0 = performance.now();
-        const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns));
+        if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
+        const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)));
         return { trace, ms: performance.now() - t0 };
       };
       const written = await runShard({ record, natural, forced, classes, source, log }, [k, s], battles, values.out);
@@ -207,6 +228,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     } finally {
       natural.close();
       forced.close();
+      await worker?.close();
     }
   }
   if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
@@ -232,6 +254,35 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   };
   writeFileSync(values.report, `${JSON.stringify(report, null, 2)}\n`);
   return report;
+}
+
+/** The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. */
+export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
+  const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
+  const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
+  const setup = pairFeatureSetup(engine, config);
+  const client = frozenPairClient({
+    python,
+    runDir,
+    pair: pair.checkpoints,
+    encoderVersion: pair.encoder_version,
+    engineDataFile: dataFile,
+    engineDataHash: engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8")))),
+    max_line_bytes: config.generation.max_line_bytes,
+    handshake_timeout_ms: config.generation.handshake_timeout_ms,
+    ...(setup === undefined ? {} : { features: setup.statement }),
+  });
+  try {
+    await client.start();
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+  return {
+    beginGame: () => client.beginGame(),
+    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), known_synthetic }),
+    close: () => client.close(),
+  };
 }
 
 /** The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission. */

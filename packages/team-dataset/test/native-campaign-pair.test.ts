@@ -1,0 +1,308 @@
+// The campaign's learned-pair mix (#1607, ADR-031 section 2: "a frozen pair's sampled play"): a fourth mix whose seats are a pair's
+// sampled play behind a worker, the actor mix recorded in the shards' source, the pair read by the progress evaluation's rules (Python,
+// read only), its policy id the loop's, and the worker path of the command.
+import { execFileSync } from "node:child_process";
+import { readAdmissionLines } from "@areneon/differential";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { actorRule, engineDataHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { beforeAll, describe, expect, it } from "vitest";
+import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
+import { AUDIT_FILES, campaignSeed, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
+import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
+import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
+import { armPool } from "../src/native-engine-arm-cli.ts";
+
+const FORMAT = "gen9championsvgc2026regmc";
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const FIXTURE_RUN = join(ROOT, "fixtures/loop/population-run");
+const FAKE_WORKER = join(ROOT, "packages/showdown-bridge/test/fake-policy-worker.ts");
+const DATA_FILE = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const engine = loadEngine();
+const COMMIT = "a".repeat(40);
+const tmp = (): string => mkdtempSync(join(tmpdir(), "pair-"));
+// The Python of the worker environment: the root `.venv` (or the one the caller names); the tests that need it are skipped without one.
+const PYTHON = process.env.ARENEON_PAIR_PYTHON ?? join(ROOT, ".venv/bin/python");
+const HAVE_PYTHON = existsSync(PYTHON);
+// Where `areneon_ml` is importable when the interpreter's own install is not this checkout (a local run beside another worktree).
+const LOCAL_PATH = process.env.ARENEON_PAIR_PYTHONPATH ?? "";
+let pool: ReturnType<typeof armPool>;
+beforeAll(() => {
+  pool = armPool(engine);
+}, 120_000);
+
+/** A fork checkout of its own: a git repository holding the three audit files, so the HEAD and the audit hashes are real and hermetic. */
+function fakeFork(): { dir: string; commit: string } {
+  const dir = tmp();
+  for (const file of Object.values(AUDIT_FILES)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), `artifact ${file}`);
+  }
+  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-q", "-m", "x");
+  return { dir, commit: git("rev-parse", "HEAD") };
+}
+
+const walk = (dir: string): string[] => readdirSync(dir, { recursive: true }).map((p) => `${String(p)}:${statSync(join(dir, String(p))).mtimeMs}:${statSync(join(dir, String(p))).size}`).sort();
+
+/** A "python" that answers the identity module with the real interpreter and everything else (the policy worker) with the fake worker. */
+function wrapper(over: { checkpoints?: PairIdentity["checkpoints"]; encoder?: string; feature_set?: unknown; engine_hash?: string }): string {
+  const path = join(tmp(), "python");
+  const fake = [`FAKE_ENGINE_DATA_HASH=${over.engine_hash ?? engineDataHash(readEngineDataAny(JSON.parse(readFileSync(DATA_FILE, "utf8"))))}`];
+  if (over.encoder !== undefined) fake.push(`FAKE_ENCODER_VERSION=${over.encoder}`);
+  if (over.checkpoints !== undefined) fake.push(`FAKE_CHECKPOINTS='${JSON.stringify([{ role: "battle", checkpoint_id: over.checkpoints.battle }, { role: "preview", checkpoint_id: over.checkpoints.preview }])}'`);
+  if (over.feature_set !== undefined) fake.push(`FAKE_FEATURE_SET='${JSON.stringify(over.feature_set)}'`);
+  writeFileSync(
+    path,
+    [
+      "#!/bin/sh",
+      `case "$*" in *pair_identity*)`,
+      `  if [ "$1" = "-I" ] && [ -n "${LOCAL_PATH}" ]; then shift; fi`,
+      `  PYTHONPATH="${LOCAL_PATH}" exec "${PYTHON}" "$@";;`,
+      "esac",
+      `exec env ${fake.join(" ")} "${process.execPath}" "${FAKE_WORKER}" ok`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return path;
+}
+
+function standIn(): PolicyClient & { queries: PolicyQueryInput[]; games: Set<string> } {
+  const queries: PolicyQueryInput[] = [];
+  const games = new Set<string>();
+  return {
+    queries,
+    games,
+    ask(battle, query) {
+      queries.push(query);
+      games.add(battle);
+      const open = query.candidates.filter((c) => !c.pending).map((c) => c.choice);
+      const pending = query.candidates.filter((c) => c.pending).map((c) => c.choice);
+      return Promise.resolve({ schema_version: 1, identity: query.identity, choice: actorRule({ choices: open, pending }), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_budget" } as never);
+    },
+  };
+}
+
+describe("the learned-pair mix", () => {
+  it("is the fourth mix: battle i takes the mixes in turn, and only battles 0 to 2 keep the draws of a three-mix corpus", () => {
+    expect(PAIR_MIXES).toEqual([...FRESH_MIXES, "pair"]);
+    const seed = campaignSeed({ backend_commit: COMMIT });
+    for (const i of [0, 1, 2]) expect(freshSpec(seed, pool, i, FORMAT, 30, PAIR_MIXES).seed).toBe(freshSpec(seed, pool, i, FORMAT, 30).seed);
+    expect(freshSpec(seed, pool, 0, FORMAT, 30, PAIR_MIXES).battle_id).toBe("fresh/uniform-all/0");
+    expect(freshSpec(seed, pool, 3, FORMAT, 30, PAIR_MIXES).battle_id).toBe("fresh/pair/3");
+    expect(freshSpec(seed, pool, 7, FORMAT, 30, PAIR_MIXES).battle_id).toBe("fresh/pair/7");
+    // From battle 3 on the draws differ from the three-mix corpus's (mix 3 is another stream), which is why it is a new corpus.
+    expect(freshSpec(seed, pool, 3, FORMAT, 30, PAIR_MIXES).seed).not.toBe(freshSpec(seed, pool, 3, FORMAT, 30).seed);
+    // Without the argument the three mixes are drawn exactly as before.
+    expect(freshSpec(seed, pool, 3, FORMAT, 30).battle_id).toBe("fresh/uniform-all/3");
+  });
+
+  it("gives the same seed and teams from the source's actor mix alone (the ledger's check needs no worker)", () => {
+    const pair = {} as PairIdentity;
+    const source: CampaignSource = { fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, actor_mix: { mixes: [...PAIR_MIXES], pair } };
+    const want = freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES);
+    expect(expectedBattle(source, pool, 3).seed).toBe(want.seed);
+    expect(expectedBattle({ fork_commit: COMMIT, pool_hash: source.pool_hash, format_id: FORMAT, max_turns: 30 }, pool, 3).seed).not.toBe(want.seed);
+  });
+
+  it("plays both seats of a pair battle through the client in sample mode with the run's play settings, one named game per seat", async () => {
+    const client = standIn();
+    const play = { temperature_ppm: 700000 };
+    const factory = pairActorFactory({ engine, formatId: FORMAT, client, policy_id: `policy:${"b".repeat(64)}`, play, known_synthetic: pool.known_synthetic });
+    const trace = await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES, factory));
+    expect(trace.battle_id).toBe("fresh/pair/3");
+    expect(trace.steps.length).toBeGreaterThan(2);
+    expect(client.queries.length).toBeGreaterThan(2);
+    expect(client.queries.every((q) => q.sampling.kind === "sample" && (q.sampling as { temperature_ppm?: number }).temperature_ppm === 700000)).toBe(true);
+    expect([...client.games].sort()).toEqual(["campaign-3-p1", "campaign-3-p2"]);
+  }, 300_000);
+
+  it("refuses to play a pair battle without a pair", () => {
+    const spec = freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES);
+    expect(() => (spec.actors.p1 as (...a: unknown[]) => unknown)({}, {})).toThrow("pair");
+  });
+});
+
+describe("the pair's policy id", () => {
+  const pair = { preview: "40caf620fdf2a752bf448fa6decde9159dc30c570f9347f4a440b86de873de62", battle: "e8bddde25ff21a5777f1765b38abb3e01ac528383ea3d5f70d7cc3109949dd12" };
+  // Computed with the Python loop's `records.policy_id` (tests/ml/loop/test_pair_identity.py pins the same two).
+  it("is the loop's for a tempered config and for a features config", () => {
+    expect(policyId(pair, "sample", { temperature_ppm: 700000 })).toBe("policy:8fa4307313eee277f700e95f8fd0ab439d857395a3668d92e729b8b268ef5e4b");
+    expect(policyId(pair, "sample", {}, "a".repeat(64))).toBe("policy:aa7b60e767d866c5998ca1714b099361701793b2bc60513fd96c7cb8aee8f2e2");
+  });
+});
+
+describe("the shards record the actor mix", () => {
+  it("every line's source carries it, a run with another mix is not resumed, and a source without one keeps today's bytes", async () => {
+    const mixed: CampaignSource = { fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, actor_mix: { mixes: [...FRESH_MIXES] } };
+    const ports = (source: CampaignSource) => ({
+      record: async (index: number) => ({ trace: await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, index, FORMAT, 30)), ms: 1 }),
+      natural: showdownBattleBackend(engine) as never,
+      forced: showdownBattleBackend(engine) as never,
+      classes: loadInteractionClasses(),
+      source,
+    });
+    const out = join(tmp(), "s.jsonl");
+    await runShard(ports(mixed), [0, 1], 2, out);
+    expect(readShard(out).every((b) => JSON.stringify(b.source.actor_mix) === JSON.stringify({ mixes: [...FRESH_MIXES] }))).toBe(true);
+    await expect(runShard(ports({ ...mixed, actor_mix: { mixes: [...PAIR_MIXES] } }), [0, 1], 2, out)).rejects.toThrow("another corpus");
+    const bare = join(tmp(), "b.jsonl");
+    const { actor_mix: _drop, ...plain } = mixed;
+    await runShard(ports(plain), [0, 1], 1, bare);
+    expect(Object.keys(readShard(bare)[0]?.source ?? {})).toEqual(["fork_commit", "pool_hash", "format_id", "max_turns"]);
+  }, 300_000);
+});
+
+describe("reading the pair's identity from the interpreter's output", () => {
+  const good = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "e", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+  /** A "python" that prints the given text on stdout and exits 0, or prints stderr and exits 1. */
+  const script = (stdout: string, stderr = "", code = 0): string => {
+    const dir = tmp();
+    writeFileSync(join(dir, "out"), stdout);
+    writeFileSync(join(dir, "err"), stderr);
+    const path = join(dir, "python");
+    writeFileSync(path, `#!/bin/sh\ncat "${join(dir, "err")}" >&2\ncat "${join(dir, "out")}"\nexit ${code}\n`, { mode: 0o755 });
+    return path;
+  };
+  const read = (python: string): PairIdentity => readPairIdentity("/nowhere", 2, "m0", python);
+  it("returns a well formed identity", () => {
+    expect(read(script(JSON.stringify(good)))).toEqual(good);
+    expect(readPairIdentity("/nowhere", 2, null, script(JSON.stringify({ ...good, member: null })))).toEqual({ ...good, member: null });
+  });
+  it("gives the interpreter's stderr when it fails, and a fixed message when it says nothing", () => {
+    expect(() => read(script("", "no member m9\n", 1))).toThrow(new PairError("no member m9"));
+    expect(() => read(script("", "", 1))).toThrow(new PairError("the pair's identity could not be read"));
+    expect(() => read("/nonexistent/python")).toThrow(PairError);
+  });
+  it("wraps output that is not JSON (a traceback) or not an object as a fixed PairError", () => {
+    expect(() => read(script("Traceback (most recent call last):\n  boom\n"))).toThrow(new PairError("the pair identity the run gave is not JSON"));
+    for (const text of ["null", "3", "[]"]) expect(() => read(script(text))).toThrow(new PairError("the pair identity the run gave is not well formed"));
+  });
+  it("refuses each field that is missing or wrong", () => {
+    const bad: Record<string, unknown>[] = [
+      { generation: 3 },
+      { generation: "2" },
+      { checkpoints: undefined },
+      { checkpoints: { preview: "d".repeat(64), battle: "x" } },
+      { checkpoints: { preview: "x", battle: "b".repeat(64) } },
+      { encoder_version: 1 },
+      { policy_id: "policy:x" },
+      { mode: "argmax" },
+      { member: "m1" },
+      { member: null },
+    ];
+    for (const over of bad) expect(() => read(script(JSON.stringify({ ...good, ...over }))), JSON.stringify(over)).toThrow(new PairError("the pair identity the run gave is not well formed"));
+  });
+});
+
+describe.skipIf(!HAVE_PYTHON)("the pair of a committed run (read by the progress evaluation's rules)", () => {
+  const read = (generation = 2, member: string | null = "m0", dir = FIXTURE_RUN): PairIdentity => readPairIdentity(dir, generation, member, wrapper({}));
+  it("names the fixture run's member by its manifest and writes nothing under the run", () => {
+    const before = walk(FIXTURE_RUN);
+    const found = read();
+    const manifest = JSON.parse(readFileSync(join(FIXTURE_RUN, "generations/g000002/manifest.json"), "utf8")) as { members: Record<string, { checkpoints: PairIdentity["checkpoints"] }> };
+    expect(found.checkpoints).toEqual(manifest.members.m0?.checkpoints);
+    expect(found.member).toBe("m0");
+    expect(found.generation).toBe(2);
+    expect(found.policy_id).toBe(policyId(found.checkpoints, "sample", {}, undefined));
+    expect(walk(FIXTURE_RUN)).toEqual(before);
+  });
+  it("refuses a generation that is not committed, a member it does not have and a file that differs from the manifest", () => {
+    expect(() => read(9)).toThrow(/not committed|generation 9/);
+    expect(() => read(2, "m9")).toThrow("no member m9");
+    const copy = join(tmp(), "run");
+    cpSync(FIXTURE_RUN, copy, { recursive: true });
+    const record = join(copy, "generations/g000002/members/m0/records/battle.json");
+    writeFileSync(record, readFileSync(record, "utf8").replace('"synthetic"', '"private"'));
+    expect(() => read(2, "m0", copy)).toThrow("differ from its manifest");
+  });
+  it("refuses a wrong checkpoint set (another member's records under the manifest's pair)", () => {
+    const copy = join(tmp(), "run");
+    cpSync(FIXTURE_RUN, copy, { recursive: true });
+    cpSync(join(copy, "generations/g000002/members/m1/records/battle.json"), join(copy, "generations/g000002/members/m0/records/battle.json"));
+    expect(() => read(2, "m0", copy)).toThrow("differ from its manifest");
+  });
+});
+
+describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
+  const featureHash = (): string => {
+    try {
+      featureSetup(engine, readTrainingRunConfig({ ...JSON.parse(readFileSync(join(FIXTURE_RUN, "run-config.json"), "utf8")), model: withFeatures("0".repeat(64)) }));
+    } catch (error) {
+      return /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] ?? "";
+    }
+    return "";
+  };
+  const withFeatures = (hash: string): unknown => {
+    const config = JSON.parse(readFileSync(join(FIXTURE_RUN, "run-config.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    return { ...config.model, encoder: { ...config.model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } } } };
+  };
+
+  it("starts the worker (frozen-pair client, the config's feature statement), plays a pair battle with features, closes it and writes nothing under the run", async () => {
+    // A run directory whose config names this checkout's feature set; the worker is the fake, which states the pair it was started for.
+    const run = join(tmp(), "run");
+    mkdirSync(run);
+    const config = JSON.parse(readFileSync(join(FIXTURE_RUN, "run-config.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(run, "run-config.json"), JSON.stringify({ ...config, model: withFeatures(featureHash()) }));
+    const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: featureHash(), play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+    const statement = { feature_set: "probe-damage/1", feature_set_hash: featureHash() };
+    const before = walk(run);
+    const worker = await pairWorker(engine, run, wrapper({ feature_set: statement }), undefined, identity);
+    try {
+      await worker.beginGame();
+      const trace = await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES, worker.actors(pool.known_synthetic)));
+      expect(trace.battle_id).toBe("fresh/pair/3");
+      expect(trace.steps.length).toBeGreaterThan(2);
+    } finally {
+      await worker.close();
+    }
+    expect(walk(run)).toEqual(before);
+  }, 300_000);
+
+  it("refuses a worker that states another pair than the run's, and starts no worker for a shard without the pair mix", async () => {
+    const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+    await expect(pairWorker(engine, FIXTURE_RUN, wrapper({ checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }), undefined, identity)).rejects.toThrow("the worker loaded other checkpoints");
+  }, 120_000);
+
+  it("runs a shard and a ledger of a corpus with the pair mix: the pair's battles are played by the worker, the source carries the mix, the ledger checks it", async () => {
+    const fork = fakeFork();
+    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}));
+    const py = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
+    const d = tmp();
+    const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
+    const pair = (generation: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", generation, "--pair-member", "m0", "--pair-python", py];
+    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+    const seams = { native: stand as never, regression_limit: 2 };
+    const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
+    expect(out.written).toBe(5);
+    const lines = readShard(join(d, "s.jsonl"));
+    expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
+    expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
+    // The ledger recomputes seed and teams from the recorded mixes and reads the same identity ...
+    const ledger = (generation: string): string[] => ["ledger", ...head, ...pair(generation), "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const report = (await runCampaign(ledger("2"), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
+    expect(report.fresh.battles).toBe(5);
+    expect(report.fresh.differences).toBe(0);
+    expect(readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit }).tier).toBe("provisional");
+    // ... so another generation's pair, or no pair, is another corpus, for the shard (not resumed) and for the ledger.
+    await expect(runCampaign(ledger("1"), ROOT, undefined, seams)).rejects.toThrow("another corpus");
+    await expect(runCampaign(["ledger", ...head, "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+    // A shard of another generation's pair stops at the worker (it states generation 2's checkpoints) or at the resume check; it never extends this file.
+    const before = readFileSync(join(d, "s.jsonl"), "utf8");
+    await expect(runCampaign(["shard", ...head, ...pair("1"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)).rejects.toThrow();
+    expect(readFileSync(join(d, "s.jsonl"), "utf8")).toBe(before);
+  }, 600_000);
+
+  it("needs the generation, the member and the interpreter named, and none of them without the run directory", async () => {
+    const base = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(tmp(), "s.jsonl")];
+    const seams = { native: (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never };
+    await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN], ROOT, undefined, seams)).rejects.toThrow(CampaignUsageError);
+    await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN, "--pair-member", "m0", "--pair-python", PYTHON], ROOT, undefined, seams)).rejects.toThrow("--pair-generation");
+    await expect(runCampaign([...base, "--pair-generation", "2"], ROOT, undefined, seams)).rejects.toThrow("go with --pair-run-dir");
+  }, 120_000);
+});
