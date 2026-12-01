@@ -61,6 +61,17 @@ describe("the process transport", () => {
     expect(p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [{ kind: "stats" }] }))).length).toBeGreaterThan(60_000);
   });
 
+  it("resolves exited() once a closed child has been reaped (a tree measurement credits a child's CPU only then)", async () => {
+    process.env.FAKE_MODE = "plain";
+    const p = new NativeProbeProcess({ bin: FAKE, dex: "unused" });
+    processes.push(p);
+    p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [] })));
+    p.close();
+    await p.exited();
+    // A process object that never started a child has nothing to wait for.
+    expect(p.alive).toBe(false);
+  });
+
   it("gives a child that names an environment only the allowlisted variables and the named ones", () => {
     const parent = { PATH: "/bin", HOME: "/home/x", SECRET_TOKEN: "s3cret", AWS_SECRET_ACCESS_KEY: "k", LANG: "C" };
     expect(minimalEnv(parent, { PYTHONPATH: "/m" })).toEqual({ PATH: "/bin", HOME: "/home/x", LANG: "C", PYTHONPATH: "/m" });

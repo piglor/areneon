@@ -52,7 +52,7 @@ const count = (name: string, text: string | undefined, min: number): number => {
 };
 
 /** Run the arm; the arm's report is written to `--report`. */
-export async function runEngineArm(argv: readonly string[], repoRoot: string, seams: { native?: (engine: Engine) => BattleBackend & { close(): void; counts: { server_ms: number } } } = {}): Promise<{ results: GameResult[] }> {
+export async function runEngineArm(argv: readonly string[], repoRoot: string, seams: { native?: (engine: Engine) => BattleBackend & { close(): void; counts: { server_ms: number }; closeAndWait?: () => Promise<void> } } = {}): Promise<{ results: GameResult[] }> {
   let values: ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
   try {
     values = parseArgs({ args: [...argv], options: OPTIONS }).values;
@@ -105,7 +105,8 @@ export async function runEngineArm(argv: readonly string[], repoRoot: string, se
       playMs = performance.now() - t1;
       server_ms = backend.counts.server_ms;
     } finally {
-      backend.close();
+      // The server's CPU reaches the arm's process tree only when the server has been reaped: wait for it before the arm ends.
+      await (backend.closeAndWait?.() ?? backend.close());
     }
   }
   const report = engineArmReport({

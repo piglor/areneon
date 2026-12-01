@@ -94,9 +94,11 @@ describe("the command", () => {
   }, 300_000);
   it("plays the native arm over a stand-in backend (the pinned engine's own) and reports the server wait of the backend", async () => {
     const dir = out();
-    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined, counts: { server_ms: 7.6 } });
+    let waited = 0;
+    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined, closeAndWait: async () => void (waited += 1), counts: { server_ms: 7.6 } });
     const { results } = await runEngineArm(["--engine", "native", "--games", "3", "--concurrency", "2", "--report", join(dir, "r.json"), "--fork-commit", COMMIT], ROOT, { native: stand as never });
     expect(results).toHaveLength(3);
+    expect(waited).toBe(1);
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")));
     expect(report).toMatchObject({ arm: { id: "native-engine" }, counts: { games: 3, games_on_showdown: 0 }, stages: [{ name: "native_server_wait", ms: 8 }] });
   }, 300_000);

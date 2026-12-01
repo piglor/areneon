@@ -50,6 +50,8 @@ export interface NativeBattleOptions {
 export interface ServerChannel {
   request(payload: Uint8Array): Buffer;
   close(): void;
+  /** Resolves when the server has exited and been reaped (a stand-in may omit it). */
+  exited?(): Promise<void>;
 }
 
 export interface NativeBattleCounts {
@@ -63,6 +65,8 @@ export interface NativeBattleCounts {
 export interface NativeBattleBackend extends BattleBackend {
   readonly counts: NativeBattleCounts;
   close(): void;
+  /** `close()`, then wait for the server process to be gone and reaped (a process-tree CPU measurement needs it). */
+  closeAndWait(): Promise<void>;
 }
 
 interface Live {
@@ -203,6 +207,12 @@ export function nativeBattleBackend(engine: Engine, options: NativeBattleOptions
     close(): void {
       server?.close();
       server = null;
+    },
+    async closeAndWait(): Promise<void> {
+      const closing = server;
+      server = null;
+      closing?.close();
+      await closing?.exited?.();
     },
   };
 }

@@ -56,6 +56,7 @@ export class NativeProbeProcess {
   #fdIn = -1;
   #fdOut = -1;
   #dead: string | null = null;
+  #exited: Promise<void> = Promise.resolve();
   readonly #timeout: number;
 
   constructor(command: NativeProbeCommand, options: { timeout_ms?: number | undefined; start_ms?: number | undefined } = {}) {
@@ -67,6 +68,10 @@ export class NativeProbeProcess {
       execFileSync("mkfifo", [inPath, outPath]);
       const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", "inherit"], ...(command.env === undefined ? {} : { env: minimalEnv(process.env, command.env) }) });
       this.#child = child;
+      this.#exited = new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        child.once("error", () => resolve());
+      });
       child.on("error", (error) => void (this.#dead = `the native probe could not start (${error.message})`));
       child.on("exit", (code, signal) => void (this.#dead = `the native probe exited (${String(signal)} ${String(code)})`));
       child.unref();
@@ -92,6 +97,15 @@ export class NativeProbeProcess {
       this.close();
       throw error;
     }
+  }
+
+  /**
+   * Resolves once the child has exited and been reaped by this process (immediately without a child). A harness that measures the CPU
+   * of a process tree credits a child's CPU to its parent only when the parent reaps it, so an arm that ends right after `close()`
+   * must wait for this first.
+   */
+  exited(): Promise<void> {
+    return this.#exited;
   }
 
   get alive(): boolean {

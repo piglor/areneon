@@ -177,6 +177,19 @@ describe("a broken server", () => {
     expect(() => backend.start([start()])).toThrow(SyntaxError);
     backend.close();
   });
+  it("waits for the server to be gone in closeAndWait, and for nothing when none was opened", async () => {
+    let gone = false;
+    const channel: ServerChannel = { request: () => frame({ items: [ok(output(), "h")] }), close: () => undefined, exited: () => new Promise((resolve) => setTimeout(() => { gone = true; resolve(); }, 20)) };
+    const backend = nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: COMMIT, open: () => channel });
+    await backend.closeAndWait();
+    expect(gone).toBe(false);
+    backend.start([start()]);
+    await backend.closeAndWait();
+    expect(gone).toBe(true);
+    const bare = nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: COMMIT, open: () => ({ request: () => frame({ items: [ok(output(), "h")] }), close: () => undefined }) });
+    bare.start([start()]);
+    await bare.closeAndWait();
+  });
   it("closes the server it opened", () => {
     const { backend, closed } = backendWith((b) => ({ items: items(b).map(() => ok(output(), "h")) }));
     backend.start([start()]);
