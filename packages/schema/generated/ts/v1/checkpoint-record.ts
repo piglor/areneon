@@ -72,6 +72,13 @@ export interface CheckpointRecord {
    * @minItems 1
    */
   game_manifests?: [VersionManifest, ...VersionManifest[]];
+  /**
+   * The simulators the training games of this checkpoint were played on, beyond the pinned Showdown engine (ADR-031 section 4): present only for a run with a native battle backend, sorted by JCS bytes and unique (reader rule). admission_hash is the run's root ledger. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  simulators?: [Simulator, ...Simulator[]];
 }
 /**
  * Replay identity of a battle (ADR-003, ADR-007): the pinned engine commit, the format, and the hashes of the engine ruleset and of Areneon's own format rules.
@@ -94,4 +101,14 @@ export interface VersionManifest {
    * SHA-256 of Areneon's format rules record (ADR-007).
    */
   format_rules_hash: string;
+}
+/**
+ * This interface was referenced by `CheckpointRecord`'s JSON-Schema
+ * via the `definition` "Simulator".
+ */
+export interface Simulator {
+  kind: "battle-native";
+  backend_format: number;
+  backend_commit: string;
+  admission_hash: Sha256;
 }

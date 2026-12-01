@@ -26,7 +26,21 @@ pub enum Player {
 }
 
 impl Player {
-    const fn wire(self) -> &'static str {
+    /// Both seats, `P1` first.
+    pub const BOTH: [Self; 2] = [Self::P1, Self::P2];
+
+    /// 0 for `P1`, 1 for `P2`.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::P1 => 0,
+            Self::P2 => 1,
+        }
+    }
+
+    /// The seat's wire name, `p1` or `p2`.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
         match self {
             Self::P1 => "p1",
             Self::P2 => "p2",
