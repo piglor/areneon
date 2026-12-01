@@ -25,7 +25,8 @@ import {
 } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
 import { type GenerationTeamPool, teamHash } from "@areneon/showdown-bridge";
-import { freshSpec } from "./differential-battle.ts";
+import { type FreshMix, freshSpec } from "./differential-battle.ts";
+import type { PairIdentity } from "./native-campaign-pair.ts";
 
 export type Mode = "natural" | "forced";
 
@@ -44,6 +45,17 @@ export interface CampaignSource {
   pool_hash: string;
   format_id: string;
   max_turns: number;
+  /**
+   * The actors the corpus's battles were played by (#1607, ADR-031 erratum E31.1 `actor_mix`): the mixes battle `i` takes in turn, and for
+   * the pair mix the frozen pair (checkpoints, generation, policy id). Absent: the three scripted mixes, and the line is today's bytes.
+   */
+  actor_mix?: ActorMixRecord;
+}
+
+/** What a shard records of its actors, so a ledger can carry it. */
+export interface ActorMixRecord {
+  mixes: string[];
+  pair?: PairIdentity;
 }
 
 /** One compared fresh battle in the compact form a shard writes (one JSON line). */
@@ -106,7 +118,7 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
 
 /** The seed and the teams battle `index` of a corpus must have, recomputed from the corpus's identity (`freshSpec` is the one draw). */
 export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; team_hashes: Record<Seat, string> } {
-  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns);
+  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]));
   return { seed: spec.seed, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
 }
 

@@ -54,7 +54,7 @@ describe("the learned-pair mix", () => {
     const source: CampaignSource = { fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, actor_mix: { mixes: [...PAIR_MIXES] } };
     const want = freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES);
     expect(expectedBattle(source, pool, 3).seed).toBe(want.seed);
-    expect(expectedBattle({ ...source, actor_mix: undefined } as CampaignSource, pool, 3).seed).not.toBe(want.seed);
+    expect(expectedBattle({ fork_commit: COMMIT, pool_hash: source.pool_hash, format_id: FORMAT, max_turns: 30 }, pool, 3).seed).not.toBe(want.seed);
   });
 
   it("plays both seats of a pair battle through the client in sample mode, one named game per seat, and records a trace", async () => {
