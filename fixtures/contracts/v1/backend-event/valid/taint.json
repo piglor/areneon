@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "seq": 0,
+  "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+  "at": 1800000000,
+  "generation": 4,
+  "attempt": 2,
+  "kind": "taint",
+  "cause": "shadow_difference",
+  "generations": [
+    1,
+    2,
+    3
+  ]
+}

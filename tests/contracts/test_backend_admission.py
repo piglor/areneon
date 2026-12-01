@@ -31,10 +31,14 @@ def load(path: str) -> Any:
 
 
 READER_INVALID = {
+    "battle-step-no-battles": "counts its battles",
+    "battle-step-no-tier": "names its tier",
+    "battles-above-items": "at most one battle per item",
     "count-mismatch": "count mismatch",
     "counts-not-nested": "must nest",
     "fresh-below-minimum": "minimum size",
     "fresh-repeated-items": "each item once",
+    "full-short-battles": "the tier's battles",
     "kinds-not-query-kind": "sorted and unique",
     "kinds-on-query-kind": "only an entity the fresh corpus holds",
     "missing-revocation": "revoked exactly when",
@@ -42,10 +46,14 @@ READER_INVALID = {
     "other-pin": "another pinned engine",
     "pair-flag": "pair's admitted flag",
     "pair-not-admitted-entity": "two admitted entities",
+    "provisional-short-battles": "the tier's battles",
+    "query-level-tier": "only a battle-step ledger",
     "rare-pair": "1 in 10\\^4",
     "regression-evidence": "must come from the fresh corpus",
     "revocation-past-corpus": "within its corpus",
+    "two-audits": "the tier's battles",
     "two-fresh": "at most one fresh",
+    "unsorted-audits": "audits must be sorted",
     "unsorted-entities": "entities must be sorted",
     "wrong-fresh-seed": "fresh seed",
 }

@@ -37,6 +37,14 @@ export const N_PAIR = 5;
 export const PAIR_ODDS = 10_000;
 /** The least fresh corpus that admits anything, per level. */
 export const MIN_FRESH_ITEMS: Readonly<Record<BackendAdmission["level"], number>> = { "mechanics-query": 200_000, "battle-step": 200_000 };
+/**
+ * The least fresh battles a battle-step ledger's tier admits from (ADR-031 section 2, ADR-028 section 5 as ADR-031 amends it): a provisional
+ * tier for measurement milestones and labelled experiment arms, a full one before native games feed an adoption decision. The item
+ * floor of `MIN_FRESH_ITEMS` stays beside it.
+ */
+export const FRESH_BATTLES: Readonly<Record<NonNullable<BackendAdmission["tier"]>, number>> = { provisional: 20_000, full: 200_000 };
+/** The audits a battle-step ledger carries: the targeted scenario corpus, the hint-site audit and the sort-site audit (sorted attestation hashes). */
+export const AUDITS_REQUIRED = 3;
 export const ADMISSION_RULE = "admission/1";
 export const FRESH_PURPOSE = "differential-fresh/1";
 
@@ -70,9 +78,11 @@ export function freshCorpus<T>(backend: Pick<BackendIdentity, "backend_commit" |
 const kindOf = (corpora: readonly Corpus[], id: string): CorpusKind | undefined => corpora.find((c) => c.id === id)?.kind;
 
 /** Whether a ledger's corpora can admit at all: one fresh corpus of the level's minimum size and no count mismatch anywhere. */
-export function evidenceHolds(ledger: Pick<BackendAdmission, "level" | "corpora">): boolean {
+export function evidenceHolds(ledger: Pick<BackendAdmission, "level" | "corpora"> & { tier?: BackendAdmission["tier"] | undefined; audits?: readonly string[] | undefined }): boolean {
   const fresh = ledger.corpora.find((c) => c.kind === "fresh");
-  return fresh !== undefined && fresh.distinct_items >= MIN_FRESH_ITEMS[ledger.level] && ledger.corpora.every((c) => c.count_mismatches === 0);
+  if (fresh === undefined || fresh.distinct_items < MIN_FRESH_ITEMS[ledger.level] || !ledger.corpora.every((c) => c.count_mismatches === 0)) return false;
+  // A battle-step ledger also needs its tier's fresh battles and the three audits (ADR-031 section 2).
+  return ledger.level !== "battle-step" || (ledger.tier !== undefined && (fresh.battles ?? 0) >= FRESH_BATTLES[ledger.tier] && ledger.audits?.length === AUDITS_REQUIRED);
 }
 
 function totals(ledger: Pick<BackendAdmission, "corpora">, entity: Pick<Entity, "counts">): { fresh: EntityCount | undefined; differing: number } {
@@ -105,6 +115,9 @@ export interface LedgerInput {
   backend: BackendIdentity;
   showdown_commit: string;
   tallies: readonly CorpusTally[];
+  /** Battle-step ledgers only (ADR-031 section 2): the tier, and the sorted attestation hashes of the three audits. */
+  tier?: BackendAdmission["tier"] | undefined;
+  audits?: readonly string[] | undefined;
 }
 
 const corpusOf = (t: CorpusTally): Corpus => ({
@@ -117,6 +130,7 @@ const corpusOf = (t: CorpusTally): Corpus => ({
   items: t.items,
   distinct_items: t.seen.size,
   count_mismatches: t.count_mismatches,
+  ...(t.spec.battles === undefined ? {} : { battles: t.spec.battles }),
 });
 
 /** Per entity, per query kind, the fresh items that exercised it with that kind (from the fresh tally's pairs, read once). */
@@ -137,7 +151,7 @@ function kindsTable(fresh: CorpusTally | undefined): Map<string, Entity["kinds"]
 /** The ledger of `tallies`: corpora, per-entity counts and kinds, admission, revocations and the frequent pairs, all by the rules above. */
 export function buildLedger(input: LedgerInput): BackendAdmission {
   const corpora = input.tallies.map(corpusOf).sort(byId);
-  const evidence = evidenceHolds({ level: input.level, corpora });
+  const evidence = evidenceHolds({ level: input.level, corpora, tier: input.tier, audits: input.audits === undefined ? undefined : [...input.audits] });
   const tallies = [...input.tallies].sort((a, b) => byId(a.spec, b.spec));
   const fresh = tallies.find((t) => t.spec.kind === "fresh");
   const ids = [...new Set(tallies.flatMap((t) => [...t.entities.keys()]))].sort();
@@ -176,6 +190,8 @@ export function buildLedger(input: LedgerInput): BackendAdmission {
     entities,
     pairs,
     revoked,
+    ...(input.tier === undefined ? {} : { tier: input.tier }),
+    ...(input.audits === undefined ? {} : { audits: [...input.audits] }),
   };
   return readBackendAdmission(ledger, { showdown_commit: input.showdown_commit });
 }
@@ -192,7 +208,7 @@ export function withCorpus(ledger: BackendAdmission, tally: CorpusTally): Backen
   if (tally.spec.kind === "fresh") throw new AdmissionError("a fresh corpus is part of the ledger it admits from, never added later");
   if (ledger.corpora.some((c) => c.id === tally.spec.id)) throw new AdmissionError("the ledger already holds that corpus");
   const corpora = [...ledger.corpora, corpusOf(tally)].sort(byId);
-  const evidence = evidenceHolds({ level: ledger.level, corpora });
+  const evidence = evidenceHolds({ level: ledger.level, corpora, tier: ledger.tier, audits: ledger.audits });
   const order = new Map(corpora.map((c, i) => [c.id, i]));
   const rank = (corpus: string): number => order.get(corpus) as number;
   const revokedBy = new Map(ledger.revoked.map((r) => [r.id, r]));
@@ -228,7 +244,7 @@ export const admissionHash = (ledger: BackendAdmission): string => sha256Jcs(led
  * `buildLedger` gives for `tallies`. A hand-edited ledger (a pair or a count dropped, a corpus swapped) is refused.
  */
 export function verifyLedger(ledger: BackendAdmission, tallies: readonly CorpusTally[]): void {
-  const rebuilt = buildLedger({ level: ledger.level, backend: ledger.backend, showdown_commit: ledger.showdown_commit, tallies });
+  const rebuilt = buildLedger({ level: ledger.level, backend: ledger.backend, showdown_commit: ledger.showdown_commit, tallies, tier: ledger.tier, audits: ledger.audits });
   for (const corpus of ledger.corpora) {
     const found = rebuilt.corpora.find((c) => c.id === corpus.id);
     if (found === undefined || found.content_hash !== corpus.content_hash || found.tally_hash !== corpus.tally_hash) throw new AdmissionError("a corpus's content or tally is not the one the ledger names");
@@ -239,6 +255,18 @@ export function verifyLedger(ledger: BackendAdmission, tallies: readonly CorpusT
 const validate = ajvFor("contract").compile(schema);
 
 const sortedUnique = (values: readonly string[]): boolean => values.every((v, i) => i === 0 || (values[i - 1] as string) < v);
+
+/** The battle-step fields (ADR-031 section 2): required at that level, forbidden at the query level; the arithmetic is `evidenceHolds`'s. */
+function checkTier(ledger: BackendAdmission, fail: (message: string) => never): void {
+  if (ledger.level === "mechanics-query") {
+    if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined)) fail("only a battle-step ledger carries a tier, audits and battles");
+    return;
+  }
+  if (ledger.tier === undefined) fail("a battle-step ledger names its tier");
+  if (ledger.corpora.some((c) => c.battles === undefined)) fail("every corpus of a battle-step ledger counts its battles");
+  if (ledger.corpora.some((c) => (c.battles as number) > c.items || (c.items > 0 && (c.battles as number) < 1))) fail("a corpus holds at least one battle and at most one battle per item");
+  if (!sortedUnique(ledger.audits ?? [])) fail("audits must be sorted by hash and unique");
+}
 
 /** Freeze a value and everything in it, so a ledger the reader vouched for cannot change after it was read. */
 function deepFreeze(value: object): void {
@@ -266,6 +294,7 @@ export function readBackendAdmission(value: unknown, expected: { showdown_commit
   const items = new Map(ledger.corpora.map((c) => [c.id, c.items]));
   if (fresh[0] !== undefined && fresh[0].seed !== freshSeed(ledger.backend)) fail("the fresh corpus's seed is not the backend version's fresh seed");
   if (ledger.corpora.some((c) => c.distinct_items > c.items || (c.kind === "fresh" && c.distinct_items !== c.items))) fail("a corpus holds at most its items distinct, and a fresh corpus each item once");
+  checkTier(ledger, fail);
   if (!sortedUnique(ledger.entities.map((e) => e.id))) fail("entities must be sorted by id and unique");
   const known = new Set(ledger.entities.map((e) => e.id));
   const order = new Map(ledger.corpora.map((c, i) => [c.id, i]));
@@ -293,7 +322,7 @@ export function readBackendAdmission(value: unknown, expected: { showdown_commit
     if (entity.admitted !== ok) {
       const otherwise = admits(sum.fresh, sum.differing, r !== undefined, true);
       const asIfFresh = entity.counts.some((c) => kindOf(ledger.corpora, c.corpus) !== "fresh" && c.exercised >= N_EXERCISED && c.equal === c.exercised);
-      if (entity.admitted && otherwise) fail("nothing is admitted without a fresh corpus of the level's minimum size and with any count mismatch");
+      if (entity.admitted && otherwise) fail("nothing is admitted without a fresh corpus of the level's minimum size (at the battle-step level also the tier's battles and three audits) and with any count mismatch");
       fail(entity.admitted && asIfFresh && sum.differing === 0 && r === undefined ? "admission evidence must come from the fresh corpus: regression and shadow counts never admit" : "an entity's admitted flag must equal the recomputed admission");
     }
   }
