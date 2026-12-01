@@ -1,7 +1,9 @@
 // Entity routing (ADR-031 erratum E31-1, `routing_format` 2): listed unadmitted pairs raise a game's shadow weight instead of routing
 // it to Showdown, an experiment arm at the provisional tier stops native play at its first difference, and the run counts what the
 // pairs left exposed.
-import { type BackendAdmission, readBackendEvents, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { type BackendAdmission, readBackendEvents, readRoutingForm, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
 import { type FormTable, routingEntities, teamEntities } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -161,32 +163,26 @@ describe("an experiment arm at the provisional tier", () => {
   });
 });
 
-describe("a Mega forme's entities are routed on (the Shadow Tag gap)", () => {
-  const forms: FormTable = {
-    schema_version: 1,
-    showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
-    format_id: "x",
-    item_formes: { gengarite: { gengar: "gengarmega" } },
-    changers: [],
-    battle_formes: {},
-    abilities: { gengarmega: ["shadowtag"] },
-  };
-  const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
-  const armed = () => {
-    // The starting entities are admitted; Mega Gengar's species and Shadow Tag are seen, never admitted (5 exercising items).
-    const starting = ["species:gengar", "item:gengarite", "ability:cursedbody", "move:protect", "species:pikachu", "ability:static"];
-    const seenLedger = ledgerOf([{ count: 60, entities: starting }, { count: 5, entities: ["species:gengarmega", "ability:shadowtag"] }]);
-    return newStanding(seenLedger, "native", ARM);
-  };
-  it("routes a team holding the stone to Showdown, and the same team without it native", () => {
-    expect(routeGame(armed(), routingEntities(team("Gengarite"), forms))).toEqual({ route: "showdown", reason: { entity: "ability:shadowtag" } });
-    expect(routeGame(armed(), routingEntities(team(""), forms).filter((id) => id !== "item:gengarite"))).toEqual({ route: "native" });
+describe("a Mega forme's entities are routed on (the Shadow Tag gap), against the committed data", () => {
+  // The engine's own form table and the provisional ledger's routing form, both committed: in that ledger Mega Gengar's species is
+  // admitted and only its ability, Shadow Tag, is not, so the refusal below is for the ability alone.
+  const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+  const forms = JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")) as FormTable;
+  const view = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: forms.showdown_commit }));
+  const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
+  it("has Mega Gengar admitted and Shadow Tag not, in the committed ledger", () => {
+    expect(view.admitted.has("species:gengarmega")).toBe(true);
+    expect(view.admitted.has("ability:shadowtag")).toBe(false);
+    for (const id of teamEntities(team("Gengarite"))) expect(view.admitted.has(id), id).toBe(true);
+  });
+  it("routes a team holding Gengarite to Showdown for Shadow Tag alone, and the same team without the stone native", () => {
+    expect(routeEntities(view, "native", routingEntities(team("Gengarite"), forms))).toEqual({ route: "showdown", reason: { entity: "ability:shadowtag" } });
+    expect(routeEntities(view, "native", routingEntities(team(""), forms))).toEqual({ route: "native" });
     // the starting entities alone (the gap): the stone's team would have routed native
-    expect(routeGame(armed(), teamEntities(team("Gengarite")))).toEqual({ route: "native" });
+    expect(routeEntities(view, "native", teamEntities(team("Gengarite")))).toEqual({ route: "native" });
   });
   it("weighs the widened entities in the shadow sample too", () => {
-    const entities = routingEntities(team("Gengarite"), forms);
-    const seen = freshExercised(armed().ledger);
-    expect(gameWeight(entities, seen)).toBeGreaterThan(gameWeight(teamEntities(team("Gengarite")), seen));
+    const seen = view.exercised;
+    expect(gameWeight(routingEntities(team("Gengarite"), forms), seen)).toBeGreaterThan(gameWeight(teamEntities(team("Gengarite")), seen));
   });
 });

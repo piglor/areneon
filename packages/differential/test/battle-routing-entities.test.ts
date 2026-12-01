@@ -7,10 +7,11 @@ const forms: FormTable = {
   schema_version: 1,
   showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
   format_id: "x",
-  item_formes: { gengarite: { gengar: "gengarmega" }, kangaskhanite: { kangaskhan: "kangaskhanmega" } },
-  changers: ["stancechange"],
-  battle_formes: { aegislash: ["aegislashblade"] },
-  abilities: { gengarmega: ["shadowtag"], kangaskhanmega: ["parentalbond"], aegislashblade: ["stancechange"] },
+  item_formes: { gengarite: { gengar: "gengarmega" }, kangaskhanite: { kangaskhan: "kangaskhanmega" }, zygardite: { zygardecomplete: "zygardemega" } },
+  changers: ["powerconstruct", "stancechange"],
+  battle_formes: { aegislash: ["aegislashblade"], zygarde: ["zygardecomplete"], zygarde10: ["zygardecomplete"] },
+  abilities: { gengarmega: ["shadowtag"], kangaskhanmega: ["parentalbond"], aegislashblade: ["stancechange"], zygardecomplete: ["powerconstruct"], zygardemega: ["aurabreak"], meloetta: ["serenegrace"], cherrimsunshine: ["flowergift"] },
+  reached: { "move:simplebeam": ["ability:simple"], "move:relicsong": ["species:meloetta"], "ability:simple": ["ability:unaware"] },
 };
 const set = (species: string, item: string, ability: string, moves: string[] = ["Protect"]) => ({ name: "", species, item, ability, moves });
 const trace = (p1: ReturnType<typeof set>[], p2: ReturnType<typeof set>[] = [set("Pikachu", "", "Static")]) => ({ teams: { p1, p2 } }) as never;
@@ -39,5 +40,23 @@ describe("routing entities", () => {
     const ids = routingEntities(t, forms);
     expect(ids).toEqual([...new Set(ids)].sort());
     expect(ids).toEqual(expect.arrayContaining(["ability:parentalbond", "ability:shadowtag", ...teamEntities(t)]));
+  });
+  it("follows a chain of formes to its end: Zygarde with Power Construct and Zygardite reaches Complete, then its Mega", () => {
+    for (const species of ["Zygarde", "Zygarde-10%"]) {
+      const ids = routingEntities(trace([set(species, "Zygardite", "Power Construct")]), forms);
+      expect(ids).toEqual(expect.arrayContaining(["species:zygardecomplete", "species:zygardemega", "ability:aurabreak"]));
+    }
+    const noStone = routingEntities(trace([set("Zygarde", "", "Power Construct")]), forms);
+    expect(noStone).toContain("species:zygardecomplete");
+    expect(noStone).not.toContain("species:zygardemega");
+    expect(routingEntities(trace([set("Zygarde", "Zygardite", "Aura Break")]), forms)).not.toContain("species:zygardemega");
+  });
+  it("adds what a move on the team sets or turns the user into, and what that in turn reaches", () => {
+    const ids = routingEntities(trace([set("Whimsicott", "", "Prankster", ["Simple Beam", "Relic Song"])]), forms);
+    expect(ids).toEqual(expect.arrayContaining(["ability:simple", "ability:unaware", "species:meloetta", "ability:serenegrace"]));
+    expect(routingEntities(trace([set("Whimsicott", "", "Prankster", ["Protect"])]), forms)).not.toContain("ability:simple");
+  });
+  it("has the move every battle can reach, Struggle, in every game's set", () => {
+    expect(routingEntities(trace([set("Pikachu", "", "Static")]), forms)).toContain("move:struggle");
   });
 });

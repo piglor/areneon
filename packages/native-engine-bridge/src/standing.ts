@@ -73,6 +73,10 @@ function append(events: readonly BackendEvent[], where: At, body: Body): Backend
 export type Routed = { route: "native" } | { route: "showdown"; reason: "mode" | { entity: string } | { pair: [string, string] } };
 
 /**
+ * `entities` must be the game's routing entities, `routingEntities(trace, forms)` of `@areneon/differential/battle` (the starting
+ * teams' entities and everything they can turn into or reach in the battle: Mega and other formes, abilities moves set, Struggle),
+ * never `teamEntities` alone; the same list is the `ShadowGame.entities` of the shadow sample and its weight.
+ *
  * A game is native only if the mode is native and every entity of both teams is admitted; under `routing_format` 1 also only if no
  * listed, unadmitted pair is in it (under 2 such pairs raise the game's shadow weight instead).
  */

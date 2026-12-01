@@ -1,6 +1,6 @@
 // What a Pokemon can turn into during a battle, as data the pinned engine gives (ADR-031 erratum E31-1, owner request): which held
 // item makes which forme (Mega or other) of which species, which starting abilities change the forme in battle, each species's battle-only
-// formes and the abilities of every forme named. The routing entity set of a game (`routingEntities`) widens the starting teams'
+// formes, what a move, ability or item sets by a literal and the abilities of every forme named. The routing entity set of a game (`routingEntities`) widens the starting teams'
 // entities by it, so a game whose Mega Evolution reaches an entity the ledger has not admitted is not routed native. The table is
 // exported from the engine's own item, ability and species data by the bridge (no name is written in code).
 export interface FormTable {
@@ -13,6 +13,8 @@ export interface FormTable {
   changers: string[];
   /** Species id to the ids of its battle-only, non-Mega formes (the engine's `battleOnly`). */
   battle_formes: Record<string, string[]>;
-  /** The ability ids of every forme the two maps above name. */
+  /** The ability ids of every forme (and species) the maps above and `reached` name. */
   abilities: Record<string, string[]>;
+  /** Entity id of a move, ability or item to the entity ids (`ability:`, `item:`, `species:`) its handlers set or change into by a literal (Simple Beam, Relic Song). */
+  reached: Record<string, string[]>;
 }

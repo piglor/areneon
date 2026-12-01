@@ -43,21 +43,39 @@ export function teamEntities(trace: Pick<BattleTrace, "teams">): string[] {
 }
 
 /**
- * The entities a game is routed on: the starting teams' (`teamEntities`) and everything a team can turn into in the battle by the
- * `forms` table: the forme (species and abilities) a held item makes of the holder's species (a Mega stone's Mega forme, a Primal orb's, a mask's), and the battle-only formes of a
- * species that starts with a forme-changing ability. Sorted and unique. The ledger's own evidence keeps `teamEntities`.
+ * The entities a game is routed on: the starting teams' (`teamEntities`) and everything a team can turn into or reach in the
+ * battle by the `forms` table, to a fixed point: per set the formes its species reaches (a held item's forme, the battle formes of a
+ * species with a forme-changing ability, and the same again from each forme, so Zygarde reaches Complete and its Mega), then
+ * what any entity of the game sets by a literal (Simple Beam's Simple, Relic Song's Meloetta), and Struggle, which any battle
+ * can reach. Sorted and unique. The ledger's own evidence keeps `teamEntities`.
  */
 export function routingEntities(trace: Pick<BattleTrace, "teams">, forms: FormTable): string[] {
   const out = new Set(teamEntities(trace));
+  out.add("move:struggle");
   const add = (species: string): void => {
     out.add(`species:${species}`);
     for (const ability of forms.abilities[species] ?? []) out.add(`ability:${ability}`);
   };
   for (const set of setsOf(trace).values()) {
-    const species = toId(set.species);
-    const formed = forms.item_formes[toId(set.item)]?.[species];
-    if (formed !== undefined) add(formed);
-    if (forms.changers.includes(toId(set.ability))) for (const forme of forms.battle_formes[species] ?? []) add(forme);
+    const item = toId(set.item);
+    const seen = new Set<string>();
+    const pending = [{ species: toId(set.species), abilities: [toId(set.ability)] }];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      if (seen.has(next.species)) continue;
+      seen.add(next.species);
+      const formes = [...(forms.item_formes[item]?.[next.species] === undefined ? [] : [forms.item_formes[item][next.species] as string]), ...(next.abilities.some((a) => forms.changers.includes(a)) ? (forms.battle_formes[next.species] ?? []) : [])];
+      for (const forme of formes) {
+        add(forme);
+        pending.push({ species: forme, abilities: forms.abilities[forme] ?? [] });
+      }
+    }
+  }
+  for (const id of out) {
+    for (const reached of forms.reached[id] ?? []) {
+      if (out.has(reached)) continue;
+      out.add(reached);
+      if (reached.startsWith("species:")) add(reached.slice("species:".length));
+    }
   }
   return [...out].sort();
 }

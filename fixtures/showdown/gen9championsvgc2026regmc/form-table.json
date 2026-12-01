@@ -496,6 +496,9 @@
     "charizardmegay": [
       "drought"
     ],
+    "cherrim": [
+      "flowergift"
+    ],
     "cherrimsunshine": [
       "flowergift"
     ],
@@ -510,6 +513,9 @@
     ],
     "crabominablemega": [
       "ironfist"
+    ],
+    "cramorant": [
+      "gulpmissile"
     ],
     "cramorantgorging": [
       "gulpmissile"
@@ -546,6 +552,9 @@
     ],
     "eelektrossmega": [
       "eelevate"
+    ],
+    "eiscue": [
+      "iceface"
     ],
     "eiscuenoice": [
       "iceface"
@@ -662,6 +671,9 @@
     "meganiummega": [
       "megasol"
     ],
+    "meloetta": [
+      "serenegrace"
+    ],
     "meloettapirouette": [
       "serenegrace"
     ],
@@ -723,6 +735,9 @@
       "electricsurge"
     ],
     "raichumegay": [
+      "noguard"
+    ],
+    "ramnarok": [
       "noguard"
     ],
     "ramnarokradiant": [
@@ -805,6 +820,9 @@
     "victreebelmega": [
       "innardsout"
     ],
+    "wishiwashi": [
+      "schooling"
+    ],
     "wishiwashischool": [
       "schooling"
     ],
@@ -822,6 +840,57 @@
     ],
     "zygardemega": [
       "aurabreak"
+    ]
+  },
+  "reached": {
+    "ability:flowergift": [
+      "species:cherrim",
+      "species:cherrimsunshine"
+    ],
+    "ability:gulpmissile": [
+      "species:cramorant"
+    ],
+    "ability:iceface": [
+      "species:eiscue",
+      "species:eiscuenoice"
+    ],
+    "ability:powerconstruct": [
+      "species:zygardecomplete"
+    ],
+    "ability:schooling": [
+      "species:wishiwashi",
+      "species:wishiwashischool"
+    ],
+    "ability:shieldsdown": [
+      "species:miniormeteor"
+    ],
+    "ability:terashift": [
+      "species:terapagosterastal"
+    ],
+    "ability:zenmode": [
+      "species:darmanitangalarzen",
+      "species:darmanitanzen"
+    ],
+    "ability:zerotohero": [
+      "species:palafinhero"
+    ],
+    "item:blueorb": [
+      "species:kyogreprimal"
+    ],
+    "item:redorb": [
+      "species:groudonprimal"
+    ],
+    "move:polarflare": [
+      "species:ramnarok"
+    ],
+    "move:relicsong": [
+      "species:meloetta"
+    ],
+    "move:simplebeam": [
+      "ability:simple"
+    ],
+    "move:worryseed": [
+      "ability:insomnia"
     ]
   }
 }

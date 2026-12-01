@@ -71,10 +71,6 @@ class CanonicalError(ValueError):
     """A value has no JCS form shared by every language."""
 
 
-# A decoded Python str holds a surrogate code point only when it was unpaired.
-SURROGATES = range(0xD800, 0xE000)
-
-
 def _has_lone_surrogate(text: str) -> bool:
     # Only a surrogate code point has no UTF-8 form; ASCII (nearly every key and id) skips it.
     if text.isascii():
