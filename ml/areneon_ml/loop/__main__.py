@@ -58,6 +58,7 @@ from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
+from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.play import NodePlayer, PlayError
@@ -218,6 +219,14 @@ def _add_run(commands: Any) -> None:
         help="wall-clock limit of one generation's play phase: past it the Node process group "
         "is killed and the generation fails, nothing committed (operational: the generation's "
         "files are the same for any limit; default 180)",
+    )
+    run.add_argument(
+        "--backend-ledger",
+        type=Path,
+        default=None,
+        help="the root ledger (the admission lines form) of the run's native battle backend: "
+        "required exactly when the config declares generation.backends; its hash, backend "
+        "version, tier and routing must be what the config says (ADR-031 erratum E31.1)",
     )
     run.add_argument(
         "--load-processes",
@@ -843,7 +852,20 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
         raise LoopError(problem)
-    game = GameData.from_table(json.loads(args.engine_data.read_text(encoding="utf-8")))
+    engine_data = json.loads(args.engine_data.read_text(encoding="utf-8"))
+    declared = routing_of(config) is not None
+    if declared and args.backend_ledger is None:
+        raise LoopError("the config declares generation.backends: give its root --backend-ledger")
+    if args.backend_ledger is not None:
+        if not declared:
+            raise LoopError("--backend-ledger: the run config declares no native battle backend")
+        pin = engine_data.get("showdown_commit")
+        if not isinstance(pin, str):
+            raise LoopError(
+                "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
+            )
+        load_backend_ledger(config, args.backend_ledger, pin)
+    game = GameData.from_table(engine_data)
     player = NodePlayer(
         repo=REPO,
         node=args.node,

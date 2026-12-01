@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
 from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
@@ -20,6 +21,7 @@ from tests.ml.loop.test_population import FakePopulationPlayer, population_confi
 from tests.ml.model.support import FORMAT_DIR
 
 DATA = FORMAT_DIR / "engine-data.json"
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
@@ -376,3 +378,80 @@ def test_the_learner_micro_batch_is_bounded_at_parse_time(value: str) -> None:
             ]
         )
     assert learner_exit.value.code == 2
+
+
+def backend_config(tmp_path: Path) -> tuple[Path, Path]:
+    """A run config that declares a native backend, and the root ledger it names."""
+    samples = ROOT / "fixtures/contracts/v1"
+    ledger = json.loads(
+        (samples / "backend-admission/valid/battle-step-provisional.json").read_text()
+    )
+    raw = tiny_config().raw
+    raw["generation"]["backends"] = [
+        {
+            "kind": "battle-native",
+            "backend_format": ledger["backend"]["backend_format"],
+            "backend_commit": ledger["backend"]["backend_commit"],
+            "admission_hash": admission_hash(ledger),
+            "tier": "provisional",
+            "routing_format": 2,
+        }
+    ]
+    raw["experiment_arm"] = True
+    config = tmp_path / "backend.json"
+    config.write_text(json.dumps(raw))
+    path = tmp_path / "ledger.jsonl"
+    path.write_text(backend_admission_lines(ledger))
+    return config, path
+
+
+def test_a_run_with_a_native_backend_needs_its_ledger_and_checks_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    assert main(run(config, tmp_path / "r", 1)) != 0
+    assert "--backend-ledger" in capsys.readouterr().err
+    assert built == []
+    ledger.write_text(ledger.read_text() + "\n")  # a blank line is not an admission line
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger))) != 0
+    assert "backend ledger" in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_run_with_its_ledger_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    # the fake player writes records of the tiny config, so the run ends there;
+    # the check passed once the player was built
+    main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger)))
+    assert len(built) == 1
+
+
+def test_a_ledger_for_a_run_without_a_backend_is_refused(
+    tmp_path: Path,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    built = fake_node(monkeypatch)
+    _, ledger = backend_config(tmp_path)
+    assert main(run(config_file, tmp_path / "r", 1, "--backend-ledger", str(ledger))) != 0
+    assert "declares no native" in capsys.readouterr().err
+    assert built == []
+
+
+def test_an_engine_data_file_without_a_pin_is_refused_not_a_key_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    table = json.loads(DATA.read_text())
+    table.pop("showdown_commit")
+    bad = tmp_path / "engine-data.json"
+    bad.write_text(json.dumps(table))
+    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger))
+    args[args.index("--engine-data") + 1] = str(bad)
+    assert main(args) != 0
+    assert "showdown_commit" in capsys.readouterr().err
+    assert built == []
