@@ -57,6 +57,8 @@ def test_an_invalid_record_is_refused_by_the_contract(name: str) -> None:
         ("exploiter-of-self", "its own exploiter target"),
         ("game-manifests-unsorted", "game_manifests must be sorted by JCS bytes"),
         ("game-manifests-lack-manifest", "manifest must be one of game_manifests"),
+        ("simulators-unsorted", "simulators must be sorted by JCS bytes"),
+        ("simulators-duplicate", "simulators must be sorted by JCS bytes"),
     ],
 )
 def test_a_record_the_profile_cannot_judge_is_refused_by_the_reader(
@@ -69,4 +71,11 @@ def test_a_record_the_profile_cannot_judge_is_refused_by_the_reader(
 
 
 def test_the_reader_invalid_samples_are_exactly_the_ones_tested() -> None:
-    assert len(names("reader-invalid")) == 7
+    assert len(names("reader-invalid")) == 9
+
+
+def test_a_record_with_simulators_keeps_them() -> None:
+    record = read_record(load("valid", "simulators"))
+    assert record.simulators is not None
+    assert record.simulators[0]["kind"] == "battle-native"
+    assert read_record(load("valid", "battle")).simulators is None
