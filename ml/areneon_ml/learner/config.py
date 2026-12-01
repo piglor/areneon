@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from areneon_contracts.backend_admission import ENTITY_ROUTING
 from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
 
 from areneon_ml.model.network import ConfigError, ModelConfig
@@ -508,6 +509,21 @@ def _check_search_distillation(raw: dict[str, Any]) -> None:
         fail("search distillation needs a team_dataset: the belief prior is generator-matched")
 
 
+def _check_backends(raw: dict[str, Any]) -> None:
+    """``generation.backends`` (ADR-031 erratum E31.1; TS ``checkBackends``): routing_format 2 on
+    the provisional tier needs ``experiment_arm``."""
+    for backend in raw["generation"].get("backends", []):
+        if (
+            backend.get("routing_format") == ENTITY_ROUTING
+            and backend["tier"] == "provisional"
+            and raw.get("experiment_arm") is not True
+        ):
+            raise RunConfigError(
+                "training-run-config: generation.backends: routing_format 2 on the provisional "
+                "tier needs experiment_arm"
+            )
+
+
 def _sheet_regimes(raw: dict[str, Any]) -> SheetRegimes | None:
     """``sheet_regimes`` and the rules the profile cannot say (TS ``checkSheetRegimes``).
 
@@ -675,6 +691,7 @@ def read_run_config(raw: object) -> RunConfig:
         )
     _check_inference(raw)
     sheet_regimes = _sheet_regimes(raw)
+    _check_backends(raw)
     gen, ppo, seeds = raw["generation"], raw["ppo"], raw["seeds"]
     play = gen.get("play")
     labels = gen.get("search_labels")

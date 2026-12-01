@@ -16,6 +16,7 @@ import pytest
 from areneon_contracts.backend_admission import (
     AdmissionError,
     admission_hash,
+    check_routing,
     fresh_seed,
     read_backend_admission,
 )
@@ -31,6 +32,8 @@ def load(path: str) -> Any:
 
 
 READER_INVALID = {
+    "unsorted-actor-mix": "actor_mix must be sorted",
+    "query-level-actor-mix": "only a battle-step ledger",
     "battle-step-no-battles": "counts its battles",
     "battle-step-no-tier": "names its tier",
     "battles-above-items": "at most one battle per item",
@@ -209,3 +212,63 @@ def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
     assert fresh[0]["distinct_items"] >= 200_000
     backend = ledger["backend"]
     assert fresh[0]["seed"] == fresh_seed(backend["backend_commit"], backend["backend_format"])
+
+
+def routing_ledger(tier: str, mix: list[str] | None) -> dict[str, Any]:
+    ledger = copy.deepcopy(load(f"{DIR}/valid/battle-step-provisional.json"))
+    ledger["tier"] = tier
+    fresh = next(c for c in ledger["corpora"] if c["kind"] == "fresh")
+    if mix is not None:
+        fresh["actor_mix"] = mix
+    return ledger  # type: ignore[no-any-return]
+
+
+def test_actor_mix_is_part_of_the_hash_and_check_routing_follows_the_ts_rules() -> None:
+    sample = load(f"{DIR}/valid/battle-step-actor-mix.json")
+    assert read_backend_admission(sample, showdown_commit=PIN) == sample
+    learned = ["policy:" + "a" * 64, "uniform-all"]
+    check_routing(
+        routing_ledger("provisional", None),
+        routing_format=1,
+        tier="provisional",
+        experiment_arm=False,
+    )
+    check_routing(
+        routing_ledger("provisional", None),
+        routing_format=2,
+        tier="provisional",
+        experiment_arm=True,
+    )
+    check_routing(
+        routing_ledger("full", learned), routing_format=2, tier="full", experiment_arm=False
+    )
+    check_routing(
+        routing_ledger("full", ["uniform-all"]), routing_format=2, tier="full", experiment_arm=True
+    )
+    for ledger, kwargs, message in (
+        (
+            routing_ledger("provisional", None),
+            dict(routing_format=1, tier="full", experiment_arm=False),
+            "declares tier full",
+        ),
+        (
+            routing_ledger("provisional", None),
+            dict(routing_format=2, tier="provisional", experiment_arm=False),
+            "experiment arm",
+        ),
+        (
+            routing_ledger("full", None),
+            dict(routing_format=2, tier="full", experiment_arm=False),
+            "learned pair",
+        ),
+        (
+            routing_ledger("full", ["uniform-all"]),
+            dict(routing_format=2, tier="full", experiment_arm=False),
+            "learned pair",
+        ),
+    ):
+        with pytest.raises(AdmissionError, match=message):
+            check_routing(ledger, **kwargs)  # type: ignore[arg-type]
+    query = copy.deepcopy(load(f"{DIR}/valid/admitted.json"))
+    with pytest.raises(AdmissionError, match="battle-step"):
+        check_routing(query, routing_format=1, tier="full", experiment_arm=False)

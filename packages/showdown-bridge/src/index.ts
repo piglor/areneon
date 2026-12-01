@@ -871,3 +871,4 @@ export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle
 export { nativeAbstained, nativeCase, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
+export { exportFormTable, FORM_TABLE_FILE, type FormTable, FormTableError, readFormTable } from "./form-table.ts";

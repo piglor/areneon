@@ -11,8 +11,13 @@
 //  - a `reference_limit` does the first and the last only (the TS reference is fixed first; no taint, and it does not count towards
 //    the fallback);
 //  - differences in two consecutive generations set `backend_mode: showdown` (a `mode` event) and the run continues on Showdown
-//    until the owner decides; a shadow count mismatch (the recording is not one answer per step) is a difference like any other.
-import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, readBackendEvents, withCorpus } from "@areneon/differential";
+//    until the owner decides; a shadow count mismatch (the recording is not one answer per step) is a difference like any other;
+//  - in an experiment arm at the provisional tier (ADR-031 erratum E31-1) the first difference (not a reference limit) does the
+//    above and also sets `backend_mode: showdown` (a `mode` event, cause `arm_single_difference`): the generation re-runs on Showdown.
+//
+// The run's routing policy (`routing_format`, tier, experiment arm) is part of the standing and is checked against the ledger when
+// the standing is made: format 1 keeps a game off the native engine for a listed, unadmitted pair, format 2 routes on entities only.
+import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkRouting, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
 import type { ShadowReport } from "./shadow.ts";
 import { REFERENCE_LIMIT } from "./shadow.ts";
 
@@ -24,6 +29,8 @@ export class StandingError extends Error {
 
 export interface Standing {
   readonly mode: Mode;
+  /** How the run routes games, and the tier and arm it declared (checked against the ledger by `newStanding`). */
+  readonly routing: RoutingPolicy;
   readonly ledger: BackendAdmission;
   /** The events written so far, in order (the run's event log is these lines). */
   readonly events: readonly BackendEvent[];
@@ -35,8 +42,15 @@ export interface Standing {
   readonly differing: readonly number[];
 }
 
-/** The standing at a run's start: the root ledger and the declared mode. */
-export const newStanding = (ledger: BackendAdmission, mode: Mode = "native"): Standing => ({ mode, ledger, events: [], history: [], tainted: [], differing: [] });
+/**
+ * The standing at a run's start: the root ledger, the declared mode and the declared routing policy (default: format 1 at the ledger's
+ * own tier, no experiment arm). The policy must fit the ledger (`checkRouting`).
+ */
+export function newStanding(ledger: BackendAdmission, mode: Mode = "native", routing?: RoutingPolicy): Standing {
+  const policy = routing ?? { routing_format: 1, tier: ledger.tier as NonNullable<BackendAdmission["tier"]>, experiment_arm: false };
+  checkRouting(ledger, policy);
+  return { mode, routing: policy, ledger, events: [], history: [], tainted: [], differing: [] };
+}
 
 /** Where in the run an event happens, and when (UTC seconds). */
 export interface At {
@@ -58,13 +72,28 @@ function append(events: readonly BackendEvent[], where: At, body: Body): Backend
 /** Why a game is not played natively. */
 export type Routed = { route: "native" } | { route: "showdown"; reason: "mode" | { entity: string } | { pair: [string, string] } };
 
-/** A game is native only if the mode is native, every entity of both teams is admitted and no listed, unadmitted pair is in it. */
+/**
+ * `entities` must be the game's routing entities, `routingEntities(trace, forms)` of `@areneon/differential/battle` (the starting
+ * teams' entities and everything they can turn into or reach in the battle: Mega and other formes, abilities moves set, Struggle),
+ * never `teamEntities` alone; the same list is the `ShadowGame.entities` of the shadow sample and its weight.
+ *
+ * A game is native only if the mode is native and every entity of both teams is admitted; under `routing_format` 1 also only if no
+ * listed, unadmitted pair is in it (under 2 such pairs raise the game's shadow weight instead).
+ */
 export function routeGame(standing: Standing, entities: readonly string[]): Routed {
   if (standing.mode !== "native") return { route: "showdown", reason: "mode" };
   const present = new Set(entities);
   const admitted = new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id));
+  if (standing.routing.routing_format === 2) return routeEntities({ admitted }, standing.mode, entities);
   for (const id of [...present].sort()) if (!admitted.has(id)) return { route: "showdown", reason: { entity: id } };
   for (const pair of standing.ledger.pairs) if (!pair.admitted && present.has(pair.a) && present.has(pair.b)) return { route: "showdown", reason: { pair: [pair.a, pair.b] } };
+  return { route: "native" };
+}
+
+/** `routing_format` 2 from a routing form's view (what the repository commits, without the full ledger): the same answer as `routeGame` under format 2. */
+export function routeEntities(view: { admitted: ReadonlySet<string> }, mode: Mode, entities: readonly string[]): Routed {
+  if (mode !== "native") return { route: "showdown", reason: "mode" };
+  for (const id of [...new Set(entities)].sort()) if (!view.admitted.has(id)) return { route: "showdown", reason: { entity: id } };
   return { route: "native" };
 }
 
@@ -105,7 +134,12 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
       tainted = sortedUnique([...tainted, ...newly]);
     }
     differing = sortedUnique([...differing, shadowed.generation]);
-    if (differing.includes(shadowed.generation - 1) && mode === "native") {
+    if (standing.routing.experiment_arm && standing.routing.tier === "provisional") {
+      if (mode === "native") {
+        events = append(events, shadowed, { kind: "mode", cause: "arm_single_difference", backend_mode: "showdown" });
+        mode = "showdown";
+      }
+    } else if (differing.includes(shadowed.generation - 1) && mode === "native") {
       events = append(events, shadowed, { kind: "mode", cause: "consecutive_differences", backend_mode: "showdown" });
       mode = "showdown";
     }
