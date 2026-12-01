@@ -111,4 +111,12 @@ export interface Simulator {
   backend_format: number;
   backend_commit: string;
   admission_hash: Sha256;
+  /**
+   * How the run routed training games to this backend (ADR-031 erratum E31.1): 1 entities and listed pairs, 2 entities only. Absent means 1.
+   */
+  routing_format?: 1 | 2;
+  /**
+   * The tier of the root ledger the run played from (ADR-031 section 2). Adoption evidence refuses a native simulator whose tier is not full (E31.1 item 4); absent is not full.
+   */
+  tier?: "provisional" | "full";
 }

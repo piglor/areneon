@@ -55,6 +55,14 @@ class Simulator(BaseModel):
     backend_format: Annotated[StrictInt, Field(ge=1, le=2147483647)]
     backend_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
     admission_hash: Sha256
+    routing_format: Literal[1, 2] | MISSING = MISSING
+    """
+    How the run routed training games to this backend (ADR-031 erratum E31.1): 1 entities and listed pairs, 2 entities only. Absent means 1.
+    """
+    tier: Literal["provisional", "full"] | MISSING = MISSING
+    """
+    The tier of the root ledger the run played from (ADR-031 section 2). Adoption evidence refuses a native simulator whose tier is not full (E31.1 item 4); absent is not full.
+    """
 
 
 class CheckpointRecord(BaseModel):

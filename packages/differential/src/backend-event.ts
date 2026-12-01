@@ -20,7 +20,7 @@ const CAUSES: Record<BackendEvent["kind"], readonly string[]> = {
   ledger: ["shadow_difference", "reference_limit"],
   taint: ["shadow_difference"],
   clear: ["owner_decision"],
-  mode: ["consecutive_differences", "owner_decision", "operator_off"],
+  mode: ["consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"],
 };
 const FIELD = { ledger: "admission_hash", taint: "generations", clear: "generations", mode: "backend_mode" } as const;
 const OPTIONAL = ["admission_hash", "generations", "backend_mode"] as const;
@@ -41,7 +41,7 @@ function checkEvent(event: BackendEvent): void {
     if (!gens.every((g, i) => i === 0 || (gens[i - 1] as number) < g)) fail("generations must be sorted and unique");
     if (gens.some((g) => g >= event.generation)) fail(`a ${event.kind} names earlier generations only`);
   }
-  if (event.kind === "mode" && (event.cause === "consecutive_differences" || event.cause === "operator_off") && event.backend_mode !== "showdown") fail("that cause switches to showdown");
+  if (event.kind === "mode" && (event.cause === "consecutive_differences" || event.cause === "operator_off" || event.cause === "arm_single_difference") && event.backend_mode !== "showdown") fail("that cause switches to showdown");
 }
 
 /** Read parsed events (and, when given, the lines they came from): the schema, the chain and the order rules. */

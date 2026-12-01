@@ -98,6 +98,13 @@ def with_change(index: int, **change: Any) -> list[dict[str, Any]]:
         (lambda: with_change(1, cause="reference_limit"), "does not take that cause"),
         (lambda: with_change(2, cause="owner_decision", backend_mode="native"), "ok"),
         (lambda: with_change(2, backend_mode="native"), "switches to showdown"),
+        (lambda: with_change(2, cause="arm_single_difference"), "ok"),
+        (
+            lambda: with_change(2, cause="arm_single_difference", backend_mode="native"),
+            "switches to showdown",
+        ),
+        (lambda: with_change(0, cause="arm_single_difference"), "does not take that cause"),
+        (lambda: with_change(1, cause="arm_single_difference"), "does not take that cause"),
         (lambda: with_change(1, generations=[2, 1]), "sorted and unique"),
         (lambda: with_change(1, generations=[1, 1]), "sorted and unique"),
         (lambda: with_change(1, generations=[1, 3]), "earlier generations only"),
@@ -180,6 +187,8 @@ DIR = "v1/backend-event"
 READER_INVALID = {
     "cause-for-another-kind": "does not take that cause",
     "clear-of-untainted": "tainted",
+    "arm-single-difference-native": "switches to showdown",
+    "arm-single-difference-on-ledger": "does not take that cause",
     "ledger-without-hash": "carries admission_hash",
     "mode-native-on-showdown-cause": "switches to showdown",
     "taint-of-later-generation": "earlier generations only",

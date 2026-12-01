@@ -1,0 +1,164 @@
+// The native backend's standing in a run (ADR-031 sections 3, 4 and 8): the ledger in force, the mode, the taints and the backend
+// event log, and what a shadow result does to them. Pure: every function takes a standing and returns the next one with the events it
+// wrote (a `BackendEvent` chain, checked by `readBackendEvents` on every change); the one writer that appends them to the run's log
+// under its lock, and the staging in a generation's partial directory, are the loop driver's (N7).
+//
+// The rules (ADR-031 section 3, Q5b):
+//  - a generation whose shadow passes commits; its native games' entities are remembered for later taints;
+//  - a difference revokes every entity of the differing item (`withCorpus`, a new smaller ledger: a `ledger` event), taints the
+//    earlier generations whose native games held a revoked entity (a `taint` event) and re-runs the generation as attempt k+1 under
+//    the revised ledger; it commits only after its own shadow passes;
+//  - a `reference_limit` does the first and the last only (the TS reference is fixed first; no taint, and it does not count towards
+//    the fallback);
+//  - differences in two consecutive generations set `backend_mode: showdown` (a `mode` event) and the run continues on Showdown
+//    until the owner decides; a shadow count mismatch (the recording is not one answer per step) is a difference like any other;
+//  - in an experiment arm at the provisional tier (ADR-031 erratum E31-1) the first difference (not a reference limit) does the
+//    above and also sets `backend_mode: showdown` (a `mode` event, cause `arm_single_difference`): the generation re-runs on Showdown.
+//
+// The run's routing policy (`routing_format`, tier, experiment arm) is part of the standing and is checked against the ledger when
+// the standing is made: format 1 keeps a game off the native engine for a listed, unadmitted pair, format 2 routes on entities only.
+import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkRouting, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
+import type { ShadowReport } from "./shadow.ts";
+import { REFERENCE_LIMIT } from "./shadow.ts";
+
+export type Mode = "native" | "showdown";
+
+export class StandingError extends Error {
+  override name = "StandingError";
+}
+
+export interface Standing {
+  readonly mode: Mode;
+  /** How the run routes games, and the tier and arm it declared (checked against the ledger by `newStanding`). */
+  readonly routing: RoutingPolicy;
+  readonly ledger: BackendAdmission;
+  /** The events written so far, in order (the run's event log is these lines). */
+  readonly events: readonly BackendEvent[];
+  /** The committed generations' native entities, ascending by generation: what a later revocation taints. */
+  readonly history: readonly { generation: number; entities: readonly string[] }[];
+  /** Generations tainted and not cleared, ascending. */
+  readonly tainted: readonly number[];
+  /** Generations in which a shadow found a difference (not a reference limit), ascending. */
+  readonly differing: readonly number[];
+}
+
+/**
+ * The standing at a run's start: the root ledger, the declared mode and the declared routing policy (default: format 1 at the ledger's
+ * own tier, no experiment arm). The policy must fit the ledger (`checkRouting`).
+ */
+export function newStanding(ledger: BackendAdmission, mode: Mode = "native", routing?: RoutingPolicy): Standing {
+  const policy = routing ?? { routing_format: 1, tier: ledger.tier as NonNullable<BackendAdmission["tier"]>, experiment_arm: false };
+  checkRouting(ledger, policy);
+  return { mode, routing: policy, ledger, events: [], history: [], tainted: [], differing: [] };
+}
+
+/** Where in the run an event happens, and when (UTC seconds). */
+export interface At {
+  generation: number;
+  attempt: number;
+  at: number;
+}
+
+type Body = Omit<BackendEvent, "schema_version" | "seq" | "prev" | "at" | "generation" | "attempt">;
+
+function append(events: readonly BackendEvent[], where: At, body: Body): BackendEvent[] {
+  const last = events[events.length - 1];
+  const event = { schema_version: 1, seq: events.length, prev: last === undefined ? BACKEND_EVENT_GENESIS : backendEventHash(last), at: where.at, generation: where.generation, attempt: where.attempt, ...body } as BackendEvent;
+  const next = [...events, event];
+  readBackendEvents(next);
+  return next;
+}
+
+/** Why a game is not played natively. */
+export type Routed = { route: "native" } | { route: "showdown"; reason: "mode" | { entity: string } | { pair: [string, string] } };
+
+/**
+ * `entities` must be the game's routing entities, `routingEntities(trace, forms)` of `@areneon/differential/battle` (the starting
+ * teams' entities and everything they can turn into or reach in the battle: Mega and other formes, abilities moves set, Struggle),
+ * never `teamEntities` alone; the same list is the `ShadowGame.entities` of the shadow sample and its weight.
+ *
+ * A game is native only if the mode is native and every entity of both teams is admitted; under `routing_format` 1 also only if no
+ * listed, unadmitted pair is in it (under 2 such pairs raise the game's shadow weight instead).
+ */
+export function routeGame(standing: Standing, entities: readonly string[]): Routed {
+  if (standing.mode !== "native") return { route: "showdown", reason: "mode" };
+  const present = new Set(entities);
+  const admitted = new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id));
+  if (standing.routing.routing_format === 2) return routeEntities({ admitted }, standing.mode, entities);
+  for (const id of [...present].sort()) if (!admitted.has(id)) return { route: "showdown", reason: { entity: id } };
+  for (const pair of standing.ledger.pairs) if (!pair.admitted && present.has(pair.a) && present.has(pair.b)) return { route: "showdown", reason: { pair: [pair.a, pair.b] } };
+  return { route: "native" };
+}
+
+/** `routing_format` 2 from a routing form's view (what the repository commits, without the full ledger): the same answer as `routeGame` under format 2. */
+export function routeEntities(view: { admitted: ReadonlySet<string> }, mode: Mode, entities: readonly string[]): Routed {
+  if (mode !== "native") return { route: "showdown", reason: "mode" };
+  for (const id of [...new Set(entities)].sort()) if (!view.admitted.has(id)) return { route: "showdown", reason: { entity: id } };
+  return { route: "native" };
+}
+
+/** What the loop does next. */
+export type Decision = { kind: "commit" } | { kind: "rerun"; attempt: number };
+
+export interface Shadowed extends At {
+  /** The shadow's report, or null for a generation with no native games. */
+  report: ShadowReport | null;
+  /** Every entity of every native game of this attempt (not only the sample): what a later revocation taints. */
+  entities: readonly string[];
+}
+
+const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
+
+/** The standing and decision after an attempt's shadow check. */
+export function afterShadow(standing: Standing, shadowed: Shadowed): { standing: Standing; decision: Decision } {
+  const { report } = shadowed;
+  const differs = report !== null && (report.differences.length > 0 || report.reference_limit.length > 0 || report.tally.count_mismatches > 0);
+  if (!differs) {
+    const history = shadowed.entities.length === 0 ? standing.history : [...standing.history.filter((h) => h.generation !== shadowed.generation), { generation: shadowed.generation, entities: [...new Set(shadowed.entities)].sort() }].sort((a, b) => a.generation - b.generation);
+    return { standing: { ...standing, history }, decision: { kind: "commit" } };
+  }
+  const natural = (report as ShadowReport).differences.length > 0 || (report as ShadowReport).tally.count_mismatches > 0;
+  const before = standing.ledger.revoked.map((r) => r.id);
+  const ledger = withCorpus(standing.ledger, (report as ShadowReport).tally);
+  const revoked = ledger.revoked.map((r) => r.id).filter((id) => !before.includes(id));
+  let events = append(standing.events, shadowed, { kind: "ledger", cause: natural ? "shadow_difference" : REFERENCE_LIMIT, admission_hash: admissionHash(ledger) });
+  let tainted = standing.tainted;
+  let differing = standing.differing;
+  let mode = standing.mode;
+  if (natural) {
+    // A recording that is not one answer per step admits nothing any more: every entity admitted until now is lost, not only those of one item.
+    const hit = (report as ShadowReport).tally.count_mismatches > 0 ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : new Set(revoked);
+    const newly = sortedUnique(standing.history.filter((h) => h.generation < shadowed.generation && h.entities.some((e) => hit.has(e))).map((h) => h.generation)).filter((g) => !tainted.includes(g));
+    if (newly.length > 0) {
+      events = append(events, shadowed, { kind: "taint", cause: "shadow_difference", generations: newly as [number, ...number[]] });
+      tainted = sortedUnique([...tainted, ...newly]);
+    }
+    differing = sortedUnique([...differing, shadowed.generation]);
+    if (standing.routing.experiment_arm && standing.routing.tier === "provisional") {
+      if (mode === "native") {
+        events = append(events, shadowed, { kind: "mode", cause: "arm_single_difference", backend_mode: "showdown" });
+        mode = "showdown";
+      }
+    } else if (differing.includes(shadowed.generation - 1) && mode === "native") {
+      events = append(events, shadowed, { kind: "mode", cause: "consecutive_differences", backend_mode: "showdown" });
+      mode = "showdown";
+    }
+  }
+  return { standing: { ...standing, ledger, events, tainted, differing, mode }, decision: { kind: "rerun", attempt: shadowed.attempt + 1 } };
+}
+
+/** The owner or the operator switches the mode (`owner_decision` either way, `operator_off` only to showdown). */
+export function setMode(standing: Standing, where: At, mode: Mode, cause: "owner_decision" | "operator_off"): Standing {
+  if (cause === "operator_off" && mode !== "showdown") throw new StandingError("operator_off switches to showdown");
+  return { ...standing, mode, events: append(standing.events, where, { kind: "mode", cause, backend_mode: mode }) };
+}
+
+/** The owner clears tainted generations (the chain head after the event is journaled outside the run by the caller). */
+export function clearTaint(standing: Standing, where: At, generations: readonly number[]): Standing {
+  const cleared = sortedUnique(generations);
+  if (cleared.length === 0 || !cleared.every((g) => standing.tainted.includes(g))) throw new StandingError("a clear names only tainted generations");
+  return { ...standing, tainted: standing.tainted.filter((g) => !cleared.includes(g)), events: append(standing.events, where, { kind: "clear", cause: "owner_decision", generations: cleared as [number, ...number[]] }) };
+}
+
+/** A lineage with an uncleared taint is no adoption evidence: the generations to refuse. */
+export const adoptionBlockers = (standing: Standing): readonly number[] => standing.tainted;

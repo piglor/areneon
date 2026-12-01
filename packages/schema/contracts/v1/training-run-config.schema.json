@@ -279,6 +279,15 @@
               "maximum": 1000000
             }
           }
+        },
+        "backends": {
+          "description": "Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one battle-native entry. Absent means every game is played on the pinned Showdown engine. Reader rule: routing_format 2 with tier provisional needs experiment_arm.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "$ref": "#/$defs/BattleNativeBackend"
+          }
         }
       }
     },
@@ -1196,6 +1205,10 @@
           "maximum": 256
         }
       }
+    },
+    "experiment_arm": {
+      "description": "Optional (a minor change within v1; ADR-031 erratum E31.1): true when the run is declared an experiment arm. A provisional-tier native backend with routing_format 2 needs it, and at that tier the first shadow difference ends native play for the arm. Absent otherwise.",
+      "const": true
     }
   },
   "$defs": {
@@ -1511,6 +1524,48 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000
+        }
+      }
+    },
+    "BattleNativeBackend": {
+      "description": "The native battle backend a run plays training games on (ADR-031 section 4, erratum E31.1): the backend version, its root ledger (admission_hash, the SHA-256 of the ledger's JCS bytes), the ledger's tier and how games are routed to it. routing_format 1 routes on entities and listed pairs (the rule before E31.1), 2 on entities only; absent means 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "backend_format",
+        "backend_commit",
+        "admission_hash",
+        "tier"
+      ],
+      "properties": {
+        "kind": {
+          "const": "battle-native"
+        },
+        "backend_format": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "backend_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "admission_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "routing_format": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "tier": {
+          "enum": [
+            "provisional",
+            "full"
+          ]
         }
       }
     }

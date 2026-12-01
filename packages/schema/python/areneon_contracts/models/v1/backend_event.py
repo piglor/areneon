@@ -26,7 +26,7 @@ class Hash(RootModel[StrictStr]):
 
 class BackendEvent(BaseModel):
     """
-    One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back). cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.
+    One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back; showdown at the first shadow difference of an experiment arm at the provisional tier, cause arm_single_difference, ADR-031 erratum E31.1). cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.
     """
 
     model_config = ConfigDict(
@@ -60,6 +60,7 @@ class BackendEvent(BaseModel):
         "consecutive_differences",
         "owner_decision",
         "operator_off",
+        "arm_single_difference",
     ]
     admission_hash: Hash | MISSING = MISSING
     """

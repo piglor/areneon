@@ -243,14 +243,17 @@ def _check_config(raw: dict[str, Any], config: RunConfig) -> None:
             _fail("a copy needs at least the config's selection.n_min pairs")
         if first["roots_after"] < selection["min_roots"]:
             _fail("a copy must leave at least the config's selection.min_roots roots")
-    elif first["kind"] == "none" and first["failed"] == "root_floor":
-        # A copy changes the distinct roots by at most one, so the floor can only fail when the
-        # members hold at most min_roots.
-        if len({m["root"] for m in raw["members"]}) > selection["min_roots"]:
-            _fail(
-                "a root_floor refusal needs the members to hold at most "
-                "the config's selection.min_roots roots"
-            )
+    # A copy changes the distinct roots by at most one, so the floor can only fail when the
+    # members hold at most min_roots.
+    elif (
+        first["kind"] == "none"
+        and first["failed"] == "root_floor"
+        and len({m["root"] for m in raw["members"]}) > selection["min_roots"]
+    ):
+        _fail(
+            "a root_floor refusal needs the members to hold at most "
+            "the config's selection.min_roots roots"
+        )
 
 
 def read_ladder_record(

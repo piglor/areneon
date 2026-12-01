@@ -1111,7 +1111,7 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "586555d2f376aaaa5f3aaa5c50757fdd8931b8b0",
+    "areneon-observe": "7879453479186c3201cd0db70ba07fb7611bc1fd",
     "areneon-observe-core": "10354b666c75affac6d4c1874a9c4c525e6b9e43"
   },
   "encoder_versions": {
@@ -1122,12 +1122,12 @@
     "probe-damage/2"
   ],
   "file_sha256": {
-    "Cargo.lock": "b3dd9cc1e53c1ab1438cf96d42efdc337e4d65ec8e4b57e2b690208187fab4e6",
+    "Cargo.lock": "ba69f3338d505dd75511c20a615499e6c30d7cfaa2e522dc7f423006fd4421e5",
     "Cargo.toml": "9731ae76f74742965f871b8f23c5c906c173db6a4bce8c27db0a5a1922f00c85",
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
   "format": "gen9championsvgc2026regmc",
-  "ninjask_commit": "63b789094ffb77dad98bc726834f3d4751279215",
+  "ninjask_commit": "4524805dcad89d6826b76458550b132f6c7f9196",
   "schema_version": 1,
   "showdown_pin": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 }
