@@ -35,15 +35,59 @@ class FieldId(RootModel[StrictStr]):
 
 
 class GroupId(
-    RootModel[Literal["active", "battle", "field", "roster", "seat_active", "seat_field", "seat_roster", "seat_side", "side"]]
+    RootModel[
+        Literal[
+            "active",
+            "battle",
+            "field",
+            "roster",
+            "seat_active",
+            "seat_field",
+            "seat_roster",
+            "seat_side",
+            "side",
+        ]
+    ]
 ):
-    root: Literal["active", "battle", "field", "roster", "seat_active", "seat_field", "seat_roster", "seat_side", "side"]
+    root: Literal[
+        "active",
+        "battle",
+        "field",
+        "roster",
+        "seat_active",
+        "seat_field",
+        "seat_roster",
+        "seat_side",
+        "side",
+    ]
 
 
 class VocabList(
-    RootModel[Literal["abilities", "conditions", "items", "moves", "species", "statuses", "terrains", "types", "weathers"]]
+    RootModel[
+        Literal[
+            "abilities",
+            "conditions",
+            "items",
+            "moves",
+            "species",
+            "statuses",
+            "terrains",
+            "types",
+            "weathers",
+        ]
+    ]
 ):
-    root: Literal["abilities", "conditions", "items", "moves", "species", "statuses", "terrains", "types", "weathers"]
+    root: Literal[
+        "abilities",
+        "conditions",
+        "items",
+        "moves",
+        "species",
+        "statuses",
+        "terrains",
+        "types",
+        "weathers",
+    ]
     """
     A list of the engine-data version 2 table.
     """
@@ -75,7 +119,16 @@ class CountDim(BaseModel):
     kind: Literal["count"]
     symbol: Symbol
     size: Annotated[StrictInt, Field(ge=1, le=64)]
-    source: Literal["players", "max_team_size", "picked_team_size", "active_per_side", "max_move_count", "stored_stat_ids", "boost_ids", "prng_words"]
+    source: Literal[
+        "players",
+        "max_team_size",
+        "picked_team_size",
+        "active_per_side",
+        "max_move_count",
+        "stored_stat_ids",
+        "boost_ids",
+        "prng_words",
+    ]
     """
     Where the size is read from (reader rule: it equals that value).
     """
@@ -154,7 +207,19 @@ class EngineSource(BaseModel):
     """
     A path into Battle.toJSON(): a root (battle, side, pokemon, active (the side's active Pokemon), field), then keys, [] (each array entry) and {} (each object value).
     """
-    read: Literal["value", "bool", "present", "id", "length", "pokemon_ref", "species_mega", "details_level", "details_shiny", "multi_hot", "opaque"]
+    read: Literal[
+        "value",
+        "bool",
+        "present",
+        "id",
+        "length",
+        "pokemon_ref",
+        "species_mega",
+        "details_level",
+        "details_shiny",
+        "multi_hot",
+        "opaque",
+    ]
     """
     How the value at the path becomes the integer: value (the integer), bool, present (the map entry or the array exists), id (a vocabulary index), length (an array's length), pokemon_ref (1 + the referred Pokemon's roster index, 0 none), species_mega (the forme's isMega), details_level and details_shiny (read from the details string), multi_hot (one flag per vocabulary id listed), opaque (the engine's own encoding, held as words).
     """
@@ -166,7 +231,14 @@ class DerivedSource(BaseModel):
     )
     kind: Literal["derived"]
     from_: Annotated[
-        Literal["world_facts", "shared_reader", "reducer", "reducer_history", "engine_request", "own_team"],
+        Literal[
+            "world_facts",
+            "shared_reader",
+            "reducer",
+            "reducer_history",
+            "engine_request",
+            "own_team",
+        ],
         Field(alias="from"),
     ]
     """
@@ -186,7 +258,9 @@ class Omitted(BaseModel):
     )
     level: Literal["battle", "side", "pokemon", "field", "move_slot", "effect"]
     key: Annotated[StrictStr, Field(max_length=64, min_length=1, pattern="^[A-Za-z]+$")]
-    reason: Literal["cosmetic", "derived", "not_in_format", "internal", "hidden_input", "reference"]
+    reason: Literal[
+        "cosmetic", "derived", "not_in_format", "internal", "hidden_input", "reference"
+    ]
     """
     cosmetic: display or bookkeeping only; derived: a function of held fields or engine data; not_in_format: a mechanic the format lacks; internal: the engine's own transient machinery; hidden_input: a team-building input held only through its effects; reference: a link to another object, held by index elsewhere.
     """
@@ -294,14 +368,22 @@ class ColumnMap(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    group: Literal["mon_cat", "mon_num", "field_cat", "field_num", "cand_cat", "cand_tok"]
+    group: Literal[
+        "mon_cat", "mon_num", "field_cat", "field_num", "cand_cat", "cand_tok"
+    ]
     column: Annotated[
         StrictStr, Field(max_length=96, min_length=1, pattern="^[a-z0-9_#*]+$")
     ]
     """
     A column name of the encoder's Layout; # stands for a number, * for an id.
     """
-    option: Literal["base", "candidate_matchup", "exact_volatiles", "history_facts", "recent_history"]
+    option: Literal[
+        "base",
+        "candidate_matchup",
+        "exact_volatiles",
+        "history_facts",
+        "recent_history",
+    ]
     """
     The encoder option that adds the column (base: every layout).
     """

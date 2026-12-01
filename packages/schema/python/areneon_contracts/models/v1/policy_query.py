@@ -161,7 +161,9 @@ class UnsupportedFeatureRow(BaseModel):
     move: Annotated[StrictInt, Field(ge=1, le=9)]
     target: Annotated[StrictInt, Field(ge=1, le=9)]
     mega: StrictBool
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
+    reason: Literal[
+        "query_kind", "random_effect", "scenario_rule_table", "history_unknown"
+    ]
 
 
 class Candidate(BaseModel):
@@ -281,7 +283,9 @@ class UnsupportedThreatRow(BaseModel):
     move: Annotated[
         StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
     ]
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
+    reason: Literal[
+        "query_kind", "random_effect", "scenario_rule_table", "history_unknown"
+    ]
 
 
 class ComputedSpeedRow(BaseModel):
@@ -329,7 +333,14 @@ class UnsupportedSpeedRow(BaseModel):
     """
     The opposing active's location number in a choice (move 1 1).
     """
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+    reason: Literal[
+        "query_kind",
+        "random_effect",
+        "scenario_rule_table",
+        "unqueueable",
+        "fractional_priority",
+        "history_unknown",
+    ]
 
 
 class ComputedOwnPriorityRow(BaseModel):
@@ -371,7 +382,14 @@ class UnsupportedOwnPriorityRow(BaseModel):
     slot: Annotated[StrictInt, Field(ge=0, le=3)]
     move: Annotated[StrictInt, Field(ge=1, le=9)]
     mega: StrictBool
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+    reason: Literal[
+        "query_kind",
+        "random_effect",
+        "scenario_rule_table",
+        "unqueueable",
+        "fractional_priority",
+        "history_unknown",
+    ]
 
 
 class ComputedFoePriorityRow(BaseModel):
@@ -412,7 +430,14 @@ class UnsupportedFoePriorityRow(BaseModel):
     move: Annotated[
         StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
     ]
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+    reason: Literal[
+        "query_kind",
+        "random_effect",
+        "scenario_rule_table",
+        "unqueueable",
+        "fractional_priority",
+        "history_unknown",
+    ]
 
 
 class SheetSource(BaseModel):
@@ -425,9 +450,21 @@ class SheetSource(BaseModel):
     )
     kind: Literal["engine-sheet", "belief", "revealed-only", "oracle-diagnostic"]
     hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
-    refusal: Literal["reader_flagged", "team_size", "species_not_in_prior", "forme_not_in_prior", "brought_exceeds_picked", "disguise_assignments_exceeded", "evidence_has_no_support", "legality_redraws_exhausted", "empty_distribution", "disguise_unsettled"] | MISSING = (
-        MISSING
-    )
+    refusal: (
+        Literal[
+            "reader_flagged",
+            "team_size",
+            "species_not_in_prior",
+            "forme_not_in_prior",
+            "brought_exceeds_picked",
+            "disguise_assignments_exceeded",
+            "evidence_has_no_support",
+            "legality_redraws_exhausted",
+            "empty_distribution",
+            "disguise_unsettled",
+        ]
+        | MISSING
+    ) = MISSING
 
 
 class SheetFieldSource(RootModel[Literal["sheet", "revealed", "predicted", "unknown"]]):
@@ -624,7 +661,9 @@ class UnsupportedOutcomeRow(BaseModel):
     """
     True for the one branch of a foe that has revealed no move: its move is the reviewed assumption, not a fact of the channel.
     """
-    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
+    reason: Literal[
+        "query_kind", "random_effect", "scenario_rule_table", "history_unknown"
+    ]
 
 
 class PokemonSet(BaseModel):
@@ -779,9 +818,21 @@ class CandidateFeatures(BaseModel):
     """
     probe-damage/3 only: one row per (own Pokemon and variant, opposing active, move the belief says the foe may hold), at most the reviewed per-foe cut of damaging moves, sorted by (own, mega false first, foe, move id). Never a move already in threats for that foe (a reader rule). Values on the assumed opponent set plus that move, not facts about the real opponent.
     """
-    belief_threats_refused: Literal["reader_flagged", "team_size", "species_not_in_prior", "forme_not_in_prior", "brought_exceeds_picked", "disguise_assignments_exceeded", "evidence_has_no_support", "legality_redraws_exhausted", "empty_distribution", "disguise_unsettled"] | MISSING = (
-        MISSING
-    )
+    belief_threats_refused: (
+        Literal[
+            "reader_flagged",
+            "team_size",
+            "species_not_in_prior",
+            "forme_not_in_prior",
+            "brought_exceeds_picked",
+            "disguise_assignments_exceeded",
+            "evidence_has_no_support",
+            "legality_redraws_exhausted",
+            "empty_distribution",
+            "disguise_unsettled",
+        ]
+        | MISSING
+    ) = MISSING
     """
     probe-damage/3 only, present exactly when the opponent belief was refused for this decision: the model's fixed refusal code. belief_threats is then empty (a reader rule), so a refusal is never read as a foe with no likely threats. Absent otherwise.
     """
@@ -808,9 +859,9 @@ class SampleSampling(BaseModel):
     """
     Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.
     """
-    truncation: Annotated[ThresholdTruncation | MISSING, Field(discriminator="kind")] = (
-        MISSING
-    )
+    truncation: Annotated[
+        ThresholdTruncation | MISSING, Field(discriminator="kind")
+    ] = MISSING
     """
     An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.
     """

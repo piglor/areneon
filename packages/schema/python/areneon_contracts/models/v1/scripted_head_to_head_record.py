@@ -130,9 +130,9 @@ class Plan(BaseModel):
     A game still running past this many turns is a tie.
     """
     latency_budget_ms: LatencyBudget
-    wall_time_cap_ms: Annotated[StrictInt | MISSING, Field(ge=1, le=9007199254740991)] = (
-        MISSING
-    )
+    wall_time_cap_ms: Annotated[
+        StrictInt | MISSING, Field(ge=1, le=9007199254740991)
+    ] = MISSING
     """
     Optional: the declared wall-clock cap of the run in milliseconds. A run that passes it is a gate failure and writes no record; a record that carries it finished inside it.
     """

@@ -96,9 +96,9 @@ class MemberOpponent(BaseModel):
     """
     The opponent's policy id as the Episodes' collection records name it: the frozen pair itself (self-play) or a scripted baseline, <name>@<commit>.
     """
-    member: Annotated[StrictStr | MISSING, Field(pattern="^(m|x)(0|[1-9][0-9]{0,8})$")] = (
-        MISSING
-    )
+    member: Annotated[
+        StrictStr | MISSING, Field(pattern="^(m|x)(0|[1-9][0-9]{0,8})$")
+    ] = MISSING
     """
     The opponent member's id, m<k> or x<k>.
     """
@@ -163,9 +163,9 @@ class Member(BaseModel):
     """
     Of those, games a policy forfeited.
     """
-    forfeit_causes: Annotated[list[ForfeitCauseCount] | MISSING, Field(min_length=1)] = (
-        MISSING
-    )
+    forfeit_causes: Annotated[
+        list[ForfeitCauseCount] | MISSING, Field(min_length=1)
+    ] = MISSING
     """
     Forfeits of this member's games by cause, sorted by cause, each once, each count at least 1; present exactly when forfeits is above 0; the counts sum to forfeits.
     """
@@ -224,9 +224,9 @@ class LeagueRunRecordV2(BaseModel):
     """
     Distinct games a policy forfeited: no Episodes, not training data.
     """
-    forfeit_causes: Annotated[list[ForfeitCauseCount] | MISSING, Field(min_length=1)] = (
-        MISSING
-    )
+    forfeit_causes: Annotated[
+        list[ForfeitCauseCount] | MISSING, Field(min_length=1)
+    ] = MISSING
     """
     Forfeits of distinct games by cause, sorted by cause, each cause once, each count at least 1; the counts sum to forfeits; present exactly when forfeits is above 0. Each cause is one some member has, and its count is at least the largest member count and at most the sum over the members.
     """

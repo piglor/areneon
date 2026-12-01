@@ -16,7 +16,13 @@ class ContractVersion(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    name: Literal["BattleObservation", "PolicyQuery", "PolicyReply", "PreviewObservation", "Recommendation"]
+    name: Literal[
+        "BattleObservation",
+        "PolicyQuery",
+        "PolicyReply",
+        "PreviewObservation",
+        "Recommendation",
+    ]
     schema_version: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
     schema_sha256: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
     """

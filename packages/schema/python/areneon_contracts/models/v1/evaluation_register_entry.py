@@ -458,7 +458,15 @@ class IncidentEntry(BaseModel):
     """
     The set.
     """
-    cause: Literal["budget_exceeded", "l2a_failed", "plan_deviation", "run_not_registered", "sealed_artifact_read", "sealed_result_misused", "sealed_team_committed"]
+    cause: Literal[
+        "budget_exceeded",
+        "l2a_failed",
+        "plan_deviation",
+        "run_not_registered",
+        "sealed_artifact_read",
+        "sealed_result_misused",
+        "sealed_team_committed",
+    ]
     description: Annotated[StrictStr, Field(max_length=2000, min_length=1)]
     affected_candidates: Annotated[list[AffectedCandidate], Field(max_length=4096)]
     """
@@ -519,7 +527,12 @@ class EvaluationRegisterEntry(
     ]
 ):
     root: Annotated[
-        SetCommitmentEntry | PlanRegistrationEntry | RunOutcomeEntry | L2aRecheckEntry | IncidentEntry | SetRetirementEntry,
+        SetCommitmentEntry
+        | PlanRegistrationEntry
+        | RunOutcomeEntry
+        | L2aRecheckEntry
+        | IncidentEntry
+        | SetRetirementEntry,
         Field(discriminator="kind", title="EvaluationRegisterEntry"),
     ]
     """

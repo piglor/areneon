@@ -68,7 +68,14 @@ class Recommendation(BaseModel):
     """
     From receipt of the request to the choice being ready.
     """
-    deadline_outcome: Literal["in_budget", "fallback_timeout", "fallback_error", "fallback_invalid", "skipped_low_budget", "last_resort_default"]
+    deadline_outcome: Literal[
+        "in_budget",
+        "fallback_timeout",
+        "fallback_error",
+        "fallback_invalid",
+        "skipped_low_budget",
+        "last_resort_default",
+    ]
     """
     How the submitted choice came about (#678 §3).
     """
