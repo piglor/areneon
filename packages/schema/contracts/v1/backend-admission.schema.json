@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:areneon:schema:contracts:v1:backend-admission",
   "title": "BackendAdmission",
-  "description": "The admission ledger of one non-Showdown backend version (ADR-030 common rules 2, 4 and 7; ADR-028 section 5): which entities (species forme, move, ability, item, status, volatile, weather, terrain, field and side condition, query kind) it may answer for training games, from byte-equal comparisons with the pinned engine (the oracle). Per entity and corpus: the items it was present in, the items whose answer read it (exercising), how many of those were equal, and the items with a difference. Nothing is admitted without one fresh corpus of at least 200,000 distinct items (a fresh corpus holds each item once) (both levels; ADR-030 step 3 gate 3, ADR-028 section 5) or with a count mismatch in any corpus. An entity is admitted only with at least 20 exercising items of the FRESH corpus, all equal, no difference in any corpus, and no revocation; the fresh corpus's seed is SHA-256 over the JCS of {backend_commit, backend_format, purpose: differential-fresh/1}, so it cannot exist before the backend version is frozen, and regression (debugging) and shadow corpora never count as admission evidence. Entities are not scoped by query kind, so each lists per query kind its co-exercised fresh items; a query routes to the backend only if each entity was co-exercised at least 5 times, all equal, with the query's kind. Every corpus names its draw pool, a hash of its content (the sorted item keys) and a hash of its tally. Pairs of admitted entities present together in at least 1 in 10^4 fresh items are listed and admitted only with at least 5 co-exercised items, all equal; a listed pair that is not admitted routes to the engine. Bound to one showdown_commit: a ledger of another pin is refused, so every query routes to the engine. Integers only; its RFC 8785 SHA-256 is admission_hash. Reader rules (sorted and unique lists, the recomputed admission, the fresh seed) are in both readers.",
+  "description": "The admission ledger of one non-Showdown backend version (ADR-030 common rules 2, 4 and 7; ADR-028 section 5): which entities (species forme, move, ability, item, status, volatile, weather, terrain, field and side condition, query kind) it may answer for training games, from byte-equal comparisons with the pinned engine (the oracle). Per entity and corpus: the items it was present in, the items whose answer read it (exercising), how many of those were equal, and the items with a difference. Nothing is admitted without one fresh corpus of at least 200,000 distinct items (a fresh corpus holds each item once) (both levels; ADR-030 step 3 gate 3, ADR-028 section 5) or with a count mismatch in any corpus. An entity is admitted only with at least 20 exercising items of the FRESH corpus, all equal, no difference in any corpus, and no revocation; the fresh corpus's seed is SHA-256 over the JCS of {backend_commit, backend_format, purpose: differential-fresh/1}, so it cannot exist before the backend version is frozen, and regression (debugging) and shadow corpora never count as admission evidence. Entities are not scoped by query kind, so each lists per query kind its co-exercised fresh items; a query routes to the backend only if each entity was co-exercised at least 5 times, all equal, with the query's kind. Every corpus names its draw pool, a hash of its content (the sorted item keys) and a hash of its tally. Pairs of admitted entities present together in at least 1 in 10^4 fresh items are listed and admitted only with at least 5 co-exercised items, all equal; a listed pair that is not admitted routes to the engine. Bound to one showdown_commit: a ledger of another pin is refused, so every query routes to the engine. Battle-step ledgers also carry a tier, per-corpus battles and three audits (ADR-031 section 2; a minor change within v1): admission there also needs the tier's fresh battles and the three audits. Integers only; its RFC 8785 SHA-256 is admission_hash. Reader rules (sorted and unique lists, the recomputed admission, the fresh seed) are in both readers.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -73,6 +73,21 @@
       "maxItems": 65536,
       "items": {
         "$ref": "#/$defs/Revoked"
+      }
+    },
+    "tier": {
+      "description": "Battle-step ledgers only (ADR-031 section 2): provisional admits from a fresh corpus of at least 20,000 battles (measurement milestones and labelled experiment arms; ADR-028's interaction classes waived), full from at least 200,000 (classes required); the item floor stays. Required at the battle-step level, absent at the query level (reader rules).",
+      "enum": [
+        "provisional",
+        "full"
+      ]
+    },
+    "audits": {
+      "description": "Battle-step ledgers only: the sorted SHA-256 attestation hashes of the targeted scenario corpus, the hint-site audit and the sort-site audit (reader rule: sorted and unique; admission needs exactly three).",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/Hash"
       }
     }
   },
@@ -180,6 +195,10 @@
         },
         "count_mismatches": {
           "description": "Batches the backend returned another number of outcomes than inputs for (reader rule: any one admits nothing).",
+          "$ref": "#/$defs/Count"
+        },
+        "battles": {
+          "description": "Battle-step ledgers only: the battles of the corpus (each item is a step; reader rules: required at that level, at least one and at most one per item). The tier's minimum counts the fresh corpus's battles.",
           "$ref": "#/$defs/Count"
         }
       }
