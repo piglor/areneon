@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Engine } from "../src/engine.ts";
@@ -70,6 +73,15 @@ describe("the process transport", () => {
     await p.exited();
     // A process object that never started a child has nothing to wait for.
     expect(p.alive).toBe(false);
+  });
+
+  it("keeps a process that only awaits exited() alive until the child is reaped (no unsettled await)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "exited-"));
+    const script = join(dir, "wait.mjs");
+    const module = fileURLToPath(new URL("../src/native-probe-process.ts", import.meta.url));
+    writeFileSync(script, `import { NativeProbeProcess } from ${JSON.stringify(module)};\nconst p = new NativeProbeProcess({ bin: ${JSON.stringify(FAKE)}, dex: "unused" });\np.request(Buffer.from('{"op":"batch","queries":[]}'));\np.close();\nawait p.exited();\nconsole.log("reaped");\n`);
+    const out = execFileSync(process.execPath, [script], { env: { ...process.env, FAKE_MODE: "plain" }, encoding: "utf8" });
+    expect(out.trim()).toBe("reaped");
   });
 
   it("gives a child that names an environment only the allowlisted variables and the named ones", () => {

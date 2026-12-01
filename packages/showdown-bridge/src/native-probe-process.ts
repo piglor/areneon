@@ -190,6 +190,9 @@ export class NativeProbeProcess {
     this.#fdIn = -1;
     this.#fdOut = -1;
     try {
+      // The child was unref'd so that a forgotten server cannot keep the process alive; a caller that waits for `exited()` needs the loop to
+      // stay alive until the child is gone (an await with nothing else pending ends the process with exit code 13).
+      this.#child?.ref();
       this.#child?.kill("SIGTERM");
     } catch {
       // already gone
