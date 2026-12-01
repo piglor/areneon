@@ -86,8 +86,11 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/empty-after-pin-bump": empty(),
       "backend-admission/shadow-revoked": shadowRevoked(),
       "backend-admission/battle-step-provisional": battleStep(),
+      "backend-admission/battle-step-actor-mix": change(battleStep, (c) => (c.corpora[1].actor_mix = ["policy:" + "ab".repeat(32), "random-legal@v1", "uniform-all"])),
     },
     invalid: {
+      "backend-admission/actor-mix-bad-id": change(battleStep, (c) => (c.corpora[1].actor_mix = ["uniform all"])),
+      "backend-admission/actor-mix-empty": change(battleStep, (c) => (c.corpora[1].actor_mix = [])),
       "backend-admission/extra-field": change(admitted, (c) => (c.note = "x")),
       "backend-admission/fractional-count": change(admitted, (c) => (entity(c, "kind:damage").counts[0].present = 1.5)),
       "backend-admission/unknown-corpus-kind": change(admitted, (c) => (c.corpora[0].kind = "debug")),
@@ -132,6 +135,8 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/full-short-battles": change(battleStep, (c) => (c.tier = "full")),
       "backend-admission/two-audits": change(battleStep, (c) => c.audits.pop()),
       "backend-admission/unsorted-audits": change(battleStep, (c) => c.audits.reverse()),
+      "backend-admission/unsorted-actor-mix": change(battleStep, (c) => (c.corpora[1].actor_mix = ["uniform-all", "random-legal@v1"])),
+      "backend-admission/query-level-actor-mix": change(admitted, (c) => (c.corpora[1].actor_mix = ["uniform-all"])),
       "backend-admission/query-level-tier": change(admitted, (c) => (c.tier = "provisional")),
       "backend-admission/rare-pair": change(admitted, (c) => {
         c.corpora[1].items = 400_000;

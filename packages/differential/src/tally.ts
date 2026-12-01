@@ -17,6 +17,8 @@ export interface CorpusSpec {
   pool: string;
   /** The battles of a battle-step corpus (each item is a step; ADR-031 section 2's tiers count battles). Absent at the query level. */
   battles?: number;
+  /** The policy ids of the actors that played a battle-step corpus, sorted and unique (ADR-031 erratum E31-1). Absent when not declared. */
+  actor_mix?: readonly string[];
 }
 
 export interface EntityTally {

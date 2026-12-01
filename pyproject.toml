@@ -7,12 +7,12 @@ license = "Apache-2.0"
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.1",
+    "ruff==0.17.6",
     "mypy==2.4.0",
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pyyaml==6.0.3",
-    "hypothesis==6.170.5",
+    "hypothesis==6.170.22",
     "pre-commit>=4",
     "datamodel-code-generator==0.85.0",
     "types-jsonschema==4.26.0.20261006",
@@ -55,7 +55,12 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "PT"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["scripts", "tests", "packages/schema/python/areneon_contracts", "ml/areneon_ml"]
+files = ["scripts", "tests", "packages/schema/python/areneon_contracts", "packages/native-engine-bridge/python", "ml/areneon_ml"]
+
+[[tool.mypy.overrides]]
+# The vendored fork's module is built by `make ninjask` and is not installed in this environment.
+module = ["ninjask", "ninjask.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 # The measured code, for `coverage report` over the combined data of the CI shards (#1601); a pytest `--cov=` option

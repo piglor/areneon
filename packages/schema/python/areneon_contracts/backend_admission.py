@@ -16,10 +16,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
-from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
+from jsonschema import Draft202012Validator
+
+from areneon_contracts.contracts import ContractError, jcs, schema, sha256_hex, validate
 
 N_EXERCISED = 20
 N_PAIR = 5
@@ -29,6 +33,8 @@ MIN_FRESH_ITEMS = {"mechanics-query": 200_000, "battle-step": 200_000}
 # A battle-step ledger's tier (ADR-031 section 2) needs this many fresh battles and three audits.
 FRESH_BATTLES = {"provisional": 20_000, "full": 200_000}
 AUDITS_REQUIRED = 3
+# routing_format 2 routes on entity admission only (ADR-031 erratum E31.1).
+ENTITY_ROUTING = 2
 
 
 class AdmissionError(ValueError):
@@ -174,8 +180,14 @@ def _evidence_holds(ledger: dict[str, Any]) -> bool:
 def _check_tier(ledger: dict[str, Any]) -> None:
     corpora = ledger["corpora"]
     if ledger["level"] == "mechanics-query":
-        if "tier" in ledger or "audits" in ledger or any("battles" in c for c in corpora):
-            raise AdmissionError("only a battle-step ledger carries a tier, audits and battles")
+        if (
+            "tier" in ledger
+            or "audits" in ledger
+            or any("battles" in c or "actor_mix" in c for c in corpora)
+        ):
+            raise AdmissionError(
+                "only a battle-step ledger carries a tier, audits, battles and an actor mix"
+            )
         return
     if "tier" not in ledger:
         raise AdmissionError("a battle-step ledger names its tier")
@@ -185,6 +197,30 @@ def _check_tier(ledger: dict[str, Any]) -> None:
         raise AdmissionError("a corpus holds at least one battle and at most one battle per item")
     if not _sorted_unique(ledger.get("audits", [])):
         raise AdmissionError("audits must be sorted by hash and unique")
+    if any(not _sorted_unique(c.get("actor_mix", [])) for c in corpora):
+        raise AdmissionError("actor_mix must be sorted and unique")
+
+
+def check_routing(
+    ledger: dict[str, Any], *, routing_format: int, tier: str, experiment_arm: bool
+) -> None:
+    """The loop driver's check of a run's declared routing against its root ledger (ADR-031
+    erratum E31.1); the TS ``checkRouting`` refuses the same runs."""
+    if ledger["level"] != "battle-step":
+        raise AdmissionError("native routing needs a battle-step ledger")
+    if ledger.get("tier") != tier:
+        raise AdmissionError(f"the run declares tier {tier} and its ledger is {ledger.get('tier')}")
+    if routing_format != ENTITY_ROUTING or experiment_arm:
+        return
+    if tier == "provisional":
+        raise AdmissionError("routing_format 2 on a provisional ledger needs an experiment arm")
+    fresh = next((c for c in ledger["corpora"] if c["kind"] == "fresh"), None)
+    mix = [] if fresh is None else fresh.get("actor_mix", [])
+    if not any(m.startswith("policy:") for m in mix):
+        raise AdmissionError(
+            "routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix"
+            " names a learned pair (a policy: id)"
+        )
 
 
 def _check_pairs(pairs: list[dict[str, Any]], admitted: set[str], fresh_items: int) -> None:
@@ -206,10 +242,62 @@ def _check_pairs(pairs: list[dict[str, Any]], admitted: set[str], fresh_items: i
             raise AdmissionError("a pair's admitted flag must equal the recomputed admission")
 
 
+_PAIR_KEYS = frozenset({"a", "b", "co_present", "co_exercised", "co_equal", "admitted"})
+_PAIR_COUNTS = ("co_present", "co_exercised", "co_equal")
+
+
+@cache
+def _pair_validator() -> Draft202012Validator:
+    return Draft202012Validator(
+        {"$defs": schema("backend-admission")["$defs"], "$ref": "#/$defs/Pair"}
+    )
+
+
+def _validate_pairs(pairs: list[Any]) -> None:
+    """The schema's verdict on ``pairs`` at the size of a real ledger (575k rows).
+
+    jsonschema takes about 200 microseconds a row, so the rows go through a check that accepts
+    only what the schema's ``Pair`` definition certainly accepts (read from the schema, not
+    copied); any row it does not accept is given to the schema itself, which names the fault.
+    """
+    defs = schema("backend-admission")["$defs"]
+    entity = defs["EntityId"]
+    pattern = re.compile(entity["pattern"])
+    low, high = entity["minLength"], entity["maxLength"]
+    top = defs["Count"]["maximum"]
+    for row in pairs:
+        if (
+            type(row) is dict
+            and row.keys() == _PAIR_KEYS
+            and type(row["admitted"]) is bool
+            and all(type(row[k]) is int and 0 <= row[k] <= top for k in _PAIR_COUNTS)
+            and all(
+                type(row[k]) is str and low <= len(row[k]) <= high and pattern.fullmatch(row[k])
+                for k in ("a", "b")
+            )
+        ):
+            continue
+        errors = sorted(_pair_validator().iter_errors(row), key=lambda e: e.message)
+        found = "; ".join(e.message for e in errors) or "a pair is malformed"
+        raise ContractError(f"backend-admission v1: /pairs {found}")
+
+
+def _validate_ledger(value: object) -> None:
+    """The schema, with the pairs (most of a real ledger) checked by ``_validate_pairs``."""
+    if isinstance(value, dict) and isinstance(value.get("pairs"), list):
+        pairs = value["pairs"]
+        if len(pairs) > schema("backend-admission")["properties"]["pairs"]["maxItems"]:
+            raise ContractError("backend-admission v1: /pairs has too many items")
+        validate("backend-admission", {**value, "pairs": []})
+        _validate_pairs(pairs)
+        return
+    validate("backend-admission", value)
+
+
 def read_backend_admission(value: object, showdown_commit: str) -> dict[str, Any]:
     """Read a ledger at the pin ``showdown_commit``: the schema, then every recomputed rule."""
     try:
-        validate("backend-admission", value)
+        _validate_ledger(value)
     except ContractError as exc:
         raise AdmissionError(str(exc)) from exc
     ledger: dict[str, Any] = value  # type: ignore[assignment]

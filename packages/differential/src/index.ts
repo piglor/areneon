@@ -19,6 +19,8 @@ export {
   admits,
   admitsPair,
   buildLedger,
+  checkRouting,
+  freshExercisedOf,
   evidenceHolds,
   FRESH_PURPOSE,
   freshCorpus,
@@ -35,7 +37,7 @@ export {
   verifyLedger,
   withCorpus,
 } from "./admission.ts";
-export type { BackendAdmission, BackendIdentity, LedgerInput, Refusal } from "./admission.ts";
+export type { BackendAdmission, BackendIdentity, LedgerInput, Refusal, RoutingEvidence, RoutingPolicy } from "./admission.ts";
 export { admissionLines, readAdmissionLines } from "./admission-lines.ts";
 export { LEVEL_1_RULE, LEVEL_2_RULE, SHADOW_PURPOSE, ShadowDivergence, shadowCheck, shadowKey, shadowSample, shadowSize } from "./shadow.ts";
 export type { SizeRule } from "./shadow.ts";
@@ -45,3 +47,5 @@ export { differentialReport, HARNESS_FORMAT, LISTED_DIFFERENCES, renderReport } 
 export type { CorpusSummary, DifferentialReport, EntitySummary } from "./report.ts";
 
 export { type BackendEvent, BackendEventError, backendEventLogText, checkClearHeads, GENESIS as BACKEND_EVENT_GENESIS, lineHash as backendEventHash, logHead as backendEventHead, readBackendEventLog, readBackendEvents, unclearedTaints } from "./backend-event.ts";
+export { checkRoutingForm, readRoutingForm, routingForm, routingFormLines, routingView } from "./routing-form.ts";
+export type { RoutingCorpus, RoutingEntity, RoutingForm, RoutingView } from "./routing-form.ts";

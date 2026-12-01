@@ -311,3 +311,46 @@ def test_no_taint_changes_nothing() -> None:
         graph().classify(h("A3"), h("B1")).label
         == tainted_graph("A1").classify(h("A3"), h("B1")).label
     )
+
+
+def native(tier: str | None, routing_format: int | None = None) -> tuple[dict[str, Any], ...]:
+    simulator: dict[str, Any] = {
+        "kind": "battle-native",
+        "backend_format": 1,
+        "backend_commit": "1" * 40,
+        "admission_hash": "a" * 64,
+    }
+    if tier is not None:
+        simulator["tier"] = tier
+    if routing_format is not None:
+        simulator["routing_format"] = routing_format
+    return (simulator,)
+
+
+def native_graph(tier: str | None, routing_format: int | None = None) -> ProvenanceGraph:
+    """A1's games were played on a native simulator; A2 and A3 descend from A1."""
+    records = [
+        replace(r, simulators=native(tier, routing_format)) if r.lineage_id == "A1" else r
+        for r in RECORDS
+    ]
+    return ProvenanceGraph(records, SOURCES)
+
+
+def test_adoption_refuses_a_provisional_tier_native_simulator_in_the_ancestry() -> None:
+    # ADR-031 erratum E31.1 item 4: only the records are read.
+    for tier in ("provisional", None):  # an absent tier is not proof of the full one
+        g = native_graph(tier, 2)
+        assert g.provisional_ancestry(h("A3")) == (h("A1"),)
+        for descendant in ("A1", "A2", "A3", "E"):
+            with pytest.raises(ProvenanceError, match="provisional-tier native simulator"):
+                g.assert_adoptable(h(descendant))
+        for clean in ("A0", "B1", "C0"):
+            g.assert_adoptable(h(clean))
+            assert g.provisional_ancestry(h(clean)) == ()
+
+
+def test_adoption_takes_a_full_tier_native_simulator_either_routing_format() -> None:
+    for routing_format in (None, 1, 2):
+        g = native_graph("full", routing_format)
+        assert g.provisional_ancestry(h("A3")) == ()
+        g.assert_adoptable(h("A3"))

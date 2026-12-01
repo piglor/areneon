@@ -75,6 +75,12 @@ describe("the backend event log", () => {
     expect(() => readBackendEvents(make())).toThrow(BackendEventError);
     expect(() => readBackendEvents(make())).toThrow(message);
   });
+  it("takes arm_single_difference on a mode event to Showdown only (E31.1)", () => {
+    expect(readBackendEvents(withChange(2, { cause: "arm_single_difference" }))).toHaveLength(4);
+    expect(() => readBackendEvents(withChange(2, { cause: "arm_single_difference", backend_mode: "native" }))).toThrow("switches to showdown");
+    expect(() => readBackendEvents(withChange(0, { cause: "arm_single_difference" }))).toThrow("does not take that cause");
+    expect(() => readBackendEvents(withChange(1, { cause: "arm_single_difference" }))).toThrow("does not take that cause");
+  });
   it("allows a mode switch by the owner to native", () => {
     expect(readBackendEvents(withChange(2, { cause: "owner_decision", backend_mode: "native" }))).toHaveLength(4);
   });
