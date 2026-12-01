@@ -62,8 +62,15 @@ export function readPairIdentity(runDir: string, generation: number, member: str
     const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
     throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);
   }
-  const found = JSON.parse(out) as PairIdentity;
+  let found: PairIdentity;
+  try {
+    found = JSON.parse(out) as PairIdentity;
+  } catch {
+    throw new PairError("the pair identity the run gave is not JSON");
+  }
   const ok =
+    typeof found === "object" &&
+    found !== null &&
     typeof found.generation === "number" &&
     found.generation === generation &&
     HEX64.test(found.checkpoints?.battle ?? "") &&
