@@ -788,6 +788,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       c.sheet_regimes = { ...sheetRegimes };
       change(c);
     });
+  // ADR-031 erratum E31.1: the native battle backend entry and the experiment arm flag.
+  const nativeBackend = { kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a"), routing_format: 2, tier: "provisional" };
+  const nativeBackendWith = (entry: Record<string, unknown>, arm: boolean | undefined) =>
+    runConfigWith((c) => {
+      runSection(c, "generation").backends = [entry];
+      if (arm !== undefined) c.experiment_arm = arm;
+    });
   const openManifest = { ...record.manifest, format_id: sheetRegimes.open_format, format_rules_hash: hexOf("d") };
   const gameManifests = [record.manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1));
   const sheetRunConfigHash = await runConfigHash(sheetRegimesWith(() => undefined) as unknown as TrainingRunConfig);
@@ -1157,6 +1164,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/damage-aware": damageRun,
     "league-run-record/sheet-regimes": sheetLeagueRun,
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
+    "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
+    "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
+    "training-run-config/native-backend-format-1": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a"), tier: "provisional" }, undefined),
     "checkpoint-record/game-manifests": recordWith((r) => (r.game_manifests = gameManifests)),
     "league-run-record/damage-aware-refusals": damageEntryWith((e) => (e.counts = { ...baselineCounts, probe_refusals: 4 })),
     "league-run-record/mixed-causes": leagueRunWith((r) => {
@@ -1298,6 +1308,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
     "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = GOLDEN_FORMAT)),
+    "training-run-config/native-backend-provisional-format-2": nativeBackendWith(nativeBackend, undefined),
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
@@ -1591,6 +1602,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/simulators-unknown-tier": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], tier: "partial" }])),
     "checkpoint-record/simulators-unknown-routing-format": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], routing_format: 3 }])),
     "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
+    "training-run-config/native-backend-unknown-tier": nativeBackendWith({ ...nativeBackend, tier: "gold" }, true),
+    "training-run-config/native-backend-no-tier": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a") }, true),
+    "training-run-config/native-backend-unknown-routing-format": nativeBackendWith({ ...nativeBackend, routing_format: 3 }, true),
+    "training-run-config/experiment-arm-false": nativeBackendWith(nativeBackend, false),
     "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
     "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
     "league-run-record/regimes-extra-field": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 4, other: 0 })),

@@ -131,7 +131,7 @@ const corpusOf = (t: CorpusTally): Corpus => ({
   distinct_items: t.seen.size,
   count_mismatches: t.count_mismatches,
   ...(t.spec.battles === undefined ? {} : { battles: t.spec.battles }),
-  ...(t.spec.actor_mix === undefined ? {} : { actor_mix: [...t.spec.actor_mix] }),
+  ...(t.spec.actor_mix === undefined ? {} : { actor_mix: [...t.spec.actor_mix] as [string, ...string[]] }),
 });
 
 /** Per entity, per query kind, the fresh items that exercised it with that kind (from the fresh tally's pairs, read once). */
