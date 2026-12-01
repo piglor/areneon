@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -161,3 +162,25 @@ def test_scope_files_have_code_owners() -> None:
 def test_replay_view_coverage_includes_its_web_scripts() -> None:
     result = pr(["packages/leaf/src/a.ts"])
     assert "packages/leaf/web/**/*.cjs" in result["ts_cov"].split()
+
+
+def test_a_relative_source_import_is_a_dependency(tmp_path: Path) -> None:
+    for name in ("lib", "user", "other"):
+        (tmp_path / "packages" / name / "test").mkdir(parents=True)
+        (tmp_path / "packages" / name / "package.json").write_text(
+            json.dumps({"name": f"@areneon/{name}"})
+        )
+    (tmp_path / "packages/user/test/a.test.ts").write_text(
+        'import { x } from "../../lib/src/x.ts";\n'
+    )
+    graph = ci_scope.workspace(tmp_path)
+    assert graph["user"] == {"lib"}
+    assert graph["other"] == set()
+    assert ci_scope.dependents({"lib"}, graph) == {"lib", "user"}
+    result = ci_scope.decide("pull_request", "x", ["packages/lib/src/x.ts"], graph)
+    assert result["ts_args"] == "packages/lib/ packages/user/"
+
+
+def test_real_opponent_model_tests_count_as_dependents_of_the_bridge() -> None:
+    graph = ci_scope.workspace()
+    assert "opponent-model" in ci_scope.dependents({"showdown-bridge"}, graph)
