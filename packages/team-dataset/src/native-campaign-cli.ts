@@ -25,7 +25,7 @@ import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEn
 import { armPool } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { PAIR_MIXES, pairActorFactory, readPairIdentity } from "./native-campaign-pair.ts";
+import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
 import { auditHashes, type CampaignBattle, battleVerifier, campaignBattle, CampaignError, type CampaignSource, campaignLedger, campaignSeed, ledgerCounts } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -49,6 +49,7 @@ const OPTIONS = {
   // one), the Python that runs the policy worker and the engine-data table the pair's checkpoints were made for.
   "pair-run-dir": { type: "string" },
   "pair-generation": { type: "string" },
+  "pair-member": { type: "string" },
   "pair-python": { type: "string" },
   "pair-engine-data": { type: "string" },
 } as const;
@@ -199,7 +200,10 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
-  const pair = pairDir === undefined ? undefined : readPairIdentity(pairDir, values["pair-generation"] === undefined ? undefined : count("pair-generation", values["pair-generation"], 0));
+  // The generation and the member are named, never "the newest": a run that advances must not change what a resumed shard was drawn from.
+  if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-member"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation, --pair-member and --pair-python");
+  const pair = pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string);
+  if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {
@@ -210,8 +214,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
     // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the pair mix starts none.
-    const worker = pair === undefined ? undefined : await pairWorker(engine, values, pair);
+    let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
+      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
       const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
         const t0 = performance.now();
         if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
@@ -252,11 +257,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
 }
 
 /** The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. */
-async function pairWorker(engine: Engine, values: Values, pair: NonNullable<CampaignSource["actor_mix"]>["pair"] & object): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
-  const runDir = values["pair-run-dir"] as string;
-  const python = values["pair-python"];
-  if (python === undefined) throw new CampaignUsageError("--pair-python is required with --pair-run-dir");
-  const dataFile = values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
+export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
+  const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
   const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
   const setup = pairFeatureSetup(engine, config);
   const client = frozenPairClient({
@@ -270,10 +272,15 @@ async function pairWorker(engine: Engine, values: Values, pair: NonNullable<Camp
     handshake_timeout_ms: config.generation.handshake_timeout_ms,
     ...(setup === undefined ? {} : { features: setup.statement }),
   });
-  await client.start();
+  try {
+    await client.start();
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
   return {
     beginGame: () => client.beginGame(),
-    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), known_synthetic }),
+    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), known_synthetic }),
     close: () => client.close(),
   };
 }

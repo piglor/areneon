@@ -1,8 +1,7 @@
 // The campaign's learned-pair mix (#1607, ADR-031 section 2: "a frozen pair's sampled play" among the corpus actors; ADR-031 erratum E31.1
-// asks for the main lineage's play in the full-tier corpus). A run's newest committed generation is read (read-only: its manifest and
-// records, never a write), its pair is played in sample mode behind a worker by `policyActor`, and the mix is recorded in the shards' source.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// asks for the main lineage's play in the full-tier corpus). A run's named generation and member are read by the progress evaluation's
+// rules (verified, read only), its pair is played in sample mode behind a worker by `policyActor`, and the mix is recorded in the shards' source.
+import { execFileSync } from "node:child_process";
 import {
   type Actor,
   type Engine,
@@ -11,8 +10,8 @@ import {
   type PokemonSet,
   type SyntheticTeamHashes,
   battleClass,
+  type PlaySettings,
   policyActor,
-  policyId,
   resolveFormat,
   stampTeam,
   teamHash,
@@ -23,7 +22,7 @@ import { FRESH_MIXES } from "./differential-battle.ts";
 
 type Seat = "p1" | "p2";
 
-/** The mixes of a corpus with the learned pair: battle `i` takes them in turn (the first three keep the draws they had). */
+/** The mixes of a corpus with the learned pair: battle `i` takes them in turn (only battles 0 to 2 keep the draws of a three-mix corpus). */
 export const PAIR_MIXES: readonly FreshMix[] = [...FRESH_MIXES, "pair"];
 
 /** Who the pair is: enough to name it again, never a path. */
@@ -31,10 +30,14 @@ export interface PairIdentity {
   lineage_id: string;
   run_config_hash: string;
   generation: number;
-  member: string;
+  member: string | null;
   checkpoints: { preview: string; battle: string };
   encoder_version: string;
-  /** The policy id of the pair's sampled play (`policyId(pair, "sample", {}, features)`). */
+  /** The run's candidate feature set hash (absent in the policy id when null). */
+  features_hash: string | null;
+  /** The run's `generation.play` (null: temperature 1). */
+  play: { temperature_ppm: number } | null;
+  /** The policy id of the pair's sampled play, exactly the loop's (`areneon_ml.loop.records.policy_id`). */
   policy_id: string;
   mode: "sample";
 }
@@ -43,40 +46,34 @@ export class PairError extends Error {
   override name = "PairError";
 }
 
-const json = (path: string): Record<string, unknown> => {
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-  } catch {
-    throw new PairError("a run file of the pair cannot be read");
-  }
-};
+const HEX64 = /^[0-9a-f]{64}$/;
 
-/** The pair of a run's generation (default: the newest committed one), from its manifest and records. Reads only. */
-export function readPairIdentity(runDir: string, generation?: number): PairIdentity {
-  const gens = existsSync(join(runDir, "generations")) ? readdirSync(join(runDir, "generations")).flatMap((n) => (/^g\d{6}$/.test(n) && existsSync(join(runDir, "generations", n, "manifest.json")) ? [Number(n.slice(1))] : [])) : [];
-  const chosen = generation ?? Math.max(-1, ...gens);
-  if (!gens.includes(chosen)) throw new PairError(`the run has no committed generation ${generation ?? "(none at all)"}`);
-  const gdir = join(runDir, "generations", `g${String(chosen).padStart(6, "0")}`);
-  const manifest = json(join(gdir, "manifest.json"));
-  const members = manifest.members as Record<string, { checkpoints: { preview: string; battle: string } }> | undefined;
-  const member = members === undefined ? undefined : members.m0 !== undefined ? "m0" : Object.keys(members).length === 1 ? Object.keys(members)[0] : undefined;
-  const checkpoints = member === undefined ? (manifest.checkpoints as { preview: string; battle: string } | undefined) : members?.[member]?.checkpoints;
-  if (checkpoints === undefined) throw new PairError("the generation's manifest names no pair");
-  const recordsDir = member === undefined ? join(gdir, "records") : join(gdir, "members", member, "records");
-  const battle = json(join(recordsDir, "battle.json"));
-  const config = json(join(runDir, "run-config.json"));
-  const options = ((config.model as { encoder?: { options?: { candidate_features?: { feature_set_hash?: string } } } } | undefined)?.encoder?.options) ?? {};
-  const features = options.candidate_features?.feature_set_hash;
-  return {
-    lineage_id: String(battle.lineage_id ?? config.lineage_id),
-    run_config_hash: String(manifest.run_config_hash ?? battle.run_config_hash),
-    generation: chosen,
-    member: member ?? "",
-    checkpoints: { preview: checkpoints.preview, battle: checkpoints.battle },
-    encoder_version: String(battle.encoder_version),
-    policy_id: policyId(checkpoints, "sample", {}, features),
-    mode: "sample",
-  };
+/**
+ * The pair of a run's committed generation, read by the progress evaluation's own rules in Python (`areneon_ml.loop.pair_identity`):
+ * the generation's manifest verified against its files, the run config hash, both checkpoint records synthetic and naming the
+ * manifest's checkpoints, a pair that reads no opponent sheet. Nothing under the run directory is written. `python` is the
+ * interpreter of the policy worker (an environment with `areneon_ml`).
+ */
+export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string): PairIdentity {
+  let out: string;
+  try {
+    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
+  } catch (error) {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
+    throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);
+  }
+  const found = JSON.parse(out) as PairIdentity;
+  const ok =
+    typeof found.generation === "number" &&
+    found.generation === generation &&
+    HEX64.test(found.checkpoints?.battle ?? "") &&
+    HEX64.test(found.checkpoints?.preview ?? "") &&
+    typeof found.encoder_version === "string" &&
+    /^policy:[0-9a-f]{64}$/.test(found.policy_id) &&
+    found.mode === "sample" &&
+    (found.member ?? null) === member;
+  if (!ok) throw new PairError("the pair identity the run gave is not well formed");
+  return found;
 }
 
 export interface PairActorOptions {
@@ -87,12 +84,14 @@ export interface PairActorOptions {
   policy_id: string;
   /** The candidate-feature records of the pair's config (absent: the pair reads none). */
   features?: FeatureConfigs;
+  /** The run's `generation.play` (absent: temperature 1): put in each query, as the loop's seats do. */
+  play?: PlaySettings;
   known_synthetic: SyntheticTeamHashes;
 }
 
 /** The two seats of a pair battle: the pair's sampled play, named per game and seat, seeded by the battle's seed and its index. */
 export function pairActorFactory(options: PairActorOptions): PairActors {
-  const { engine, formatId, client, policy_id, features, known_synthetic } = options;
+  const { engine, formatId, client, policy_id, features, play, known_synthetic } = options;
   const manifest = resolveFormat(engine, formatId).manifest;
   return (index: number, seed: string, teams: Record<Seat, PokemonSet[]>): Record<Seat, Actor> => {
     const channel_class = battleClass({ p1: teamHash(teams.p1), p2: teamHash(teams.p2) }, known_synthetic);
@@ -108,6 +107,7 @@ export function pairActorFactory(options: PairActorOptions): PairActors {
         game: index,
         policy_id,
         sampling: "sample",
+        ...(play === undefined ? {} : { play }),
         ...(features === undefined ? {} : { features: { configs: features } }),
         engine,
       });
