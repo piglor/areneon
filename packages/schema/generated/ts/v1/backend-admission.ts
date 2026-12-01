@@ -145,6 +145,13 @@ export interface Corpus {
    * Battle-step ledgers only: the battles of the corpus (each item is a step; reader rules: required at that level, at least one and at most one per item). The tier's minimum counts the fresh corpus's battles.
    */
   battles?: number;
+  /**
+   * Battle-step ledgers only (ADR-031 erratum E31.1): the policy ids of the actors that played the corpus, sorted and unique (reader rule). A full ledger used under routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix names a learned pair (a policy: id).
+   *
+   * @minItems 1
+   * @maxItems 32
+   */
+  actor_mix?: [string, ...string[]];
 }
 /**
  * This interface was referenced by `BackendAdmission`'s JSON-Schema

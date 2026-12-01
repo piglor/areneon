@@ -17,6 +17,7 @@ import {
   newBattleCorpus,
 } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT } from "./battle-backend.ts";
+import { type Exposure, exposureOf } from "./exposure.ts";
 import { type ShadowGame, weightedShadowSample } from "./shadow-sample.ts";
 
 /** What a replay port answers for a game the pinned reference cannot take. */
@@ -68,6 +69,8 @@ export interface ShadowInput {
   recorded(id: string): readonly BattleStepOutput[];
   backend_commit: string;
   batch_size?: number;
+  /** The run's routing format (ADR-031 erratum E31-1; default 1): under 2 the sample's weights count unadmitted listed pairs and the report counts the exposure. */
+  routing_format?: 1 | 2;
 }
 
 export interface ShadowReport {
@@ -83,6 +86,8 @@ export interface ShadowReport {
   reference_limit: string[];
   battles: number;
   steps: number;
+  /** Under `routing_format` 2 only: the native games that hold unadmitted listed pairs and how many the shadow sampled. */
+  exposure?: Exposure;
 }
 
 /** The id of an attempt's shadow corpus. */
@@ -92,7 +97,7 @@ export const shadowCorpusId = (generation: number, attempt: number): string => `
 export async function runShadow(input: ShadowInput): Promise<ShadowReport | null> {
   if (input.games.length === 0) return null;
   if (new Set(input.games.map((g) => g.id)).size !== input.games.length) throw new ShadowError("the generation's native games must have distinct ids");
-  const sample = weightedShadowSample(input.games, input.ledger, input.rule ?? LEVEL_2_RULE);
+  const sample = weightedShadowSample(input.games, input.ledger, input.rule ?? LEVEL_2_RULE, input.routing_format ?? 1);
   const byId = new Map(input.games.map((g) => [g.id, g]));
   const traces: BattleTrace[] = [];
   const limited: string[] = [];
@@ -112,5 +117,7 @@ export async function runShadow(input: ShadowInput): Promise<ShadowReport | null
     addItem(corpus.tally, { position, key: sha256Jcs({ game: id, class: REFERENCE_LIMIT }), entities, exercised: [], difference: { position, reason: "value", field: REFERENCE_LIMIT, entities } });
     corpus.battles += 1;
   }
-  return { generation: input.generation, attempt: input.attempt, sample, tally: corpus.tally, differences: corpus.differences, reference_limit: limited, battles: corpus.battles, steps: corpus.steps };
+  const report: ShadowReport = { generation: input.generation, attempt: input.attempt, sample, tally: corpus.tally, differences: corpus.differences, reference_limit: limited, battles: corpus.battles, steps: corpus.steps };
+  if (input.routing_format === 2) report.exposure = exposureOf(input.ledger, input.games, sample);
+  return report;
 }

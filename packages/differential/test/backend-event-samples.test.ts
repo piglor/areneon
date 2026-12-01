@@ -14,6 +14,8 @@ const load = (path: string): unknown => JSON.parse(readFileSync(join(SAMPLES, pa
 const names = (kind: string): string[] => readdirSync(join(SAMPLES, DIR, kind)).sort();
 
 const READER_INVALID: Record<string, string> = {
+  "arm-single-difference-native": "switches to showdown",
+  "arm-single-difference-on-ledger": "does not take that cause",
   "cause-for-another-kind": "does not take that cause",
   "clear-of-untainted": "tainted",
   "ledger-without-hash": "carries admission_hash",
