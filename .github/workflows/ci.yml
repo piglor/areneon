@@ -380,6 +380,8 @@ jobs:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
           set -euo pipefail
+          # The module is built for CPython 3.12 (abi3 against its C API); fail closed on any other interpreter.
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"

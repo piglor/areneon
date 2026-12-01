@@ -41,6 +41,13 @@ run("the native battle backend against the pinned engine's traces", () => {
     }, 600_000);
   }
 
+  it("holds a battle the turn cap cut (a forcetie command) and one that ends by itself, so the tie path stays exercised", () => {
+    const withTie = all.filter((t) => t.steps.some((s) => s.actions.some((a) => a.kind === "command" && a.command === "forcetie")));
+    expect(withTie.length).toBeGreaterThan(0);
+    expect(withTie.every((t) => t.outcome.winner === null && t.steps.at(-1)?.omniscient.join("") === "||tie")).toBe(true);
+    expect(all.some((t) => t.outcome.winner !== null)).toBe(true);
+  });
+
   it("has candidates with a pending verdict in its corpus (the mask check is not vacuous)", () => {
     const pending = pendingTraces.flatMap((t) => t.steps.flatMap((s) => [...s.requests.p1, ...s.requests.p2].flatMap((r) => r.mask ?? []))).filter((m) => m.verdict !== "legal");
     expect(pending.length).toBeGreaterThan(0);

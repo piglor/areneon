@@ -8,7 +8,7 @@ import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
 import { NATIVE_PROBE_FORMAT, NativeAbstain, recover, nativeAbstained, nativeCase, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
-import { NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
+import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
 
 const FAKE = fileURLToPath(new URL("./support/fake-native-probe.mjs", import.meta.url));
@@ -59,6 +59,13 @@ describe("the process transport", () => {
     const p = new NativeProbeProcess({ bin: process.execPath, prefix: [FAKE], dex: "unused", suffix: ["--slots", "4"], env: { FAKE_MODE: "huge" } });
     processes.push(p);
     expect(p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [{ kind: "stats" }] }))).length).toBeGreaterThan(60_000);
+  });
+
+  it("gives a child that names an environment only the allowlisted variables and the named ones", () => {
+    const parent = { PATH: "/bin", HOME: "/home/x", SECRET_TOKEN: "s3cret", AWS_SECRET_ACCESS_KEY: "k", LANG: "C" };
+    expect(minimalEnv(parent, { PYTHONPATH: "/m" })).toEqual({ PATH: "/bin", HOME: "/home/x", LANG: "C", PYTHONPATH: "/m" });
+    expect(minimalEnv({}, {})).toEqual({});
+    expect(CHILD_ENV_ALLOWLIST).not.toContain("SECRET_TOKEN");
   });
 
   it("ends with an error when the process dies, stays silent or never starts", async () => {

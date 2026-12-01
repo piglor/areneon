@@ -110,7 +110,7 @@ export function nativeBattleBackend(engine: Engine, options: NativeBattleOptions
   const request = (body: unknown, items: number): WireItem[] => {
     if (broken !== null) throw new NativeBattleError(broken);
     try {
-      server ??= options.open?.() ?? new NativeProbeProcess(options.command, { timeout_ms: options.timeout_ms, start_ms: options.start_ms });
+      server ??= options.open?.() ?? new NativeProbeProcess({ ...options.command, env: options.command.env ?? {} }, { timeout_ms: options.timeout_ms, start_ms: options.start_ms });
       const t0 = performance.now();
       const reply = server.request(Buffer.from(JSON.stringify(body)));
       counts.server_ms += performance.now() - t0;

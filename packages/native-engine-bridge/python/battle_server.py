@@ -26,6 +26,8 @@ import ninjask
 
 SEATS = ("p1", "p2")
 HEAD = 4
+#: The largest frame read: a batch of battles is a few megabytes; more is a fault, not a request.
+MAX_FRAME = 256 << 20
 #: A battle ends only by its own rules or by a ``forcetie`` command: no engine turn limit.
 NO_TURN_LIMIT = 1_000_000
 #: What the pinned engine's ``>forcetie`` writes to every channel: a blank line, then the tie.
@@ -143,7 +145,8 @@ class Server:
                 side = SEATS.index(action["seat"])
                 self.batch.choose([(slot, side, action["choice"])])
             elif action["command"] == "forcetie":
-                state["tied"] = True
+                # As the engine's win(): once the battle has ended a tie changes nothing.
+                state["tied"] = state["tied"] or not self.batch.done(slot)
             else:
                 raise ValueError("unknown command")
         return {"output": self.output(state)}
@@ -174,6 +177,8 @@ def read_frame(stream: BinaryIO) -> bytes | None:
     if len(head) < HEAD:
         return None
     (length,) = struct.unpack("<I", head)
+    if length > MAX_FRAME:
+        raise ValueError("a frame is larger than the maximum")
     body = stream.read(length)
     return body if len(body) == length else None
 
