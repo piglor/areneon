@@ -116,7 +116,15 @@ export const SCANNED =
   /^(packages\/[^/]+\/(src|scripts|testing|web)\/|packages\/schema\/python\/|ml\/|scripts\/|tests\/|config\/|services\/|crates\/|\.github\/|Makefile$)/;
 export const MENTION = /vendor\/ninjask|\.tmp\/ninjask|^\s*(import|from)\s+ninjask\b|["']ninjask["']/m;
 /** Files that are about the pin itself. A backend adapter's directory joins this list by a reviewed edit. */
-export const ALLOWED = new Set(["packages/showdown-bridge/src/ninjask-pin.ts"]);
+export const ALLOWED = new Set([
+  "packages/showdown-bridge/src/ninjask-pin.ts",
+  // The native campaign names the fork checkout it attests (its HEAD and audit files: the code that ran).
+  "packages/team-dataset/src/native-campaign-cli.ts",
+  // A stand-in for the `ninjask` module in the native battle server's own logic test.
+  "tests/native_engine_bridge/test_battle_server.py",
+  // The native loop crate depends on the vendored fork by path (ADR-032 L2, outside the root workspace).
+  "crates/areneon-loop-ninjask/Cargo.toml",
+]);
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);
 /** The only places outside it that build the engine: the Makefile target `ninjask` and the job `ninjask` of the CI workflow. */
