@@ -456,7 +456,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   // Simulators (ADR-031 section 4), sorted by their JCS bytes: backend_commit and admission_hash decide the order here.
   const nativeSimulators = [
     { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a") },
-    { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b") },
+    { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b"), routing_format: 2, tier: "full" },
   ];
 
   // The team system's records (ADR-013 section 4). The team is the golden
@@ -870,6 +870,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.league_opponents = [];
     }),
     "checkpoint-record/simulators": recordWith((r) => (r.simulators = nativeSimulators.slice(0, 1))),
+    "checkpoint-record/simulators-routing-2": recordWith((r) => (r.simulators = nativeSimulators.slice(1))),
     "checkpoint-record/exploiter": recordWith((r) => {
       r.lineage_id = "exploiter-of-main-0";
       r.exploiter_target = hexOf("2");
@@ -1587,6 +1588,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/opponent-sheet-oracle-kind": { ...exampleOf("battle"), opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
     "checkpoint-record/no-manifest": recordWith((r) => delete r.manifest),
     "checkpoint-record/simulators-empty": recordWith((r) => (r.simulators = [])),
+    "checkpoint-record/simulators-unknown-tier": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], tier: "partial" }])),
+    "checkpoint-record/simulators-unknown-routing-format": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], routing_format: 3 }])),
     "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
     "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
     "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
