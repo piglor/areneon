@@ -56,15 +56,25 @@ describe("play-generation with a sheet source", () => {
   it("writes the same stream with two game processes (each leaving its sidecar) as with one process, and leaves no scratch behind", async () => {
     const hash = sourceHash();
     const config = configFile(hash);
-    const scratch = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-shards-")).sort();
+    // The command makes its scratch under os.tmpdir(), which is shared with every test running at the same time (other files of the
+    // same run have their own areneon-shards-* open): give this run a temp root of its own and scan only that.
+    const root = mkdtempSync(join(dir, "tmp-"));
+    const savedTmp = process.env.TMPDIR;
+    process.env.TMPDIR = root;
+    const scratch = (): string[] => readdirSync(root).filter((name) => name.startsWith("areneon-shards-")).sort();
     const before = scratch();
     const pool = (e: Parameters<typeof trainingTeamPool>[0], c: { generation: { excluded_abilities: readonly string[] } }) => trainingTeamPool(e, c.generation.excluded_abilities);
     const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);
     const lone = join(dir, "one-process");
-    expect(await runGenerationCli(flags(config, lone, hash, []), () => undefined, pool as never, undefined, undefined, factory)).toBe(0);
     const two = join(dir, "two-processes");
-    expect(await runGenerationCli(flags(config, two, hash, ["--game-processes", "2"]), () => undefined, pool as never, SHARD, undefined, factory)).toBe(0);
-    expect(scratch()).toEqual(before);
+    try {
+      expect(await runGenerationCli(flags(config, lone, hash, []), () => undefined, pool as never, undefined, undefined, factory)).toBe(0);
+      expect(await runGenerationCli(flags(config, two, hash, ["--game-processes", "2"]), () => undefined, pool as never, SHARD, undefined, factory)).toBe(0);
+      expect(scratch()).toEqual(before);
+    } finally {
+      if (savedTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = savedTmp;
+    }
     for (const name of ["stream.jsonl", "generation.json", "training-set.json"]) expect(readFileSync(join(two, name), "utf8"), name).toBe(readFileSync(join(lone, name), "utf8"));
     expect(readFileSync(join(two, "stream.jsonl"), "utf8")).toContain("opponent_sheet");
   }, 1_200_000);
