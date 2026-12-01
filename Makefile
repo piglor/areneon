@@ -52,6 +52,9 @@ ninjask:
 		mv $(NINJASK_OUT)/data/format/$$f.json.part $(NINJASK_OUT)/data/format/$$f.json; \
 	done
 	python3 vendor/ninjask/scripts/repin.py provenance check-data $(NINJASK_OUT)/data
+	# The build record the native campaign checks (docs/architecture/native-battle.md): the fork commit the module and the probe were built
+	# from, and whether that checkout was clean. `make ninjask` starts with `git submodule update`, so the build is of the gitlink commit.
+	node -e "const {execFileSync:x}=require('child_process');const g=(...a)=>x('git',['-C','vendor/ninjask',...a],{encoding:'utf8'}).trim();process.stdout.write(JSON.stringify({fork_clean:g('status','--porcelain')==='',fork_commit:g('rev-parse','HEAD')})+'\\n')" > $(NINJASK_OUT)/build.json
 
 # Migration parity suite (#1466, docs/runbooks/migration.md): every golden,
 # parity and differential check in dependency order, a summary of what drifted.

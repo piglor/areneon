@@ -1,0 +1,201 @@
+"""The campaign's reading of a frozen pair (#1607).
+
+By the progress evaluation's rules, read only, and under the loop's own policy id.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from areneon_contracts.contracts import jcs
+from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop import layout
+from areneon_ml.loop.pair_identity import PairIdentityError, main, pair_identity
+from areneon_ml.loop.records import policy_id
+
+FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / "population-run"
+MEMBER_RECORDS = "generations/g000002/members/m0/records"
+
+
+def _copy(tmp_path: Path) -> Path:
+    run = tmp_path / "run"
+    shutil.copytree(FIXTURE, run)
+    return run
+
+
+def _reseal(run: Path, *, run_config: bool = False) -> None:
+    """Rewrite generation 2's manifest to match its files (a tamper the manifest cannot show)."""
+    path = run / "generations" / "g000002"
+    manifest = json.loads((path / layout.MANIFEST).read_text())
+    if run_config:
+        manifest["run_config_hash"] = read_run_config(
+            json.loads((run / "run-config.json").read_text())
+        ).hash
+    manifest["files"] = layout.hash_tree(path)
+    layout.write_json(path / layout.MANIFEST, manifest)
+
+
+def _snapshot(run: Path) -> dict[str, tuple[int, int]]:
+    return {
+        str(p.relative_to(run)): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(run.rglob("*"))
+    }
+
+
+def test_names_the_fixture_pair_by_the_manifest_and_writes_nothing() -> None:
+    before = _snapshot(FIXTURE)
+    found = pair_identity(FIXTURE, 2, "m0")
+    manifest = json.loads((FIXTURE / "generations/g000002" / layout.MANIFEST).read_text())
+    assert found["checkpoints"] == manifest["members"]["m0"]["checkpoints"]
+    assert found["member"] == "m0"
+    assert found["generation"] == 2
+    assert found["run_config_hash"] == manifest["run_config_hash"]
+    assert found["policy_id"] == policy_id(
+        found["checkpoints"]["preview"], found["checkpoints"]["battle"], "sample"
+    )
+    assert _snapshot(FIXTURE) == before
+
+
+def test_the_command_prints_one_canonical_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--run-dir", str(FIXTURE), "--generation", "2", "--member", "m0"]) == 0
+    line = capsys.readouterr().out
+    assert line.endswith("\n")
+    assert line.encode() == jcs(json.loads(line)) + b"\n"
+    assert main(["--run-dir", str(FIXTURE), "--generation", "9", "--member", "m0"]) == 3
+
+
+def test_refuses_a_file_that_differs_from_the_manifest(tmp_path: Path) -> None:
+    run = _copy(tmp_path)
+    record = run / MEMBER_RECORDS / "battle.json"
+    record.write_text(record.read_text().replace('"synthetic"', '"private"'))
+    with pytest.raises(PairIdentityError, match="differ from its manifest"):
+        pair_identity(run, 2, "m0")
+
+
+def test_refuses_a_private_record_even_when_the_manifest_is_resealed(tmp_path: Path) -> None:
+    run = _copy(tmp_path)
+    record = run / MEMBER_RECORDS / "battle.json"
+    raw = json.loads(record.read_text())
+    raw["data_class"] = "private"
+    layout.write_json(record, raw)
+    _reseal(run)
+    with pytest.raises(PairIdentityError, match="synthetic, public-lineage runs only"):
+        pair_identity(run, 2, "m0")
+
+
+def test_refuses_a_record_that_names_another_checkpoint(tmp_path: Path) -> None:
+    run = _copy(tmp_path)
+    other = run / "generations/g000002/members/m1/records/battle.json"
+    shutil.copy(other, run / MEMBER_RECORDS / "battle.json")
+    _reseal(run)
+    with pytest.raises(PairIdentityError, match="another checkpoint than the manifest"):
+        pair_identity(run, 2, "m0")
+
+
+def test_refuses_a_member_the_generation_does_not_have_and_a_missing_member_of_a_population(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(PairIdentityError, match="no member m9"):
+        pair_identity(FIXTURE, 2, "m9")
+
+
+def test_refuses_a_generation_committed_under_another_run_config(tmp_path: Path) -> None:
+    run = _copy(tmp_path)
+    config = json.loads((run / "run-config.json").read_text())
+    config["lineage_id"] = "public-someone-else"
+    layout.write_json(run / "run-config.json", config)
+    with pytest.raises(PairIdentityError, match="another run config"):
+        pair_identity(run, 2, "m0")
+
+
+def _with_config(run: Path, edit: dict[str, object]) -> None:
+    config = json.loads((run / "run-config.json").read_text())
+    for dotted, value in edit.items():
+        node = config
+        *path, last = dotted.split(".")
+        for key in path:
+            node = node.setdefault(key, {})
+        node[last] = value
+    layout.write_json(run / "run-config.json", config)
+    _reseal(run, run_config=True)
+
+
+def test_the_policy_id_is_the_loops_for_a_tempered_config_and_for_a_features_config(
+    tmp_path: Path,
+) -> None:
+    tempered = _copy(tmp_path / "t")
+    _with_config(tempered, {"generation.play": {"temperature_ppm": 700000}})
+    found = pair_identity(tempered, 2, "m0")
+    pair = found["checkpoints"]
+    assert found["play"] == {"temperature_ppm": 700000}
+    assert found["policy_id"] == policy_id(
+        pair["preview"], pair["battle"], "sample", temperature_ppm=700000
+    )
+    assert (
+        found["policy_id"]
+        == "policy:8fa4307313eee277f700e95f8fd0ab439d857395a3668d92e729b8b268ef5e4b"
+    )  # the TS policyId pins the same
+
+    featured = _copy(tmp_path / "f")
+    _with_config(
+        featured,
+        {
+            "model.encoder.options": {
+                "candidate_features": {
+                    "feature_set": "probe-damage/1",
+                    "feature_set_hash": "a" * 64,
+                }
+            }
+        },
+    )
+    found = pair_identity(featured, 2, "m0")
+    assert found["features_hash"] == "a" * 64
+    assert found["policy_id"] == policy_id(
+        pair["preview"], pair["battle"], "sample", features="a" * 64
+    )
+    assert (
+        found["policy_id"]
+        == "policy:aa7b60e767d866c5998ca1714b099361701793b2bc60513fd96c7cb8aee8f2e2"
+    )
+
+
+def test_refuses_a_pair_that_reads_an_opponent_sheet(tmp_path: Path) -> None:
+    run = _copy(tmp_path)
+    _with_config(
+        run,
+        {
+            "model.encoder.options": {
+                "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "b" * 64}
+            }
+        },
+    )
+    with pytest.raises(PairIdentityError, match="opponent sheet"):
+        pair_identity(run, 2, "m0")
+
+
+def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
+    before = _snapshot(FIXTURE)
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "areneon_ml.loop.pair_identity",
+            "--run-dir",
+            str(FIXTURE),
+            "--generation",
+            "2",
+            "--member",
+            "m0",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["generation"] == 2
+    assert _snapshot(FIXTURE) == before
