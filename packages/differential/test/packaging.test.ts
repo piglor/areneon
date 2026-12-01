@@ -16,7 +16,9 @@ const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "
   .filter((p) => p !== "");
 const NAME = "@areneon/differential";
 /** The composition root's files that may join the core with the bridge (and their tests and scripts). */
-const JOINING = /^packages\/team-dataset\/(src|test|scripts)\/differential[a-z.-]*\.ts$/;
+// The composition root's joining files, and the native battle backend (ADR-031): it implements the differential core's `BattleBackend`
+// and runs its admission ledger and shadow check, so its sources (and the campaign files of the composition root that drive it) name the core.
+const JOINING = /^packages\/(team-dataset\/(src|test|scripts)\/(differential|native-campaign|native-engine-arm)[a-z.-]*\.ts|native-engine-bridge\/(src|test)\/[a-z.-]+\.ts)$/;
 
 describe("the differential core package", () => {
   it("depends on the schema package only", () => {
@@ -40,7 +42,7 @@ describe("the differential core package", () => {
     for (const file of sources) expect(readFileSync(join(SRC, file), "utf8"), file).not.toMatch(/parseFloat|toFixed|Number\.parseFloat|Math\.(floor|round|ceil|pow|sqrt|log|exp|trunc|fround)|\/ 100\b|\d\.\d/);
   });
 
-  it("is depended on by the composition root alone, never by the bridge", () => {
+  it("is depended on by the composition root and the native engine bridge (ADR-031), never by the Showdown bridge", () => {
     const dependents = readdirSync(PACKAGES).filter((name) => {
       try {
         const p = pkg(name);
@@ -49,7 +51,7 @@ describe("the differential core package", () => {
         return false;
       }
     });
-    expect(dependents).toEqual(["team-dataset"]);
+    expect(dependents).toEqual(["native-engine-bridge", "team-dataset"]);
   });
 
   it("is imported only by the joining files of the composition root (no evaluation path, no bridge)", () => {

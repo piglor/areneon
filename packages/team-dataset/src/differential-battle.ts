@@ -19,6 +19,7 @@ import {
   readInteractionClasses,
 } from "@areneon/differential/battle";
 import {
+  type Actor,
   type Engine,
   type GenerationTeamPool,
   leagueGameStreams,
@@ -28,6 +29,8 @@ import {
   showdownBattleBackend,
   type TraceSpec,
 } from "@areneon/showdown-bridge";
+
+type Seat = "p1" | "p2";
 import { type SweepMix, sweepActors } from "./reducer-sweep.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -49,6 +52,19 @@ export async function traceOf(engine: Engine, spec: TraceSpec): Promise<BattleTr
 /** The fresh corpus's actor mixes (ADR-028 section 5), in the order battle `i` takes them (`i mod 3`). */
 export const FRESH_MIXES: readonly SweepMix[] = ["uniform-all", "random-legal", "pending-first"];
 
+/** A fresh corpus's mix: the three scripted ones, or the learned pair's sampled play. */
+export type FreshMix = SweepMix | "pair";
+
+/** The seats of a pair battle: battle `index`, its seed and its teams give the two actors. */
+export type PairActors = (index: number, seed: string, teams: Record<Seat, PokemonSet[]>) => Record<Seat, Actor>;
+
+const noPair = (): Record<Seat, Actor> => {
+  const refuse: Actor = () => {
+    throw new Error("a pair battle needs the learned pair's actors (the corpus has the pair mix, but none was given)");
+  };
+  return { p1: refuse, p2: refuse };
+};
+
 /** The fresh seed of the Showdown battle backend at this engine (G1's rule: no fresh corpus before the backend version exists). */
 export const battleFreshSeed = (engine: Engine): string => freshSeed({ backend_commit: engine.commit, backend_format: REPLAY_FORMAT });
 
@@ -56,13 +72,18 @@ export const battleFreshSeed = (engine: Engine): string => freshSeed({ backend_c
  * Battle `index` of the fresh corpus: its mix, then seed, teams and actor seeds from `leagueGameStreams(<fresh seed>/<mix>, 1,
  * index)` (the reducer sweep's draw), on `pool` (the loop's own pool function: dev and training splits only).
  */
-export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number): TraceSpec {
-  const mix = FRESH_MIXES[index % FRESH_MIXES.length] as SweepMix;
+export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors): TraceSpec {
+  const mix = mixes[index % mixes.length] as FreshMix;
   const streams = leagueGameStreams(`${seed}/${mix}`, 1, index);
   const teams = {
     p1: pool.teams[streams.team_draws.p1 % pool.teams.length] as PokemonSet[],
     p2: pool.teams[streams.team_draws.p2 % pool.teams.length] as PokemonSet[],
   };
+  if (mix === "pair") {
+    // The learned pair's sampled play (ADR-031 section 2): its seats come from the caller, which owns the worker; the draw (seed, teams) does not need it.
+    const seats = pair?.(index, streams.seed, teams) ?? noPair();
+    return { battle_id: `fresh/pair/${index}`, format_id: formatId, seed: streams.seed, teams, actors: seats, max_turns: maxTurns };
+  }
   const actors = sweepActors(mix, { p1: streams.baseline_seed, p2: (streams.baseline_seed ^ 0x9e3779b9) >>> 0 });
   return { battle_id: `fresh/${mix}/${index}`, format_id: formatId, seed: streams.seed, teams, actors: { p1: actors.p1.actor, p2: actors.p2.actor }, max_turns: maxTurns };
 }

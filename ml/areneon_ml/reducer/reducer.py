@@ -723,11 +723,14 @@ class _Reducer:
             if self._stalling is not None and self._mon(line.args[0], line) is self._stalling:
                 self._stall_succeeded(self._stalling)
                 self._stalling = None
-        elif self._stalling is not None and line.args:  # -fail
-            if self._mon(line.args[0], line) is self._stalling:
-                recent = self._stalling.recent
-                recent.protect_streak, recent.stall_turn = 0, None
-                self._stalling = None
+        elif (
+            self._stalling is not None
+            and line.args  # -fail
+            and self._mon(line.args[0], line) is self._stalling
+        ):
+            recent = self._stalling.recent
+            recent.protect_streak, recent.stall_turn = 0, None
+            self._stalling = None
 
     def _acted(self, mon: PokemonState) -> None:
         self._actions += 1
