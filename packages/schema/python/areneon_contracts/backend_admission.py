@@ -26,6 +26,9 @@ N_PAIR = 5
 PAIR_ODDS = 10_000
 FRESH_PURPOSE = "differential-fresh/1"
 MIN_FRESH_ITEMS = {"mechanics-query": 200_000, "battle-step": 200_000}
+# A battle-step ledger's tier (ADR-031 section 2) needs this many fresh battles and three audits.
+FRESH_BATTLES = {"provisional": 20_000, "full": 200_000}
+AUDITS_REQUIRED = 3
 
 
 class AdmissionError(ValueError):
@@ -118,6 +121,7 @@ def _check_entity(entity: dict[str, Any], ctx: _Context) -> None:
         if entity["admitted"] and _admits(fresh, differing, r is not None, True):
             raise AdmissionError(
                 "nothing is admitted without a fresh corpus of the level's minimum size"
+                " (at the battle-step level also the tier's battles and three audits)"
                 " and with any count mismatch"
             )
         as_if_fresh = any(
@@ -151,11 +155,36 @@ def _check_kinds(entity: dict[str, Any], fresh: dict[str, Any] | None, known: se
 
 def _evidence_holds(ledger: dict[str, Any]) -> bool:
     fresh = [c for c in ledger["corpora"] if c["kind"] == "fresh"]
+    if (
+        not fresh
+        or fresh[0]["distinct_items"] < MIN_FRESH_ITEMS[ledger["level"]]
+        or any(c["count_mismatches"] != 0 for c in ledger["corpora"])
+    ):
+        return False
+    if ledger["level"] != "battle-step":
+        return True
+    tier = ledger.get("tier")
     return (
-        bool(fresh)
-        and fresh[0]["distinct_items"] >= MIN_FRESH_ITEMS[ledger["level"]]
-        and all(c["count_mismatches"] == 0 for c in ledger["corpora"])
+        tier is not None
+        and fresh[0].get("battles", 0) >= FRESH_BATTLES[tier]
+        and len(ledger.get("audits", [])) == AUDITS_REQUIRED
     )
+
+
+def _check_tier(ledger: dict[str, Any]) -> None:
+    corpora = ledger["corpora"]
+    if ledger["level"] == "mechanics-query":
+        if "tier" in ledger or "audits" in ledger or any("battles" in c for c in corpora):
+            raise AdmissionError("only a battle-step ledger carries a tier, audits and battles")
+        return
+    if "tier" not in ledger:
+        raise AdmissionError("a battle-step ledger names its tier")
+    if any("battles" not in c for c in corpora):
+        raise AdmissionError("every corpus of a battle-step ledger counts its battles")
+    if any(c["battles"] > c["items"] or (c["items"] > 0 and c["battles"] < 1) for c in corpora):
+        raise AdmissionError("a corpus holds at least one battle and at most one battle per item")
+    if not _sorted_unique(ledger.get("audits", [])):
+        raise AdmissionError("audits must be sorted by hash and unique")
 
 
 def _check_pairs(pairs: list[dict[str, Any]], admitted: set[str], fresh_items: int) -> None:
@@ -207,6 +236,7 @@ def read_backend_admission(value: object, showdown_commit: str) -> dict[str, Any
         raise AdmissionError(
             "a corpus holds at most its items distinct, and a fresh corpus each item once"
         )
+    _check_tier(ledger)
     entities = ledger["entities"]
     if not _sorted_unique([e["id"] for e in entities]):
         raise AdmissionError("entities must be sorted by id and unique")

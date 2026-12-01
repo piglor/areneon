@@ -25,6 +25,7 @@ import { usagePriorSamples } from "./usage-prior-samples.ts";
 import { usageWeightTableSamples } from "./usage-weight-table-samples.ts";
 import { worldWritersSamples } from "./world-writers-samples.ts";
 import { backendAdmissionSamples } from "./backend-admission-samples.ts";
+import { backendEventSamples } from "./backend-event-samples.ts";
 import { battleStateSpecSamples } from "./battle-state-spec-samples.ts";
 import { battleTraceSamples } from "./battle-trace-samples.ts";
 import { searchConfigSamples } from "./search-config-samples.ts";
@@ -452,6 +453,11 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     manifest: record.manifest,
   };
   const recordWith = (change: (r: Record<string, unknown>) => void) => mutated(checkpointRecord, change);
+  // Simulators (ADR-031 section 4), sorted by their JCS bytes: backend_commit and admission_hash decide the order here.
+  const nativeSimulators = [
+    { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a") },
+    { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b") },
+  ];
 
   // The team system's records (ADR-013 section 4). The team is the golden
   // synthetic one; ids and keys that name no real artefact are placeholders.
@@ -863,6 +869,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       delete r.parent;
       r.league_opponents = [];
     }),
+    "checkpoint-record/simulators": recordWith((r) => (r.simulators = nativeSimulators.slice(0, 1))),
     "checkpoint-record/exploiter": recordWith((r) => {
       r.lineage_id = "exploiter-of-main-0";
       r.exploiter_target = hexOf("2");
@@ -1275,6 +1282,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/opponent-sheet-unsorted": { ...battleQuery, opponent_sheet: sheetWith((slot) => (field(slot, "item").entries = [{ id: null, ppm: 300000 }, { id: "ix", ppm: 600000 }])) },
     "training-example/opponent-sheet-other-wrong": { ...exampleOf("battle"), opponent_sheet: sheetWith((slot) => (field(slot, "item").other_ppm = 99999)) },
     // Schema-valid, refused by the CheckpointRecord reader: the arrays are sorted and unique, and no id refers to the record itself.
+    "checkpoint-record/simulators-unsorted": recordWith((r) => (r.simulators = [...nativeSimulators].reverse())),
+    "checkpoint-record/simulators-duplicate": recordWith((r) => (r.simulators = [nativeSimulators[0], nativeSimulators[0]])),
     "checkpoint-record/unsorted-league-opponents": recordWith((r) => (r.league_opponents = [hexOf("4"), hexOf("3")])),
     // Schema-valid, refused by the TrainingRunConfig reader: the model, encoder and baseline rules the profile cannot say.
     "training-run-config/heads-do-not-divide-width": runConfigWith((c) => (runSection(c, "model").n_heads = 3)),
@@ -1577,6 +1586,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/opponent-sheet-null": { ...battleQuery, opponent_sheet: null },
     "training-example/opponent-sheet-oracle-kind": { ...exampleOf("battle"), opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
     "checkpoint-record/no-manifest": recordWith((r) => delete r.manifest),
+    "checkpoint-record/simulators-empty": recordWith((r) => (r.simulators = [])),
+    "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
     "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
     "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
     "league-run-record/regimes-extra-field": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 4, other: 0 })),
@@ -2082,6 +2093,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const usageWeightOnes = usageWeightTableSamples(vocabulary as never);
   const worldWritersOnes = worldWritersSamples(engine, GOLDEN_FORMAT);
   const admissionOnes = backendAdmissionSamples();
+  const eventOnes = backendEventSamples();
   const battleStateOnes = battleStateSpecSamples(engine, GOLDEN_FORMAT);
   const battleTraceOnes = battleTraceSamples();
   const searchConfigOnes = searchConfigSamples(GOLDEN_FORMAT);
@@ -2095,7 +2107,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const ladderOnes = ladderRecordSamples();
   const runInputOnes = runInputManifestSamples();
   for (const kind of ["valid", "invalid", "readerInvalid"] as const) Object.assign(privateOnes[kind], privateManifests[kind], privateTests[kind]);
-  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...admissionOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...admissionOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...admissionOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
+  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
     for (const [key, value] of Object.entries(cases)) {
       const [contract, name] = key.split("/") as [string, string];
       samples[`v1/${contract}/${kind}/${name}.json`] = value;

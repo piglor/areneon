@@ -47,6 +47,9 @@ class CheckpointRecord:
     #: ``game_manifests`` (ADR-027 5a), only for a run with ``sheet_regimes``: the version manifests
     #: of the run's formats, sorted by JCS bytes; ``manifest`` is one of them.
     game_manifests: tuple[dict[str, Any], ...] | None = None
+    #: ``simulators`` (ADR-031 section 4), only for a run with a native battle backend: the
+    #: simulators the training games were played on, sorted by JCS bytes and unique.
+    simulators: tuple[dict[str, Any], ...] | None = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -69,6 +72,8 @@ class CheckpointRecord:
             out["exploiter_target"] = self.exploiter_target
         if self.game_manifests is not None:
             out["game_manifests"] = list(self.game_manifests)
+        if self.simulators is not None:
+            out["simulators"] = list(self.simulators)
         return out
 
     @property
@@ -94,6 +99,13 @@ def read_record(raw: object) -> CheckpointRecord:
     game_manifests = raw.get("game_manifests")
     if game_manifests is not None:
         _check_game_manifests(raw["manifest"], game_manifests)
+    simulators = raw.get("simulators")
+    if simulators is not None:
+        keys = [jcs(m) for m in simulators]
+        if not all(a < b for a, b in itertools.pairwise(keys)):
+            raise RecordError(
+                "checkpoint-record: simulators must be sorted by JCS bytes, each once"
+            )
     return CheckpointRecord(
         checkpoint_id=own,
         role=raw["role"],
@@ -109,6 +121,7 @@ def read_record(raw: object) -> CheckpointRecord:
         data_class=raw["data_class"],
         manifest=raw["manifest"],
         game_manifests=None if game_manifests is None else tuple(game_manifests),
+        simulators=None if simulators is None else tuple(simulators),
     )
 
 

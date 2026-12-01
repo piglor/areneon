@@ -275,3 +275,39 @@ def test_records_must_agree_with_each_other() -> None:
     refused("descends from private", generated, {h("s"): [h("G")]})
     both_private = replace(base[1], data_class="private")
     ProvenanceGraph([private, both_private], sources)  # private may descend from private
+
+
+def tainted_graph(*tainted: str) -> ProvenanceGraph:
+    return ProvenanceGraph(RECORDS, SOURCES, tainted=[h(t) for t in tainted])
+
+
+def test_adoption_refuses_a_lineage_with_an_uncleared_taint() -> None:
+    g = tainted_graph("A1")
+    assert g.tainted_ancestry(h("A2")) == (h("A1"),)
+    # A1's games trained A2 and A3 (parent chain), and E's target A2 lies in its ancestry.
+    for descendant in ("A2", "A3", "E"):
+        with pytest.raises(ProvenanceError, match="uncleared taint"):
+            g.assert_adoptable(h(descendant))
+    # Not an ancestor of A0, nor of an independent lineage.
+    for clean in ("A0", "B1", "C0"):
+        g.assert_adoptable(h(clean))
+        assert g.tainted_ancestry(h(clean)) == ()
+
+
+def test_a_pair_is_refused_if_either_member_is_tainted() -> None:
+    with pytest.raises(ProvenanceError, match="uncleared taint"):
+        tainted_graph("B0").assert_adoptable([h("A2"), h("B1")])
+
+
+def test_a_tainted_checkpoint_without_a_record_is_refused() -> None:
+    with pytest.raises(ProvenanceError, match="no record"):
+        tainted_graph("nope")
+
+
+def test_no_taint_changes_nothing() -> None:
+    assert graph().tainted_ancestry(h("A3")) == ()
+    graph().assert_adoptable(h("A3"))
+    assert (
+        graph().classify(h("A3"), h("B1")).label
+        == tainted_graph("A1").classify(h("A3"), h("B1")).label
+    )
