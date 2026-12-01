@@ -18,6 +18,11 @@ export interface NativeProbeCommand {
   bin: string;
   /** The format export the pinned Showdown made (`make ninjask` writes them), read by the binary. */
   dex: string;
+  /** Arguments before `--dex` (an interpreter's script path: the native battle server is a Python script) and after the pipes. */
+  prefix?: readonly string[];
+  suffix?: readonly string[];
+  /** Variables added to the child's environment (the Python module path of the native battle server). */
+  env?: Readonly<Record<string, string>>;
 }
 
 export class NativeProbeError extends Error {
@@ -46,7 +51,7 @@ export class NativeProbeProcess {
     const outPath = join(this.#dir, "out");
     try {
       execFileSync("mkfifo", [inPath, outPath]);
-      const child = spawn(command.bin, ["--dex", command.dex, "--in", inPath, "--out", outPath], { stdio: ["ignore", "ignore", "inherit"] });
+      const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", "inherit"], ...(command.env === undefined ? {} : { env: { ...process.env, ...command.env } }) });
       this.#child = child;
       child.on("error", (error) => void (this.#dead = `the native probe could not start (${error.message})`));
       child.on("exit", (code, signal) => void (this.#dead = `the native probe exited (${String(signal)} ${String(code)})`));

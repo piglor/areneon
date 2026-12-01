@@ -1,0 +1,40 @@
+// ADR-031 section 1: the native battle backend is for training games only. No evaluation, progress, head-to-head, private-test,
+// best-response, search, sealed, A2, replay, team-validation or admission-comparison source imports it (a source scan), and the
+// package itself reaches the pinned engine only through the bridge and the differential core.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const SELF = join(ROOT, "packages/native-engine-bridge");
+
+function files(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === ".git" || name === "vendor" || name === ".tmp" || name === "target") continue;
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) files(path, out);
+    else if (/\.(ts|mts|cts|js|mjs|py)$/.test(name)) out.push(path);
+  }
+  return out;
+}
+
+describe("the native engine bridge's isolation", () => {
+  const all = files(ROOT).filter((f) => !f.startsWith(SELF) && !f.includes("/test/") && !f.includes("/tests/"));
+  it("is imported by no shipped source outside its own package", () => {
+    const importers = all.filter((f) => /native-engine-bridge/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
+    expect(importers).toEqual([]);
+  });
+  it("imports only the bridge, the differential core and node built-ins", () => {
+    for (const file of files(join(SELF, "src"))) {
+      const code = readFileSync(file, "utf8");
+      for (const m of code.matchAll(/^(?:import|export)\s[^;]*?from\s+"([^"]+)";/gms)) {
+        const spec = m[1] as string;
+        expect(spec.startsWith("./") || spec.startsWith("node:") || spec === "@areneon/showdown-bridge" || spec === "@areneon/differential" || spec === "@areneon/differential/battle", `${file} imports ${spec}`).toBe(true);
+      }
+    }
+  });
+  it("catches an importer (the scan has teeth)", () => {
+    expect(/native-engine-bridge/.test('import x from "@areneon/native-engine-bridge";')).toBe(true);
+  });
+});

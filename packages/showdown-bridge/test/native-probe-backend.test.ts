@@ -55,6 +55,12 @@ describe("the process transport", () => {
     expect(() => p.request(Buffer.from("{}"))).toThrow(NativeProbeError);
   });
 
+  it("runs an interpreter's script with its own environment and extra arguments (the native battle server's launch)", () => {
+    const p = new NativeProbeProcess({ bin: process.execPath, prefix: [FAKE], dex: "unused", suffix: ["--slots", "4"], env: { FAKE_MODE: "huge" } });
+    processes.push(p);
+    expect(p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [{ kind: "stats" }] }))).length).toBeGreaterThan(60_000);
+  });
+
   it("ends with an error when the process dies, stays silent or never starts", async () => {
     process.env.FAKE_MODE = "die";
     const dying = new NativeProbeProcess({ bin: FAKE, dex: "unused" });
