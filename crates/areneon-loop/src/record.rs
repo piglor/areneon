@@ -1,0 +1,163 @@
+//! `NativeGameRecord`: what the native loop spills per finished game (ADR-032 section 6), the shape of
+//! `packages/showdown-bridge/src/native-episode.ts`. No omniscient log and no hidden verdict.
+
+use crate::json::Json;
+use crate::sampler::Player;
+
+/// One submitted choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChoiceRecord {
+    pub player: Player,
+    pub request_seq: u32,
+    pub choice: String,
+    /// The engine's `[Unavailable choice] ...` text when it refused this pending candidate.
+    pub refused: Option<String>,
+}
+
+/// One policy decision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionRecord {
+    pub player: Player,
+    pub request_seq: u32,
+    pub tensor_sha256: String,
+}
+
+/// A finished game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeGameRecord {
+    pub plan_index: u32,
+    pub seed: String,
+    pub attempt: u32,
+    pub ledger_hash: String,
+    pub team_indices: [usize; 2],
+    pub channels: [Vec<String>; 2],
+    pub team_hashes: [String; 2],
+    pub request_hashes: [Vec<String>; 2],
+    pub choices: Vec<ChoiceRecord>,
+    pub decisions: Vec<DecisionRecord>,
+    pub winner: Option<Player>,
+    pub turns: u32,
+}
+
+fn per_player<T>(pair: &[T; 2], f: impl Fn(&T) -> Json) -> Json {
+    Json::obj([("p1", f(&pair[0])), ("p2", f(&pair[1]))])
+}
+
+fn strings(items: &[String]) -> Json {
+    Json::Arr(items.iter().map(|s| Json::str(s)).collect())
+}
+
+impl NativeGameRecord {
+    /// The record as the TypeScript type reads it (`rows` is null: the row sidecar is L4's).
+    #[must_use]
+    pub fn to_json(&self) -> Json {
+        let choices = self.choices.iter().map(|c| {
+            let mut pairs = vec![
+                ("player".to_owned(), Json::str(c.player.wire())),
+                (
+                    "request_seq".to_owned(),
+                    Json::Int(i64::from(c.request_seq)),
+                ),
+                ("choice".to_owned(), Json::str(&c.choice)),
+            ];
+            if let Some(text) = &c.refused {
+                pairs.push(("refused".to_owned(), Json::str(text)));
+            }
+            Json::Obj(pairs)
+        });
+        let decisions = self.decisions.iter().map(|d| {
+            Json::obj([
+                ("player", Json::str(d.player.wire())),
+                ("request_seq", Json::Int(i64::from(d.request_seq))),
+                ("rows", Json::Null),
+                ("tensor_sha256", Json::str(&d.tensor_sha256)),
+            ])
+        });
+        Json::obj([
+            ("plan_index", Json::Int(i64::from(self.plan_index))),
+            ("seed", Json::str(&self.seed)),
+            ("attempt", Json::Int(i64::from(self.attempt))),
+            ("ledger_hash", Json::str(&self.ledger_hash)),
+            (
+                "team_indices",
+                per_player(&self.team_indices, |i| {
+                    Json::Int(i64::try_from(*i).unwrap_or(i64::MAX))
+                }),
+            ),
+            ("channels", per_player(&self.channels, |l| strings(l))),
+            (
+                "team_hashes",
+                per_player(&self.team_hashes, |h| Json::str(h)),
+            ),
+            (
+                "request_hashes",
+                per_player(&self.request_hashes, |h| strings(h)),
+            ),
+            ("choices", Json::Arr(choices.collect())),
+            ("decisions", Json::Arr(decisions.collect())),
+            (
+                "winner",
+                self.winner.map_or(Json::Null, |p| Json::str(p.wire())),
+            ),
+            ("turns", Json::Int(i64::from(self.turns))),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChoiceRecord, DecisionRecord, NativeGameRecord};
+    use crate::sampler::Player;
+
+    #[test]
+    fn a_record_serialises_to_the_native_game_record_shape() {
+        let record = NativeGameRecord {
+            plan_index: 3,
+            seed: "sodium,00".into(),
+            attempt: 0,
+            ledger_hash: "l".into(),
+            team_indices: [1, 2],
+            channels: [vec!["|a".into()], vec![]],
+            team_hashes: ["h1".into(), "h2".into()],
+            request_hashes: [vec!["r".into()], vec![]],
+            choices: vec![
+                ChoiceRecord {
+                    player: Player::P1,
+                    request_seq: 1,
+                    choice: "c".into(),
+                    refused: Some("e".into()),
+                },
+                ChoiceRecord {
+                    player: Player::P2,
+                    request_seq: 1,
+                    choice: "d".into(),
+                    refused: None,
+                },
+            ],
+            decisions: vec![DecisionRecord {
+                player: Player::P1,
+                request_seq: 1,
+                tensor_sha256: "t".into(),
+            }],
+            winner: Some(Player::P2),
+            turns: 7,
+        };
+        assert_eq!(
+            record.to_json().jcs(),
+            concat!(
+                r#"{"attempt":0,"channels":{"p1":["|a"],"p2":[]},"#,
+                r#""choices":[{"choice":"c","player":"p1","refused":"e","request_seq":1},"#,
+                r#"{"choice":"d","player":"p2","request_seq":1}],"#,
+                r#""decisions":[{"player":"p1","request_seq":1,"rows":null,"tensor_sha256":"t"}],"#,
+                r#""ledger_hash":"l","plan_index":3,"request_hashes":{"p1":["r"],"p2":[]},"#,
+                r#""seed":"sodium,00","team_hashes":{"p1":"h1","p2":"h2"},"#,
+                r#""team_indices":{"p1":1,"p2":2},"turns":7,"winner":"p2"}"#
+            )
+        );
+        let tie = NativeGameRecord {
+            winner: None,
+            ..record
+        };
+        assert!(tie.to_json().jcs().contains(r#""winner":null"#));
+    }
+}

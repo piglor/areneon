@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -106,8 +107,30 @@ PACKAGE_FILE_DEPTH = 3
 PACKAGE_SHARED_FILES = frozenset({"package.json"})
 
 
+# A relative import of another package's files (`from "../../pkg/src/x.ts"`) is a dependency no
+# manifest declares: it makes the importing package's tests cover the other package's sources.
+SOURCE_IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*["'](?:\.\./)+([a-z][a-z0-9-]*)/""")
+SOURCE_DIRS = ("src", "test", "testing", "scripts")
+
+
+def imported_packages(root: Path, directory: str, known: set[str]) -> set[str]:
+    """Workspace packages whose files this package imports by relative path."""
+    found: set[str] = set()
+    for sub in SOURCE_DIRS:
+        for path in (root / "packages" / directory / sub).rglob("*.ts"):
+            if "node_modules" in path.parts:
+                continue
+            found |= set(SOURCE_IMPORT.findall(path.read_text(encoding="utf-8")))
+    return (found & known) - {directory}
+
+
 def workspace(root: Path = ROOT) -> dict[str, set[str]]:
-    """Package directory name -> directory names of the workspace packages it depends on."""
+    """Package directory name -> directory names of the workspace packages it depends on.
+
+    A dependency is a manifest entry or a relative import of the other package's files: the
+    opponent-model tests exercise showdown-bridge's damage and speed checks without declaring it,
+    and a scoped run must still run them.
+    """
     names: dict[str, str] = {}
     manifests: dict[str, dict[str, object]] = {}
     for manifest in sorted((root / "packages").glob("*/package.json")):
@@ -121,7 +144,7 @@ def workspace(root: Path = ROOT) -> dict[str, set[str]]:
             section = data.get(key, {})
             assert isinstance(section, dict)
             deps |= {names[d] for d in section if d in names}
-        graph[directory] = deps
+        graph[directory] = deps | imported_packages(root, directory, set(manifests))
     return graph
 
 

@@ -25,6 +25,8 @@ export {
   freshCorpusId,
   freshSeed,
   frequent,
+  AUDITS_REQUIRED,
+  FRESH_BATTLES,
   MIN_FRESH_ITEMS,
   N_EXERCISED,
   N_PAIR,
@@ -41,3 +43,5 @@ export { EntityError, mechanicsEntities, mechanicsExercised, mechanicsLevel } fr
 export type { MechanicsDescriptor, MechanicsFacts, MonFacts } from "./mechanics-level.ts";
 export { differentialReport, HARNESS_FORMAT, LISTED_DIFFERENCES, renderReport } from "./report.ts";
 export type { CorpusSummary, DifferentialReport, EntitySummary } from "./report.ts";
+
+export { type BackendEvent, BackendEventError, backendEventLogText, checkClearHeads, GENESIS as BACKEND_EVENT_GENESIS, lineHash as backendEventHash, logHead as backendEventHead, readBackendEventLog, readBackendEvents, unclearedTaints } from "./backend-event.ts";
