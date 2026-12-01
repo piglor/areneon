@@ -60,6 +60,17 @@ function shadowRevoked(): Record<string, unknown> {
   return l;
 }
 
+/** A battle-step ledger: the `admitted` entities over 20,000 fresh battles, the provisional tier and the three audits (ADR-031 section 2). */
+function battleStep(): Record<string, unknown> {
+  const l = admitted() as any;
+  l.level = "battle-step";
+  l.tier = "provisional";
+  l.audits = ["a1".repeat(32), "b2".repeat(32), "c3".repeat(32)];
+  l.corpora[0].battles = 40;
+  l.corpora[1].battles = 20_000;
+  return l;
+}
+
 function change(base: () => Record<string, unknown>, fn: (copy: any) => void): Record<string, unknown> {
   const copy = base();
   fn(copy);
@@ -74,6 +85,7 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/admitted": admitted(),
       "backend-admission/empty-after-pin-bump": empty(),
       "backend-admission/shadow-revoked": shadowRevoked(),
+      "backend-admission/battle-step-provisional": battleStep(),
     },
     invalid: {
       "backend-admission/extra-field": change(admitted, (c) => (c.note = "x")),
@@ -86,6 +98,8 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/unknown-class": change(admitted, (c) => (c.data_class = "public")),
       "backend-admission/missing-tally-hash": change(admitted, (c) => delete c.corpora[1].tally_hash),
       "backend-admission/missing-kinds": change(admitted, (c) => delete entity(c, "move:earthquake").kinds),
+      "backend-admission/unknown-tier": change(battleStep, (c) => (c.tier = "gold")),
+      "backend-admission/fractional-battles": change(battleStep, (c) => (c.corpora[1].battles = 1.5)),
     },
     readerInvalid: {
       "backend-admission/regression-evidence": change(admitted, (c) => (entity(c, "item:choiceband").admitted = true)),
@@ -111,6 +125,14 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/count-mismatch": change(admitted, (c) => (c.corpora[0].count_mismatches = 1)),
       "backend-admission/kinds-not-query-kind": change(admitted, (c) => (entity(c, "move:earthquake").kinds[0].kind = "move:protect")),
       "backend-admission/kinds-on-query-kind": change(admitted, (c) => entity(c, "kind:damage").kinds.push(kind(0))),
+      "backend-admission/battle-step-no-tier": change(battleStep, (c) => delete c.tier),
+      "backend-admission/battle-step-no-battles": change(battleStep, (c) => delete c.corpora[0].battles),
+      "backend-admission/battles-above-items": change(battleStep, (c) => (c.corpora[0].battles = 301)),
+      "backend-admission/provisional-short-battles": change(battleStep, (c) => (c.corpora[1].battles = 19_999)),
+      "backend-admission/full-short-battles": change(battleStep, (c) => (c.tier = "full")),
+      "backend-admission/two-audits": change(battleStep, (c) => c.audits.pop()),
+      "backend-admission/unsorted-audits": change(battleStep, (c) => c.audits.reverse()),
+      "backend-admission/query-level-tier": change(admitted, (c) => (c.tier = "provisional")),
       "backend-admission/rare-pair": change(admitted, (c) => {
         c.corpora[1].items = 400_000;
         c.corpora[1].distinct_items = 400_000;

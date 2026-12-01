@@ -1,0 +1,51 @@
+// The BackendEvent share of the sample corpus (ADR-008 section 2, ADR-031 section 4). Each sample is one event: a one-line log
+// (seq 0, the genesis prev). Reader-invalid ones pass the schema and break one rule a one-line log can show; the chain rules
+// need several lines and are tested on logs in both readers (packages/differential/test/backend-event.test.ts,
+// tests/contracts/test_backend_event.py).
+type Cases = Record<string, unknown>;
+
+const GENESIS = "0".repeat(64);
+const base = { schema_version: 1, seq: 0, prev: GENESIS, at: 1_800_000_000, generation: 4, attempt: 2 };
+
+const ledger = (): Record<string, unknown> => ({ ...base, kind: "ledger", cause: "shadow_difference", admission_hash: "a".repeat(64) });
+const taint = (): Record<string, unknown> => ({ ...base, kind: "taint", cause: "shadow_difference", generations: [1, 2, 3] });
+const clear = (): Record<string, unknown> => ({ ...base, kind: "clear", cause: "owner_decision", generations: [1] });
+const mode = (): Record<string, unknown> => ({ ...base, kind: "mode", cause: "consecutive_differences", backend_mode: "showdown" });
+
+const change = (make: () => Record<string, unknown>, fn: (copy: Record<string, unknown>) => void): Record<string, unknown> => {
+  const copy = make();
+  fn(copy);
+  return copy;
+};
+
+export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
+  return {
+    valid: {
+      "backend-event/ledger": ledger(),
+      "backend-event/taint": taint(),
+      "backend-event/mode-showdown": mode(),
+      "backend-event/mode-owner-native": change(mode, (e) => {
+        e.cause = "owner_decision";
+        e.backend_mode = "native";
+      }),
+    },
+    invalid: {
+      "backend-event/extra-field": change(ledger, (e) => (e.note = "x")),
+      "backend-event/attempt-zero": change(ledger, (e) => (e.attempt = 0)),
+      "backend-event/unknown-kind": change(ledger, (e) => (e.kind = "revoke")),
+      "backend-event/unknown-cause": change(ledger, (e) => (e.cause = "because")),
+      "backend-event/fractional-seq": change(ledger, (e) => (e.seq = 0.5)),
+      "backend-event/short-prev": change(ledger, (e) => (e.prev = "0".repeat(63))),
+      "backend-event/empty-generations": change(taint, (e) => (e.generations = [])),
+      "backend-event/unknown-mode": change(mode, (e) => (e.backend_mode = "gpu")),
+    },
+    readerInvalid: {
+      "backend-event/cause-for-another-kind": change(ledger, (e) => (e.cause = "owner_decision")),
+      "backend-event/ledger-without-hash": change(ledger, (e) => delete e.admission_hash),
+      "backend-event/taint-of-later-generation": change(taint, (e) => (e.generations = [1, 4])),
+      "backend-event/taint-unsorted": change(taint, (e) => (e.generations = [3, 1])),
+      "backend-event/clear-of-untainted": clear(),
+      "backend-event/mode-native-on-showdown-cause": change(mode, (e) => (e.backend_mode = "native")),
+    },
+  };
+}

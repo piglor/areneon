@@ -15,6 +15,8 @@ export interface CorpusSpec {
   seed: string;
   /** The identity of what the items were drawn from (64 hex): the generator pool of a fresh corpus, the files of a committed one. */
   pool: string;
+  /** The battles of a battle-step corpus (each item is a step; ADR-031 section 2's tiers count battles). Absent at the query level. */
+  battles?: number;
 }
 
 export interface EntityTally {
