@@ -64,7 +64,7 @@ jobs:
         with:
           # Source only (no build): the protocol-volatile drift test reads the pinned engine's text.
           submodules: true
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -121,7 +121,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: python-shard-*
@@ -202,7 +202,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/pnpm-install
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -373,6 +373,19 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           test -x "$ARENEON_NINJASK_PROBE"
           pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts
+      - name: native battle backend against recorded traces of the pinned engine (the built module is required)
+        # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
+        # forced-draw through the Python battle server, compared at every step; and the negative controls.
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          # The module is built for CPython 3.12 (abi3 against its C API); fail closed on any other interpreter.
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          export ARENEON_NINJASK_PYTHON=python3
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
@@ -423,7 +436,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: make team-guard
 
   licences:
@@ -436,7 +449,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/pnpm-install
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: production licences on allowlist (fails closed)
         run: make licences
       - name: licence gate rejects an injected AGPL dependency

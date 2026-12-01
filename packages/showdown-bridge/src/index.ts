@@ -492,7 +492,7 @@ export {
 } from "./progress-evaluation.ts";
 export { type ExtraPlay, matchSuffix, modeName, parseExtraMode, parseModes, ProgressModeError } from "./progress-modes.ts";
 export { EVAL_DATASET_FLAGS, type EvalDataset, readEvalDataset, withEvalDataset } from "./eval-dataset.ts";
-export { committedPlanSeeds, openFormatOf, type ProgressPoolSource, type ProgressPorts, runProgressCli } from "./progress-cli.ts";
+export { committedPlanSeeds, frozenPairClient, openFormatOf, pairFeatureSetup, type ProgressPoolSource, type ProgressPorts, runProgressCli } from "./progress-cli.ts";
 export { controlSeat, searchCountsRecord, searchSeat } from "./search-progress.ts";
 export { solveControlSeat, solveCountsRecord, solveSeat } from "./preview-solve-progress.ts";
 export { H2H_FILE, runScriptedH2HCli } from "./scripted-h2h-cli.ts";
@@ -869,5 +869,5 @@ export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } fro
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
 export { nativeAbstained, nativeCase, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
-export { type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
+export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
