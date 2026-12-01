@@ -1,0 +1,741 @@
+//! The wave scheduler (ADR-032 sections 2 and 3).
+//!
+//! * **Slots** in flight are `min(G, plan entries)`, split into two half-waves, A and B. Each half owns
+//!   its engine and its games.
+//! * **Step of a half-wave**: [`Half::advance`] runs every game of the half until it ends or reaches a
+//!   request that needs a policy answer; scripted seats are answered inline, a pending candidate the
+//!   engine refuses brings a new request (`request_seq` + 1) and the game stays in its slot, and one
+//!   policy row per waiting seat is parked. [`Half::apply`] takes the probabilities, draws each choice
+//!   with the deterministic sampler and submits it.
+//! * **Asynchronous**: both return a [`Handle`] at once and run on the rayon pool; [`Handle::wait`]
+//!   blocks the calling thread only.
+//! * **Refill**: a finished game's slot takes the next plan entry, in plan order, decided by the driver
+//!   thread when it submits the half's next advance, so the order is a function of the plan alone.
+//! * **Tail**: near the end few slots stay live; [`Stats`] counts it, it is not hidden.
+//!
+//! A game's record is a function of its plan entry alone (the engine and the policy being
+//! deterministic and batch-invariant), so the sorted records are byte-identical for any slot count, half
+//! split or thread count.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, mpsc};
+
+use rayon::prelude::*;
+
+use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
+use crate::plan::{PlanEntry, SeatKind};
+use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
+use crate::policy_id::Bucket;
+use crate::record::{ChoiceRecord, DecisionRecord, NativeGameRecord};
+use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
+
+/// Argmax or a draw, as the policy id says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplingMode {
+    Argmax,
+    Sample { truncation_min_ppm: Option<u32> },
+}
+
+/// Whether the record carries the seats' channels (the engine must keep them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordMode {
+    Full,
+    /// Measurement only (gate G-a): no channels or request hashes, so the record cannot become an Episode.
+    Null,
+}
+
+/// What a generation's native play is configured with. Operational values (slots, threads) are not here.
+pub struct Config {
+    /// The `policy:` identity of the frozen pair; part of every draw's label.
+    pub policy_id: String,
+    pub sampling: SamplingMode,
+    pub buckets: Vec<Bucket>,
+    pub record: RecordMode,
+    pub observer: Arc<dyn Observer>,
+}
+
+/// An attempt fails as a whole: nothing is committed, the driver plays it again on the Showdown path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttemptError {
+    Engine(EngineError),
+    Policy(PolicyError),
+    Sampler(SamplerError),
+    /// A request has more candidates than the largest bucket.
+    NoBucket {
+        candidates: usize,
+    },
+    /// A request has no candidate.
+    NoCandidate,
+    /// The answer buffer is not the sum of the rows' candidate counts.
+    BadAnswer {
+        want: usize,
+        got: usize,
+    },
+    /// A game is live but no seat of it has anything to answer.
+    Stalled,
+    /// A job panicked or its handle was dropped.
+    Panic,
+    /// The engine answered fewer or more items than were asked.
+    ShortReply {
+        call: &'static str,
+        want: usize,
+        got: usize,
+    },
+}
+
+impl fmt::Display for AttemptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Engine(e) => e.fmt(f),
+            Self::Policy(e) => e.fmt(f),
+            Self::Sampler(e) => write!(f, "sampler: {e}"),
+            Self::NoBucket { candidates } => write!(f, "no bucket holds {candidates} candidates"),
+            Self::NoCandidate => f.write_str("a request has no candidate"),
+            Self::BadAnswer { want, got } => write!(f, "{got} probabilities for {want} candidates"),
+            Self::Stalled => f.write_str("a live game has no decision to answer"),
+            Self::Panic => f.write_str("a loop job panicked"),
+            Self::ShortReply { call, want, got } => {
+                write!(f, "engine {call} answered {got} items for {want}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AttemptError {}
+
+impl From<EngineError> for AttemptError {
+    fn from(e: EngineError) -> Self {
+        Self::Engine(e)
+    }
+}
+
+impl From<PolicyError> for AttemptError {
+    fn from(e: PolicyError) -> Self {
+        Self::Policy(e)
+    }
+}
+
+impl From<SamplerError> for AttemptError {
+    fn from(e: SamplerError) -> Self {
+        Self::Sampler(e)
+    }
+}
+
+fn short(call: &'static str, want: usize, got: usize) -> AttemptError {
+    AttemptError::ShortReply { call, want, got }
+}
+
+/// Rows and padding of one (role, bucket).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplayStat {
+    pub replays: u64,
+    pub rows: u64,
+    pub padding: u64,
+}
+
+/// Counts of a run: integers only, reported per generation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub games_started: u64,
+    pub games_finished: u64,
+    pub policy_decisions: u64,
+    pub scripted_decisions: u64,
+    /// Pending candidates the engine refused (each brought a new request).
+    pub refusals: u64,
+    /// Per (role, bucket `max_candidates`).
+    pub replays: BTreeMap<(Role, u32), ReplayStat>,
+    /// Steps of a half-wave (`advance` calls).
+    pub advances: u64,
+    /// Sum over advances of the slots live after the step, and of the slots of the half.
+    pub live_slots: u64,
+    pub total_slots: u64,
+    /// Advances that ended with fewer than a quarter of the half's slots live.
+    pub advances_under_quarter: u64,
+}
+
+impl Stats {
+    fn merge(&mut self, other: &Self) {
+        self.games_started += other.games_started;
+        self.games_finished += other.games_finished;
+        self.policy_decisions += other.policy_decisions;
+        self.scripted_decisions += other.scripted_decisions;
+        self.refusals += other.refusals;
+        self.advances += other.advances;
+        self.live_slots += other.live_slots;
+        self.total_slots += other.total_slots;
+        self.advances_under_quarter += other.advances_under_quarter;
+        for (key, stat) in &other.replays {
+            let mine = self.replays.entry(*key).or_default();
+            mine.replays += stat.replays;
+            mine.rows += stat.rows;
+            mine.padding += stat.padding;
+        }
+    }
+}
+
+/// The result of a pending job; [`Handle::wait`] blocks only the calling thread.
+pub struct Handle<T>(mpsc::Receiver<Result<T, AttemptError>>);
+
+impl<T> Handle<T> {
+    /// Block until the job is done.
+    ///
+    /// # Errors
+    /// The job's own error, or [`AttemptError::Panic`].
+    pub fn wait(self) -> Result<T, AttemptError> {
+        self.0.recv().unwrap_or(Err(AttemptError::Panic))
+    }
+}
+
+fn spawn<T: Send + 'static>(
+    pool: &rayon::ThreadPool,
+    job: impl FnOnce() -> Result<T, AttemptError> + Send + 'static,
+) -> Handle<T> {
+    let (tx, rx) = mpsc::channel();
+    pool.spawn(move || {
+        let result = catch_unwind(AssertUnwindSafe(job)).unwrap_or(Err(AttemptError::Panic));
+        let _ = tx.send(result);
+    });
+    Handle(rx)
+}
+
+struct Game {
+    entry: Arc<PlanEntry>,
+    /// A policy seat's request, parked until its probabilities arrive.
+    parked: [Option<Request>; 2],
+    choices: Vec<ChoiceRecord>,
+    decisions: Vec<DecisionRecord>,
+}
+
+#[derive(Clone, Copy)]
+struct RowMeta {
+    slot: Slot,
+    seat: Player,
+    role: Role,
+    bucket: usize,
+    offset: usize,
+    n: usize,
+}
+
+/// One half-wave: its engine, its games and the policy rows waiting for answers.
+pub struct Half<E: Engine> {
+    engine: E,
+    cfg: Arc<Config>,
+    games: Vec<Option<Game>>,
+    rows: Vec<RowMeta>,
+    finished: Vec<NativeGameRecord>,
+    stats: Stats,
+}
+
+impl<E: Engine> Half<E> {
+    /// A half of `slots` empty slots on `engine`.
+    #[must_use]
+    pub fn new(engine: E, cfg: Arc<Config>, slots: usize) -> Self {
+        Self {
+            engine,
+            cfg,
+            games: (0..slots).map(|_| None).collect(),
+            rows: Vec::new(),
+            finished: Vec::new(),
+            stats: Stats::default(),
+        }
+    }
+
+    /// The empty slots, ascending.
+    #[must_use]
+    pub fn free_slots(&self) -> Vec<Slot> {
+        (0..self.games.len())
+            .filter(|s| self.games[*s].is_none())
+            .collect()
+    }
+
+    /// Games in flight.
+    #[must_use]
+    pub fn live(&self) -> usize {
+        self.games.iter().filter(|g| g.is_some()).count()
+    }
+
+    /// The policy rows waiting for answers.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The total of the rows' candidate counts: the length of the answer buffer.
+    #[must_use]
+    pub fn answer_len(&self) -> usize {
+        self.rows.iter().map(|r| r.n).sum()
+    }
+
+    /// The finished games' records, emptying the list.
+    pub fn take_finished(&mut self) -> Vec<NativeGameRecord> {
+        std::mem::take(&mut self.finished)
+    }
+
+    #[must_use]
+    pub const fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    /// The waiting rows grouped into graph replays: by role, then bucket, in row order, at most
+    /// `bucket.rows` rows each.
+    #[must_use]
+    pub fn replays(&self) -> Vec<Replay<'_>> {
+        let mut groups: BTreeMap<(Role, usize), Vec<&RowMeta>> = BTreeMap::new();
+        for row in &self.rows {
+            groups.entry((row.role, row.bucket)).or_default().push(row);
+        }
+        let mut out = Vec::new();
+        for ((role, bucket), rows) in groups {
+            let bucket = self.cfg.buckets[bucket];
+            for chunk in rows.chunks(bucket.rows as usize) {
+                out.push(Replay {
+                    role,
+                    bucket,
+                    rows: chunk.iter().map(|r| self.replay_row(r)).collect(),
+                });
+            }
+        }
+        out
+    }
+
+    fn replay_row(&self, row: &RowMeta) -> ReplayRow<'_> {
+        let game = self.games[row.slot]
+            .as_ref()
+            .expect("a row belongs to a live game");
+        let request = game.parked[row.seat.index()]
+            .as_ref()
+            .expect("a row is parked");
+        ReplayRow {
+            slot: row.slot,
+            seat: row.seat,
+            request_seq: request.request_seq,
+            candidates: &request.candidates,
+            offset: row.offset,
+        }
+    }
+
+    /// Start the games in `starts`, then run every game to its next policy row or its end. Returns at
+    /// once; the half comes back from [`Handle::wait`].
+    pub fn advance(
+        self,
+        pool: &rayon::ThreadPool,
+        starts: Vec<(Slot, Arc<PlanEntry>)>,
+    ) -> Handle<Self>
+    where
+        E: 'static,
+    {
+        spawn(pool, move || {
+            let mut half = self;
+            half.advance_now(&starts)?;
+            Ok(half)
+        })
+    }
+
+    /// Draw and submit one choice per waiting row from `answers` (the rows' probabilities, row after row).
+    /// Returns at once.
+    pub fn apply(self, pool: &rayon::ThreadPool, answers: Vec<f32>) -> Handle<Self>
+    where
+        E: 'static,
+    {
+        spawn(pool, move || {
+            let mut half = self;
+            half.apply_now(&answers)?;
+            Ok(half)
+        })
+    }
+
+    fn advance_now(&mut self, starts: &[(Slot, Arc<PlanEntry>)]) -> Result<(), AttemptError> {
+        if !starts.is_empty() {
+            let list: Vec<Start<'_>> = starts
+                .iter()
+                .map(|(slot, entry)| Start { slot: *slot, entry })
+                .collect();
+            self.engine.start(&list)?;
+            for (slot, entry) in starts {
+                self.games[*slot] = Some(Game {
+                    entry: entry.clone(),
+                    parked: [None, None],
+                    choices: Vec::new(),
+                    decisions: Vec::new(),
+                });
+            }
+            self.stats.games_started += starts.len() as u64;
+        }
+        loop {
+            let pending: Vec<(Slot, Player)> = self
+                .engine
+                .pending()
+                .into_iter()
+                .filter(|(slot, seat)| {
+                    self.games[*slot]
+                        .as_ref()
+                        .is_some_and(|g| g.parked[seat.index()].is_none())
+                })
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            let requests = self.engine.requests(&pending)?;
+            if requests.len() != pending.len() {
+                return Err(short("requests", pending.len(), requests.len()));
+            }
+            let mut picks = Vec::new();
+            let mut notes = Vec::new();
+            for ((slot, seat), request) in pending.iter().copied().zip(requests) {
+                if request.candidates.is_empty() {
+                    return Err(AttemptError::NoCandidate);
+                }
+                let game = self.games[slot].as_mut().expect("filtered to live games");
+                match game.entry.kind(seat) {
+                    SeatKind::Policy => {
+                        if bucket_for(&self.cfg.buckets, request.candidates.len()).is_none() {
+                            return Err(AttemptError::NoBucket {
+                                candidates: request.candidates.len(),
+                            });
+                        }
+                        game.decisions.push(DecisionRecord {
+                            player: seat,
+                            request_seq: request.request_seq,
+                            tensor_sha256: self.cfg.observer.digest(&request, seat),
+                        });
+                        game.parked[seat.index()] = Some(request);
+                        self.stats.policy_decisions += 1;
+                    }
+                    SeatKind::Scripted(actor) => {
+                        let index = actor
+                            .choose(&request.candidates)
+                            .ok_or(AttemptError::NoCandidate)?;
+                        notes.push((
+                            request.request_seq,
+                            request.candidates[index].choice.clone(),
+                        ));
+                        picks.push((slot, seat, index));
+                        self.stats.scripted_decisions += 1;
+                    }
+                }
+            }
+            if picks.is_empty() {
+                break;
+            }
+            let picked = self.engine.choose(&picks)?;
+            if picked.len() != picks.len() {
+                return Err(short("choose", picks.len(), picked.len()));
+            }
+            for (((slot, seat, _), (request_seq, choice)), answer) in
+                picks.iter().zip(notes).zip(picked)
+            {
+                self.record_choice(*slot, *seat, request_seq, choice, answer.refused);
+            }
+            self.finish_ended(picks.iter().map(|p| p.0))?;
+        }
+        self.build_rows();
+        let live = self.live() as u64;
+        self.stats.advances += 1;
+        self.stats.live_slots += live;
+        self.stats.total_slots += self.games.len() as u64;
+        if live * 4 < self.games.len() as u64 {
+            self.stats.advances_under_quarter += 1;
+        }
+        if live > 0 && self.rows.is_empty() {
+            return Err(AttemptError::Stalled);
+        }
+        Ok(())
+    }
+
+    fn record_choice(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        request_seq: u32,
+        choice: String,
+        refused: Option<String>,
+    ) {
+        if refused.is_some() {
+            self.stats.refusals += 1;
+        }
+        if let Some(game) = self.games[slot].as_mut() {
+            game.choices.push(ChoiceRecord {
+                player: seat,
+                request_seq,
+                choice,
+                refused,
+            });
+        }
+    }
+
+    fn build_rows(&mut self) {
+        self.rows.clear();
+        let mut offset = 0;
+        for (slot, game) in self.games.iter().enumerate() {
+            let Some(game) = game else { continue };
+            for seat in Player::BOTH {
+                if let Some(request) = &game.parked[seat.index()] {
+                    let n = request.candidates.len();
+                    let bucket = bucket_for(&self.cfg.buckets, n).expect("checked when parked");
+                    self.rows.push(RowMeta {
+                        slot,
+                        seat,
+                        role: request.role,
+                        bucket,
+                        offset,
+                        n,
+                    });
+                    offset += n;
+                }
+            }
+        }
+    }
+
+    fn apply_now(&mut self, answers: &[f32]) -> Result<(), AttemptError> {
+        let want = self.answer_len();
+        if answers.len() != want {
+            return Err(AttemptError::BadAnswer {
+                want,
+                got: answers.len(),
+            });
+        }
+        let cfg = &self.cfg;
+        let games = &self.games;
+        let indices: Result<Vec<usize>, SamplerError> = self
+            .rows
+            .par_iter()
+            .map(|row| {
+                let game = games[row.slot]
+                    .as_ref()
+                    .expect("a row belongs to a live game");
+                let request = game.parked[row.seat.index()]
+                    .as_ref()
+                    .expect("a row is parked");
+                let probabilities = &answers[row.offset..row.offset + row.n];
+                let sampling = match cfg.sampling {
+                    SamplingMode::Argmax => Sampling::Argmax,
+                    SamplingMode::Sample { truncation_min_ppm } => Sampling::Sample {
+                        u: sample_u(
+                            &game.entry.seed,
+                            game.entry.index,
+                            row.seat,
+                            &cfg.policy_id,
+                            request.request_seq,
+                        ),
+                        truncation_min_ppm,
+                    },
+                };
+                select(probabilities, sampling)
+            })
+            .collect();
+        let indices = indices?;
+        let picks: Vec<(Slot, Player, usize)> = self
+            .rows
+            .iter()
+            .zip(&indices)
+            .map(|(row, index)| (row.slot, row.seat, *index))
+            .collect();
+        let picked = self.engine.choose(&picks)?;
+        if picked.len() != picks.len() {
+            return Err(short("choose", picks.len(), picked.len()));
+        }
+        let rows = std::mem::take(&mut self.rows);
+        for ((row, index), answer) in rows.iter().zip(indices).zip(picked) {
+            let game = self.games[row.slot]
+                .as_mut()
+                .expect("a row belongs to a live game");
+            let request = game.parked[row.seat.index()]
+                .take()
+                .expect("a row is parked");
+            let Candidate { choice, .. } = request.candidates[index].clone();
+            self.record_choice(
+                row.slot,
+                row.seat,
+                request.request_seq,
+                choice,
+                answer.refused,
+            );
+        }
+        self.finish_ended(rows.iter().map(|r| r.slot))
+    }
+
+    fn finish_ended(&mut self, slots: impl Iterator<Item = Slot>) -> Result<(), AttemptError> {
+        for slot in slots {
+            if self.games[slot].is_none() {
+                continue;
+            }
+            let Some(outcome) = self.engine.outcome(slot) else {
+                continue;
+            };
+            let game = self.games[slot].take().expect("checked above");
+            let (channels, request_hashes) = match self.cfg.record {
+                RecordMode::Full => {
+                    let p1 = self.engine.channel(slot, Player::P1)?;
+                    let p2 = self.engine.channel(slot, Player::P2)?;
+                    ([p1.lines, p2.lines], [p1.request_hashes, p2.request_hashes])
+                }
+                RecordMode::Null => ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]),
+            };
+            let entry = &game.entry;
+            self.finished.push(NativeGameRecord {
+                plan_index: entry.index,
+                seed: entry.seed.clone(),
+                attempt: entry.attempt,
+                ledger_hash: entry.ledger_hash.clone(),
+                team_indices: entry.team_indices,
+                channels,
+                team_hashes: entry.team_hashes.clone(),
+                request_hashes,
+                choices: game.choices,
+                decisions: game.decisions,
+                winner: outcome.winner,
+                turns: outcome.turns,
+            });
+            self.stats.games_finished += 1;
+        }
+        Ok(())
+    }
+}
+
+/// What a finished run holds.
+#[derive(Debug)]
+pub struct RunResult {
+    /// Ascending by plan index.
+    pub records: Vec<NativeGameRecord>,
+    pub stats: Stats,
+    /// The plan indices in the order the driver gave them to slots: the plan's own order.
+    pub assigned: Vec<u32>,
+}
+
+enum Phase<E: Engine> {
+    Advancing(Handle<Half<E>>),
+    Applying(Handle<Half<E>>),
+    Retired,
+}
+
+fn infer_half<E: Engine>(
+    half: &Half<E>,
+    policy: &mut dyn Policy,
+    stats: &mut Stats,
+) -> Result<Vec<f32>, AttemptError> {
+    let mut answers = vec![0.0_f32; half.answer_len()];
+    for replay in half.replays() {
+        let mut out = vec![0.0_f32; replay.total()];
+        catch_unwind(AssertUnwindSafe(|| policy.infer(&replay, &mut out)))
+            .unwrap_or(Err(PolicyError("the policy panicked".into())))?;
+        let mut at = 0;
+        for row in &replay.rows {
+            let n = row.candidates.len();
+            answers[row.offset..row.offset + n].copy_from_slice(&out[at..at + n]);
+            at += n;
+        }
+        let stat = stats
+            .replays
+            .entry((replay.role, replay.bucket.max_candidates))
+            .or_default();
+        stat.replays += 1;
+        stat.rows += replay.rows.len() as u64;
+        stat.padding += replay.padding() as u64;
+    }
+    Ok(answers)
+}
+
+/// Play `plan` to the end on two half-waves.
+///
+/// `slots` is G, the cap on games in flight; `make_engine(n)` builds an engine of `n` slots (called
+/// once per half). The driver thread runs `policy` while the other half's job runs on `pool`.
+///
+/// # Errors
+/// Any [`AttemptError`]: the attempt fails as a whole.
+pub fn run<E: Engine>(
+    pool: &rayon::ThreadPool,
+    cfg: &Arc<Config>,
+    plan: &[Arc<PlanEntry>],
+    slots: usize,
+    make_engine: impl Fn(usize) -> E,
+    policy: &mut dyn Policy,
+) -> Result<RunResult, AttemptError> {
+    run_split([pool, pool], cfg, plan, slots, make_engine, policy)
+}
+
+/// [`run`] with a pool of its own for each half-wave, so the halves do not contend for the same workers.
+///
+/// # Errors
+/// Any [`AttemptError`]: the attempt fails as a whole.
+pub fn run_split<E: Engine>(
+    pools: [&rayon::ThreadPool; 2],
+    cfg: &Arc<Config>,
+    plan: &[Arc<PlanEntry>],
+    slots: usize,
+    make_engine: impl Fn(usize) -> E,
+    policy: &mut dyn Policy,
+) -> Result<RunResult, AttemptError> {
+    let total = slots.min(plan.len());
+    let sizes = [total.div_ceil(2), total / 2];
+    let mut cursor = 0;
+    let mut assigned = Vec::with_capacity(plan.len());
+    let mut refill = |half: &Half<E>| {
+        let mut starts = Vec::new();
+        for slot in half.free_slots() {
+            let Some(entry) = plan.get(cursor) else { break };
+            cursor += 1;
+            assigned.push(entry.index);
+            starts.push((slot, entry.clone()));
+        }
+        starts
+    };
+    let mut phases: Vec<Phase<E>> = Vec::new();
+    for (index, size) in sizes.into_iter().enumerate() {
+        if size == 0 {
+            phases.push(Phase::Retired);
+            continue;
+        }
+        let half = Half::new(make_engine(size), cfg.clone(), size);
+        let starts = refill(&half);
+        phases.push(Phase::Advancing(half.advance(pools[index], starts)));
+    }
+    let mut records = Vec::with_capacity(plan.len());
+    let mut stats = Stats::default();
+    let mut turn = 0;
+    while phases.iter().any(|p| !matches!(p, Phase::Retired)) {
+        let index = turn % phases.len();
+        turn += 1;
+        phases[index] = match std::mem::replace(&mut phases[index], Phase::Retired) {
+            Phase::Retired => Phase::Retired,
+            Phase::Advancing(handle) => {
+                let mut half = handle.wait()?;
+                records.extend(half.take_finished());
+                if half.row_count() == 0 {
+                    next_advance(pools[index], half, &mut refill, &mut stats)
+                } else {
+                    let answers = infer_half(&half, policy, &mut stats)?;
+                    Phase::Applying(half.apply(pools[index], answers))
+                }
+            }
+            Phase::Applying(handle) => {
+                let mut half = handle.wait()?;
+                records.extend(half.take_finished());
+                next_advance(pools[index], half, &mut refill, &mut stats)
+            }
+        };
+    }
+    records.sort_by_key(|r| r.plan_index);
+    Ok(RunResult {
+        records,
+        stats,
+        assigned,
+    })
+}
+
+/// Refill the half's free slots and advance it, or retire it when nothing is left to play.
+fn next_advance<E: Engine>(
+    pool: &rayon::ThreadPool,
+    half: Half<E>,
+    refill: &mut impl FnMut(&Half<E>) -> Vec<(Slot, Arc<PlanEntry>)>,
+    totals: &mut Stats,
+) -> Phase<E> {
+    let starts = refill(&half);
+    if half.live() == 0 && starts.is_empty() {
+        totals.merge(half.stats());
+        Phase::Retired
+    } else {
+        Phase::Advancing(half.advance(pool, starts))
+    }
+}
