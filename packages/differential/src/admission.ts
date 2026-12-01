@@ -131,6 +131,7 @@ const corpusOf = (t: CorpusTally): Corpus => ({
   distinct_items: t.seen.size,
   count_mismatches: t.count_mismatches,
   ...(t.spec.battles === undefined ? {} : { battles: t.spec.battles }),
+  ...(t.spec.actor_mix === undefined ? {} : { actor_mix: [...t.spec.actor_mix] }),
 });
 
 /** Per entity, per query kind, the fresh items that exercised it with that kind (from the fresh tally's pairs, read once). */
@@ -259,13 +260,35 @@ const sortedUnique = (values: readonly string[]): boolean => values.every((v, i)
 /** The battle-step fields (ADR-031 section 2): required at that level, forbidden at the query level; the arithmetic is `evidenceHolds`'s. */
 function checkTier(ledger: BackendAdmission, fail: (message: string) => never): void {
   if (ledger.level === "mechanics-query") {
-    if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined)) fail("only a battle-step ledger carries a tier, audits and battles");
+    if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined || c.actor_mix !== undefined)) fail("only a battle-step ledger carries a tier, audits, battles and an actor mix");
     return;
   }
   if (ledger.tier === undefined) fail("a battle-step ledger names its tier");
   if (ledger.corpora.some((c) => c.battles === undefined)) fail("every corpus of a battle-step ledger counts its battles");
   if (ledger.corpora.some((c) => (c.battles as number) > c.items || (c.items > 0 && (c.battles as number) < 1))) fail("a corpus holds at least one battle and at most one battle per item");
   if (!sortedUnique(ledger.audits ?? [])) fail("audits must be sorted by hash and unique");
+  if (ledger.corpora.some((c) => !sortedUnique(c.actor_mix ?? []))) fail("actor_mix must be sorted and unique");
+}
+
+/** What a run declares about how it routes games to the native backend (ADR-031 erratum E31-1). */
+export interface RoutingPolicy {
+  routing_format: 1 | 2;
+  tier: NonNullable<BackendAdmission["tier"]>;
+  experiment_arm: boolean;
+}
+
+/**
+ * The loop driver's check when it loads the root ledger: the declared tier is the ledger's; format 2 on a provisional ledger only in an
+ * experiment arm; format 2 on a full ledger outside an arm needs a fresh corpus whose actors include a learned pair (a `policy:` id), so
+ * the entity evidence covers the lineage's own play.
+ */
+export function checkRouting(ledger: BackendAdmission, policy: RoutingPolicy): void {
+  if (ledger.level !== "battle-step") throw new AdmissionError("native routing needs a battle-step ledger");
+  if (ledger.tier !== policy.tier) throw new AdmissionError(`the run declares tier ${policy.tier} and its ledger is ${ledger.tier}`);
+  if (policy.routing_format !== 2 || policy.experiment_arm) return;
+  if (policy.tier === "provisional") throw new AdmissionError("routing_format 2 on a provisional ledger needs an experiment arm");
+  const mix = ledger.corpora.find((c) => c.kind === "fresh")?.actor_mix ?? [];
+  if (!mix.some((id) => id.startsWith("policy:"))) throw new AdmissionError("routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix names a learned pair (a policy: id)");
 }
 
 /** Freeze a value and everything in it, so a ledger the reader vouched for cannot change after it was read. */

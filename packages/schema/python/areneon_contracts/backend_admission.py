@@ -29,6 +29,8 @@ MIN_FRESH_ITEMS = {"mechanics-query": 200_000, "battle-step": 200_000}
 # A battle-step ledger's tier (ADR-031 section 2) needs this many fresh battles and three audits.
 FRESH_BATTLES = {"provisional": 20_000, "full": 200_000}
 AUDITS_REQUIRED = 3
+# routing_format 2 routes on entity admission only (ADR-031 erratum E31.1).
+ENTITY_ROUTING = 2
 
 
 class AdmissionError(ValueError):
@@ -174,8 +176,14 @@ def _evidence_holds(ledger: dict[str, Any]) -> bool:
 def _check_tier(ledger: dict[str, Any]) -> None:
     corpora = ledger["corpora"]
     if ledger["level"] == "mechanics-query":
-        if "tier" in ledger or "audits" in ledger or any("battles" in c for c in corpora):
-            raise AdmissionError("only a battle-step ledger carries a tier, audits and battles")
+        if (
+            "tier" in ledger
+            or "audits" in ledger
+            or any("battles" in c or "actor_mix" in c for c in corpora)
+        ):
+            raise AdmissionError(
+                "only a battle-step ledger carries a tier, audits, battles and an actor mix"
+            )
         return
     if "tier" not in ledger:
         raise AdmissionError("a battle-step ledger names its tier")
@@ -185,6 +193,30 @@ def _check_tier(ledger: dict[str, Any]) -> None:
         raise AdmissionError("a corpus holds at least one battle and at most one battle per item")
     if not _sorted_unique(ledger.get("audits", [])):
         raise AdmissionError("audits must be sorted by hash and unique")
+    if any(not _sorted_unique(c.get("actor_mix", [])) for c in corpora):
+        raise AdmissionError("actor_mix must be sorted and unique")
+
+
+def check_routing(
+    ledger: dict[str, Any], *, routing_format: int, tier: str, experiment_arm: bool
+) -> None:
+    """The loop driver's check of a run's declared routing against its root ledger (ADR-031
+    erratum E31.1); the TS ``checkRouting`` refuses the same runs."""
+    if ledger["level"] != "battle-step":
+        raise AdmissionError("native routing needs a battle-step ledger")
+    if ledger.get("tier") != tier:
+        raise AdmissionError(f"the run declares tier {tier} and its ledger is {ledger.get('tier')}")
+    if routing_format != ENTITY_ROUTING or experiment_arm:
+        return
+    if tier == "provisional":
+        raise AdmissionError("routing_format 2 on a provisional ledger needs an experiment arm")
+    fresh = next((c for c in ledger["corpora"] if c["kind"] == "fresh"), None)
+    mix = [] if fresh is None else fresh.get("actor_mix", [])
+    if not any(m.startswith("policy:") for m in mix):
+        raise AdmissionError(
+            "routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix"
+            " names a learned pair (a policy: id)"
+        )
 
 
 def _check_pairs(pairs: list[dict[str, Any]], admitted: set[str], fresh_items: int) -> None:
