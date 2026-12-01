@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PYTHON_READS = frozenset(
     {
         "bot-client",
+        "native-engine-bridge",
         "opponent-model",
         "public-state",
         "replay-view",

@@ -18,6 +18,25 @@ export interface NativeProbeCommand {
   bin: string;
   /** The format export the pinned Showdown made (`make ninjask` writes them), read by the binary. */
   dex: string;
+  /** Arguments before `--dex` (an interpreter's script path: the native battle server is a Python script) and after the pipes. */
+  prefix?: readonly string[];
+  suffix?: readonly string[];
+  /**
+   * Naming `env` gives the child a MINIMAL environment: only `CHILD_ENV_ALLOWLIST` of this process's variables plus these (the Python
+   * module path of the native battle server), never the whole of `process.env` (which can hold credentials). Without it the child
+   * inherits the environment, as the probe binary and its tests do.
+   */
+  env?: Readonly<Record<string, string>>;
+}
+
+/** The variables of this process a child with a named `env` still gets: where to find programs and temporary files, and the locale. */
+export const CHILD_ENV_ALLOWLIST: readonly string[] = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
+
+/** The environment of a child that named `env`: the allowlisted variables of `parent`, then `env` over them. */
+export function minimalEnv(parent: NodeJS.ProcessEnv, env: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const name of CHILD_ENV_ALLOWLIST) if (parent[name] !== undefined) out[name] = parent[name];
+  return { ...out, ...env };
 }
 
 export class NativeProbeError extends Error {
@@ -30,6 +49,8 @@ const sleep = (ms: number): void => void Atomics.wait(sleeper, 0, 0, ms);
 /** Default time a response may take (a batch of tens of thousands of queries is under a second). */
 const RESPONSE_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 30_000;
+/** How long a child that was asked to end (SIGTERM) and is awaited by `exited()` may take before it is killed (SIGKILL). */
+const KILL_AFTER_MS = 5_000;
 
 export class NativeProbeProcess {
   readonly #dir: string;
@@ -37,17 +58,25 @@ export class NativeProbeProcess {
   #fdIn = -1;
   #fdOut = -1;
   #dead: string | null = null;
+  #exited: Promise<void> = Promise.resolve();
   readonly #timeout: number;
 
-  constructor(command: NativeProbeCommand, options: { timeout_ms?: number | undefined; start_ms?: number | undefined } = {}) {
+  readonly #killAfter: number;
+
+  constructor(command: NativeProbeCommand, options: { timeout_ms?: number | undefined; start_ms?: number | undefined; kill_after_ms?: number | undefined } = {}) {
     this.#timeout = options.timeout_ms ?? RESPONSE_TIMEOUT_MS;
+    this.#killAfter = options.kill_after_ms ?? KILL_AFTER_MS;
     this.#dir = mkdtempSync(join(tmpdir(), "areneon-native-"));
     const inPath = join(this.#dir, "in");
     const outPath = join(this.#dir, "out");
     try {
       execFileSync("mkfifo", [inPath, outPath]);
-      const child = spawn(command.bin, ["--dex", command.dex, "--in", inPath, "--out", outPath], { stdio: ["ignore", "ignore", "inherit"] });
+      const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", "inherit"], ...(command.env === undefined ? {} : { env: minimalEnv(process.env, command.env) }) });
       this.#child = child;
+      this.#exited = new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        child.once("error", () => resolve());
+      });
       child.on("error", (error) => void (this.#dead = `the native probe could not start (${error.message})`));
       child.on("exit", (code, signal) => void (this.#dead = `the native probe exited (${String(signal)} ${String(code)})`));
       child.unref();
@@ -73,6 +102,28 @@ export class NativeProbeProcess {
       this.close();
       throw error;
     }
+  }
+
+  /**
+   * Resolves once the child has exited and been reaped by this process (immediately without a child). A harness that measures the CPU
+   * of a process tree credits a child's CPU to its parent only when the parent reaps it, so an arm that ends right after `close()`
+   * must wait for this first.
+   */
+  exited(): Promise<void> {
+    const child = this.#child;
+    if (child === null || child.exitCode !== null || child.signalCode !== null) return this.#exited;
+    // The child was unref'd so that a forgotten server cannot keep the process alive; a caller that waits needs the loop alive until the
+    // child is gone (an await with nothing else pending ends the process with exit code 13), and a child that ignores SIGTERM must not
+    // hang that caller: it is killed after `kill_after_ms`.
+    child.ref();
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }, this.#killAfter);
+    return this.#exited.finally(() => clearTimeout(timer));
   }
 
   get alive(): boolean {
