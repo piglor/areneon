@@ -24,6 +24,7 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/ledger": ledger(),
       "backend-event/taint": taint(),
       "backend-event/mode-showdown": mode(),
+      "backend-event/mode-arm-single-difference": change(mode, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-owner-native": change(mode, (e) => {
         e.cause = "owner_decision";
         e.backend_mode = "native";
@@ -45,6 +46,11 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/taint-of-later-generation": change(taint, (e) => (e.generations = [1, 4])),
       "backend-event/taint-unsorted": change(taint, (e) => (e.generations = [3, 1])),
       "backend-event/clear-of-untainted": clear(),
+      "backend-event/arm-single-difference-native": change(mode, (e) => {
+        e.cause = "arm_single_difference";
+        e.backend_mode = "native";
+      }),
+      "backend-event/arm-single-difference-on-ledger": change(ledger, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-native-on-showdown-cause": change(mode, (e) => (e.backend_mode = "native")),
     },
   };

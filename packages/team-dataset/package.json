@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@areneon/differential": "workspace:*",
+    "@areneon/native-engine-bridge": "workspace:*",
     "@areneon/object-store": "workspace:*",
     "@areneon/opponent-model": "workspace:*",
     "@areneon/schema": "workspace:*",

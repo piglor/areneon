@@ -186,6 +186,13 @@ export interface TrainingRunConfig {
        */
       start_generation: number;
     };
+    /**
+     * Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one battle-native entry. Absent means every game is played on the pinned Showdown engine. Reader rule: routing_format 2 with tier provisional needs experiment_arm.
+     *
+     * @minItems 1
+     * @maxItems 1
+     */
+    backends?: [BattleNativeBackend, ...BattleNativeBackend[]];
   };
   /**
    * PPO with GAE (ADR-010 section 1). Real-valued settings are integers in millionths (_micro) or billionths (_nano), because contracts carry no floating-point numbers.
@@ -699,6 +706,10 @@ export interface TrainingRunConfig {
      */
     threads: number;
   };
+  /**
+   * Optional (a minor change within v1; ADR-031 erratum E31.1): true when the run is declared an experiment arm. A provisional-tier native backend with routing_format 2 needs it, and at that tier the first shadow difference ends native play for the arm. Absent otherwise.
+   */
+  experiment_arm?: true;
 }
 /**
  * Feature widths and scales of the encoder (ADR-010 section 3); part of encoder_version.
@@ -810,6 +821,20 @@ export interface Budget {
    * Battle decision.
    */
   battle_ms: number;
+}
+/**
+ * The native battle backend a run plays training games on (ADR-031 section 4, erratum E31.1): the backend version, its root ledger (admission_hash, the SHA-256 of the ledger's JCS bytes), the ledger's tier and how games are routed to it. routing_format 1 routes on entities and listed pairs (the rule before E31.1), 2 on entities only; absent means 1.
+ *
+ * This interface was referenced by `TrainingRunConfig`'s JSON-Schema
+ * via the `definition` "BattleNativeBackend".
+ */
+export interface BattleNativeBackend {
+  kind: "battle-native";
+  backend_format: number;
+  backend_commit: string;
+  admission_hash: string;
+  routing_format?: 1 | 2;
+  tier: "provisional" | "full";
 }
 /**
  * This interface was referenced by `TrainingRunConfig`'s JSON-Schema

@@ -8,6 +8,7 @@
 // change shows; the ability, item, effect, status, weather, field or side condition a line names directly or in a `[from]` tag.
 import type { BattleTrace, PokemonSet } from "@areneon/schema/types/v1/battle-trace.ts";
 import { SEATS } from "./battle-backend.ts";
+import type { FormTable } from "./form-table.ts";
 
 /** Lower case, letters and digits only (how the engine names ids). */
 export const toId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -39,6 +40,54 @@ export function teamEntities(trace: Pick<BattleTrace, "teams">): string[] {
     for (const move of set.moves) out.add(`move:${toId(move)}`);
   }
   return [...out];
+}
+
+const own = <T>(map: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
+
+/** The routing entity that stands for a reach no team bounds: no ledger holds it, so the game is never routed native. */
+export const unboundedEntity = (id: string): string => `unbounded:${id}`;
+
+/**
+ * The entities a game is routed on: the starting teams' (`teamEntities`) and everything a team can turn into or reach in the
+ * battle by the `forms` table, to one fixed point: per set the formes its species reaches (a held item's forme; the battle formes of
+ * a species with a forme-changing ability or a forme-changing move; the same again from each forme, so Zygarde reaches Complete and
+ * its Mega), what any entity of the game sets by a literal (Simple Beam's Simple), and Struggle, which any battle can reach. An
+ * entity whose reach no team bounds (Metronome) adds `unbounded:<id>`, which no ledger admits. Sorted and unique. The ledger's own
+ * evidence keeps `teamEntities`.
+ */
+export function routingEntities(trace: Pick<BattleTrace, "teams">, forms: FormTable): string[] {
+  const out = new Set(teamEntities(trace));
+  out.add("move:struggle");
+  const add = (species: string): void => {
+    out.add(`species:${species}`);
+    for (const ability of own(forms.abilities, species) ?? []) out.add(`ability:${ability}`);
+  };
+  const sets = [...setsOf(trace).values()].map((set) => ({ item: toId(set.item), ability: toId(set.ability), species: toId(set.species), changesForme: set.moves.some((move) => forms.move_changers.includes(toId(move))) }));
+  for (let size = -1; size !== out.size; ) {
+    size = out.size;
+    for (const set of sets) {
+      const seen = new Set<string>();
+      const pending = [{ species: set.species, abilities: [set.ability] }];
+      for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+        if (seen.has(next.species)) continue;
+        seen.add(next.species);
+        const forme = own(own(forms.item_formes, set.item) ?? {}, next.species);
+        const changes = set.changesForme || next.abilities.some((a) => forms.changers.includes(a));
+        for (const found of [...(forme === undefined ? [] : [forme]), ...(changes ? (own(forms.battle_formes, next.species) ?? []) : [])]) {
+          add(found);
+          pending.push({ species: found, abilities: own(forms.abilities, found) ?? [] });
+        }
+      }
+    }
+    for (const id of [...out]) {
+      for (const reached of own(forms.reached, id) ?? []) {
+        out.add(reached);
+        if (reached.startsWith("species:")) add(reached.slice("species:".length));
+      }
+      if (forms.unbounded.includes(id)) out.add(unboundedEntity(id));
+    }
+  }
+  return [...out].sort();
 }
 
 /** Per step of a trace: the sorted entities present and the sorted entities its lines exercised. */
