@@ -18,6 +18,25 @@ export interface NativeProbeCommand {
   bin: string;
   /** The format export the pinned Showdown made (`make ninjask` writes them), read by the binary. */
   dex: string;
+  /** Arguments before `--dex` (an interpreter's script path: the native battle server is a Python script) and after the pipes. */
+  prefix?: readonly string[];
+  suffix?: readonly string[];
+  /**
+   * Naming `env` gives the child a MINIMAL environment: only `CHILD_ENV_ALLOWLIST` of this process's variables plus these (the Python
+   * module path of the native battle server), never the whole of `process.env` (which can hold credentials). Without it the child
+   * inherits the environment, as the probe binary and its tests do.
+   */
+  env?: Readonly<Record<string, string>>;
+}
+
+/** The variables of this process a child with a named `env` still gets: where to find programs and temporary files, and the locale. */
+export const CHILD_ENV_ALLOWLIST: readonly string[] = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
+
+/** The environment of a child that named `env`: the allowlisted variables of `parent`, then `env` over them. */
+export function minimalEnv(parent: NodeJS.ProcessEnv, env: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const name of CHILD_ENV_ALLOWLIST) if (parent[name] !== undefined) out[name] = parent[name];
+  return { ...out, ...env };
 }
 
 export class NativeProbeError extends Error {
@@ -46,7 +65,7 @@ export class NativeProbeProcess {
     const outPath = join(this.#dir, "out");
     try {
       execFileSync("mkfifo", [inPath, outPath]);
-      const child = spawn(command.bin, ["--dex", command.dex, "--in", inPath, "--out", outPath], { stdio: ["ignore", "ignore", "inherit"] });
+      const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", "inherit"], ...(command.env === undefined ? {} : { env: minimalEnv(process.env, command.env) }) });
       this.#child = child;
       child.on("error", (error) => void (this.#dead = `the native probe could not start (${error.message})`));
       child.on("exit", (code, signal) => void (this.#dead = `the native probe exited (${String(signal)} ${String(code)})`));
