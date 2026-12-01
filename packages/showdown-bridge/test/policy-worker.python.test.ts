@@ -10,8 +10,11 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { engineDataHash, readEngineData } from "../src/engine-data.ts";
 import { GOLDEN_DIR, GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
-import { type BattleRecord, loadEngine } from "../src/index.ts";
+import { type BattleRecord, buildPayoffTable, importPaste, loadEngine, type PayoffConfig, startHypothetical } from "../src/index.ts";
+import { TEAMS_DIR } from "../src/golden.ts";
 import { policyGame } from "../src/policy-actor.ts";
+import { SAMPLES_DIR } from "../src/samples.ts";
+import type { EvaluateQueryInput, PolicyQueryInput, ValueQueryInput } from "../src/policy-protocol.ts";
 import { PolicyHandshakeError, PolicyWorkerClient, type PolicyWorkerOptions } from "../src/policy-worker.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -100,6 +103,78 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       await client.close();
     }
   }, 120_000);
+
+  // ADR-026 section 5: evaluate answers a prior and a value from a batch-1 CPU pass, the same integers however often and after whatever.
+  it("answers evaluate queries with bit-identical integers, alone, repeated and after other queries, for the A1 and A2 forms", async () => {
+    const load = (name: string): PolicyQueryInput & { query_id: number } => JSON.parse(readFileSync(`${SAMPLES_DIR}/v1/policy-query/valid/${name}.json`, "utf8"));
+    const { query_id: _a, ...a1 } = load("battle-evaluate");
+    const { query_id: _b, ...a2 } = load("battle-a2");
+    const evaluateA2 = { ...a2, sampling: { kind: "evaluate" as const } };
+    const evaluateA1 = a1 as EvaluateQueryInput;
+    const client = new PolicyWorkerClient(options());
+    await client.start();
+    try {
+      const alone = await client.evaluate("g1", evaluateA1);
+      await client.ask("g1", { ...a1, sampling: { kind: "argmax" } });
+      const { query_id: _c, ...preview } = load("preview-evaluate");
+      await client.evaluate("g1", preview as EvaluateQueryInput);
+      const again = await client.evaluate("g1", evaluateA1);
+      const other = await client.evaluate("g1", evaluateA2);
+      expect(again).toEqual(alone);
+      expect(alone.prior_ppm).toHaveLength(a1.candidates.length);
+      expect(other.prior_ppm).toEqual(alone.prior_ppm);
+      expect(other.value_ppm).toBe(alone.value_ppm);
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
+
+  // ADR-026 erratum E2 decision 7: a value query (no candidates, no rows) gets the value an evaluate query for the same state gets.
+  it("answers value queries with the integer an evaluate query gives for the same state", async () => {
+    const load = (name: string): PolicyQueryInput & { query_id: number } => JSON.parse(readFileSync(`${SAMPLES_DIR}/v1/policy-query/valid/${name}.json`, "utf8"));
+    const { query_id: _a, ...evaluateQuery } = load("battle-evaluate");
+    const { query_id: _b, ...valueQuery } = load("battle-value");
+    const client = new PolicyWorkerClient(options());
+    await client.start();
+    try {
+      expect(client.valueQuery).toBe(true);
+      const evaluation = await client.evaluate("g1", evaluateQuery as EvaluateQueryInput);
+      const value = await client.value("g1", valueQuery as unknown as ValueQueryInput);
+      expect(value.value_ppm).toBe(evaluation.value_ppm);
+      expect(value.identity).toEqual(evaluation.identity);
+      expect(await client.value("g1", valueQuery as unknown as ValueQueryInput)).toEqual(value);
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
+
+  // ADR-029 section 3 (#1256): the payoff table of a Team Preview decision from the real networks is the same integers on a rerun, for both leaves.
+  it("builds bit-identical Team Preview payoff tables on a rerun, first-request and rollout leaves", async () => {
+    const opponent = importPaste(engine, readFileSync(join(TEAMS_DIR, "legal-opponent.txt"), "utf8"));
+    const channel = JSON.parse(readFileSync(join(GOLDEN_DIR, "channels/p1.json"), "utf8")) as { channel: { lines: string[] } };
+    const own_request = (channel.channel.lines.find((line) => line.startsWith("|request|")) as string).slice("|request|".length);
+    const tables = async (leaf: PayoffConfig["leaf"]) => {
+      const client = new PolicyWorkerClient(options());
+      await client.start();
+      try {
+        const worlds = [0, 1].map((index) => ({
+          index,
+          preview: startHypothetical({ engine, format_id: GOLDEN_FORMAT, seat: "p1", own_team: sets, world_team: opponent, stream: new Uint8Array(32).fill(5), world: index, data_class: "synthetic", own_request }),
+        }));
+        const config: PayoffConfig = { k_own: 2, k_opp: 2, own_rule: "distinct-leads", leaf };
+        return await buildPayoffTable({ config, worlds, client, battle: "g1", policy_id: `policy:${"a".repeat(64)}`, own_request, stream: new Uint8Array(32).fill(5) });
+      } finally {
+        await client.close();
+      }
+    };
+    for (const leaf of [{ kind: "first-request" }, { kind: "rollout", turns: 1 }] as const) {
+      const first = await tables(leaf);
+      const again = await tables(leaf);
+      expect(first.complete).toBe(true);
+      expect(first.counts.engine_refusals).toBe(0);
+      expect(JSON.stringify(again)).toBe(JSON.stringify(first));
+    }
+  }, 240_000);
 
   it("refuses a session whose engine data or checkpoints are not the expected ones", async () => {
     await expect(new PolicyWorkerClient(options({ engine_data_hash: "0".repeat(64) })).start()).rejects.toThrow(PolicyHandshakeError);

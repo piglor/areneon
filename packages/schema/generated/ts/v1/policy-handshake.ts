@@ -22,6 +22,7 @@ export interface Hello {
    * @maxItems 5
    */
   contracts: [ContractVersion, ...ContractVersion[]];
+  inference?: Inference;
 }
 /**
  * One contract the two sides must agree on: its name, schema_version and the SHA-256 of its schema file's JCS bytes.
@@ -36,6 +37,17 @@ export interface ContractVersion {
    * SHA-256 of the contract schema's JCS bytes: lowercase hex.
    */
   schema_sha256: string;
+}
+/**
+ * The batching the client expects (a training self-play client of a run whose config sets generation.inference). Omitted means batch 1. The worker refuses the session if its own batching differs, and the client refuses a ready that states another.
+ */
+export interface Inference {
+  kind: "batched";
+  max_batch: number;
+  /**
+   * Optional (ADR-030 step 4, #1458): cuda for a worker that answers the batched forward pass on the GPU (training self-play only). Absent is the CPU. A client compares the whole setting, so a batch-1 (evaluation) client and a CPU-batching client both refuse a worker that states cuda.
+   */
+  device?: "cuda";
 }
 /**
  * Worker to client: its contracts and what it loaded.
@@ -67,6 +79,13 @@ export interface Ready {
    * @maxItems 2
    */
   checkpoints: [Checkpoint, ...Checkpoint[]];
+  feature_set?: FeatureSetStatement;
+  opponent_sheet?: FeatureSetStatement1;
+  /**
+   * True when the worker answers value queries (PolicyQuery sampling kind value): its checkpoints' encoder layout does not fill any token or field column from candidate_features arrays or opponent_sheet, so the value head needs no candidate rows (ADR-026 erratum E2 decision 7). Omitted otherwise, and then a value query is refused.
+   */
+  value_query?: true;
+  inference?: Inference1;
 }
 /**
  * A loaded checkpoint: its role and id (the SHA-256 of its safetensors file bytes).
@@ -77,4 +96,53 @@ export interface Ready {
 export interface Checkpoint {
   role: "battle" | "preview";
   checkpoint_id: string;
+}
+/**
+ * The candidate feature set the worker's checkpoints need (ADR-022 section 3): omitted when they need none. The client refuses the session if it cannot supply exactly this set, and attaches candidate_features to a query only for a worker that states one.
+ */
+export interface FeatureSetStatement {
+  feature_set: string;
+  feature_set_hash: string;
+}
+/**
+ * The opponent sheet source the worker's checkpoints need (ADR-027 slice 4): omitted when they need none. feature_set is opponent-sheet/1 and feature_set_hash the feature set hash the block's source.hash must equal. The client refuses the session if it cannot supply exactly this source, and attaches opponent_sheet to a query only for a worker that states one.
+ */
+export interface FeatureSetStatement1 {
+  feature_set: string;
+  feature_set_hash: string;
+}
+/**
+ * The batching the worker was started with: omitted for batch 1. The client refuses a ready whose batching is not the one its hello asked for.
+ */
+export interface Inference1 {
+  kind: "batched";
+  max_batch: number;
+  /**
+   * Optional (ADR-030 step 4, #1458): cuda for a worker that answers the batched forward pass on the GPU (training self-play only). Absent is the CPU. A client compares the whole setting, so a batch-1 (evaluation) client and a CPU-batching client both refuse a worker that states cuda.
+   */
+  device?: "cuda";
+}
+/**
+ * A candidate feature set by name and identity hash (CandidateFeatures.feature_set and feature_set_hash).
+ *
+ * This interface was referenced by `PolicyHandshake`'s JSON-Schema
+ * via the `definition` "FeatureSetStatement".
+ */
+export interface FeatureSetStatement2 {
+  feature_set: string;
+  feature_set_hash: string;
+}
+/**
+ * The batching of the worker's forward pass (ADR-028 section 2, #1195): up to max_batch queued queries are scored in one padded forward pass on the CPU, or on the GPU with device cuda (ADR-030 step 4). Absent means batch 1, which is what every evaluation, sealed and head-to-head path asks for.
+ *
+ * This interface was referenced by `PolicyHandshake`'s JSON-Schema
+ * via the `definition` "Inference".
+ */
+export interface Inference2 {
+  kind: "batched";
+  max_batch: number;
+  /**
+   * Optional (ADR-030 step 4, #1458): cuda for a worker that answers the batched forward pass on the GPU (training self-play only). Absent is the CPU. A client compares the whole setting, so a batch-1 (evaluation) client and a CPU-batching client both refuse a worker that states cuda.
+   */
+  device?: "cuda";
 }

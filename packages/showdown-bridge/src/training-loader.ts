@@ -8,6 +8,8 @@
 // opponent id can reach a model) and the TrainingSet manifest that Python
 // checks against the stream.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { ajvFor } from "@areneon/schema/ajv";
 import evaluationRunManifestSchema from "@areneon/schema/contracts/v1/evaluation-run-manifest.schema.json" with { type: "json" };
 import trainingExampleSchema from "@areneon/schema/contracts/v1/training-example.schema.json" with { type: "json" };
@@ -15,18 +17,33 @@ import trainingSetSchema from "@areneon/schema/contracts/v1/training-set.schema.
 import type { EvaluationRunManifest } from "@areneon/schema/types/v1/evaluation-run-manifest.ts";
 import type { TrainingExample } from "@areneon/schema/types/v1/training-example.ts";
 import type { TrainingSet } from "@areneon/schema/types/v1/training-set.ts";
+import { type FeatureConfigs, createFeatureMemo, FeatureBuildError } from "./candidate-features.ts";
+import { buildFeatures } from "./feature-build.ts";
 import { jcs, type Json } from "./canonical-json.ts";
+import type { Engine } from "./engine.ts";
+import { featureRowsProblem } from "./feature-rows.ts";
+import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
+import { opponentSheetProblem } from "./opponent-sheet.ts";
+import { type ChunkLimits, ChunkedFileWriter, checkStringLength } from "./chunked-file.ts";
 import { enumerateCandidates, EnumerationError } from "./choices.ts";
 import { type Episode, episodeHash } from "./episode.ts";
-import { decisionObservations, readEpisode } from "./episode-io.ts";
-import { nodeSha256 } from "./player-channel.ts";
+import { decisionObservations, readEpisodeObserved } from "./episode-io.ts";
+import type { Observation } from "./observation.ts";
+import { nodeSha256, playerChannel } from "./player-channel.ts";
 import { decodeRequest, RequestDecodeError } from "./request.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
+import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
 export type { EvaluationRunManifest, TrainingExample, TrainingSet };
 
 export class TrainingLoaderError extends Error {
   override name = "TrainingLoaderError";
+  /** A stable code for the refusals that have one (`class_floor`); absent for the others. */
+  readonly code: string | undefined;
+  constructor(message: string, options?: ErrorOptions & { code?: string }) {
+    super(message, options);
+    this.code = options?.code;
+  }
 }
 
 const validManifest = ajvFor("contract").compile(evaluationRunManifestSchema);
@@ -49,6 +66,35 @@ export function readEvaluationRunManifest(value: unknown): EvaluationRunManifest
   return manifest;
 }
 
+/** The most candidates a search label covers (ADR-026 erratum E2 decision 4, `k_max`). The schema's `maxItems` says the same. */
+export const SEARCH_K_MAX = 16;
+
+/**
+ * The `search_target` rules the profile cannot say (ADR-026 erratum E2 decision 4): the example carries candidates, `prior_ppm`
+ * has one entry per candidate, and the entries are ascending by candidate index, unique, in range and non-pending. Null when it
+ * holds. The words name no value of the example.
+ */
+export function searchTargetProblem(example: Pick<TrainingExample, "candidates" | "search_target">): string | null {
+  const target = example.search_target;
+  if (target === undefined) return null;
+  const candidates = example.candidates;
+  if (candidates === undefined) return "a search_target needs the example's candidates";
+  if (target.prior_ppm.length !== candidates.length) return "the search_target prior_ppm must have one entry per candidate";
+  if (target.entries.length > SEARCH_K_MAX) return `the search_target holds more than ${SEARCH_K_MAX} entries`;
+  let previous = -1;
+  let searched = 0;
+  for (const entry of target.entries) {
+    if (entry.candidate <= previous) return "the search_target entries must be ascending by candidate index and unique";
+    previous = entry.candidate;
+    const candidate = candidates[entry.candidate];
+    if (candidate === undefined) return "a search_target entry names a candidate the example does not have";
+    if (candidate.pending) return "a search_target entry names a pending candidate";
+    searched += target.prior_ppm[entry.candidate] ?? 0;
+  }
+  if (searched < 1) return "the search_target prior_ppm of the searched entries must sum to at least 1";
+  return null;
+}
+
 /**
  * Read a TrainingSet: the schema, then what the profile cannot say: sorted
  * and unique hash lists, and a learner_ready set names the policy it trains
@@ -63,6 +109,12 @@ export function readTrainingSet(value: unknown): TrainingSet {
   if (set.learner_ready === true && set.behaviour_policy_id === undefined) {
     throw new TrainingLoaderError("a learner_ready TrainingSet must name its behaviour_policy_id");
   }
+  const labels = set.search_labels;
+  if (labels !== undefined) {
+    if (labels.labelled !== set.examples) throw new TrainingLoaderError("the TrainingSet's search_labels.labelled must equal its examples");
+    const reasons = labels.refused.map((entry) => entry.reason);
+    if (!strictlyAscending(reasons)) throw new TrainingLoaderError("the TrainingSet's search_labels.refused must be sorted by reason and unique");
+  }
   return set;
 }
 
@@ -74,6 +126,16 @@ export function readTrainingSet(value: unknown): TrainingSet {
 export function readTrainingExample(value: unknown): TrainingExample {
   if (!validExample(value)) throw new TrainingLoaderError(`invalid TrainingExample: ${JSON.stringify(validExample.errors)}`);
   const example = structuredClone(value) as unknown as TrainingExample;
+  if (example.candidate_features !== undefined) {
+    const problem = featureRowsProblem(example.candidate_features);
+    if (problem !== null) throw new TrainingLoaderError(`${problem} (${example.episode_hash} #${example.observation.identity.request_seq})`);
+  }
+  if (example.opponent_sheet !== undefined) {
+    const problem = opponentSheetProblem(example.opponent_sheet);
+    if (problem !== null) throw new TrainingLoaderError(`opponent_sheet: ${problem} (${example.episode_hash} #${example.observation.identity.request_seq})`);
+  }
+  const targetProblem = searchTargetProblem(example);
+  if (targetProblem !== null) throw new TrainingLoaderError(`${targetProblem} (${example.episode_hash} #${example.observation.identity.request_seq})`);
   if (example.candidates !== undefined && !example.candidates.some((candidate) => candidate.choice === example.choice)) {
     throw new TrainingLoaderError(
       `the choice "${example.choice}" of ${example.episode_hash} #${example.observation.identity.request_seq} is not among its ${example.candidates.length} candidates`,
@@ -123,6 +185,43 @@ export interface TrainingInput {
    * the TrainingSet.
    */
   behaviour_policy_id: string;
+  /**
+   * The run's candidate feature set (ADR-022 section 3), when it names one: every example then carries
+   * `candidate_features` recomputed here with the same builder the play-time actor used, from the Episode's own
+   * channel prefix, its own team and the example's candidates (features are derived, never stored in an Episode).
+   * Absent, no example has the field and every byte of the stream is as before. A decision the builder cannot
+   * feature is a `TrainingLoaderError` (the game that played it forfeited, so no Episode should hold it).
+   */
+  features?: {
+    engine: Engine;
+    configs: FeatureConfigs;
+    /**
+     * The rows another process already recomputed for an Episode, by its hash (#1185; see `feature-recompute.ts`): used
+     * only when they are one entry per decision, otherwise the rows are recomputed here. They are the same function
+     * of the same Episode, so the stream's bytes do not depend on whether this is given or what it returns.
+     */
+    precomputed?: (hash: string, request_seqs: readonly number[]) => readonly NonNullable<TrainingExample["candidate_features"]>[] | undefined;
+  };
+  /**
+   * The run's opponent sheet source (ADR-027 slice 4), when it names one: every example then carries `opponent_sheet`
+   * recomputed here by `sheetForChannel`, the function the play-time seat called, from the Episode's own channel prefix and
+   * own team (the block is derived, never stored in an Episode). One builder per Episode, as at play time (the counts are a
+   * game's). A builder refusal is the `unknown` block, as it was sent; a defect of the run is thrown.
+   */
+  sheet?: SheetSetup & {
+    /**
+     * The blocks the play-time seats left for an Episode (`sheet-recompute.ts`, #1315), by its hash; used only when there is one per
+     * decision, otherwise the blocks are recomputed here. The same function of the same Episode, so no stream byte depends on it.
+     */
+    precomputed?: (hash: string, request_seqs: readonly number[]) => readonly NonNullable<TrainingExample["opponent_sheet"]>[] | undefined;
+  };
+  /**
+   * The formats the run's games may have (ADR-027 5a, only a run with `sheet_regimes`: the closed format and the open one): the loader
+   * reads each game's regime from its Episode's own version manifest and refuses an Episode of any other format. With `sheet`, the
+   * block is recomputed by the run's closed source, so an open-format Episode, whose block comes from the engine-sheet source that
+   * is not built yet, is refused rather than given a closed-source block. Absent: no format check (a single-format run).
+   */
+  formats?: readonly string[];
 }
 
 export interface TrainingStream {
@@ -131,6 +230,14 @@ export interface TrainingStream {
   /** The stream as stored: the JCS bytes of each example, each line ended by a newline. */
   stream: string;
   set: TrainingSet;
+}
+
+/**
+ * Where a stream's lines go: a file written in chunks (`path`, the way a generation
+ * is written: no string holds the whole stream), and the limits on string sizes.
+ */
+export interface StreamOptions extends ChunkLimits {
+  path: string;
 }
 
 const sha256Text = (text: string): Promise<string> => nodeSha256(new TextEncoder().encode(text));
@@ -148,7 +255,7 @@ const outcomeOf = ({ player, result }: Episode): NonNullable<TrainingExample["ou
  * and an example the schema refuses (more candidates than N_max).
  */
 export function trainingExample(
-  { observation, choice, outcome, episode_hash }: Pick<TrainingExample, "observation" | "choice" | "episode_hash"> & { outcome: NonNullable<TrainingExample["outcome"]> },
+  { observation, choice, outcome, episode_hash, candidate_features, opponent_sheet }: Pick<TrainingExample, "observation" | "choice" | "episode_hash" | "candidate_features" | "opponent_sheet"> & { outcome: NonNullable<TrainingExample["outcome"]> },
 ): TrainingExample {
   const line = observation.log.at(-1) as string;
   let candidates;
@@ -158,16 +265,75 @@ export function trainingExample(
     if (!(error instanceof EnumerationError || error instanceof RequestDecodeError)) throw error;
     throw new TrainingLoaderError(`the request of ${episode_hash} #${observation.identity.request_seq} has no candidates: ${error.message}`, { cause: error });
   }
-  return readTrainingExample({ schema_version: 1, episode_hash, observation, choice, candidates, outcome });
+  return readTrainingExample({ schema_version: 1, episode_hash, observation, choice, candidates, ...(candidate_features === undefined ? {} : { candidate_features }), ...(opponent_sheet === undefined ? {} : { opponent_sheet }), outcome });
 }
 
-/** The Episode's TrainingExamples, one per decision. */
-async function examplesOf(episode: Episode, hash: string): Promise<TrainingExample[]> {
-  const observations = await decisionObservations(episode);
+/** The Episode's TrainingExamples, one per decision (only those of `only`'s request numbers when given: the label stream, #1290). */
+export async function examplesOf(episode: Episode, hash: string, features: TrainingInput["features"], sheet: TrainingInput["sheet"], only?: ReadonlySet<number>, known?: readonly Observation[]): Promise<TrainingExample[]> {
+  // `known` are the observations `readTrainingObserved` built while checking this very Episode: the same bytes, built once (#1192).
+  const observations = known ?? (await decisionObservations(episode));
   const outcome = outcomeOf(episode);
-  return episode.decisions.map(({ choice }, i) =>
-    trainingExample({ observation: observations[i] as TrainingExample["observation"], choice, outcome, episode_hash: hash }),
-  );
+  const memo = createFeatureMemo(); // one Episode is one game, as at play time; the memo never changes a byte
+  const given = features?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
+  const rows = given?.length === episode.decisions.length ? given : undefined;
+  const givenSheets = sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
+  const sheets = givenSheets?.length === episode.decisions.length ? givenSheets : undefined;
+  const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id });
+  return episode.decisions.flatMap(({ choice }, i) => {
+    const observation = observations[i] as TrainingExample["observation"];
+    if (only !== undefined && !only.has(observation.identity.request_seq)) return [];
+    return [trainingExample({
+      observation,
+      choice,
+      outcome,
+      episode_hash: hash,
+      ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo) }),
+      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
+    })];
+  });
+}
+
+/** The opponent sheet block of one decision, recomputed from the channel prefix and the own team; an oracle block is never training data. */
+function sheetOf(builder: ReturnType<typeof createSheetBuilder>, observation: TrainingExample["observation"], episode: Episode): NonNullable<TrainingExample["opponent_sheet"]> {
+  const block = sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
+  if (block.source.kind === "oracle-diagnostic") throw new TrainingLoaderError("an oracle-diagnostic opponent sheet is never training data");
+  return block as NonNullable<TrainingExample["opponent_sheet"]>;
+}
+
+/** A mixed-format run's Episode (ADR-027 5a): its manifest's format is one of the run's, and an open-format game has no closed-source block to recompute. */
+function checkRegime(episode: Episode, hash: string, formats: readonly string[] | undefined, sheet: TrainingInput["sheet"]): void {
+  if (formats === undefined) return;
+  const { showdown_commit, format_id } = episode.provenance.manifest;
+  if (!formats.includes(format_id)) throw new TrainingLoaderError(`Episode ${hash} was played in ${format_id}, which is none of the run's formats`);
+  if (sheet !== undefined && sheetRegimeOf(showdown_commit, format_id) === "open") {
+    throw new TrainingLoaderError(`Episode ${hash} is an open-format game: its opponent sheet block comes from the engine-sheet source, which is not built yet`);
+  }
+}
+
+/** The recomputed rows of every decision of an Episode, in decision order: what the stream carries, computed on their own (#1185). */
+export async function episodeFeatureRows(episode: Episode, hash: string, features: NonNullable<TrainingInput["features"]>): Promise<NonNullable<TrainingExample["candidate_features"]>[]> {
+  const observations = await decisionObservations(episode);
+  const memo = createFeatureMemo();
+  return observations.map((observation) => featuresOf(episode, observation, hash, features, memo));
+}
+
+/** The rows of one decision, recomputed from what the play-time actor had: the channel up to the request, the own team, the candidates. */
+function featuresOf(
+  episode: Episode,
+  observation: TrainingExample["observation"],
+  hash: string,
+  { engine, configs }: NonNullable<TrainingInput["features"]>,
+  memo: ReturnType<typeof createFeatureMemo>,
+): NonNullable<TrainingExample["candidate_features"]> {
+  const line = observation.log.at(-1) as string;
+  try {
+    const candidates = enumerateCandidates(decodeRequest(line.slice("|request|".length))).candidates;
+    const channel = playerChannel({ schema_version: 1, data_class: observation.data_class, player: observation.player, lines: observation.log }, sheetRegimeOf(episode.provenance.manifest.showdown_commit, episode.provenance.manifest.format_id));
+    return buildFeatures(engine, configs, channel, episode.team.team, candidates, memo);
+  } catch (error) {
+    if (!(error instanceof FeatureBuildError || error instanceof EnumerationError || error instanceof RequestDecodeError)) throw error;
+    throw new TrainingLoaderError(`the candidate features of ${hash} #${observation.identity.request_seq} cannot be built: ${error.message}`, { cause: error });
+  }
 }
 
 /**
@@ -188,7 +354,125 @@ async function examplesOf(episode: Episode, hash: string): Promise<TrainingExamp
  * A relabelled copy of an evaluation Episode has other bytes and so another
  * hash: only the storage partition catches it, not this check.
  */
-export async function loadTrainingSet({ episodes, evaluation_manifests, known_synthetic, behaviour_policy_id }: TrainingInput): Promise<TrainingStream> {
+export async function loadTrainingSet(input: TrainingInput, limits: ChunkLimits = {}): Promise<TrainingStream> {
+  const examples: TrainingExample[] = [];
+  const pieces: string[] = [];
+  let chars = 0;
+  const set = await streamTraining(input, memoryFeed(input), limits, (example, line) => {
+    examples.push(example);
+    pieces.push(line);
+    chars += line.length;
+    // The stream as one string must fit one: a larger one is written with `writeTrainingStream`.
+    if (limits.max_string_chars !== undefined && chars > limits.max_string_chars) {
+      throw new TrainingLoaderError(`the stream is over ${limits.max_string_chars} characters: write it with writeTrainingStream, not as one string`);
+    }
+  });
+  return { examples, stream: pieces.join(""), set };
+}
+
+/**
+ * The same checks and the same bytes as `loadTrainingSet`, with the stream written
+ * to `options.path` in chunks as the examples are made and none kept: neither the
+ * stream nor the examples are ever held whole, so a stream over Node's string limit
+ * (about 512 MB) is no problem (#998). The file is flushed to disk; the TrainingSet
+ * (its `stream_sha256` is the file's digest) is returned. The file is left behind
+ * when a check refuses: the caller discards the directory it wrote into.
+ */
+export async function writeTrainingStream(input: TrainingInput, options: StreamOptions): Promise<TrainingSet> {
+  const writer = new ChunkedFileWriter(options.path, options);
+  try {
+    const set = await streamTraining(input, memoryFeed(input), options, (_example, line) => writer.write(line));
+    writer.finish();
+    return set;
+  } finally {
+    writer.close();
+  }
+}
+
+/** An Episode stored as JSON under the hash it is addressed by (`episodes/<hash>.json` of a generation). */
+export interface StoredEpisode {
+  hash: string;
+  path: string;
+}
+
+/** `TrainingInput` for Episodes that are on disk: they are read one at a time and none is kept (#1069). */
+export interface StoredTrainingInput extends Omit<TrainingInput, "episodes"> {
+  /** In any order; the stream lists them by hash. */
+  episodes: readonly StoredEpisode[];
+}
+
+/**
+ * `writeTrainingStream` for Episodes stored as files: the same checks, the same stream bytes and
+ * the same TrainingSet as with the Episodes in memory, but only one Episode is held at a time, so
+ * a generation's memory does not grow with its size (#1069). Each file must hold the Episode its
+ * name addresses (its recomputed hash is compared), and a repeated hash is refused before any
+ * file is read. Episodes are checked as their turn comes in hash order, so a bad Episode is found
+ * after the stream is partly written, never before; the caller discards the file on a refusal.
+ */
+export async function writeStoredTrainingStream(input: StoredTrainingInput, options: StreamOptions): Promise<TrainingSet> {
+  const writer = new ChunkedFileWriter(options.path, options);
+  try {
+    const set = await streamTraining(input, fileFeed(input), options, (_example, line) => writer.write(line));
+    writer.finish();
+    return set;
+  } finally {
+    writer.close();
+  }
+}
+
+/** Every Episode as `[hash, Episode]`, validated, in the order the stream lists them (hash order). */
+export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[string, Episode] | [string, Episode, readonly Observation[] | undefined]>;
+
+function memoryFeed({ episodes, known_synthetic, behaviour_policy_id }: TrainingInput): EpisodeFeed {
+  return async function* (evaluated) {
+    const accepted = new Map<string, { episode: Episode; observations: readonly Observation[] | undefined }>();
+    for (const [index, value] of episodes.entries()) {
+      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id);
+      const hash = await episodeHash(episode, nodeSha256);
+      if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
+      if (accepted.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
+      accepted.set(hash, { episode, observations });
+    }
+    if (accepted.size === 0) throw new TrainingLoaderError("no Episode to load");
+    for (const hash of [...accepted.keys()].sort()) {
+      const kept = accepted.get(hash) as { episode: Episode; observations: readonly Observation[] | undefined };
+      yield [hash, kept.episode, kept.observations];
+    }
+  };
+}
+
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id }: StoredTrainingInput): EpisodeFeed {
+  return async function* (evaluated) {
+    const seen = new Set<string>();
+    for (const [index, { hash }] of episodes.entries()) {
+      if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
+      if (seen.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
+      seen.add(hash);
+    }
+    if (seen.size === 0) throw new TrainingLoaderError("no Episode to load");
+    const order = episodes.map((stored, index) => ({ ...stored, index })).sort((a, b) => (a.hash < b.hash ? -1 : 1));
+    for (const { hash, path, index } of order) {
+      let stored: unknown;
+      try {
+        stored = JSON.parse(readFileSync(path, "utf8")) as unknown;
+      } catch (error) {
+        throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
+      }
+      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id);
+      if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
+      yield [hash, episode, observations];
+    }
+  };
+}
+
+/** The checks, the examples in stream order and the TrainingSet; `each` gets every example and its line. */
+export async function streamTraining(
+  { evaluation_manifests, behaviour_policy_id, features, sheet, formats }: Pick<TrainingInput, "evaluation_manifests" | "behaviour_policy_id" | "features" | "sheet" | "formats">,
+  feed: EpisodeFeed,
+  limits: ChunkLimits,
+  each: (example: TrainingExample, line: string) => void,
+  data_class: TrainingSet["data_class"] = "synthetic",
+): Promise<TrainingSet> {
   const manifestHashes = new Set<string>();
   const evaluated = new Set<string>();
   for (const value of evaluation_manifests) {
@@ -199,36 +483,46 @@ export async function loadTrainingSet({ episodes, evaluation_manifests, known_sy
     for (const listed of manifest.episode_hashes) evaluated.add(listed);
   }
 
-  const accepted = new Map<string, Episode>();
-  for (const [index, value] of episodes.entries()) {
-    const episode = await readTraining(value, index, known_synthetic, behaviour_policy_id);
-    const hash = await episodeHash(episode, nodeSha256);
-    if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
-    if (accepted.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
-    accepted.set(hash, episode);
+  const hashes: string[] = [];
+  const digest = createHash("sha256");
+  let count = 0;
+  for await (const [hash, episode, observed] of feed(evaluated)) {
+    hashes.push(hash);
+    checkRegime(episode, hash, formats, sheet);
+    for (const example of await examplesOf(episode, hash, features, sheet, undefined, observed)) {
+      const line = `${jcs(example as unknown as Json)}\n`;
+      checkStringLength(line, limits, "a stream line");
+      digest.update(line, "utf8");
+      count++;
+      each(example, line);
+    }
   }
-  if (accepted.size === 0) throw new TrainingLoaderError("no Episode to load");
-
-  const hashes = [...accepted.keys()].sort();
-  const examples: TrainingExample[] = [];
-  for (const hash of hashes) examples.push(...(await examplesOf(accepted.get(hash) as Episode, hash)));
-  const stream = examples.map((example) => `${jcs(example as unknown as Json)}\n`).join("");
-  const set: TrainingSet = {
+  return {
     schema_version: 1,
-    // The highest class of the Episodes: readTraining refuses every private Episode, so it is synthetic.
-    data_class: "synthetic",
+    // The highest class of the Episodes: `readTraining` refuses every private Episode, so the public loader's is
+    // synthetic; the private loader (`private-training-loader.ts`) accepts nothing else and says private.
+    data_class,
     episode_hashes: hashes as TrainingSet["episode_hashes"],
     evaluation_manifest_hashes: [...manifestHashes].sort(),
     learner_ready: true,
     behaviour_policy_id,
-    examples: examples.length,
-    stream_sha256: await sha256Text(stream),
+    examples: count,
+    stream_sha256: digest.digest("hex"),
   };
-  return { examples, stream, set };
 }
 
-async function readTraining(value: unknown, index: number, known_synthetic: SyntheticTeamHashes, behaviour_policy_id: string): Promise<Episode> {
-  const episode = await readEpisode(value, { known_synthetic }).catch((error: Error) => {
+export async function readTraining(value: unknown, index: number, known_synthetic: SyntheticTeamHashes, behaviour_policy_id: string): Promise<Episode> {
+  return (await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id)).episode;
+}
+
+/** `readTraining`, with the decision observations its `readEpisode` check built (`undefined` when they are not `decisionObservations`' regime, #1192). */
+export async function readTrainingObserved(
+  value: unknown,
+  index: number,
+  known_synthetic: SyntheticTeamHashes,
+  behaviour_policy_id: string,
+): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
+  const { episode, observations } = await readEpisodeObserved(value, { known_synthetic }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
   });
   const collection = episode.provenance.collection;
@@ -236,11 +530,14 @@ async function readTraining(value: unknown, index: number, known_synthetic: Synt
   if (collection.kind !== "league") {
     throw new TrainingLoaderError(`Episode ${index} was collected as ${collection.kind}: only a league Episode trains`);
   }
+  if (collection.class_floor !== undefined) {
+    throw new TrainingLoaderError(`Episode ${index} carries a class floor: it belongs to a private run and never trains a public one`, { code: "class_floor" });
+  }
   if (episode.data_class !== "synthetic" || episode.rights !== "cc0-synthetic") {
     throw new TrainingLoaderError(`Episode ${index} is ${episode.data_class} with ${episode.rights} rights: only synthetic, cc0-synthetic data is loaded`);
   }
   if (episode.provenance.behaviour_policy_id !== behaviour_policy_id) {
     throw new TrainingLoaderError(`Episode ${index} was played by ${episode.provenance.behaviour_policy_id}, not ${behaviour_policy_id}: only the trained policy's own seats train`);
   }
-  return episode;
+  return { episode, observations };
 }

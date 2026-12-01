@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@areneon/differential": "workspace:*",
+    "@areneon/object-store": "workspace:*",
+    "@areneon/opponent-model": "workspace:*",
     "@areneon/schema": "workspace:*",
     "@areneon/showdown-bridge": "workspace:*",
     "hyparquet": "1.31.5",

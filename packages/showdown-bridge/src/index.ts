@@ -1,5 +1,6 @@
 export { actorRule, NoCandidateError } from "./actor-rule.ts";
 export {
+  randomBelow,
   randomLegal,
   randomLegalActor,
   type RandomLegalState,
@@ -33,6 +34,7 @@ export {
   engineDataSummary,
   exportEngineData,
   readEngineData,
+  readEngineDataAny,
 } from "./engine-data.ts";
 export {
   DEFAULT_SHOWDOWN_DIR,
@@ -67,17 +69,36 @@ export {
   readEvaluationRunManifest,
   readTrainingExample,
   readTrainingSet,
+  type StoredEpisode,
+  type StoredTrainingInput,
   type TrainingExample,
   type TrainingInput,
   TrainingLoaderError,
   type TrainingSet,
   type TrainingStream,
   trainingExample,
+  writeStoredTrainingStream,
+  writeTrainingStream,
 } from "./training-loader.ts";
+export {
+  loadPrivateTrainingSet,
+  PRIVATE_LOADER_REFUSALS,
+  type PrivateEpisodeInput,
+  type PrivateLoaderRefusal,
+  type PrivateTrainingInput,
+  PrivateTrainingLoaderError,
+} from "./private-training-loader.ts";
 export { interimPoolSource, type PoolSource, runGenerationCli, UsageError } from "./generation-cli.ts";
-export { GenerationError, type TrainingPool as GenerationTeamPool, playGeneration } from "./league-generation.ts";
+export { DAMAGE_AWARE_V2_POLICY_ID, DAMAGE_AWARE_V3_POLICY_ID, DAMAGE_AWARE_V4_POLICY_ID, DAMAGE_AWARE_V5_POLICY_ID, DAMAGE_AWARE_V6_POLICY_ID, DAMAGE_AWARE_V7_POLICY_ID, type DamageAwareSetup, damageAwareSetup, damageAwareSetupV2, type FeatureSetup, featureSetup, GenerationError, LABEL_CONFIG_NAME, labelSetup, type RunSheetSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, type PoolShape, type PrivateComponent, poolShape, planGeneration, type TrainingPool as GenerationTeamPool, playGeneration } from "./league-generation.ts";
 export { readTrainingRunConfig, runConfigHash, type TrainingRunConfig, TrainingRunConfigError } from "./training-run-config.ts";
-export { EpisodeError, episodeFromRecord, type EpisodeOptions, readEpisode } from "./episode-io.ts";
+export { type CloneRunConfig, CloneRunConfigError, cloneRunConfigHash, readCloneRunConfig } from "./clone-run-config.ts";
+export { EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSource, readEpisode } from "./episode-io.ts";
+export {
+  NativeRecordError,
+  nativeEpisodeSource,
+  type NativeGameRecord,
+  type NativePool,
+} from "./native-episode.ts";
 export {
   battleClass,
   type BattleClass,
@@ -135,6 +156,7 @@ export {
   rulesSnapshotHash,
   type RulesSnapshot,
   snapshotBytes,
+  teamSheetsOf,
 } from "./rules.ts";
 export {
   type DecodedRequest,
@@ -161,6 +183,8 @@ export {
   BattleAbortedError,
   type BattleOptions,
   type BattleRecord,
+  declareReadsLegal,
+  FORFEIT_CAUSES,
   type ForfeitCause,
   ForfeitSignal,
   type HiddenVerdicts,
@@ -186,20 +210,30 @@ export {
   PolicyWorkerError,
   UnsupportedCandidateError,
 } from "./evaluation-harness.ts";
-export { type PolicyActorOptions, policyActor, type PolicyGameOptions, policyGame, type PolicySeat, type SamplerInput, sampleU } from "./policy-actor.ts";
+export { type PolicyActorOptions, policyActor, type PolicyGameOptions, policyGame, type PolicySeat, RANDOM_PREVIEW_POLICY, randomPreviewSeed, type SamplerInput, sampleU } from "./policy-actor.ts";
 export {
   contractVersions,
+  type EvaluateQueryInput,
+  type Evaluation,
+  type ValueEvaluation,
+  type ValueQueryInput,
+  type EvaluationReply,
   encodeFrame,
+  FULL_TEMPERATURE_PPM,
+  type PlaySettings,
   type PolicyHandshake,
   type PolicyQuery,
   type PolicyQueryInput,
   PolicyProtocolError,
+  policyId,
   type PolicyReply,
+  readEvaluationReply,
   readHandshake,
   readPolicyQuery,
   readPolicyReply,
 } from "./policy-protocol.ts";
 export {
+  type EvaluationClient,
   type PolicyClient,
   PolicyHandshakeError,
   PolicyReplyError,
@@ -242,6 +276,51 @@ export {
   privateSnapshotHash,
   readPrivateSnapshotManifest,
 } from "./private-snapshot.ts";
+export { type UsagePrior, UsagePriorError, readUsagePrior, usagePriorHash } from "./usage-prior.ts";
+export { type UsageWeightTable, UsageWeightTableError, readUsageWeightTable, rootedWeight, usageTableHash } from "./usage-weight-table.ts";
+export {
+  ADMITTED_KINDS,
+  STATE_CLASSES,
+  STATE_ITEMS,
+  STATE_ITEM_IDS,
+  type StateClass,
+  type StateItemId,
+  type WorldWriters,
+  WorldWritersError,
+  loadWorldWriters,
+  readWorldWriters,
+  worldWritersHash,
+} from "./world-writers.ts";
+export { ITERATIVE_SOLVERS, loadPreviewSolveConfig, PREVIEW_SOLVE_POLICY_LABEL, type PreviewSolveConfig, PreviewSolveConfigError, previewSolveConfigHash, previewSolveIdentity, previewSolveIdentityHash, type PreviewSolveIdentityInputs, readPreviewSolveConfig } from "./preview-solve-config.ts";
+export { LEAF_FORMAT, loadSearchConfig, readSearchConfig, type SearchConfig, SearchConfigError, searchConfigHash, searchIdentity, searchIdentityHash, type SearchIdentityInputs, SEARCH_POLICY_LABEL } from "./search-config.ts";
+export { deriveRoleSetsPrior, ROLE_SETS_PRIOR_SCRIPT, RoleSetsPriorError, type RoleSetsPriorInput } from "./role-sets-prior.ts";
+export { apportion, deriveMixturePrior, MIXTURE_DENOMINATOR, MIXTURE_PRIOR_SCRIPT, MixturePriorError, type MixturePriorInput, successiveInclusion } from "./mixture-prior.ts";
+export { deriveGeneratorPrior, GENERATOR_PRIOR_SCRIPT, GeneratorPriorError, type GeneratorPriorInput, generatorConfigHash, megaHolderAbilities, megaPreviewSpecies } from "./generator-prior.ts";
+export { DAMAGE_CHECK_FORMAT } from "./damage-check.ts";
+export { SPEED_CHECK_FORMAT, evidenceCheckFormats } from "./speed-check.ts";
+export { type BeliefConfig, BeliefConfigError, beliefConfigHash, readBeliefConfig } from "./belief-config.ts";
+export {
+  exportMoveClasses,
+  MOVE_CLASS_NAMES,
+  MOVE_CLASSES_FILE,
+  MOVE_CLASSES_SUMMARY,
+  MoveClassError,
+  moveClassSummary,
+  moveClassTableHash,
+  readMoveClassTable,
+  type MoveClassTable,
+} from "./move-classes.ts";
+export {
+  exportRoleSets,
+  ROLE_SETS_FILE,
+  ROLE_SETS_SUMMARY,
+  readRoleSetTable,
+  type RoleSetTable,
+  RoleSetError,
+  roleSetSourcePath,
+  roleSetSummary,
+  roleSetTableHash,
+} from "./role-sets.ts";
 export {
   exportTeamVocabulary,
   readTeamVocabulary,
@@ -298,6 +377,7 @@ export {
 export {
   appendEntry,
   assertPlanPublished,
+  assertRetirementPublished,
   checkHeads,
   type EvaluationRegisterEntry,
   type EvaluationRegisterHead,
@@ -309,21 +389,485 @@ export {
   type RegisterState,
   verifyRegister,
 } from "./evaluation-register.ts";
-export { runEvaluationCli } from "./evaluation-cli.ts";
+export { readPublishedHeads, runEvaluationCli } from "./evaluation-cli.ts";
 export {
   buildLeagueRunRecord,
+  buildLeagueRunRecordV2,
   checkLeagueRunRecord,
+  type FactSeat,
+  type LeagueRunFactsV2,
   type LeagueRunFacts,
   type LeagueRunRecord,
   LeagueRunRecordError,
+  type LeagueRunRecordV2,
   leagueRunRecordHash,
+  readAnyLeagueRunRecord,
   readLeagueRunRecord,
+  readLeagueRunRecordV2,
 } from "./league-run-record.ts";
+export { isSafeRelativePath, readRunInputManifest, type RunInputFile, type RunInputManifest, RunInputManifestError, runInputManifestBytes, runInputManifestHash } from "./run-input-manifest.ts";
+export { checkLadderRecord, type LadderRecord, LadderRecordError, LADDER_REFERENCE_ANCHOR, LADDER_REFERENCE_STRENGTH, ladderRecordHash, readLadderRecord } from "./ladder-record.ts";
+export { type AssumedSet, type AssumedSetContext, AssumedSetError, assumedHp, buildAssumedSet, buildWorldAssumedSet, WorldMismatchError, type WorldSetLike } from "./damage-aware-assumed-set.ts";
+export { type LegalityWorldSet, type SetLegalityPort, createSetLegality } from "./set-legality.ts";
+export {
+  type AnyDamageAwareConfig,
+  DAMAGE_AWARE_CONFIG_DIR,
+  type DamageAwareConfig,
+  DamageAwareConfigError,
+  type DamageAwareConfigV2,
+  damageAwareConfigHash,
+  loadDamageAwareConfig,
+  loadDamageAwareConfigV2,
+  readDamageAwareConfig,
+  readDamageAwareConfigV2,
+} from "./damage-aware-config.ts";
+export {
+  checkMechanicsConfig,
+  loadMechanicsConfig,
+  MECHANICS_CONFIG_DIR,
+  type MechanicsConfig,
+  MechanicsConfigError,
+  mechanicsConfigHash,
+  readMechanicsConfig,
+} from "./mechanics-config.ts";
+export { type MechanicsContext, MechanicsProbeError, type ProbeEnvelope, type ProbeOutcome, probeEnvelope, probeMechanics } from "./mechanics-probe.ts";
+export { championsStat, computeBatch, KERNEL_FORMAT, KernelAbstain, type KernelContext, prepareQuery, rollOutcomes, staged } from "./damage-kernel.ts";
+export { blockingHooks, hooksOf, INERT_HOOKS, type KernelData, KernelDataError, kernelData, type KernelMove, type KernelSpecies, SIM_SOURCES, simLiterals, STATUS_HOOKS } from "./damage-kernel-data.ts";
+export { type KernelEffect, type KernelEffects, KernelEffectsError, kernelEffectsHash, loadKernelEffects, readKernelEffects } from "./damage-kernel-effects.ts";
+export { abstained, type KernelBackend, KernelBackendError, type KernelBackendOptions, type KernelCounts, kernelBackend } from "./damage-kernel-backend.ts";
+export {
+  declaredSets,
+  type MechanicsQuery,
+  MechanicsQueryError,
+  mechanicsQueryHash,
+  type ParsedMechanicsQuery,
+  readMechanicsQuery,
+} from "./mechanics-query.ts";
+export {
+  buildResult,
+  MECHANICS_ADAPTER_FORMAT,
+  type MechanicsResult,
+  MechanicsResultError,
+  readMechanicsResult,
+} from "./mechanics-result.ts";
+export { checkScenario, ScenarioError, scenarioFormatId } from "./mechanics-scenario.ts";
+export { checkSheetVariants, SHEET_VARIANT_KEYS, SheetVariantError, sheetVariantPairs } from "./sheet-variants.ts";
+export { assertSheetBinding, sheetRegimeIn, sheetRegimeOf, type TeamSheets } from "./team-sheet-binding.ts";
+export { checkPlanRegimes, closedGameCount, planFormats, regimeCounts, regimeDigest, resolveRegimes, selfPlayRegimes, SHEET_REGIME_PURPOSE, SheetRegimeError, sortManifests, type RegimeManifests, type SheetRegime } from "./sheet-regimes.ts";
 export {
   type GameStreams,
   LEAGUE_SEED_DERIVATION,
   leagueBattleSeed,
+  calibrationGameStreams,
   leagueGameStreams,
+  LEAGUE_TEAM_SOURCE_PURPOSE,
+  privateTeamSource,
   type PolicyStreamLabel,
   policyStreamLabel,
 } from "./league-seed.ts";
+export { checkPopulationConfig, memberDir, membersPlaying, playPopulationEntries, playPopulationGeneration, type PopulationEntry, type PopulationMember, type PopulationOptions, type PopulationResult, writePopulationGeneration } from "./population-generation.ts";
+export { CALIBRATION_FORMAT, type CalibrationGameRow, type CalibrationResult, playCalibration, writeCalibration } from "./population-calibration.ts";
+export { ANCHOR_ACTORS, calibrationAnchors, type CalibrationGamePlan, planCalibration, memberLabel, planPopulation, type PopulationGamePlan, PopulationPlanError, POPULATION_PLAN_FORMAT, seatCounts, populationShards } from "./population-plan.ts";
+export { populationDraw, POPULATION_SEED_DERIVATION, POPULATION_SEED_PURPOSES, type PopulationSeedPurpose } from "./population-seed.ts";
+export {
+  DAMAGE_AWARE_POLICY_ID,
+  DAMAGE_AWARE_VERSIONS,
+  type DamageAwareVersion,
+  type ExtraMode,
+  damageAwareMatchPrefix,
+  damageAwareVersionPolicyId,
+  playProgress,
+  PROGRESS_BASELINES,
+  PROGRESS_MODES,
+  ProgressError,
+  type ProgressMode,
+  type ProgressOptions,
+  type ProgressPool,
+  buildProgressGameRecord,
+  type GameFacts,
+  progressPlan,
+  type ProgressResult,
+  type ProgressTeam,
+  writeProgress,
+} from "./progress-evaluation.ts";
+export { type ExtraPlay, matchSuffix, modeName, parseExtraMode, parseModes, ProgressModeError } from "./progress-modes.ts";
+export { EVAL_DATASET_FLAGS, type EvalDataset, readEvalDataset, withEvalDataset } from "./eval-dataset.ts";
+export { committedPlanSeeds, openFormatOf, type ProgressPoolSource, type ProgressPorts, runProgressCli } from "./progress-cli.ts";
+export { controlSeat, searchCountsRecord, searchSeat } from "./search-progress.ts";
+export { solveControlSeat, solveCountsRecord, solveSeat } from "./preview-solve-progress.ts";
+export { H2H_FILE, runScriptedH2HCli } from "./scripted-h2h-cli.ts";
+export {
+  type ScriptedGameRow,
+  type ScriptedHeadToHeadRecord,
+  ScriptedH2HRecordError,
+  scriptedH2HRecordHash,
+  SCRIPTED_H2H_LABEL,
+  playsOnBelief,
+  readScriptedH2HRecord,
+  sumBeliefCounts,
+  tallyScripted,
+} from "./scripted-h2h-record.ts";
+export {
+  type ArmReport,
+  CLOCK_TICK_MS,
+  HOUR_MS,
+  perHour,
+  type Phase as ThroughputPhase,
+  type Rates as ThroughputRates,
+  ratesOf,
+  readArmReport,
+  readThroughputRecord,
+  type Role as ThroughputRole,
+  type ThroughputRecord,
+  ThroughputRecordError,
+  throughputRecordHash,
+  type VoidReason,
+  voidReasonsOf,
+} from "./throughput-record.ts";
+export { BEST_RESPONSE_FILE, type BestResponsePorts, parseLeaf, runBestResponseCli } from "./best-response-cli.ts";
+export {
+  ALL_COLUMNS,
+  BEST_RESPONSE_FORMAT,
+  type BestResponseClient,
+  BestResponseError,
+  type BestResponseOptions,
+  chooseResponse,
+  columnWeights,
+  decidePreview,
+  type PlayMode,
+  playBestResponse,
+  type PreviewContext,
+  type PreviewResult,
+  RESPONDER_PURPOSE,
+  type ResponderArm,
+  type ResponderDeps,
+  type ResponderSettings,
+  type ResponderTeamDraw,
+  type ResponderTeamPort,
+  type ResponderTeamSource,
+  responderStream,
+} from "./best-response.ts";
+export {
+  BEST_RESPONSE_ARMS,
+  BEST_RESPONSE_LABEL,
+  type BestResponseArm,
+  type BestResponseOutcome,
+  type BestResponseRecord,
+  BestResponseRecordError,
+  bestResponseRecordHash,
+  readBestResponseRecord,
+  tallyArm,
+} from "./best-response-record.ts";
+export { type ArmGameReport, buildScriptedRecord, playScriptedGames, SCRIPTED_POLICY_IDS, ScriptedH2HError, type ScriptedArm, scriptedArm, type ScriptedArmContext, type ScriptedPlayOptions } from "./scripted-h2h.ts";
+export {
+  omniscientLogHash,
+  progressRecordHash,
+  type ProgressEvaluationRecord,
+  type ProgressEvaluationRecordV2,
+  type ProgressGameRecord,
+  ProgressRecordError,
+  readProgressEvaluationRecord,
+  readProgressEvaluationRecordV2,
+  readProgressGameRecord,
+} from "./progress-records.ts";
+export {
+  PROGRESS_PAIRING,
+  PROGRESS_SEED_DERIVATION,
+  progressGameStreams,
+  progressPairs,
+  type ProgressStreams,
+} from "./progress-seed.ts";
+export { parseJointChoice, ChoiceParseError, type SlotPart } from "./damage-aware-choice.ts";
+export {
+  BELIEF_DEFECTS,
+  type BeliefWorldsContext,
+  type BeliefWorldsFactory,
+  type BeliefWorldsPort,
+  refusalCode,
+  type SampledWorldsLike,
+  WORLDS_PURPOSE,
+  type WorldLike,
+  type WorldSlotLike,
+  worldsStream,
+} from "./damage-aware-worlds.ts";
+export {
+  type BeliefCounts,
+  type DamageAwareActor,
+  type DamageAwareCounts,
+  DamageAwareError,
+  type DamageAwareOptions,
+  type DamageAwareReport,
+  damageAwareActor,
+} from "./damage-aware-actor.ts";
+export {
+  DAMAGE_AWARE_NAME,
+  type DamageAwareIdentity,
+  damageAwareIdentity,
+  damageAwareIdentityHash,
+  damageAwarePolicyId,
+} from "./damage-aware-identity.ts";
+export { actsBefore, canKnockOut, critChancePpm, DAMAGE_VALUE_FORMAT, damageValue, discounted, rollsValue } from "./damage-aware-score.ts";
+export {
+  BELIEF_FEATURES_FORMAT,
+  BELIEF_THREATS_FORMAT,
+  BELIEF_THREATS_PER_FOE,
+  type BeliefThreatsSetup,
+  type BeliefFeatureCounts,
+  type BeliefFeatureSetup,
+  type CandidateFeatures,
+  candidateFeatures,
+  createFeatureMemo,
+  FEATURE_SET,
+  FEATURE_SET_3,
+  FEATURE_SET_BELIEF,
+  FeatureBuildError,
+  type FeatureConfigs,
+  type FeatureMemo,
+  type FeatureRow,
+  type FeatureSetId,
+  type FeatureSetIdentity,
+  featureSetHash,
+  featureSetIdentity,
+} from "./candidate-features.ts";
+export {
+  type CandidateFeatures2,
+  candidateFeatures2,
+  FEATURE_SET_2,
+  type FoePriorityRow,
+  type OrderReason,
+  type OwnPriorityRow,
+  type SpeedRow,
+  type ThreatRow,
+} from "./candidate-features-2.ts";
+export { type BeliefThreatRow, type CandidateFeatures3, candidateFeatures3 } from "./candidate-features-3.ts";
+export { type CandidateFeaturesBelief, candidateFeaturesBelief, FEATURE_WORLDS_PURPOSE, featureWorldsStream, meanRows } from "./candidate-features-belief.ts";
+export { type BenchDecision, episodeDecisions, estimateWallTime, progressDecisions, type ProgressGame, runBench, type Skipped } from "./feature-bench.ts";
+export { type AnyCandidateFeatures, buildFeatures, configuredSetHash, featureSetOf, isFeatureSetId } from "./feature-build.ts";
+export {
+  checkTeacherSettings,
+  planTeacher,
+  playTeacherRun,
+  type TeacherEntry,
+  type TeacherReport,
+  type TeacherResult,
+  type TeacherSettings,
+  teacherPolicyId,
+  writeTeacherRun,
+} from "./teacher-generation.ts";
+export { runTeacherCli } from "./teacher-cli.ts";
+export {
+  assertGuardedChild,
+  assertOwnerSession,
+  OWNER_SESSION_REFUSALS,
+  OwnerSessionError,
+  type OwnerSession,
+  type OwnerSessionCode,
+} from "./owner-session.ts";
+export {
+  assertPrivateRoot,
+  PRIVATE_ROOT_REFUSALS,
+  PrivateRootError,
+  privateRootFile,
+  type PrivateRootCode,
+  writePrivateFile,
+} from "./private-root.ts";
+export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode, type PrivateTestSeams, type PrivateTestSources, privateTestTeams, runPrivateTestCli, stagedTeams, type TestTeams } from "./private-test-cli.ts";
+export { opponentName, PRIVATE_TEST_LABEL, type PrivateTestMatch, type PrivateTestRecord, PrivateTestRecordError, privateTestAllowed, privateTestRecordHash, readPrivateTestRecord } from "./private-test-record.ts";
+export { checkSalt, PRIVATE_TEST_PAIRING, PRIVATE_TEST_SEED_DERIVATION, privateTestCommitment, privateTestPairs, privateTestStreams } from "./private-test-seed.ts";
+export { pairsAvailable, type PrivateTestOptions, type PrivateTestResult, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";
+export { privateDataRoot } from "./private-team-source.ts";
+export {
+  createWorldBuilder,
+  type Resample,
+  type ScenarioWorld,
+  type WorldBuilder,
+  type WorldCheck,
+  type WorldContext,
+  type WorldCounts,
+  type WorldInput,
+  type WorldOpponent,
+  type WorldOpponentMember,
+  type WorldPokemonRef,
+  type WorldRefusal,
+  WORLD_BUILDER_FORMAT,
+  WORLD_CHECKS,
+  WORLD_REFUSAL_CODES,
+  type WorldRefusalCode,
+  type WorldResult,
+} from "./world-builder.ts";
+export { type CheckFailure, type ConditionSnapshot, type Remainder, firstDifference, plainRequest, v2Candidates, v2Request, v4Conditions, v4Durations } from "./world-checks.ts";
+export { type RedrawCounts, type Redrawer, createRedrawer } from "./world-redraw.ts";
+export {
+  type DecisionWorlds,
+  EVIDENCE_CLASSES,
+  type EvidenceClass,
+  evidenceClass,
+  GENERATOR_MATCHED_LABEL,
+  mapWorld,
+  PRIOR_KINDS,
+  type PriorKind,
+  type RefusedWorld,
+  ROLE_SETS_LABEL,
+  SEARCH_HP_ROUNDING,
+  SEARCH_PURPOSE,
+  searchStream,
+  type ValidWorld,
+  createWorldSampler,
+  type WorldRequest,
+  type WorldSampler,
+  type WorldSamplerContext,
+  type WorldSamplerCounts,
+  type WorldSamplerSettings,
+  type WorldSamplePort,
+  type WorldSource,
+  type WorldSourceResult,
+  WorldMappingError,
+} from "./world-sampler.ts";
+export { TRAPPING_CHECK_FORMAT, createTrappingCheck, type TrapCandidate, type TrapLevel, type TrappingCheckContext, type TrappingCheckInput, type TrappingCheckPort } from "./trapping-check.ts";
+export { createReplyModel, REPLY_MODEL_FORMAT, ReplyModelError, type ReplyModel } from "./reply-model.ts";
+export {
+  DROP_REASONS,
+  type DropReason,
+  engineSeed,
+  FALLBACK_REASONS,
+  replyIndex,
+  SearchError,
+  searchActor,
+  type SearchActor,
+  type SearchActorOptions,
+  type SearchCounts,
+  type SearchDecision,
+  type SearchInput,
+  searchPolicy,
+  type SearchReport,
+  searchSetup,
+  searchSkipReason,
+  type SearchSkipReason,
+  type SearchSetup,
+  type SearchSetupInput,
+} from "./search-actor.ts";
+export { type LabelDecision, type LabelInput, qPpm, type SearchDecisionDeps, searchDecision, searchLabel } from "./search-decision.ts";
+export {
+  type EpisodeLabels,
+  LABEL_FILE_FORMAT,
+  LABEL_PURPOSE,
+  LABEL_REFUSALS,
+  type LabelContext,
+  type LabelEpisodeRef,
+  LabelError,
+  labelCounts,
+  labelEpisode,
+  labelPolicy,
+  readLabelError,
+  type LabelRefusal,
+  labelSelected,
+  type LabelSetup,
+  type LabelStreamInput,
+  type LabelStreamResult,
+  type LabelTotals,
+  type LabelledDecision,
+  MAX_MISSING_PERCENT,
+  readEpisodeLabels,
+  writeEpisodeLabels,
+  writeLabelFiles,
+  writeLabelStream,
+} from "./search-labeller.ts";
+export { worldRequestOf } from "./search-actor.ts";
+export { searchedIndices, slotCover } from "./search-set.ts";
+export { hpKoDifferential, outcomeScore } from "./search-leaf.ts";
+export { playerView } from "./search-turn.ts";
+export { goldenWorldFactsData, readWorldFactsData, type FactsTable } from "./world-facts-data.ts";
+export { exportHistoryFactsData, goldenHistoryFactsData, readHistoryFactsData, HistoryFactsDataError, type HistoryFactsDataFile } from "./history-facts-data.ts";
+export { legalReplies } from "./reply-model.ts";
+export {
+  evaluateHypothetical,
+  HYPOTHETICAL_BATTLE_FORMAT,
+  HYPOTHETICAL_ENGINE_PURPOSE,
+  HypotheticalError,
+  HypotheticalFeatureError,
+  hypotheticalCandidates,
+  hypotheticalEngineSeed,
+  hypotheticalRequest,
+  type HypotheticalCandidate,
+  type HypotheticalRequest,
+  startHypothetical,
+  type HypotheticalChannel,
+  type HypotheticalObservation,
+  type HypotheticalPreview,
+  type HypotheticalStartInput,
+  type HypotheticalTurn,
+  type PreviewSolveInput,
+  MAX_ROLLOUT_STEPS,
+  type RolloutChoose,
+} from "./hypothetical-preview.ts";
+export {
+  BACK_DRAW_PURPOSE,
+  backDraw,
+  buildPayoffTable,
+  PAYOFF_LEAF_FORMAT,
+  PayoffError,
+  selectOwn,
+  strategiesOf,
+  type OwnRule,
+  type PayoffClient,
+  type PayoffConfig,
+  type PayoffCounts,
+  type PayoffInput,
+  type PayoffLeaf,
+  type PayoffTable,
+  type PayoffWorld,
+  type Strategy as PreviewStrategy,
+} from "./preview-payoff.ts";
+export {
+  drawFromMixture,
+  FALLBACK_REASONS as PREVIEW_SOLVE_FALLBACK_REASONS,
+  type FallbackReason as PreviewSolveFallbackReason,
+  PREVIEW_SOLVE_PURPOSE,
+  PREVIEW_SOLVE_WORLDS_PURPOSE,
+  previewSolveActor,
+  previewSolveBudgetMs,
+  type PreviewSolveActor,
+  type PreviewSolveActorOptions,
+  type PreviewSolveCounts,
+  PreviewSolveError,
+  type PreviewSolvePolicyResult,
+  previewSolvePolicy,
+  type PreviewSolveReport,
+  type PreviewSolveSetup,
+  previewSolveSetup,
+  previewSolveStream,
+  previewSolveU,
+  type PreviewSolverKind,
+  type PreviewSolverPort,
+  type PreviewTeamPort,
+  solvePreview,
+  type Solved as PreviewSolved,
+  type SolvedDecision as PreviewSolvedDecision,
+  type SolveDeps as PreviewSolveDeps,
+} from "./preview-solve.ts";
+export { readPreviewChannel, startPreviewWorlds } from "./preview-worlds.ts";
+export { type BeliefFeaturesContext, BELIEF_REFUSAL_CODES, type BeliefMoveInclusion, type BeliefMoveInclusions, type BeliefRefusalCode, type BeliefThreatsPort, type BeliefFeaturesFactory, type BeliefFeaturesFactoryContext, type BeliefEvidenceMode, BELIEF_EVIDENCE_MODES, type BeliefFeaturesPort, BeliefFeaturesError, createSheetBuilder, SHEET_FEATURE_SET, SheetInputError, SheetTotals, sheetForChannel, sheetStatement, type SheetBuilder, type SheetCounts, type SheetInput, type SheetKValues, type SheetSetup } from "./belief-features.ts";
+export { OpponentSheetError, opponentSheetProblem, readOpponentSheet } from "./opponent-sheet.ts";
+export { ENGINE_SHEET_FEATURE_SET, ENGINE_SHEET_HASH, REVEALED_ONLY_FEATURE_SET, REVEALED_ONLY_HASH, revealedOnlySheet, SHEET_BUILDERS_FORMAT, SheetBuildError, sheetFromChannel } from "./sheet-builders.ts";
+export { MAX_REFUSED_PPM, refusedSharePpm, sheetCountsProblem, sheetCountsValid, sumSheetCounts } from "./sheet-counts.ts";
+export * from "./s0-measures.ts";
+export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cost.ts";
+// The differential harness's engine side and what its composition root reads (ADR-030 groundwork G1, #1461).
+export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
+export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
+export { buildFeaturesG } from "./feature-build.ts";
+export { FEATURE_SET_OUTCOME } from "./candidate-features.ts";
+export { loadRandomCorpus, RANDOM_DIR, RANDOM_MAX_TURNS, type RandomBattleFile, UNAVAILABLE_DIR } from "./random-corpus.ts";
+export { loadOutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";
+export { withMoveOutcome } from "./mechanics-config.ts";
+export { GOLDEN_FORMAT, goldenTeamVocabulary } from "./golden.ts";
+export { sampleTarget } from "./inference-divergence.ts";
+// The battle-level differential's engine side (ADR-030 groundwork G2, ADR-028 section 5 F0, #1462): the forced-draw trace
+// recorder on the unmodified engine, the Showdown battle backend that replays a trace with its draws forced, the committed
+// battles. Read by the composition root's differential-battle files only (battle-trace-isolation.test.ts).
+export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } from "./battle-trace.ts";
+export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
+export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
+export { nativeAbstained, nativeCase, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
+export { type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
+export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";

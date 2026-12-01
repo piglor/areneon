@@ -20,4 +20,30 @@ class Scorer(Protocol):
 
     encoder_version: str
 
-    def probabilities(self, view: dict[str, Any]) -> list[float]: ...
+    def probabilities(self, view: dict[str, Any], temperature_ppm: int = ...) -> list[float]:
+        """``softmax(logits * 10^6 / temperature_ppm)`` in float32 (ADR-023 §1).
+
+        The worker passes ``temperature_ppm`` only when a query carries one; without it the
+        call is ``probabilities(view)``, temperature 1.
+        """
+        ...
+
+    def evaluate(self, view: dict[str, Any]) -> tuple[list[float], float]:
+        """The probabilities (temperature 1) and the value head's output for one query (ADR-026 §5).
+
+        One forward pass, batch of one, so the pair is as independent of what was scored before as
+        ``probabilities`` is.
+        """
+        ...
+
+
+class ValueScorer(Scorer, Protocol):
+    """A scorer that also answers value-only queries (ADR-026 erratum E2 decision 7)."""
+
+    def value(self, view: dict[str, Any]) -> float:
+        """The value head's output for one state with no candidates and no rows.
+
+        Batch of one, like ``evaluate``. The worker offers it (``ready.value_query``) only for a
+        scorer whose encoders read nothing of the candidates in the trunk.
+        """
+        ...

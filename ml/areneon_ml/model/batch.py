@@ -6,8 +6,9 @@ so a batch of one has no padding and the same tensors as the query itself.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import torch
 
@@ -27,9 +28,18 @@ class Batch:
     field_num: torch.Tensor  # float32 [B, G]
     cand_mask: torch.Tensor  # bool [B, N]: a real candidate
     cand_cat: torch.Tensor  # int64 [B, N, S, A]
-    cand_tok: torch.Tensor  # int64 [B, N, S, 2], -1 for none
+    cand_tok: torch.Tensor  # int64 [B, N, S, 2 or 3], -1 for none; third: targeted Pokémon
     team_tok: torch.Tensor  # int64 [B, N, P], -1 for none
     pending: torch.Tensor  # float32 [B, N]
+    cand_num: torch.Tensor | None = None  # float32 [B, N, S, W]; only under candidate_features
+    # probe-damage/2 only: the threat rows [B, R, .] and foe priority rows [B, P, .], padded; a
+    # padded row has token index -1 (and zero categories and numbers)
+    thr_idx: torch.Tensor | None = None  # int64 [B, R, 3]
+    thr_cat: torch.Tensor | None = None  # int64 [B, R, X]
+    thr_num: torch.Tensor | None = None  # float32 [B, R, Y]
+    foe_idx: torch.Tensor | None = None  # int64 [B, P, 1]
+    foe_cat: torch.Tensor | None = None  # int64 [B, P, Z]
+    foe_num: torch.Tensor | None = None  # float32 [B, P, V]
 
     @property
     def size(self) -> int:
@@ -43,8 +53,17 @@ def _pad(tensor: torch.Tensor, shape: Sequence[int], value: float) -> torch.Tens
     return out
 
 
-def collate(queries: Sequence[EncodedQuery]) -> Batch:
-    """Pad and stack; the queries must all be Team Preview or all be Battle queries."""
+def collate(
+    queries: Sequence[EncodedQuery],
+    token_rows: int | None = None,
+    candidates: int | None = None,
+) -> Batch:
+    """Pad and stack; the queries must all be Team Preview or all be Battle queries.
+
+    ``token_rows`` and ``candidates`` (the native inference module's fixed shapes, ADR-032 §2)
+    widen the padding to at least that many token rows and candidate columns; absent, the batch
+    is padded to its longest query exactly as before.
+    """
     if not queries:
         raise ValueError("a batch needs at least one query")
     kinds = {q.kind for q in queries}
@@ -52,6 +71,10 @@ def collate(queries: Sequence[EncodedQuery]) -> Batch:
         raise ValueError(f"a batch holds one kind of query, not {sorted(kinds)}")
     rows = max(q.mon_cat.shape[0] for q in queries)
     count = max(q.pending.shape[0] for q in queries)
+    if token_rows is not None:
+        rows = max(rows, token_rows)
+    if candidates is not None:
+        count = max(count, candidates)
 
     def stack(name: str, pad_to: Sequence[int], value: float) -> torch.Tensor:
         return torch.stack([_pad(getattr(q, name), pad_to, value) for q in queries])
@@ -67,6 +90,17 @@ def collate(queries: Sequence[EncodedQuery]) -> Batch:
         token_mask[b, : q.mon_cat.shape[0]] = True
         own_mask[b, : q.n_own] = True
         cand_mask[b, : q.pending.shape[0]] = True
+    with_numbers = {q.cand_num is not None for q in queries}
+    if len(with_numbers) != 1:
+        raise ValueError("a batch holds queries of one candidate feature layout")
+    with_rows = {q.thr_idx is not None for q in queries}
+    if len(with_rows) != 1:
+        raise ValueError("a batch holds queries of one candidate feature layout")
+    tok_width = queries[0].cand_tok.shape[2]
+    if {q.cand_tok.shape[2] for q in queries} != {tok_width}:
+        raise ValueError("a batch holds queries of one candidate token layout")
+    first = queries[0].cand_num
+    numbers = stack("cand_num", (count, slots, first.shape[2]), 0.0) if first is not None else None
     return Batch(
         kind=queries[0].kind,
         token_mask=token_mask,
@@ -77,7 +111,25 @@ def collate(queries: Sequence[EncodedQuery]) -> Batch:
         field_num=torch.stack([q.field_num for q in queries]),
         cand_mask=cand_mask,
         cand_cat=stack("cand_cat", (count, slots, parts), 0),
-        cand_tok=stack("cand_tok", (count, slots, 2), -1),
+        cand_tok=stack("cand_tok", (count, slots, tok_width), -1),
         team_tok=stack("team_tok", (count, picks), -1),
         pending=stack("pending", (count,), 0.0),
+        cand_num=numbers,
+        **(_rows(queries, stack) if with_rows == {True} else {}),
     )
+
+
+def _rows(queries: Sequence[EncodedQuery], stack: Callable[..., torch.Tensor]) -> dict[str, Any]:
+    """The padded threat and foe priority rows of ``probe-damage/2`` queries."""
+    out: dict[str, Any] = {}
+    for prefix in ("thr", "foe"):
+        # The rows' fields are all set together (the encoder makes them so); the type says optional.
+        parts = {
+            name: [getattr(q, f"{prefix}_{name}") for q in queries]
+            for name in ("idx", "cat", "num")
+        }
+        count = max(t.shape[0] for t in parts["idx"])
+        for name, fill in (("idx", -1), ("cat", 0), ("num", 0.0)):
+            width = parts[name][0].shape[1]
+            out[f"{prefix}_{name}"] = stack(f"{prefix}_{name}", (count, width), fill)
+    return out

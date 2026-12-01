@@ -117,6 +117,53 @@ class TimerRules(BaseModel):
     """
 
 
+class ComputedFeatureRow(BaseModel):
+    """
+    The probe's exact rolls for one row, as integers: mean_ppm is the mean over the 16 no-crit rolls of min(roll, hp) / hp, floored; max_ppm and min_ppm the largest and smallest roll clamped at hp, as a share of hp; ohko_rolls the probe's own count of the 16 no-crit rolls that reach hp, or null when the probe gives none.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    """
+    The acting active Pokemon's slot, 0-based.
+    """
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The move's position in the request, 1-based.
+    """
+    target: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing target's location number in a choice (move 1 1).
+    """
+    mega: StrictBool
+    """
+    True when the move part also Mega Evolves.
+    """
+    mean_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    max_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    min_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    ohko_rolls: Annotated[StrictInt | None, Field(ge=0, le=16)]
+
+
+class UnsupportedFeatureRow(BaseModel):
+    """
+    A row the probe could not answer exactly: its closed reason (the MechanicsResult unsupported reasons), never a guess. history_unknown (probe-outcome/1 only, a reader rule) means a history fact of the query could not be settled and the two ends of its range gave different answers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    target: Annotated[StrictInt, Field(ge=1, le=9)]
+    mega: StrictBool
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
+
+
 class Candidate(BaseModel):
     """
     One candidate joint choice (ADR-006): canonical engine syntax and whether its legality depends on information the engine hides from the player.
@@ -133,6 +180,428 @@ class Candidate(BaseModel):
     """
     True when the legality of the choice depends on hidden information (maybeTrapped, maybeDisabled, maybeLocked); no verdict on it is ever given.
     """
+
+
+class ComputedThreatRow(BaseModel):
+    """
+    What the foe's revealed damaging move does to the own Pokemon (the foe's assumed set as attacker, the own Pokemon at its exact current HP): the values of a ComputedFeatureRow, as integers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    mean_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    max_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    min_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    ohko_rolls: Annotated[StrictInt | None, Field(ge=0, le=16)]
+
+
+class UnsupportedThreatRow(BaseModel):
+    """
+    A threat the probe could not answer exactly: its closed reason, never a guess. history_unknown (probe-outcome/1 only, a reader rule) means a history fact of the query could not be settled and the two ends of its range gave different answers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
+
+
+class ComputedSpeedRow(BaseModel):
+    """
+    Who acts first between the own Pokemon (and variant) and the opposing active, as the engine orders their action speed.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    relation: Literal["own_first", "tie", "foe_first"]
+
+
+class UnsupportedSpeedRow(BaseModel):
+    """
+    A speed relation the probe could not answer: the probe's closed reasons, or unqueueable / fractional_priority. history_unknown (probe-outcome/1 only, a reader rule) means a history fact of the query could not be settled and the two ends of its range gave different answers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+
+
+class ComputedOwnPriorityRow(BaseModel):
+    """
+    The engine's priority key of one own move part of the candidates.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    """
+    The acting active Pokemon's slot, 0-based.
+    """
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The move's position in the request, 1-based.
+    """
+    mega: StrictBool
+    """
+    True when the move part also Mega Evolves.
+    """
+    priority: Annotated[StrictInt, Field(ge=-9999, le=9999)]
+    """
+    The engine's priority key of the move, as the probe's ActionOrder.priority.
+    """
+
+
+class UnsupportedOwnPriorityRow(BaseModel):
+    """
+    An own priority the probe could not answer: the probe's closed reasons, or unqueueable / fractional_priority (a pseudo-move such as recharge is query_kind). history_unknown (probe-outcome/1 only, a reader rule) means a history fact of the query could not be settled and the two ends of its range gave different answers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    mega: StrictBool
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+
+
+class ComputedFoePriorityRow(BaseModel):
+    """
+    The engine's priority key of one revealed move of an opposing active.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    priority: Annotated[StrictInt, Field(ge=-9999, le=9999)]
+    """
+    The engine's priority key of the move, as the probe's ActionOrder.priority.
+    """
+
+
+class UnsupportedFoePriorityRow(BaseModel):
+    """
+    A foe priority the probe could not answer: the probe's closed reasons, or unqueueable / fractional_priority. history_unknown (probe-outcome/1 only, a reader rule) means a history fact of the query could not be settled and the two ends of its range gave different answers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "unqueueable", "fractional_priority", "history_unknown"]
+
+
+class SheetFieldSource(RootModel[Literal["sheet", "revealed", "predicted", "unknown"]]):
+    root: Literal["sheet", "revealed", "predicted", "unknown"]
+    """
+    revealed (seen in battle, 1000000 ppm), predicted (the belief), sheet (an engine-sent sheet, open regime only) or unknown (no support or no predictor).
+    """
+
+
+class SheetItemEntry(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    id: Annotated[
+        StrictStr | None, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    ppm: Annotated[StrictInt, Field(ge=1, le=1000000)]
+
+
+class SheetIdEntry(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    id: Annotated[StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")]
+    ppm: Annotated[StrictInt, Field(ge=1, le=1000000)]
+
+
+class SheetMoveEntry(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    id: Annotated[StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")]
+    inclusion_ppm: Annotated[StrictInt, Field(ge=1, le=1000000)]
+
+
+class TrainingSheetSource(BaseModel):
+    """
+    Where the block comes from. kind: engine-sheet (the open regime), belief (the opponent belief at the request), revealed-only (no predictor) or (the test-only oracle-diagnostic kind is not a value here: an oracle block cannot be written as training data); hash is the SHA-256 naming the block's identity (for belief: the feature set hash, which names the belief identity, the k values and the rounding). refusal is present exactly when the belief was refused: a fixed code, and every field of the block is then unknown.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["engine-sheet", "belief", "revealed-only"]
+    hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    refusal: Literal["reader_flagged", "team_size", "species_not_in_prior", "forme_not_in_prior", "brought_exceeds_picked", "disguise_assignments_exceeded", "evidence_has_no_support", "legality_redraws_exhausted", "empty_distribution", "disguise_unsettled"] | MISSING = (
+        MISSING
+    )
+
+
+class ComputedBeliefThreatRow(BaseModel):
+    """
+    What a move the BELIEF says the foe may hold (not yet revealed) would do to the own Pokemon (the foe's assumed set plus that move as attacker, the own Pokemon at its exact current HP): the values of a ComputedThreatRow and the belief's inclusion probability of the move.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    inclusion_ppm: Annotated[StrictInt, Field(ge=1, le=1000000)]
+    """
+    The belief's marginal probability that the foe holds this move, in ppm (rounded half up, alone); revealed moves are not listed.
+    """
+    mean_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    max_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    min_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    ohko_rolls: Annotated[StrictInt | None, Field(ge=0, le=16)]
+
+
+class UnsupportedBeliefThreatRow(BaseModel):
+    """
+    A belief threat the probe could not answer exactly: its closed reason, never a guess.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    own: Annotated[StrictInt, Field(ge=0, le=5)]
+    """
+    The own Pokemon's position in the request's side.pokemon, 0-based.
+    """
+    mega: StrictBool
+    """
+    True for the variant of the own Pokemon that Mega Evolves this turn.
+    """
+    foe: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The opposing active's location number in a choice (move 1 1).
+    """
+    move: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    inclusion_ppm: Annotated[StrictInt, Field(ge=1, le=1000000)]
+    """
+    The belief's marginal probability that the foe holds this move, in ppm (rounded half up, alone); revealed moves are not listed.
+    """
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table"]
+
+
+class PriorPpmItem(RootModel[StrictInt]):
+    root: Annotated[StrictInt, Field(ge=0, le=1000000)]
+
+
+class SearchEntry(BaseModel):
+    """
+    One searched candidate and its value in parts per million of a game score.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    candidate: Annotated[StrictInt, Field(ge=0, le=1023)]
+    """
+    Index into the example's candidates.
+    """
+    q_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    The search's value of the candidate, 0 to 10^6.
+    """
+
+
+class ComputedOutcomeRow(BaseModel):
+    """
+    What one own move part does against one opposing-action branch, as integers.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["computed"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    """
+    The acting active Pokemon's slot, 0-based.
+    """
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The move's position in the request, 1-based.
+    """
+    target: Annotated[StrictInt, Field(ge=-9, le=9)]
+    """
+    The part's own target location in a choice (move 1 1): 0 for none, negative for an ally.
+    """
+    mega: StrictBool
+    """
+    True when the move part also Mega Evolves.
+    """
+    action: Literal["switch", "move"]
+    """
+    The opposing action of the branch: every foe switches, or the targeted foe uses foe_move.
+    """
+    foe_move: Annotated[
+        StrictStr | None, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    """
+    The move the targeted foe uses in a move branch (null for a switch branch).
+    """
+    assumed: StrictBool
+    """
+    True for the one branch of a foe that has revealed no move: its move is the reviewed assumption, not a fact of the channel.
+    """
+    precondition: Literal["passes", "fails", "chance"]
+    """
+    Whether the move's precondition passes, fails or holds with a chance, as the engine answers it with every random draw of the path answered with success.
+    """
+    precondition_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    The engine's precondition success chance in ppm: 1000000 when it passes, 0 when it fails.
+    """
+    hit_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    The engine's accuracy chance in ppm: 1000000 when the move cannot miss.
+    """
+    success_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    floor(precondition_ppm x hit_ppm / 10^6).
+    """
+
+
+class UnsupportedOutcomeRow(BaseModel):
+    """
+    An outcome the probe could not answer exactly: its closed reason (the probe's, or history_unknown), never a guess.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["unsupported"]
+    slot: Annotated[StrictInt, Field(ge=0, le=3)]
+    """
+    The acting active Pokemon's slot, 0-based.
+    """
+    move: Annotated[StrictInt, Field(ge=1, le=9)]
+    """
+    The move's position in the request, 1-based.
+    """
+    target: Annotated[StrictInt, Field(ge=-9, le=9)]
+    """
+    The part's own target location in a choice (move 1 1): 0 for none, negative for an ally.
+    """
+    mega: StrictBool
+    """
+    True when the move part also Mega Evolves.
+    """
+    action: Literal["switch", "move"]
+    """
+    The opposing action of the branch: every foe switches, or the targeted foe uses foe_move.
+    """
+    foe_move: Annotated[
+        StrictStr | None, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    """
+    The move the targeted foe uses in a move branch (null for a switch branch).
+    """
+    assumed: StrictBool
+    """
+    True for the one branch of a foe that has revealed no move: its move is the reviewed assumption, not a fact of the channel.
+    """
+    reason: Literal["query_kind", "random_effect", "scenario_rule_table", "history_unknown"]
 
 
 class PokemonSet(BaseModel):
@@ -206,6 +675,156 @@ class DecisionContext(BaseModel):
     """
 
 
+class Rows(RootModel[ComputedFeatureRow | UnsupportedFeatureRow]):
+    root: Annotated[
+        ComputedFeatureRow | UnsupportedFeatureRow, Field(discriminator="kind")
+    ]
+
+
+class Threats(RootModel[ComputedThreatRow | UnsupportedThreatRow]):
+    root: Annotated[
+        ComputedThreatRow | UnsupportedThreatRow, Field(discriminator="kind")
+    ]
+
+
+class Speeds(RootModel[ComputedSpeedRow | UnsupportedSpeedRow]):
+    root: Annotated[ComputedSpeedRow | UnsupportedSpeedRow, Field(discriminator="kind")]
+
+
+class OwnPriorities(RootModel[ComputedOwnPriorityRow | UnsupportedOwnPriorityRow]):
+    root: Annotated[
+        ComputedOwnPriorityRow | UnsupportedOwnPriorityRow, Field(discriminator="kind")
+    ]
+
+
+class FoePriorities(RootModel[ComputedFoePriorityRow | UnsupportedFoePriorityRow]):
+    root: Annotated[
+        ComputedFoePriorityRow | UnsupportedFoePriorityRow, Field(discriminator="kind")
+    ]
+
+
+class BeliefThreats(RootModel[ComputedBeliefThreatRow | UnsupportedBeliefThreatRow]):
+    root: Annotated[
+        ComputedBeliefThreatRow | UnsupportedBeliefThreatRow,
+        Field(discriminator="kind"),
+    ]
+
+
+class Outcomes(RootModel[ComputedOutcomeRow | UnsupportedOutcomeRow]):
+    root: Annotated[
+        ComputedOutcomeRow | UnsupportedOutcomeRow, Field(discriminator="kind")
+    ]
+
+
+class CandidateFeatures(BaseModel):
+    """
+    The rows of one decision under one feature set. feature_set names the set (probe-damage/1, probe-damage/2, probe-damage/3 or probe-outcome/1); feature_set_hash is SHA-256 of the JCS of its identity (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Rows are in canonical order: slot, move, target, then mega false before true. Under probe-damage/2 the four arrays threats, speeds, own_priorities and foe_priorities are all present, and probe-damage/3 adds belief_threats; probe-outcome/1 holds the same five arrays (recomputed with the history facts declared) and outcomes; under any other set none is (a reader rule: the profile has no if/then).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    feature_set: Annotated[StrictStr, Field(max_length=64, min_length=1)]
+    feature_set_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    rows: Annotated[list[Rows], Field(max_length=128)]
+    """
+    One row per distinct (slot, move, target, mega) that some candidate uses with a damaging move into an opposing active; empty when the request has none (Team Preview, a forced switch).
+    """
+    threats: Annotated[list[Threats] | MISSING, Field(max_length=512)] = MISSING
+    """
+    probe-damage/2 only: one row per (own Pokemon and variant, opposing active, revealed damaging move of that foe), sorted by (own, mega false first, foe, move id). Values on the assumed opponent set, not facts about the real opponent.
+    """
+    speeds: Annotated[list[Speeds] | MISSING, Field(max_length=128)] = MISSING
+    """
+    probe-damage/2 only: exactly one row per (own position, own Mega flag, foe location), for every own active and every switch-in a candidate names, sorted by (own, mega false first, foe).
+    """
+    own_priorities: Annotated[list[OwnPriorities] | MISSING, Field(max_length=128)] = (
+        MISSING
+    )
+    """
+    probe-damage/2 only: one row per own move part of the candidates, sorted by (slot, move, mega false first).
+    """
+    foe_priorities: Annotated[list[FoePriorities] | MISSING, Field(max_length=128)] = (
+        MISSING
+    )
+    """
+    probe-damage/2 only: one row per revealed move of each opposing active, sorted by (foe, move id).
+    """
+    belief_threats: Annotated[list[BeliefThreats] | MISSING, Field(max_length=128)] = (
+        MISSING
+    )
+    """
+    probe-damage/3 only: one row per (own Pokemon and variant, opposing active, move the belief says the foe may hold), at most the reviewed per-foe cut of damaging moves, sorted by (own, mega false first, foe, move id). Never a move already in threats for that foe (a reader rule). Values on the assumed opponent set plus that move, not facts about the real opponent.
+    """
+    belief_threats_refused: Literal["reader_flagged", "team_size", "species_not_in_prior", "forme_not_in_prior", "brought_exceeds_picked", "disguise_assignments_exceeded", "evidence_has_no_support", "legality_redraws_exhausted", "empty_distribution", "disguise_unsettled"] | MISSING = (
+        MISSING
+    )
+    """
+    probe-damage/3 only, present exactly when the opponent belief was refused for this decision: the model's fixed refusal code. belief_threats is then empty (a reader rule), so a refusal is never read as a foe with no likely threats. Absent otherwise.
+    """
+    outcomes: Annotated[list[Outcomes] | MISSING, Field(max_length=1024)] = MISSING
+    """
+    probe-outcome/1 only: one row per (own move part of the candidates, opposing-action branch), sorted by (slot, move, target, mega false first, action with switch first, foe move id): whether the move works now and with what chance, as the engine answers it on the assumed opponent set, not facts about the real opponent. Per part: one switch branch, then one branch per revealed move of the targeted foe (or exactly one assumed branch when it has revealed none), at most 5 in all (a reader rule). A part with no living foe at its target location has no rows.
+    """
+
+
+class SheetItemField(BaseModel):
+    """
+    Item: at most k entries (k item 4 in the first feature set), id null meaning no item; other_ppm is the rest.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source: SheetFieldSource
+    entries: Annotated[list[SheetItemEntry], Field(max_length=8)]
+    other_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+
+
+class SheetIdField(BaseModel):
+    """
+    Ability or nature: at most k entries (k ability 3, k nature 3), other_ppm the rest.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source: SheetFieldSource
+    entries: Annotated[list[SheetIdEntry], Field(max_length=8)]
+    other_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+
+
+class SheetMoveField(BaseModel):
+    """
+    Moves: at most k entries (k moves 8) with the move's inclusion probability (each move alone, not a share of one total) and slots_known, the number of the four move slots the view has revealed (0 to 4).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source: SheetFieldSource
+    entries: Annotated[list[SheetMoveEntry], Field(max_length=8)]
+    slots_known: Annotated[StrictInt, Field(ge=0, le=4)]
+
+
+class SearchTarget(BaseModel):
+    """
+    The searched set of one decision and the pair's prior over all candidates: integers only, candidate indices and parts per million, no name, seed or opponent value.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    prior_ppm: Annotated[list[PriorPpmItem], Field(max_length=1024, min_length=1)]
+    """
+    The pair's temperature-1 prior over the candidates (the evaluate reply), one entry per candidate in the example's candidate order, each rounded alone.
+    """
+    entries: Annotated[list[SearchEntry], Field(max_length=16, min_length=2)]
+    """
+    The searched candidates: index into candidates, ascending and unique, non-pending (reader rule), at least 2 and at most 16 (k_max), each with the search's value of it.
+    """
+
+
 class PrivateTeamSpec(BaseModel):
     """
     A player's or the bot's own full team. Never part of another player's observation; a private one is never committed.
@@ -220,6 +839,46 @@ class PrivateTeamSpec(BaseModel):
     synthetic: CC0, may be committed; private: a real team or a human's games, kept only in private-data/ (ADR-008 §5).
     """
     team: Annotated[list[PokemonSet], Field(min_length=1)]
+
+
+class SheetSlot(BaseModel):
+    """
+    One opponent preview slot.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    species: Annotated[
+        StrictStr, Field(max_length=64, min_length=1, pattern="^[a-z0-9]+$")
+    ]
+    """
+    The preview species id (for orientation: the observation already shows it).
+    """
+    brought_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    P(the slot is among the Pokemon brought), round half up of the exact rational.
+    """
+    brought_source: Literal["revealed", "predicted", "unknown"]
+    item: SheetItemField
+    ability: SheetIdField
+    nature: SheetIdField
+    moves: SheetMoveField
+
+
+class TrainingOpponentSheet(BaseModel):
+    """
+    The opponent sheet block (ADR-027 section 2; ADR-025 erratum E4): per opponent preview slot, in preview order, what the player's own view makes probable about the slot's brought status, item, ability, nature and moves, as integers in parts per million. A derived input beside the observation, built only from the player's own view (closed regime: from the opponent belief's marginals). Reader rules (the profile has no if/then): the source kind fits the regime; entries are sorted by ppm descending then id ascending (a null item id last) with unique ids; other_ppm is max(0, 1000000 - sum of the entries) and the sum is at most 1000000 plus one per entry (each entry is rounded alone); a field of source unknown has no entries and other_ppm 0; a field of source revealed holds its one value at 1000000 ppm (moves: slots_known is 4 and the first four entries are at 1000000); a refused block (source.refusal present) has every slot unknown with brought_ppm 0.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source: TrainingSheetSource
+    slots: Annotated[list[SheetSlot], Field(max_length=8, min_length=1)]
+    """
+    One per opponent preview slot, in preview order.
+    """
 
 
 class PreviewObservation(BaseModel):
@@ -324,6 +983,18 @@ class TrainingExample(BaseModel):
     ] = MISSING
     """
     The candidate joint choices of the request this decision answers, each with its pending flag, in the enumerator's canonical order (ADR-006): what the learner scores the choice against. Computed by the training loader with enumerateCandidates from the observation's own request, never from a CloneJudge verdict. maxItems is N_max (ADR-010 §3): the larger of the Team Preview bound (6·5·4·3 = 360) and the battle bound (at most 4 moves × 3 targets × (1 + 1 event) + 2 switches = 26 options per slot, so at most 676 joint choices), rounded up to a power of two; the oracle test checks it against the pinned engine for every supported format. Optional so stored streams stay valid; required, with outcome, in every example of a learner_ready TrainingSet (a reader rule: the contract profile has no if/then). The reader also checks that choice is among them.
+    """
+    candidate_features: CandidateFeatures | MISSING = MISSING
+    """
+    Optional derived candidate features (ADR-022 section 3, tier A): the probe's damage rows for the damaging move parts of the candidates, computed on the Node side from the player's own channel, own team, the candidates and the configs feature_set_hash names. Absent unless the session or the run declared a feature set: a writer omits it (never null or empty), so every existing value keeps its bytes and hash (a minor change within v1, ADR-008 section 3). Reader rules: rows sorted and unique by (slot, move, target, mega); and, in a PolicyQuery, every damaging move part of every candidate has its row (the worker answers invalid_query otherwise) and feature_set_hash equals the one the session declared.
+    """
+    opponent_sheet: TrainingOpponentSheet | MISSING = MISSING
+    """
+    Optional derived opponent sheet block (ADR-027 section 2, ADR-025 erratum E4): what the player's own view makes probable about each opponent preview slot. Absent unless the session or the run declared a sheet source: a writer omits it (never null or empty), so every existing value keeps its bytes and hash (a minor change within v1, ADR-008 section 3). Reader rules are those of the OpponentSheet contract.
+    """
+    search_target: SearchTarget | MISSING = MISSING
+    """
+    Optional search label (ADR-026 erratum E2 decision 4): what decision-time search made of this decision's candidates, written only into a label stream (labels.jsonl), never into the PPO stream, an Episode or a PolicyQuery. Absent unless the stream is a label stream: a writer omits it (never null or empty), so every existing value keeps its bytes and hash (a minor change within v1, ADR-008 section 3). Reader rules (readTrainingExample, StreamChecker): the example carries candidates; prior_ppm has one entry per candidate; entries are ascending by candidate index, unique, in range, every index names a non-pending candidate, and the searched entries' prior_ppm sum to at least 1; a label stream has the field on every line.
     """
     outcome: Literal["win", "loss", "tie"] | MISSING = MISSING
     """

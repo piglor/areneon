@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:areneon:schema:contracts:v1:league-run-record",
   "title": "LeagueRunRecord",
-  "description": "What one generation of a league run played (ADR-009 section 3, ADR-010 section 4): the run it belongs to, the TrainingRunConfig it ran under, the seed derivation that made every battle seed and team draw, the hash of the match plan, the frozen pair and counts of the games by opponent. Written by the simulator side next to the generation's Episodes and referenced only by the SHA-256 of its JCS bytes. The record names the derivation; the seeds themselves are recomputed from the run key and the game index, and only the Episodes' collection records keep them. Counts agree and opponents are sorted and unique (reader rules: the profile has no arithmetic and no uniqueItems).",
+  "description": "What one generation of a league run played (ADR-009 section 3, ADR-010 section 4): the run it belongs to, the TrainingRunConfig it ran under, the seed derivation that made every battle seed and team draw, the hash of the match plan, the frozen pair and counts of the games by opponent. Written by the simulator side next to the generation's Episodes and referenced only by the SHA-256 of its JCS bytes. The record names the derivation; the seeds themselves are recomputed from the run key and the game index, and only the Episodes' collection records keep them. Counts agree, opponents are sorted and unique and the forfeit causes are sorted, unique and sum to forfeits (reader rules: the profile has no arithmetic and no uniqueItems).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -71,6 +71,14 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
+    "forfeit_causes": {
+      "description": "Forfeits by cause, sorted by cause, each cause once, each count at least 1; the counts sum to forfeits. Absent when no game was forfeited. Added within v1 (ADR-008 section 3, ADR-017 slice 2): a reader older than the field rejects a record that carries it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ForfeitCauseCount"
+      }
+    },
     "episodes": {
       "description": "Episodes written: two per played game.",
       "type": "integer",
@@ -83,9 +91,179 @@
       "items": {
         "$ref": "#/$defs/Opponent"
       }
+    },
+    "baselines": {
+      "description": "The damage-aware baseline's identity and counts for the generation (ADR-018 sections 4, 5, 7), one entry per policy id, sorted by policy_id, each once. Absent when no game was played against a damage-aware baseline, so other runs keep their record bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/BaselineRecord"
+      }
+    },
+    "game_manifests": {
+      "description": "The version manifests of the games the generation's games were played under (ADR-027 section 5a): present only for a run with sheet_regimes, sorted by their JCS bytes, each once. The closed (target) format's manifest is the one whose format_id is the config's format_id; the others are the open-sheet formats of the same regulation. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/VersionManifest"
+      }
+    },
+    "regimes": {
+      "description": "Games per sheet regime (ADR-027 section 5a): present only for a run with sheet_regimes. open + closed = games; a baseline game counts as closed. The counts equal those of the plan's per-entry formats. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "open",
+        "closed"
+      ],
+      "properties": {
+        "open": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "closed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
     }
   },
   "$defs": {
+    "BaselineRecord": {
+      "description": "One scripted baseline whose play depends on more than its policy id. games equals the opponent entry of the same policy id; counts are the sums over those games, all integers (reader rules: probe_runs and unsupported_queries do not exceed queries; preview_decisions plus scored_decisions do not exceed decisions).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "identity_hash",
+        "games",
+        "counts"
+      ],
+      "properties": {
+        "policy_id": {
+          "description": "The baseline's policy id, <name>@<commit>.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*@[A-Za-z0-9._-]+$"
+        },
+        "identity_hash": {
+          "description": "The baseline identity hash (ADR-018 section 5): SHA-256 of the JCS of {baseline_config_hash, mechanics_config_hash, adapter_format, reader_sha256, version_manifest}. Games with another hash are another baseline; every game of a generation carries the same one.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "games": {
+          "description": "Games the baseline played in the generation.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "counts": {
+          "$ref": "#/$defs/BaselineCounts"
+        }
+      }
+    },
+    "BaselineCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decisions",
+        "preview_decisions",
+        "scored_decisions",
+        "queries",
+        "probe_runs",
+        "unsupported_queries",
+        "reader_fallbacks",
+        "assumed_set_fallbacks",
+        "epsilon_plays"
+      ],
+      "properties": {
+        "decisions": {
+          "description": "Requests answered, Team Preview included.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "preview_decisions": {
+          "description": "Team Preview requests (the actor-rule candidate).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "scored_decisions": {
+          "description": "Requests whose candidates were scored.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "queries": {
+          "description": "Probe queries asked.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "probe_runs": {
+          "description": "Probe runs actually made (queries not answered from a game's memo).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unsupported_queries": {
+          "description": "Queries the probe answered unsupported: scored 0, never approximated.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reader_fallbacks": {
+          "description": "Requests answered by the actor-rule candidate because the state reader flagged a line.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "assumed_set_fallbacks": {
+          "description": "Requests answered by the actor-rule candidate because no legal assumed opponent set could be built.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "epsilon_plays": {
+          "description": "Requests where epsilon_ppm made the baseline play a random candidate.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "probe_refusals": {
+          "description": "Optional (a minor change within v1; absent means 0 and is written only when above 0): requests answered by the actor-rule candidate because the mechanics probe refused a query the baseline built (a declared state the engine does not take). A high rate means the baseline plays like actor-rule; never more than queries.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "ForfeitCauseCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cause",
+        "count"
+      ],
+      "properties": {
+        "cause": {
+          "description": "Why the policy failed, as the harness classifies a forfeit (runner.ts ForfeitCause).",
+          "enum": [
+            "crash",
+            "invalid_reply",
+            "latency_overrun",
+            "out_of_memory"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
     "Opponent": {
       "type": "object",
       "additionalProperties": false,
@@ -103,6 +281,43 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        }
+      }
+    },
+    "VersionManifest": {
+      "description": "Replay identity of a battle (ADR-003, ADR-007): the pinned engine commit, the format, and the hashes of the engine ruleset and of Areneon's own format rules.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "showdown_commit",
+        "format_id",
+        "regulation",
+        "ruleset_hash",
+        "format_rules_hash"
+      ],
+      "properties": {
+        "showdown_commit": {
+          "description": "The pinned engine commit.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "format_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+$"
+        },
+        "regulation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ruleset_hash": {
+          "description": "SHA-256 of the canonical engine ruleset.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "format_rules_hash": {
+          "description": "SHA-256 of Areneon's format rules record (ADR-007).",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

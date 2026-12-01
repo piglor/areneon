@@ -1,0 +1,22 @@
+# Supply chain of the root Cargo workspace (`make rust`, the `rust` CI job). The vendored Ninjask fork has its own
+# lock and its own deny.toml; this one covers `crates/`. Licences are the production allowlist of ADR-001
+# (scripts/check_licenses.py): permissive only.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "BSL-1.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

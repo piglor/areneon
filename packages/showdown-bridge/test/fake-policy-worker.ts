@@ -10,16 +10,29 @@ const write = (value: unknown): void => {
 };
 
 const contracts = contractVersions();
-const ready = {
+const stateInference = (hello: { message?: { inference?: unknown } }): Record<string, unknown> => {
+  // The batching this worker was started with (ADR-028 section 2 F2): FAKE_INFERENCE is its JSON, or "echo" to state what the hello asked for.
+  if (process.env.FAKE_INFERENCE === undefined) return {};
+  return { inference: process.env.FAKE_INFERENCE === "echo" ? hello.message?.inference : (JSON.parse(process.env.FAKE_INFERENCE) as unknown) };
+};
+
+const ready = (hello: { message?: { inference?: unknown } }) => ({
   schema_version: 1,
   message: {
     kind: "ready",
     contracts: mode === "bad-contracts" ? [{ ...contracts[0], schema_sha256: "0".repeat(64) }, ...contracts.slice(1)] : contracts,
     encoder_version: mode === "bad-encoder" ? "other-1" : ENCODER_VERSION,
-    engine_data_hash: mode === "bad-engine" ? "0".repeat(64) : ENGINE_DATA_HASH,
+    engine_data_hash: mode === "bad-engine" ? "0".repeat(64) : (process.env.FAKE_ENGINE_DATA_HASH ?? ENGINE_DATA_HASH),
     checkpoints: mode === "bad-checkpoints" ? [CHECKPOINTS[0]] : CHECKPOINTS,
+    // The feature set this worker's checkpoints need (ADR-022 section 3), when the test names one.
+    ...(process.env.FAKE_FEATURE_SET === undefined ? {} : { feature_set: JSON.parse(process.env.FAKE_FEATURE_SET) as unknown }),
+    // The opponent sheet source this worker's checkpoints need (ADR-027 slice 4), when the test names one.
+    ...(process.env.FAKE_OPPONENT_SHEET === undefined ? {} : { opponent_sheet: JSON.parse(process.env.FAKE_OPPONENT_SHEET) as unknown }),
+    // The worker answers value queries (ADR-026 erratum E2 decision 7), when the test says so.
+    ...(process.env.FAKE_VALUE_QUERY === undefined ? {} : { value_query: true }),
+    ...stateInference(hello),
   },
-};
+});
 
 const recommendation = (query: PolicyQuery, change: Record<string, unknown> = {}) => {
   const pool = query.candidates.filter((c) => !c.pending);
@@ -36,6 +49,21 @@ const recommendation = (query: PolicyQuery, change: Record<string, unknown> = {}
   };
 };
 
+// The value of a state: 500000, or (FAKE_VALUE_VARY) a number that follows the observation's log, so searched candidates differ in value.
+const stateValue = (query: PolicyQuery): number => {
+  if (process.env.FAKE_VALUE_VARY === undefined) return 500000;
+  const log = (query as unknown as { observation: { log?: string[] } }).observation.log ?? [];
+  return 100000 + ((log.reduce((n, line) => n + line.length, 0) * 7919) % 800000);
+};
+
+// An evaluation of an `evaluate` query (ADR-026 section 5): invented prior, one entry per candidate, in the query's order.
+const evaluation = (query: PolicyQuery, change: Record<string, unknown> = {}) => ({
+  identity: query.identity,
+  prior_ppm: query.candidates.map((_, i) => (i === 0 ? 1000000 - (query.candidates.length - 1) * 1000 : 1000)),
+  value_ppm: stateValue(query),
+  ...change,
+});
+
 let handshaken = false;
 let inflight = 0;
 let peak = 0;
@@ -46,13 +74,33 @@ lines.on("line", (text) => {
     if (mode === "silent") return;
     if (mode === "garbage-ready") return void process.stdout.write("this is not json\n");
     if (mode === "no-ready") return void write({ schema_version: 1, message: { kind: "hello", contracts } });
-    write(ready);
+    write(ready(JSON.parse(text) as { message?: { inference?: unknown } }));
     return;
   }
   const query = JSON.parse(text) as PolicyQuery;
   const reply = (body: unknown, extra: Record<string, unknown> = {}): void =>
     write({ schema_version: 1, query_id: query.query_id, reply: body, ...extra });
   const ok = (change: Record<string, unknown> = {}): void => reply({ kind: "recommendation", recommendation: recommendation(query, change) });
+  if (query.sampling.kind === "value" && (mode === "ok" || mode.startsWith("value-"))) {
+    // A value query (ADR-026 erratum E2 decision 7): the value of the state alone, 500000 unless the mode misbehaves.
+    const value = { identity: mode === "value-wrong-identity" ? { ...query.identity, request_seq: query.identity.request_seq + 1 } : query.identity, value_ppm: stateValue(query) };
+    if (mode === "value-evaluation") reply({ kind: "evaluation", evaluation: evaluation(query, { prior_ppm: [1000000] }) });
+    else reply({ kind: "value", value });
+    return;
+  }
+  if (query.sampling.kind === "evaluate" && (mode.startsWith("eval-") || mode === "ok")) {
+    const bad = { ...evaluation(query), prior_ppm: [] };
+    const body =
+      mode === "eval-short" ? evaluation(query, { prior_ppm: evaluation(query).prior_ppm.slice(1) })
+      : mode === "eval-long" ? evaluation(query, { prior_ppm: [...evaluation(query).prior_ppm, 0] })
+      : mode === "eval-wrong-identity" ? evaluation(query, { identity: { ...query.identity, request_seq: query.identity.request_seq + 1 } })
+      : evaluation(query);
+    if (mode === "eval-value") reply({ kind: "value", value: { identity: query.identity, value_ppm: 1 } });
+    else if (mode === "eval-bad-schema") reply({ kind: "evaluation", evaluation: bad });
+    else if (mode === "eval-recommendation") ok();
+    else reply({ kind: "evaluation", evaluation: body });
+    return;
+  }
   switch (mode) {
     case "crash":
       process.exit(3);

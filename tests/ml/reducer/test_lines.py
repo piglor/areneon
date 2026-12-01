@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from areneon_ml.reducer import MalformedLineError, ReducerError, UnknownLineError, VocabularyError
+from areneon_ml.reducer import MalformedLineError, ReducerError, VocabularyError
 
 from .support import opp, own, run
 
@@ -68,6 +68,7 @@ def test_move_reveals_the_move_once_unless_called_by_another_effect() -> None:
         "|move|p2b: Charizard|Flamethrower|p1a: Venusaur",
         "|move|p2b: Charizard|Flamethrower|p1a: Venusaur|[spread] p1a,p1b",
         "|move|p2a: Venusaur|Protect|p2a: Venusaur|[still]",
+        "|-singleturn|p2a: Venusaur|Protect",
         "|move|p2a: Venusaur|Giga Drain||[from] lockedmove",
         "|move|p2a: Venusaur|Sludge Bomb|",
     )
@@ -129,6 +130,18 @@ def test_item_is_revealed_by_its_own_effect_only_without_of() -> None:
     assert opp(state, "Charizard").item == "lifeorb"
     assert opp(state, "Charizard").ability == "waterabsorb"
     assert opp(state, "Charizard").item_known
+
+
+def test_frisk_credits_the_item_to_the_target_and_the_ability_to_the_frisker() -> None:
+    reveal = "|-item|{}a: Venusaur|Leftovers|[from] ability: Frisk|[of] {}b: Charizard|[identify]"
+    state = run(reveal.format("p2", "p1"))
+    assert opp(state, "Venusaur").item == "leftovers"
+    assert opp(state, "Venusaur").ability is None
+    assert own(state, "Charizard").ability == "frisk"
+    state = run(reveal.format("p1", "p2"))
+    assert opp(state, "Charizard").ability == "frisk"
+    assert own(state, "Venusaur").ability != "frisk"
+    assert opp(state, "Charizard").item is None
 
 
 def test_item_ability_lines() -> None:
@@ -319,8 +332,6 @@ def test_turn_and_results() -> None:
         "|rule|Species Clause: Limit one of each Pokemon",
         "|uhtml|otsrequest|<button>x</button>",
         "|uhtmlchange|otsrequest|",
-        "|cant|p2a: Venusaur|par",
-        "|cant|p2a: Venusaur|Disable|Flamethrower",
         "|-crit|p1a: Venusaur",
         "|-supereffective|p1a: Venusaur|1",
         "|-resisted|p1a: Venusaur",
@@ -350,6 +361,19 @@ def test_turn_and_results() -> None:
 )
 def test_lines_without_state_effect_leave_the_state_alone(line: str) -> None:
     assert run(line).to_dict() == run().to_dict()
+
+
+@pytest.mark.parametrize(
+    "line", ["|cant|p2a: Venusaur|par", "|cant|p2a: Venusaur|Disable|Flamethrower"]
+)
+def test_a_cant_line_changes_only_the_recent_history(line: str) -> None:
+    state = run(line).to_dict()
+    pokemon = state["opponent"]["roster"][0]
+    assert pokemon["recent"]["last_action_order"] == 1
+    pokemon["recent"].update(last_action_turn=None, last_action_order=None)
+    # the history facts (`history.py`) count the action too: they are held by `test_history.py`
+    assert state.pop("history") != run().to_dict()["history"]
+    assert state == {k: v for k, v in run().to_dict().items() if k != "history"}
 
 
 def test_bench_style_ids_and_shiny_and_zero_hp_forms() -> None:
@@ -448,17 +472,13 @@ def test_ability_copies_and_skill_swap() -> None:
     assert opp(state, "Venusaur").ability == "intimidate"
     assert own(state, "Charizard").ability == "intimidate"
     assert opp(state, "Charizard").ability is None
-    assert own(state, "Venusaur").ability is None
+    # Frisk (#1171): the item is the target's, the ability the `[of]` Pokemon's.
+    assert own(state, "Venusaur").ability == "frisk"
     assert opp(state, "Charizard").item == "leftovers"
     state = run("|-ability|p2a: Venusaur|Static|[from] move: Role Play|[of] p1a: Venusaur")
     assert own(state, "Venusaur").ability == "static"
     with pytest.raises(VocabularyError):
         run("|-ability|p2a: Venusaur|Static|Nonsense")
-
-
-def test_illusion_is_a_named_refusal() -> None:
-    with pytest.raises(UnknownLineError, match="Illusion"):
-        run("|replace|p2a: Venusaur|Charizard, L50, F|100/100")
 
 
 @pytest.mark.parametrize(
@@ -475,8 +495,12 @@ def test_a_choice_refusal_to_the_player_changes_no_state(line: str) -> None:
     # taken; a new request may follow. Nothing about either side changes.
     assert run(line).to_dict() == run().to_dict()
     assert (
-        run("|move|p2a: Venusaur|Protect|p2a: Venusaur", line).to_dict()
-        == run("|move|p2a: Venusaur|Protect|p2a: Venusaur").to_dict()
+        run(
+            "|move|p2a: Venusaur|Protect|p2a: Venusaur", "|-singleturn|p2a: Venusaur|Protect", line
+        ).to_dict()
+        == run(
+            "|move|p2a: Venusaur|Protect|p2a: Venusaur", "|-singleturn|p2a: Venusaur|Protect"
+        ).to_dict()
     )
 
 

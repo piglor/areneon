@@ -5,7 +5,78 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import MISSING, BaseModel, ConfigDict, Field, StrictInt, StrictStr
+
+
+class Regimes(BaseModel):
+    """
+    Games per sheet regime (ADR-027 section 5a): present only for a run with sheet_regimes. open + closed = games; a baseline game counts as closed. The counts equal those of the plan's per-entry formats. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    open: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    closed: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+
+
+class BaselineCounts(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    decisions: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests answered, Team Preview included.
+    """
+    preview_decisions: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Team Preview requests (the actor-rule candidate).
+    """
+    scored_decisions: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests whose candidates were scored.
+    """
+    queries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Probe queries asked.
+    """
+    probe_runs: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Probe runs actually made (queries not answered from a game's memo).
+    """
+    unsupported_queries: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Queries the probe answered unsupported: scored 0, never approximated.
+    """
+    reader_fallbacks: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests answered by the actor-rule candidate because the state reader flagged a line.
+    """
+    assumed_set_fallbacks: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests answered by the actor-rule candidate because no legal assumed opponent set could be built.
+    """
+    epsilon_plays: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Requests where epsilon_ppm made the baseline play a random candidate.
+    """
+    probe_refusals: Annotated[StrictInt | MISSING, Field(ge=0, le=9007199254740991)] = (
+        MISSING
+    )
+    """
+    Optional (a minor change within v1; absent means 0 and is written only when above 0): requests answered by the actor-rule candidate because the mechanics probe refused a query the baseline built (a declared state the engine does not take). A high rate means the baseline plays like actor-rule; never more than queries.
+    """
+
+
+class ForfeitCauseCount(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    cause: Literal["crash", "invalid_reply", "latency_overrun", "out_of_memory"]
+    """
+    Why the policy failed, as the harness classifies a forfeit (runner.ts ForfeitCause).
+    """
+    count: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
 
 
 class Opponent(BaseModel):
@@ -22,9 +93,58 @@ class Opponent(BaseModel):
     games: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
 
 
+class VersionManifest(BaseModel):
+    """
+    Replay identity of a battle (ADR-003, ADR-007): the pinned engine commit, the format, and the hashes of the engine ruleset and of Areneon's own format rules.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    showdown_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    The pinned engine commit.
+    """
+    format_id: Annotated[StrictStr, Field(pattern="^[a-z0-9]+$")]
+    regulation: Annotated[StrictStr, Field(min_length=1)]
+    ruleset_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the canonical engine ruleset.
+    """
+    format_rules_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of Areneon's format rules record (ADR-007).
+    """
+
+
+class BaselineRecord(BaseModel):
+    """
+    One scripted baseline whose play depends on more than its policy id. games equals the opponent entry of the same policy id; counts are the sums over those games, all integers (reader rules: probe_runs and unsupported_queries do not exceed queries; preview_decisions plus scored_decisions do not exceed decisions).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    policy_id: Annotated[
+        StrictStr, Field(pattern="^[a-z0-9][a-z0-9._-]*@[A-Za-z0-9._-]+$")
+    ]
+    """
+    The baseline's policy id, <name>@<commit>.
+    """
+    identity_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The baseline identity hash (ADR-018 section 5): SHA-256 of the JCS of {baseline_config_hash, mechanics_config_hash, adapter_format, reader_sha256, version_manifest}. Games with another hash are another baseline; every game of a generation carries the same one.
+    """
+    games: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
+    """
+    Games the baseline played in the generation.
+    """
+    counts: BaselineCounts
+
+
 class LeagueRunRecord(BaseModel):
     """
-    What one generation of a league run played (ADR-009 section 3, ADR-010 section 4): the run it belongs to, the TrainingRunConfig it ran under, the seed derivation that made every battle seed and team draw, the hash of the match plan, the frozen pair and counts of the games by opponent. Written by the simulator side next to the generation's Episodes and referenced only by the SHA-256 of its JCS bytes. The record names the derivation; the seeds themselves are recomputed from the run key and the game index, and only the Episodes' collection records keep them. Counts agree and opponents are sorted and unique (reader rules: the profile has no arithmetic and no uniqueItems).
+    What one generation of a league run played (ADR-009 section 3, ADR-010 section 4): the run it belongs to, the TrainingRunConfig it ran under, the seed derivation that made every battle seed and team draw, the hash of the match plan, the frozen pair and counts of the games by opponent. Written by the simulator side next to the generation's Episodes and referenced only by the SHA-256 of its JCS bytes. The record names the derivation; the seeds themselves are recomputed from the run key and the game index, and only the Episodes' collection records keep them. Counts agree, opponents are sorted and unique and the forfeit causes are sorted, unique and sum to forfeits (reader rules: the profile has no arithmetic and no uniqueItems).
     """
 
     model_config = ConfigDict(
@@ -67,6 +187,12 @@ class LeagueRunRecord(BaseModel):
     """
     Games a policy forfeited: not Episodes, not training data.
     """
+    forfeit_causes: Annotated[list[ForfeitCauseCount] | MISSING, Field(min_length=1)] = (
+        MISSING
+    )
+    """
+    Forfeits by cause, sorted by cause, each cause once, each count at least 1; the counts sum to forfeits. Absent when no game was forfeited. Added within v1 (ADR-008 section 3, ADR-017 slice 2): a reader older than the field rejects a record that carries it.
+    """
     episodes: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
     """
     Episodes written: two per played game.
@@ -74,4 +200,18 @@ class LeagueRunRecord(BaseModel):
     opponents: list[Opponent]
     """
     Games per opponent policy id, sorted by opponent_policy_id, each id once; the counts sum to games.
+    """
+    baselines: Annotated[list[BaselineRecord] | MISSING, Field(min_length=1)] = MISSING
+    """
+    The damage-aware baseline's identity and counts for the generation (ADR-018 sections 4, 5, 7), one entry per policy id, sorted by policy_id, each once. Absent when no game was played against a damage-aware baseline, so other runs keep their record bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+    game_manifests: Annotated[list[VersionManifest] | MISSING, Field(min_length=1)] = (
+        MISSING
+    )
+    """
+    The version manifests of the games the generation's games were played under (ADR-027 section 5a): present only for a run with sheet_regimes, sorted by their JCS bytes, each once. The closed (target) format's manifest is the one whose format_id is the config's format_id; the others are the open-sheet formats of the same regulation. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+    regimes: Regimes | MISSING = MISSING
+    """
+    Games per sheet regime (ADR-027 section 5a): present only for a run with sheet_regimes. open + closed = games; a baseline game counts as closed. The counts equal those of the plan's per-entry formats. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
     """

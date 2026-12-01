@@ -17,6 +17,15 @@ export const DEFAULT_SHOWDOWN_DIR = fileURLToPath(
 
 export type StatTable = Record<"hp" | "atk" | "def" | "spa" | "spd" | "spe", number>;
 
+/** The six stat ids in the engine's order. */
+export const STAT_IDS = ["hp", "atk", "def", "spa", "spd", "spe"] as const;
+
+/** Showdown's own default IV; the Champions mod ignores IVs (Stat Points replace EVs), so the value never changes a stat. */
+export const IV_DEFAULT = 31;
+
+/** A table of the default IV in every stat. */
+export const defaultIvs = (): StatTable => ({ hp: IV_DEFAULT, atk: IV_DEFAULT, def: IV_DEFAULT, spa: IV_DEFAULT, spd: IV_DEFAULT, spe: IV_DEFAULT });
+
 /** One set as Showdown's team validator and `Teams.pack` accept it. */
 export interface PokemonSet {
   name: string;
@@ -44,6 +53,8 @@ export interface SimFormat {
   name: string;
   mod: string;
   gameType: string;
+  /** The format's `battle` options (for example `trunc`), when it sets any. */
+  battle?: Record<string, unknown>;
 }
 
 /** A resolved format rule table: rule ID -> where it came from. */
@@ -55,6 +66,21 @@ export interface SimRuleTable extends Map<string, string> {
   pickedTeamSize: number | null;
   adjustLevel: number | null;
   evLimit: number | null;
+  /** The level and move-count rules the format sets, read by the mechanics scenario check. */
+  adjustLevelDown?: number | null;
+  minLevel?: number;
+  maxLevel?: number;
+  defaultLevel?: number;
+  maxMoveCount?: number;
+  minSourceGen?: number;
+  maxTotalLevel?: number | null;
+}
+
+/** One Pokémon of a battle, narrowed to the stats the mechanics probe reads. */
+export interface SimPokemon {
+  maxhp: number;
+  /** The five stats other than HP, as the engine computed them at the format's level. */
+  storedStats: Record<"atk" | "def" | "spa" | "spd" | "spe", number>;
 }
 
 /** One parsed action of a side's choice (`side.choice.actions`). */
@@ -110,14 +136,17 @@ export interface SimBattle {
 export interface SimModdedDex {
   items: { get(name: string): { exists: boolean; name: string; megaStone?: Record<string, string> } };
   species: { get(name: string): { exists: boolean; name: string; baseSpecies: string } };
+  abilities: { get(name: string): { exists: boolean; name: string } };
+  moves: { get(name: string): { exists: boolean; name: string } };
 }
 
 /** The slice of Showdown's `sim` module Areneon depends on. */
 export interface ShowdownSim {
   Battle: {
-    new (options: { formatid: string; seed: string }): SimBattle;
+    /** `send` is the engine's output callback (`update` and `sideupdate` chunks), as the `BattleStream` gives it. */
+    new (options: { formatid: string; seed: string; send?: (type: string, data: string | string[]) => void }): SimBattle;
     /** Rebuild a battle from `toJSON()`; without `send` it emits nothing. */
-    fromJSON(state: object): SimBattle;
+    fromJSON(state: object | string): SimBattle;
   };
   /** `battle` is the in-process battle once `>start` has been written. */
   BattleStream: new () => { battle: SimBattle | null };
@@ -132,7 +161,13 @@ export interface ShowdownSim {
     /** The data of one mod (a format's `mod`), narrowed to what the team inventory reads. */
     mod(mod: string): SimModdedDex;
   };
-  TeamValidator: { get(formatId: string): { validateTeam(team: PokemonSet[]): string[] | null } };
+  TeamValidator: {
+    get(formatId: string): {
+      validateTeam(team: PokemonSet[]): string[] | null;
+      /** One set against the format's rules; it normalises `set` in place, so pass a copy. */
+      validateSet(set: PokemonSet, teamHas: Record<string, number>): string[] | null;
+    };
+  };
   Teams: {
     pack(team: PokemonSet[]): string;
     unpack(buf: string): PokemonSet[] | null;

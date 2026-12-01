@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import random
+from pathlib import Path
 
 import pytest
 from areneon_ml.learner.data import LearnerDataError, trajectories
@@ -64,6 +65,17 @@ def test_a_set_that_is_not_learner_ready_is_refused() -> None:
         trajectories(text, legacy, encoders(), POLICY)
 
 
+@pytest.mark.parametrize("processes", [1, 2])
+def test_a_set_with_search_labels_is_refused_by_the_ppo_path(processes: int) -> None:
+    text, manifest = make_stream()
+    labelled = {
+        **manifest,
+        "search_labels": {"search_identity_hash": "c" * 64, "labelled": 1, "refused": []},
+    }
+    with pytest.raises(LearnerDataError, match="refuses a TrainingSet with search_labels"):
+        trajectories(text, labelled, encoders(), POLICY, processes=processes)
+
+
 def test_a_set_played_by_another_policy_is_refused() -> None:
     text, manifest = make_stream(policy="random-legal@tiny")
     with pytest.raises(LearnerDataError, match="not played by the policy being trained"):
@@ -94,3 +106,17 @@ def test_two_outcomes_in_one_episode_are_refused() -> None:
     text, manifest = stream_of(examples)
     with pytest.raises(LearnerDataError, match="two outcomes"):
         trajectories(text, manifest, encoders(), POLICY)
+
+
+def test_a_stream_file_gives_the_trajectories_of_its_text(tmp_path: Path) -> None:
+    text, manifest = make_stream([(0, "p1"), (0, "p2")])
+    path = tmp_path / "stream.jsonl"
+    path.write_text(text, encoding="utf-8")
+    from_text = trajectories(text, manifest, encoders(), POLICY)
+    from_file = trajectories(path, manifest, encoders(), POLICY)
+    assert [(t.role, t.score, len(t.steps)) for t in from_file] == [
+        (t.role, t.score, len(t.steps)) for t in from_text
+    ]
+    path.write_text(text + "\n", encoding="utf-8")
+    with pytest.raises(LearnerDataError, match="stream_sha256"):
+        trajectories(path, manifest, encoders(), POLICY)

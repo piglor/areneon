@@ -10,7 +10,7 @@
 import { type Engine, type PokemonSet } from "./engine.ts";
 import { resolveFormat } from "./formats.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
-import type { RulesSnapshot } from "./rules.ts";
+import { type RulesSnapshot, teamSheetsOf } from "./rules.ts";
 import { type PrivateTeamSource, InventoryError } from "./private-team-source.ts";
 import { importPaste, TeamImportError, validateTeam } from "./teams.ts";
 
@@ -202,7 +202,7 @@ export function countReport(report: InventoryReport): InventoryCounts {
 export interface InventoryRun {
   engine: Engine;
   source: PrivateTeamSource;
-  /** Defaults to the only format in the rules snapshot. */
+  /** Defaults to the only closed-sheet format in the rules snapshot (an open-sheet variant is not an owner-team format). */
   formatId?: string;
   snapshot?: RulesSnapshot;
 }
@@ -210,7 +210,7 @@ export interface InventoryRun {
 /** Build the report for every team the source yields. Writes nothing. */
 export async function buildReport(run: InventoryRun): Promise<InventoryReport> {
   const snapshot = run.snapshot ?? loadRulesSnapshot(run.engine.commit);
-  const formats = Object.keys(snapshot.formats);
+  const formats = Object.entries(snapshot.formats).filter(([, spec]) => teamSheetsOf(spec) === "closed").map(([id]) => id);
   const formatId = run.formatId ?? (formats.length === 1 ? formats[0] : undefined);
   if (formatId === undefined) throw new InventoryError("several formats are supported: pass --format");
   const format = resolveFormat(run.engine, formatId, snapshot);
@@ -266,22 +266,8 @@ export interface InventoryTerminal {
   openDetail(): DetailSink;
 }
 
-/**
- * Why a run must be refused, or null (ADR-014 X6). Accident prevention, not a
- * boundary: an agent that sets up a pty and clears its environment gets past it.
- */
-export function terminalRefusal(
-  env: Record<string, string | undefined>,
-  isTerminal: { stdin: boolean; stdout: boolean; stderr: boolean },
-): string | null {
-  if (env["CLAUDECODE"] || env["AI_AGENT"]) {
-    return "refusing: an agent session is running this; use your own terminal";
-  }
-  if (!isTerminal.stdin || !isTerminal.stdout || !isTerminal.stderr) {
-    return "refusing: stdin, stdout and stderr must all be a terminal; run it in an interactive terminal";
-  }
-  return null;
-}
+// `terminalRefusal` moved to the shared owner-session guard (`owner-session.ts`); same behaviour.
+export { terminalRefusal } from "./owner-session.ts";
 
 export interface InventorySummary {
   counts: InventoryCounts;

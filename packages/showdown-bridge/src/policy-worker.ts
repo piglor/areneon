@@ -20,29 +20,63 @@
 // its value (no duplicate keys, no spacing, no floats), or it is invalid.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import type { Ready } from "@areneon/schema/types/v1/policy-handshake.ts";
+import type { FeatureSetStatement, Ready } from "@areneon/schema/types/v1/policy-handshake.ts";
 import type { Recommendation } from "@areneon/schema/types/v1/recommendation.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { PolicyWorkerError, UnsupportedCandidateError } from "./evaluation-harness.ts";
 import { answersRequest } from "./episode.ts";
+import { largest, peakRssOf } from "./process-usage.ts";
 import {
   contractVersions,
+  type EvaluateQueryInput,
+  type Evaluation,
   encodeFrame,
+  inferenceWire,
+  type InferenceSettings,
   PolicyProtocolError,
   type PolicyQuery,
   type PolicyQueryInput,
+  readEvaluationReply,
   readHandshake,
   readPolicyQuery,
   readPolicyReply,
+  type ValueEvaluation,
+  type ValueQueryInput,
 } from "./policy-protocol.ts";
 
 /** What the actor needs from a worker: one query, one re-checked answer. */
 export interface PolicyClient {
   /**
+   * The candidate feature set the worker stated at the handshake (ADR-022 section 3), or null/absent when its
+   * checkpoints need none. `policyActor` attaches `candidate_features` only for a client that states one.
+   */
+  readonly featureSet?: FeatureSetStatement | null;
+  /**
+   * The opponent sheet source the worker stated at the handshake (ADR-027 slice 4), or null/absent when its checkpoints
+   * need none. `policyActor` attaches `opponent_sheet` only for a client that states one.
+   */
+  readonly sheetSource?: FeatureSetStatement | null;
+  /**
    * Ask for one choice. `battle` names the game: a second query for a battle
    * that still has one outstanding is refused, so the worker never holds two.
    */
   ask(battle: string, query: PolicyQueryInput): Promise<Recommendation>;
+}
+
+/**
+ * What a search needs from a worker (ADR-026 section 5): the policy's prior over a request's candidates and its value of the
+ * state, from one batch-1 forward pass, as an `EvaluationReply` the client has re-checked.
+ */
+export interface EvaluationClient {
+  evaluate(battle: string, query: EvaluateQueryInput): Promise<Evaluation>;
+  /**
+   * True when the worker stated `value_query` at the handshake (ADR-026 erratum E2 decision 7): its encoder reads nothing of the
+   * candidates or their rows in the trunk, so it answers `value` queries. Absent or false: the search asks `evaluate` for its leaves
+   * (and refuses a pair that reads candidate features).
+   */
+  readonly valueQuery?: boolean;
+  /** The policy's value of a state with no candidates and no rows, from the trunk and value head alone (same session rules as `evaluate`). */
+  value?(battle: string, query: ValueQueryInput): Promise<ValueEvaluation>;
 }
 
 /** The worker's reply is invalid: schema-invalid, for another query, wrong identity, or a choice outside the candidates. A policy forfeit. */
@@ -68,6 +102,22 @@ export interface PolicyWorkerOptions {
   n_parallel: number;
   /** How long the worker may take to answer the hello. */
   handshake_timeout_ms: number;
+  /**
+   * The feature set this side can supply (ADR-022 section 3), when it can supply one. A worker that states another
+   * set, or any set when this is absent, is refused at the handshake; a worker that states none needs none.
+   */
+  features?: FeatureSetStatement;
+  /**
+   * The opponent sheet source this side can supply (ADR-027 slice 4): `{feature_set: "opponent-sheet/1", feature_set_hash}`. A
+   * worker that states another source, or any source when this is absent, is refused at the handshake.
+   */
+  sheet?: FeatureSetStatement;
+  /**
+   * The batching this client asks of the worker (ADR-028 section 2 F2): set only by a training self-play client of a run whose config
+   * says `generation.inference`. It goes in the hello and the worker must state exactly it in `ready`. Absent is batch 1, and a
+   * worker that states any batching is then refused: every evaluation, head-to-head, private-test and sealed client leaves it absent.
+   */
+  inference?: InferenceSettings;
   /** What the run expects the worker to have loaded. */
   expect: {
     encoder_version: string;
@@ -78,7 +128,7 @@ export interface PolicyWorkerOptions {
 
 interface Outstanding {
   query: PolicyQuery;
-  resolve: (recommendation: Recommendation) => void;
+  resolve: (answer: Recommendation | Evaluation | ValueEvaluation) => void;
   reject: (error: Error) => void;
 }
 
@@ -96,11 +146,15 @@ function errorClass(stderr: string): string {
 }
 
 /** A `PolicyClient` on a child process speaking the worker protocol. */
-export class PolicyWorkerClient implements PolicyClient {
+export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
   readonly #options: PolicyWorkerOptions;
   #child: ChildProcessWithoutNullStreams | undefined;
   #failure: Error | undefined;
+  #featureSet: FeatureSetStatement | null = null;
+  #sheetSource: FeatureSetStatement | null = null;
+  #valueQuery = false;
   #closing = false;
+  #peakRss: number | null = null;
   #stderr = "";
   #rest: Buffer = Buffer.alloc(0);
   #onReady: ((line: unknown) => void) | undefined;
@@ -117,7 +171,26 @@ export class PolicyWorkerClient implements PolicyClient {
     if (!Number.isInteger(options.max_line_bytes) || options.max_line_bytes < 1) {
       throw new RangeError("max_line_bytes must be a positive integer");
     }
+    if (options.inference !== undefined && (options.inference.kind !== "batched" || !Number.isInteger(options.inference.max_batch) || options.inference.max_batch < 2 || options.inference.max_batch > options.n_parallel)) {
+      throw new RangeError("inference is {kind: batched, max_batch} with 2 <= max_batch <= n_parallel");
+    }
+    if (options.inference?.device !== undefined && options.inference.device !== "cuda") throw new RangeError("inference device is cuda, or absent for the CPU");
     this.#options = options;
+  }
+
+  /** The feature set the worker stated at the last handshake, or null. */
+  get featureSet(): FeatureSetStatement | null {
+    return this.#featureSet;
+  }
+
+  /** The opponent sheet source the worker stated at the last handshake, or null. */
+  get sheetSource(): FeatureSetStatement | null {
+    return this.#sheetSource;
+  }
+
+  /** Whether the worker stated `value_query` at the last handshake. */
+  get valueQuery(): boolean {
+    return this.#valueQuery;
   }
 
   /** Spawn the worker and open the session; resolves once the handshake agrees. */
@@ -125,6 +198,9 @@ export class PolicyWorkerClient implements PolicyClient {
     if (this.#child !== undefined) throw new Error("the policy worker is already started");
     const { command, args, cwd, env = {}, handshake_timeout_ms, max_line_bytes } = this.#options;
     this.#failure = undefined;
+    this.#featureSet = null;
+    this.#sheetSource = null;
+    this.#valueQuery = false;
     this.#closing = false;
     this.#stderr = "";
     this.#rest = Buffer.alloc(0);
@@ -153,7 +229,8 @@ export class PolicyWorkerClient implements PolicyClient {
     child.once("error", (error) => this.#fail(new PolicyWorkerError("crash", `cannot start the worker: ${error.message}`)));
     child.once("close", (code, signal) => this.#closed(code, signal));
     try {
-      child.stdin.write(encodeFrame({ schema_version: 1, message: { kind: "hello", contracts: contractVersions() } }, max_line_bytes));
+      const { inference } = this.#options;
+      child.stdin.write(encodeFrame({ schema_version: 1, message: { kind: "hello", contracts: contractVersions(), ...(inference === undefined ? {} : { inference: inferenceWire(inference) }) } }, max_line_bytes));
       this.#check(await ready);
     } catch (error) {
       await this.close();
@@ -168,7 +245,7 @@ export class PolicyWorkerClient implements PolicyClient {
   #check(line: unknown): void {
     const { message } = readHandshake(line);
     if (message.kind !== "ready") throw new PolicyHandshakeError("the worker did not answer the hello with ready");
-    const { expect } = this.#options;
+    const { expect, features: expect_features } = this.#options;
     const same = (a: unknown, b: unknown): boolean => jcs(a as Json) === jcs(b as Json);
     if (!same(message.contracts, contractVersions())) {
       throw new PolicyHandshakeError(`the worker speaks other contract versions: ${jcs(message.contracts as unknown as Json)}`);
@@ -182,9 +259,53 @@ export class PolicyWorkerClient implements PolicyClient {
     if (!same(message.checkpoints, expect.checkpoints)) {
       throw new PolicyHandshakeError(`the worker loaded other checkpoints: ${jcs(message.checkpoints as unknown as Json)}`);
     }
+    // The batching: exactly what the hello asked for (none: batch 1), so a client that asks for batch 1 refuses a batching worker.
+    const asked = this.#options.inference;
+    // The whole setting, device included: a batch-1 (evaluation) client refuses any batching worker, the GPU one too (ADR-030 step 4).
+    if (!same(message.inference ?? null, asked === undefined ? null : inferenceWire(asked))) {
+      throw new PolicyHandshakeError(`the worker states the batching ${message.inference === undefined ? "none (batch 1)" : jcs(message.inference as unknown as Json)}, not the expected ${asked === undefined ? "none (batch 1)" : jcs(asked as unknown as Json)}`);
+    }
+    // A stated feature set must be exactly one this side supplies; no statement means the checkpoints need none.
+    const stated = message.feature_set;
+    if (stated !== undefined && (expect_features === undefined || !same(stated, expect_features))) {
+      throw new PolicyHandshakeError(`the worker needs the candidate feature set ${jcs(stated as unknown as Json)}, which this side cannot supply`);
+    }
+    this.#featureSet = stated ?? null;
+    // Likewise a stated opponent sheet source must be exactly the one this side supplies.
+    const sheet = message.opponent_sheet;
+    if (sheet !== undefined && (this.#options.sheet === undefined || !same(sheet, this.#options.sheet))) {
+      throw new PolicyHandshakeError(`the worker needs the opponent sheet source ${jcs(sheet as unknown as Json)}, which this side cannot supply`);
+    }
+    this.#sheetSource = sheet ?? null;
+    this.#valueQuery = message.value_query === true;
   }
 
   async ask(battle: string, input: PolicyQueryInput): Promise<Recommendation> {
+    if (input.sampling.kind === "evaluate" || input.sampling.kind === "value") throw new PolicyProtocolError("an evaluate or value query is sent with evaluate() or value(), not ask()");
+    return (await this.#send(battle, input)) as Recommendation;
+  }
+
+  /**
+   * Ask for the policy's prior and value (ADR-026 section 5): the same session rules as `ask` (one query per battle, at most
+   * `n_parallel`), the same classification of failures. The reply is re-checked against the query before it is returned.
+   */
+  async evaluate(battle: string, input: EvaluateQueryInput): Promise<Evaluation> {
+    if (input.sampling.kind !== "evaluate") throw new PolicyProtocolError("evaluate() takes a query whose sampling is evaluate");
+    return (await this.#send(battle, input)) as Evaluation;
+  }
+
+  /**
+   * Ask for the policy's value of a state alone (ADR-026 erratum E2 decision 7): a query with no candidates and no rows, which the
+   * search sends for its leaves to a worker that stated `value_query`. The same session rules as `evaluate`; refused for a worker that
+   * did not state it. The reply is re-checked against the query before it is returned.
+   */
+  async value(battle: string, input: ValueQueryInput): Promise<ValueEvaluation> {
+    if (input.sampling.kind !== "value") throw new PolicyProtocolError("value() takes a query whose sampling is value");
+    if (!this.#valueQuery) throw new PolicyProtocolError("the worker stated no value_query: it answers no value query");
+    return (await this.#send(battle, input as unknown as PolicyQueryInput)) as ValueEvaluation;
+  }
+
+  async #send(battle: string, input: PolicyQueryInput): Promise<Recommendation | Evaluation | ValueEvaluation> {
     if (this.#failure !== undefined) throw this.#failure;
     if (this.#child === undefined) throw new PolicyWorkerError("crash", "the policy worker is not started");
     if (this.#battles.has(battle)) {
@@ -197,8 +318,10 @@ export class PolicyWorkerClient implements PolicyClient {
         if (this.#failure !== undefined) throw this.#failure;
       }
       const query = readPolicyQuery({ ...input, query_id: this.#nextId++ });
+      this.#checkFeatures(query);
+      this.#checkSheet(query);
       const frame = encodeFrame(query, this.#options.max_line_bytes);
-      return await new Promise<Recommendation>((resolve, reject) => {
+      return await new Promise<Recommendation | Evaluation | ValueEvaluation>((resolve, reject) => {
         this.#outstanding.set(query.query_id, { query, resolve, reject });
         (this.#child as ChildProcessWithoutNullStreams).stdin.write(frame);
       });
@@ -208,16 +331,51 @@ export class PolicyWorkerClient implements PolicyClient {
     }
   }
 
+  /** `candidate_features` go to a worker that stated a feature set, and then must be that set; to no other. */
+  #checkFeatures(query: PolicyQuery): void {
+    if (query.sampling.kind === "value") return; // value-only: the reader has refused rows
+    const sent = query.candidate_features;
+    const stated = this.#featureSet;
+    if (stated === null) {
+      if (sent !== undefined) throw new PolicyProtocolError("the query carries candidate_features, but the worker stated no feature set");
+    } else if (sent === undefined) {
+      throw new PolicyProtocolError("the worker stated a feature set, but the query carries no candidate_features");
+    } else if (sent.feature_set !== stated.feature_set || sent.feature_set_hash !== stated.feature_set_hash) {
+      throw new PolicyProtocolError("the query's candidate_features are of another feature set than the worker stated");
+    }
+  }
+
+  /** `opponent_sheet` goes to a worker that stated a source, and then must be that source's block; to no other. */
+  #checkSheet(query: PolicyQuery): void {
+    if (query.sampling.kind === "value") return; // value-only: the reader has refused a block
+    const sent = query.opponent_sheet;
+    const stated = this.#sheetSource;
+    if (stated === null) {
+      if (sent !== undefined) throw new PolicyProtocolError("the query carries opponent_sheet, but the worker stated no sheet source");
+    } else if (sent === undefined) {
+      throw new PolicyProtocolError("the worker stated a sheet source, but the query carries no opponent_sheet");
+    } else if (sent.source.hash !== stated.feature_set_hash) {
+      throw new PolicyProtocolError("the query's opponent_sheet is of another source than the worker stated");
+    }
+  }
+
   /** End the session: close the worker's stdin and wait for it to exit (killing it after a second). */
   async close(): Promise<void> {
     const child = this.#child;
     if (child === undefined) return;
     this.#closing = true;
+    this.peakRssBytes(); // the worker's high-water mark, before it goes
     const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
     child.stdin.end();
     const kill = setTimeout(() => child.kill("SIGKILL"), 1000);
     await exited;
     clearTimeout(kill);
+  }
+
+  /** The largest resident set any worker of this client has had so far (Linux; null where it cannot be read). Diagnostics only. */
+  peakRssBytes(): number | null {
+    this.#peakRss = largest([this.#peakRss, peakRssOf(this.#child?.pid)]);
+    return this.#peakRss;
   }
 
   /**
@@ -285,7 +443,8 @@ export class PolicyWorkerClient implements PolicyClient {
     }
     this.#outstanding.delete(pending.query.query_id);
     try {
-      pending.resolve(this.#answer(pending.query, value));
+      const { kind } = pending.query.sampling;
+      pending.resolve(kind === "evaluate" ? this.#evaluation(pending.query, value) : kind === "value" ? this.#valueReply(pending.query, value) : this.#answer(pending.query, value));
     } catch (error) {
       pending.reject(error as Error);
     }
@@ -314,6 +473,48 @@ export class PolicyWorkerClient implements PolicyClient {
       throw new PolicyReplyError(`the reply's choice "${recommendation.choice}" is not among the candidates`);
     }
     return recommendation;
+  }
+
+  /** The Evaluation of a reply, once it is of the query's request and has one prior entry per candidate, in the query's order. */
+  #evaluation(query: PolicyQuery, value: unknown): Evaluation {
+    let reply;
+    try {
+      reply = readEvaluationReply(value).reply;
+    } catch (error) {
+      throw new PolicyReplyError((error as Error).message);
+    }
+    if (reply.kind === "error") {
+      if (reply.error === "unsupported_candidate") throw new UnsupportedCandidateError(reply.detail);
+      throw new PolicyProtocolError(`the worker refused the query: ${reply.detail}`);
+    }
+    if (reply.kind !== "evaluation") throw new PolicyReplyError("the reply to an evaluate query is not an evaluation");
+    const { evaluation } = reply;
+    if (!answersRequest(evaluation, query.identity)) {
+      throw new PolicyReplyError("the reply answers another request than the query's");
+    }
+    if (evaluation.prior_ppm.length !== query.candidates.length) {
+      throw new PolicyReplyError(`the reply has ${evaluation.prior_ppm.length} prior entries for ${query.candidates.length} candidates`);
+    }
+    return evaluation;
+  }
+
+  /** The value of a reply to a `value` query, once it is of the query's request. */
+  #valueReply(query: PolicyQuery, value: unknown): ValueEvaluation {
+    let reply;
+    try {
+      reply = readEvaluationReply(value).reply;
+    } catch (error) {
+      throw new PolicyReplyError((error as Error).message);
+    }
+    if (reply.kind === "error") {
+      if (reply.error === "unsupported_candidate") throw new UnsupportedCandidateError(reply.detail);
+      throw new PolicyProtocolError(`the worker refused the query: ${reply.detail}`);
+    }
+    if (reply.kind !== "value") throw new PolicyReplyError("the reply to a value query is not a value");
+    if (!answersRequest(reply.value, query.identity)) {
+      throw new PolicyReplyError("the reply answers another request than the query's");
+    }
+    return reply.value;
   }
 
   #closed(code: number | null, signal: NodeJS.Signals | null): void {

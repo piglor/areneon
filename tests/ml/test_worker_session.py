@@ -6,6 +6,8 @@ import ast
 import hashlib
 import io
 import json
+import os
+import re
 import runpy
 import socket
 import subprocess
@@ -17,10 +19,12 @@ from typing import Any
 import areneon_ml.worker
 import pytest
 from areneon_contracts.contracts import jcs
+from areneon_ml import stopwatch
 from areneon_ml.checkpoint.files import checkpoint_bytes, write_checkpoint
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.network import init_network
-from areneon_ml.worker.__main__ import EXIT_CHECKPOINT, main
+from areneon_ml.model.options import REGISTRY, OptionSpec
+from areneon_ml.worker.__main__ import EXIT_CHECKPOINT, build, main
 from areneon_ml.worker.checkpoints import CheckpointError, CheckpointStore
 from areneon_ml.worker.protocol import QueryError, check
 from areneon_ml.worker.sampler import ScoreError
@@ -147,7 +151,7 @@ def test_a_duplicate_candidate_is_refused(tmp_path: Path) -> None:
     assert reply["reply"]["error"] == "invalid_query"
 
 
-@pytest.mark.parametrize("name", ["candidate-verdict", "seed", "no-candidates", "unknown-sampling"])
+@pytest.mark.parametrize("name", ["candidate-verdict", "seed", "unknown-sampling"])
 def test_a_query_that_breaks_its_contract_is_refused_without_echoing_its_content(
     tmp_path: Path, name: str
 ) -> None:
@@ -156,6 +160,13 @@ def test_a_query_that_breaks_its_contract_is_refused_without_echoing_its_content
     assert reply["reply"]["error"] == "invalid_query"
     assert reply["reply"]["detail"].startswith("not a policy-query")
     assert "sodium" not in reply["reply"]["detail"]
+
+
+def test_a_query_without_candidates_is_refused_unless_it_asks_for_a_value(tmp_path: Path) -> None:
+    query = sample("policy-query/reader-invalid/no-candidates.json")
+    _, [_, reply] = session(make_worker(tmp_path), line(hello()), line(query))
+    assert reply["reply"]["error"] == "invalid_query"
+    assert "only a value query" in reply["reply"]["detail"]
 
 
 def test_a_candidate_of_an_unknown_shape_is_unsupported_not_invalid(tmp_path: Path) -> None:
@@ -208,6 +219,23 @@ def test_read_query_applies_the_reader_rules() -> None:
         read_query(sample("policy-query/reader-invalid/identity-differs.json"))
 
 
+def test_the_reader_invalid_sample_with_an_explicit_default_temperature_is_refused() -> None:
+    query = sample("policy-query/reader-invalid/temperature-explicit-default.json")
+    check("policy-query", query)  # schema-valid
+    with pytest.raises(QueryError, match="must be omitted"):
+        read_query(query)
+
+
+def test_read_query_refuses_an_explicit_default_temperature() -> None:
+    sampling = {"kind": "sample", "u": 5}
+    assert read_query(battle_query(sampling=sampling | {"temperature_ppm": 500_000}))
+    with pytest.raises(QueryError, match="must be omitted"):
+        read_query(battle_query(sampling=sampling | {"temperature_ppm": 1_000_000}))
+    for bad in ({"temperature_ppm": 0}, {"temperature_ppm": 1_000_001}):
+        with pytest.raises(QueryError, match="not a policy-query"):
+            read_query(battle_query(sampling=sampling | bad))
+
+
 def recommendation_of(frames: list[dict[str, Any]], index: int) -> dict[str, Any]:
     recommendation: dict[str, Any] = frames[index]["reply"]["recommendation"]
     return {k: v for k, v in recommendation.items() if k != "elapsed_ms"}
@@ -254,6 +282,45 @@ def test_the_draw_follows_u_and_argmax_does_not(tmp_path: Path) -> None:
     assert choices[3] == candidates[probabilities.index(max(probabilities))]
 
 
+def test_a_tempered_and_thresholded_draw_is_deterministic_and_keeps_the_top(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker = make_worker(tmp_path)
+    candidates = [c["choice"] for c in battle_query()["candidates"]]
+
+    def ask(query_id: int, sampling: dict[str, Any]) -> str:
+        _, frames = session(
+            worker, line(hello()), line(battle_query(query_id=query_id, sampling=sampling))
+        )
+        return str(frames[1]["reply"]["recommendation"]["choice"])
+
+    tempered = {"kind": "sample", "u": 2**52, "temperature_ppm": 250_000}
+    assert ask(1, tempered) == ask(1, tempered)
+    plain = worker._scorer.probabilities(encoder_input(battle_query()))
+    top = candidates[plain.index(max(plain))]
+    # A threshold no candidate can meet keeps only the first highest, whatever u is.
+    for u in (0, 2**52, 2**53 - 1):
+        sampling = {
+            "kind": "sample",
+            "u": u,
+            "truncation": {"kind": "threshold", "min_ppm": 999_999},
+        }
+        assert ask(2, sampling) == top
+    # The worker passes the temperature to the scorer only when the query carries one.
+    seen: list[Any] = []
+    real = worker._scorer.probabilities
+
+    def spy(view: dict[str, Any], **kwargs: Any) -> list[float]:
+        seen.append(kwargs)
+        return real(view, **kwargs)
+
+    monkeypatch.setattr(worker._scorer, "probabilities", spy)
+    ask(3, {"kind": "sample", "u": 1})
+    ask(4, tempered)
+    assert seen == [{}, {"temperature_ppm": 250_000}]
+
+
 def test_the_a1_and_a2_forms_get_the_same_probabilities_and_choice(tmp_path: Path) -> None:
     a1 = battle_query(query_id=1, sampling={"kind": "argmax"})
     a2 = sample("policy-query/valid/battle-a2.json")
@@ -267,8 +334,11 @@ class BrokenScorer:
     def __init__(self, result: list[float]) -> None:
         self._result = result
 
-    def probabilities(self, view: dict[str, Any]) -> list[float]:
+    def probabilities(self, view: dict[str, Any], temperature_ppm: int = 1_000_000) -> list[float]:
         return self._result
+
+    def evaluate(self, view: dict[str, Any]) -> tuple[list[float], float]:
+        return self._result, 0.0
 
 
 def test_a_scorer_that_returns_unusable_probabilities_crashes_the_worker(tmp_path: Path) -> None:
@@ -363,12 +433,60 @@ def test_main_serves_a_session_on_stdio(tmp_path: Path, monkeypatch: pytest.Monk
     assert len(out.buffer.getvalue().splitlines()) == REPLIES
 
 
+def test_a_profiling_session_leaves_its_figures_and_the_same_replies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, preview, battle = make_run_dir(tmp_path)
+    frames = line(hello()) + line(battle_query())
+    replies: list[bytes] = []
+    for extra in ((), ("--profile-dir", str(tmp_path / "profile"))):
+        out = Stdio(b"")
+        monkeypatch.setattr(sys, "stdin", Stdio(frames))
+        monkeypatch.setattr(sys, "stdout", out)
+        (tmp_path / "profile").mkdir(exist_ok=True)
+        assert main(cli(run_dir, preview, battle, *extra)) == EXIT_OK
+        replies.append(re.sub(rb'"elapsed_ms":\d+', b"", out.buffer.getvalue()))
+    assert replies[0] == replies[1]  # the timers change no reply byte but the elapsed time
+    [written] = (tmp_path / "profile").iterdir()
+    assert written.name == f"worker-{os.getpid()}.json"
+    figures = json.loads(written.read_text())
+    assert figures["queries"] == 1
+    assert set(figures) == {
+        "cpu_ms",
+        "peak_rss_bytes",
+        "queries",
+        "w_enc_ms",
+        "w_fwd_ms",
+        "w_enc_cpu_ms",
+        "w_fwd_cpu_ms",
+    }
+    assert all(isinstance(v, int) and v >= 0 for v in figures.values())
+    assert not stopwatch.enabled()  # the session ended: nothing is left running
+
+
 def test_main_refuses_a_missing_checkpoint(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run_dir, preview, _ = make_run_dir(tmp_path)
     assert main(cli(run_dir, preview, "9" * 64)) == EXIT_CHECKPOINT
     assert "cannot be read" in capsys.readouterr().err
+
+
+def test_the_worker_checks_the_checkpoints_options_against_the_runs_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, preview, battle = make_run_dir(tmp_path)
+    config = run_dir / "run-config.json"
+    config.write_text(json.dumps({"model": TINY_MODEL.as_dict()}))
+    assert build(cli(run_dir, preview, battle))  # the run's model, no options: loads
+    monkeypatch.setitem(REGISTRY["network"], "test_flag", OptionSpec("test_flag", lambda v: True))
+    optioned = {**TINY_MODEL.as_dict(), "options": {"test_flag": 1}}
+    config.write_text(json.dumps({"model": optioned}))
+    assert main(cli(run_dir, preview, battle)) == EXIT_CHECKPOINT
+    assert "other model options" in capsys.readouterr().err
+    config.write_text(json.dumps({"model": {}}))
+    assert main(cli(run_dir, preview, battle)) == EXIT_CHECKPOINT
+    assert "no usable model section" in capsys.readouterr().err
 
 
 def test_main_refuses_a_checkpoint_of_the_wrong_role(
@@ -427,7 +545,9 @@ def test_the_worker_process_speaks_the_protocol_over_real_pipes(tmp_path: Path) 
     query = battle_query(sampling={"kind": "argmax"})
     done = subprocess.run(
         [sys.executable, "-I", "-m", "areneon_ml.worker", *cli(run_dir, preview, battle)],
-        input=line(hello()) + line(query),
+        input=line(hello())
+        + line(query)
+        + line({**query, "query_id": 2, "sampling": {"kind": "evaluate"}}),
         capture_output=True,
         timeout=60,
         check=False,
@@ -435,4 +555,20 @@ def test_the_worker_process_speaks_the_protocol_over_real_pipes(tmp_path: Path) 
     )
     assert done.returncode == EXIT_OK, done.stderr
     assert [jcs(json.loads(x)) for x in done.stdout.splitlines()] == done.stdout.splitlines()
-    assert len(done.stdout.splitlines()) == REPLIES
+    assert len(done.stdout.splitlines()) == REPLIES + 1
+    check("evaluation-reply", json.loads(done.stdout.splitlines()[-1]))
+
+
+def test_a_worker_profile_counts_only_the_cpu_after_the_session_began(tmp_path: Path) -> None:
+    import resource  # noqa: PLC0415
+
+    from areneon_ml.worker.__main__ import write_profile  # noqa: PLC0415
+
+    started = resource.getrusage(resource.RUSAGE_SELF)
+    spin = sum(range(2_000_000))  # CPU spent after the mark
+    assert spin > 0
+    written = write_profile(tmp_path, started)
+    figures = json.loads(written.read_text())
+    whole = resource.getrusage(resource.RUSAGE_SELF)
+    since_start = int((whole.ru_utime + whole.ru_stime) * 1000)
+    assert 0 <= figures["cpu_ms"] < since_start  # the interpreter and torch import are left out

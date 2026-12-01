@@ -6,9 +6,11 @@ wrote for the pair's own seats, runs PPO epochs on it and freezes ``P_g``. Its
 files are built in a ``.partial`` directory and committed by one rename
 (``layout.py``); a run that was killed discards the partial generation on its
 next start and replays it from the plan, which is a pure function of the run
-config. Generation 0 is the seeded random initialisation (ADR-010 §4: no warm
-start). Resuming restores the learner from the last committed generation and
-refuses unless every hash agrees: the state's, the checkpoints', the records'.
+config. Generation 0 is the seeded random initialisation (ADR-010 §4) or, when the config
+declares ``warm_start``, the cloned pair it names, frozen as it is with no learner step
+(``warm_start.py``); the learner's Adam state then starts fresh from the cloned weights.
+Resuming restores the learner from the last committed generation and refuses unless every hash
+agrees: the state's, the checkpoints', the records'.
 
 Determinism: with the CPU learner, the same config on the same machine and
 software gives the same checkpoints, records and learner-state hashes, whether
@@ -19,35 +21,69 @@ across machines or torch builds, and a CUDA learner is not bit-reproducible.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 
+from areneon_ml import stopwatch
+from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig
-from areneon_ml.learner.data import trajectories
+from areneon_ml.learner.data import LearnerDataError, trajectories
+from areneon_ml.learner.imitation import TeacherSet, open_teacher
+from areneon_ml.learner.labels import LabelReader, LabelStep
+from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
 from areneon_ml.loop import layout
-from areneon_ml.loop.league import LeagueRecordError, check_generation_plan, read_league_run_record
+from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
+from areneon_ml.loop.league import (
+    LeagueRecordError,
+    LeagueRunRecord,
+    check_generation_plan,
+    read_league_run_record,
+)
+from areneon_ml.loop.metrics import (
+    Counts,
+    Peaks,
+    build_metrics,
+    driver_peak_rss_bytes,
+    profile_record,
+    write_metrics,
+)
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
+from areneon_ml.loop.population_provenance import (
+    PopulationProvenanceError,
+    learner_steps,
+    member_records,
+    population_sources,
+    verified_manifests,
+)
 from areneon_ml.loop.records import (
     RecordFacts,
     checkpoint_record,
+    features_hash,
     policy_id,
     team_set_hash,
     team_set_manifest,
 )
+from areneon_ml.loop.sheet_regimes import manifests_problem
+from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
+from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
 from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 
 StageHook = Callable[[int, str], None]
+Clock = Callable[[], float]
 
 
 class LoopError(ValueError):
@@ -63,10 +99,35 @@ class Frozen:
     learner_state_hash: str
     training_set_hash: str | None
     team_hashes: tuple[str, ...]
+    #: The run's candidate feature set hash (ADR-022): in the pair's policy id; None without one.
+    features: str | None = None
+    #: The run's ``generation.play.temperature_ppm`` (ADR-023 section 1): the pair's policy id is
+    #: the tempered one (sample mode); None is temperature 1 and today's id.
+    temperature_ppm: int | None = None
+    #: The run's ``generation.inference.max_batch`` (ADR-028 section 2 F2): the pair's policy id
+    #: says its self-play forward pass is batched; None is batch 1 and today's id.
+    inference_max_batch: int | None = None
+    #: The run's ``generation.inference.device`` (ADR-030 step 4): ``"cuda"`` names the GPU worker
+    #: in the pair's policy id; None is the CPU and #1195's id.
+    inference_device: str | None = None
 
     @property
     def policy_id(self) -> str:
-        return policy_id(self.checkpoints["preview"], self.checkpoints["battle"])
+        return policy_id(
+            self.checkpoints["preview"],
+            self.checkpoints["battle"],
+            temperature_ppm=self.temperature_ppm,
+            features=self.features,
+            inference=(
+                None
+                if self.inference_max_batch is None
+                else {
+                    "kind": "batched",
+                    "max_batch": self.inference_max_batch,
+                    **({} if self.inference_device is None else {"device": self.inference_device}),
+                }
+            ),
+        )
 
 
 @dataclass
@@ -98,6 +159,45 @@ class Sealing:
     training_set_hash: str | None
     teams: tuple[str, ...]
     version_manifest: dict[str, Any]
+    #: Records to write as they are (a warm start's clone records, for the warm-started roles
+    #: only) instead of building new ones.
+    records: dict[str, CheckpointRecord] | None = None
+    #: Hashes of the label sets (``label-set.json``, ADR-026 erratum E2) the update was trained on,
+    #: listed with the training set in each record's ``training_set_hashes``.
+    label_set_hashes: tuple[str, ...] = ()
+    #: ``game_manifests`` of a run with ``sheet_regimes`` (ADR-027 5a): its two formats'
+    #: version manifests, sorted by JCS bytes; ``version_manifest`` is the closed one.
+    game_manifests: tuple[dict[str, Any], ...] | None = None
+
+
+class Timing:
+    """Wall-clock milliseconds per phase of one generation, for its run-metrics record."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock = clock
+        self.phase_ms: dict[str, int] = {}
+        self.counts = Counts()
+        self.peak_memory: int | None = None
+        self.peak_reserved: int | None = None
+        #: Peak resident set (bytes) of the play phase's processes, when the simulator side says.
+        self.play_rss: dict[str, int] = {}
+        #: The profile of the generation (ADR-028 section 1) when the run asked for one.
+        self.profile: dict[str, Any] | None = None
+        #: The batched-inference divergence of the generation (ADR-028 section 2 F2) when the
+        #: play script reported one.
+        self.divergence: dict[str, Any] | None = None
+        #: Where a GPU-inference run's workers answered (ADR-030 step 4) when the player read their
+        #: counts.
+        self.inference_device: dict[str, Any] | None = None
+
+    @contextmanager
+    def phase(self, name: str) -> Iterator[None]:
+        started = self._clock()
+        try:
+            yield
+        finally:
+            elapsed = int((self._clock() - started) * 1000)
+            self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)
 
 
 def _learner_files(generation: int) -> tuple[str, str]:
@@ -115,16 +215,40 @@ class Loop:
         player: GenerationPlayer,
         on_stage: StageHook | None = None,
     ) -> None:
+        if config.population:
+            # ADR-021: a population is run by ``PopulationLoop`` (loop/population.py); running it
+            # as a single lineage would be a different run.
+            raise LoopError(
+                "population: this driver runs a single lineage; "
+                "a population config is run by PopulationLoop"
+            )
         self.config = config
         self.run_dir = run_dir
         self.game = game
         self.player = player
+        #: Worker processes that check and encode the generation's stream in the load phase
+        #: (#1069). Operational: the trajectories, and so every hash, are the same for any number.
+        self.load_processes = 1
+        #: Size the workers at each load phase from the machine (``--load-processes auto``).
+        self.load_auto = False
+        #: A cap on the memory the load workers may add, in MB (``None``: no cap).
+        self.load_memory_mb: int | None = None
+        #: Time the phases and processes of each generation into its metrics file (#1191).
+        self.profile = False
+        #: ``--learner-micro-batch`` (operational, not a config field): the learner runs each
+        #: minibatch in chunks of at most this many decisions. ``None``: one pass.
+        self.learner_micro_batch: int | None = None
         self._on_stage = on_stage or (lambda _generation, _stage: None)
+        #: Wall-clock source for the run-metrics record; a test replaces it.
+        self.clock: Clock = time.monotonic
+        #: The driver's peak resident set in bytes, for the run-metrics record; a test replaces it.
+        self.rss_source: Callable[[], int] = driver_peak_rss_bytes
         self.device = configure_learner(config)
         self.encoder_version = encoder_version(game, config.model.encoder)
         self._encoders = {role: Encoder(game, config.model.encoder) for role in ROLES}
         self._learner: Learner | None = None
         self._frozen: Frozen | None = None
+        self._teacher: TeacherSet | None = None
 
     # -- the run directory ---------------------------------------------------
 
@@ -140,10 +264,21 @@ class Loop:
 
     def _new_learner(self, networks: dict[str, PolicyNetwork] | None = None) -> Learner:
         seeds = {"preview": self.config.init_preview, "battle": self.config.init_battle}
-        built = networks or {
-            role: init_network(role, self.game, self.config.model, seeds[role]) for role in ROLES
+        # A role the warm start does not name starts from its seeded init, exactly as in a
+        # scratch run (#1165); `networks` holds the warm-started roles only.
+        built = {
+            role: networks[role]
+            if networks is not None and role in networks
+            else init_network(role, self.game, self.config.model, seeds[role])
+            for role in ROLES
         }
-        return Learner(self.config, built, self.device)
+        anchors = None
+        if self.config.ppo.anchor is not None:
+            # The frozen warm-start pair is the anchor, loaded afresh from the run's store (a
+            # second copy, never the learner's own networks) and checked as at generation 0.
+            assert self.config.warm_start is not None  # the reader requires warm_start
+            anchors = self._warm_pair(self.config.warm_start).networks
+        return Learner(self.config, built, self.device, anchors, self.learner_micro_batch)
 
     # -- run -----------------------------------------------------------------
 
@@ -179,11 +314,36 @@ class Loop:
     # -- generation 0 --------------------------------------------------------
 
     def _initial(self) -> Frozen:
-        self._learner = self._new_learner()
+        records = None
+        warm_ids = self.config.warm_start
+        if warm_ids is None:
+            self._learner = self._new_learner()
+        else:
+            # The cloned pair as it is, no learner step. The optimiser moments and the generator
+            # start fresh (generation 1 is the first update): a cloning run's Adam state is the
+            # supervised phase's, not the policy-gradient phase's, and is not carried over.
+            warm = self._warm_pair(warm_ids)
+            self._learner = self._new_learner(warm.networks)
+            records = warm.records
         work = layout.partial_dir(self.run_dir, 0)
         work.mkdir(parents=True)
         manifest = self.player.manifest(self.config.format_id)
-        return self._seal(0, work, Sealing(None, None, (), manifest))
+        sheet = self.config.sheet_regimes
+        game_manifests = (
+            None
+            if sheet is None
+            else tuple(sorted([manifest, self.player.manifest(sheet.open_format)], key=jcs))
+        )
+        sealing = Sealing(None, None, (), manifest, records, game_manifests=game_manifests)
+        return self._seal(0, work, sealing, Timing(self.clock))
+
+    def _warm_pair(self, warm_ids: Mapping[str, str]) -> WarmPair:
+        try:
+            return load_warm_start(
+                self.config, warm_ids, self.game, self.run_dir, self.encoder_version
+            )
+        except WarmStartError as exc:
+            raise LoopError(f"warm_start: {exc}") from exc
 
     # -- resume --------------------------------------------------------------
 
@@ -206,6 +366,15 @@ class Loop:
         if learner.generation != newest.generation:
             raise LoopError("the learner state is of another generation than its directory")
         records = {role: self._read_record(newest.path, role) for role in ROLES}
+        warm_ids = self.config.warm_start
+        warm_zero = newest.generation == 0 and warm_ids is not None
+        warm_roles = frozenset(warm_ids or ()) if warm_zero else frozenset()
+        if warm_ids is not None and warm_zero:
+            # Generation 0 of a warm-started run: the records are the clone records, the pair
+            # is the one the run's checkpoint store holds under the declared ids.
+            warm = self._warm_pair(warm_ids)
+            if {r: records[r] for r in warm_roles} != warm.records:
+                raise LoopError("generation 0: its records are not the warm-start clone records")
         for role in ROLES:
             found = checkpoint_bytes(learner.networks[role], self.game)
             record = records[role]
@@ -217,7 +386,15 @@ class Loop:
                 raise LoopError(
                     f"generation {newest.generation}: the {role} record names another checkpoint"
                 )
-            if record.training_set_hashes != (() if ts_hash is None else (ts_hash,)):
+            if role in warm_roles:
+                # The records are the clone run's: their training sets, state hash and run
+                # config hash are not this run's, and equality with the imported records above
+                # is the check.
+                write_checkpoint(self.run_dir, found)
+                continue
+            if record.training_set_hashes != tuple(
+                _record_sets(ts_hash, tuple(facts.get("label_set_hashes", ())))
+            ):
                 raise LoopError(
                     f"generation {newest.generation}: the {role} record's training sets "
                     "differ from its manifest"
@@ -236,7 +413,17 @@ class Loop:
         if team_set_hash(teams) != facts.get("team_set_manifest_hash"):
             raise LoopError(f"generation {newest.generation}: its team-set manifest differs")
         self._learner = learner
-        return Frozen(newest.generation, checkpoints, state_hash, ts_hash, tuple(teams["teams"]))
+        return Frozen(
+            newest.generation,
+            checkpoints,
+            state_hash,
+            ts_hash,
+            tuple(teams["teams"]),
+            features_hash(self.config),
+            self.config.generation.temperature_ppm,
+            self.config.generation.inference_max_batch,
+            self.config.generation.inference_device,
+        )
 
     def _read_record(self, path: Path, role: str) -> CheckpointRecord:
         record = read_record(layout.read_json(path / "records" / f"{role}.json"))
@@ -252,39 +439,192 @@ class Loop:
         generation = previous.generation + 1
         work = layout.partial_dir(self.run_dir, generation)
         work.mkdir(parents=True)
-        pair = policy_id(previous.checkpoints["preview"], previous.checkpoints["battle"])
-        self.player.play(
-            PlayRequest(
-                generation,
-                pair,
-                previous.checkpoints["preview"],
-                previous.checkpoints["battle"],
-                work,
+        pair = previous.policy_id
+        timing = Timing(self.clock)
+        with timing.phase("play"):
+            self.player.play(
+                PlayRequest(
+                    generation,
+                    pair,
+                    previous.checkpoints["preview"],
+                    previous.checkpoints["battle"],
+                    work,
+                )
             )
+        timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
+        timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
+        timing.inference_device = (
+            dict(getattr(self.player, "last_inference_device", None) or {}) or None
         )
         self._on_stage(generation, "played")
-        summary = layout.read_json(work / "generation.json")
-        training_set = layout.read_json(work / "training-set.json")
-        if summary.get("generation") != generation:
-            raise LoopError("the simulator side played another generation than asked")
-        self._check_league_run(work, generation, pair, summary)
-        if sha256_hex(jcs(training_set)) != summary.get("training_set_hash"):
-            raise LoopError("the TrainingSet differs from the hash the simulator side reported")
-        stream = (work / "stream.jsonl").read_text(encoding="utf-8")
-        found = trajectories(stream, training_set, self._encoders, pair)
-        report = learner.train(found)
+        if self.profile:
+            stopwatch.enable()
+        try:
+            with timing.phase("load"):
+                summary = layout.read_json(work / "generation.json")
+                training_set = layout.read_json(work / "training-set.json")
+                if summary.get("generation") != generation:
+                    raise LoopError("the simulator side played another generation than asked")
+                league = self._check_league_run(work, generation, pair, summary)
+                game_manifests = self._check_game_manifests(summary, league)
+                if sha256_hex(jcs(training_set)) != summary.get("training_set_hash"):
+                    raise LoopError(
+                        "the TrainingSet differs from the hash the simulator side reported"
+                    )
+                # The stream goes in by path: a generation's is over a gigabyte (#998).
+                found = trajectories(
+                    work / "stream.jsonl",
+                    training_set,
+                    self._encoders,
+                    pair,
+                    load_workers(self.load_processes, self.load_auto, self.load_memory_mb),
+                    shaping=self.config.ppo.shaping is not None,
+                    aux_moves=self.config.ppo.aux_moves is not None,
+                    aux_opponent=self.config.ppo.aux_opponent.heads
+                    if self.config.ppo.aux_opponent is not None
+                    else (),
+                )
+                labels, label_sets = self._load_labels(generation, work, summary, pair)
+                teacher, label_sets = self._load_teacher(label_sets)
+            if self.profile:
+                timing.profile = profile_record(
+                    dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
+                )
+        finally:
+            if self.profile:
+                stopwatch.disable()
+        if self.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(self.device)
+        with timing.phase("train"):
+            report = learner.train(found, labels, teacher)
+        if self.device.type == "cuda":
+            timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
+            timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
+            # The tensors of a generation are on the CPU and only a minibatch is on the device:
+            # give the allocator's cache back, so the next phase and any other process on the
+            # device start from what is in use (#1069). It changes no value.
+            torch.cuda.empty_cache()
+        roles = report.roles.values()
+        timing.counts = Counts(
+            league.games, sum(r.steps for r in roles), sum(r.optimiser_steps for r in roles)
+        )
         result.reports[generation] = report.as_dict()
-        layout.write_json(work / "train-report.json", report.as_dict())
+        with timing.phase("write"):
+            layout.write_json(work / "train-report.json", report.as_dict())
         self._on_stage(generation, "trained")
         teams = sorted(set(previous.team_hashes) | set(summary["team_hashes"]))
         sealing = Sealing(
-            previous.checkpoints, summary["training_set_hash"], tuple(teams), summary["manifest"]
+            previous.checkpoints,
+            summary["training_set_hash"],
+            tuple(teams),
+            summary["manifest"],
+            label_set_hashes=label_sets,
+            game_manifests=game_manifests,
         )
-        return self._seal(generation, work, sealing)
+        return self._seal(generation, work, sealing, timing)
+
+    def _load_teacher(
+        self, label_sets: tuple[str, ...]
+    ) -> tuple[TeacherSet | None, tuple[str, ...]]:
+        """The teacher's Battle steps (``ppo.imitation``, ADR-010 erratum A11.3) and the hash list
+        a record names: the label sets plus the teacher set (an outside source in the registry).
+
+        ``None`` without the block. The stream is the one ``import-teacher`` copied into the run
+        directory; it is checked once through the stream reader with its manifest and the encoder
+        (every refusal of the erratum is a ``LearnerDataError``), and only a light index of the
+        Battle examples (byte offsets) is kept for the process: each update encodes just the
+        examples it draws. A resumed run indexes again.
+        """
+        settings = self.config.ppo.imitation
+        if settings is None:
+            return None, label_sets
+        if self._teacher is None:
+            stream, manifest_path = teacher_paths(self.run_dir, settings.training_set_hash)
+            if not stream.is_file() or not manifest_path.is_file():
+                raise LearnerDataError(
+                    "the teacher stream is not in the run directory: "
+                    "run `python -m areneon_ml.loop import-teacher` first"
+                )
+            self._teacher = open_teacher(
+                stream,
+                layout.read_json(manifest_path),
+                settings.training_set_hash,
+                self._encoders,
+            )
+        return self._teacher, tuple(sorted({*label_sets, settings.training_set_hash}))
+
+    def _load_labels(
+        self, generation: int, work: Path, summary: dict[str, Any], pair: str
+    ) -> tuple[list[LabelStep] | None, tuple[str, ...]]:
+        """The usable search labels of the current and the previous aggregated generations
+        (``ppo.search_distill``, ADR-026 erratum E2), and the hashes of the label sets read.
+
+        ``None`` without the block. Before ``generation.search_labels.start_generation`` there are
+        none yet (an empty list). From it, each generation's ``generation.json`` must state a
+        ``search_labels`` block (hashes and counts) whose label config hash is the run config's.
+        A generation in which nothing was labelled has no label files (the contract holds at least
+        one example) and its block says ``labelled`` 0; one that labelled has both files, made under
+        the identity its block states, and its count is the manifest's. An older generation is read
+        only after its manifest verifies.
+        """
+        settings = self.config.ppo.search_distill
+        if settings is None:
+            return None, ()
+        generation_settings = self.config.generation
+        start = generation_settings.search_start_generation
+        assert start is not None  # the config reader requires both blocks together
+        if generation < start:
+            return [], ()
+        reader = LabelReader(
+            self._encoders["battle"], settings, generation_settings.temperature_ppm
+        )
+        steps: list[LabelStep] = []
+        hashes: set[str] = set()
+        for g in range(max(start, generation - settings.aggregate_generations + 1), generation + 1):
+            if g == generation:
+                where, stated, played_by = work, summary, pair
+            else:
+                # An older generation is read only once its own manifest verifies (every file
+                # hashes as committed), then against its own summary and its own pair.
+                where = layout.generation_dir(self.run_dir, g)
+                layout.verify_generation(where, g)
+                stated = layout.read_json(where / "generation.json")
+                played_by = layout.read_json(where / "league-run.json")["pair_policy_id"]
+            try:
+                block = read_label_counts(stated.get("search_labels"))
+            except LabelCountsError as exc:
+                raise LoopError(f"generation {g}: {exc}") from exc
+            if block.search_config_hash != generation_settings.search_config_hash:
+                raise LoopError(
+                    f"generation {g}: generation.json does not state the run's label search "
+                    "config hash and identity"
+                )
+            present = (where / "label-set.json").is_file(), (where / "labels.jsonl").is_file()
+            if block.labelled == 0:
+                # Nothing was labelled (the counts show how many decisions were selected and why
+                # they were refused): no label files, and none may be there.
+                if any(present):
+                    raise LoopError(
+                        f"generation {g}: label files exist for a generation with no label"
+                    )
+                continue
+            if not all(present):
+                raise LoopError(f"generation {g}: its label stream is missing")
+            manifest = layout.read_json(where / "label-set.json")
+            found = reader.read(
+                where / "labels.jsonl", manifest, played_by, block.search_identity_hash
+            )
+            if manifest["examples"] != block.labelled:
+                raise LoopError(
+                    f"generation {g}: generation.json counts other labels than the manifest"
+                )
+            steps.extend(found.steps)
+            hashes.add(sha256_hex(jcs(manifest)))
+        return steps, tuple(sorted(hashes))
 
     def _check_league_run(
         self, work: Path, generation: int, pair: str, summary: dict[str, Any]
-    ) -> None:
+    ) -> LeagueRunRecord:
         """The record is this run's and generation's, and the plan's seeds are the run key's."""
         try:
             record = read_league_run_record(layout.read_json(work / "league-run.json"), self.config)
@@ -295,77 +635,215 @@ class Loop:
             raise LoopError("league-run.json names another generation or pair than the one played")
         if record.forfeits != summary.get("forfeits"):
             raise LoopError("league-run.json counts other forfeits than generation.json")
+        if dict(record.forfeit_causes) != (summary.get("forfeit_causes") or {}):
+            raise LoopError("league-run.json counts other forfeit causes than generation.json")
+        return record
+
+    def _check_game_manifests(
+        self, summary: dict[str, Any], league: LeagueRunRecord
+    ) -> tuple[dict[str, Any], ...] | None:
+        """A mixed-format run's manifests (ADR-027 5a): ``generation.json`` and ``league-run.json``
+        hold the same sorted list, the closed format's manifest among them; any other run has
+        none."""
+        found = summary.get("game_manifests")
+        if self.config.sheet_regimes is None:
+            if found is not None:
+                raise LoopError(
+                    "generation.json lists game_manifests, but the config has no sheet_regimes"
+                )
+            return None
+        if found is None:
+            raise LoopError("generation.json lacks game_manifests: the config has sheet_regimes")
+        problem = manifests_problem(found, self.config, summary["manifest"])
+        if problem is not None:
+            raise LoopError(f"generation.json: {problem}")
+        if league.raw.get("game_manifests") != found:
+            raise LoopError("league-run.json lists other game_manifests than generation.json")
+        return tuple(found)
 
     # -- freezing a generation -----------------------------------------------
 
-    def _seal(self, generation: int, work: Path, sealing: Sealing) -> Frozen:
-        """Store the pair, write the learner state, records and team set, and commit."""
+    def _seal(self, generation: int, work: Path, sealing: Sealing, timing: Timing) -> Frozen:
+        """Store the pair, write the learner state, records and team set, and commit.
+
+        The run-metrics record is written last, after the commit and outside every hash
+        (ADR-010 erratum A1): a crash before it loses this generation's timings only.
+        """
         learner = self._learner
         assert learner is not None
-        checkpoints = {
-            role: write_checkpoint(
-                self.run_dir, checkpoint_bytes(learner.networks[role], self.game)
-            )
-            for role in ROLES
-        }
-        packed = pack_state(learner)
-        tensors_name, sidecar_name = _learner_files(generation)
-        layout.write_file(work / tensors_name, packed.tensors)
-        layout.write_file(work / sidecar_name, packed.sidecar)
-        manifest = team_set_manifest(sealing.teams)
-        layout.write_json(work / "team-set.json", manifest)
-        for role in ROLES:
-            record = checkpoint_record(
-                self.config,
-                RecordFacts(
-                    role=role,
-                    checkpoint_id=checkpoints[role],
-                    parent=None if sealing.parents is None else sealing.parents[role],
-                    training_set_hashes=[]
-                    if sealing.training_set_hash is None
-                    else [sealing.training_set_hash],
-                    team_set_manifest_hash=team_set_hash(manifest),
-                    learner_state_hash=packed.hash,
-                    encoder_version=self.encoder_version,
-                    manifest=sealing.version_manifest,
-                ),
-            )
-            layout.write_json(work / "records" / f"{role}.json", record.to_json())
+        with timing.phase("write"):
+            checkpoints = {
+                role: write_checkpoint(
+                    self.run_dir, checkpoint_bytes(learner.networks[role], self.game)
+                )
+                for role in ROLES
+            }
+            packed = pack_state(learner)
+            tensors_name, sidecar_name = _learner_files(generation)
+            layout.write_file(work / tensors_name, packed.tensors)
+            layout.write_file(work / sidecar_name, packed.sidecar)
+            manifest = team_set_manifest(sealing.teams)
+            layout.write_json(work / "team-set.json", manifest)
+            for role in ROLES:
+                if sealing.records is not None and role in sealing.records:
+                    layout.write_json(
+                        work / "records" / f"{role}.json", sealing.records[role].to_json()
+                    )
+                    continue
+                record = checkpoint_record(
+                    self.config,
+                    RecordFacts(
+                        role=role,
+                        checkpoint_id=checkpoints[role],
+                        parent=None if sealing.parents is None else sealing.parents[role],
+                        training_set_hashes=_record_sets(
+                            sealing.training_set_hash, sealing.label_set_hashes
+                        ),
+                        team_set_manifest_hash=team_set_hash(manifest),
+                        learner_state_hash=packed.hash,
+                        encoder_version=self.encoder_version,
+                        manifest=sealing.version_manifest,
+                        game_manifests=sealing.game_manifests,
+                    ),
+                )
+                layout.write_json(work / "records" / f"{role}.json", record.to_json())
         self._on_stage(generation, "written")
-        layout.commit_generation(
-            self.run_dir,
-            generation,
-            {
-                "checkpoints": checkpoints,
-                "learner_state_hash": packed.hash,
-                "training_set_hash": sealing.training_set_hash,
-                "team_set_manifest_hash": team_set_hash(manifest),
-                "run_config_hash": self.config.hash,
-            },
-        )
+        with timing.phase("seal"):
+            layout.commit_generation(
+                self.run_dir,
+                generation,
+                {
+                    "checkpoints": checkpoints,
+                    "learner_state_hash": packed.hash,
+                    "training_set_hash": sealing.training_set_hash,
+                    "team_set_manifest_hash": team_set_hash(manifest),
+                    "run_config_hash": self.config.hash,
+                    # Only with a label stream: every other run keeps its bytes.
+                    **(
+                        {"label_set_hashes": list(sealing.label_set_hashes)}
+                        if sealing.label_set_hashes
+                        else {}
+                    ),
+                },
+            )
         self._on_stage(generation, "committed")
+        write_metrics(
+            self.run_dir,
+            build_metrics(
+                self.config,
+                generation,
+                timing.phase_ms,
+                timing.counts,
+                Peaks(
+                    timing.peak_memory,
+                    timing.peak_reserved,
+                    {**timing.play_rss, "driver": self.rss_source()},
+                    timing.profile,
+                    timing.divergence,
+                    self.learner_micro_batch,
+                    timing.inference_device,
+                ),
+            ),
+        )
         return Frozen(
-            generation, checkpoints, packed.hash, sealing.training_set_hash, sealing.teams
+            generation,
+            checkpoints,
+            packed.hash,
+            sealing.training_set_hash,
+            sealing.teams,
+            features_hash(self.config),
+            self.config.generation.temperature_ppm,
+            self.config.generation.inference_max_batch,
+            self.config.generation.inference_device,
         )
 
 
-def sources_registry(run_dir: Path) -> dict[str, list[str]]:
+def _record_sets(training_set_hash: str | None, label_sets: tuple[str, ...]) -> list[str]:
+    """A record's ``training_set_hashes``: the PPO set and the label sets, sorted and unique."""
+    held = set(label_sets)
+    if training_set_hash is not None:
+        held.add(training_set_hash)
+    return sorted(held)
+
+
+def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, list[str]]:
     """Training-set hash to the checkpoints that generated it (the C1/C6 checker's registry).
 
-    Generation ``g``'s set was played by the pair frozen at ``g - 1``.
+    Generation ``g``'s set was played by the pair frozen at ``g - 1``. ``allow_pruned`` (read-only
+    evaluation only) lets a generation older than the newest lack its bulk files.
     """
     registry: dict[str, list[str]] = {}
     newest = layout.latest_complete(run_dir)
     if newest is None:
         return registry
+    if "members" in newest.manifest:
+        return _population_inputs(run_dir, newest, allow_pruned=allow_pruned)[1]
     previous: dict[str, str] | None = None
     for generation in range(newest.generation + 1):
-        facts = layout.verify_generation(layout.generation_dir(run_dir, generation), generation)
+        path = layout.generation_dir(run_dir, generation)
+        facts = layout.verify_generation(
+            path, generation, allow_pruned=allow_pruned and generation < newest.generation
+        )
+        if generation == 0:
+            # A warm start's generation 0 holds the clone records: their training sets are
+            # outside behaviour-cloning sources (an empty list), the teacher in the ancestry.
+            for role in ROLES:
+                for held in read_record(
+                    layout.read_json(path / "records" / f"{role}.json")
+                ).training_set_hashes:
+                    registry[held] = []
         if facts["training_set_hash"] is not None:
             assert previous is not None  # generation 0 has no training set
             registry[facts["training_set_hash"]] = sorted(previous.values())
+        # A label set (ADR-026 erratum E2) was played AND labelled by the same pair as the set.
+        if (path / "label-set.json").is_file():
+            assert previous is not None
+            registry[sha256_hex(jcs(layout.read_json(path / "label-set.json")))] = sorted(
+                previous.values()
+            )
         previous = dict(facts["checkpoints"])
+    # A teacher stream imported for ``ppo.imitation`` (ADR-010 erratum A11.3) is an outside
+    # behaviour-cloning source, like a warm start's teacher set: it maps to no checkpoint.
+    for manifest in sorted((run_dir / TEACHER_DIR).glob("*/training-set.json")):
+        registry[sha256_hex(jcs(layout.read_json(manifest)))] = []
     return registry
+
+
+def _population_inputs(
+    run_dir: Path, newest: layout.Committed, *, allow_pruned: bool = False
+) -> tuple[list[tuple[CheckpointRecord, Path]], dict[str, list[str]]]:
+    """A population run's records and sources registry; every manifest is verified once."""
+    try:
+        manifests = verified_manifests(run_dir, newest, allow_pruned=allow_pruned)
+        found = member_records(run_dir, manifests)
+        return found, population_sources(manifests, found)
+    except (PopulationProvenanceError, layout.RunDirError) as exc:
+        raise LoopError(f"population: {exc}") from exc
+
+
+def provenance_inputs(
+    run_dir: Path, *, allow_pruned: bool = False
+) -> tuple[list[CheckpointRecord], dict[str, list[str]]]:
+    """The records of every committed generation of a run (a population's members' included) and
+    its sources registry: what the C1/C6 checker reads, for a comparison across two runs.
+
+    ``allow_pruned`` (an operator flag of the read-only evaluation commands, never training or
+    resume) lets a generation older than the newest lack its bulk files (``layout.prunable``).
+    """
+    newest = layout.latest_complete(run_dir)
+    if newest is None:
+        raise LoopError("the run directory holds no committed generation")
+    if "members" in newest.manifest:
+        found, registry = _population_inputs(run_dir, newest, allow_pruned=allow_pruned)
+        return [record for record, _ in found], registry
+    records = [
+        read_record(
+            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
+        )
+        for g in range(newest.generation + 1)
+        for role in ROLES
+    ]
+    return records, sources_registry(run_dir, allow_pruned=allow_pruned)
 
 
 def provenance_graph(run_dir: Path) -> ProvenanceGraph:
@@ -373,6 +851,9 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
     newest = layout.latest_complete(run_dir)
     if newest is None:
         raise LoopError("the run directory holds no committed generation")
+    if "members" in newest.manifest:
+        found, registry = _population_inputs(run_dir, newest)
+        return ProvenanceGraph([record for record, _ in found], registry)
     records = [
         read_record(
             layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
@@ -389,9 +870,22 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
     Returns the registry's hash. The registry is derived from the run's own manifests here, so
     it is no longer a hand-supplied input.
     """
-    provenance_graph(run_dir)  # refuse a run whose records do not form a graph
     newest = layout.latest_complete(run_dir)
-    assert newest is not None
+    if newest is None:
+        raise LoopError("the run directory holds no committed generation")
+    if "members" in newest.manifest:
+        found, sources = _population_inputs(run_dir, newest)  # each manifest verified once
+        ProvenanceGraph([record for record, _ in found], sources)  # refuse a broken graph
+        shutil.rmtree(out_dir, ignore_errors=True)
+        (out_dir / "records").mkdir(parents=True)
+        # One record per checkpoint id: the clone record every member shares is written once.
+        for record, source in found:
+            (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
+        registry = jcs(sources)
+        (out_dir / "sources.json").write_bytes(registry)
+        _write_binding(out_dir, registry)
+        return str(sha256_hex(registry))
+    provenance_graph(run_dir)  # refuse a run whose records do not form a graph
     shutil.rmtree(out_dir, ignore_errors=True)
     (out_dir / "records").mkdir(parents=True)
     for generation in range(newest.generation + 1):
@@ -401,4 +895,27 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
             (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
     registry = jcs(sources_registry(run_dir))
     (out_dir / "sources.json").write_bytes(registry)
-    return sha256_hex(registry)
+    _write_binding(out_dir, registry)
+    digest: str = sha256_hex(registry)
+    return digest
+
+
+def _write_binding(out_dir: Path, registry: bytes) -> None:
+    """``provenance.json``: the registry's hash and each exported record's (#853)."""
+    files = {path.stem: path.read_bytes() for path in sorted((out_dir / "records").glob("*.json"))}
+    (out_dir / BINDING_NAME).write_bytes(binding_bytes(files, registry))
+
+
+def population_learner_steps(run_dir: Path) -> dict[str, int]:
+    """Cumulative learner steps per checkpoint of a population run (ADR-010 G1 and G3b).
+
+    A copied slot's count is its donor's plus its own (the copy takes the Adam step counts).
+    Empty for a run that is not a population: its outputs keep their bytes.
+    """
+    newest = layout.latest_complete(run_dir)
+    if newest is None or "members" not in newest.manifest:
+        return {}
+    try:
+        return learner_steps(run_dir, verified_manifests(run_dir, newest))
+    except (PopulationProvenanceError, layout.RunDirError) as exc:
+        raise LoopError(f"population: {exc}") from exc

@@ -8,12 +8,15 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import jcs
+from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
+from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.play import PlayError
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import FakePlayer
+from tests.ml.loop.test_population import FakePopulationPlayer, population_config
 from tests.ml.model.support import FORMAT_DIR
 
 DATA = FORMAT_DIR / "engine-data.json"
@@ -72,6 +75,130 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert kwargs["engine_data"] == DATA.resolve()
     assert kwargs["encoder_version"].startswith("enc1:")
     assert kwargs["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
+    assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
+
+
+def test_worker_and_process_counts_are_flags_of_the_player_not_of_the_config(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    before = config_file.read_text()
+    assert (
+        main(run(config_file, tmp_path / "r", 1, "--policy-workers", "3", "--game-processes", "4"))
+        == 0
+    )
+    assert (built[0]["policy_workers"], built[0]["game_processes"]) == (3, 4)
+    assert config_file.read_text() == before
+    # the run's own copy of the config, which is hashed, is the same bytes for any count
+    other = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "s", 1)) == 0
+    assert (tmp_path / "r" / "run-config.json").read_bytes() == (
+        tmp_path / "s" / "run-config.json"
+    ).read_bytes()
+    assert other[0]["policy_workers"] == 1
+
+
+def test_the_node_heap_cap_is_a_flag_of_the_player_only(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "r", 1, "--node-heap-mb", "640")) == 0
+    assert built[0]["node_heap_mb"] == 640
+    other = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "s", 1)) == 0
+    assert other[0]["node_heap_mb"] is None
+
+
+def test_start_cap_and_memory_guard_are_flags_of_the_player_only(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "r", 1)) == 0
+    assert (built[0]["max_concurrent_starts"], built[0]["memory_guard"]) == (None, True)
+    other = fake_node(monkeypatch)
+    extra = ("--max-concurrent-starts", "4", "--no-memory-guard")
+    assert main(run(config_file, tmp_path / "s", 1, *extra)) == 0
+    assert (other[0]["max_concurrent_starts"], other[0]["memory_guard"]) == (4, False)
+
+
+def test_the_generation_time_limit_is_a_flag_of_the_player_only(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "r", 1)) == 0
+    assert built[0]["generation_timeout_s"] == 180 * 60.0
+    other = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "s", 1, "--generation-timeout-minutes", "5")) == 0
+    assert other[0]["generation_timeout_s"] == 300.0
+    assert (tmp_path / "r" / "run-config.json").read_bytes() == (
+        tmp_path / "s" / "run-config.json"
+    ).read_bytes()
+
+
+def test_the_load_workers_are_a_flag_of_the_loop_only(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_node(monkeypatch)
+    seen: list[tuple[int, int | None]] = []
+    real = Loop
+
+    class Spy(real):  # type: ignore[valid-type, misc]
+        def run(self, generations: int) -> Any:
+            seen.append((self.load_processes, self.load_memory_mb))
+            return super().run(generations)
+
+    monkeypatch.setattr("areneon_ml.loop.__main__.Loop", Spy)
+    assert (
+        main(
+            run(config_file, tmp_path / "r", 1, "--load-processes", "3", "--load-memory-mb", "900")
+        )
+        == 0
+    )
+    assert main(run(config_file, tmp_path / "s", 1)) == 0
+    assert seen == [(3, 900), (1, None)]
+    assert (tmp_path / "r" / "run-config.json").read_bytes() == (
+        tmp_path / "s" / "run-config.json"
+    ).read_bytes()
+
+
+def test_load_processes_auto_is_opt_in_and_is_not_resolved_at_start(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_node(monkeypatch)
+    seen: list[tuple[int, bool]] = []
+    real = Loop
+
+    class Spy(real):  # type: ignore[valid-type, misc]
+        def run(self, generations: int) -> Any:
+            seen.append((self.load_processes, self.load_auto))
+            return super().run(generations)
+
+    monkeypatch.setattr("areneon_ml.loop.__main__.Loop", Spy)
+    assert main(run(config_file, tmp_path / "r", 1, "--load-processes", "auto")) == 0
+    assert main(run(config_file, tmp_path / "s", 1)) == 0
+    assert seen == [(1, True), (1, False)]
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--policy-workers",
+        "--game-processes",
+        "--node-heap-mb",
+        "--generation-timeout-minutes",
+        "--load-processes",
+        "--load-memory-mb",
+    ],
+)
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_a_count_below_one_is_a_usage_error(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch, flag: str, value: str
+) -> None:
+    built = fake_node(monkeypatch)
+    with pytest.raises(SystemExit) as stop:
+        main(run(config_file, tmp_path / "r", 1, flag, value))
+    assert stop.value.code == 2
+    assert built == []
 
 
 def test_a_placeholder_run_key_is_refused_before_anything_starts(
@@ -162,3 +289,90 @@ def test_provenance_exports_the_records_and_prints_the_registry_hash(
         main(["provenance", "--run-dir", str(tmp_path / "none"), "--out", str(tmp_path / "o2")])
         == EXIT_REFUSED
     )
+
+
+def test_a_population_config_runs_the_population_loop_and_prints_every_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    built = fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1)) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["generation"] == 1
+    assert printed["played"] == [1]
+    assert sorted(printed["members"]) == ["m0", "m1"]
+    assert printed["members"]["m1"]["policy_id"].startswith("policy:")
+    assert built[0]["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
+
+
+def test_a_population_run_takes_worker_and_process_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    built = fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    args = run(path, tmp_path / "r", 1, "--game-processes", "2", "--policy-workers", "2")
+    assert main(args) == 0
+    assert built[0]["game_processes"] == 2
+    assert built[0]["policy_workers"] == 2
+
+
+def test_a_population_run_cannot_be_profiled_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--profile")) == EXIT_REFUSED
+    assert "--profile does not apply to a population run" in capsys.readouterr().err
+
+
+def test_a_population_run_cannot_use_the_batch_seam_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--batch-seam")) == EXIT_REFUSED
+    assert "--batch-seam does not apply to a population run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "1048577"])
+def test_the_learner_micro_batch_is_bounded_at_parse_time(value: str) -> None:
+    with pytest.raises(SystemExit) as loop_exit:
+        main(
+            [
+                "run",
+                "--config",
+                "c",
+                "--run-dir",
+                "r",
+                "--engine-data",
+                "e",
+                "--generations",
+                "1",
+                "--learner-micro-batch",
+                value,
+            ]
+        )
+    assert loop_exit.value.code == 2
+    with pytest.raises(SystemExit) as learner_exit:
+        learner_main(
+            [
+                "bench",
+                "--config",
+                "c",
+                "--engine-data",
+                "e",
+                "--stream-dir",
+                "s",
+                "--learner-micro-batch",
+                value,
+            ]
+        )
+    assert learner_exit.value.code == 2

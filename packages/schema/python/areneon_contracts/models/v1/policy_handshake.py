@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import MISSING, BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 
 class ContractVersion(BaseModel):
@@ -36,6 +36,34 @@ class Checkpoint(BaseModel):
     checkpoint_id: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
 
 
+class FeatureSetStatement(BaseModel):
+    """
+    A candidate feature set by name and identity hash (CandidateFeatures.feature_set and feature_set_hash).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    feature_set: Annotated[StrictStr, Field(max_length=64, min_length=1)]
+    feature_set_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class Inference(BaseModel):
+    """
+    The batching of the worker's forward pass (ADR-028 section 2, #1195): up to max_batch queued queries are scored in one padded forward pass on the CPU, or on the GPU with device cuda (ADR-030 step 4). Absent means batch 1, which is what every evaluation, sealed and head-to-head path asks for.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["batched"]
+    max_batch: Annotated[StrictInt, Field(ge=2, le=1024)]
+    device: Literal["cuda"] | MISSING = MISSING
+    """
+    Optional (ADR-030 step 4, #1458): cuda for a worker that answers the batched forward pass on the GPU (training self-play only). Absent is the CPU. A client compares the whole setting, so a batch-1 (evaluation) client and a CPU-batching client both refuse a worker that states cuda.
+    """
+
+
 class Hello(BaseModel):
     """
     Client to worker: the contracts the client speaks.
@@ -48,6 +76,10 @@ class Hello(BaseModel):
     contracts: Annotated[list[ContractVersion], Field(max_length=5, min_length=1)]
     """
     Sorted by name, no name twice (a reader rule).
+    """
+    inference: Inference | MISSING = MISSING
+    """
+    The batching the client expects (a training self-play client of a run whose config sets generation.inference). Omitted means batch 1. The worker refuses the session if its own batching differs, and the client refuses a ready that states another.
     """
 
 
@@ -75,6 +107,22 @@ class Ready(BaseModel):
     checkpoints: Annotated[list[Checkpoint], Field(max_length=2, min_length=1)]
     """
     Sorted by role, each role once (a reader rule).
+    """
+    feature_set: FeatureSetStatement | MISSING = MISSING
+    """
+    The candidate feature set the worker's checkpoints need (ADR-022 section 3): omitted when they need none. The client refuses the session if it cannot supply exactly this set, and attaches candidate_features to a query only for a worker that states one.
+    """
+    opponent_sheet: FeatureSetStatement | MISSING = MISSING
+    """
+    The opponent sheet source the worker's checkpoints need (ADR-027 slice 4): omitted when they need none. feature_set is opponent-sheet/1 and feature_set_hash the feature set hash the block's source.hash must equal. The client refuses the session if it cannot supply exactly this source, and attaches opponent_sheet to a query only for a worker that states one.
+    """
+    value_query: Literal[True] | MISSING = MISSING
+    """
+    True when the worker answers value queries (PolicyQuery sampling kind value): its checkpoints' encoder layout does not fill any token or field column from candidate_features arrays or opponent_sheet, so the value head needs no candidate rows (ADR-026 erratum E2 decision 7). Omitted otherwise, and then a value query is refused.
+    """
+    inference: Inference | MISSING = MISSING
+    """
+    The batching the worker was started with: omitted for batch 1. The client refuses a ready whose batching is not the one its hello asked for.
     """
 
 

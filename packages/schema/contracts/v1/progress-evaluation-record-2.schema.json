@@ -1,0 +1,1504 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:progress-evaluation-record-2",
+  "title": "ProgressEvaluationRecordV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_id",
+    "run_config_hash",
+    "generation",
+    "generation_manifest_sha256",
+    "checkpoints",
+    "version_manifest",
+    "teams",
+    "plan",
+    "matches",
+    "games"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "data_class": {
+      "description": "Always synthetic: a progress evaluation runs on public, synthetic, CC0 data only.",
+      "const": "synthetic"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "description": "The run key (TrainingRunConfig.seeds.run_key)."
+    },
+    "run_config_hash": {
+      "description": "SHA-256 of the run's TrainingRunConfig JCS bytes.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "generation": {
+      "description": "The generation whose frozen pair was evaluated (0 is the seeded initial pair).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "generation_manifest_sha256": {
+      "description": "SHA-256 of generations/g<N>/manifest.json: binds the record to one committed generation.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "checkpoints": {
+      "$ref": "#/$defs/Checkpoints"
+    },
+    "version_manifest": {
+      "$ref": "#/$defs/VersionManifest"
+    },
+    "game_manifests": {
+      "description": "Only a record with open-sheet matches (ADR-027 section 5a, ADR-017 erratum E4): the version manifests of its games, the closed one (version_manifest) and the open format's, sorted by their JCS bytes. A match's games use the manifest its team_sheets names. A minor change within version 2: absent keeps every existing record's bytes; a reader older than the field rejects a record that carries it.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/VersionManifest"
+      }
+    },
+    "teams": {
+      "$ref": "#/$defs/Teams"
+    },
+    "plan": {
+      "$ref": "#/$defs/Plan"
+    },
+    "matches": {
+      "description": "Sorted by match_id, each once.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Match"
+      }
+    },
+    "games": {
+      "description": "One row per game of every match, in match then game order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GameRow"
+      }
+    }
+  },
+  "description": "ADR-017 erratum E2: every validation pair is played from both seats (teams stay on their seats, the policies swap, one battle seed per pair), so a match of n pairs has 2n games. Schema version 2 stands beside version 1 (progress-evaluation-record), which stays readable and is never rewritten.",
+  "$defs": {
+    "VersionManifest": {
+      "description": "Replay identity of a battle (ADR-003, ADR-007): the pinned engine commit, the format, and the hashes of the engine ruleset and of Areneon's own format rules.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "showdown_commit",
+        "format_id",
+        "regulation",
+        "ruleset_hash",
+        "format_rules_hash"
+      ],
+      "properties": {
+        "showdown_commit": {
+          "description": "The pinned engine commit.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "format_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+$"
+        },
+        "regulation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ruleset_hash": {
+          "description": "SHA-256 of the canonical engine ruleset.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "format_rules_hash": {
+          "description": "SHA-256 of Areneon's format rules record (ADR-007).",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "Checkpoints": {
+      "description": "A frozen pair, by the ids of its two checkpoints.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview",
+        "battle"
+      ],
+      "properties": {
+        "preview": {
+          "description": "Checkpoint id (SHA-256 of the file) of the Team Preview network.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "battle": {
+          "description": "Checkpoint id of the battle network.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "Teams": {
+      "description": "The teams every match was played on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_hash",
+        "split",
+        "pairs_used"
+      ],
+      "properties": {
+        "dataset_hash": {
+          "description": "The team dataset's hash, as the run config names it.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "evaluation_dataset_hash": {
+          "description": "Present only when the validation teams came from another verified dataset than the run's own (the eval-dataset option, ADR-020 E-17.1): that dataset's hash. Absent: the teams are the validation split of the dataset dataset_hash names. Never equal to dataset_hash.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "split": {
+          "const": "validation"
+        },
+        "pairs_used": {
+          "description": "Disjoint ordered validation team pairs the record used: the most any match used (half of the largest games_per_match / anchor_games_per_match).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Plan": {
+      "description": "What every match played: derivations, sizes and caps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seed_derivation",
+        "pairing",
+        "games_per_match",
+        "recorded_games_per_match",
+        "max_turns",
+        "latency_budget_ms"
+      ],
+      "properties": {
+        "seed_derivation": {
+          "const": "progress-seed/1"
+        },
+        "pairing": {
+          "const": "progress-pairing/1"
+        },
+        "games_per_match": {
+          "description": "Games in every baseline and previous match (even): game g is pair g/2 rounded down, played twice (the candidate on p1 for an even g, on p2 for an odd g).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991
+        },
+        "recorded_games_per_match": {
+          "description": "The first this-many games of every match (an anchor match: at most its games) are stored as ProgressGameRecords.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "anchor_games_per_match": {
+          "description": "Games in every anchor match (even), laid out as games_per_match. Present exactly when the record has anchor matches.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991
+        },
+        "evaluation_key": {
+          "description": "Present only when the evaluation was run on a declared evaluation key (--evaluation-key, #1177): the key that replaces the run key in progress-pairing/1 and progress-seed/1 for every match, so another run evaluated with the same key plays the same pairs, seats and seeds. Absent: the run key (run_id) keys them. Never equal to run_id.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "run_games_per_match": {
+          "description": "Games in every cross-run match (even), laid out as games_per_match. Present exactly when the record has cross-run matches.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991
+        },
+        "preview_solve_budget_ms": {
+          "description": "The Team Preview latency budget the games of the solver matches ran with (ADR-029 section 8), in ms: the larger of the run config's latency_budget_ms.preview_ms and the solver config's budget_ms, for every seat of those matches, the control's included. Present exactly when the record has solver matches. Reader rule: at least latency_budget_ms.preview_ms (the solver config is not named by the record, so its budget_ms is not checked there; the command raises the budget to it before the games). latency_budget_ms itself stays the run config's.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "max_turns": {
+          "description": "The turn cap of the run's TrainingRunConfig.generation: a game still running past it is a tie.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "latency_budget_ms": {
+          "$ref": "#/$defs/LatencyBudget"
+        }
+      }
+    },
+    "LatencyBudget": {
+      "description": "The per-decision latency budgets of the run's config.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview_ms",
+        "battle_ms"
+      ],
+      "properties": {
+        "preview_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "battle_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Opponent": {
+      "description": "Who the frozen pair played: a scripted baseline, the previous generation's frozen pair, a fixed earlier generation's (an anchor) or another run's frozen pair.",
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BaselineOpponent"
+        },
+        {
+          "$ref": "#/$defs/PreviousOpponent"
+        },
+        {
+          "$ref": "#/$defs/AnchorOpponent"
+        },
+        {
+          "$ref": "#/$defs/RunOpponent"
+        },
+        {
+          "$ref": "#/$defs/SelfNoSearchOpponent"
+        },
+        {
+          "$ref": "#/$defs/SelfNoSolveOpponent"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "kind"
+      }
+    },
+    "BaselineOpponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policy_id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "baseline"
+        },
+        "policy_id": {
+          "description": "The baseline's policy id, <name>@<version>.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*@[A-Za-z0-9._-]+$"
+        }
+      }
+    },
+    "PreviousOpponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policy_id",
+        "checkpoints"
+      ],
+      "properties": {
+        "kind": {
+          "const": "previous"
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The previous generation's pair, in the mode the match played."
+        },
+        "checkpoints": {
+          "$ref": "#/$defs/Checkpoints"
+        }
+      }
+    },
+    "AnchorOpponent": {
+      "description": "A fixed earlier generation's frozen pair, the same for every generation evaluated against it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "generation",
+        "policy_id",
+        "checkpoints"
+      ],
+      "properties": {
+        "kind": {
+          "const": "anchor"
+        },
+        "generation": {
+          "description": "The anchor generation (earlier than the evaluated one).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The anchor pair, in the mode the match played."
+        },
+        "checkpoints": {
+          "$ref": "#/$defs/Checkpoints"
+        }
+      }
+    },
+    "RunOpponent": {
+      "description": "Another run's frozen pair (a cross-run comparison): a committed generation of a run with another run key, read from that run's directory.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "run_id",
+        "run_config_hash",
+        "generation",
+        "policy_id",
+        "checkpoints"
+      ],
+      "properties": {
+        "kind": {
+          "const": "run"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "The other run's key; never the evaluated run's own."
+        },
+        "run_config_hash": {
+          "description": "SHA-256 of the other run's TrainingRunConfig JCS bytes.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "generation": {
+          "description": "The other run's generation whose frozen pair played.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The other run's pair, in the mode the match played."
+        },
+        "checkpoints": {
+          "$ref": "#/$defs/Checkpoints"
+        },
+        "member": {
+          "description": "The population member (ADR-021) whose pair played, when the other run is a population run (a minor change within v2: absent for a single-lineage run, so every such record keeps its bytes).",
+          "type": "string",
+          "pattern": "^m[0-9]{1,6}$"
+        }
+      }
+    },
+    "ForfeitCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "side",
+        "cause",
+        "count"
+      ],
+      "properties": {
+        "side": {
+          "description": "The side whose policy failed.",
+          "enum": [
+            "candidate",
+            "opponent"
+          ]
+        },
+        "cause": {
+          "description": "Why the policy failed, as the harness classifies a forfeit (crash, out_of_memory, invalid_reply, latency_overrun).",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "match_id",
+        "policy_id",
+        "opponent",
+        "mode",
+        "games",
+        "wins",
+        "ties",
+        "losses",
+        "turn_cap_ties",
+        "turns_total",
+        "forfeits",
+        "game_record_hashes"
+      ],
+      "properties": {
+        "match_id": {
+          "description": "Names the match: <opponent>-<mode>, e.g. random-legal-sample or anchor-g10-sample; a cross-run match is run-<mode>. Unique in the record; names the stored game files.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "team_sheets": {
+          "description": "Only a match played in the open-sheet format (ADR-027 section 5a, ADR-017 erratum E4): open. Absent means the closed (target) format, so every existing match keeps its bytes; the writer never states closed. An open match is named open-<name of its closed twin> and its games use the open manifest of game_manifests; its score is never pooled with the closed match's. A minor change within version 2. Readers refuse an explicit closed: the value is listed only so the union is spelled out, and absence means closed.",
+          "enum": [
+            "closed",
+            "open"
+          ]
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The candidate's policy id in this match's mode: policy: plus SHA-256 of the JCS of {preview, battle, mode, temperature, precision}; for a candidate_preview of kind random the preview is the word random-preview@v1, for kind generation that generation's Preview checkpoint id."
+        },
+        "opponent": {
+          "$ref": "#/$defs/Opponent"
+        },
+        "mode": {
+          "description": "The candidate's choice rule: sample (at temperature 1 unless temperature_ppm or truncation says otherwise), or argmax.",
+          "enum": [
+            "sample",
+            "argmax"
+          ]
+        },
+        "temperature_ppm": {
+          "description": "Only a sample match played at a declared temperature (ADR-023 section 1, #1044): the temperature in millionths, 1 to 999,999 (the default 1,000,000 is never written; absent means temperature 1). The candidate's policy id is recomputed from it. A minor change within version 2: a reader older than the field rejects a record that carries it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999
+        },
+        "truncation": {
+          "$ref": "#/$defs/Truncation",
+          "description": "Only a sample match played with a probability threshold (ADR-023 section 1, #1044). Absent: no truncation."
+        },
+        "candidate_preview": {
+          "$ref": "#/$defs/CandidatePreview"
+        },
+        "games": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "wins": {
+          "description": "Candidate wins, forfeits by the opponent included.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ties": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "losses": {
+          "description": "Candidate losses, forfeits by the candidate included.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turn_cap_ties": {
+          "description": "Games among the ties that ended because the turn cap was reached.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turns_total": {
+          "description": "Sum of the turns of the match's games.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "forfeits": {
+          "description": "Forfeits by side and cause, sorted by side then cause, each pair once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ForfeitCount"
+          }
+        },
+        "game_record_hashes": {
+          "description": "SHA-256 of the JCS bytes of each stored ProgressGameRecord of the match, sorted and unique; its length is plan.recorded_games_per_match.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "baseline": {
+          "$ref": "#/$defs/BaselineSummary"
+        },
+        "search": {
+          "$ref": "#/$defs/SearchSummary",
+          "description": "Only a match of a search candidate (match_id starts with search-): the candidate's identity hash and its game counts summed."
+        },
+        "opponent_search": {
+          "$ref": "#/$defs/SearchSummary",
+          "description": "Only a self-no-search match: the control's counts (searched_decisions 0) summed over the match's games."
+        },
+        "solve": {
+          "$ref": "#/$defs/SolveSummary",
+          "description": "Only a match of a Team Preview solver candidate (match_id starts with psolve-): the candidate's identity hash and its game counts summed."
+        },
+        "opponent_solve": {
+          "$ref": "#/$defs/SolveSummary",
+          "description": "Only a self-no-solve match: the control's counts (solved 0) summed over the match's games."
+        },
+        "sheet": {
+          "$ref": "#/$defs/SheetCounts",
+          "description": "Only a match of a pair that reads opponent_sheet: the candidate seat's block counts summed over the match's games. The refused share is derived on display, with E4's 1% validity rule."
+        }
+      }
+    },
+    "Played": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "winner",
+        "turns"
+      ],
+      "properties": {
+        "kind": {
+          "const": "played"
+        },
+        "winner": {
+          "enum": [
+            "candidate",
+            "opponent",
+            "tie"
+          ]
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Forfeit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "loser",
+        "cause",
+        "request_seq",
+        "turns"
+      ],
+      "properties": {
+        "kind": {
+          "const": "forfeit"
+        },
+        "loser": {
+          "enum": [
+            "candidate",
+            "opponent"
+          ]
+        },
+        "cause": {
+          "description": "Why the policy failed, as the harness classifies a forfeit (crash, out_of_memory, invalid_reply, latency_overrun).",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "request_seq": {
+          "description": "The failing side's own request number.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Outcome": {
+      "description": "How one game ended, seen from the candidate: played to an end, or forfeited by a policy.",
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Played"
+        },
+        {
+          "$ref": "#/$defs/Forfeit"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "kind"
+      }
+    },
+    "GameRow": {
+      "description": "One game's result: the per-game results table of protocol section 8.1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "match_id",
+        "game",
+        "pair",
+        "candidate_seat",
+        "outcome"
+      ],
+      "properties": {
+        "match_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "game": {
+          "description": "Game index within the match; its pair is game / 2 and the pair's seed is progress-seed/1's for the pair index.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pair": {
+          "description": "The validation team pair the game used: the game index divided by two, rounded down. Both games of a pair share its battle seed; teams stay on their seats.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "candidate_seat": {
+          "description": "p1 for an even game, p2 for an odd one: the policies swap seats, the teams do not.",
+          "enum": [
+            "p1",
+            "p2"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "baseline_counts": {
+          "description": "Only a game of a damage-aware match: the baseline seat's integer counts for this game (reader rules: probe_runs and unsupported_queries do not exceed queries; preview_decisions plus scored_decisions do not exceed decisions). The match's baseline.counts are the sums over its rows.",
+          "$ref": "#/$defs/BaselineCounts"
+        },
+        "search": {
+          "$ref": "#/$defs/SearchCounts",
+          "description": "Only a game of a match with search: the candidate's counts for this game."
+        },
+        "opponent_search": {
+          "$ref": "#/$defs/SearchCounts",
+          "description": "Only a game of a self-no-search match: the control's counts for this game."
+        },
+        "solve": {
+          "$ref": "#/$defs/SolveCounts",
+          "description": "Only a game of a match with the solver: the candidate's counts for this game."
+        },
+        "opponent_solve": {
+          "$ref": "#/$defs/SolveCounts",
+          "description": "Only a game of a self-no-solve match: the control's counts for this game."
+        },
+        "sheet": {
+          "$ref": "#/$defs/SheetCounts",
+          "description": "Only a game of a pair that reads opponent_sheet: the candidate seat's block counts for this game."
+        }
+      }
+    },
+    "Truncation": {
+      "description": "A probability threshold: candidates below min_ppm of the probability are dropped (the first highest is always kept) and the rest renormalised.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "min_ppm"
+      ],
+      "properties": {
+        "kind": {
+          "const": "threshold"
+        },
+        "min_ppm": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999
+        }
+      }
+    },
+    "CandidatePreview": {
+      "description": "Which Team Preview the candidate's Battle network played with in an ablation match (ADR-017 erratum E1). Absent: the candidate's own learned Preview, as in every other match.",
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LearnedPreview"
+        },
+        {
+          "$ref": "#/$defs/RandomPreview"
+        },
+        {
+          "$ref": "#/$defs/GenerationPreview"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "kind"
+      }
+    },
+    "LearnedPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "learned"
+        }
+      },
+      "description": "The generation's own learned Preview network."
+    },
+    "RandomPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "random"
+        }
+      },
+      "description": "A uniformly random choice among the legal Preview choices the engine's request lists, seeded per seat from the policy stream label."
+    },
+    "GenerationPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "generation",
+        "checkpoint"
+      ],
+      "properties": {
+        "kind": {
+          "const": "generation"
+        },
+        "generation": {
+          "description": "The earlier generation whose Preview network is used (0 is the seeded initial pair).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "checkpoint": {
+          "description": "Checkpoint id of that generation's Preview network.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "description": "An earlier generation's learned Preview network."
+    },
+    "BaselineCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decisions",
+        "preview_decisions",
+        "scored_decisions",
+        "queries",
+        "probe_runs",
+        "unsupported_queries",
+        "reader_fallbacks",
+        "assumed_set_fallbacks",
+        "epsilon_plays"
+      ],
+      "properties": {
+        "decisions": {
+          "description": "Requests answered, Team Preview included.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "preview_decisions": {
+          "description": "Team Preview requests (the actor-rule candidate).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "scored_decisions": {
+          "description": "Requests whose candidates were scored.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "queries": {
+          "description": "Probe queries asked.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "probe_runs": {
+          "description": "Probe runs actually made (queries not answered from a game's memo).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unsupported_queries": {
+          "description": "Queries the probe answered unsupported: scored 0, never approximated.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reader_fallbacks": {
+          "description": "Requests answered by the actor-rule candidate because the state reader flagged a line.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "assumed_set_fallbacks": {
+          "description": "Requests answered by the actor-rule candidate because no legal assumed opponent set could be built.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "epsilon_plays": {
+          "description": "Requests where epsilon_ppm made the baseline play a random candidate.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "probe_refusals": {
+          "description": "Optional (a minor change within v1; absent means 0 and is written only when above 0): requests answered by the actor-rule candidate because the mechanics probe refused a query the baseline built (a declared state the engine does not take). A high rate means the baseline plays like actor-rule; never more than queries.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "BaselineSummary": {
+      "description": "The damage-aware baseline of a match (ADR-018 sections 4, 5): its identity hash and the per-game counts summed over the match's games (all integers). Present exactly in the matches whose opponent is damage-aware. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity_hash",
+        "counts"
+      ],
+      "properties": {
+        "identity_hash": {
+          "description": "The baseline identity hash: SHA-256 of the JCS of {baseline_config_hash, mechanics_config_hash, adapter_format, reader_sha256, version_manifest}. Every game of every damage-aware match of a record carries the same one.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "counts": {
+          "$ref": "#/$defs/BaselineCounts"
+        }
+      }
+    },
+    "CountEntry": {
+      "description": "One named count of an open-keyed table (a refusal code, a check:class pair, a resampled item).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "count"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "SearchCounts": {
+      "description": "The integer counts of one game of a search policy (ADR-026 section 5), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decisions",
+        "searched_decisions",
+        "fallbacks",
+        "worlds_asked",
+        "worlds_built",
+        "worlds_refused",
+        "redraws",
+        "legality_redraws",
+        "refusals",
+        "refusal_check_class",
+        "belief_refusals",
+        "worlds_dropped",
+        "resampled",
+        "worlds_scored",
+        "turns",
+        "wait_continuations",
+        "leaf_queries",
+        "leaf_memo_hits",
+        "leaf_game_end",
+        "leaf_hp_ko",
+        "replies_max_damage",
+        "replies_all_zero",
+        "replies_uniform"
+      ],
+      "properties": {
+        "decisions": {
+          "description": "Requests answered, Team Preview included.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "searched_decisions": {
+          "description": "Decisions the search chose (0 for the self-no-search control).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fallbacks": {
+          "description": "Decisions the pair played itself, by reason (ADR-026 section 5). The control counts the structural reasons it shares with the search (team_preview, forced_switch, too_few_candidates) and 0 for the rest.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "team_preview",
+            "forced_switch",
+            "too_few_candidates",
+            "clock_floor",
+            "belief_refused",
+            "below_min_valid"
+          ],
+          "properties": {
+            "team_preview": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "forced_switch": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "too_few_candidates": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "clock_floor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "belief_refused": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "below_min_valid": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "worlds_asked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "worlds_built": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "worlds_refused": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "redraws": {
+          "description": "The search's sampler attempts after the first.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "legality_redraws": {
+          "description": "ADR-025's legality redraws inside the draws, apart from redraws.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "refusals": {
+          "description": "Worlds refused, by the last refusal's code, sorted and unique by key.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountEntry"
+          }
+        },
+        "refusal_check_class": {
+          "description": "Worlds refused, by check:class (- is none), sorted and unique by key.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountEntry"
+          }
+        },
+        "belief_refusals": {
+          "description": "Belief refusals, by the opponent model's code, sorted and unique by key.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountEntry"
+          }
+        },
+        "worlds_dropped": {
+          "description": "Built worlds dropped before scoring, by reason.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reply_model",
+            "choice_refused"
+          ],
+          "properties": {
+            "reply_model": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "choice_refused": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "resampled": {
+          "description": "Built worlds that resampled an X-class item, by item, sorted and unique by key.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountEntry"
+          }
+        },
+        "worlds_scored": {
+          "description": "Worlds that took part in a choice.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turns": {
+          "description": "Turns simulated.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "wait_continuations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "leaf_queries": {
+          "description": "Leaves scored by the value head.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "leaf_memo_hits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "leaf_game_end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "leaf_hp_ko": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "replies_max_damage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "replies_all_zero": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "replies_uniform": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "SearchSummary": {
+      "description": "A search policy's identity hash and its per-game counts summed over the match's games (ADR-026 section 5). Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity_hash",
+        "counts"
+      ],
+      "properties": {
+        "identity_hash": {
+          "description": "The search identity hash (ADR-026 section 5; the search: member of the candidate's policy id). On the opponent side of a self-no-search match it names the search policy the control belongs to.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "counts": {
+          "$ref": "#/$defs/SearchCounts"
+        }
+      }
+    },
+    "SelfNoSearchOpponent": {
+      "description": "The control opponent of a search policy (ADR-026 section 5, finding N-C): the very pair the search policy wraps, played without search. A minor change within v2: a reader older than it rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policy_id",
+        "checkpoints",
+        "mode"
+      ],
+      "properties": {
+        "kind": {
+          "const": "self-no-search"
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The same frozen pair played WITHOUT search, in the mode the match played (its ordinary policy id)."
+        },
+        "checkpoints": {
+          "$ref": "#/$defs/Checkpoints"
+        },
+        "mode": {
+          "enum": [
+            "sample",
+            "argmax"
+          ],
+          "description": "The pair's no-search play mode: the control's mode, the one the search policy falls back to."
+        }
+      }
+    },
+    "SheetCounts": {
+      "description": "The opponent sheet blocks a pair's seat built (ADR-025 erratum E4 point 5): the requests answered with a block, those among them whose belief was refused (the unknown block, never a rule fallback) and the refusals by their fixed code, sorted by code and unique. Reader rules: refused is at most requests and the refusals add up to refused. A game's counts, or the sum of a match's games'. Added within v2 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "refused",
+        "refusals"
+      ],
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "refusals": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "count"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z_]+$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000000
+              }
+            }
+          }
+        }
+      }
+    },
+    "SolveCounts": {
+      "description": "The integer counts of one game of a Team Preview solver policy (ADR-029 section 8), or the sums of several games'. Wall time is printed, never stored. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decisions",
+        "previews",
+        "solved",
+        "fallbacks",
+        "belief_refusals",
+        "worlds_asked",
+        "worlds_refused",
+        "worlds_unstarted",
+        "payoff",
+        "exploitability_ppm",
+        "support_size"
+      ],
+      "properties": {
+        "decisions": {
+          "description": "Requests answered, every phase.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previews": {
+          "description": "Team Preview requests answered (the one phase the solver acts in; the no-solve control counts them too).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "solved": {
+          "description": "Team Preview decisions the solver chose (0 for the self-no-solve control).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fallbacks": {
+          "description": "Team Previews the pair played itself, by reason (ADR-029 section 4); all 0 for the control.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "belief_refusal",
+            "clock_floor",
+            "engine_failure",
+            "too_few_worlds",
+            "worker_failure"
+          ],
+          "properties": {
+            "belief_refusal": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "clock_floor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "engine_failure": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "too_few_worlds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "worker_failure": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "belief_refusals": {
+          "description": "Belief refusals behind belief_refusal fallbacks, by the opponent model's code, sorted and unique by key.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountEntry"
+          }
+        },
+        "worlds_asked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "worlds_refused": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "worlds_unstarted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "payoff": {
+          "description": "The payoff table builder's counts, summed over the solves tried.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "back_draws",
+            "clamped",
+            "clamped_high",
+            "clamped_low",
+            "engine_refusals",
+            "entries",
+            "entry_attempts",
+            "game_end_entries",
+            "missing_entries",
+            "not_move_request",
+            "preview_queries",
+            "rollout_capped",
+            "rollout_choices",
+            "value_queries",
+            "worlds_asked",
+            "worlds_dropped",
+            "worlds_used"
+          ],
+          "properties": {
+            "back_draws": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "clamped": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "clamped_high": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "clamped_low": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "engine_refusals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "entries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "entry_attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "game_end_entries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "missing_entries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "not_move_request": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "preview_queries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "rollout_capped": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "rollout_choices": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "value_queries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "worlds_asked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "worlds_dropped": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "worlds_used": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "exploitability_ppm": {
+          "description": "Sum over the solved decisions of the matrix exploitability in ppm (divide by solved).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "support_size": {
+          "description": "Sum over the solved decisions of the support size of our mixture (divide by solved).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "SolveSummary": {
+      "description": "A Team Preview solver policy's identity hash and its per-game counts summed over the match's games (ADR-029 section 8). Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity_hash",
+        "counts"
+      ],
+      "properties": {
+        "identity_hash": {
+          "description": "The solver identity hash (ADR-029 section 4; the preview_solve: member of the candidate's policy id). On the opponent side of a self-no-solve match it names the solver policy the control belongs to.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "counts": {
+          "$ref": "#/$defs/SolveCounts"
+        }
+      }
+    },
+    "SelfNoSolveOpponent": {
+      "description": "The control opponent of a Team Preview solver policy (ADR-029 section 8): the very pair the solver policy wraps, played without the solver. A minor change within v2: a reader older than it rejects a record that carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policy_id",
+        "checkpoints",
+        "mode"
+      ],
+      "properties": {
+        "kind": {
+          "const": "self-no-solve"
+        },
+        "policy_id": {
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$",
+          "description": "The same frozen pair played WITHOUT the solver, in the mode the match played (its ordinary policy id)."
+        },
+        "checkpoints": {
+          "$ref": "#/$defs/Checkpoints"
+        },
+        "mode": {
+          "enum": [
+            "sample",
+            "argmax"
+          ],
+          "description": "The pair's play mode: the control's mode, the one the solver policy plays every other decision in."
+        }
+      }
+    }
+  }
+}

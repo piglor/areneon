@@ -51,6 +51,17 @@ def normalise(advantages: torch.Tensor) -> torch.Tensor:
     return centred / (centred.pow(2).mean().sqrt() + _STD_FLOOR)
 
 
+def temper(logits: torch.Tensor, temperature_ppm: int | None) -> torch.Tensor:
+    """``logits * 10^6 / temperature_ppm``: the scores of the policy played at that temperature.
+
+    The scale is computed once in float64 and applied to the float32 logits, as the worker's
+    scorer does for a tempered query (``NetworkScorer.probabilities``), so the learner's
+    softmax is the very policy the pair sampled from. ``None`` is temperature 1: the logits
+    come back as they are (no product), so every untempered value keeps its bytes.
+    """
+    return logits if temperature_ppm is None else logits * (1_000_000 / temperature_ppm)
+
+
 @dataclass(frozen=True)
 class PolicyTerms:
     """Per decision: the chosen candidate's log-probability and the policy's entropy."""
@@ -59,13 +70,122 @@ class PolicyTerms:
     entropy: torch.Tensor
 
 
-def policy_terms(logits: torch.Tensor, mask: torch.Tensor, chosen: torch.Tensor) -> PolicyTerms:
-    """Log-probability of ``chosen`` [B] in a softmax over the real candidates of ``logits``."""
+def policy_terms(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    chosen: torch.Tensor,
+    temperature_ppm: int | None = None,
+) -> PolicyTerms:
+    """Log-probability of ``chosen`` [B] in a softmax over the real candidates of ``logits``.
+
+    With ``temperature_ppm`` (ADR-023 section 1) the softmax is over ``logits / tau``: the
+    log-probability and the entropy are those of the policy the pair played.
+    """
     floor = torch.finfo(logits.dtype).min
-    log_probs = torch.log_softmax(logits.masked_fill(~mask, floor), dim=-1)
+    log_probs = torch.log_softmax(temper(logits, temperature_ppm).masked_fill(~mask, floor), dim=-1)
     probs = log_probs.exp()
     entropy = -torch.where(mask, probs * log_probs, torch.zeros_like(probs)).sum(-1)
     return PolicyTerms(log_probs.gather(1, chosen[:, None]).squeeze(1), entropy)
+
+
+def anchor_kl(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    anchor_log_probs: torch.Tensor,
+    temperature_ppm: int | None = None,
+) -> torch.Tensor:
+    """``KL(pi_theta || pi_anchor)`` [B] over each decision's real candidates (ADR-019 section 4).
+
+    ``pi_theta`` is the softmax of ``logits`` over the candidates ``mask`` keeps (padding is masked
+    out) and ``anchor_log_probs`` [B, C] holds the frozen anchor's log-probabilities over the same
+    candidates (any finite value at padded places): ``sum_c p_c * (log p_c - log q_c)``. The
+    gradient flows through ``logits`` only. With ``temperature_ppm`` both policies are the
+    tempered ones (ADR-019 section 4 as amended by ADR-023): ``pi_theta`` is the softmax of
+    ``logits / tau`` and the caller gives ``anchor_log_probs`` of the anchor at the same ``tau``.
+    """
+    floor = torch.finfo(logits.dtype).min
+    log_probs = torch.log_softmax(temper(logits, temperature_ppm).masked_fill(~mask, floor), dim=-1)
+    probs = log_probs.exp()
+    return torch.where(mask, probs * (log_probs - anchor_log_probs), torch.zeros_like(probs)).sum(
+        -1
+    )
+
+
+def distill_kl(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    log_target: torch.Tensor,
+    temperature_ppm: int | None = None,
+) -> torch.Tensor:
+    """``KL(pi' || pi_theta)`` [B] over each decision's real candidates (ADR-026 erratum E2).
+
+    ``log_target`` [B, C] holds ``ln pi'`` of the stored search target over the same candidates
+    (any finite value at padded places); ``pi_theta`` is the softmax of ``logits / tau`` over the
+    candidates ``mask`` keeps. ``sum_c pi'_c * (ln pi'_c - ln pi_theta_c)``; the gradient flows
+    through ``logits`` only.
+    """
+    floor = torch.finfo(logits.dtype).min
+    log_probs = torch.log_softmax(temper(logits, temperature_ppm).masked_fill(~mask, floor), dim=-1)
+    return torch.where(
+        mask, log_target.exp() * (log_target - log_probs), torch.zeros_like(log_probs)
+    ).sum(-1)
+
+
+#: A decision needs at least this many non-pending candidates for a ``ppo.uniform_kl`` term.
+UNIFORM_MIN_SUPPORT = 2
+#: A candidate's probability is "at the floor" below ``1 / (FLOOR_DIVISOR * n)`` (A14.1.5).
+FLOOR_DIVISOR = 100
+_PENDING_HALF = 0.5  # the pending flag is 0.0 or 1.0
+
+
+def uniform_support(mask: torch.Tensor, pending: torch.Tensor) -> torch.Tensor:
+    """The candidates the zero-avoiding term spreads its uniform target over (ADR-010 erratum
+    A14.1.3): the real candidates that are not pending. A pending candidate's legality depends on
+    hidden information and the engine may refuse it, so no mass is pushed onto it; it stays in the
+    policy's normaliser."""
+    return mask & (pending < _PENDING_HALF)
+
+
+def uniform_kl(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    pending: torch.Tensor,
+    temperature_ppm: int | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``KL(u || pi_theta)`` [B] and which decisions have a term [B] (ADR-010 erratum A14.1).
+
+    ``u`` is uniform on the n non-pending real candidates and ``pi_theta`` the softmax over ALL
+    real candidates (pending ones included) at the play temperature: ``-ln n - (1/n) * sum over
+    the support of ln pi_i``, whose logit gradient is ``pi_k - [k in support] / n``. A decision
+    with fewer than two non-pending candidates has no term: its value is 0 and it is not counted.
+    """
+    floor = torch.finfo(logits.dtype).min
+    log_probs = torch.log_softmax(temper(logits, temperature_ppm).masked_fill(~mask, floor), dim=-1)
+    support = uniform_support(mask, pending)
+    n = support.sum(-1)
+    valid = n >= UNIFORM_MIN_SUPPORT
+    count = n.clamp(min=1).to(log_probs.dtype)
+    inside = torch.where(support, log_probs, torch.zeros_like(log_probs)).sum(-1)
+    kl = -count.log() - inside / count
+    return torch.where(valid, kl, torch.zeros_like(kl)), valid
+
+
+def uniform_floor_counts(
+    logits: torch.Tensor,
+    mask: torch.Tensor,
+    pending: torch.Tensor,
+    temperature_ppm: int | None = None,
+) -> tuple[int, int]:
+    """Support candidates whose probability is below ``1 / (100 n)`` and all support candidates,
+    over the decisions that have a term (ADR-010 erratum A14.1.5, no gradient)."""
+    with torch.no_grad():
+        floor = torch.finfo(logits.dtype).min
+        probs = torch.softmax(temper(logits, temperature_ppm).masked_fill(~mask, floor), dim=-1)
+        support = uniform_support(mask, pending)
+        n = support.sum(-1)
+        valid = (n >= UNIFORM_MIN_SUPPORT)[:, None] & support
+        below = valid & (probs * FLOOR_DIVISOR * n.clamp(min=1)[:, None].to(probs.dtype) < 1.0)
+        return int(below.sum()), int(valid.sum())
 
 
 @dataclass(frozen=True)

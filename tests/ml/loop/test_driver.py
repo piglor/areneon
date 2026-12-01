@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml.checkpoint.__main__ import main as checkpoint_main
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.checkpoint.provenance import HELD_OUT, SEEN
 from areneon_ml.checkpoint.record import read_record
+from areneon_ml.learner import parallel
 from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.loop import layout, records
@@ -155,6 +157,51 @@ def test_policy_id_is_the_hash_of_the_pair_and_the_inference_settings() -> None:
     assert policy_id("b" * 64, "a" * 64) != expected
 
 
+def test_policy_id_vectors_are_pinned_and_play_settings_enter_only_when_set() -> None:
+    # Computed outside the code with Python hashlib over the JCS bytes (ADR-023 §1).
+    a, b = "a" * 64, "b" * 64
+    assert (
+        policy_id(a, b) == "policy:27d845e5bfc0f2d3abfec63197dd7c491189bf77578348114f087f3f532d31c2"
+    )
+    assert (
+        policy_id(a, b, "argmax")
+        == "policy:7c52a4b5fa8e27c44409e440eb08520a75b987e5e6b27c948f4e6e21c093ec65"
+    )
+    assert (
+        policy_id(a, b, temperature_ppm=500_000)
+        == "policy:5103caa4cb0a3d108f6051d50c4747bdfea0825ab1a22c677ab70f3d7c016663"
+    )
+    threshold = {"kind": "threshold", "min_ppm": 30_000}
+    assert (
+        policy_id(a, b, temperature_ppm=300_000, truncation=threshold)
+        == "policy:88cd7d977c185606939de152102b371001b56d248325c7cba4bd95124bbdd61e"
+    )
+    assert (
+        policy_id(a, b, truncation=threshold)
+        == "policy:2c1f98904deffcc1b832e50579d99f42c104557b71a66163590d33613ab2fe7d"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "temperature_ppm", "truncation"),
+    [
+        ("argmax", 500_000, None),
+        ("argmax", None, {"kind": "threshold", "min_ppm": 1}),
+        ("sample", 0, None),
+        ("sample", 1_000_000, None),
+        ("sample", None, {"kind": "top_p", "min_ppm": 1}),
+        ("sample", None, {"kind": "threshold", "min_ppm": 0}),
+        ("sample", None, {"kind": "threshold", "min_ppm": 1_000_000}),
+        ("sample", None, {"kind": "threshold", "min_ppm": 5, "extra": 1}),
+    ],
+)
+def test_policy_id_refuses_play_settings_it_cannot_encode_once(
+    mode: str, temperature_ppm: int | None, truncation: dict[str, object] | None
+) -> None:
+    with pytest.raises(ValueError, match=r"sample mode only|temperature_ppm|truncation|min_ppm"):
+        policy_id("a" * 64, "b" * 64, mode, temperature_ppm, truncation)
+
+
 def test_the_team_set_manifest_is_sorted_unique_and_hashed() -> None:
     manifest = team_set_manifest(["b" * 64, "a" * 64, "b" * 64])
     assert manifest == {"schema_version": 1, "teams": ["a" * 64, "b" * 64]}
@@ -167,6 +214,66 @@ def test_the_team_set_manifest_is_sorted_unique_and_hashed() -> None:
 def test_an_independent_run_gives_identical_generations(finished: Path, tmp_path: Path) -> None:
     make_loop(tmp_path).run(2)
     assert manifests(tmp_path) == manifests(finished)
+
+
+def test_load_workers_change_no_hash(
+    finished: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The fake streams are small: cut them anyway, so the load phase really is parallel (#1069).
+    monkeypatch.setattr(parallel, "MIN_PIECE_BYTES", 1)
+    calls: list[int] = []
+    real = parallel.parallel_trajectories
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        calls.append(0 if found is None else len(found))
+        return found
+
+    monkeypatch.setattr(parallel, "parallel_trajectories", spy)
+    loop = make_loop(tmp_path)
+    loop.load_processes = 3
+    loop.run(2)
+    assert calls
+    assert all(calls)  # every generation's stream was read by the workers
+    assert manifests(tmp_path) == manifests(finished)
+    # The learner state is the same bytes, not only the same manifest.
+    state = "learner-2.safetensors"
+    assert (layout.generation_dir(tmp_path, 2) / state).read_bytes() == (
+        layout.generation_dir(finished, 2) / state
+    ).read_bytes()
+
+
+def test_auto_load_workers_are_sized_at_each_load_phase_not_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sampled: list[int] = []
+    answers = iter([3, 2, 5, 5])
+
+    def auto() -> int:
+        sampled.append(len(used))
+        return next(answers)
+
+    used: list[int] = []
+    real = parallel.parallel_trajectories
+
+    def spy(
+        stream: Any, manifest: Any, encoders: Any, processes: int, *rest: Any, **kwargs: Any
+    ) -> Any:
+        used.append(processes)
+        return real(stream, manifest, encoders, processes, *rest, **kwargs)
+
+    monkeypatch.setattr(parallel, "auto_processes", auto)
+    monkeypatch.setattr(parallel, "parallel_trajectories", spy)
+    monkeypatch.setattr(parallel, "MIN_PIECE_BYTES", 1)
+    loop = make_loop(tmp_path)
+    loop.load_auto = True
+    assert sampled == []  # nothing is sampled when the loop is built or configured
+    loop.run(2)
+    assert sampled == [0, 1]  # once before each load phase
+    assert used == [3, 2]
+    # A memory cap applies to the sampled count.
+    assert parallel.load_workers(1, True, 2 * parallel.WORKER_MB) == 2
+    assert parallel.load_workers(4, False, None) == 4
 
 
 @pytest.mark.parametrize("generation", [1, 2])
@@ -406,6 +513,23 @@ def test_a_record_that_counts_other_forfeits_than_the_summary_is_refused(tmp_pat
         make_loop(tmp_path, player=SpoiledLeague("league-run.json", forfeit)).run(1)
 
 
+def test_a_record_that_counts_other_forfeit_causes_than_the_summary_is_refused(
+    tmp_path: Path,
+) -> None:
+    def record_says_latency(record: dict[str, Any]) -> None:
+        record.update(
+            played=1,
+            forfeits=1,
+            episodes=2,
+            forfeit_causes=[{"cause": "latency_overrun", "count": 1}],
+        )
+
+    player = SpoiledLeague("league-run.json", record_says_latency)
+    player.change = lambda summary, _set: summary.update(forfeits=1, forfeit_causes={"crash": 1})
+    with pytest.raises(LoopError, match="other forfeit causes"):
+        make_loop(tmp_path, player=player).run(1)
+
+
 def test_a_training_set_that_is_not_the_one_reported_is_refused(tmp_path: Path) -> None:
     player = FakePlayer(lambda summary, _set: summary.update(training_set_hash="0" * 64))
     with pytest.raises(LoopError, match="differs from the hash"):
@@ -461,10 +585,38 @@ def test_the_export_writes_records_and_the_registry_for_the_checkpoint_cli(
     out = tmp_path / "export"
     digest = export_provenance(finished, out)
     assert len(list((out / "records").iterdir())) == 6
+    binding = json.loads((out / "provenance.json").read_text())
+    assert binding["sources_hash"] == digest
+    assert sorted(binding["records"]) == sorted(p.stem for p in (out / "records").iterdir())
     assert sha256_hex((out / "sources.json").read_bytes()) == digest
     assert (out / "sources.json").read_bytes() == jcs(sources_registry(finished))
     export_provenance(finished, out)  # replaces what it wrote before
     assert len(list((out / "records").iterdir())) == 6
+
+
+def test_the_checkpoint_cli_derives_from_the_run_and_binds_the_export(
+    finished: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "export"
+    digest = export_provenance(finished, out)
+    manifest = json.loads(layout.generation_dir(finished, 2).joinpath("manifest.json").read_text())
+    battle = manifest["checkpoints"]["battle"]
+    tail = ["--candidate", battle, "--opponent", "first-legal@golden"]
+    assert checkpoint_main(["classify", "--run-dir", str(finished), *tail]) == 0
+    derived = json.loads(capsys.readouterr().out)
+    assert derived["sources_hash"] == digest
+    assert derived["basis"] == "run-dir"
+    bound = ["classify", "--records", str(out / "records"), "--sources", str(out / "sources.json")]
+    assert checkpoint_main([*bound, *tail]) == 0
+    exported = json.loads(capsys.readouterr().out)
+    assert exported["basis"] == "exported-binding"
+    assert {**exported, "basis": "run-dir"} == derived
+    # a registry that differs from the derived one is refused, whoever supplies it
+    registry = json.loads((out / "sources.json").read_text())
+    key = next(iter(registry))
+    (out / "sources.json").write_bytes(jcs({**registry, key: []}))
+    assert checkpoint_main([*bound, *tail]) == 3
+    assert "differs from the one the run exported" in capsys.readouterr().err
 
 
 def test_no_provenance_without_a_committed_generation(tmp_path: Path) -> None:
@@ -562,3 +714,22 @@ def test_a_run_directory_held_by_another_driver_is_refused(tmp_path: Path) -> No
 
 def test_the_pair_always_plays_by_sampling_and_the_policy_id_says_so() -> None:
     assert (records.MODE, records.TEMPERATURE, records.PRECISION) == ("sample", 1, "float32")
+
+
+def test_a_feature_set_enters_the_policy_id_only_for_a_pair_that_reads_one() -> None:
+    # Computed outside the code with Python hashlib over the JCS bytes (ADR-022 §6).
+    a, b = "a" * 64, "b" * 64
+    features = "c199c2d8de6bf179da847f6044a85d9d713d6c07d04e4a9db40da45dc9e04aaf"
+    assert (
+        policy_id(a, b, features=features)
+        == "policy:ab697d4b890e1ea4393147eb9fd3c0906dd22fe6630fe6c73472688712a25532"
+    )
+    assert (
+        policy_id(a, b, "argmax", features=features)
+        == "policy:de144adf6187ed15bd0270280aff008a55952ed6ca519e463cc8e866e7df444a"
+    )
+    assert (
+        policy_id(a, b) == "policy:27d845e5bfc0f2d3abfec63197dd7c491189bf77578348114f087f3f532d31c2"
+    )
+    with pytest.raises(ValueError, match="feature_set_hash"):
+        policy_id(a, b, features="C199")

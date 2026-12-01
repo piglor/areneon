@@ -57,19 +57,28 @@ class FakePlayer:
     """The simulator side without a simulator."""
 
     def __init__(
-        self, change: Callable[[dict[str, Any], dict[str, Any]], None] | None = None
+        self,
+        change: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+        config: RunConfig | None = None,
     ) -> None:
         self.change = change
+        self.config = config
         self.requests: list[PlayRequest] = []
 
     def manifest(self, format_id: str) -> dict[str, Any]:
         assert format_id == tiny_config().format_id
         return dict(MANIFEST)
 
+    def perturbation(self) -> int:
+        """What is added to the generation number to seed the games: 0 here, so a replayed
+        generation is the same bytes. A subclass that plays like a run that is not reproducible
+        (batched inference, ADR-028) returns something else on every call."""
+        return 0
+
     def play(self, request: PlayRequest) -> None:
         self.requests.append(request)
         generation = request.generation
-        picker = random.Random(generation)
+        picker = random.Random(generation + self.perturbation())
         examples = [e for player in ("p1", "p2") for e in episode_lines(generation, player, picker)]
         text, training_set = stream_of(examples, request.policy_id)
         summary = {
@@ -88,7 +97,7 @@ class FakePlayer:
         if self.change is not None:
             self.change(summary, training_set)
         out = request.out_dir
-        plan, record = league_files(tiny_config(), generation, request.policy_id)
+        plan, record = league_files(self.config or tiny_config(), generation, request.policy_id)
         layout.write_json(out / "plan.json", plan)
         layout.write_json(out / "league-run.json", record)
         (out / "stream.jsonl").write_text(text, encoding="utf-8")

@@ -56,10 +56,41 @@ run fails closed rather than dropping a move. Copy it, then change:
 
 The config is hashed as a whole, so a change is a new run.
 
+**The damage-aware baseline as a training opponent.** `generation.baseline_games`
+may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
+beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected
+scorer of `config/baselines/damage-aware.v3.json` instead (#1183), with its own identity hash and counts in
+`baselines`. That seat is scripted: it
+chooses by the pinned engine's own damage and turn order, read through the
+mechanics probe, from its own view only, and it is never queried against the
+policy worker. Its Episodes are kept and the training loader refuses them; only
+the frozen pair's seats train. A run that adds it is a new run (a new `run_key`):
+the list is part of the config hash. `league-run.json` then carries `baselines`:
+the baseline's policy id, its identity hash (config, mechanics config, adapter
+format, state-reader file and version manifest: games with another hash are
+another baseline) and the summed per-game counts (decisions, probe queries and
+runs, `unsupported` answers, reader and assumed-set fallbacks, `epsilon_plays`).
+A rising `unsupported_queries` or fallback count shows the baseline drifting
+towards `actor-rule`. Wall-clock time is not recorded in the run files (they stay
+byte-identical). The baseline reads the committed vocabulary of the one
+supported format (`gen9championsvgc2026regmc`) and refuses another. The record
+and the config must agree: `baselines` lists exactly the config's damage-aware
+entries; one identity hash per policy id per generation is enforced when the
+record is built (a record holds one hash per entry). The cost measured in
+ADR-018 slice 2 on a loaded shared machine (a pessimistic estimate, not a
+guarantee) was a median of about 170 ms per baseline decision (95th percentile
+about 350 ms, worst about 520 ms) and about 14 minutes for 200 games at 25
+decisions each, so size the share of games against it from that figure: a
+baseline game costs roughly 5 to 10 times a `random-legal` game in
+simulator time. Use `epsilon_ppm` of the baseline's reviewed config record for
+diversity only in training; it is part of the identity.
+
 ## 3. Start the run
 
 The learner runs from the separate GPU environment (`ml/gpu-env/README.md`); the
-policy worker stays on CPU torch from the root environment.
+policy worker stays on CPU torch from the root environment, unless the run's config says
+`generation.inference.device: cuda` (section 11), which starts the play workers from
+the GPU environment instead.
 
 ```bash
 ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config my-run.json \
@@ -70,3 +101,1333 @@ ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config my-run.json \
 A run with a `team_dataset` starts `packages/team-dataset/scripts/play-generation.ts`
 for each generation; one without starts the bridge's own script. The driver
 resumes a killed run from the last committed generation.
+
+Self-play is bound by the one policy worker and the one Node process that judges every
+request. `--game-processes S` shares a generation's games over `S` Node processes and
+`--policy-workers K` gives each its own `K` worker processes (for example `--game-processes 4
+--policy-workers 3` on a 28-core machine). Both default to 1 and are flags of the driver, not
+fields of the run config: the plan, the seeds, every Episode, the stream and the learner-state
+hashes are the same for any `S` and `K` (a game stays on one worker, every worker is
+deterministic and no draw depends on which process served a game). Each game process loads the
+team pool itself, so memory and start-up CPU grow with `S`. Byte equality holds while no query overruns its latency budget (an overrun is a recorded
+forfeit, as at one worker). Progress evaluation never batches or shards.
+
+After each generation commits, the driver writes `<run-dir>/metrics/g<NNNNNN>.json`: wall
+clock per phase (play, load, train, write, seal), throughput, the learner's peak
+accelerator memory (null on a CPU learner), device and threads, and optionally the peak
+reserved accelerator memory and the peak resident sets (see below). The file is outside the
+generation manifest and every hash, so reruns stay byte-identical. A crash between the
+commit and the write loses that generation's timings, and a resume does not write them
+again; the run dashboard (`python -m areneon_ml.loop report`) says `not recorded` for it
+and lists the SHA-256 of each metrics file among its inputs.
+
+### Sizing a run to a machine
+
+Nine operational flags of the driver change how much memory and how many cores a generation
+uses and, but for `--learner-micro-batch` (below the table), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
+learner-state hashes are the same for any value (each flag has a test; the play flags were compared on a full-size generation with `diff -r`,
+the load flags by a digest over every tensor). None is in the run config.
+
+| flag | what it sets | default |
+| --- | --- | --- |
+| `--game-processes S` | Node game processes that share a generation's games | 1 |
+| `--policy-workers K` | policy worker processes per game process | 1 |
+| `--max-concurrent-starts N` | policy workers (handshakes) starting at once across all game processes; passed to the play script only when given (#1394) | 2 (the play script's) |
+| `--no-memory-guard` | skip the memory guard below (for experts) | guard on |
+| `--node-heap-mb M` | `--max-old-space-size` of each Node game process | Node's own |
+| `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process group and the generation fails, nothing committed | 180 |
+| `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase; `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
+| `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
+| `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
+
+`--learner-micro-batch` is the one flag here that is not byte-neutral: it does not change the config
+or the hashes of anything but the learner's weights, and the chunked gradients equal the single pass's
+only up to float32 rounding (the sums are taken in another order), so a run is reproducible only for
+the same value (and, as ever, the same machine and software). Absent, the learner is the single pass of
+every earlier release, byte for byte. **Use it on a 16 GB card: `--learner-micro-batch 64`.** Each query
+in a minibatch is padded to the minibatch's largest candidate count (about 45 MB of activations a query
+at width 256), so one optimiser step reached about 16 GB on a 16 GB card, WSL then paged to system
+memory and the train phase ran 8 to 9 times slower (463 s against 53 s for the same work). With 64 the
+same generation trained in 53.1 s at a peak of 4.18 GB allocated and 8.09 GB reserved; with 128, 64.9 s
+at 8.03 GB allocated and 15.88 GB reserved (at the edge). The no-gradient passes (frozen log-probabilities,
+anchor scores, the imitation and label evaluations) are chunked by the same size, which can change their
+padding and so their values at float rounding.
+
+What a process holds, measured on the 28-core, 24 GB, 16 GB GPU machine with the 20,000 team
+`train-v1` pool, 768 games per generation (`S` = 4, `K` = 2):
+
+- A Node game process peaked at 1.1 GB over a generation before the change (about 0.86 GB of
+  it reached while loading the team pool). It writes each Episode to the
+  generation's `episodes/` directory when its game ends and keeps none, so its memory no longer
+  grows with the number of games (the stream is built by reading the files back one at a time).
+  `--node-heap-mb 640` makes V8 collect before it grows: 0.59 GB for the largest game process
+  at the same wall time (219 s against 242 s without the change). At 448 it was 0.57 GB and 230 s;
+  nothing below 448 was tried, and a heap cap too small for the pool would fail the process, so
+  start near 640.
+- A policy worker is 0.42 GB (CPU torch and the two networks) and does not shrink. A CUDA policy
+  worker (`generation.inference.device: cuda`, section 11) is about 3.3 times that: 1.44 GiB at
+  this network size (see "Host memory of CUDA workers" in section 11).
+- The whole play tree peaked at 7.76 GB before, 7.56 GB with Episodes on disk and 5.70 GB
+  with `--node-heap-mb 640`. A rule of thumb for the play phase:
+  `RAM = S x (0.6 + 0.43 x K) GB`, so `S` = 4, `K` = 2 is about 5.8 GB and `S` = 6, `K` = 3 about 11 GB.
+  With CUDA workers it is `RAM = S x (0.6 + 1.6 x K) GB`: `S` = 2, `K` = 1 is 4.4 GB, `S` = 6, `K` = 2
+  is 22.8 GB, which does not fit a 23 GB machine.
+- The driver holds the learner and the generation's encoded steps (on the CPU; only the
+  current minibatches go to the GPU). Its resident set peaked at 0.78 GB in the load phase of a
+  1.2 GB stream (18,959 steps), 0.93 GB with `--load-processes 6`; a CUDA learner adds its
+  context, so plan 1.5 to 2 GB per run (measured on the CPU only). Each load worker peaked at 0.29
+  GB, most of it shared with the driver by fork, and `--load-memory-mb` limits them (400 MB each).
+- The load phase of that stream took 103 s in one process. The contract check no longer
+  re-checks the repeated log prefix (91 s), and `--load-processes 6` gives 23 s and 12 gives 16 s,
+  to the same tensors (a digest over every tensor of the 2,432 trajectories is equal before and
+  after). The workers' results are sent as one byte blob each, not through `multiprocessing`'s
+  tensor transport, which sends every tensor through its own file descriptor and made the
+  parallel load slower than the serial one.
+- On the GPU a 6-layer, 256-wide learner on that stream peaked at 4.5 GB allocated and 7.6 GB
+  reserved. The learner process used to keep the reserve between generations (the 15.5 GB seen with two
+  concurrent runs was the peak allocated, 4.9 GB each, plus cache). The driver now calls `torch.cuda.empty_cache()` after each
+  train phase: the reserve drops to 1.0 GB (305 MB of it in use: weights and optimiser state)
+  until the next phase. `run-metrics` records the peak reserved memory next to the peak
+  allocated. From outside, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` in the learner's
+  environment limits fragmentation further.
+
+The memory guard (#1394). At 9 game processes a 4-member population generation was OOM-killed on a
+23 GB machine (peak about 18 GB plus swap at 6 processes). Before each play phase the driver
+compares `MemAvailable` from `/proc/meminfo` (swap is not counted: a run that swaps misses its latency
+budgets), less 4 GB kept for the driver and the load phase (its resident set was observed at 3.2 to 3.6 GB), with `S` times an estimate per game process, and if `S` does not fit it refuses with a fixed
+message (a `PlayError`, exit 4, nothing started) naming the largest `S` that does. It never lowers `S` itself: you choose.
+The estimate is the largest game process peak plus `K` times the largest policy worker peak (times the
+members of a population run) of the newest `metrics/g*.json` that has both
+`peak_rss_bytes.game_process` and `peak_rss_bytes.policy_worker` (a population run reports them too since #1394, as the single lineage does); with none (generation 0, or a run
+without Linux resident-set figures) the default is 0.6 GB per game process plus 0.43 GB per policy
+worker, the rule of thumb above, with every member of a population counted (the 4-member, 6-process smoke needed about 2.4 GB a process: S = 6 passes at 19 GB idle and S = 9 is refused). Once learned peaks exist a population run counts `min(members, 1 + ceil(members / S))` members per process instead, since each process plays a consecutive run of the member-ordered plan. The figures are read from one machine's `MemAvailable`, a moment
+estimate: a run that starts when other work is about to grow can still swap. Where `/proc/meminfo`
+cannot be read the guard does nothing. `--no-memory-guard` skips it. Operational, outside every hash.
+
+How many runs fit. On this machine host RAM is the limit, then the 6 GB swap: one run at
+`S` = 4, `K` = 2 with `--node-heap-mb 640` needs about 5.7 GB during play (and 1.5 GB in load and
+train), so two overlap in 24 GB with room to spare and three only if their play phases are
+staggered (play was about 220 s of a generation that took 280 to 400 s here) or `S` is lowered. Before this change
+two runs filled the swap and made workers miss their 30 s latency budget (a recorded
+`latency_overrun` forfeit): never let a machine swap during play. The GPU was not the limit: train took 20 to 36 s of each generation and its reserve is now given
+back. On a larger machine scale `S` with the cores (4 game processes on 28 cores were measured;
+the best ratio is not) and the memory with the rule above; a rented GPU needs no change beyond `device: "cuda"`.
+
+A population run (ADR-021) takes `--game-processes` and `--policy-workers` too (#1333) and its generation
+files are the same for any value (`training-loop-population-features.python.test.ts` compares one process
+with two game processes of two workers per member, with candidate features, a shared trunk and a Battle-only
+warm start). Each game process starts policy workers only for the members that hold a seat in its slice of
+the plan, `K` of them per member, plus one worker for each past-pool snapshot a wave uses; a member's
+workers are 0.43 GB each, so the rule of thumb above becomes `RAM = S x (0.6 + 0.43 x K x M)` GB for `M`
+members that all play in every slice (they do, in practice), and the ladder games of a snapshot add at most
+the snapshots in use at once. A run that names `candidate_features` builds its rows in every game
+process (the play-time sidecar and the post-game pass, as in a single lineage), which is what makes
+game processes worth having. `--profile` does not apply to a population run, and an opponent sheet
+and exploiter seats are still refused.
+
+The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
+process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
+accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
+The driver's figure is the process's high-water mark so far, not the generation's.
+
+## 4. Look at a generation: the progress evaluation
+
+`python -m areneon_ml.loop progress` plays the frozen pair of a committed
+generation against the scripted baselines on the **validation** teams of the
+run's team dataset, so you can see whether training moves. It is a **progress
+view only**. It is not the sealed Training gate (#790): it makes no strength
+claim, it never selects a checkpoint, and nothing in the run reads its output.
+"Progress view on validation teams. Not the Training gate. Loss is not skill."
+
+```bash
+.venv/bin/python -m areneon_ml.loop progress --run-dir .tmp/runs/my-run \
+  --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --generation 5 --games 100 --record-games 8      # or --all
+```
+
+`--all` evaluates the committed generations whose number is a multiple of 5,
+generation 0 included (0, 5, 10, ...), which is the default schedule (ADR-017
+erratum E2); `--generation G` evaluates any one generation. A committed
+generation is verified and skipped, never rewritten.
+
+It reads the run directory and never writes into it. The results go to the
+progress root, `<run-dir>.progress/` (or `--progress-dir`), one directory per
+generation, committed atomically (a partial directory, `manifest.json` last, one
+rename) and never overwritten: running the command again verifies what is there
+and skips it.
+
+- `progress.json` is the `ProgressEvaluationRecord`: integers only (wins, ties,
+  losses, turns, forfeits by side and cause, one row per game).
+- `games/<match>-<k>.json` are `ProgressGameRecord`s, the first `--record-games`
+  games of every match: the seed, both teams, both seats' candidates and
+  choices, and the engine's **omniscient** log. That log holds both sides'
+  hidden information. It is for you to look at on a synthetic run: never a
+  policy input, never training data (the training loader refuses it), and it
+  stays under the progress root.
+
+**What is played.** Four matches per generation: `random-legal@v1` and
+`actor-rule@v1`, each against the pair in sample mode (temperature 1, as in
+training) and in argmax mode. With `--previous-matches`, from generation 1 on,
+there are two more, against the previous generation's frozen pair:
+`previous-sample` (both pairs sample) and `previous-argmax` (both argmax), six
+in all. They are off by default because a comparison of adjacent generations is
+too noisy to show progress (ADR-017 erratum E2). A `previous-*` row names the
+opponent's checkpoint ids and is a **seen, same-lineage comparison**: the two
+pairs share a lineage, so it can cycle and it says nothing about a held-out
+opponent. Generation 0 has no previous generation and plays four whatever the
+flag says; the output says so. The previous pair is served by a second worker.
+A committed generation is never rewritten, so the matches cannot be added to
+it: evaluate into a new `--progress-dir` (the command reports `previous: none`
+for a generation without them).
+`--search-mode argmax|sample` (ADR-026 slice P) evaluates the generation's pair played with
+decision-time search (the committed `rerank-1` config; learned pair with decision-time search
+(one-ply re-rank), the belief matched to the synthetic generator: an upper bound for this
+evaluation) in that one play mode, alone, into a progress directory of its own: matches
+`search-<opponent>-<mode>` against the baselines, `--versus-run-dir` and the control
+`search-self-no-search-<mode>` (the same pair, same mode, no search). Each match records the
+search identity and integer counts of both sides (the control searches nothing). A search is
+slow (seconds per searched decision): use few pairs for a first look. Search results are never
+held-out evidence. For a run whose validation split is too small, `--eval-dataset-dir` and
+`--eval-dataset-hash` measure on a larger evaluation-only dataset, which must hold none of the
+run's own dev or training teams.
+`--damage-aware` adds, for any generation, `damage-aware-sample` and
+`damage-aware-argmax` (with `--damage-aware-version v3`, `damage-aware-v3-sample` and
+`damage-aware-v3-argmax` against `damage-aware@v3`; v1 is the default and its records are unchanged): the pair against the damage-aware scripted baseline
+(ADR-018), which chooses by the pinned engine's own damage and turn order from
+its own channel and team only, on the same pairs, seeds and both seats as the
+other baselines. It is off by default because it is slower than the others
+(it asks the mechanics probe at every decision, see **Cost**). It is a **seen
+scripted baseline**: the lineage can have trained against it, so its rows are
+never held-out evidence and never a gate result. Each match row carries the
+baseline identity hash (SHA-256 of the JCS of its config hash, mechanics config
+hash, adapter format, state-reader hash and version manifest: games with another
+hash are another baseline, and one record holds one) and the integer counts
+summed over its games, and each game row and each stored game carry that game's
+counts: decisions, scored decisions, probe queries and runs, queries the probe
+answered `unsupported` (scored 0, never approximated), and fallbacks to the
+`actor-rule` candidate (a flagged line of the state reader, or no legal assumed
+opponent set). A baseline drifting towards `actor-rule` therefore shows as
+unsupported queries and fallbacks. The counts recompute on read: a match's are
+the sum of its rows', and a stored game's are its row's. Every damage-aware
+match has a wall-clock budget, `--damage-aware-budget-minutes` (default 30); a
+match that passes it fails the whole evaluation and commits nothing. A
+committed generation without the matches is kept, never rewritten (evaluate
+into a new `--progress-dir` to add them). The command prints the wall-clock
+milliseconds of every match and the mean and slowest game of each (`game_ms`); the
+records hold no time.
+`--anchors 0,10,20` adds, for each listed generation earlier than the one evaluated,
+an `anchor-g<A>-sample` and an `anchor-g<A>-argmax` match against generation A's
+frozen pair (`--anchor-games` games each, even, default 200, so 100 pairs), each
+served by a worker of its own; the checkpoint ids and policy ids of an anchor are
+verified from generation A's own records when the evaluation is made and again when
+a committed directory is verified. An `anchor-*` row is a **seen, same-lineage
+comparison** too, and a directory committed without the anchors it was asked for
+is kept and reported (`anchors: ... missing`).
+
+**Head to head against another run (ADR-010 erratum A4 item 6).**
+`--generation G --versus-run-dir OTHER --versus-generation H [--run-games 200]`
+adds `run-sample` and `run-argmax` matches: this run's generation-G pair against
+run OTHER's generation-H frozen pair (sample against sample, argmax against
+argmax), every validation pair of this run's plan from both seats on the same seeds,
+beside the usual `actor-rule@v1` and `random-legal@v1` matches. The other run is
+only read (no lock, nothing written into it); it gets a worker of its own that loads
+its checkpoints and is checked against its own encoder version, so the two runs need
+not share one. Refused before any game: the same run directory or run key, a
+different format or team dataset (so one validation split), a run without a team
+dataset, a generation the other run has not committed, a non-synthetic checkpoint
+record, a progress seed equal to a seed of either
+run's committed plans, a validation team in either run's `team-set.json`, and more
+games than disjoint pairs. The opponent variant of the record is
+`{kind: "run", run_id, run_config_hash, generation, policy_id, checkpoints}`
+(`plan.run_games_per_match` is present exactly when such matches are). The printed
+summary carries `head_to_head` (label "cross-run comparison", the other run,
+and `lineage`: the C1/C6 checker's verdict on both runs' records, "independent
+lineage" only when the ancestries are disjoint, else "related lineage: shared
+start"). Runs started from equal initial seeds share their seeded generation-0
+pair; that is a relation to label, not a refusal. The comparison is refused only
+when the two compared pairs share a checkpoint, or one of them is in the other's
+ancestry (a pair against its own past); the dashboard and the
+replay pages carry the same label, with the pair-level interval and the pair score
+minus 1/2. It is a progress view, never held-out evidence or a gate result, and the
+adopt rule is applied by the experiment, not here. Use a progress directory of its own
+(a committed generation is never rewritten). The actor-rule matches in the record are
+this run's, on the same pairs and seeds; the other run's actor-rule score on these
+pairs is not played.
+
+**Head to head with population runs (ADR-021, #1442).** Either run, or both, may be a
+population run. The evaluated run's member is `--member` (default: the generation's ladder top)
+and the other run's is `--versus-member` (default: that generation's ladder top; refused for a
+single-lineage run, an unknown member and a generation the other run has not committed). The
+chosen member's generation manifest and records are verified exactly as a single member's
+evaluation does, and its policy ids come from its own run config. The relation label is the
+usual C1/C6 one over both runs' records (members that descend from one shared clone read
+"related lineage: shared start"). A population run is still refused `--anchors`,
+`--previous-matches`, `--preview-ablation`, `--search-mode` and `--preview-solve`. The `run`
+opponent entry gains an optional `member` (`m<k>`) when the other run is a population run; a
+single-run head to head keeps every byte.
+
+**Extra play modes and the play-mode gap (ADR-023, #1044, #1042).** A progress result is
+read with its play mode: every match, score cell and replay page names it (`argmax`,
+`sample`, `sample, T 0.5`, `sample, T 1, threshold 0.03`). `progress --modes
+sample:t500000,sample:th30000,sample:t500000:th30000` adds extra modes to the usual two
+(`argmax` and `sample` are always played and may be listed; the grammar is closed, ppm
+1 to 999999, and an explicit temperature 1 is refused). Each extra mode is played against
+the three scripted baselines (`random-legal@v1`, `actor-rule@v1`, `damage-aware@v1/v3`)
+and, with `--versus-run-dir`, against the other run's pair with BOTH sides sampling at
+the same temperature and threshold, on the same pairs, seats and seeds. Anchor and
+previous-generation matches keep their two modes. The matches are
+`<opponent>-sample[-t<ppm>][-th<ppm>]` (for example `run-sample-t500000-th30000`) and carry
+the optional `temperature_ppm` and `truncation` of the version 2 match (a minor change within
+version 2; a record without them keeps its bytes and hash); the Python reader recomputes each
+candidate policy id from the pair, the mode and the settings (ADR-023 section 1) and the
+command checks the other run's id too, so a record whose id is not its mode's is refused. Not
+with `--preview-ablation` or `--search-mode`; use a progress directory of its own for a
+generation already committed. Without `--modes` the files are the bytes they were.
+
+The printed summary (`play_mode_gap`), the dashboard ("Play-mode gap (argmax minus mode)")
+and the head-to-head show, for each baseline and for the cross-run head-to-head, the gap of
+every other mode to argmax on the same pairs: the mean over pairs of the argmax pair score
+minus the mode's pair score, with the pair-level bootstrap interval on a stream labelled
+`gap:<opponent>:argmax:<mode>`. It is derived on display and never stored, labelled
+"diagnostic: play-mode gap, conditional on the fixed validation plan", and is no test, claim
+or gate. Anchor and previous-generation rows say "both sides play the same mode; the
+play-mode gap is not read from them"; a version 1 record says "not available: version 1
+record".
+
+**A declared evaluation key (#1177).**
+`progress --evaluation-key KEY` replaces the run key in `progress-pairing/1` and
+`progress-seed/1` for every match of the evaluation (baselines, damage-aware, anchors,
+previous, `run-*`, the Preview ablation), so the pairs, candidate seats, battle seeds and
+baseline streams are a function of (KEY, validation teams) alone. Two runs evaluated with
+the same KEY on the same validation teams therefore play the same games in the same
+order, and their scores per pair can be paired (`stats.paired_differences`,
+`stats.pair_interval`); without the flag each run's own key keys its plan and two runs'
+baseline matches are unpaired. KEY is an id token (`[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`)
+and must differ from the evaluated run's own `run_key` (omit the flag to use it: one
+spelling per plan). Sampling labels are unchanged (seed, seat and policy id), and the
+bootstrap stream of the interval stays keyed by the run key. The same refusals apply,
+checked against the key's seeds: a progress seed equal to a seed of a committed plan of
+the run (and of the `--versus` run), a team in the newest `team-set.json`, more games
+than pairs. The record names the key in `plan.evaluation_key` and each stored game in
+`evaluation_key` (absent: the run key keyed the plan, so existing records keep their
+bytes); the readers recompute each seed from it. A committed generation is kept only for
+the same key (a lenient read for `report` and `replay`), the dashboard notes it, and the
+look log names it per match.
+
+**Another dataset's validation split (ADR-020 E-17.1).**
+`--eval-dataset-dir DIR --eval-dataset-hash HEX64` (both, or neither; `scripted-h2h`
+takes the same two flags) measures the generation on the validation split of a
+verified dataset other than the run's own, so both arms of an experiment are
+scored on the same held-out teams. The directory is read exactly as the run's own
+is (`readDataset`: manifest against the config, label set and engine, every record
+round-tripped through the engine and the validator) and its `datasetHash`
+(`packages/team-dataset/scripts/dataset-hash.ts`) must be the one given. Pairs,
+seeds and seats are the plan's as always (`progress-pairing/1`, `progress-seed/1`,
+every pair from both seats). Refused before any game, as for the run's own
+split: a team whose played-form hash is in the run's newest `team-set.json`, a
+progress seed equal to a seed of a committed plan, and more games than the
+dataset's validation pairs; and in addition a hash that differs from the dataset's,
+and the run's own training dataset passed through the option (leave it out then).
+The version 2 record names it in `teams.evaluation_dataset_hash` (absent: the run's
+own dataset, so existing records keep their bytes; `teams.dataset_hash` stays the
+run's own and the two never agree). A committed generation is kept only for the same
+dataset: a directory made on the run's own split is refused with the option, and
+the other way round, so use a progress directory per dataset. The dashboard says
+"Evaluation teams: the validation split of another verified dataset than the run's
+own", and the look is logged in the validation look log like any other. Scores on
+different datasets are not comparable; a held-out set from slice 3 of ADR-020 is
+used through this same option (only the validation split is read today; the
+evaluation-only split comes with that slice). `scripted-h2h` takes the same flags (renamed
+from `--dataset-dir/--dataset-hash` on purpose) but has no run of its own, so its record
+puts the given hash in `teams.dataset_hash`.
+
+**Every pair is played from both seats (ADR-017 erratum E2).** Validation pair
+`k` is two games, `2k` and `2k+1`: the candidate on p1 holding team `a` against
+the opponent on p2 holding `b`, then the opponent on p1 holding `a` against the
+candidate on p2 holding `b`. The teams stay on their seats and the policies
+swap, so the two games cancel the seat and the team advantage; both games use
+the same `progress-seed/1` battle seed (the pair index names it; the sampling
+draw still differs, because the seat is in its label). A match of `n` pairs has
+`2n` games, so `--games` and `--anchor-games` are even, and **the unit of
+analysis is the pair**. The pairs and seeds are the same for every opponent,
+mode and generation, so two generations are compared on the same plan. At most
+as many games per match as there are validation teams (214 for 214 teams: 107
+pairs); more is refused, never wrapped. The run's `team-set.json` must not hold
+a validation team, and no progress seed may equal a seed of a committed
+training plan; either refuses the command. The seed check runs at evaluation
+time against the plans committed then: a later generation's `plan.json` is not
+covered by an earlier record, and an evaluation of generation 0 sees no plans
+yet. The remaining risk is about 2^-128 per seed (the two derivations hash
+different purpose strings). A request above the pairs the validation split
+gives is refused before the worker starts, naming the limit.
+
+**Records.** A new evaluation writes a `ProgressEvaluationRecordV2`
+(`schema_version` 2, contract `progress-evaluation-record-2` beside the
+unchanged version 1). Its games name their pair (`game >> 1`, also an optional
+`pair` field of the stored game record, a minor change within v1, whose seed is
+then the pair's). The opponent variants are `baseline`, `previous`, `anchor`
+(`{kind, generation, policy_id, checkpoints}`) and `run`; `plan.anchor_games_per_match` is
+present exactly when anchor matches are, and `teams.pairs_used` is half the
+largest games per match. A version 1 record (one game per pair, the candidate
+alternating seats) stays readable as it is and is never rewritten or upgraded.
+A version 2 record carries no per-game Wilson interval: its games are not
+independent, and its printed summary and dashboard show the pair-level interval
+below (**The pair-level interval**). The replay pages for version 2 are a separate
+ticket (#951).
+
+**The pair-level interval (ADR-017 erratum E2 items 2 and 6; #948).** For a
+version 2 record the unit is the pair. A pair's score is the mean of its two game
+scores (0, 1/4, 1/2, 3/4, 1; a tie is half, a forfeit a scored loss for the side
+that forfeited), kept as an integer in half-games (0 to 4), and each pair counts
+once. The interval is a **percentile bootstrap over pairs** (the protocol's 6.1
+team-clustered bootstrap specialised to disjoint pairs, not the 6.3 block plan),
+in integers only: `B = 4000` resamples of `n` pairs with replacement, each
+summarised by its integer sum; the interval is the sorted sums at ranks
+`floor(B * 25 / 1000)` = 100 and `B - 1 - 100` (the 2.5% and 97.5% order
+statistics, a 95% interval), in parts per million, rounded outward. `B` and the
+rule are fixed in `progress/stats.py` and are not stored (the protocol's
+`B_boot` of 20,000 belongs to the sealed run; a progress view does not need it).
+The resampling stream is SHA-256 over `JCS({run_key, generation, label, purpose:
+"progress-bootstrap/1"})` used as `SHA-256(key || counter)` in 32-bit words with
+rejection (no modulo bias), where `label` names the statistic (`match:<id>`,
+`ablation:<baseline>:<variant>:<score|minus-learned>`); so the same record shows
+the same interval on every machine and every look, and two statistics do not
+share draws. `summary_of` returns, instead of the Wilson keys, `pairs`,
+`interval_low_ppm`, `interval_high_ppm` and an `interval` label ("pair-level
+percentile bootstrap, descriptive, conditional on the fixed validation plan"); a
+match against an anchor or the previous generation also returns `diff_mean_ppm`,
+`diff_low_ppm` and `diff_high_ppm`, the pair score minus 1/2 (the same resamples,
+shifted). The Preview ablation rows carry `low_ppm` and `high_ppm`, and the paired
+difference to the learned Preview its own interval over `d_k`
+(`paired_differences`). Intervals are **descriptive**: one evaluation shows many
+(every match, baseline, anchor and variant) with no multiplicity control, none is a
+test, a rating or a claim, and all are conditional on the fixed validation plan.
+Nothing is stored: the record keeps counts and game rows. Version 1 records keep
+the per-game Wilson interval, unchanged. Paired differences of the candidate
+against an anchor's own baseline matches (`d_k` = candidate minus anchor on the
+same baseline pairs) need the anchor to play the baselines in the same record;
+the record does not hold those matches yet, so only `paired_differences` (used for
+the ablation) exists, and the head-to-head `diff_*` is what anchors give today.
+
+**Team Preview ablation (#940).** `--preview-ablation` with
+`--generation G` (1 or more; not `--all`; no `--anchors` or `--previous-matches`)
+plays generation G's **Battle network** with three Team Previews instead of the
+usual matches: (i) its own learned Preview, (ii) a uniformly random Preview and
+(iii) generation 0's learned Preview, each in argmax against `random-legal@v1`
+and `actor-rule@v1`: six matches `preview-<variant>-<baseline>-argmax`
+(`learned`, `random`, `g0`), on the same validation pairs and seeds and from both
+seats as every other match. The random Preview is a uniform pick among the legal
+Preview choices the engine listed in the candidate's own request (no rule is
+written in the code), seeded per seat and game from the policy stream label
+(`random-preview@v1`, protocol D9); the worker is not asked for the Preview, and
+it never sees opponent information. Generation 0's Preview needs a worker of its
+own that holds that Preview and G's Battle. Use a progress directory of its own
+(`--progress-dir`): it holds one `g<NNNNNN>/` per generation like any other. The
+record is a `ProgressEvaluationRecordV2` whose matches carry an optional
+`candidate_preview` (`learned`, `random` or `generation` with its checkpoint id);
+a candidate's policy id is built from that Preview (`random-preview@v1` for the
+random one), and an earlier generation's Preview is checked against that
+generation's own records. The command prints, per baseline and variant, the mean
+pair score in parts per million and, for the random and the earlier Preview, the
+paired difference to the learned one on the same pairs: the mean of `d_k`
+(variant minus learned) and how many pairs were better, equal or worse. All
+integers, with the pair-level interval of the section above, conditional on the
+fixed validation plan. With 100 pairs a Preview matters only if
+the difference is clear of what the pair-to-pair spread allows: the counts of
+better and worse pairs are the first thing to look at. A progress view, never
+the Training gate.
+
+**Reading the numbers.**
+
+- The record stores counts. A **score** counts a tie as half a win:
+  `(wins + ties / 2) / games`. The command prints it, with its **Wilson 95%
+  interval** (version 1 records;
+  a version 2 record has the pair-level interval above), in parts per million (`score_ppm`, `wilson_low_ppm`,
+  `wilson_high_ppm`); the interval is derived, never stored. For a version 1
+  record at 100 games a score of 0.5 has an interval of about 0.40 to 0.60.
+- Every interval is **conditional on the fixed validation plan**: it describes
+  these validation teams under this pairing and these seeds, not the team
+  generator's whole distribution. That is a labelled deviation from protocol
+  6.2, which allows Wilson only for fresh team pairs from the generator (a
+  protocol erratum candidate). Within a match the games are independent given the
+  plan (version 1); across matches, modes and generations they share the plan on
+  purpose.
+- Looking at several generations is a sequence of looks: their intervals are not
+  simultaneous, and a difference between two generations is not a test result.
+- Every look at a validation result is logged. The validation teams are used
+  again at every look, so the result is a progress view the owner has looked at
+  many times: it is never cited as held-out evidence, a strength claim or a gate
+  result. The log is the sibling file `<run-dir>.progress.looks.jsonl` (for a
+  custom root, `<progress-dir>.looks.jsonl`), never inside the progress root or the
+  run. `progress`, `report` and `replay --progress-dir` each append one line
+  (run, generations, matches, game counts, command) under an exclusive lock when
+  they show a result; `inspect` shows none and writes none. Each line is the JCS
+  bytes of the entry with the SHA-256 of the line before (the first carries a
+  fixed genesis value), so a dropped, changed or reordered line is refused by
+  every reader and by the next append. The dashboard shows the number of looks
+  and lists the log's SHA-256 among its inputs.
+- A forfeit is a scored loss for the failing side, kept with its cause. A harness
+  incident (an unsupported candidate, an enumerator defect, a protocol error)
+  fails the whole evaluation: nothing is committed and the command exits
+  non-zero.
+- The pair trains against these two baselines, so a score against them is a
+  progress signal, not a held-out result. A score says how the pair did there,
+  not how strong it is.
+
+**Cost.** The evaluation runs one query per forward pass on CPU, with no
+batching. A measured run on the shared development machine (a 6-layer, width-256
+pair, while a training run used the CPU) took about 0.6 s per game and about 25 s
+of fixed start-up per command (verifying the generation, reading the dataset), so
+100 games in each of the 4 matches took about 5 minutes. Each anchor adds two matches of `--anchor-games` games (200 games: about 4
+minutes at 0.6 s per game, more while two networks answer). With the two previous-generation
+matches (600 games, from generation 1, `--previous-matches`) the same machine gives about
+6.5 minutes
+per generation: 48 games at generation 2 took 29 s (0.6 s per game) and a three-generation
+`--all` of 8 games per match took 2.5 minutes in all. The figure depends on the
+machine and on how long the games are. The damage-aware baseline asks the mechanics probe at
+every scored decision: measured on the same shared machine (load average 3 to 8)
+over 118 games per match (59 validation pairs, a stand-in candidate that plays the
+`actor-rule` choice, games of 11 turns on average), a damage-aware game took about 1.5 s
+on average and 3.9 s at the slowest (about 115 ms per decision), against about 0.17 s
+for an `actor-rule` game. A 200-game damage-aware match is then about 5 minutes at the mean
+and about 13 minutes at the slowest game, inside the 30-minute working budget; a pair that
+plays longer games costs more in proportion. Both modes together add about twice that. The measurement used a stand-in candidate; a learned pair that plays
+longer games costs more. The budget is checked after every game, so a single game that hangs
+is bounded by the per-decision latency budget, not by the match budget. The readers check that
+the records agree on one identity hash; the evaluation recomputes it from the reviewed records
+and the pinned engine when it plays.
+
+## 5. Teacher data for the cloning learner
+
+The cloning learner (ADR-019 track 1, `python -m areneon_ml.learner clone`) imitates
+the scripted baseline `damage-aware@v1` (ADR-018). `teacher-run.ts` plays that
+teacher and writes the one directory the learner needs: league Episodes of
+synthetic teams, a learner-ready `TrainingSet` whose behaviour policy is the
+teacher, and the teacher's identity. It is a teacher run of its own (its own
+`--run-key`), not a generation of a training run, and it needs no policy worker.
+
+```bash
+node packages/team-dataset/scripts/dataset-hash.ts --dir DATASET_DIR --format gen9championsvgc2026regmc   # the --dataset-hash value
+node packages/team-dataset/scripts/teacher-run.ts --run-key TEACHER-1 --format gen9championsvgc2026regmc \
+  --games 1500 --dataset DATASET_DIR --dataset-hash HEX64 --game-processes 8 --out .tmp/teacher/TEACHER-1
+```
+
+- **Who plays.** `--games N` are teacher-against-teacher games: both seats are the
+  teacher and both seats' Episodes train (2 Episodes per game). `--random-games` and
+  `--actor-rule-games` add games against `random-legal@v1` or `actor-rule@v1` for
+  diversity: the teacher takes one seat (it alternates), only its seat loads, and the
+  baseline seat's Episode is kept in `episodes/` but not loaded (the loader would refuse it); so "every Episode of the run" loads only in a run without baseline games. The other seat's policy
+  id is always in the Episode's collection record (`opponent_policy_id`).
+- **Teams.** From the dataset's dev and training records through the loop's own
+  `datasetTeamPool` (validation never; the dataset hash must match). Without
+  `--dataset` the interim fixture pool is used (tests, smoke runs).
+  `--excluded-abilities` defaults to `Illusion`, as the committed run configs do.
+- **Seeds.** `league-seed/1` generation 1 under the teacher run's key: the same key,
+  pool and commit give the same bytes, whatever `--game-processes` is (each process
+  plays the games `g` with `g mod N = i`). The battle seed is in `plan.json` and in each
+  Episode's `collection.seed` (the A1 Episode contract requires it); no
+  `TrainingExample` carries a seed or a draw.
+- **Exploration.** `--epsilon-ppm` (ADR-018 Q5, training use only; default 0) makes the
+  teacher play a random candidate with that chance. It is another baseline identity and
+  the policy id becomes `damage-aware@v1-eps<ppm>`.
+- **Budget.** `--battle-ms` and `--preview-ms` (default 30,000) are the teacher's
+  per-decision limit; an overrun, or any failure of the teacher, is a harness incident
+  and fails the run (exit 1, nothing is written under `--out`). The teacher's integer
+  counts (decisions, scored decisions, probe queries and runs, `unsupported_queries`,
+  `reader_fallbacks`, `assumed_set_fallbacks`, `epsilon_plays`, `probe_refusals`), per game and summed, are
+  in `teacher.json` with the baseline identity hash and the budget, so a teacher drifting
+  towards `actor-rule` is visible. A speed order the probe cannot state (an action that
+  queues more than a move, a fractional-priority item) is counted as `unsupported` and
+  scores no discount, as ADR-018 says. Any other `MechanicsProbeError` of a query the actor built (a declared state the engine does not take; not a config for another format, which is a defect of the run) never ends a game: that request is answered by the `actor-rule` candidate and counted in `probe_refusals` (a high rate means the teacher plays like `actor-rule`; the same count is in a league run's `baselines` counts, written only when above 0). A public status contradicts an unrevealed assumed ability that would block it (Limber on a paralysed Pokemon), so the next ability of the record's order is assumed instead (found by public-main-004, game 604). The probe queries of that check add to `queries` and `probe_runs`. A probe result of kind `refused` (an invalid set the actor built) is still a defect and fails the run. The probes' results for queries they used to answer are unchanged and `MECHANICS_ADAPTER_FORMAT` is deliberately not bumped (only states they used to refuse are now declared), so the baseline identity hash stays the same.
+
+The directory (built beside `--out` and renamed into place at the end):
+
+| File | Content |
+|---|---|
+| `episodes/<hash>.json` | every played seat's Episode (league collection, `run_id` the key) |
+| `stream.jsonl`, `training-set.json` | the teacher's examples and their `TrainingSet` (`learner_ready`, `synthetic`, `behaviour_policy_id` the teacher) |
+| `teacher.json` | (beside the plan; also `teacher_identity_hash` in `run.json`) policy id, baseline identity hash, epsilon, budget, counts |
+| `plan.json`, `run.json` | the plan (harness seeds, owner only) and the game rows, hashes and dataset hash |
+| `version-manifest.json` | `showdown_commit`, `format_id`, `regulation`, `ruleset_hash`, `format_rules_hash` |
+
+The printed line carries `training_set_hash` (SHA-256 of the TrainingSet's JCS bytes):
+that is `CloneRunConfig.teacher.training_set_hash`, with `teacher.behaviour_policy_id`
+the printed `teacher_policy_id`. Then:
+
+```bash
+.venv/bin/python -m areneon_ml.learner clone --config CLONE.json --stream-dir .tmp/teacher/TEACHER-1 \
+  --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --version-manifest .tmp/teacher/TEACHER-1/version-manifest.json --out .tmp/clone/CLONE-1
+```
+
+**Cost.** Measured on the shared development machine (CPU, one process, the fixtures
+dataset, while a validation evaluation ran): about 2.3 s per teacher-against-teacher
+game (5 to 12 turns, about 11 decisions per seat, so about 11 examples per Episode)
+and about 3 s of start-up. 12 games took 31 s in one process and 11 s with 4 game
+processes, byte-identical. So 1,500 games (3,000 Episodes, about 33,000 examples) take
+about 1 hour in one process and about 10 minutes with 8; the real dataset's pool load
+adds to the start-up. Memory grows with the number of Episodes held (the same as a
+generation of that many games).
+
+### Situation weights in the clone loss and `clone-eval` (ADR-010 erratum A13)
+
+A clone of a scripted teacher learns rare situations poorly under the plain mean cross-entropy
+(the P4b clone repeats Protect after a Protect more than its teacher). `clone.situation_weights
+{streak_ppm, threatened_ppm?}` in the `CloneRunConfig` gives a Battle decision a larger share of
+the gradient: `streak` (a living own active with a Protect streak and a stalling move offered),
+`threatened` (A11.2's flag, only with `threatened_ppm`) or `other` (weight 1,000,000). The loss is
+`mean((w_i / w_bar) * CE_i)` with `w_bar` the mean weight over the Battle training part, computed
+once, so the mean factor is 1 and the learning rate keeps its meaning; the shuffle, minibatches,
+epochs and optimiser steps are those of a clone without the block. Without the block nothing
+changes. `streak_ppm` needs the encoder option `recent_history`, `threatened_ppm` a feature set
+with threat rows. `clone-report.json` then adds, for the Battle role, the weights, `weight_mean_ppm`
+and per-group tables of the training and held-back parts (unweighted loss, top-1, chance, and for
+`streak` how often the teacher and the clone choose a stalling move); `epoch_loss` is the weighted
+objective.
+
+```bash
+.venv/bin/python -m areneon_ml.learner clone-eval --clone-dir .tmp/clone/CLONE-1 \
+  --stream-dir .tmp/teacher/TEACHER-1 \
+  --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json [--out table.json]
+```
+
+`clone-eval` prints the same group table for any existing clone (CPU, nothing of the clone changes;
+the held-back part is the one the clone's own holdout key chooses), so an earlier clone can be
+measured on the same footing.
+
+### Binding a clone made before the provenance binding
+
+A clone directory written before #853 has no `provenance.json`, and `import-clone` refuses it.
+Bind it once, in place:
+
+```bash
+.venv/bin/python -m areneon_ml.learner bind --clone-dir .tmp/clone/CLONE-1
+```
+
+The command first verifies what the cloning run and `import-clone` require (a clone record per
+role named by its checkpoint id, each checkpoint hashing to its record's id, `sources.json`
+mapping each teacher set to `[]`, the clone state agreeing with the records) and writes
+`provenance.json` only if all of it holds. Any mismatch exits 3 and writes nothing; rerunning on a
+bound directory is a no-op; a different existing binding is never overwritten.
+
+### Starting a run from the cloned pair (`warm_start`)
+
+A run config may declare `"warm_start": {"preview": "<id>", "battle": "<id>"}` (the checkpoint
+ids the cloning run printed under `checkpoints`; ADR-010 erratum A2). Generation 0 is then that
+pair, frozen as it is with no learner step, instead of the seeded random pair; generation 1
+plays it. Bring the pair into the run directory first, from the local clone output (nothing is
+fetched):
+
+```bash
+.venv/bin/python -m areneon_ml.loop import-clone --clone-dir .tmp/clone/CLONE-1 --run-dir .tmp/runs/RUN-1
+```
+
+That copies the two checkpoints into `RUN-1/checkpoints/` and the two clone records into
+`RUN-1/warm-start/records/`; running it again is a no-op, and it never replaces a record with
+different bytes. `loop run` then checks, before generation 0, that each checkpoint hashes to its
+id, holds the network of its role and was made for the run's engine-data table, encoder version
+and `model` section (its bytes must re-serialise as themselves), and that its record is a
+clone record (a teacher training set, no parent, synthetic) for the run's format. Anything else
+stops the run with exit 3. The `model` section of the run config must be the one the cloning
+run used. The warm start is part of the run config hash, so it is a new `run_key`.
+
+The learner's Adam moments and generator start fresh at generation 1 (the supervised phase's
+optimiser state is not carried over). Generation 0 stores the clone records as they are (a
+checkpoint has one record), so `loop provenance` lists them and maps the teacher set to `[]`:
+`independent` then reports two warm-started runs that share a teacher set as not independent,
+and runs with different teacher sets, or none, as independent (ADR-019 section 6).
+
+#### Battle-only warm start
+
+`"warm_start": {"battle": "<id>"}` warm-starts the Battle network alone (#1165). Use it when the
+teacher's Team Preview choice is a single fixed one (`damage-aware@v1` plays the `actor-rule`
+candidate there), so a cloned Preview would start almost deterministic and the KL anchor would
+hold it there. Import only the Battle half:
+
+```bash
+.venv/bin/python -m areneon_ml.loop import-clone --clone-dir .tmp/clone/CLONE-1 --run-dir .tmp/runs/RUN-1 --roles battle
+```
+
+Preview then starts from the seeded init of `seeds.init_preview`, the same weights as a scratch
+run's generation 0, and its generation 0 record is an ordinary one (no training set, no parent).
+`ppo.value_warmup` and `ppo.anchor` act on the Battle role only: Preview's first update is a
+plain PPO update, and `train-report.json` carries `value_warmup`, `anchor_kl` and
+`anchor_beta_micro` for `battle` alone. The Battle lineage names the clone; from generation 1 both
+roles descend from it through the games it played. A both-role or absent `warm_start` is read and
+hashed exactly as before.
+
+### Warming up the value head first (`ppo.value_warmup`)
+
+A cloned pair has a trained policy and an untrained value head, so the first advantage estimates
+of a PPO update would be noise and the first updates could undo the clone. A warm-started run may
+declare `"ppo": {..., "value_warmup": {"generations": N}}` (integer, at least 1; ADR-019 section 4,
+#1111; the reader refuses it without `warm_start`). Learner updates 1 to N (generation 1 up to
+generation N) then train the value head only, on the cloned pair's own rollouts; update N + 1 and
+every later one is normal PPO.
+
+- **Frozen:** every parameter of both networks outside the value head (`value.*`), the shared
+  transformer trunk included. The cloned policy's outputs are therefore byte-identical through the
+  warm-up; the checkpoints of generations 1 to N differ from generation 0's in value-head tensors
+  only.
+- **Loss and optimiser:** the value error alone (`value_coef` only rescales it, so it is not
+  applied), minibatches and epochs as configured, `target_kl_micro` not applied (the policy does
+  not move). The same Adam optimiser steps, and it skips a parameter that has no gradient, so the
+  frozen parameters get no moments during the warm-up: their Adam state first appears at update
+  N + 1. The value head's moments carry on into PPO.
+- **Schedule:** `learning_rate_schedule` counts the warm-up updates in its update index.
+- **Records:** `train-report.json` marks each role `"value_warmup": true` on a warm-up update only,
+  and the learner-state sidecar's `ppo` block carries the setting (the sidecar of a run without it
+  is unchanged). A run without the field keeps every hash and file. It is a new `run_key`.
+- **Resume:** the warm-up position is the learner generation counter, which a resume restores, so
+  a run killed inside or after the warm-up reaches the same learner-state hashes.
+- **With the KL anchor (#968):** the anchor measures divergence from the cloned policy; during the
+  warm-up the policy does not move, so it is inactive, and it acts from update N + 1 (see the next
+  section).
+
+### Staying close to the cloned pair: the KL anchor (`ppo.anchor`)
+
+A warm-started run may add a penalty for drifting from the cloned pair early and let it fade:
+`"ppo": {..., "anchor": {"kl_micro": 100000, "schedule": {"kind": "linear", "final_micro": 0,
+"generations": 10}}}` (ADR-019 section 4, ADR-010 erratum A2 item 3, #968; the reader refuses it
+without `warm_start`; `kl_micro` 1 to 100,000,000, the schedule is `constant` or `linear` with
+`final_micro` 0 to 100,000,000 and `generations` at least 1). Choosing the values is the
+experiment's job, not this document's.
+
+- **Loss:** per decision, `beta * KL(pi_theta || pi_anchor)` is added to the PPO loss, both
+  policies being the softmax over the real candidates of that decision (padding masked), averaged
+  over the minibatch with the other terms. `pi_anchor` is the warm-start pair itself, loaded from
+  the run's checkpoint store (the declared ids, checked as at generation 0) and never trained; its
+  log-probabilities are computed once per generation per role from its frozen weights with no
+  gradient, like the behaviour policy's. Both roles alike.
+- **Beta:** `kl_micro` for a constant schedule; for a linear one, with `t` the anchor update index
+  from 0, `beta(t) = kl_micro + trunc((final_micro - kl_micro) * min(t, generations) / generations)`
+  in exact integers (the rule of `learning_rate_schedule`, truncating toward zero), so update
+  `generations` and every later one use exactly `final_micro` (0 releases the policy completely;
+  the KL is still reported).
+- **With `value_warmup` N:** the policy is frozen for updates 0 to N-1, so the anchor is inactive
+  there (beta 0, KL 0, no anchor pass). `t` counts from the first POLICY update: update `u` >= N
+  uses `beta(u - N)`, so the decay is not spent while nothing moves (the learning-rate schedule,
+  by contrast, counts the warm-up updates). Without a warm-up `t` is the update index.
+- **Records:** `train-report.json` gains, per role and only when the anchor is set,
+  `anchor_kl` (mean KL over the role's minibatches, the update's own, measured before each step)
+  and `anchor_beta_micro` (the beta that update used). The learner-state sidecar records
+  `anchor_beta_micro` (the newest update's beta) only when set, and a restore refuses a sidecar
+  whose beta is not the schedule's. The dashboard shows an "Anchor KL" chart beside entropy and
+  approximate KL when the reports carry it. A run without the field keeps every hash and file. It
+  is a new `run_key`.
+- **Resume:** nothing is stored beyond the counter; the anchor pair is loaded from the store again
+  at every start, so a run killed anywhere reaches the same learner-state hashes.
+- **Threatened decisions (ADR-010 erratum A11.2):** `ppo.anchor.threatened {kl_micro, schedule}`
+  gives the decisions that are Threatened their own beta (the anchor's own `kl_micro`, which may
+  then be 0, weighs every other decision). A Battle decision is Threatened when some living own
+  active slot of its request is Threatened under the diagnostic's definition (`situation.ts`),
+  read from the example's `threats`, `speeds` and `foe_priorities` rows, so the run needs
+  `candidate_features` of `probe-damage/2` or `probe-outcome/1`. The report gains
+  `anchor_threatened_steps`, `anchor_kl_threatened` and `anchor_threatened_beta_micro` (Battle
+  role), the sidecar `anchor_threatened_beta_micro`.
+- **Play temperature (ADR-023):** the amendment that computes the KL between the tempered trained
+  and tempered anchor policies applies to a run that declares `generation.play`; that field is not
+  in the run config yet, so this slice uses temperature 1 throughout, and the run that adds it
+  carries the combination.
+
+### Mixing the teacher into PPO: `ppo.imitation`
+
+A Battle-only warm run may add a supervised term on the fixed states of the scripted teacher's
+`TrainingSet` (ADR-010 erratum A11.3, #1367): `"ppo": {..., "imitation": {"training_set_hash":
+"<64 hex>", "coef_micro": 100000, "share_ppm": 250000, "schedule": {"kind": "constant"}}}`. The
+reader refuses it without `warm_start`; a population takes it (below). `training_set_hash` is the SHA-256
+of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_micro` is lambda_im
+(1 to 100,000,000), `share_ppm` the teacher steps of an update as a share of its Battle steps, and
+`schedule` is the anchor's (`constant` or `linear` to a final that may be 0).
+
+- **Import first (nothing is fetched):** `python -m areneon_ml.loop import-teacher --stream-dir D
+  --run-dir R` copies `D/stream.jsonl` and `D/training-set.json` into `R/teacher/<hash>/`. It
+  checks the stream against the manifest, refuses a manifest that is not synthetic, not
+  `learner_ready` or played by a learned `policy:` id, refuses a hash other than the run config's
+  `ppo.imitation.training_set_hash` (once `R/run-config.json` exists), never replaces a file with
+  other bytes and does nothing when run again. The run holds the directory lock, so import before
+  starting the run.
+- **Read:** on first use the learner checks the stream through the stream reader with its
+  manifest and encodes every example once (dropping the tensors), so any refusal above, and any
+  example the run's encoder refuses (a feature set the run does not read, rows missing), is a
+  `LearnerDataError` (exit 3) at the first update. Only the byte offsets of the Battle examples
+  are kept; each update encodes just the K examples it draws and drops them, so memory is bounded
+  by K, not by the set's size. The teacher's Team Preview examples are not used.
+- **Marker (#1501):** the check and encode above is minutes for a large stream (931 s, about 15
+  minutes, for the 2.58 GB IM1 set at a machine load of 18 to 23), and a queue that starts one
+  driver process per generation paid it at every generation. A pass that returned now writes
+  `R/teacher/<hash>/verified-<64 hex>.json` beside the stream: the Battle offsets, a self-hash and
+  the key (the manifest hash, the stream size, each role's encoder version and engine-data hash, a
+  hash of every source file under `areneon_ml`, `areneon_contracts` and the contract schemas as it
+  was when the process started, and the versions of the libraries the check runs on). A process that
+  starts with a matching marker skips the line checks and the encode pass and keeps ONE check: the
+  SHA-256 of the whole stream against the manifest's. That read happens at every start: about 2 s
+  warm for 2.58 GB. Cold, if the read ran as slowly as the 6.6 MB/s seen after a reboot during the
+  old pass, it would be about 6.5 minutes; that is an upper bound and never worse than the old
+  pass, which read the file at least as often and parsed it as well. Any change under `areneon_ml`,
+  `areneon_contracts` or the contract schemas (any commit that touches them) costs one
+  re-verification, a full pass, per run directory, because the code identity is in the key; the
+  markers of older code stay beside the new one (under 1 MB each) and are never read. A marker is a
+  cache: no generation file, checkpoint, learner state or hash depends on it, and deleting it costs
+  one pass. An absent, damaged or foreign marker, or a stream that fails the digest, runs the old
+  pass with its own refusals. `import-teacher` writes none (it has no run encoders), so each run
+  directory pays one pass. **Documented follow-up, not built:** an optional fast path that trusts
+  the stream's size, mtime and inode and skips the SHA-256 would save the 2 s (cold: up to minutes)
+  per start, at the price of not noticing an in-place edit that restores the mtime or silent bit rot.
+- **Loss:** `lambda_im(t) * mean(-log pi_theta(teacher choice))` over the minibatch's teacher
+  steps, the softmax over each example's real candidates at the run's play temperature, no clip and
+  no value term. K = floor(`share_ppm` * N_battle / 10^6) steps per update (capped at the set's
+  size) are drawn without replacement by a generator of their own, seeded from the learner seed,
+  the update index and the purpose `imitation/1`, shuffled per epoch and spread over the Battle
+  minibatches; the learner's main generator is untouched, so a run without the block and the
+  Preview role keep their orders. Off during `ppo.value_warmup` (the policy is frozen); `t`
+  counts from the first policy update, as the anchor's does. Under `shared_trunk` its gradient
+  reaches the shared trunk.
+- **Records:** `train-report.json`, Battle role, only with the block: `imitation_steps`,
+  `imitation_coef_micro` (0 on a warm-up update), `imitation_ce_before` and `imitation_ce_after`
+  (mean cross-entropy over the drawn steps at the frozen weights and after the epochs) and
+  `imitation_top1_ppm` (agreement with the teacher after the epochs). The sidecar records
+  `imitation_coef_micro` for a linear schedule only; a restore refuses one that is not the
+  schedule's.
+- **Provenance (C6):** from generation 1 each checkpoint record lists the teacher set in
+  `training_set_hashes` (with the PPO set), and the sources registry maps it to `[]`, an outside
+  behaviour-cloning source, exactly as a warm start's teacher set. Two runs that read one teacher
+  set are therefore not independent; `L2` must use its own teacher run.
+- **In a population (#1437):** the same block works with a `population` config. Run
+  `import-teacher` once on the run directory; the population driver indexes that one stream and
+  every member's Battle update draws its K steps from it with the member's own learner seed (its
+  `population-seed/1` draw, or the new seed a copy takes), so a member's draws depend on its seed
+  and the update index alone, never on scheduling, start slots or game processes. A seed of 2^53
+  or more enters the draw's preimage as its decimal string (a single run's seed is below that and
+  keeps its bytes). Each member's `train-report.json` and sidecar carry the keys above, and each
+  member's records list the teacher set beside the member's own stream, mapped to `[]` in the
+  sources registry like a single run's, so `provenance` / `classify` see it in every member.
+
+### Predicting the foe's next move: `aux_move_head` and `ppo.aux_moves`
+
+A training-only head that shapes the Battle trunk toward the threats an opponent can still show
+(ADR-010 erratum A12.2, #1384): `"model": {"options": {"aux_move_head": true}}` and `"ppo":
+{..., "aux_moves": {"coef_micro": 50000}}`. The two come together: the reader refuses the term
+without the head and the head without the term in a run config (a clone config may hold the head
+alone; a clone trains no head). It is a new run from generation 0; checkpoints carry format `"2"`.
+
+- **Head:** `aux_moves.*` (Linear d to d, GELU, Linear d to the move vocabulary) on each opponent
+  token's final trunk output, built last, so a seeded network's other weights, logits and value are
+  those of the network without it (a clone with the head has the clone's policy tensors byte for
+  byte). `forward` never computes it; the learner calls `forward_aux`. The worker, the scorer and
+  `encoder_version` are untouched: no play-time cost.
+- **Labels (`learner/aux_moves.py`)** come from the player's own channel only. At each Battle step
+  the reduced state lists each opponent entry's revealed moves; the label of (step, entry) is the
+  set of moves it first reveals at the first later step where that set grew. Masked, never a
+  negative: no later reveal (moves shown only after the last decision included), the entry
+  Transformed at the step or before the reveal (or its list shrank in between: Transform or
+  Illusion ended), Struggle, and phantom entries.
+- **Loss:** `coef * mean` over the minibatch's unmasked targets of the cross-entropy of a softmax
+  over the move vocabulary (already revealed moves and the two reserved indices masked) against
+  the uniform distribution over the label set. The gradient reaches the shared trunk. During
+  `ppo.value_warmup` the trunk is frozen and the head trains with the value head.
+- **Records:** `train-report.json`, Battle role, only with the block: `aux_moves_steps`
+  (unmasked targets of the update's table, counted once), `aux_moves_masked` (the opponent entries
+  of the table's decisions with no label: no later reveal, Transformed or shrunk list, so the masked
+  share is masked / (steps + masked)), `aux_moves_loss` and `aux_moves_top1` (mean
+  cross-entropy and the share whose best unmasked move is in the label, over the minibatches'
+  targets of every epoch, so a different denominator from `aux_moves_steps`, measured before each
+  step). The sidecar needs no key (the `ppo` block and the model
+  options are in it).
+- **Cost:** one small MLP on at most six tokens a step. Measured on the tiny test network
+  (CPU, one thread, shared machine): about +9% learner time per generation; at a real size the
+  trunk dominates and the erratum expects under 5%.
+
+### Keeping every move alive: `ppo.uniform_kl`
+
+A zero-avoiding term (ADR-010 erratum A14.1, #1433), `"ppo": {..., "uniform_kl": {"coef_micro":
+10000, "schedule": {"kind": "constant"}}}` (`coef_micro` 1 to 1,000,000; the schedule is the
+anchor's: `constant`, or `linear` to a final that may be 0). It acts on any run (no warm start) and
+a config that carries it is a new run from generation 0. Without the block every byte, report and
+hash is today's.
+
+- **Term:** the Battle loss gains `lambda(t) * mean KL(u || pi_theta)` over the decisions with at
+  least two non-pending candidates, where `u` is uniform on the NON-PENDING real candidates and
+  `pi_theta` the softmax over ALL real candidates (pending ones stay in the normaliser) at the play
+  temperature (`generation.play`). It equals `-ln n - (1/n) sum ln pi_i` over the support, and its
+  logit gradient is `lambda (pi_k - 1/n)` on the support and `lambda pi_k` on a pending candidate. It
+  is the inclusive direction: unlike the entropy bonus (whose push vanishes on a candidate near
+  zero) it keeps lifting a situational move such as Encore. A pending candidate is left out of the
+  target because its legality depends on hidden information. No clip (the gradient is bounded by
+  lambda). Joint candidates are the network's candidates: a non-product set (target rules, Mega once
+  a side) is not exactly uniform per slot.
+- **Schedule:** `t` counts POLICY updates as the anchor's index does: during `ppo.value_warmup`
+  (policy frozen) the term is off (lambda 0) and update `u` >= N uses `t = u - N`. It composes with
+  the A11 anchor and the entropy bonus (all three are summed, none couples them), with a minibatch
+  chunked by `--learner-micro-batch` (each chunk is weighted by its share of the minibatch's
+  decisions with a term, so the gradients equal the single pass) and with `shared_trunk` (its gradient
+  reaches the shared trunk).
+- **Records:** `train-report.json`, Battle role, only with the block: `uniform_kl` (mean over the
+  minibatch decisions with a term, measured before each step, 0.0 with none), `uniform_kl_coef_micro`
+  (this update's lambda, 0 on a warm-up update), `uniform_kl_steps` (the table's decisions with a
+  term, 0 on a warm-up update) and `uniform_floor_ppm` (the share of support candidates whose
+  probability is below `1/(100 n)` at the frozen weights, one extra no-gradient forward pass per
+  generation; 0 on a warm-up update). The sidecar records `uniform_kl_coef_micro` only for a linear
+  schedule and `restore_state` refuses one that is not the schedule's. The dashboard reader takes
+  the four keys as optional and together.
+
+### Predicting each foe's next action, item and ability: `aux_opponent_heads` and `ppo.aux_opponent`
+
+Three training-only heads that shape the Battle trunk toward what an opponent will do and show
+(ADR-010 erratum A14.2, #1434): `"model": {"options": {"aux_opponent_heads": true}}` and `"ppo":
+{..., "aux_opponent": {"action_micro": 50000, "item_micro": 25000, "ability_micro": 25000}}`. At
+least one key, each 1 to 1,000,000; a head without a key has no term and no labels are read for it.
+The block and the option come together in a run config (a clone config may hold the heads alone; a
+clone trains none). It is a new run from generation 0; checkpoints carry format `"2"`. It composes
+with `aux_move_head` (A12.2), `shared_trunk` and the value warm-up.
+
+- **Heads:** `aux_action.*` (Linear d to d, GELU, Linear d to the move vocabulary plus one SWITCH
+  index, the last), `aux_item.*` and `aux_ability.*` on each opponent token's trunk output, built
+  last (after `aux_moves`), so a seeded network's other weights, logits and value are those of the
+  network without them (a clone with the heads has the clone's policy tensors byte for byte).
+  `forward` never computes them; the learner calls `forward_opponent`, which applies each head to
+  the target rows only. The worker, the scorer and `encoder_version` are untouched.
+- **Labels (`learner/aux_opponent.py`)** come from the player's own channel only, never from the
+  opponent's team, the omniscient log or a verdict. *Action:* at a move request, for each living
+  opponent entry in an active position, the first event of that position between this request and
+  the next Battle request (cut at the first `|turn|`) is the label: a switch before any move or
+  `cant` line is SWITCH, a move line with no `[from]` tag is that move; masked: a `[from]lockedmove`
+  line, `cant`, Struggle, a faint, a drag, a switch after a move (Eject Button), no event, a
+  `replace` of the position anywhere in the game; a move with another `[from]` tag (a call) is
+  skipped. The last Battle decision has no later request in the stream, so no window and no label
+  (the stream carries no channel tail). *Item and ability:* for each non-phantom entry whose item
+  (ability) the reducer does not show, the first own reveal later in the game (`-enditem`, `-item`
+  with no `[from]` or Frisk, a `[from] item:` line without `[of]`, `-mega` for the stone; `-ability`
+  without `[from]`/`[of]`, a `[from] ability:` line without `[of]`, the Frisk holder); masked: a
+  transfer, copy or change first (`-item` with another `[from]`, a silent `-enditem`, `-ability`
+  with `[from]`/`[of]`, `-endability`, Skill Swap, Neutralizing Gas), Mega Evolution (ability), a
+  reveal while Transformed (ability), an Illusion `replace` anywhere (both heads), a nickname two
+  entries share, an id the vocabulary lacks, no later reveal. No negative is ever taken from
+  absence. Targets and the Pokemon switched in are not predicted.
+- **Loss:** per head, `coef * mean` over the minibatch's unmasked targets of the cross-entropy of a
+  softmax over the head's vocabulary (reserved indices masked) against the label. The gradient
+  reaches the shared trunk. During `ppo.value_warmup` the trunk is frozen and the heads train with
+  the value head (`WARMUP_PREFIXES`). Micro-batching scales each head's term by its own target
+  share, so the chunked gradients equal the single pass.
+- **Records:** `train-report.json`, Battle role, only for the heads with a coefficient, four keys
+  each (the dashboard reader's optional keys, together per head): `aux_<head>_steps` (unmasked
+  targets of the update's table), `aux_<head>_masked` (units with no label), `aux_<head>_loss`
+  and `aux_<head>_top1` (mean cross-entropy and the share whose best unmasked index is the label,
+  over the minibatches' targets of every epoch, measured before each step).
+- **Cost:** three small MLPs on the target rows only. Measured on the tiny test network (CPU, one
+  thread, shared machine): about +22% learner time per generation (all three heads, vocabularies
+  large against the tiny width); at a real size the trunk dominates (the erratum expects a few
+  percent). Label building is linear in the channel length and runs in the loader workers.
+
+## 6. Your own teams as a test set: the private test (owner only)
+
+The private test (ADR-015 erratum E1, item 2) measures one frozen pair on your own teams, from
+both seats, with nothing trained and nothing but counts and scores written. Run it in your own
+terminal (a plain terminal or tmux). It refuses, with no override, when `CLAUDECODE` or
+`AI_AGENT` is set, unless stdin, stdout and stderr are terminals and `/dev/tty` opens: an
+agent session cannot run it, and an agent never runs it on real teams.
+
+```bash
+mkdir -m 700 private-data/tests      # the output root: existing, mode 0700, a private-data path segment
+.venv/bin/python -m areneon_ml.loop private-test \
+  --run-dir RUN_DIR --generation G --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --out-root private-data/tests --source staging --worker-python .venv/bin/python \
+  [--teams-dir private-data/teams] [--max-pairs N] [--damage-aware [--damage-aware-budget-minutes M]] \
+  [--opponent-run-dir OTHER_RUN --opponent-generation H] [--salt-file NAME]
+```
+
+- **Who plays.** The run's committed generation G (its manifest is verified, read-only, as the
+  progress evaluation reads it): the frozen pair in `sample` and in `argmax` mode against
+  `random-legal@v1` and `actor-rule@v1`, plus `damage-aware@v1` with `--damage-aware` (the same
+  wall-clock budget rule as the progress evaluation) and another committed pair with
+  `--opponent-run-dir` and `--opponent-generation` (sample against sample, argmax against argmax).
+  One policy query at a time, on CPU. A policy failure is a scored loss with its cause.
+- **Team source.** `--source staging` reads `--teams-dir` (default `private-data/teams`) through
+  `PasteDirectorySource`; it has no hold-out flag, so only a pair with no private ancestry may be
+  tested on it. `--source snapshot --snapshot-hash H [--snapshots-dir DIR] --subset all|holdout`
+  reads the pinned snapshot's verified local copy (`private-data/snapshots/H/`) through the one
+  snapshot check, and takes its active records (`all`) or only its hold-out records (`holdout`).
+  `--source dataset` plays the validation split of the run's public team dataset (the run config's
+  `team_dataset`; the record is still `private` when the pair or the opponent is). Each team goes
+  through `importPaste` and `validateTeam`; a refusal is a code and the 1-based position of the
+  team in the source's order (staging: file name order), never validator text.
+- **Pair with private ancestry.** If a checkpoint record of the pair (or of the opponent pair) is
+  `private`, the test is refused unless the source is a snapshot's `holdout` subset or the public
+  dataset. The staged directory and a snapshot's `all` are refused. (Producing a private-ancestry
+  checkpoint is a later ticket of Epic #1058; this is the rule it will meet.)
+- **Plan.** The teams are ordered by HMAC-SHA256 under a per-test 256-bit salt
+  (`private-test-pairing/1`) and cut into disjoint pairs; every pair is played from both seats
+  with one battle seed (`private-test-seed/1`, keyed by the same salt, so no seed is shared with
+  `league-seed/1` or `progress-seed/1`). All disjoint pairs are played unless `--max-pairs` limits
+  them: N teams give N/2 pairs and N games per opponent and mode, so a small subset (the hold-out
+  one) has wide intervals. The teams stay on their seats and the policies swap between the two
+  games of a pair. The `all-pairs` plan of the ticket (every unordered pair, bootstrap over teams)
+  is not built. A run that fails after the salt was written leaves an unused salt file in the root. The salt is written once to
+  `private-test-salt-<id>.key` (mode 0600) in the output root; repeat a test with
+  `--salt-file private-test-salt-<id>.key` and the same inputs and you get the same record bytes.
+  Another salt gives another commitment and another pairing. Delete the salt file only when you
+  do not need to repeat the test.
+- **What it prints and writes.** Standard output is one line: the label `private test set; not
+  the Training gate; not validation`, the record's file name and hash, the number of looks, the
+  test set's commitment (SHA-256 of `{salt, sorted canonical team hashes}`, so the set is named
+  without a team), the team and pair counts, and per match the games, wins, ties, losses, forfeits
+  by side and cause, the pair-score sum, the mean score and a 95% percentile bootstrap interval
+  over the pairs, in parts per million (derived from the record alone; descriptive, never a
+  test or a claim). Under the output root it writes exactly three kinds of file: the
+  `PrivateTestRecord` (`private-test-<hash>.json`, `data_class: private`, integers only: counts,
+  no team, species, team hash, file name or seed), the salt file, and the look log
+  `private-test.looks.jsonl` (a hash-chained line per look, as the validation look log). It
+  writes no game record, omniscient log, Episode, replay or dashboard page, and never overwrites a
+  file. A private record is never committed (the data-class guard refuses it) and is never an
+  input to a gate candidate choice, a registered plan or a public run.
+- **Failure.** Every failure shows one fixed line, `private-test: <code>` and, for a team, a
+  position (`usage`, `private_pair_source`, `team_import_failed 7`, `team_invalid 7`,
+  `snapshot_unverified`, `worker_failed`, `play_failed`, ...); exit 2 for usage, 3 for a
+  refusal of the guard, the root, the run or the record, 4 for a failure of the simulator side.
+  Nothing else is shown, so a team never reaches a terminal log.
+
+## 7. Two scripted baselines against each other: the scripted head-to-head
+
+The scripted head-to-head (ADR-025 section 13) plays one scripted baseline against another on the
+validation pairs of a team dataset, each pair from both seats, with no learned policy and no worker.
+It is the harness of the `damage-aware@v2` against `damage-aware@v1` experiment; it is a progress
+view on validation teams, never the Training gate.
+
+```bash
+python -m areneon_ml.loop scripted-h2h --config RUN_CONFIG.json \
+  --arm-a damage-aware@v1 --arm-b damage-aware@v2 --pairs 400 --out H2H_DIR \
+  [--eval-dataset-dir EVAL_DATASET --eval-dataset-hash HEX64] [--game-processes 4] \
+  [--wall-time-cap-minutes 480] [--looks LOOKS.jsonl] [--node node]
+```
+
+- **Plan.** `--pairs N` plays `2 N` games on the first N disjoint pairs of the validation split
+  (`progress-pairing/1`), arm a on p1 for an even game and on p2 for an odd one, both games of a
+  pair on the pair's `progress-seed/1` battle seed. The run config gives the run key (so the seeds
+  and the pairing), the format, the turn cap and the latency budgets; `--eval-dataset-dir` and
+  `--eval-dataset-hash` replace its team dataset by another verified one (the same option as the progress evaluation). `damage-aware@v2` plays
+  teams of its prior's generator: teams outside the prior's support make the belief refuse and v2
+  play the `actor-rule` candidate, which is counted (expected 0 on dataset teams).
+- **Parallelism.** `--game-processes S` shares the games over `S` Node processes (process k plays
+  the games `g mod S = k`); the record is the same for every `S` and for a rerun. Measured on this
+  workstation under load (shared with two training runs): 4 pairs (8 games) of v1 against v2 took
+  97 s on one process and 51 s on two, so about 12 s per game on one process; 800 + 800 games is
+  roughly 5.4 CPU-hours, about 1.5 to 3 hours of wall time on four processes. These figures are
+  measurements of one machine at one time, not a claim that they repeat.
+- **Cap.** `--wall-time-cap-minutes` is checked after every game; passing it is a gate failure
+  (exit 4, nothing committed, no look logged).
+- **Output.** `H2H_DIR/head-to-head.json` (a `ScriptedHeadToHeadRecord`; new directory, never
+  overwritten) and one printed JSON line: the record hash, each arm's baseline identity hash (a
+  v2 arm also its belief identity, prior and belief-config hashes), the pair-level bootstrap
+  interval of each arm's pair score (`progress/stats.py`, descriptive, conditional on the fixed
+  validation plan), the pair-score histogram, wins, ties and forfeits by arm and cause, each
+  damage-aware arm's counts (including `reader_fallbacks`, `assumed_set_fallbacks` and
+  `probe_refusals`) and v2's belief counts (decisions, worlds, redraws, contradicted worlds,
+  requests with no consistent world, refusals by code).
+- **Look log.** Every run appends a `scripted-h2h` line to the validation look log before the
+  result is shown (`<H2H_DIR>.looks.jsonl`, or `--looks` to share one chain across a fixed run and
+  its replication). Validation is never quoted as held-out evidence.
+
+## 8. Is the Preview exploitable? Best-response gain, the blind control and the room (E0-P)
+
+An evaluation-only responder with white-box access to a frozen pair's weights (ADR-029 section 2)
+chooses its Team Preview against the pair from a payoff table, with no game outcome, and the
+pair's own Battle network plays every game. It measures how much a responder that knows the
+evaluated policy gains over the pair against itself (BRG), how much of that gain needs the
+knowledge (the blind control `BRG_blind` and the exploitation margin `BRG - BRG_blind`) and the
+room the table leaves the pair's own Preview (R).
+
+```bash
+python -m areneon_ml.loop best-response --run-dir RUN --generation G --mode argmax --pairs 200 \
+  --worlds 4 --k-own 16 --own-rule distinct-leads --leaf first-request --out BR_DIR \
+  --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --eval-dataset-dir EVAL_DIR --eval-dataset-hash HASH --evaluation-key E0P-KEY \
+  [--leaf rollout:2] [--preview-budget-ms 3600000] [--looks FILE] [--node node] [--worker-python PY]
+```
+
+- **Cost.** One table is `k_own` rows by every ordered lead pair (30) by `--worlds` hypothetical
+  battles and a worker query each; a game plays four arms and builds up to two tables per
+  decision side, so a pair costs minutes at the real network size. Size `--pairs`, `--worlds` and
+  `--k-own` to the machine before a long run (nothing shards the games).
+- **Output.** `BR_DIR/best-response.json` (a `BestResponseRecord`; new directory, never
+  overwritten) and one printed JSON line: the record hash and, per statistic, the mean and the
+  pair-level bootstrap interval (`progress/stats.py`, descriptive, conditional on the fixed
+  validation plan): BRG, `BRG_blind`, the margin and R, each arm's pair score, forfeits by arm and
+  cause, how many decisions fell back to the pair's own Preview and why, how often the responder
+  and the blind control chose alike, and the work the tables did.
+- **Validity.** The summary and the printed result carry `valid` and `invalid_reasons`: not valid
+  when more than 5% of the responder arm's or room arm's decisions fell back to the pair's own
+  Preview, when any arm forfeited more than 2% of its games, or when any arm forfeited on latency
+  (the table is built inside the timed Preview decision; the budget is the same for every arm).
+  The record is unchanged: it holds every per-pair outcome, so one-sided 5% bounds can be
+  computed offline with no rerun. With the rollout leaf the blind control draws the back set
+  from the network's conditional, so it is not exactly uniform over the 180 strategies.
+- **Labels.** "Evaluation-only responder with white-box access to the evaluated policy's weights;
+  a conditional lower bound on validation teams; not the Training gate; never held-out evidence."
+  A pair that reads candidate features is refused.
+- **Look log.** Every run appends a `best-response` line to the validation look log before the
+  result is shown (`<BR_DIR>.looks.jsonl`, or `--looks`), naming the evaluation key when given.
+
+## 9. Where a generation's time goes: the P0 measurement (ADR-028 section 1)
+
+`--profile` (a flag of `python -m areneon_ml.loop run`, operational like `--game-processes`: not in the
+run config, not in any hash) times a generation and writes the result as the optional `profile`
+of its `metrics/g<NNNNNN>.json`. Every file of the generation is byte-identical with and without
+it (the tiny loop test compares them); a timer only reads a clock, and nothing in the loop, the loader or
+the learner reads the figures. A population run does not take it.
+
+What is timed (integers, whole milliseconds):
+
+| Where | Name | What |
+| --- | --- | --- |
+| each game process | `e_sim` | the engine taking a choice (the stream write) and producing the next requests |
+| | `e_judge` | `CloneJudge`, the legal choice set and the hidden verdicts |
+| | `e_probe` | the mechanics probe, the candidate feature builder, the opponent sheet builder and the scripted baseline actors |
+| | `o_obs` | decoding a request, copying the channel, enumerating candidates, building the observation (JCS, hash) |
+| | `ipc_wait` | waiting for a worker's reply (summed over requests, so games in flight overlap it) |
+| | `pool_load`, `merge` | loading the team pool; the parent's serial tail after the games (stream, hashing, run record, files) |
+| | `cpu_ms`, `peak_rss_bytes`, `decisions` | per process: user plus system CPU, peak resident set, Episode decision entries (both seats, baseline seats included) |
+| each policy worker | `w_enc`, `w_fwd` | reduce plus encode of a query; the forward pass and softmax (wall, and the thread's CPU) |
+| | `cpu_ms`, `peak_rss_bytes`, `queries` | per worker process (each restart of a worker is one more entry; its start-up CPU is in `cpu_ms`) |
+| the load phase | `validate`, `reduce`, `encode` | contract check of every stream line; log-to-state reduction (with the view's rqid clean); the encoder (summed over the load workers, wall and CPU) |
+
+The game processes leave their figures in a scratch directory the parent makes (`areneon-profile-*` in the
+system temporary directory, removed at the end; `--profile-dir` is the internal flag that hands it to the
+processes it starts and to the workers), and the parent prints them as one extra stdout line
+(`{"profile": ...}`) that the driver reads into the record.
+
+### The loop share L
+
+```bash
+python -m areneon_ml.loop loop-share --run-dir RUN [--generation 3,4]
+```
+
+It reads the metrics files only and prints, per profiled generation, the breakdown and
+`L = c x play_wall / T` (ppm), where `T` is play + load + train + write + seal and `c` is the CPU share
+of `{E_sim, E_judge, O_obs, W_enc, W_fwd}` among the CPU the game processes (less their pool load and
+merge) and the workers spent. `c` is computed twice and the smaller is used (`c_source` says which):
+from CPU time (`c_cpu_ppm`), and from per-request wall attribution (`c_wall_ppm`: `E_sim + E_judge +
+O_obs + IPC wait` over the same plus `E_probe`; the IPC wait already contains the worker's time; this reading is an upper bound, because the waits of games in flight overlap, so the CPU reading is usually the smaller). The
+game-process figures are wall time of code that does not wait, which is its CPU time up to scheduling.
+`E_probe` and the scripted baselines are never part of `L`. The dashboard shows the same table
+("Where the time went") for a profiled run.
+
+### The idle-machine conditions (ADR-028 section 1; any breach voids the measurement)
+
+- 1-minute load average at most 1.0 before the start; no other run, training, evaluation or benchmark
+  process during the measurement.
+- `MemAvailable` at least 8 GiB at the start and at least 4 GiB throughout; no growth of swap in use.
+- `uptime` and `/proc/meminfo` sampled every minute and journaled with the result.
+- The throughput harness (`packages/team-dataset/scripts/throughput-bench.ts`, `docs/architecture/throughput.md`) enforces
+  these before it starts a run (`--mode idle`), samples them every minute during it and voids a run that breaks one.
+- Config: the #1179 control config (768 games: 448 self-play, 320 baseline) and, if ADR-022 tier A is
+  adopted, its feature config; each is named in the journal by its file SHA-256 and `run_config_hash`.
+  Two consecutive full-size generations of each, with the operational flags the run uses.
+
+### The commands
+
+```bash
+# the conditions (journal the output)
+uptime; grep -E 'MemAvailable|SwapTotal|SwapFree' /proc/meminfo
+sha256sum CONFIG.json   # the run_config_hash is in every metrics/g*.json
+# sample once a minute in a second shell while the run goes
+while true; do date -u +%FT%TZ; uptime; grep -E 'MemAvailable|SwapFree' /proc/meminfo; sleep 60; done >> samples.txt
+
+# two consecutive generations, profiled (flags as for the real run)
+ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir .tmp/runs/p0 \
+  --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json --generations 2 \
+  --worker-python .venv/bin/python --game-processes S --policy-workers K --profile
+
+python -m areneon_ml.loop loop-share --run-dir .tmp/runs/p0 --generation 1,2
+```
+
+Journal the output, `samples.txt`, the machine, the pin and both hashes on #1190. Limits: a worker's
+`cpu_ms` counts only the CPU after its session began (torch import and checkpoint loading are left out),
+but a game process's `cpu_ms` still includes Node and engine start-up, which stays in `game_play_cpu`
+(it is not play); the wall readings of the game processes include any time the
+operating system did not schedule them, which an idle machine keeps small; the load split is summed
+over the load workers, so it can exceed the load phase's wall time.
+
+### The batch seam (`--batch-seam`, ADR-030 step 1)
+
+`python -m areneon_ml.loop run ... --batch-seam` advances the games of each wave in lockstep: a wave's
+pending feature builds are answered through one batched mechanics call per round (the pinned engine's
+probe, in query order) and its policy queries are issued together, instead of each decision calling the
+probe and the worker by itself. It is operational like `--game-processes` (not in the config, no hash,
+id or file byte moves: `training-loop.python.test.ts` compares every file of every generation with and
+without it) and every game process writes one stderr line `batch seam: {...}` with the batch sizes
+(`queries_per_round`, `builds_per_flush`, `asks_per_issue`; counts only). A population run refuses it.
+It is the interface the damage kernel (step 3) and the GPU worker (step 4) plug into; on its own it
+runs the same engine work in another order.
+
+## 10. The C1/C6 sources registry (provenance)
+
+`python -m areneon_ml.checkpoint classify|independent --run-dir R ...` derives the records and the
+training-set sources registry from the verified run and prints `"basis": "run-dir"` and the
+registry's `sources_hash`. This is the authoritative path: an evaluation plan must pin the
+`sources_hash` computed with `--run-dir`. The `--records DIR --sources FILE` path (basis
+`exported-binding`) reads a directory written by `loop provenance` or `learner clone`, which
+carries `provenance.json` (the registry's hash and each record's hash). That is a
+self-consistency check: it catches a single-file edit or a corrupted copy, but not someone who
+rewrites both files. `import-clone` verifies the same binding of a clone output before it trusts
+its `sources.json`.
+
+## 11. Batched self-play inference (`generation.inference`, ADR-028 section 2 F2)
+
+By default the policy worker scores one query per forward pass (batch 1), as evaluation requires. A run
+may ask for the forward pass of its training self-play and scripted-baseline games to be batched on the
+CPU:
+
+```json
+"generation": { ..., "n_parallel": 8, "inference": { "kind": "batched", "max_batch": 4 } }
+```
+
+`max_batch` is 2 to `n_parallel`; neither a population run nor a run with `generation.search_labels` can set it (labels are training targets and stay batch-1 functions of the Episode). The run is a new run from
+generation 0 (the field enters `run_config_hash`).
+
+What batches, and what does not. The game processes still send one query per decision; the worker
+(`--inference-max-batch`, which the play script gives it from the config) reads the queries that are queued,
+up to `max_batch`, reduces and encodes each alone, and runs the network once over the padded batch of each
+role (`NetworkScorer.score_batch`). Float32, CPU torch from the shipped closure, deterministic algorithms on;
+there is no GPU inference unless `generation.inference.device: cuda` (the next subsection). Only `W_fwd` batches.
+
+Identity. The pair's `behaviour_policy_id` gains `inference: {kind, max_batch}` in its preimage (TS
+`policyId`, Python `policy_id`; the vectors are pinned on both sides), so a stream played this way is
+refused by a learner that expects the unbatched id and the reverse. The worker states its batching in the
+handshake (`ready.inference`), the client puts what it expects in the `hello`, and each side refuses a
+difference: a client that asks for batch 1 refuses a batching worker, and a batching worker refuses a hello
+that expects another batching. Only the generation play script gives a client the option; the progress
+evaluation, the head to head, the private test, the scripted head to head, the best-response command and
+every other client are built with none, so they score batch 1 (a source scan tests this).
+
+Claims. For a batched run these hold, and tests check them: the plan, seeds, teams and policy ids are the
+same on a rerun; every committed generation verifies; retraining from a committed stream reproduces the
+learner-state hash; a generation killed at any stage resumes to a valid generation. These do NOT hold:
+a byte-identical rerun of a generation, the same bytes for any `--game-processes` and `--policy-workers`,
+and the SIGKILL-resumes-to-equal-bytes claim (what is grouped into a batch depends on timing, and a padded
+batch is not bit-identical to batch 1, so a choice can differ and the game then goes differently).
+
+Divergence measure. Each game process computes a key for every decision the pair plays (a hash of the
+decision's own request and sampling draw `u`) and keeps the query of the decisions with the smallest keys,
+at least 512 of them and 2 percent of the decisions so far, so memory grows with the sample and not with the
+generation. When its games are done it scores the smallest-keyed of them, at least 1 percent of its
+decisions and at least 256 (all of them when fewer were played), again at batch 1 on a worker of its own with each decision's own `u`, and asks the
+batched worker and the batch-1 worker for the prior (temperature 1) of the same queries. The play script prints
+`{"inference_divergence": ...}` and the driver stores it as the optional `inference_divergence` of
+`metrics/g<N>.json` (outside every hash): `decisions` played, `sampled`, `differing` (the sampled decisions
+whose choice differs from the played one), `max_prior_diff_ppm` (the largest absolute difference of any
+candidate's prior) and `target_met` (the sample reached the target of `min(decisions, max(256, 1 percent))`; false only when fewer were kept, which a real generation does not do, and a tiny run's few decisions can). The batched priors it is compared with depend on what happened to be queued with each query, so `max_prior_diff_ppm` is a noisy diagnostic and not a bound; the dashboard shows the figures per generation under a note that the run is not byte-reproducible.
+It adds one worker start and a few thousand queries to the end of the play phase, which the play time
+includes. Before and after play times on an idle machine are measured as for section 9 and journaled on the
+ticket.
+
+Latency. A query waits for the others queued with it, so its `elapsed_ms` and its share of the
+per-decision budget include the whole batch's forward pass (up to `max_batch` queries); the budgets of the
+run config apply to that, and a run that batches should size `max_batch` against `latency_budget_ms`.
+
+### GPU inference for training self-play (`device: "cuda"`, ADR-030 step 4)
+
+A batched run may also run its batched forward passes on the GPU, beside the learner:
+
+```json
+"generation": { ..., "inference": { "kind": "batched", "max_batch": 4, "device": "cuda" } }
+```
+
+The field enters `run_config_hash` (a new run from generation 0) and the pair's `behaviour_policy_id`
+(`inference: {kind, max_batch, device}`; the CPU batching above is stated by omission, so its ids are
+unchanged; the vectors are pinned in TS and Python). The play workers are started from the unshipped
+`ml/gpu-env` Python (CUDA torch; ADR-010 section 5.2: CUDA is never in the shipped closure, and the GPU
+worker is never shipped):
+
+```bash
+ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config C --run-dir R --engine-data E --generations N \
+    --worker-python .venv/bin/python --inference-worker-python ml/gpu-env/.venv/bin/python
+```
+
+`--worker-python` stays the CPU Python: the batch-1 control worker of the divergence measure always runs
+there, so for a GPU run `differing` is the GPU worker's share of choice differences against the CPU at
+batch 1 (GPU and CPU results are not guaranteed equal), and the record says `device: "cuda"`. The worker
+(`--inference-device cuda`) states the device in its handshake, so every batch-1 client (progress evaluation,
+head to head, private test, scripted head to head, sealed paths) and every CPU-batching client refuses it,
+and it refuses their hellos. It refuses to start without a usable CUDA device (exit 5); it never silently
+plays on the CPU.
+
+Fail closed. The worker keeps its networks as loaded (on the CPU) and works on a copy on the GPU. An
+allocation failure, while copying the networks (where the CUDA context is created) or in any pass (where
+cuBLAS allocates its handle), drops the copy, empties the CUDA cache and answers that pass and the rest of
+the session on the CPU path, once per worker. An allocation failure is torch's `OutOfMemoryError` and, by
+message, the plain `RuntimeError` that CUDA and cuBLAS raise in the same condition (`CUDA error: out of
+memory`, `CUBLAS_STATUS_ALLOC_FAILED`, `Error 2: out of memory` at context creation); every other error,
+including any other `RuntimeError`, is loud and ends the worker. What torch raises was checked on the RTX
+5070 Ti (torch 2.14.1+cu130, #1502): a tiny `torch.cuda.set_per_process_memory_fraction` makes the caching
+allocator raise `torch.cuda.OutOfMemoryError` ("CUDA out of memory. Tried to allocate ...") for a tensor, for
+a linear layer's workspace and for a matmul; the context itself cannot be starved of GPU memory without
+filling the card, so it was starved of host address space instead (`ulimit -v` 4 to 15 GB): the first CUDA
+operation then raises a plain `RuntimeError` ("Unexpected error from cudaGetDeviceCount() ... Error 2: out
+of memory"), and `torch.cuda.is_available()` is then false, which is why `empty_cache` is best effort. A
+real cuBLAS `ALLOC_FAILED` was not forced (it needs the card full); its text is the one torch documents
+and the tests give each form to a stub. The rollback flag
+`--inference-cpu` (operational: the stated setting and the policy id are unchanged) starts every play
+worker on that path from the start; it needs no `--inference-worker-python`. Each play worker leaves its
+counts in a scratch directory of the driver, as a file of its own (`inference-<pid>-<random>.json`: a
+reused pid cannot overwrite another worker's), written when its session starts, rewritten at most once a
+second while it serves and once more at the end, so a worker that is killed is still counted. A failing
+write is reported once on the worker's stderr and never changes its exit code or hides its error. The driver
+stores their sum as the optional `inference_device` of `metrics/g<N>.json` (`workers`, `device_batches`,
+`cpu_batches`, `allocation_fallbacks`, `forced`; outside every hash); a generation whose workers left no
+counts at all is recorded with `workers: 0`, never left without the field. The reader's rules: the config's
+device only, at most one fallback per worker, a forced generation has no device pass and no fallback, and
+no worker means no counts. The dashboard tabulates every played generation under the divergence with an
+"Answered on" column: `GPU`, `GPU (n of m workers fell back to the CPU path)`, `CPU path (every worker fell
+back)`, `CPU path (rolled back)`, `no worker reported` or `not recorded`. A rolled-back or fallen-back
+generation keeps `device: "cuda"` in its policy id and in the divergence record (the setting is the run's
+identity), so the "differing choices" of such a generation measure the CPU batched path against batch 1,
+not the GPU worker, and the page says so. A worker uses torch's default CUDA device (`cuda:0`) and no
+device is selectable: the play script gives a worker no environment, so `CUDA_VISIBLE_DEVICES` does not
+reach it; the setting is for a machine with one card.
+
+Host memory of CUDA workers. A CUDA worker holds the CUDA context and libraries in host RAM as well as GPU
+memory, so it is about 3.3 times a CPU worker: a peak resident set (`VmHWM`) of 1,452 to 1,474 MiB (1.44
+GiB) for the real network (`config/training/public-gpu16.json`'s model: 256 wide, 6 layers; two seeded
+checkpoints of 30 and 32 MB), over seven runs of 15 to 132 queries in batches of 1 to 8, through the worker
+CLI with `env -i` and the `ml/gpu-env` Python, against 449 MiB for the CPU worker on the same checkpoints
+(the review of #418 measured 1.52 GB against 0.31 GB with a tiny network). A rolled-back worker started
+from the same CUDA Python imports CUDA torch without creating a context: 0.79 GiB measured. The GPU side
+is about 0.4 GiB per worker (the context and the network copy; a difference of `nvidia-smi` `memory.used`
+on a card shared with a learner, so approximate). The memory guard (`loop run` refuses a play phase that
+does not fit the memory available, `--no-memory-guard` turns it off) therefore estimates a CUDA worker at
+1.6 GB (`DEFAULT_GPU_POLICY_WORKER_BYTES`, the measured peak plus 11 percent) until a generation has
+reported a measured peak, and learns only from generations whose workers ran passes on the device: the
+peak of a rolled-back or fallen-back generation is a CPU worker's. `--game-processes 6 --policy-workers 2`
+is twelve workers, about 23 GB of host RAM against about 5 GB of CPU workers (the guard refuses it on a
+23 GB machine). Start with few workers (`--game-processes 2 --policy-workers 1` is 4.4 GB), read
+`peak_rss_bytes.policy_worker` and `inference_device` in the first generation's metrics, and raise the
+counts from the measurement.
+
+GPU memory. Play and train are separate phases of a generation, so the learner and the workers never run a
+pass at the same time; the driver empties the CUDA cache after each train phase, and the learner's weights
+stay on the GPU during play. Every GPU worker holds its own CUDA context and network copy, so
+`--game-processes` times `--policy-workers` workers share the card: size them by measurement, and an
+allocation failure falls back to the CPU rather than failing the generation.
+
+Claims. Those of the CPU batching hold (plan, seeds, teams and policy ids on a rerun; every committed
+generation verifies; retraining from a committed stream on the CPU learner reproduces the learner-state
+hash), and the same ones do not (byte-identical reruns). The speed gate of ADR-030 step 4 (play time falls
+by at least half of the worker wait measured in step 2) is measured on an idle machine and journaled on the
+ticket; without the gain the setting is closed as "no gain".
+
+## 12. Evaluating a run whose bulk data was pruned (`--allow-pruned`)
+
+After a run is decided, its bulky files are deleted from the committed generations older than the
+newest: `stream.jsonl`, `learner-<g>.safetensors` and everything under `episodes/`, at the
+generation root or under `members/<m>/` of a population run. Each generation's manifest still
+lists them, so every read-only command that verifies all generations (a head to head's lineage
+check, `report`, the previous, anchor and ablation pairs of `progress`) then refuses the run with
+`g<N>: its files differ from its manifest`.
+
+`python -m areneon_ml.loop progress ... --allow-pruned` and `python -m areneon_ml.loop report ...
+--allow-pruned` accept such a generation: a manifest file may be absent only if it is one of those
+bulk files; every file that is present must still hash as committed, and an extra file, a changed
+file or any other missing file (records, `train-report.json`, `learner-<g>.json`, `plan.json`,
+`generation.json`, the team set, ...) still fails. The generation being evaluated, the other run's
+compared generation and each run's newest generation are always verified whole. The flag is
+operational (no record or hash changes) and training, resume and `provenance` never use it.

@@ -42,7 +42,7 @@ import {
   validateTeam,
 } from "@areneon/showdown-bridge";
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
-import { recordsFile } from "./dataset-io.ts";
+import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
 import { checkRecord } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
@@ -86,7 +86,11 @@ export interface DatasetContext {
   labelSet: TeamLabelSet;
   /** The vocabulary the dataset was drawn from: its hash must be the manifest's `vocabulary_hash`. */
   vocabulary: TeamVocabulary;
-  /** The canonical hashes of the earlier datasets it deduplicated against (none for the first dataset): `reference_pool_hash` must be their hash. */
+  /**
+   * The canonical hashes of the earlier datasets it deduplicated against: `reference_pool_hash` must be their hash. When absent
+   * the reader uses the dataset's own `reference-hashes.txt` (written by `generate --reference`); the manifest's hash binds that
+   * file, so a changed list is refused. A dataset with no reference pool has neither.
+   */
   referenceHashes?: readonly string[];
 }
 
@@ -148,16 +152,16 @@ function stratumOf(manifest: TeamDatasetManifest, cell: number): number {
 
 function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDatasetManifest, context: DatasetContext): TeamRecord[] {
   const { engine, format, labelSet } = context;
-  let text: string;
+  const path = join(dir, file);
   try {
-    text = readFileSync(join(dir, file), "utf8");
+    if (!endsWithNewline(path)) bad(`${file} does not end with a newline`);
   } catch (error) {
+    if (error instanceof DatasetReadError) throw error;
     return bad(`${file}: ${(error as Error).message}`);
   }
-  if (text !== "" && !text.endsWith("\n")) bad(`${file} does not end with a newline`);
   const plan = manifest.splits.find((s) => s.split === split) ?? bad(`the manifest has no ${split} split`);
-  const lines = text === "" ? [] : text.slice(0, -1).split("\n");
-  const records = lines.map((line, n) => {
+  const records: TeamRecord[] = [];
+  const check = (line: string, n: number): void => {
     const where = `${file} line ${n + 1}`;
     let value: unknown;
     try {
@@ -176,8 +180,9 @@ function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDa
     if (record.origin.index !== n) bad(`${where}: its origin index is ${record.origin.index}`);
     const verdict = validateTeam(engine, format, importPaste(engine, record.paste));
     if (!verdict.valid) bad(`${where}: the pinned validator refuses the team: ${verdict.problems[0]}`);
-    return record;
-  });
+    records.push(record);
+  };
+  eachLine(path, check);
   if (records.length !== plan.teams) bad(`${file} holds ${records.length} teams, the manifest says ${plan.teams}`);
   // Each stratum holds exactly its quota.
   const held = new Map<number, number>();
@@ -208,7 +213,9 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   }
   if (jcs(manifest.generator.manifest as never) !== jcs(context.format.manifest as never)) bad("the dataset was generated under another version manifest than the pinned engine's");
   if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) bad("vocabulary_hash is not the hash of the given vocabulary");
-  if (manifest.reference_pool_hash !== referencePoolHash(sortedUnique([...(context.referenceHashes ?? [])]))) bad("reference_pool_hash is not the hash of the given reference hashes");
+  const referenceHashes = context.referenceHashes ?? readReferenceHashes(dir);
+  if (manifest.reference_pool_hash !== referencePoolHash(sortedUnique([...referenceHashes]))) bad("reference_pool_hash is not the hash of the given reference hashes");
+  const references = new Set(referenceHashes);
   const generated = existsSync(join(dir, recordsFile("dev")));
   const fileOf = (split: ReadSplit): string => (generated ? recordsFile(split) : teamsFile(split));
   const splits = { dev: readSplit(dir, "dev", fileOf("dev"), manifest, context), validation: readSplit(dir, "validation", fileOf("validation"), manifest, context) };
@@ -217,6 +224,7 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   const seen = new Map<string, string>();
   for (const [split, records] of [["dev", splits.dev], ["validation", splits.validation], ["training", training ?? []]] as const) {
     for (const record of records) {
+      if (references.has(record.canonical_team_hash)) bad(`team ${record.canonical_team_hash} in ${split} repeats a reference team`);
       const earlier = seen.get(record.canonical_team_hash);
       if (earlier !== undefined) bad(`team ${record.canonical_team_hash} is in ${earlier} and in ${split}`);
       seen.set(record.canonical_team_hash, split);
@@ -227,6 +235,19 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   const verified = { manifest, manifest_hash: hashes.manifest_hash, splits, training, hashes } as VerifiedDataset;
   verifiedDatasets.add(verified);
   return verified;
+}
+
+/** The dataset's own `reference-hashes.txt`: sorted, unique, 64-hex lines (an absent file is an empty pool). */
+function readReferenceHashes(dir: string): string[] {
+  const path = join(dir, REFERENCE_HASHES_FILE);
+  if (!existsSync(path)) return [];
+  const hashes: string[] = [];
+  eachLine(path, (line, n) => {
+    if (!/^[0-9a-f]{64}$/.test(line)) bad(`${REFERENCE_HASHES_FILE} line ${n + 1} is not a hash`);
+    if (n > 0 && !((hashes[n - 1] as string) < line)) bad(`${REFERENCE_HASHES_FILE} is not sorted and unique`);
+    hashes.push(line);
+  });
+  return hashes;
 }
 
 /** The index in `hashes.json`, which must equal the one recomputed from the records. */
@@ -292,6 +313,7 @@ export function trainingPool(datasets: readonly VerifiedDataset[], engine: Engin
   if (datasets.length === 0) refuse("the training pool has no dataset");
   const canonical = (record: TeamRecord): string => canonicalTeamHash(importPaste(engine, record.paste));
   for (const dataset of datasets) if (!verifiedDatasets.has(dataset)) refuse("a dataset that readDataset did not return is not trusted");
+  for (const dataset of datasets) if (dataset.manifest.evaluation_only !== undefined) refuse("an evaluation-only dataset is not training data");
   const blocked = new Set(datasets.flatMap((d) => d.splits.validation.map(canonical)));
   const records: TeamRecord[] = [];
   const seen = new Set<string>();

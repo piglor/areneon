@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: setup showdown check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e
+.PHONY: native-loop-ninjask native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -14,9 +14,82 @@ showdown:
 	git submodule update --init vendor/pokemon-showdown
 	cd vendor/pokemon-showdown && npm ci --ignore-scripts --no-audit --no-fund && node build
 
+# Build the vendored CPU-native training-play engine, the Areneon fork of Ninjask (#1531). Pokemon Showdown stays the
+# referee and the only authority on legality (ADR-003); this engine plays training games only, and no evaluation path
+# may import it (packages/showdown-bridge/test/ninjask-pin.test.ts scans for that). Host-side and --locked: Cargo.lock
+# pins and checksums every crate and comes from crates.io only (the test checks it), the engine crate has no build
+# script (its dependencies do: docs/architecture/ninjask.md), and nothing comes from PyPI. The cdylib is the Python
+# extension (the crate's `python-module` feature, abi3), so the package is assembled by a copy: the fork's python/ninjask
+# plus the library as _core.abi3.so, under .tmp/ninjask/python (put it on PYTHONPATH). The toolchain is the fork's
+# rust-toolchain.toml (rustup installs it on first use). Before anything of the fork is built, its supply-chain
+# invariants are checked (packages/showdown-bridge/test/ninjask-tree.test.ts: no build.rs, no .cargo, no [patch], crates.io
+# with checksums only), the assembled package is made from nothing (a file of an older commit cannot linger), and the
+# fork's pools/ (real public player teams, which nothing here reads) is kept out of the working tree (sparse checkout).
+# The package has no Showdown beside it (it is not a source checkout), so its game data is exported here, from THIS
+# repository's pinned Showdown (`make showdown` first, or NINJASK_REFEREE=<a built checkout at the pin>), into
+# .tmp/ninjask/data/format/, and held to the fork's refsim/PROVENANCE.json (sizes and hashes of the bundled formats).
+# Load it with NINJASK_DATA=.tmp/ninjask/data (or ninjask.dex(id, data_dir=...)); the engine refuses an export of another
+# commit. Not part of `make setup` or `make check`: an opt-in tool.
+NINJASK_OUT ?= $(CURDIR)/.tmp/ninjask
+NINJASK_REFEREE ?= $(CURDIR)/vendor/pokemon-showdown
+ninjask:
+	git submodule update --init vendor/ninjask
+	git -C vendor/ninjask sparse-checkout set --no-cone '/*' '!/pools/'
+	ARENEON_REQUIRE_NINJASK=1 pnpm exec vitest run packages/showdown-bridge/test/ninjask-tree.test.ts
+	test "$$(tr -d '[:space:]' < vendor/ninjask/refsim/SHOWDOWN_COMMIT)" = "$$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)"
+	cd vendor/ninjask && CARGO_TARGET_DIR=$(NINJASK_OUT)/target cargo build --release --locked --features python-module
+	# The native probe process (the declared-state layer, #1534): the backend's tests drive it, so CI builds it with the module.
+	cd vendor/ninjask && CARGO_TARGET_DIR=$(NINJASK_OUT)/target cargo build --release --locked --bin ninjask-probe
+	test -n "$(NINJASK_OUT)"
+	rm -rf "$(NINJASK_OUT)/python/ninjask"
+	mkdir -p $(NINJASK_OUT)/python/ninjask
+	cp -r vendor/ninjask/python/ninjask/. $(NINJASK_OUT)/python/ninjask/
+	cp $(NINJASK_OUT)/target/release/libninjask.so $(NINJASK_OUT)/python/ninjask/_core.abi3.so
+	test -f $(NINJASK_REFEREE)/dist/sim/index.js || { echo "no built Showdown at $(NINJASK_REFEREE): run make showdown (or set NINJASK_REFEREE)" >&2; exit 1; }
+	mkdir -p $(NINJASK_OUT)/data/format
+	for f in $$(node -p "Object.keys(require('./vendor/ninjask/refsim/PROVENANCE.json').export.formats).join(' ')"); do \
+		NINJASK_SHOWDOWN=$(NINJASK_REFEREE) node vendor/ninjask/refsim/export_format.js $$f > $(NINJASK_OUT)/data/format/$$f.json.part; \
+		mv $(NINJASK_OUT)/data/format/$$f.json.part $(NINJASK_OUT)/data/format/$$f.json; \
+	done
+	python3 vendor/ninjask/scripts/repin.py provenance check-data $(NINJASK_OUT)/data
+
+# Migration parity suite (#1466, docs/runbooks/migration.md): every golden,
+# parity and differential check in dependency order, a summary of what drifted.
+# Never rewrites a golden; MIGRATE_ARGS=--recapture rewrites and lists them.
+# Needs the built engine (make showdown) and the installed toolchain.
+migrate-check:
+	uv run --locked python -m scripts.migrate_check $(MIGRATE_ARGS)
+
 # Every CI gate that works offline (gitleaks and osv-scanner run in CI).
 # CI calls the same targets, so the two cannot drift.
-check: python ts guards
+check: python ts guards rust
+
+# The G-a harness and the Ninjask engine adapter (outside the root workspace; ADR-032 L2). Needs vendor/ninjask checked out
+# (`make ninjask`) at 63b78909 or later, the batch API (gitlink bump #447): build it once after that bump.
+native-loop-ninjask:
+	cargo build --release --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
+
+# The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
+# rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
+# the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
+rust:
+	cargo fmt --all --check
+	cargo clippy --locked --all-targets --workspace -- -D warnings
+	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
+	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check --offline
+
+# The native observation bit-equality harness over the real references (ADR-033 A0): each reference against itself and a
+# planted difference in every comparison, then the release identity file's staleness check. Needs `make setup` (uv, node,
+# the built Showdown). CI runs the sweeps with it from #1591; A0 only wires the seam.
+native-observation-harness:
+	cargo test --locked -p areneon-observe --test self_run -- --ignored
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
+
+# Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
+rust-deny:
+	cargo deny --locked --all-features check
 
 python:
 	uv run ruff check .
@@ -31,6 +104,9 @@ ts: showdown
 	node packages/showdown-bridge/scripts/check-rules.ts
 	node packages/showdown-bridge/scripts/evaluation-register.ts heads-check --dir evaluation/register-heads
 	node packages/team-dataset/scripts/check-team-labels.ts
+	node packages/showdown-bridge/scripts/check-mechanics-config.ts
+	node packages/showdown-bridge/scripts/check-damage-aware-config.ts
+	node packages/showdown-bridge/scripts/check-outcome-config.ts
 	$(MAKE) contracts
 
 # Contract schemas (ADR-008): every schema in packages/schema/contracts/ must

@@ -5,7 +5,15 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import MISSING, BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import (
+    MISSING,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    StrictInt,
+    StrictStr,
+)
 
 
 class ItemWeight(BaseModel):
@@ -25,6 +33,126 @@ class ItemWeight(BaseModel):
     weight: Annotated[StrictInt, Field(ge=0, le=1000000)]
     """
     The weight.
+    """
+
+
+class Gates(BaseModel):
+    """
+    Optional: the pilot gate thresholds of ADR-020 section 6, all integers. A dataset report evaluates P1 to P4 against them; a publishing run fails when one is not met. P1 (mapping) is 100% for the role_sets component and carries no field here. The usage component has two optional thresholds of its own: p1_min_usage_permille (P1 for usage, the smallest mapped share over its six list kinds) and p3_min_bits_usage (P3 for usage, which falls back to p3_min_bits when absent). Absent: the numbers are reported with no verdict.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    p2_min_accept_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    P2: the fewest of a component's pilot draws the validator accepts, in thousandths (proposed 500).
+    """
+    p3_min_bits: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    P3: the integer upper bound on the probability of the most likely team under a component must be at most 2 to the minus this (proposed 40).
+    """
+    p4_min_strata_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    P4: the unmerged strata of the plan, as a share of the uniform config's plan at the same d_max, in thousandths (proposed 750: a drop of more than a quarter fails).
+    """
+    p1_min_usage_permille: Annotated[StrictInt | MISSING, Field(ge=1, le=1000)] = (
+        MISSING
+    )
+    """
+    P1 for the usage component: the smallest, over the table's six list kinds, share of a kind's mass whose ids mapped, in thousandths (proposed 950). Optional: absent, the number is reported with no verdict.
+    """
+    p3_min_bits_usage: Annotated[StrictInt | MISSING, Field(ge=1, le=1000)] = MISSING
+    """
+    P3 for the usage component alone, when its sound bound cannot meet p3_min_bits: the same bound (the probability of the most likely team is at most 2 to the minus this). Optional: absent, p3_min_bits applies to every component.
+    """
+
+
+class UniformComponent(BaseModel):
+    """
+    The uniform proposal (ADR-013 section 2).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["uniform"]
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The component's share of the draws, in thousandths.
+    """
+
+
+class RoleSetsComponent(BaseModel):
+    """
+    Teams from the engine's role sets (ADR-020 section 3): a species uniform over the table's entries, a role uniform among its sets, moves from the role's pool, an ability from the role's list.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["role_sets"]
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The component's share of the draws, in thousandths.
+    """
+    role_set_table_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The role-set table hash the draws read.
+    """
+
+
+class UsageComponent(BaseModel):
+    """
+    Teams from the usage weight table (ADR-020 section 4): species with teammate correlation, then per member item, ability, moves and spread by weight, each categorical draw uniform with probability floor_permille.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["usage"]
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The component's share of the draws, in thousandths.
+    """
+    usage_table_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The usage weight table hash (usageTableHash) the draws read.
+    """
+    species_root: Annotated[StrictInt, Field(ge=1, le=8)]
+    """
+    The integer root of w_species; the table's own derivation.species_root (a reader rule at generation time).
+    """
+    set_root: Annotated[StrictInt, Field(ge=1, le=8)]
+    """
+    The integer root applied to the item, ability, move and spread weights when drawing: floor((ppm * 10^(6 (r - 1)))^(1/r)); 1 leaves the ppm.
+    """
+    floor_permille: Annotated[StrictInt, Field(ge=0, le=1000)]
+    """
+    The chance, in thousandths, that one categorical draw is uniform over the vocabulary instead of weighted.
+    """
+
+
+class Components(RootModel[UniformComponent | RoleSetsComponent | UsageComponent]):
+    root: Annotated[
+        UniformComponent | RoleSetsComponent | UsageComponent,
+        Field(discriminator="kind"),
+    ]
+
+
+class Proposal(BaseModel):
+    """
+    Optional (a minor change within v1): the proposal is a mixture of components, each drawn with its share (ADR-020 section 2). Absent means the uniform proposal alone, with every byte and hash as before. Components are sorted by kind and unique, the shares are integers in thousandths and sum to 1000, and a role_sets component names the role-set table by hash; the reader enforces the order, the sum and uniqueness. A usage component (ADR-020 section 4) names the UsageWeightTable by hash with its roots and per-slot floor; the reader checks the table against it at generation time.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["mixture"]
+    components: Annotated[list[Components], Field(max_length=3, min_length=1)]
+    gates: Gates | MISSING = MISSING
+    """
+    Optional: the pilot gate thresholds of ADR-020 section 6, all integers. A dataset report evaluates P1 to P4 against them; a publishing run fails when one is not met. P1 (mapping) is 100% for the role_sets component and carries no field here. The usage component has two optional thresholds of its own: p1_min_usage_permille (P1 for usage, the smallest mapped share over its six list kinds) and p3_min_bits_usage (P3 for usage, which falls back to p3_min_bits when absent). Absent: the numbers are reported with no verdict.
     """
 
 
@@ -114,4 +242,8 @@ class TeamGeneratorConfig(BaseModel):
     sampled_ranges: Annotated[StrictInt, Field(ge=1, le=4096)]
     """
     Above the bound, the second platform recomputes this many ranges.
+    """
+    proposal: Proposal | MISSING = MISSING
+    """
+    Optional (a minor change within v1): the proposal is a mixture of components, each drawn with its share (ADR-020 section 2). Absent means the uniform proposal alone, with every byte and hash as before. Components are sorted by kind and unique, the shares are integers in thousandths and sum to 1000, and a role_sets component names the role-set table by hash; the reader enforces the order, the sum and uniqueness. A usage component (ADR-020 section 4) names the UsageWeightTable by hash with its roots and per-slot floor; the reader checks the table against it at generation time.
     """

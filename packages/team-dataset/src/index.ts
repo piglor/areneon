@@ -7,9 +7,17 @@ export { DedupeError, FileStage, KnownHashes, MemoryStage, referencePoolHash, so
 export { type Accepted, canonicalOrder, type Draw, Drawer, type Rejected } from "./draw.ts";
 export { type CoverageReport, generate, type GenerateInput, GenerateError, type GenerateResult, type ReferencePool } from "./generate.ts";
 export { cellCount, cellLabels, cellOf, LabelError, labelTeam, type LabelValue } from "./labeller.ts";
+export { crossSplitNear, type NearDuplicates } from "./near-index.ts";
+export { bitsOf, GateError, populationOf, proposalCoverage, roleSetsBound, roleSetsMapping, type ProposalCoverage, uniformBound, usageBound, usageBounds, usageMapping } from "./pilot-gates.ts";
 export { type Pilot, PilotError, readPilot, runPilot } from "./pilot.ts";
 export { groupKey, manifestPlan, planQuotas, PlanError, type QuotaPlan, type Split, SPLITS, type SplitSizes, type Stratum } from "./plan.ts";
-export { Proposal, ProposalError } from "./proposal.ts";
+export { drawStatPoints, Proposal, ProposalError } from "./proposal.ts";
+export { type BeliefWorldsFiles, BeliefWorldsError, beliefWorldsFactory, beliefWorldsFiles, createBeliefWorlds } from "./damage-aware-worlds.ts";
+export { createOpponentTeams, type OpponentTeamCounts, type OpponentTeamPort, type TeamDraw, type TeamSourceResult } from "./opponent-teams.ts";
+export { createPreviewSolvePorts, previewSolverPort } from "./preview-solver-port.ts";
+export { progressPreviewSolveSetup } from "./progress-preview-solve-setup.ts";
+export { createSearchWorlds, SearchWorldsError, type SearchWorldsContext, type SearchWorldsFiles, searchWorldsFiles } from "./search-worlds.ts";
+export { type GeneratorSpreadSampler, generatorSpreadSampler, type StatPointSpread } from "./spread-sampler.ts";
 export { fillQuantile, provision, type Provision } from "./provision.ts";
 export { rangeSummary } from "./range.ts";
 export { RejectionLog } from "./rejection-log.ts";
@@ -35,7 +43,9 @@ export {
   trainingPool,
   type VerifiedDataset,
 } from "./dataset-reader.ts";
-export { datasetPoolSource, datasetTeamPool } from "./loop-pool.ts";
+export { datasetPoolDetail, datasetPoolSource, datasetTeamPool } from "./loop-pool.ts";
+export { datasetTrainingHashes, datasetValidationPool } from "./progress-pool.ts";
+export { progressSearchSetup } from "./progress-search-setup.ts";
 export {
   committedDatasetHashes,
   differing,
@@ -77,3 +87,29 @@ export { readRevealDir, REVEAL_FILES, retireSealedSet, revealHash, revealOf, Sea
 export { assertPrivateStore, SealedStoreError } from "./sealed-store.ts";
 export { runSealedCli, type SealedCliIo } from "./sealed-command.ts";
 export * from "./shards/index.ts";
+export * from "./duckdb/index.ts";
+export { listPool, type ListedSet, type ListedTeam, type PoolListing } from "./pool-listing.ts";
+export { drawRolePicks, type RolePick, RoleSetProposalError, type RoleSetsSource, roleSetsSource } from "./role-set-proposal.ts";
+export { pickWeighted, type UsageSource, UsageProposalError, UsageSampler, usageMembers, usageSource } from "./usage-proposal.ts";
+export { createBeliefFeatures, evidenceKey, type BeliefFeaturesContext } from "./belief-features.ts";
+export {
+  buildRunInputs,
+  DATASET_DIR,
+  fetchRunInputs,
+  fileKey,
+  filesPrefix,
+  inputsPrefix,
+  manifestKey,
+  RUN_CONFIG_FILE,
+  RUN_INPUT_REFUSALS,
+  RunInputError,
+  runInputLayout,
+  type BuildRunInputsInput,
+  type FetchedRunInputs,
+  type FetchRunInputsInput,
+  type RunInputRefusal,
+  type RunInputs,
+  uploadRunInputs,
+} from "./run-inputs.ts";
+export { runInputsCli, type RunInputsDeps } from "./run-inputs-cli.ts";
+export * from "./publish/index.ts";

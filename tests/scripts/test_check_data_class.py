@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 from collections.abc import Mapping
@@ -557,9 +558,15 @@ def test_the_private_markers_match_the_repo() -> None:
         docs = guard._documents(name, text)
         if any(obj.get("data_class") == "private" for doc in docs for obj in guard._walk(doc)):
             private.add(name)
-    every = set(guard.PRIVATE_SAMPLE_MARKERS) | set(guard.PRIVATE_MANIFEST_MARKERS)
+    every = (
+        set(guard.PRIVATE_SAMPLE_MARKERS)
+        | set(guard.PRIVATE_MANIFEST_MARKERS)
+        | set(guard.PRIVATE_TEST_RECORD_MARKERS)
+    )
     assert private == every
     assert not set(guard.PRIVATE_SAMPLE_MARKERS) & set(guard.PRIVATE_MANIFEST_MARKERS)
+    assert not set(guard.PRIVATE_TEST_RECORD_MARKERS) & set(guard.PRIVATE_MANIFEST_MARKERS)
+    assert not set(guard.PRIVATE_TEST_RECORD_MARKERS) & set(guard.PRIVATE_SAMPLE_MARKERS)
     assert all((ROOT / marker).is_file() for marker in every)
     assert all(marker.startswith("fixtures/") for marker in every)
 
@@ -977,3 +984,265 @@ def test_the_manifest_leaf_kinds() -> None:
     assert guard._leaf_ok(("int", 0, 3), 3)
     assert not guard._leaf_ok(("int", 0, 3), 4)
     assert not guard._leaf_ok(("int", 0, 3), False)
+
+
+ROLE_SET_TABLE: dict[str, object] = {
+    "schema_version": 1,
+    "source_path": "data/random-battles/champions/doubles-sets.json",
+    "source_sha256": "a" * 64,
+    "species": [
+        {
+            "id": "venusaur",
+            "sets": [
+                {"role": "Offensive Protect", "moves": ["protect"], "abilities": ["overgrow"]}
+            ],
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_role_set_table_without_team_text_passes(in_fixtures: bool) -> None:
+    assert guard.problems_in(ROLE_SET_TABLE, in_fixtures) == []
+
+
+@pytest.mark.parametrize(
+    "intruder",
+    [
+        {"paste": "Venusaur @ Leftovers"},
+        {"paste": 7},
+        {"species": "Venusaur", "moves": ["Protect"], "evs": {"hp": 1}},
+        {"evs": {"hp": 1}},
+    ],
+)
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_role_set_table_may_not_hold_a_paste_or_a_team(
+    intruder: dict[str, object], in_fixtures: bool
+) -> None:
+    table = {**ROLE_SET_TABLE, "note": intruder}
+    assert guard.ROLE_SET_TEAM in guard.problems_in(table, in_fixtures)
+
+
+def test_a_team_shaped_set_inside_a_species_entry_is_caught() -> None:
+    entry = {"id": "venusaur", "sets": [{"species": "Venusaur", "moves": ["Protect"], "evs": {}}]}
+    table = {**ROLE_SET_TABLE, "species": [entry]}
+    assert guard.ROLE_SET_TEAM in guard.problems_in(table, True)
+
+
+def test_other_documents_are_not_role_set_tables() -> None:
+    other = {"source_path": "x", "species": []}
+    assert guard.ROLE_SET_TEAM not in guard.problems_in({**other, "paste": "x"}, True)
+
+
+# ADR-025 section 2: a usage prior is aggregate marginals, never a team.
+USAGE_PRIOR: dict[str, object] = json.loads(
+    (ROOT / "fixtures/contracts/v1/usage-prior/valid/smogon-chaos.json").read_text(encoding="utf-8")
+)
+
+
+def _forme(prior: dict[str, object]) -> dict[str, object]:
+    species: list[dict[str, list[dict[str, object]]]] = prior["species"]  # type: ignore[assignment]
+    return species[0]["formes"][0]
+
+
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_usage_prior_without_team_text_passes(in_fixtures: bool) -> None:
+    assert guard.problems_in(USAGE_PRIOR, in_fixtures) == []
+
+
+@pytest.mark.parametrize(
+    "intruder",
+    [
+        {"paste": "Venusaur @ Leftovers"},
+        {"paste": 7},
+        {"species": "Venusaur", "moves": ["Protect"], "evs": {"hp": 1}},
+        {"evs": {"hp": 1}},
+        {"species": "Venusaur", "moves": ["Protect"], "item": "leftovers", "evs": {}},
+    ],
+)
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_usage_prior_may_not_hold_a_paste_an_evs_key_or_a_team(
+    intruder: dict[str, object], in_fixtures: bool
+) -> None:
+    prior = copy.deepcopy(USAGE_PRIOR)
+    _forme(prior)["sets"] = [intruder]
+    assert guard.USAGE_PRIOR_TEAM in guard.problems_in(prior, in_fixtures)
+    prior = copy.deepcopy(USAGE_PRIOR)
+    prior["note"] = intruder
+    assert guard.USAGE_PRIOR_TEAM in guard.problems_in(prior, in_fixtures)
+
+
+def test_a_usage_prior_of_every_source_kind_passes_the_guard_as_committed() -> None:
+    for kind in ("smogon-chaos", "role-sets", "generator-matched"):
+        path = ROOT / f"fixtures/contracts/v1/usage-prior/valid/{kind}.json"
+        assert guard.problems_in(json.loads(path.read_text(encoding="utf-8")), True) == []
+
+
+def test_other_documents_are_not_usage_priors() -> None:
+    other = {"source": {"kind": "x"}, "species": []}  # no derivation
+    assert guard.USAGE_PRIOR_TEAM not in guard.problems_in({**other, "paste": "x"}, True)
+
+
+# ADR-020 section 4: a usage weight table is aggregate weights, never a team.
+USAGE_TABLE: dict[str, object] = json.loads(
+    (ROOT / "fixtures/contracts/v1/usage-weight-table/valid/v1.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_usage_weight_table_without_team_text_passes(in_fixtures: bool) -> None:
+    assert guard.problems_in(USAGE_TABLE, in_fixtures) == []
+
+
+@pytest.mark.parametrize(
+    "intruder",
+    [
+        {"paste": "Venusaur @ Leftovers"},
+        {"paste": 7},
+        {"species": "Venusaur", "moves": ["Protect"], "evs": {"hp": 1}},
+        {"evs": {"hp": 1}},
+        {"species": "Venusaur", "moves": ["Protect"], "item": "leftovers", "evs": {}},
+    ],
+)
+@pytest.mark.parametrize("in_fixtures", [True, False])
+def test_a_usage_weight_table_may_not_hold_a_paste_an_evs_key_or_a_team(
+    intruder: dict[str, object], in_fixtures: bool
+) -> None:
+    table = copy.deepcopy(USAGE_TABLE)
+    species: list[dict[str, object]] = table["species"]  # type: ignore[assignment]
+    species[0]["sets"] = [intruder]
+    assert guard.USAGE_TABLE_TEAM in guard.problems_in(table, in_fixtures)
+    table = copy.deepcopy(USAGE_TABLE)
+    table["note"] = intruder
+    assert guard.USAGE_TABLE_TEAM in guard.problems_in(table, in_fixtures)
+
+
+def test_every_committed_usage_weight_table_passes_the_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The reviewed tables under config/teams/<format>/usage/ (ADR-020 section 4) and the samples.
+    monkeypatch.chdir(ROOT)
+    samples = ROOT / "fixtures/contracts/v1/usage-weight-table/valid"
+    paths = sorted((ROOT / "config/teams").glob("*/usage/*.json")) + sorted(samples.glob("*.json"))
+    assert paths
+    for path in paths:
+        assert guard.problems_in(json.loads(path.read_text(encoding="utf-8")), False) == [], path
+        assert guard.violations([str(path.relative_to(ROOT))]) == [], path
+
+
+def test_other_documents_are_not_usage_weight_tables() -> None:
+    other = {"month": "2026-09", "derivation": {}, "sources": []}  # no species list
+    assert guard.USAGE_TABLE_TEAM not in guard.problems_in({**other, "paste": "x"}, True)
+
+
+# ADR-015 erratum E1: the strict shape of a private test record.
+TEST_MARKER = "fixtures/contracts/v1/private-test-record/valid/sample.json"
+TEST_SHAPE = guard.TEST_RECORD_SHAPE
+TEST_DIR = ROOT / "fixtures/contracts/v1/private-test-record"
+TEST_RECORD = json.loads((TEST_DIR / "valid/snapshot-holdout.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def marked_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guard, "PRIVATE_TEST_RECORD_MARKERS", frozenset({TEST_MARKER}))
+
+
+def record_reasons(repo: Path, document: object, name: str = TEST_MARKER) -> list[str]:
+    path = write(repo, name, json.dumps(document))
+    return [r.split(": ", 1)[1] for r in guard.violations([path])]
+
+
+def test_the_test_record_markers_are_exactly_the_private_labelled_corpus_samples() -> None:
+    labelled = {
+        str(p.relative_to(ROOT))
+        for kind in ("valid", "invalid", "reader-invalid")
+        for p in (TEST_DIR / kind).glob("*.json")
+        if json.loads(p.read_text(encoding="utf-8"))["data_class"] == "private"
+    }
+    assert labelled == set(guard.PRIVATE_TEST_RECORD_MARKERS)
+    assert guard.violations(sorted(guard.PRIVATE_TEST_RECORD_MARKERS)) == []
+    invalid = sorted(str(p.relative_to(ROOT)) for p in (TEST_DIR / "invalid").glob("*.json"))
+    assert invalid
+    assert guard.violations(invalid) == []
+
+
+def test_the_test_record_spec_follows_the_contract_schema() -> None:
+    schema = json.loads(
+        (ROOT / "packages/schema/contracts/v1/private-test-record.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    required: Any
+    required, optional = guard.PRIVATE_TEST_RECORD_SPEC
+    assert set(required) == set(schema["required"])
+    assert set(required) | set(optional) == set(schema["properties"])
+    defs = schema["$defs"]
+    assert set(defs["TestSet"]["properties"]) == set(required["test_set"][0]) | set(
+        required["test_set"][1]
+    )
+    assert set(defs["Plan"]["properties"]) == set(required["plan"][0])
+    match = required["matches"][2]
+    assert set(defs["Match"]["properties"]) == set(match[0]) | set(match[1])
+    assert set(defs["ForfeitCount"]["properties"]) == set(match[0]["forfeits"][2][0])
+    assert (
+        defs["Match"]["properties"]["pair_score_counts"]["maxItems"]
+        == match[0]["pair_score_counts"][1]
+    )
+
+
+@pytest.mark.usefixtures("marked_record")
+def test_a_marked_test_record_is_accepted_only_in_its_strict_shape(repo: Path) -> None:
+    assert record_reasons(repo, TEST_RECORD) == []
+    extra = {**TEST_RECORD, "notes": "x"}
+    assert TEST_SHAPE in record_reasons(repo, extra)
+    pasted = json.loads(json.dumps(TEST_RECORD))
+    pasted["test_set"]["Garchomp @ Sitrus Berry"] = 1
+    assert TEST_SHAPE in record_reasons(repo, pasted)
+    teams = json.loads(json.dumps(TEST_RECORD))
+    teams["test_set"]["teams"] = ["a" * 64]
+    assert TEST_SHAPE in record_reasons(repo, teams)
+    free = json.loads(json.dumps(TEST_RECORD))
+    free["matches"][0]["forfeits"] = [{"side": "candidate", "cause": "Worker said x", "count": 1}]
+    assert TEST_SHAPE in record_reasons(repo, free)
+    assert TEST_SHAPE in record_reasons(repo, [TEST_RECORD])
+    for key in guard.PRIVATE_TEST_RECORD_SPEC[0]:
+        assert TEST_SHAPE in record_reasons(
+            repo, {k: v for k, v in TEST_RECORD.items() if k != key}
+        )
+    for path, value in (
+        (("generation",), -1),
+        (("test_set", "source_kind"), "bucket"),
+        (("matches", 0, "pair_score_counts"), [0, 0, 0, 0, 0, 0]),
+        (("matches", 0, "mode"), "greedy"),
+        (("matches", 0, "opponent_policy_id"), "Not A Policy"),
+        (("matches", 0, "match_id"), "Has Upper"),
+    ):
+        assert TEST_SHAPE in record_reasons(repo, record_with({"value": value}, *path))
+
+
+def record_with(patch: dict[str, object], *path: str | int) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(json.dumps(TEST_RECORD))
+    cursor: Any = document
+    for step in path[:-1]:
+        cursor = cursor[step]
+    cursor[path[-1]] = patch["value"]
+    return document
+
+
+def test_a_test_record_is_refused_outside_its_marker(repo: Path) -> None:
+    assert PRIVATE in record_reasons(repo, TEST_RECORD, "fixtures/elsewhere.json")
+    assert PRIVATE in record_reasons(repo, TEST_RECORD, TEST_MARKER)  # not marked in this run
+
+
+@pytest.mark.usefixtures("marked_record")
+def test_a_marked_test_record_does_not_waive_a_sealed_marker_or_a_team(repo: Path) -> None:
+    sealed = {**TEST_RECORD, "provenance": {"collection": {"kind": "evaluation", "sealed": True}}}
+    reasons = record_reasons(repo, sealed)
+    assert SEALED in reasons
+    assert TEST_SHAPE in reasons
+
+
+def test_the_enum_leaf() -> None:
+    assert guard._leaf_ok(("enum", ("a", "b")), "a")
+    assert not guard._leaf_ok(("enum", ("a", "b")), "c")
+    assert not guard._leaf_ok(("enum", ("a", "b")), 1)

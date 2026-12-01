@@ -1,0 +1,17 @@
+{
+  "name": "@areneon/differential",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./battle": "./src/battle.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@areneon/schema": "workspace:*"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "seq": 0,
+  "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+  "at": 1800000000,
+  "generation": 4,
+  "attempt": 2,
+  "kind": "ledger",
+  "cause": "shadow_difference",
+  "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

@@ -29,17 +29,18 @@ interface RunSummary {
   played: number[];
 }
 
-const args = (config: string, runDir: string, generations: number): string[] => [
+const args = (config: string, runDir: string, generations: number, ...extra: string[]): string[] => [
   "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", DATA,
-  "--generations", String(generations), "--node", process.execPath, "--worker-python", PYTHON,
+  "--generations", String(generations), "--node", process.execPath, "--worker-python", PYTHON, ...extra,
 ];
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
-const run = (config: string, runDir: string, generations: number): RunSummary =>
-  JSON.parse(execFileSync(PYTHON, args(config, runDir, generations), { encoding: "utf8", env })) as RunSummary;
+const run = (config: string, runDir: string, generations: number, ...extra: string[]): RunSummary =>
+  JSON.parse(execFileSync(PYTHON, args(config, runDir, generations, ...extra), { encoding: "utf8", env })) as RunSummary;
 const read = (runDir: string, ...path: string[]): string => readFileSync(join(runDir, ...path), "utf8");
 interface Manifest {
   checkpoints: Record<string, string>;
   training_set_hash: string | null;
+  files: Record<string, string>;
 }
 interface Doc {
   role: string;
@@ -90,6 +91,12 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   let dir: string;
   let uninterrupted: string;
   let first: RunSummary;
+  let sharded: string;
+  let shardedSummary: RunSummary;
+  let profiled: string;
+  let profiledSummary: RunSummary;
+  let seamed: string;
+  let seamedSummary: RunSummary;
   // Three real SIGKILLs of the driver's process group in generation 2, each followed by a resume:
   //  play: the simulator side is alive (Node and the worker), the partial may still be empty;
   //  write: Node has played and is writing its files (generation.json is written last), the worker is still alive;
@@ -101,6 +108,15 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     dir = mkdtempSync(join(tmpdir(), "areneon-loop-"));
     uninterrupted = join(dir, "uninterrupted");
     first = run(TINY, uninterrupted, 2);
+    // The same run with two policy workers in each of two game processes (#957): operational flags, not config.
+    sharded = join(dir, "sharded");
+    shardedSummary = run(TINY, sharded, 2, "--policy-workers", "2", "--game-processes", "2");
+    // The same run with the profile timers on (ADR-028 section 1, #1191): two game processes, each with a worker.
+    profiled = join(dir, "profiled");
+    profiledSummary = run(TINY, profiled, 2, "--profile", "--game-processes", "2");
+    // The same run with the batch seam (ADR-030 step 1, #1455): two game processes, the games of each wave in lockstep.
+    seamed = join(dir, "seamed");
+    seamedSummary = run(TINY, seamed, 2, "--batch-seam", "--game-processes", "2");
     kills.play.dir = join(dir, "killed-playing");
     await killWhen(TINY, kills.play.dir, 2, () => existsSync(partial(kills.play.dir)) && liveProcesses(kills.play.dir).length >= 2);
     expect(liveProcesses(kills.play.dir)).toEqual([]); // the whole group went down with the driver
@@ -136,6 +152,12 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       expect(files).toEqual(expect.arrayContaining([`learner-${g}.safetensors`, `learner-${g}.json`, "manifest.json", "records", "team-set.json"]));
     }
     expect(readdirSync(join(uninterrupted, "generations")).filter((n) => n.endsWith(".partial"))).toEqual([]);
+    // The run metrics (ADR-010 erratum A1) sit beside the generations, outside every manifest.
+    expect(readdirSync(join(uninterrupted, "metrics")).sort()).toEqual([0, 1, 2].map((g) => `${gen(g)}.json`));
+    for (const g of [0, 1, 2]) {
+      expect(json(uninterrupted, "metrics", `${gen(g)}.json`)).toMatchObject({ schema_version: 1, generation: g, device: "cpu", peak_accelerator_memory_bytes: null });
+      expect(Object.keys(manifest(uninterrupted, g).files).some((name) => name.includes("metrics"))).toBe(false);
+    }
     const records = ["battle", "preview"].map((role) => json(uninterrupted, "generations", gen(2), "records", `${role}.json`));
     for (const record of records) {
       expect(record).toMatchObject({ schema_version: 1, lineage_id: "tiny-main", data_class: "synthetic", learner_state_hash: first.learner_state_hash });
@@ -161,6 +183,86 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       const identity = { preview: pair.preview as string, battle: pair.battle as string, mode: "sample", temperature: 1, precision: "float32" };
       expect(set.behaviour_policy_id).toBe(`policy:${createHash("sha256").update(jcs(identity)).digest("hex")}`);
     }
+  });
+
+  it("writes the files the training-data inspector reads with exactly the key sets it pins (fixtures/loop/inspector-run)", () => {
+    // The inspector's strict readers (ml/areneon_ml/inspector/readers.py) are tested against the committed fixture run,
+    // whose key sets tests/ml/inspector/test_readers.py ties to the readers. A change to the loop's writer shows here.
+    const fixture = join(ROOT, "fixtures/loop/inspector-run");
+    const keys = (value: unknown): string[] => Object.keys(value as object).sort();
+    const shape = (root: string): Record<string, unknown> => {
+      const plan = json<Record<string, unknown>[]>(root, "generations", gen(1), "plan.json");
+      const generation = json<{ games: Record<string, unknown>[]; manifest: unknown }>(root, "generations", gen(1), "generation.json");
+      return {
+        plan: [...new Set(plan.map((entry) => keys(entry).join()))],
+        teams: [...new Set(plan.map((entry) => keys(entry.teams).join()))],
+        generation: keys(generation),
+        games: [...new Set(generation.games.map((game) => keys(game).join()))],
+        manifest: keys(generation.manifest),
+        teamSet: keys(json(root, "generations", gen(1), "team-set.json")),
+        teamSetG0: keys(json(root, "generations", gen(0), "team-set.json")),
+      };
+    };
+    expect(shape(uninterrupted)).toEqual(shape(fixture));
+  });
+
+  it("gives the same run with several policy workers and game processes: every generation's manifest and the learner-state hash", () => {
+    expect(shardedSummary).toEqual(first);
+    for (const g of [0, 1, 2]) {
+      expect(read(sharded, "generations", gen(g), "manifest.json")).toBe(read(uninterrupted, "generations", gen(g), "manifest.json"));
+    }
+    for (const name of ["plan.json", "generation.json", "stream.jsonl", "league-run.json"]) {
+      expect(read(sharded, "generations", gen(2), name)).toBe(read(uninterrupted, "generations", gen(2), name));
+    }
+    expect(json(sharded, "run-config.json")).toEqual(json(uninterrupted, "run-config.json")); // no operational flag reaches the config
+    expect(readdirSync(join(sharded, "generations", gen(2))).sort()).toEqual(readdirSync(join(uninterrupted, "generations", gen(2))).sort());
+  });
+
+  it("times the phases without changing a byte: every file of every generation equals the run without timers, and the metrics carry the profile", () => {
+    expect(profiledSummary).toEqual(first);
+    for (const g of [0, 1, 2]) {
+      const base = join("generations", gen(g));
+      const names = readdirSync(join(uninterrupted, base), { recursive: true, encoding: "utf8" }).sort();
+      expect(readdirSync(join(profiled, base), { recursive: true, encoding: "utf8" }).sort()).toEqual(names);
+      for (const name of names) {
+        if (!/\.[a-z]+$/.test(name)) continue; // a directory
+        expect(readFileSync(join(profiled, base, name)).equals(readFileSync(join(uninterrupted, base, name))), `${base}/${name}`).toBe(true);
+      }
+    }
+    expect(json(profiled, "run-config.json")).toEqual(json(uninterrupted, "run-config.json")); // the flag is not in the config
+    expect(json<{ profile?: unknown }>(uninterrupted, "metrics", `${gen(1)}.json`).profile).toBeUndefined(); // a run without the flag has none
+    interface Profile {
+      decisions: number;
+      game_processes: { processes: number; per_process: { decisions: number }[]; pool_load_ms: number };
+      policy_workers: { workers: number; queries: number; per_process: unknown[] };
+      load: Record<string, number>;
+    }
+    for (const g of [1, 2]) {
+      const metrics = json(profiled, "metrics", `${gen(g)}.json`) as { profile: Profile };
+      const { profile } = metrics;
+      expect(profile.game_processes.processes).toBe(2);
+      expect(profile.game_processes.per_process).toHaveLength(2);
+      expect(profile.decisions).toBe(profile.game_processes.per_process.reduce((sum, p) => sum + p.decisions, 0));
+      expect(profile.decisions).toBeGreaterThan(0);
+      expect(profile.policy_workers.workers).toBeGreaterThanOrEqual(2);
+      expect(profile.policy_workers.per_process).toHaveLength(profile.policy_workers.workers);
+      expect(profile.policy_workers.queries).toBeGreaterThan(0);
+      expect(Object.keys(profile.load).sort()).toEqual(["encode_cpu_ms", "encode_ms", "reduce_cpu_ms", "reduce_ms", "validate_cpu_ms", "validate_ms"]);
+    }
+  });
+
+  it("plays the games of a wave in lockstep without changing a byte: every file of every generation equals the run without the batch seam", () => {
+    expect(seamedSummary).toEqual(first);
+    for (const g of [0, 1, 2]) {
+      const base = join("generations", gen(g));
+      const names = readdirSync(join(uninterrupted, base), { recursive: true, encoding: "utf8" }).sort();
+      expect(readdirSync(join(seamed, base), { recursive: true, encoding: "utf8" }).sort()).toEqual(names);
+      for (const name of names) {
+        if (!/\.[a-z]+$/.test(name)) continue; // a directory
+        expect(readFileSync(join(seamed, base, name)).equals(readFileSync(join(uninterrupted, base, name))), `${base}/${name}`).toBe(true);
+      }
+    }
+    expect(json(seamed, "run-config.json")).toEqual(json(uninterrupted, "run-config.json")); // the flag is not in the config
   });
 
   it("reproduces: the same config gives the same generation 1, byte for byte, in an independent run", () => {
@@ -231,7 +333,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       (line) => lines.push(line),
     );
     expect(code).toBe(0);
-    expect(lines).toHaveLength(1);
+    // The summary line, then (Linux) the peak memory of the processes, which differs on every run (#1069).
+    expect(lines.length).toBeGreaterThanOrEqual(1);
+    expect(lines.length).toBeLessThanOrEqual(2);
+    if (lines[1] !== undefined) expect(JSON.parse(lines[1]).resource_usage.game_process_peak_rss_bytes).toBeGreaterThan(10_000_000);
     const printed = JSON.parse(lines[0] as string) as { generation: number; run_config_hash: string; training_set_hash: string; examples: number };
     const summary = JSON.parse(readFileSync(join(out, "generation.json"), "utf8")) as { training_set_hash: string; examples: number; forfeits: number; games: unknown[] };
     expect(printed).toMatchObject({ generation: 1, training_set_hash: summary.training_set_hash, examples: summary.examples });
@@ -239,5 +344,63 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(summary.games).toHaveLength(6);
     expect(summary.forfeits).toBe(0);
     expect(readdirSync(join(out, "episodes"))).toHaveLength(12);
+
+    const scratchBefore = readdirSync(tmpdir()).filter((n) => n.startsWith("areneon-shards-"));
+    // Two policy workers in each of two game processes write the very same files (#957), and leave nothing else behind.
+    const sharded = join(dir, "sharded");
+    const script = join(ROOT, "packages/showdown-bridge/scripts/play-generation.ts");
+    const shardedLines: string[] = [];
+    const shardedCode = await runGenerationCli(
+      [
+        "--config", TINY, "--generation", "1", "--policy-id", `policy:${"e".repeat(64)}`, "--preview", preview.checkpoint_id, "--battle", battle.checkpoint_id,
+        "--run-dir", dir, "--engine-data", DATA, "--encoder-version", preview.encoder_version, "--worker-python", PYTHON, "--out", sharded,
+        "--policy-workers", "2", "--game-processes", "2",
+      ],
+      (line) => shardedLines.push(line),
+      undefined,
+      script,
+    );
+    expect(shardedCode).toBe(0);
+    expect(shardedLines[0]).toBe(lines[0]);
+    expect(shardedLines.length).toBe(lines.length);
+    const names = (root: string): string[] => readdirSync(root, { recursive: true, encoding: "utf8" }).sort();
+    expect(names(sharded)).toEqual(names(out));
+    for (const name of names(out).filter((n) => n.endsWith(".json") || n.endsWith(".jsonl"))) {
+      expect(readFileSync(join(sharded, name), "utf8")).toBe(readFileSync(join(out, name), "utf8"));
+    }
+    expect(readdirSync(tmpdir()).filter((n) => n.startsWith("areneon-shards-") && !scratchBefore.includes(n))).toEqual([]);
+  });
+});
+
+// ADR-018 slice 3: the damage-aware baseline in the opponent mix, through the real driver and worker. The config is the
+// tiny sample with the baseline's two games in place of random-legal's, under its own run key.
+describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("the training loop with the damage-aware baseline", () => {
+  let dir: string;
+  let summary: RunSummary;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "areneon-loop-damage-"));
+    const tiny = JSON.parse(readFileSync(TINY, "utf8")) as { seeds: { run_key: string }; generation: { baseline_games: unknown[] } };
+    tiny.seeds.run_key = "tiny-damage-run";
+    tiny.generation.baseline_games = [{ actor: "damage-aware", policy_id: "damage-aware@v1", games: 2 }];
+    writeFileSync(join(dir, "config.json"), JSON.stringify(tiny));
+    summary = run(join(dir, "config.json"), join(dir, "run"), 1);
+  }, 600_000);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("completes, records the baseline's identity and counts, and trains on the pair's seats only", () => {
+    expect(summary).toMatchObject({ generation: 1, played: [1] });
+    const record = json<{ opponents: { opponent_policy_id: string; games: number }[]; baselines: { policy_id: string; identity_hash: string; games: number; counts: { decisions: number } }[] }>(
+      join(dir, "run"), "generations", gen(1), "league-run.json",
+    );
+    expect(record.opponents.find((o) => o.opponent_policy_id === "damage-aware@v1")?.games).toBe(2);
+    expect(record.baselines).toHaveLength(1);
+    expect(record.baselines[0]).toMatchObject({ policy_id: "damage-aware@v1", games: 2 });
+    expect(record.baselines[0]?.identity_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(record.baselines[0]?.counts.decisions).toBeGreaterThan(0);
+    const set = json(join(dir, "run"), "generations", gen(1), "training-set.json");
+    const behaviour = (hash: string): string => json(join(dir, "run"), "generations", gen(1), "episodes", `${hash}.json`).provenance.behaviour_policy_id;
+    const all = json<{ episode_hashes: string[] }>(join(dir, "run"), "generations", gen(1), "generation.json").episode_hashes;
+    expect(all.filter((hash) => behaviour(hash) === "damage-aware@v1")).toHaveLength(2);
+    expect(set.episode_hashes).toEqual(all.filter((hash) => behaviour(hash) === set.behaviour_policy_id).sort());
   });
 });

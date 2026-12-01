@@ -21,14 +21,22 @@ import {
   type EngineData,
   exportEngineData,
   exportTeamVocabulary,
+  readRoleSetTable,
   readTeamGeneratorConfig,
   readTeamLabelSet,
+  readUsageWeightTable,
+  ROLE_SETS_FILE,
+  roleSetTableHash,
+  usageTableHash,
+  type TeamGeneratorConfig,
   type TeamLabelSet,
   type TeamVocabulary,
 } from "@areneon/showdown-bridge";
 import { cellCount } from "./labeller.ts";
 
 export const TEAMS_CONFIG_DIR = fileURLToPath(new URL("../../../config/teams", import.meta.url));
+
+const GOLDEN_FIXTURES_DIR = fileURLToPath(new URL("../../../fixtures/showdown", import.meta.url));
 
 type Predicate = TeamLabelSet["labels"][number]["values"][number]["when"];
 
@@ -65,11 +73,36 @@ export function labelProblems(set: TeamLabelSet, vocabulary: TeamVocabulary): st
   return problems;
 }
 
+/** A `role_sets` component must name the golden role-set table, which must read against the vocabulary. */
+function roleSetProblems(config: TeamGeneratorConfig, format: string, vocabulary: TeamVocabulary, fixtures: string): string[] {
+  const named = config.proposal?.components.find((c) => c.kind === "role_sets");
+  if (named === undefined) return [];
+  const file = join(fixtures, format, ROLE_SETS_FILE);
+  if (!existsSync(file)) return [`the role-set table ${format}/${ROLE_SETS_FILE} is missing`];
+  const table = readRoleSetTable(JSON.parse(readFileSync(file, "utf8")), vocabulary);
+  return roleSetTableHash(table) === named.role_set_table_hash ? [] : [`role_sets component: role_set_table_hash is not the committed table's (${roleSetTableHash(table)})`];
+}
+
+/** A `usage` component must name a table committed under `usage/` that reads against the vocabulary, with the table's own species_root. */
+function usageProblems(config: TeamGeneratorConfig, dir: string, vocabulary: TeamVocabulary): string[] {
+  const named = config.proposal?.components.find((c) => c.kind === "usage");
+  if (named === undefined) return [];
+  const usageDir = join(dir, "usage");
+  const files = existsSync(usageDir) ? readdirSync(usageDir).filter((f) => f.endsWith(".json")).sort() : [];
+  for (const file of files) {
+    const table = readUsageWeightTable(JSON.parse(readFileSync(join(usageDir, file), "utf8")), vocabulary);
+    if (usageTableHash(table) !== named.usage_table_hash) continue;
+    return table.derivation.species_root === named.species_root ? [] : [`usage component: species_root is not the table's own (${table.derivation.species_root})`];
+  }
+  return ["usage component: no table committed under usage/ has the hash it names"];
+}
+
 /** Check every format directory under `root`; returns the problems, one line each. */
 export function checkTeamConfigs(
   engine: Engine,
   root: string = TEAMS_CONFIG_DIR,
   vocabularyOf: (engine: Engine, format: string, table: EngineData) => TeamVocabulary = exportTeamVocabulary,
+  fixtures: string = GOLDEN_FIXTURES_DIR,
 ): string[] {
   const problems: string[] = [];
   for (const format of readdirSync(root).sort()) {
@@ -77,9 +110,15 @@ export function checkTeamConfigs(
     const table = exportEngineData(engine, format);
     const vocabulary = vocabularyOf(engine, format, table);
     const read = (name: string): unknown => JSON.parse(readFileSync(join(dir, name), "utf8"));
+    // Every generator*.json is a TeamGeneratorConfig; a role_sets component must name the committed role-set table and a usage component a committed usage table.
+    const generators = readdirSync(dir).filter((f) => /^generator(\..+)?\.json$/.test(f)).sort();
     for (const [name, check] of [
       ["labels.json", (v: unknown) => labelProblems(readTeamLabelSet(v, table), vocabulary)],
-      ["generator.json", (v: unknown) => (readTeamGeneratorConfig(v, table), [])],
+      ...(generators.includes("generator.json") ? [] : [["generator.json", () => []] as const]),
+      ...generators.map((g) => [g, (v: unknown) => {
+          const config = readTeamGeneratorConfig(v, table);
+          return [...roleSetProblems(config, format, vocabulary, fixtures), ...usageProblems(config, dir, vocabulary)];
+        }] as const),
     ] as const) {
       if (!existsSync(join(dir, name))) {
         problems.push(`${format}/${name} is missing`);
