@@ -265,6 +265,16 @@ export interface EpisodeOptions {
 }
 
 /**
+ * What `episodeFromRecord` reads of a battle (ADR-032 §6): exactly these
+ * fields, and no omniscient log or hidden verdict. A `BattleRecord` satisfies
+ * it; so does the record `nativeEpisodeSource` builds from a native game.
+ */
+export type EpisodeSource = Pick<
+  BattleRecord,
+  "forfeit" | "team_hashes" | "seed" | "manifest" | "channels" | "choices" | "winner" | "turns"
+> & { requests: Record<Player, Pick<BattleRecord["requests"][Player][number], "request_hash">[]> };
+
+/**
  * A1: one player's Episode of a recorded battle. Only that player's channel,
  * requests and choices go in; A1 has no timer, so no decision carries a
  * deadline record.
@@ -275,7 +285,7 @@ export interface EpisodeOptions {
  * proven by `known_synthetic`; anything else is refused.
  */
 export async function episodeFromRecord(
-  record: BattleRecord,
+  record: EpisodeSource,
   player: Player,
   { team, opponent_team, known_synthetic, behaviour_policy_id, collection, class_floor }: EpisodeOptions,
 ): Promise<Episode> {
@@ -300,7 +310,7 @@ export async function episodeFromRecord(
   const decisions = record.choices
     .filter((choice) => choice.player === player)
     .map(({ request_seq, choice, refused }) => {
-      const request = record.requests[player][request_seq - 1] as BattleRecord["requests"][Player][number];
+      const request = record.requests[player][request_seq - 1] as EpisodeSource["requests"][Player][number];
       return {
         identity: { request_seq, request_hash: request.request_hash },
         choice,

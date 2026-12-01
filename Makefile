@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e
+.PHONY: native-loop-ninjask native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -38,6 +38,8 @@ ninjask:
 	ARENEON_REQUIRE_NINJASK=1 pnpm exec vitest run packages/showdown-bridge/test/ninjask-tree.test.ts
 	test "$$(tr -d '[:space:]' < vendor/ninjask/refsim/SHOWDOWN_COMMIT)" = "$$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)"
 	cd vendor/ninjask && CARGO_TARGET_DIR=$(NINJASK_OUT)/target cargo build --release --locked --features python-module
+	# The native probe process (the declared-state layer, #1534): the backend's tests drive it, so CI builds it with the module.
+	cd vendor/ninjask && CARGO_TARGET_DIR=$(NINJASK_OUT)/target cargo build --release --locked --bin ninjask-probe
 	test -n "$(NINJASK_OUT)"
 	rm -rf "$(NINJASK_OUT)/python/ninjask"
 	mkdir -p $(NINJASK_OUT)/python/ninjask
@@ -60,7 +62,34 @@ migrate-check:
 
 # Every CI gate that works offline (gitleaks and osv-scanner run in CI).
 # CI calls the same targets, so the two cannot drift.
-check: python ts guards
+check: python ts guards rust
+
+# The G-a harness and the Ninjask engine adapter (outside the root workspace; ADR-032 L2). Needs vendor/ninjask checked out
+# (`make ninjask`) at 63b78909 or later, the batch API (gitlink bump #447): build it once after that bump.
+native-loop-ninjask:
+	cargo build --release --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
+
+# The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
+# rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
+# the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
+rust:
+	cargo fmt --all --check
+	cargo clippy --locked --all-targets --workspace -- -D warnings
+	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
+	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check --offline
+
+# The native observation bit-equality harness over the real references (ADR-033 A0): each reference against itself and a
+# planted difference in every comparison, then the release identity file's staleness check. Needs `make setup` (uv, node,
+# the built Showdown). CI runs the sweeps with it from #1591; A0 only wires the seam.
+native-observation-harness:
+	cargo test --locked -p areneon-observe --test self_run -- --ignored
+	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
+
+# Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
+rust-deny:
+	cargo deny --locked --all-features check
 
 python:
 	uv run ruff check .

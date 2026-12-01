@@ -53,8 +53,17 @@ def _pad(tensor: torch.Tensor, shape: Sequence[int], value: float) -> torch.Tens
     return out
 
 
-def collate(queries: Sequence[EncodedQuery]) -> Batch:
-    """Pad and stack; the queries must all be Team Preview or all be Battle queries."""
+def collate(
+    queries: Sequence[EncodedQuery],
+    token_rows: int | None = None,
+    candidates: int | None = None,
+) -> Batch:
+    """Pad and stack; the queries must all be Team Preview or all be Battle queries.
+
+    ``token_rows`` and ``candidates`` (the native inference module's fixed shapes, ADR-032 §2)
+    widen the padding to at least that many token rows and candidate columns; absent, the batch
+    is padded to its longest query exactly as before.
+    """
     if not queries:
         raise ValueError("a batch needs at least one query")
     kinds = {q.kind for q in queries}
@@ -62,6 +71,10 @@ def collate(queries: Sequence[EncodedQuery]) -> Batch:
         raise ValueError(f"a batch holds one kind of query, not {sorted(kinds)}")
     rows = max(q.mon_cat.shape[0] for q in queries)
     count = max(q.pending.shape[0] for q in queries)
+    if token_rows is not None:
+        rows = max(rows, token_rows)
+    if candidates is not None:
+        count = max(count, candidates)
 
     def stack(name: str, pad_to: Sequence[int], value: float) -> torch.Tensor:
         return torch.stack([_pad(getattr(q, name), pad_to, value) for q in queries])

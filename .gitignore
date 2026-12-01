@@ -26,3 +26,7 @@ dist/
 # DuckDB's spill directory and other session scratch (ADR-014).
 .tmp/
 skill-observations/
+.vitest/
+# Rust workspace build output (crates/, ADR-032).
+/target/
+/crates/*/target/

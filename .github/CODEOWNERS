@@ -22,6 +22,8 @@
 /scripts/check_data_class.py    @arceushui
 /scripts/check_no_pokepaste.py  @arceushui
 /scripts/licences-selftest.sh   @arceushui
+/scripts/ci_*                   @arceushui
+/scripts/ci_vitest_weights.json @arceushui
 /tests/scripts/                 @arceushui
 /package.json                   @arceushui
 /pnpm-lock.yaml                 @arceushui
@@ -42,3 +44,8 @@
 /packages/showdown-bridge/test/ninjask-pin.test.ts  @arceushui
 /packages/showdown-bridge/test/ninjask-tree.test.ts  @arceushui
 /packages/showdown-bridge/test/support/ninjask-guards.ts  @arceushui
+/Cargo.toml  @arceushui
+/Cargo.lock  @arceushui
+/deny.toml  @arceushui
+/rust-toolchain.toml  @arceushui
+/crates/  @arceushui
