@@ -458,6 +458,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a") },
     { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b") },
   ];
+  const routedSimulators = [
+    { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a"), routing_format: 2, tier: "full" },
+    { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b"), routing_format: 2, tier: "provisional" },
+  ];
 
   // The team system's records (ADR-013 section 4). The team is the golden
   // synthetic one; ids and keys that name no real artefact are placeholders.
@@ -788,6 +792,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       c.sheet_regimes = { ...sheetRegimes };
       change(c);
     });
+  // ADR-031 erratum E31.1: the native battle backend entry and the experiment arm flag.
+  const nativeBackend = { kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a"), routing_format: 2, tier: "provisional" };
+  const nativeBackendWith = (entry: Record<string, unknown>, arm: boolean | undefined) =>
+    runConfigWith((c) => {
+      runSection(c, "generation").backends = [entry];
+      if (arm !== undefined) c.experiment_arm = arm;
+    });
   const openManifest = { ...record.manifest, format_id: sheetRegimes.open_format, format_rules_hash: hexOf("d") };
   const gameManifests = [record.manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1));
   const sheetRunConfigHash = await runConfigHash(sheetRegimesWith(() => undefined) as unknown as TrainingRunConfig);
@@ -870,6 +881,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.league_opponents = [];
     }),
     "checkpoint-record/simulators": recordWith((r) => (r.simulators = nativeSimulators.slice(0, 1))),
+    "checkpoint-record/simulators-routing-2": recordWith((r) => (r.simulators = routedSimulators.slice(0, 1))),
     "checkpoint-record/exploiter": recordWith((r) => {
       r.lineage_id = "exploiter-of-main-0";
       r.exploiter_target = hexOf("2");
@@ -1156,6 +1168,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/damage-aware": damageRun,
     "league-run-record/sheet-regimes": sheetLeagueRun,
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
+    "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
+    "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
+    "training-run-config/native-backend-format-1": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a"), tier: "provisional" }, undefined),
     "checkpoint-record/game-manifests": recordWith((r) => (r.game_manifests = gameManifests)),
     "league-run-record/damage-aware-refusals": damageEntryWith((e) => (e.counts = { ...baselineCounts, probe_refusals: 4 })),
     "league-run-record/mixed-causes": leagueRunWith((r) => {
@@ -1283,6 +1298,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/opponent-sheet-other-wrong": { ...exampleOf("battle"), opponent_sheet: sheetWith((slot) => (field(slot, "item").other_ppm = 99999)) },
     // Schema-valid, refused by the CheckpointRecord reader: the arrays are sorted and unique, and no id refers to the record itself.
     "checkpoint-record/simulators-unsorted": recordWith((r) => (r.simulators = [...nativeSimulators].reverse())),
+    "checkpoint-record/simulators-routed-unsorted": recordWith((r) => (r.simulators = [...routedSimulators].reverse())),
     "checkpoint-record/simulators-duplicate": recordWith((r) => (r.simulators = [nativeSimulators[0], nativeSimulators[0]])),
     "checkpoint-record/unsorted-league-opponents": recordWith((r) => (r.league_opponents = [hexOf("4"), hexOf("3")])),
     // Schema-valid, refused by the TrainingRunConfig reader: the model, encoder and baseline rules the profile cannot say.
@@ -1297,6 +1313,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
     "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = GOLDEN_FORMAT)),
+    "training-run-config/native-backend-provisional-format-2": nativeBackendWith(nativeBackend, undefined),
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
@@ -1587,7 +1604,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/opponent-sheet-oracle-kind": { ...exampleOf("battle"), opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
     "checkpoint-record/no-manifest": recordWith((r) => delete r.manifest),
     "checkpoint-record/simulators-empty": recordWith((r) => (r.simulators = [])),
+    "checkpoint-record/simulators-unknown-tier": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], tier: "partial" }])),
+    "checkpoint-record/simulators-unknown-routing-format": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], routing_format: 3 }])),
     "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
+    "training-run-config/native-backend-unknown-tier": nativeBackendWith({ ...nativeBackend, tier: "gold" }, true),
+    "training-run-config/native-backend-no-tier": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a") }, true),
+    "training-run-config/native-backend-unknown-routing-format": nativeBackendWith({ ...nativeBackend, routing_format: 3 }, true),
+    "training-run-config/experiment-arm-false": nativeBackendWith(nativeBackend, false),
     "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
     "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
     "league-run-record/regimes-extra-field": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 4, other: 0 })),

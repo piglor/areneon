@@ -71,12 +71,15 @@ class CanonicalError(ValueError):
     """A value has no JCS form shared by every language."""
 
 
-# A decoded Python str holds a surrogate code point only when it was unpaired.
-SURROGATES = range(0xD800, 0xE000)
-
-
 def _has_lone_surrogate(text: str) -> bool:
-    return any(ord(char) in SURROGATES for char in text)
+    # Only a surrogate code point has no UTF-8 form; ASCII (nearly every key and id) skips it.
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def _assert_ijson(value: Any) -> None:

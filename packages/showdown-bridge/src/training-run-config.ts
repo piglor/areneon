@@ -76,6 +76,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
     throw new TrainingRunConfigError("ppo.shaping cannot be combined with ppo.search_distill: the search labels read the value head as a score");
   }
   checkSheetRegimes(config);
+  checkBackends(config);
   if (config.population !== undefined && config.warm_start?.preview !== undefined) {
     throw new TrainingRunConfigError("population: a warm_start that names the preview role would give every member the same pair (use a Battle-only warm start; each member's Preview is seeded from its own member-init draw)");
   }
@@ -100,6 +101,19 @@ function checkSheetRegimes(config: TrainingRunConfig): void {
   if (config.population !== undefined) fail("cannot be combined with a population (its records are version 2)");
   if (config.generation.search_labels !== undefined) fail("cannot be combined with generation.search_labels (the search plays the closed format)");
   if (config.model.encoder.options?.opponent_sheet !== undefined) fail("cannot be combined with the opponent_sheet encoder option yet (the open regime's engine-sheet source is a later slice)");
+}
+
+/**
+ * The rule of `generation.backends` the profile cannot say (ADR-031 erratum E31-1): a provisional-tier native backend routed on
+ * entities only (`routing_format` 2) is for experiment arms, so it needs `experiment_arm`. The tier the run declares must be its
+ * ledger's, which the loop driver checks when it loads the root ledger.
+ */
+function checkBackends(config: TrainingRunConfig): void {
+  for (const backend of config.generation.backends ?? []) {
+    if (backend.routing_format === 2 && backend.tier === "provisional" && config.experiment_arm !== true) {
+      throw new TrainingRunConfigError("generation.backends: routing_format 2 on the provisional tier needs experiment_arm");
+    }
+  }
 }
 
 /** Feature sets whose rows carry `threats`, `speeds` and `foe_priorities`, which the Threatened flag of `ppo.anchor.threatened` reads (ADR-010 erratum A11.2). */

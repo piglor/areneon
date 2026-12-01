@@ -23,7 +23,7 @@ _CAUSES = {
     "ledger": {"shadow_difference", "reference_limit"},
     "taint": {"shadow_difference"},
     "clear": {"owner_decision"},
-    "mode": {"consecutive_differences", "owner_decision", "operator_off"},
+    "mode": {"consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"},
 }
 _FIELD = {
     "ledger": "admission_hash",
@@ -65,7 +65,11 @@ def _check_event(event: dict[str, Any]) -> None:
         raise BackendEventError("a taint names earlier generations only")
     if kind == "clear" and any(g >= event["generation"] for g in event["generations"]):
         raise BackendEventError("a clear names earlier generations only")
-    to_showdown = event["cause"] in ("consecutive_differences", "operator_off")
+    to_showdown = event["cause"] in (
+        "consecutive_differences",
+        "operator_off",
+        "arm_single_difference",
+    )
     if kind == "mode" and to_showdown and event["backend_mode"] != "showdown":
         raise BackendEventError("that cause switches to showdown")
 

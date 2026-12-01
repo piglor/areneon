@@ -238,11 +238,32 @@ class ProvenanceGraph:
         """The uncleared tainted checkpoints in the ancestry of a checkpoint or pair, sorted."""
         return tuple(sorted(self.ancestry(checkpoints).checkpoints & self._tainted))
 
+    def provisional_ancestry(self, checkpoints: str | Sequence[str]) -> tuple[str, ...]:
+        """The checkpoints in the ancestry whose games ran on a native simulator that is not at
+        the full tier (ADR-031 erratum E31.1 item 4), sorted. Only the records are read; a
+        simulator with no ``tier`` is not proof of the full one."""
+        return tuple(
+            sorted(
+                c
+                for c in self.ancestry(checkpoints).checkpoints
+                if any(
+                    simulator.get("tier") != "full"
+                    for simulator in self._records[c].simulators or ()
+                )
+            )
+        )
+
     def assert_adoptable(self, checkpoints: str | Sequence[str]) -> None:
-        """Adoption evidence refuses an uncleared tainted lineage (ADR-031 section 4)."""
+        """Adoption evidence refuses an uncleared tainted lineage and a lineage with a native
+        simulator below the full tier (ADR-031 section 4, erratum E31.1)."""
         found = self.tainted_ancestry(checkpoints)
         if found:
             raise ProvenanceError(f"the lineage holds an uncleared taint: {found[0]}")
+        provisional = self.provisional_ancestry(checkpoints)
+        if provisional:
+            raise ProvenanceError(
+                f"the lineage holds a provisional-tier native simulator: {provisional[0]}"
+            )
 
     def independent(self, a: str | Sequence[str], b: str | Sequence[str]) -> Independence:
         """C6: independent only if the ancestries share no learned checkpoint and no data source."""
