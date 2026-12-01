@@ -2,7 +2,7 @@
 // The tiers of a battle-step ledger (ADR-031 section 2, ADR-028 section 5 as ADR-031 amends it, #1544 item 6): `tier`, per-corpus
 // `battles` and the three `audits`, all inside `admission_hash`.
 import { describe, expect, it } from "vitest";
-import { AdmissionError, admissionHash, admissionLines, buildLedger, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, withCorpus, type BackendAdmission } from "../src/index.ts";
+import { AdmissionError, admissionHash, admissionLines, buildLedger, checkRouting, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, withCorpus, type BackendAdmission } from "../src/index.ts";
 import { BACKEND, corpus, FRESH, PIN, REGRESSION, tallyOf } from "./support.ts";
 
 const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
@@ -97,5 +97,56 @@ describe("reader rules", () => {
     expect(Object.keys(query)).not.toContain("tier");
     expect(Object.keys(query)).not.toContain("audits");
     expect(Object.keys(query.corpora[0] as object)).not.toContain("battles");
+  });
+});
+
+describe("actor_mix (ADR-031 erratum E31.1)", () => {
+  const withMix = (mix: string[] | undefined, battles = 20_000, tier: "provisional" | "full" = "provisional"): BackendAdmission =>
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles, ...(mix === undefined ? {} : { actor_mix: mix }) }, groups)] });
+  it("is part of the corpus and of admission_hash; absent keeps today's bytes", () => {
+    expect(withMix(["policy:" + "a".repeat(64), "uniform-all"]).corpora[0]?.actor_mix).toEqual(["policy:" + "a".repeat(64), "uniform-all"]);
+    expect(withMix(undefined).corpora[0]).not.toHaveProperty("actor_mix");
+    expect(admissionHash(withMix(["uniform-all"]))).not.toBe(admissionHash(withMix(undefined)));
+    expect(admissionHash(withMix(undefined))).toBe(admissionHash(build()));
+  });
+  it("round-trips through the lines form", () => {
+    const ledger = withMix(["random-legal@v1", "uniform-all"]);
+    expect(readAdmissionLines(admissionLines(ledger), { showdown_commit: PIN })).toEqual(ledger);
+  });
+  it("must be sorted and unique, and only a battle-step corpus carries it", () => {
+    expect(() => read(doctor(withMix(["b", "a"]), (c) => c))).toThrow("actor_mix must be sorted and unique");
+    expect(() => read(doctor(withMix(["a", "a"]), (c) => c))).toThrow("actor_mix must be sorted and unique");
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    expect(() => read(doctor(query, (c) => (c.corpora[0].actor_mix = ["a"])))).toThrow("only a battle-step ledger");
+  });
+});
+
+describe("checkRouting: the routing policy a run declares against its ledger", () => {
+  const learned = ["policy:" + "a".repeat(64), "uniform-all"];
+  const full = (mix?: string[]): BackendAdmission => withTier("full", mix);
+  const withTier = (tier: "provisional" | "full", mix?: string[]): BackendAdmission =>
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles: tier === "full" ? 200_000 : 20_000, ...(mix === undefined ? {} : { actor_mix: mix }) }, groups)] });
+  it("refuses a declared tier that is not the ledger's", () => {
+    expect(() => checkRouting(withTier("provisional"), { routing_format: 1, tier: "full", experiment_arm: false })).toThrow("declares tier full");
+    expect(() => checkRouting(full(), { routing_format: 1, tier: "provisional", experiment_arm: true })).toThrow("declares tier provisional");
+  });
+  it("takes format 1 at either tier", () => {
+    checkRouting(withTier("provisional"), { routing_format: 1, tier: "provisional", experiment_arm: false });
+    checkRouting(full(), { routing_format: 1, tier: "full", experiment_arm: false });
+  });
+  it("takes format 2 on a provisional ledger only in an experiment arm", () => {
+    checkRouting(withTier("provisional"), { routing_format: 2, tier: "provisional", experiment_arm: true });
+    expect(() => checkRouting(withTier("provisional"), { routing_format: 2, tier: "provisional", experiment_arm: false })).toThrow("experiment arm");
+  });
+  it("takes format 2 on a full ledger outside an arm only with a learned pair in the fresh corpus's actor_mix", () => {
+    checkRouting(full(learned), { routing_format: 2, tier: "full", experiment_arm: false });
+    for (const mix of [undefined, ["random-legal@v1", "uniform-all"]]) {
+      expect(() => checkRouting(full(mix), { routing_format: 2, tier: "full", experiment_arm: false })).toThrow("learned pair");
+    }
+    checkRouting(full(["uniform-all"]), { routing_format: 2, tier: "full", experiment_arm: true });
+  });
+  it("refuses a query-level ledger", () => {
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    expect(() => checkRouting(query, { routing_format: 1, tier: "full", experiment_arm: false })).toThrow("battle-step");
   });
 });

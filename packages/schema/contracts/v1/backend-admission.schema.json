@@ -200,6 +200,16 @@
         "battles": {
           "description": "Battle-step ledgers only: the battles of the corpus (each item is a step; reader rules: required at that level, at least one and at most one per item). The tier's minimum counts the fresh corpus's battles.",
           "$ref": "#/$defs/Count"
+        },
+        "actor_mix": {
+          "description": "Battle-step ledgers only (ADR-031 erratum E31.1): the policy ids of the actors that played the corpus, sorted and unique (reader rule). A full ledger used under routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix names a learned pair (a policy: id).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$"
+          }
         }
       }
     },
