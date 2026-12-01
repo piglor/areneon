@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { nativeBattleBackend } from "@areneon/native-engine-bridge";
 import { readArmReport, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ArmUsageError, armPool, runEngineArm } from "../src/native-engine-arm-cli.ts";
+import { ArmUsageError, armPool, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
 import { engineArmReport, type GameResult, planHash, plannedGame, playOnBackend, playShowdownGame } from "../src/native-engine-arm.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -83,6 +83,9 @@ describe("the arm report", () => {
 });
 
 describe("the command", () => {
+  it("gives the engine one thread unless told otherwise", () => {
+    expect(NATIVE_THREADS_DEFAULT).toBe("1");
+  });
   const out = () => mkdtempSync(join(tmpdir(), "engine-arm-"));
   it("plays the Showdown arm and leaves a report and per-game digests", async () => {
     const dir = out();

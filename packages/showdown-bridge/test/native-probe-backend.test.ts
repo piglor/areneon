@@ -84,6 +84,20 @@ describe("the process transport", () => {
     expect(out.trim()).toBe("reaped");
   });
 
+  it("kills a child that ignores SIGTERM once kill_after_ms has passed, and does not keep the loop alive before exited() is awaited", async () => {
+    process.env.FAKE_MODE = "ignore-term";
+    const p = new NativeProbeProcess({ bin: FAKE, dex: "unused" }, { kill_after_ms: 300 });
+    processes.push(p);
+    p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [] })));
+    p.close();
+    const began = Date.now();
+    await p.exited();
+    expect(Date.now() - began).toBeGreaterThanOrEqual(250);
+    expect(Date.now() - began).toBeLessThan(10_000);
+    // Already reaped: nothing to wait for, no timer left.
+    await p.exited();
+  });
+
   it("gives a child that names an environment only the allowlisted variables and the named ones", () => {
     const parent = { PATH: "/bin", HOME: "/home/x", SECRET_TOKEN: "s3cret", AWS_SECRET_ACCESS_KEY: "k", LANG: "C" };
     expect(minimalEnv(parent, { PYTHONPATH: "/m" })).toEqual({ PATH: "/bin", HOME: "/home/x", LANG: "C", PYTHONPATH: "/m" });

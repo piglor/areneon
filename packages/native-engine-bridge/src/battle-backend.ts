@@ -63,6 +63,8 @@ export interface NativeBattleCounts {
 }
 
 export interface NativeBattleBackend extends BattleBackend {
+  /** What the backend was built to judge: only `all` may feed an admission (the `none` judge is for played games). */
+  readonly judge: Judge;
   readonly counts: NativeBattleCounts;
   close(): void;
   /** `close()`, then wait for the server process to be gone and reaped (a process-tree CPU measurement needs it). */
@@ -155,6 +157,7 @@ export function nativeBattleBackend(engine: Engine, options: NativeBattleOptions
     backend_format: NATIVE_BATTLE_FORMAT,
     backend_commit: options.backend_commit,
     counts,
+    judge,
     start(batch: readonly BattleStartInput[]): Settled<BattleStarted>[] {
       const sent: (WireStart | null)[] = [];
       const refused = new Map<number, unknown>();

@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { freshSeed } from "@areneon/differential";
-import { NATIVE_BATTLE_FORMAT, nativeBattleBackend } from "@areneon/native-engine-bridge";
+import { DEFAULT_NATIVE_THREADS, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { type Engine, type GenerationTeamPool, loadEngine, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { verifiedDatasetHash } from "./dataset-hash.ts";
@@ -32,7 +32,7 @@ const OPTIONS = {
   "native-module": { type: "string" },
   "fork-commit": { type: "string" },
   "native-start-ms": { type: "string", default: "30000" },
-  "native-threads": { type: "string" },
+  "native-threads": { type: "string", default: String(DEFAULT_NATIVE_THREADS) },
 } as const;
 
 /** The loop's own pool over a verified dataset (default the committed fixtures: dev and training splits, never validation). */
@@ -40,6 +40,9 @@ export function armPool(engine: Engine, dataset?: string): GenerationTeamPool {
   const source = dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
   return datasetTeamPool(engine, readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) } }));
 }
+
+/** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
+export const NATIVE_THREADS_DEFAULT = OPTIONS["native-threads"].default;
 
 export class ArmUsageError extends Error {
   override name = "ArmUsageError";
@@ -92,7 +95,7 @@ export async function runEngineArm(argv: readonly string[], repoRoot: string, se
     const backend =
       seams.native?.(engine) ??
       nativeBattleBackend(engine, {
-        command: { bin: python as string, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data as string, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod as string, ...(values["native-threads"] === undefined ? {} : { RAYON_NUM_THREADS: String(count("native-threads", values["native-threads"], 1)) }) } },
+        command: nativeServerCommand({ repoRoot, python: python as string, module: mod as string, data: data as string, format: FORMAT, threads: count("native-threads", values["native-threads"], 1) }),
         backend_commit: fork,
         judge: "none",
         start_ms: count("native-start-ms", values["native-start-ms"], 1),

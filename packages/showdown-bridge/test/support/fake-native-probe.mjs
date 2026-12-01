@@ -10,6 +10,8 @@ import { setTimeout } from "node:timers";
 const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
 const mode = process.env.FAKE_MODE ?? "plain";
 if (mode === "no-start") process.exit(3);
+// A child that ignores SIGTERM: only SIGKILL ends it.
+if (mode === "ignore-term") process.on("SIGTERM", () => undefined);
 const input = openSync(arg("--in"), "r");
 const output = openSync(arg("--out"), "w");
 const readExactly = (n) => {
@@ -37,6 +39,7 @@ if (mode === "closed-input") {
 let batches = 0;
 for (;;) {
   const head = readExactly(4);
+  if (head === null && mode === "ignore-term") await new Promise((resolve) => setTimeout(resolve, 60_000));
   if (head === null) break;
   const frame = JSON.parse(readExactly(head.readUInt32LE(0)).toString("utf8"));
   if (frame.op === "blockers") send({ ok: true });

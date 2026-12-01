@@ -8,13 +8,17 @@ import { addBattles, type BattleBackend, type BattleStepOutput, type BattleTrace
 import { NATIVE_BATTLE_FORMAT, recordedBattleBackend } from "@areneon/native-engine-bridge";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { addCampaignBattle, AUDIT_FILES, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, CampaignError, type CampaignBattle, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadEngine } from "@areneon/showdown-bridge";
+import { poolHash } from "../src/differential-battle.ts";
+import { armPool } from "../src/native-engine-arm-cli.ts";
+import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
 
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 const classes = readInteractionClasses(JSON.parse(readFileSync(root("config/differential/battle-interaction-classes.v1.json"), "utf8")));
 const trace = (name: string, id: string): BattleTrace => ({ ...readBattleTrace(JSON.parse(readFileSync(root(`fixtures/contracts/v1/battle-trace/valid/${name}.json`), "utf8"))), battle_id: id });
 const COMMIT = "c".repeat(40);
+const SOURCE: CampaignSource = { fork_commit: COMMIT, pool_hash: "9".repeat(64), format_id: "gen9championsvgc2026regmc", max_turns: 100 };
 const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
 
 const echo = (t: BattleTrace): BattleStepOutput[] =>
@@ -38,7 +42,7 @@ describe("the campaign seed", () => {
 describe("one battle", () => {
   it("is kept compactly, with no difference when both modes agree", () => {
     const t = trace("minimal", "fresh/x/0");
-    const b = campaignBattle(0, t, classes, backendOf(t), backendOf(t), 12.4);
+    const b = campaignBattle(SOURCE, 0, t, classes, backendOf(t), backendOf(t), 12.4);
     expect(b).toMatchObject({ index: 0, battle_id: "fresh/x/0", seed: t.seed, steps: 2, difference: null, ms: { record: 12 } });
     expect(b.base).toEqual([...b.base].sort());
     expect(b.exercised).toHaveLength(2);
@@ -49,15 +53,15 @@ describe("one battle", () => {
     const t = trace("minimal", "fresh/x/1");
     const dropStart = (o: BattleStepOutput[]) => void ((o[0] as BattleStepOutput).draws = []);
     const dropEnd = (o: BattleStepOutput[]) => void ((o[1] as BattleStepOutput).turns += 1);
-    const natural = campaignBattle(1, t, classes, backendOf(t, dropEnd), backendOf(t), 0);
+    const natural = campaignBattle(SOURCE, 1, t, classes, backendOf(t, dropEnd), backendOf(t), 0);
     expect(natural.difference).toMatchObject({ mode: "natural", kind: "outcome", step: 1 });
     expect(comparedSteps(natural)).toBe(2);
-    const forced = campaignBattle(1, t, classes, backendOf(t, dropEnd), backendOf(t, dropStart), 0);
+    const forced = campaignBattle(SOURCE, 1, t, classes, backendOf(t, dropEnd), backendOf(t, dropStart), 0);
     expect(forced.difference).toMatchObject({ mode: "forced", kind: "draws", step: 0 });
     expect(comparedSteps(forced)).toBe(1);
-    const both = campaignBattle(1, t, classes, backendOf(t, dropStart), backendOf(t, dropEnd), 0);
+    const both = campaignBattle(SOURCE, 1, t, classes, backendOf(t, dropStart), backendOf(t, dropEnd), 0);
     expect(both.difference).toMatchObject({ mode: "natural", step: 0 });
-    const forcedOnly = campaignBattle(1, t, classes, backendOf(t), backendOf(t, dropEnd), 0);
+    const forcedOnly = campaignBattle(SOURCE, 1, t, classes, backendOf(t), backendOf(t, dropEnd), 0);
     expect(forcedOnly.difference).toMatchObject({ mode: "forced", kind: "outcome" });
   });
 });
@@ -71,7 +75,7 @@ describe("the compact form is the harness's own corpus run", () => {
         const reference = newBattleCorpus(spec, classes);
         addBattles(reference, classes, backendOf(t, bend), [t], 1);
         const mine = newBattleCorpus(spec, classes);
-        addCampaignBattle(mine, campaignBattle(0, t, classes, backendOf(t, bend), backendOf(t, bend), 0));
+        addCampaignBattle(mine, campaignBattle(SOURCE, 0, t, classes, backendOf(t, bend), backendOf(t, bend), 0));
         expect(tallyHash(mine.tally)).toBe(tallyHash(reference.tally));
         expect([...mine.classes]).toEqual([...reference.classes]);
         expect(mine.differences.map((d) => [d.kind, d.step, d.seat, d.where])).toEqual(reference.differences.map((d) => [d.kind, d.step, d.seat, d.where]));
@@ -81,12 +85,12 @@ describe("the compact form is the harness's own corpus run", () => {
   });
   it("refuses a step that shows a class the classes file does not have", () => {
     const t = trace("minimal", "fresh/x");
-    const b = campaignBattle(0, t, classes, backendOf(t), backendOf(t), 0);
+    const b = campaignBattle(SOURCE, 0, t, classes, backendOf(t), backendOf(t), 0);
     b.classes[0] = ["no-such-class"];
     expect(() => addCampaignBattle(newBattleCorpus({ id: "r", kind: "regression", seed: "a".repeat(64), pool: "b".repeat(64) }, classes), b)).toThrow(CampaignError);
   });
   it("numbers items from the corpus's next position, with entities growing by what each step exercised", () => {
-    const b: CampaignBattle = { index: 0, battle_id: "x", seed: "s", team_hashes: { p1: "1".repeat(64), p2: "2".repeat(64) }, steps: 3, base: ["species:a"], exercised: [["move:x"], [], ["move:y"]], classes: [[], [], []], difference: null, ms: { record: 0, natural: 0, forced: 0 } };
+    const b: CampaignBattle = { source: SOURCE, index: 0, battle_id: "x", seed: "s", team_hashes: { p1: "1".repeat(64), p2: "2".repeat(64) }, steps: 3, base: ["species:a"], exercised: [["move:x"], [], ["move:y"]], classes: [[], [], []], difference: null, ms: { record: 0, natural: 0, forced: 0 } };
     const items = campaignItems(b, 10);
     expect(items.map((i) => i.position)).toEqual([10, 11, 12]);
     expect(items.map((i) => i.entities)).toEqual([["move:x", "species:a"], ["move:x", "species:a"], ["move:x", "move:y", "species:a"]]);
@@ -96,6 +100,7 @@ describe("the compact form is the harness's own corpus run", () => {
 
 describe("the provisional ledger", () => {
   const fake = (index: number, over: Partial<CampaignBattle> = {}): CampaignBattle => ({
+    source: SOURCE,
     index,
     battle_id: `fresh/${index}`,
     seed: `sodium,${String(index).padStart(32, "0")}`,
@@ -110,7 +115,7 @@ describe("the provisional ledger", () => {
   });
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: COMMIT };
   const audits = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
-  const input = (fresh: CampaignBattle[], battles = 20_000) => ({ backend, showdown_commit: PIN, fresh, battles, pool_hash: "9".repeat(64), classes, audits });
+  const input = (fresh: CampaignBattle[], battles = 20_000, verify: (b: CampaignBattle) => void = () => undefined) => ({ backend, showdown_commit: PIN, fresh, battles, pool_hash: "9".repeat(64), classes, audits, verify });
 
   it("admits what 20,000 equal fresh battles exercise, whatever order the shards came in, and states the native share", () => {
     const all = Array.from({ length: 20_000 }, (_, i) => fake(i));
@@ -130,10 +135,46 @@ describe("the provisional ledger", () => {
     expect(ledger.entities.find((e) => e.id === "move:m")?.admitted).toBe(false);
     expect(native_share_ppm).toBe(0);
   }, 120_000);
+  it("holds every battle to the corpus through the verifier it is given, and states the share as in-sample", () => {
+    const seen: number[] = [];
+    campaignLedger(input(Array.from({ length: 6 }, (_, i) => fake(i)), 6, (b) => void seen.push(b.index)));
+    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    const refuse = (b: CampaignBattle): void => {
+      if (b.index === 3) throw new CampaignError("battle 3 is another corpus's");
+    };
+    expect(() => campaignLedger(input(Array.from({ length: 6 }, (_, i) => fake(i)), 6, refuse))).toThrow("battle 3");
+  });
   it("admits nothing with fewer than 20,000 battles and refuses shards with a gap", () => {
     expect(campaignLedger(input(Array.from({ length: 1000 }, (_, i) => fake(i)), 1000)).ledger.entities.every((e) => !e.admitted)).toBe(true);
     expect(() => campaignLedger(input(Array.from({ length: 5 }, (_, i) => fake(i)), 6))).toThrow(CampaignError);
     expect(() => campaignLedger(input([fake(0), fake(2)], 2))).toThrow(CampaignError);
+  });
+});
+
+describe("the battle verifier", () => {
+  let pool: ReturnType<typeof armPool>;
+  beforeAll(() => {
+    pool = armPool(loadEngine());
+  }, 120_000);
+  const source = (over: Partial<CampaignSource> = {}): CampaignSource => ({ ...SOURCE, pool_hash: poolHash(pool), ...over });
+  const drawn = (index: number, over: Partial<CampaignBattle> = {}): CampaignBattle => {
+    const want = expectedBattle(source(), pool, index);
+    return { source: source(), index, battle_id: `fresh/${index}`, seed: want.seed, team_hashes: want.team_hashes, steps: 1, base: [], exercised: [[]], classes: [[]], difference: null, ms: { record: 0, natural: 0, forced: 0 }, ...over };
+  };
+  it("accepts the battle its index draws and refuses another corpus, another seed and other teams", () => {
+    const verify = battleVerifier(source(), pool);
+    verify(drawn(5));
+    expect(() => verify(drawn(5, { source: source({ fork_commit: "d".repeat(40) }) }))).toThrow("another corpus");
+    expect(() => verify(drawn(5, { source: source({ pool_hash: "8".repeat(64) }) }))).toThrow("another corpus");
+    expect(() => verify(drawn(5, { source: source({ max_turns: 30 }) }))).toThrow("another corpus");
+    expect(() => verify(drawn(5, { source: source({ format_id: "gen9other" }) }))).toThrow("another corpus");
+    expect(() => verify(drawn(5, { index: 6 }))).toThrow("seed and teams");
+    expect(() => verify(drawn(5, { team_hashes: { p1: "0".repeat(64), p2: drawn(5).team_hashes.p2 } }))).toThrow("seed and teams");
+    expect(() => verify(drawn(5, { team_hashes: { p1: drawn(5).team_hashes.p1, p2: "0".repeat(64) } }))).toThrow("seed and teams");
+  });
+  it("draws other battles for another fork commit, whatever the index", () => {
+    expect(expectedBattle(source(), pool, 3).seed).not.toBe(expectedBattle(source({ fork_commit: "d".repeat(40) }), pool, 3).seed);
+    expect(expectedBattle(source(), pool, 3).seed).not.toBe(expectedBattle(source(), pool, 4).seed);
   });
 });
 

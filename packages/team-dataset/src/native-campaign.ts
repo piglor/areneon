@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, sha256Jcs } from "@areneon/differential";
+import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import {
   type BattleBackend,
   type BattleCorpus,
@@ -24,6 +24,8 @@ import {
   teamEntities,
 } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
+import { type GenerationTeamPool, teamHash } from "@areneon/showdown-bridge";
+import { freshSpec } from "./differential-battle.ts";
 
 export type Mode = "natural" | "forced";
 
@@ -36,8 +38,17 @@ export interface CampaignDifference {
   where: string;
 }
 
+/** What a shard line was drawn from: a line of another corpus (fork commit, pool, format, turn cap) is never read as this one's. */
+export interface CampaignSource {
+  fork_commit: string;
+  pool_hash: string;
+  format_id: string;
+  max_turns: number;
+}
+
 /** One compared fresh battle in the compact form a shard writes (one JSON line). */
 export interface CampaignBattle {
+  source: CampaignSource;
   index: number;
   battle_id: string;
   seed: string;
@@ -65,7 +76,7 @@ export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): 
 const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
 
 /** Compare one recorded trace on both native backends and keep the compact facts. */
-export function campaignBattle(index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number): CampaignBattle {
+export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number): CampaignBattle {
   const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
     const t0 = performance.now();
     const [result] = compareBattles(backend, [trace], 1);
@@ -79,6 +90,7 @@ export function campaignBattle(index: number, trace: BattleTrace, classes: Inter
   const difference = left === null ? right : right === null ? left : right.step < left.step ? right : left;
   const facts = stepFacts(trace);
   return {
+    source: { ...source },
     index,
     battle_id: trace.battle_id,
     seed: trace.seed,
@@ -89,6 +101,21 @@ export function campaignBattle(index: number, trace: BattleTrace, classes: Inter
     classes: trace.steps.map((s) => classifyStep(classes, s)),
     difference,
     ms: { record: Math.round(record_ms), natural: a.ms, forced: b.ms },
+  };
+}
+
+/** The seed and the teams battle `index` of a corpus must have, recomputed from the corpus's identity (`freshSpec` is the one draw). */
+export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; team_hashes: Record<Seat, string> } {
+  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns);
+  return { seed: spec.seed, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
+}
+
+/** The check of the ledger: a line is battle `index` of THIS corpus, with the seed and the teams the draw gives (a stale, foreign or edited shard is refused). */
+export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool): (b: CampaignBattle) => void {
+  return (b) => {
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    const want = expectedBattle(source, pool, b.index);
+    if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
 }
 
@@ -162,12 +189,17 @@ export interface CampaignLedgerInput {
   audits: readonly string[];
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
+  /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
+  verify: (b: CampaignBattle) => void;
 }
 
 export interface CampaignResult {
   ledger: BackendAdmission;
   corpus: BattleCorpus;
-  /** Parts per million of the fresh battles whose every entity is admitted (the share a run on this pool would play natively): the f estimate. */
+  /**
+   * Parts per million of the fresh battles whose every entity is admitted: the f estimate. IN-SAMPLE: the ledger was built from these
+   * very battles, so it overstates the share a run on other draws of the pool would play natively.
+   */
   native_share_ppm: number;
 }
 
@@ -177,7 +209,10 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
   if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the shards do not hold battles 0 to ${input.battles - 1} without a gap`);
   const seed = campaignSeed(input.backend);
   const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: input.battles }, input.classes);
-  for (const b of sorted) addCampaignBattle(corpus, b);
+  for (const b of sorted) {
+    input.verify(b);
+    addCampaignBattle(corpus, b);
+  }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
   const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: "provisional", audits: input.audits });
   const standing = newStanding(ledger);

@@ -47,6 +47,9 @@ describe("the adapter's identity", () => {
     const { backend } = backendWith(() => ({ items: [] }), { id: "named" });
     expect(backend).toMatchObject({ id: "named", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: COMMIT });
     expect(nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: COMMIT }).id).toBe("native-battle");
+    // What the backend judges is part of what it is: only `all` may feed an admission.
+    expect(nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: COMMIT }).judge).toBe("all");
+    expect(nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: COMMIT, judge: "none" }).judge).toBe("none");
     expect(() => nativeBattleBackend(engine, { command: { bin: "x", dex: "y" }, backend_commit: "abc" })).toThrow(NativeBattleError);
   });
 });

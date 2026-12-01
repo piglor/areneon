@@ -28,6 +28,15 @@ describe("the native engine bridge's isolation", () => {
     const importers = all.filter((f) => /native-engine-bridge/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
     expect(importers.sort()).toEqual([...TOOLS].sort());
   });
+  it("builds a backend that does not judge only in the engine-swap speed arm (judge none never reaches an admission or a differential)", () => {
+    const pattern = /judge:\s*["']none["']/;
+    const users = all.filter((f) => /\.(ts|mjs|js|py)$/.test(f) && pattern.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
+    expect(users).toEqual(["packages/team-dataset/src/native-engine-arm-cli.ts"]);
+    // The scan has teeth.
+    expect(pattern.test('nativeBattleBackend(engine, { judge: "none" })')).toBe(true);
+    expect(pattern.test("judge: 'none'")).toBe(true);
+    expect(pattern.test('judge: "all"')).toBe(false);
+  });
   it("imports only the bridge, the differential core and node built-ins", () => {
     for (const file of files(join(SELF, "src"))) {
       const code = readFileSync(file, "utf8");

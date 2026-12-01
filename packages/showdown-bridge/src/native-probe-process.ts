@@ -49,6 +49,8 @@ const sleep = (ms: number): void => void Atomics.wait(sleeper, 0, 0, ms);
 /** Default time a response may take (a batch of tens of thousands of queries is under a second). */
 const RESPONSE_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 30_000;
+/** How long a child that was asked to end (SIGTERM) and is awaited by `exited()` may take before it is killed (SIGKILL). */
+const KILL_AFTER_MS = 5_000;
 
 export class NativeProbeProcess {
   readonly #dir: string;
@@ -59,8 +61,11 @@ export class NativeProbeProcess {
   #exited: Promise<void> = Promise.resolve();
   readonly #timeout: number;
 
-  constructor(command: NativeProbeCommand, options: { timeout_ms?: number | undefined; start_ms?: number | undefined } = {}) {
+  readonly #killAfter: number;
+
+  constructor(command: NativeProbeCommand, options: { timeout_ms?: number | undefined; start_ms?: number | undefined; kill_after_ms?: number | undefined } = {}) {
     this.#timeout = options.timeout_ms ?? RESPONSE_TIMEOUT_MS;
+    this.#killAfter = options.kill_after_ms ?? KILL_AFTER_MS;
     this.#dir = mkdtempSync(join(tmpdir(), "areneon-native-"));
     const inPath = join(this.#dir, "in");
     const outPath = join(this.#dir, "out");
@@ -105,7 +110,20 @@ export class NativeProbeProcess {
    * must wait for this first.
    */
   exited(): Promise<void> {
-    return this.#exited;
+    const child = this.#child;
+    if (child === null || child.exitCode !== null || child.signalCode !== null) return this.#exited;
+    // The child was unref'd so that a forgotten server cannot keep the process alive; a caller that waits needs the loop alive until the
+    // child is gone (an await with nothing else pending ends the process with exit code 13), and a child that ignores SIGTERM must not
+    // hang that caller: it is killed after `kill_after_ms`.
+    child.ref();
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }, this.#killAfter);
+    return this.#exited.finally(() => clearTimeout(timer));
   }
 
   get alive(): boolean {
@@ -190,9 +208,6 @@ export class NativeProbeProcess {
     this.#fdIn = -1;
     this.#fdOut = -1;
     try {
-      // The child was unref'd so that a forgotten server cannot keep the process alive; a caller that waits for `exited()` needs the loop to
-      // stay alive until the child is gone (an await with nothing else pending ends the process with exit code 13).
-      this.#child?.ref();
       this.#child?.kill("SIGTERM");
     } catch {
       // already gone
