@@ -8,7 +8,7 @@ export { endStep, readBattleTrace, TraceError } from "./battle-trace.ts";
 export type { BattleTrace, Step } from "./battle-trace.ts";
 export { BattleHarnessError, compareBattles, compareStep } from "./battle-compare.ts";
 export type { BattleComparison, BattleDifference, BattleDifferenceKind, StepListener } from "./battle-compare.ts";
-export { routingEntities, stepFacts, teamEntities, toId } from "./battle-level.ts";
+export { routingEntities, stepFacts, teamEntities, toId, unboundedEntity } from "./battle-level.ts";
 export type { FormTable } from "./form-table.ts";
 export { classesHash, ClassesError, classifyStep, readInteractionClasses } from "./battle-classes.ts";
 export type { DrawSignal, InteractionClass, InteractionClasses, LineSignal, Signal } from "./battle-classes.ts";

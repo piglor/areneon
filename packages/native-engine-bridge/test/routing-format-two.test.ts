@@ -2,9 +2,10 @@
 // it to Showdown, an experiment arm at the provisional tier stops native play at its first difference, and the run counts what the
 // pairs left exposed.
 import { readFileSync } from "node:fs";
+import { GOLDEN_FORMAT, PINNED_SHOWDOWN_COMMIT, readFormTable } from "@areneon/showdown-bridge";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendEvents, readRoutingForm, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
-import { type FormTable, routingEntities, teamEntities } from "@areneon/differential/battle";
+import { routingEntities, teamEntities } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   afterShadow,
@@ -167,8 +168,8 @@ describe("a Mega forme's entities are routed on (the Shadow Tag gap), against th
   // The engine's own form table and the provisional ledger's routing form, both committed: in that ledger Mega Gengar's species is
   // admitted and only its ability, Shadow Tag, is not, so the refusal below is for the ability alone.
   const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-  const forms = JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")) as FormTable;
-  const view = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: forms.showdown_commit }));
+  const forms = readFormTable(JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
+  const view = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
   const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
   it("has Mega Gengar admitted and Shadow Tag not, in the committed ledger", () => {
     expect(view.admitted.has("species:gengarmega")).toBe(true);
@@ -180,6 +181,13 @@ describe("a Mega forme's entities are routed on (the Shadow Tag gap), against th
     expect(routeEntities(view, "native", routingEntities(team(""), forms))).toEqual({ route: "native" });
     // the starting entities alone (the gap): the stone's team would have routed native
     expect(routeEntities(view, "native", teamEntities(team("Gengarite")))).toEqual({ route: "native" });
+  });
+  it("never routes a team holding a move whose reach no team bounds (Metronome) native, whatever the ledger says of the move", () => {
+    const metronome = { teams: { p1: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect", "Metronome"] }], p2: [] } } as never;
+    const starting = routeEntities(view, "native", teamEntities(metronome));
+    expect(starting.route === "native" || (starting.route === "showdown" && starting.reason !== "mode")).toBe(true);
+    expect(routeEntities(view, "native", routingEntities(metronome, forms))).toEqual({ route: "showdown", reason: { entity: expect.stringMatching(/^(unbounded:move:metronome|move:metronome)$/) } });
+    expect(routingEntities(metronome, forms)).toContain("unbounded:move:metronome");
   });
   it("weighs the widened entities in the shadow sample too", () => {
     const seen = view.exercised;

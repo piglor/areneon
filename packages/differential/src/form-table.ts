@@ -11,10 +11,14 @@ export interface FormTable {
   item_formes: Record<string, Record<string, string>>;
   /** Ids of the abilities whose handlers change the holder's forme in battle (sorted). */
   changers: string[];
+  /** Ids of the moves whose handlers change the user's forme (Relic Song, Polar Flare, Dive; sorted). */
+  move_changers: string[];
   /** Species id to the ids of its battle-only, non-Mega formes (the engine's `battleOnly`). */
   battle_formes: Record<string, string[]>;
   /** The ability ids of every forme (and species) the maps above and `reached` name. */
   abilities: Record<string, string[]>;
   /** Entity id of a move, ability or item to the entity ids (`ability:`, `item:`, `species:`) its handlers set or change into by a literal (Simple Beam, Relic Song). */
   reached: Record<string, string[]>;
+  /** Entity ids of the moves (and any other effect) whose reach no team bounds (Metronome): a game that holds one is never routed native. */
+  unbounded: string[];
 }

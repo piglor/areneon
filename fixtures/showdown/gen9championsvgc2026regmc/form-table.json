@@ -327,6 +327,11 @@
     "zenmode",
     "zerotohero"
   ],
+  "move_changers": [
+    "dive",
+    "polarflare",
+    "relicsong"
+  ],
   "battle_formes": {
     "aegislash": [
       "aegislashblade"
@@ -671,9 +676,6 @@
     "meganiummega": [
       "megasol"
     ],
-    "meloetta": [
-      "serenegrace"
-    ],
     "meloettapirouette": [
       "serenegrace"
     ],
@@ -735,9 +737,6 @@
       "electricsurge"
     ],
     "raichumegay": [
-      "noguard"
-    ],
-    "ramnarok": [
       "noguard"
     ],
     "ramnarokradiant": [
@@ -880,17 +879,15 @@
     "item:redorb": [
       "species:groudonprimal"
     ],
-    "move:polarflare": [
-      "species:ramnarok"
-    ],
-    "move:relicsong": [
-      "species:meloetta"
-    ],
     "move:simplebeam": [
       "ability:simple"
     ],
     "move:worryseed": [
       "ability:insomnia"
     ]
-  }
+  },
+  "unbounded": [
+    "move:metronome",
+    "move:naturepower"
+  ]
 }
