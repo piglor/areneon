@@ -8,7 +8,7 @@ export class NativeBattleError extends Error {
 }
 
 export type Mode = "natural" | "forced";
-export type Judge = "all" | "pending";
+export type Judge = "all" | "pending" | "none";
 
 export interface WireStart {
   battle_id: string;

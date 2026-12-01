@@ -69,11 +69,12 @@ class Server:
         candidates = self.batch.candidates(slot, seat)
         if not candidates:
             return None
-        base = self.batch.battle(slot)
+        # "none": candidates as the engine lists them, unjudged (a played game needs no verdict).
+        base = None if judge == "none" else self.batch.battle(slot)
         out = []
         for choice, pending in candidates:
-            if not pending and judge == "pending":
-                out.append({"choice": choice, "pending": False, "legal": True})
+            if base is None or (not pending and judge == "pending"):
+                out.append({"choice": choice, "pending": pending, "legal": True})
                 continue
             try:
                 base.copy().choose(seat, choice)

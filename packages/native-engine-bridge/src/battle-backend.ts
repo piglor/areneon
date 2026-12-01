@@ -33,7 +33,10 @@ export interface NativeBattleOptions {
   backend_commit: string;
   /** `natural` (default): the engine draws by itself; `forced`: it answers the draws the trace gives. */
   mode?: Mode;
-  /** `all` (default): every candidate is judged on a copy of the battle; `pending`: only the pending ones (a faster, weaker check). */
+  /**
+   * `all` (default): every candidate is judged on a copy of the battle; `pending`: only the pending ones (faster, weaker); `none`: no
+   * judging at all, every candidate is listed with an unknown verdict reported as legal / pending_legal (a game that is played, not compared).
+   */
   judge?: Judge;
   snapshot?: RulesSnapshot;
   id?: string;

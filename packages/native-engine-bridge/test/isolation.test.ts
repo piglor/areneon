@@ -21,9 +21,12 @@ function files(dir: string, out: string[] = []): string[] {
 
 describe("the native engine bridge's isolation", () => {
   const all = files(ROOT).filter((f) => !f.startsWith(SELF) && !f.includes("/test/") && !f.includes("/tests/"));
-  it("is imported by no shipped source outside its own package", () => {
+  // The campaign and the engine-swap arm are the admission and measurement tools of the backend: the native engine is the subject
+  // they compare or time, never an evaluation, progress, search, sealed or A2 path.
+  const TOOLS = new Set(["packages/team-dataset/src/native-campaign.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-engine-arm-cli.ts"]);
+  it("is imported by no shipped source outside its own package but the campaign and the engine-swap arm", () => {
     const importers = all.filter((f) => /native-engine-bridge/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
-    expect(importers).toEqual([]);
+    expect(importers.sort()).toEqual([...TOOLS].sort());
   });
   it("imports only the bridge, the differential core and node built-ins", () => {
     for (const file of files(join(SELF, "src"))) {

@@ -1,0 +1,199 @@
+// The first campaign of the native battle backend (ADR-031 milestone M-A, #1533 part d): fresh battles recorded on the unmodified
+// pinned engine and replayed on the native backend natural-seed AND forced-draw, compared at every step (ADR-031 section 2), tallied
+// into the fresh corpus of a provisional level-2 `BackendAdmission` ledger. The compact per-battle form below is what a shard writes
+// so the ledger can be built from shards run apart (a battle is a function of its index alone): the team entities, the entities each
+// step exercised (the present ones at step k are the team's plus every earlier or this step's exercised ones, `stepFacts`), the
+// interaction classes of each step and the first difference. Nothing of a battle's lines is kept. An admission/measurement tool: no
+// evaluation, progress or training path imports it (a source scan in native-engine-bridge's isolation test names the allowlist).
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, sha256Jcs } from "@areneon/differential";
+import {
+  type BattleBackend,
+  type BattleCorpus,
+  type BattleDifference,
+  type BattleTrace,
+  classCounts,
+  classifyStep,
+  compareBattles,
+  type InteractionClasses,
+  newBattleCorpus,
+  type Seat,
+  stepFacts,
+  teamEntities,
+} from "@areneon/differential/battle";
+import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
+
+export type Mode = "natural" | "forced";
+
+/** The first difference of a battle: in which mode, at which step, of what kind (fixed words, never a line). */
+export interface CampaignDifference {
+  mode: Mode;
+  kind: BattleDifference["kind"];
+  step: number;
+  seat: Seat | null;
+  where: string;
+}
+
+/** One compared fresh battle in the compact form a shard writes (one JSON line). */
+export interface CampaignBattle {
+  index: number;
+  battle_id: string;
+  seed: string;
+  team_hashes: Record<Seat, string>;
+  /** Steps the trace has. */
+  steps: number;
+  /** The entities of both teams as brought, sorted. */
+  base: string[];
+  /** Per step, the sorted entities its lines exercised. */
+  exercised: string[][];
+  /** Per step, the interaction classes it shows. */
+  classes: string[][];
+  difference: CampaignDifference | null;
+  /** Milliseconds spent recording on Showdown and replaying natural-seed and forced (informational: wall clock). */
+  ms: { record: number; natural: number; forced: number };
+}
+
+export class CampaignError extends Error {
+  override name = "CampaignError";
+}
+
+/** The fresh seed of the native battle backend version (ADR-030 rule 7): no fresh corpus can exist before its commit is frozen. */
+export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): string => freshSeed({ backend_commit: backend.backend_commit, backend_format: NATIVE_BATTLE_FORMAT });
+
+const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
+
+/** Compare one recorded trace on both native backends and keep the compact facts. */
+export function campaignBattle(index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number): CampaignBattle {
+  const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
+    const t0 = performance.now();
+    const [result] = compareBattles(backend, [trace], 1);
+    return { difference: (result as { difference: BattleDifference | null }).difference, ms: Math.round(performance.now() - t0) };
+  };
+  const a = time(natural);
+  const b = time(forced);
+  const first = (d: BattleDifference | null, mode: Mode): CampaignDifference | null => (d === null ? null : { mode, kind: d.kind, step: d.step, seat: d.seat, where: d.where });
+  const left = first(a.difference, "natural");
+  const right = first(b.difference, "forced");
+  const difference = left === null ? right : right === null ? left : right.step < left.step ? right : left;
+  const facts = stepFacts(trace);
+  return {
+    index,
+    battle_id: trace.battle_id,
+    seed: trace.seed,
+    team_hashes: { p1: trace.team_hashes.p1, p2: trace.team_hashes.p2 },
+    steps: trace.steps.length,
+    base: teamEntities(trace).sort(),
+    exercised: facts.map((f) => f.exercised),
+    classes: trace.steps.map((s) => classifyStep(classes, s)),
+    difference,
+    ms: { record: Math.round(record_ms), natural: a.ms, forced: b.ms },
+  };
+}
+
+/** The steps of a battle the campaign compared: all of them, or up to its first difference. */
+export const comparedSteps = (b: CampaignBattle): number => (b.difference === null ? b.steps : b.difference.step + 1);
+
+/** The tally items of a battle, in step order: entities present and exercised as the oracle's lines show them (`stepFacts`). */
+export function campaignItems(b: CampaignBattle, firstPosition: number): ItemResult[] {
+  const present = new Set(b.base);
+  const out: ItemResult[] = [];
+  for (let k = 0; k < comparedSteps(b); k++) {
+    for (const id of b.exercised[k] as string[]) present.add(id);
+    const entities = [...present].sort();
+    const position = firstPosition + k;
+    const d = b.difference;
+    out.push({
+      position,
+      key: sha256Jcs({ seed: b.seed, step: k, team_hashes: b.team_hashes }),
+      entities,
+      exercised: b.exercised[k] as string[],
+      difference: d !== null && d.step === k ? { position, reason: REASON[d.kind], field: `${d.mode}:${d.kind}:${d.seat ?? "-"}`, entities } : null,
+    });
+  }
+  return out;
+}
+
+/** Add a battle to a corpus the way `addBattles` adds one (tally items, class counts, differences), from its compact form. */
+export function addCampaignBattle(corpus: BattleCorpus, b: CampaignBattle): void {
+  corpus.battles += 1;
+  corpus.steps += b.steps;
+  corpus.unreached += b.steps - comparedSteps(b);
+  for (const item of campaignItems(b, corpus.tally.items)) {
+    addItem(corpus.tally, item);
+  }
+  b.classes.slice(0, comparedSteps(b)).forEach((ids, step) => {
+    for (const id of ids) {
+      const row = corpus.classes.get(id);
+      if (row === undefined) throw new CampaignError("a step shows a class the classes file does not have");
+      row.tagged += 1;
+      if (b.difference === null || b.difference.step !== step) row.equal += 1;
+    }
+  });
+  if (b.difference !== null) corpus.differences.push({ battle_id: b.battle_id, kind: b.difference.kind, step: b.difference.step, seat: b.difference.seat, where: b.difference.where });
+}
+
+/** The three attestation hashes of a battle-step ledger (ADR-031 section 2), sorted: the fork's committed audit artifacts at the pinned commit. */
+export const AUDIT_FILES = {
+  /** The targeted scenario corpus (the hint audit's hand-built scenarios, recorded from Showdown). */
+  scenarios: "tests/fixtures/areneon/scenarios.jsonl.gz",
+  /** The hint-site audit: the table of every hint site of the pin with its scenario. */
+  hint_audit: "docs/n1-seeds-channels-candidates.md",
+  /** The sort-site audit: the sets of handlers each sorted event has, held to the export. */
+  sort_audit: "tests/fixtures/areneon/handler-sets.json",
+} as const;
+
+export function auditHashes(forkDir: string): string[] {
+  return Object.values(AUDIT_FILES)
+    .map((file) => createHash("sha256").update(readFileSync(join(forkDir, file))).digest("hex"))
+    .sort();
+}
+
+export interface CampaignLedgerInput {
+  backend: BackendIdentity;
+  showdown_commit: string;
+  /** The compared fresh battles, any order; the first `battles` by index are taken and must be consecutive from 0. */
+  fresh: readonly CampaignBattle[];
+  /** How many battles the fresh corpus holds. */
+  battles: number;
+  pool_hash: string;
+  classes: InteractionClasses;
+  audits: readonly string[];
+  /** Regression corpora (committed battles) already tallied, never admission evidence. */
+  regression?: readonly BattleCorpus[];
+}
+
+export interface CampaignResult {
+  ledger: BackendAdmission;
+  corpus: BattleCorpus;
+  /** Parts per million of the fresh battles whose every entity is admitted (the share a run on this pool would play natively): the f estimate. */
+  native_share_ppm: number;
+}
+
+/** The ledger from the fresh battles in battle order (the same ledger whatever shards the battles came from). */
+export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
+  const sorted = [...input.fresh].sort((a, b) => a.index - b.index).slice(0, input.battles);
+  if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the shards do not hold battles 0 to ${input.battles - 1} without a gap`);
+  const seed = campaignSeed(input.backend);
+  const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: input.battles }, input.classes);
+  for (const b of sorted) addCampaignBattle(corpus, b);
+  const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: "provisional", audits: input.audits });
+  const standing = newStanding(ledger);
+  const native = sorted.filter((b) => routeGame(standing, b.base).route === "native").length;
+  return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / sorted.length) };
+}
+
+export { classCounts, newBattleCorpus };
+
+/** The ledger's counts for a report: entities listed and admitted (by kind), pairs listed and admitted, entities revoked. */
+export function ledgerCounts(ledger: BackendAdmission): { entities: { listed: number; admitted: number; by_kind: Record<string, number> }; pairs: { listed: number; admitted: number }; revoked: number } {
+  const by_kind: Record<string, number> = {};
+  for (const e of ledger.entities) if (e.admitted) by_kind[e.id.slice(0, e.id.indexOf(":"))] = (by_kind[e.id.slice(0, e.id.indexOf(":"))] ?? 0) + 1;
+  return {
+    entities: { listed: ledger.entities.length, admitted: Object.values(by_kind).reduce((a, b) => a + b, 0), by_kind: Object.fromEntries(Object.entries(by_kind).sort(([a], [b]) => (a < b ? -1 : 1))) },
+    pairs: { listed: ledger.pairs.length, admitted: ledger.pairs.filter((p) => p.admitted).length },
+    revoked: ledger.revoked.length,
+  };
+}

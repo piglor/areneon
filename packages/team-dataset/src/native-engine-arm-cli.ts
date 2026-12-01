@@ -1,0 +1,127 @@
+// The command of the engine-swap arms (`scripts/engine-arm.ts`): play a plan of fresh battles on one engine and leave an ArmReport (and,
+// with --games-out, one digest line per game) for `throughput-bench.ts run --arm command`.
+//
+//   engine-arm.ts --engine showdown|native --games N [--start 0] [--max-turns 100] [--concurrency 32] [--dataset DIR]
+//                 --report FILE [--games-out FILE] [--native-python PY --native-data DIR --native-module DIR --fork-commit SHA]
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { freshSeed } from "@areneon/differential";
+import { NATIVE_BATTLE_FORMAT, nativeBattleBackend } from "@areneon/native-engine-bridge";
+import type { BattleBackend } from "@areneon/differential/battle";
+import { type Engine, type GenerationTeamPool, loadEngine, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { verifiedDatasetHash } from "./dataset-hash.ts";
+import { poolHash } from "./differential-battle.ts";
+import { DATASETS_DIR } from "./fixtures.ts";
+import { datasetTeamPool } from "./loop-pool.ts";
+import { type EngineArmKind, engineArmReport, type GameResult, plannedGame, playOnBackend, playShowdownGame } from "./native-engine-arm.ts";
+import tiny from "../../../fixtures/contracts/v1/training-run-config/valid/tiny.json" with { type: "json" };
+
+const FORMAT = "gen9championsvgc2026regmc";
+const OPTIONS = {
+  engine: { type: "string" },
+  games: { type: "string" },
+  start: { type: "string", default: "0" },
+  "max-turns": { type: "string", default: "100" },
+  concurrency: { type: "string", default: "32" },
+  dataset: { type: "string" },
+  report: { type: "string" },
+  "games-out": { type: "string" },
+  "native-python": { type: "string" },
+  "native-data": { type: "string" },
+  "native-module": { type: "string" },
+  "fork-commit": { type: "string" },
+  "native-start-ms": { type: "string", default: "30000" },
+} as const;
+
+/** The loop's own pool over a verified dataset (default the committed fixtures: dev and training splits, never validation). */
+export function armPool(engine: Engine, dataset?: string): GenerationTeamPool {
+  const source = dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
+  return datasetTeamPool(engine, readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) } }));
+}
+
+export class ArmUsageError extends Error {
+  override name = "ArmUsageError";
+}
+
+const count = (name: string, text: string | undefined, min: number): number => {
+  const value = Number(text);
+  if (text === undefined || !/^\d+$/.test(text) || value < min || !Number.isSafeInteger(value)) throw new ArmUsageError(`--${name} must be an integer of at least ${min}`);
+  return value;
+};
+
+/** Run the arm; the arm's report is written to `--report`. */
+export async function runEngineArm(argv: readonly string[], repoRoot: string, seams: { native?: (engine: Engine) => BattleBackend & { close(): void; counts: { server_ms: number } } } = {}): Promise<{ results: GameResult[] }> {
+  let values: ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
+  try {
+    values = parseArgs({ args: [...argv], options: OPTIONS }).values;
+  } catch (error) {
+    throw new ArmUsageError((error as Error).message);
+  }
+  const kind = values.engine as EngineArmKind;
+  if (kind !== "showdown" && kind !== "native") throw new ArmUsageError("--engine is showdown or native");
+  const games = count("games", values.games, 1);
+  const start = count("start", values.start, 0);
+  const maxTurns = count("max-turns", values["max-turns"], 1);
+  const concurrency = count("concurrency", values.concurrency, 1);
+  if (values.report === undefined) throw new ArmUsageError("--report is required");
+  const t0 = performance.now();
+  const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
+  const pool = armPool(engine, values.dataset);
+  // Both arms draw the same plan: the seed is the engine-independent one of the native backend version.
+  const seed = freshSeed({ backend_commit: values["fork-commit"] ?? "0".repeat(40), backend_format: NATIVE_BATTLE_FORMAT });
+  const plan = Array.from({ length: games }, (_, i) => plannedGame(seed, pool, start + i));
+  let server_ms: number | undefined;
+  let results: GameResult[];
+  let loadMs: number;
+  let playMs: number;
+  if (kind === "showdown") {
+    loadMs = performance.now() - t0;
+    const t1 = performance.now();
+    results = [];
+    for (const game of plan) results.push(await playShowdownGame(engine, FORMAT, game, maxTurns));
+    playMs = performance.now() - t1;
+  } else {
+    const python = values["native-python"];
+    const data = values["native-data"];
+    const mod = values["native-module"];
+    const fork = values["fork-commit"];
+    if (seams.native === undefined && (python === undefined || data === undefined || mod === undefined || fork === undefined)) throw new ArmUsageError("the native arm needs --native-python, --native-data, --native-module and --fork-commit");
+    const backend =
+      seams.native?.(engine) ??
+      nativeBattleBackend(engine, {
+        command: { bin: python as string, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data as string, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod as string } },
+        backend_commit: fork as string,
+        judge: "none",
+        start_ms: count("native-start-ms", values["native-start-ms"], 1),
+      });
+    try {
+      // The server starts with the first request: start it before the clock of the play so its start-up is a warm-up phase.
+      playOnBackend(backend, FORMAT, plan.slice(0, 1), maxTurns, 1);
+      loadMs = performance.now() - t0;
+      const t1 = performance.now();
+      results = playOnBackend(backend, FORMAT, plan, maxTurns, concurrency);
+      playMs = performance.now() - t1;
+      server_ms = backend.counts.server_ms;
+    } finally {
+      backend.close();
+    }
+  }
+  const report = engineArmReport({
+    kind,
+    games: plan,
+    results,
+    pool_id: "fixtures-v1",
+    pool_hash: poolHash(pool),
+    max_turns: maxTurns,
+    concurrency,
+    phases: [
+      { name: "start", kind: "warmup", wall_ms: Math.round(loadMs) },
+      { name: "play", kind: "play", wall_ms: Math.round(playMs) },
+    ],
+    ...(server_ms === undefined ? {} : { server_ms }),
+  });
+  writeFileSync(values.report, `${JSON.stringify(report)}\n`);
+  if (values["games-out"] !== undefined) writeFileSync(values["games-out"], results.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  return { results };
+}

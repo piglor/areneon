@@ -136,6 +136,14 @@ def test_judge_pending_only_judges_the_pending_candidates() -> None:
     assert [c["legal"] for c in body["candidates"]["p1"]] == [True, False]
 
 
+def test_judge_none_lists_the_candidates_without_judging_any() -> None:
+    body = start(server(), judge="none")["output"]
+    assert body["candidates"]["p1"] == [
+        {"choice": "move 1", "pending": False, "legal": True},
+        {"choice": "move 2", "pending": True, "legal": True},
+    ]
+
+
 def test_a_refused_start_gives_its_slot_back_and_reports_only_the_error_class() -> None:
     srv = server(1)
     out = start(srv, team="bad")

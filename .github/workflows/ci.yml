@@ -385,7 +385,7 @@ jobs:
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
-          pnpm exec vitest run packages/native-engine-bridge --coverage.enabled=false
+          pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and

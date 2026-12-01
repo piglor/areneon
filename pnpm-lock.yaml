@@ -167,6 +167,9 @@ importers:
       '@areneon/differential':
         specifier: workspace:*
         version: link:../differential
+      '@areneon/native-engine-bridge':
+        specifier: workspace:*
+        version: link:../native-engine-bridge
       '@areneon/object-store':
         specifier: workspace:*
         version: link:../object-store
