@@ -1,7 +1,7 @@
 // Entity routing (ADR-031 erratum E31-1, `routing_format` 2): listed unadmitted pairs raise a game's shadow weight instead of routing
 // it to Showdown, an experiment arm at the provisional tier stops native play at its first difference, and the run counts what the
 // pairs left exposed.
-import { type BackendAdmission, readBackendEvents, type RoutingPolicy } from "@areneon/differential";
+import { type BackendAdmission, readBackendEvents, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   afterShadow,
@@ -10,10 +10,12 @@ import {
   MAX_WEIGHT,
   newStanding,
   PAIR_WEIGHT,
+  routeEntities,
   routeGame,
   runShadow,
   sumExposure,
   THIN_EXERCISED,
+  freshExercised,
   unadmittedPairs,
   weightedShadowSample,
 } from "../src/index.ts";
@@ -50,6 +52,20 @@ describe("routing", () => {
   it("refuses a routing policy the ledger does not carry", () => {
     expect(() => newStanding(ledger, "native", { ...ARM, tier: "full" })).toThrow("declares tier full");
     expect(() => newStanding(ledger, "native", { ...ARM, experiment_arm: false })).toThrow("experiment arm");
+  });
+});
+
+describe("routing from the committed routing form alone", () => {
+  const view = () => routingView(routingForm(ledger));
+  it("answers as the full ledger does under format 2", () => {
+    for (const entities of [TEAM, ["ability:p", "ability:q"], [...TEAM, "move:new"], ["ability:r"]]) {
+      expect(routeEntities(view(), "native", entities)).toEqual(routeGame(newStanding(ledger, "native", ARM), entities));
+    }
+    expect(routeEntities(view(), "showdown", TEAM)).toEqual({ route: "showdown", reason: "mode" });
+  });
+  it("gives the shadow weight the full ledger gives", () => {
+    const entities = ["ability:p", "ability:q", "ability:r", "move:new"];
+    expect(gameWeight(entities, view().exercised, view().pairs)).toBe(gameWeight(entities, freshExercised(ledger), unadmittedPairs(ledger)));
   });
 });
 

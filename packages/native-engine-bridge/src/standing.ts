@@ -80,9 +80,16 @@ export function routeGame(standing: Standing, entities: readonly string[]): Rout
   if (standing.mode !== "native") return { route: "showdown", reason: "mode" };
   const present = new Set(entities);
   const admitted = new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id));
+  if (standing.routing.routing_format === 2) return routeEntities({ admitted }, standing.mode, entities);
   for (const id of [...present].sort()) if (!admitted.has(id)) return { route: "showdown", reason: { entity: id } };
-  if (standing.routing.routing_format === 2) return { route: "native" };
   for (const pair of standing.ledger.pairs) if (!pair.admitted && present.has(pair.a) && present.has(pair.b)) return { route: "showdown", reason: { pair: [pair.a, pair.b] } };
+  return { route: "native" };
+}
+
+/** `routing_format` 2 from a routing form's view (what the repository commits, without the full ledger): the same answer as `routeGame` under format 2. */
+export function routeEntities(view: { admitted: ReadonlySet<string> }, mode: Mode, entities: readonly string[]): Routed {
+  if (mode !== "native") return { route: "showdown", reason: "mode" };
+  for (const id of [...new Set(entities)].sort()) if (!view.admitted.has(id)) return { route: "showdown", reason: { entity: id } };
   return { route: "native" };
 }
 

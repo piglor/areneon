@@ -75,6 +75,12 @@ export function freshCorpus<T>(backend: Pick<BackendIdentity, "backend_commit" |
   return { spec: { id: freshCorpusId(backend), kind: "fresh", seed, pool }, items: draw(seed) };
 }
 
+/** Per entity the fresh corpus's exercising items (0 for an entity no fresh item exercised). */
+export function freshExercisedOf(ledger: Pick<BackendAdmission, "corpora" | "entities">): Map<string, number> {
+  const fresh = ledger.corpora.find((c) => c.kind === "fresh")?.id;
+  return new Map(ledger.entities.map((e) => [e.id, e.counts.find((c) => c.corpus === fresh)?.exercised ?? 0]));
+}
+
 const kindOf = (corpora: readonly Corpus[], id: string): CorpusKind | undefined => corpora.find((c) => c.id === id)?.kind;
 
 /** Whether a ledger's corpora can admit at all: one fresh corpus of the level's minimum size and no count mismatch anywhere. */
@@ -277,12 +283,19 @@ export interface RoutingPolicy {
   experiment_arm: boolean;
 }
 
+/** What `checkRouting` reads of a ledger: a full ledger or its routing form. */
+export interface RoutingEvidence {
+  level: BackendAdmission["level"];
+  tier?: BackendAdmission["tier"] | undefined;
+  corpora: readonly { kind: string; actor_mix?: readonly string[] | undefined }[];
+}
+
 /**
  * The loop driver's check when it loads the root ledger: the declared tier is the ledger's; format 2 on a provisional ledger only in an
  * experiment arm; format 2 on a full ledger outside an arm needs a fresh corpus whose actors include a learned pair (a `policy:` id), so
  * the entity evidence covers the lineage's own play.
  */
-export function checkRouting(ledger: BackendAdmission, policy: RoutingPolicy): void {
+export function checkRouting(ledger: RoutingEvidence, policy: RoutingPolicy): void {
   if (ledger.level !== "battle-step") throw new AdmissionError("native routing needs a battle-step ledger");
   if (ledger.tier !== policy.tier) throw new AdmissionError(`the run declares tier ${policy.tier} and its ledger is ${ledger.tier}`);
   if (policy.routing_format !== 2 || policy.experiment_arm) return;
