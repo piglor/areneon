@@ -87,7 +87,10 @@ class ProvenanceGraph:
     """The records of a set of checkpoints and the registry of their training sets."""
 
     def __init__(
-        self, records: Iterable[CheckpointRecord], sources: Mapping[str, Sequence[str]]
+        self,
+        records: Iterable[CheckpointRecord],
+        sources: Mapping[str, Sequence[str]],
+        tainted: Iterable[str] = (),
     ) -> None:
         self._records: dict[str, CheckpointRecord] = {}
         for record in records:
@@ -95,6 +98,12 @@ class ProvenanceGraph:
                 raise ProvenanceError(f"checkpoint {record.checkpoint_id} has two records")
             self._records[record.checkpoint_id] = record
         self._sources = {key: tuple(value) for key, value in sources.items()}
+        # Checkpoints whose training games held a revoked native-backend entity and are not cleared
+        # (ADR-031 section 4: the caller maps the run's uncleared taints to checkpoint ids).
+        self._tainted = frozenset(tainted)
+        for checkpoint in self._tainted:
+            if checkpoint not in self._records:
+                raise ProvenanceError(f"tainted checkpoint {checkpoint} has no record")
         self._check_registry()
         self._check_references()
         self._check_consistency()
@@ -224,6 +233,16 @@ class ProvenanceGraph:
             frozenset().union(*(self._ancestry[c].checkpoints for c in ids)),
             frozenset().union(*(self._ancestry[c].sources for c in ids)),
         )
+
+    def tainted_ancestry(self, checkpoints: str | Sequence[str]) -> tuple[str, ...]:
+        """The uncleared tainted checkpoints in the ancestry of a checkpoint or pair, sorted."""
+        return tuple(sorted(self.ancestry(checkpoints).checkpoints & self._tainted))
+
+    def assert_adoptable(self, checkpoints: str | Sequence[str]) -> None:
+        """Adoption evidence refuses an uncleared tainted lineage (ADR-031 section 4)."""
+        found = self.tainted_ancestry(checkpoints)
+        if found:
+            raise ProvenanceError(f"the lineage holds an uncleared taint: {found[0]}")
 
     def independent(self, a: str | Sequence[str], b: str | Sequence[str]) -> Independence:
         """C6: independent only if the ancestries share no learned checkpoint and no data source."""
