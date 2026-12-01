@@ -1,0 +1,303 @@
+// The commands of the native campaign (`scripts/native-campaign.ts`; docs/architecture/native-battle.md):
+//
+//   shard  --fork-commit SHA --shard K/S --battles N --out SHARD.jsonl [--max-turns 100] [--dataset DIR] [--native-python PY --native-data DIR --native-module DIR]
+//          battles K, K+S, ... below N of the fresh corpus: each recorded on the unmodified pinned engine, replayed on the native backend
+//          natural-seed and forced-draw, compared at every step; one compact line per battle, each naming the corpus it was drawn from
+//          (fork commit, pool, format, turn cap). Resumable: lines already in --out are kept if they are of this corpus and shard
+//          (a line of another corpus, or another shard's, is an error, never skipped), and a torn last line is cut off first.
+//   ledger --fork-commit SHA --shards A.jsonl,B.jsonl --battles N --out LEDGER.jsonl --report REPORT.json [--regression]
+//          the provisional level-2 ledger from the shards in battle order (the same bytes whatever shards the battles came from), after
+//          holding every line to the corpus (source, seed and teams recomputed from the draw), the committed battles as a regression
+//          corpus (natural-seed), and a counts report with the f estimate (in-sample).
+//
+// The fork commit is the code that ran: the fork checkout's HEAD must be it (the audits are hashes of its files), and the native module
+// must have been built from it (`make ninjask` writes `build.json` beside the module). The backends of an admission are judged ones:
+// `judge` is `all` (checked), never `none`.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@areneon/differential";
+import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
+import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
+import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { armPool } from "./native-engine-arm-cli.ts";
+import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
+import { type FreshMix } from "./differential-battle.ts";
+import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
+import { auditHashes, type CampaignBattle, battleVerifier, campaignBattle, CampaignError, type CampaignSource, campaignLedger, campaignSeed, ledgerCounts } from "./native-campaign.ts";
+
+const FORMAT = "gen9championsvgc2026regmc";
+const OPTIONS = {
+  "fork-commit": { type: "string" },
+  shard: { type: "string" },
+  shards: { type: "string" },
+  battles: { type: "string" },
+  out: { type: "string" },
+  report: { type: "string" },
+  "max-turns": { type: "string", default: "100" },
+  dataset: { type: "string" },
+  regression: { type: "boolean" },
+  "fork-dir": { type: "string" },
+  "native-python": { type: "string" },
+  "native-data": { type: "string" },
+  "native-module": { type: "string" },
+  "native-start-ms": { type: "string", default: "30000" },
+  "native-threads": { type: "string", default: String(DEFAULT_NATIVE_THREADS) },
+  // The learned pair's sampled play as a fourth mix (#1607): a run directory (read only), its generation (default the newest committed
+  // one), the Python that runs the policy worker and the engine-data table the pair's checkpoints were made for.
+  "pair-run-dir": { type: "string" },
+  "pair-generation": { type: "string" },
+  "pair-member": { type: "string" },
+  "pair-python": { type: "string" },
+  "pair-engine-data": { type: "string" },
+} as const;
+
+/** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
+export const NATIVE_THREADS_DEFAULT = OPTIONS["native-threads"].default;
+
+export class CampaignUsageError extends Error {
+  override name = "CampaignUsageError";
+}
+
+const count = (name: string, text: string | undefined, min: number): number => {
+  const value = Number(text);
+  if (text === undefined || !/^\d+$/.test(text) || value < min || !Number.isSafeInteger(value)) throw new CampaignUsageError(`--${name} must be an integer of at least ${min}`);
+  return value;
+};
+
+/**
+ * The battles in a shard file. A torn last line (a write cut short) is dropped, and with `repair` cut off the file, so the next append
+ * starts on a line of its own; a line that is not JSON anywhere else, or has no source, is an error.
+ */
+export function readShard(path: string, repair = false): CampaignBattle[] {
+  if (!existsSync(path)) return [];
+  const text = readFileSync(path, "utf8");
+  const whole = text.endsWith("\n") || text === "" ? text : text.slice(0, text.lastIndexOf("\n") + 1);
+  if (whole !== text && repair) truncateSync(path, Buffer.byteLength(whole));
+  return whole
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l, i) => {
+      let parsed: CampaignBattle;
+      try {
+        parsed = JSON.parse(l) as CampaignBattle;
+      } catch {
+        throw new CampaignError(`line ${i + 1} of a shard file is not JSON`);
+      }
+      if (typeof parsed !== "object" || parsed === null || typeof parsed.source !== "object" || parsed.source === null || !Number.isSafeInteger(parsed.index)) throw new CampaignError(`line ${i + 1} of a shard file is not a campaign battle`);
+      return parsed;
+    });
+}
+
+export interface ShardPorts {
+  /** Battle `index`'s trace, recorded on the pinned engine, and the milliseconds it took. */
+  record(index: number): Promise<{ trace: BattleTrace; ms: number }>;
+  natural: BattleBackend;
+  forced: BattleBackend;
+  classes: ReturnType<typeof loadInteractionClasses>;
+  /** The corpus every battle of this run is drawn from. */
+  source: CampaignSource;
+  log?(line: string): void;
+}
+
+/** Compare battles `k, k + s, ...` below `battles`, appending a line per battle to `out`; battles already there are kept, if they are this corpus's and this shard's. */
+export async function runShard(ports: ShardPorts, shard: [number, number], battles: number, out: string): Promise<number> {
+  const [k, s] = shard;
+  const mine = jcs(ports.source as unknown as Json);
+  const done = new Set<number>();
+  for (const b of readShard(out, true)) {
+    if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format or turn cap differ): not resumed`);
+    if (b.index % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
+    done.add(b.index);
+  }
+  let written = 0;
+  for (let index = k; index < battles; index += s) {
+    if (done.has(index)) continue;
+    const { trace, ms } = await ports.record(index);
+    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms);
+    appendFileSync(out, `${JSON.stringify(battle)}\n`);
+    written += 1;
+    ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
+  }
+  return written;
+}
+
+export type ClosableBackend = BattleBackend & { close(): void; judge?: Judge };
+
+/** Test seams: the native backends (default: the real ones over the Python server), how many committed battles the regression corpus takes, and the fork's build record. */
+export interface CampaignSeams {
+  native?: (engine: Engine, mode: "natural" | "forced", judge: Judge) => ClosableBackend;
+  regression_limit?: number;
+}
+
+type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
+
+/** The fork checkout's HEAD must be the commit the campaign names: the audits are hashes of its files. */
+export function assertForkCheckout(forkDir: string, fork: string): void {
+  let head: string;
+  try {
+    head = execFileSync("git", ["-C", forkDir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    throw new CampaignError("the fork checkout's HEAD cannot be read");
+  }
+  if (head !== fork) throw new CampaignError("the fork checkout is not at --fork-commit: the audit files are not the ones of that commit");
+}
+
+/** The native module's build record (`make ninjask` writes `build.json` beside the module's directory): built from this commit, from a clean checkout. */
+export function assertBuildRecord(moduleDir: string, fork: string): void {
+  const path = join(dirname(moduleDir), "build.json");
+  let record: { fork_commit?: unknown; fork_clean?: unknown };
+  try {
+    record = JSON.parse(readFileSync(path, "utf8")) as typeof record;
+  } catch {
+    throw new CampaignError("the native module has no build record (build.json beside it): rebuild it with `make ninjask`");
+  }
+  if (record.fork_commit !== fork) throw new CampaignError("the native module was built from another commit than --fork-commit");
+  if (record.fork_clean !== true) throw new CampaignError("the native module was built from a fork checkout with uncommitted changes");
+}
+
+/** A backend of an admission is a judged one: `judge: none` lists candidates without verdicts, which is for played games, never evidence. */
+export function assertJudged(backend: { judge?: Judge }): void {
+  if (backend.judge !== undefined && backend.judge !== "all") throw new CampaignError("an admission is built from backends that judge every candidate (judge all)");
+}
+
+function nativeOf(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, mode: "natural" | "forced"): ClosableBackend {
+  let backend: ClosableBackend;
+  if (seams.native !== undefined) backend = seams.native(engine, mode, "all");
+  else {
+    const python = values["native-python"];
+    const data = values["native-data"];
+    const mod = values["native-module"];
+    if (python === undefined || data === undefined || mod === undefined) throw new CampaignUsageError("--native-python, --native-data and --native-module are required");
+    assertBuildRecord(mod, values["fork-commit"] as string);
+    backend = nativeBattleBackend(engine, { command: nativeServerCommand({ repoRoot, python, module: mod, data, format: FORMAT, threads: count("native-threads", values["native-threads"], 1) }), backend_commit: values["fork-commit"] as string, mode, judge: "all", start_ms: count("native-start-ms", values["native-start-ms"], 1) });
+  }
+  assertJudged(backend);
+  return backend;
+}
+
+function parse(argv: readonly string[]): { mode: string; values: Values } {
+  const [mode, ...rest] = argv;
+  try {
+    return { mode: mode ?? "", values: parseArgs({ args: rest, options: OPTIONS }).values };
+  } catch (error) {
+    throw new CampaignUsageError((error as Error).message);
+  }
+}
+
+export async function runCampaign(argv: readonly string[], repoRoot: string, log: (line: string) => void = () => undefined, seams: CampaignSeams = {}): Promise<unknown> {
+  const { mode, values } = parse(argv);
+  if (mode !== "shard" && mode !== "ledger") throw new CampaignUsageError("campaign: shard | ledger");
+  const fork = values["fork-commit"];
+  if (fork === undefined || !/^[0-9a-f]{40}$/.test(fork)) throw new CampaignUsageError("--fork-commit is 40 lower-case hex digits");
+  const battles = count("battles", values.battles, 1);
+  if (values.out === undefined) throw new CampaignUsageError("--out is required");
+  const maxTurns = count("max-turns", values["max-turns"], 1);
+  const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
+  const pool = armPool(engine, values.dataset);
+  const classes = loadInteractionClasses();
+  // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
+  const pairDir = values["pair-run-dir"];
+  // The generation and the member are named, never "the newest": a run that advances must not change what a resumed shard was drawn from.
+  if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-member"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation, --pair-member and --pair-python");
+  const pair = pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string);
+  if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
+  const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
+  if (mode === "shard") {
+    const parts = (values.shard ?? "").split("/").map(Number);
+    const [k, s] = parts as [number, number];
+    if (parts.length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
+    const seed = campaignSeed({ backend_commit: fork });
+    const natural = nativeOf(engine, values, repoRoot, seams, "natural");
+    const forced = nativeOf(engine, values, repoRoot, seams, "forced");
+    // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the pair mix starts none.
+    let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
+    try {
+      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
+      const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
+        const t0 = performance.now();
+        if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
+        const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)));
+        return { trace, ms: performance.now() - t0 };
+      };
+      const written = await runShard({ record, natural, forced, classes, source, log }, [k, s], battles, values.out);
+      return { written };
+    } finally {
+      natural.close();
+      forced.close();
+      await worker?.close();
+    }
+  }
+  if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
+  const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
+  assertForkCheckout(forkDir, fork);
+  const fresh = values.shards.split(",").flatMap((file) => readShard(file));
+  const regression: BattleCorpus[] = [];
+  if (values.regression === true) regression.push(await regressionCorpus(engine, values, repoRoot, seams, classes));
+  const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
+  writeFileSync(values.out, admissionLines(ledger));
+  const sum = (pick: (b: CampaignBattle) => number): number => fresh.slice(0, battles).reduce((n, b) => n + pick(b), 0);
+  const report = {
+    admission_hash: admissionHash(ledger),
+    tier: ledger.tier,
+    audits: ledger.audits,
+    fresh: { ...(battleCorpusSummary(corpus) as object), entities: undefined },
+    native_share_ppm,
+    native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
+    cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },
+    regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length })),
+    ...ledgerCounts(ledger),
+  };
+  writeFileSync(values.report, `${JSON.stringify(report, null, 2)}\n`);
+  return report;
+}
+
+/** The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. */
+export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
+  const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
+  const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
+  const setup = pairFeatureSetup(engine, config);
+  const client = frozenPairClient({
+    python,
+    runDir,
+    pair: pair.checkpoints,
+    encoderVersion: pair.encoder_version,
+    engineDataFile: dataFile,
+    engineDataHash: engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8")))),
+    max_line_bytes: config.generation.max_line_bytes,
+    handshake_timeout_ms: config.generation.handshake_timeout_ms,
+    ...(setup === undefined ? {} : { features: setup.statement }),
+  });
+  try {
+    await client.start();
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+  return {
+    beginGame: () => client.beginGame(),
+    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), known_synthetic }),
+    close: () => client.close(),
+  };
+}
+
+/** The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission. */
+async function regressionCorpus(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, classes: ReturnType<typeof loadInteractionClasses>): Promise<BattleCorpus> {
+  const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity"]).slice(0, seams.regression_limit);
+  const backend = nativeOf(engine, values, repoRoot, seams, "natural");
+  try {
+    const corpus = newBattleCorpus({ id: "regression-committed-battles", kind: "regression", seed: campaignSeed({ backend_commit: values["fork-commit"] as string }), pool: sha256Jcs(specs.map((s) => s.spec.battle_id)), battles: specs.length }, classes);
+    for (let first = 0; first < specs.length; first += 16) {
+      const traces: BattleTrace[] = [];
+      for (const { spec } of specs.slice(first, first + 16)) traces.push(await traceOf(engine, spec));
+      addBattles(corpus, classes, backend, traces, 16);
+    }
+    return corpus;
+  } finally {
+    backend.close();
+  }
+}

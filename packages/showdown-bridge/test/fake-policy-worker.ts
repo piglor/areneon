@@ -21,9 +21,9 @@ const ready = (hello: { message?: { inference?: unknown } }) => ({
   message: {
     kind: "ready",
     contracts: mode === "bad-contracts" ? [{ ...contracts[0], schema_sha256: "0".repeat(64) }, ...contracts.slice(1)] : contracts,
-    encoder_version: mode === "bad-encoder" ? "other-1" : ENCODER_VERSION,
+    encoder_version: mode === "bad-encoder" ? "other-1" : (process.env.FAKE_ENCODER_VERSION ?? ENCODER_VERSION),
     engine_data_hash: mode === "bad-engine" ? "0".repeat(64) : (process.env.FAKE_ENGINE_DATA_HASH ?? ENGINE_DATA_HASH),
-    checkpoints: mode === "bad-checkpoints" ? [CHECKPOINTS[0]] : CHECKPOINTS,
+    checkpoints: mode === "bad-checkpoints" ? [CHECKPOINTS[0]] : process.env.FAKE_CHECKPOINTS === undefined ? CHECKPOINTS : (JSON.parse(process.env.FAKE_CHECKPOINTS) as unknown),
     // The feature set this worker's checkpoints need (ADR-022 section 3), when the test names one.
     ...(process.env.FAKE_FEATURE_SET === undefined ? {} : { feature_set: JSON.parse(process.env.FAKE_FEATURE_SET) as unknown }),
     // The opponent sheet source this worker's checkpoints need (ADR-027 slice 4), when the test names one.

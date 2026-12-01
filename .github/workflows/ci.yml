@@ -373,6 +373,19 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           test -x "$ARENEON_NINJASK_PROBE"
           pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts
+      - name: native battle backend against recorded traces of the pinned engine (the built module is required)
+        # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
+        # forced-draw through the Python battle server, compared at every step; and the negative controls.
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          # The module is built for CPython 3.12 (abi3 against its C API); fail closed on any other interpreter.
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          export ARENEON_NINJASK_PYTHON=python3
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
