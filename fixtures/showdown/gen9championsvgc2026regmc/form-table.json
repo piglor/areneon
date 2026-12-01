@@ -1,0 +1,827 @@
+{
+  "schema_version": 1,
+  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "format_id": "gen9championsvgc2026regmc",
+  "item_formes": {
+    "abomasite": {
+      "abomasnow": "abomasnowmega"
+    },
+    "absolite": {
+      "absol": "absolmega"
+    },
+    "absolitez": {
+      "absol": "absolmegaz"
+    },
+    "aerodactylite": {
+      "aerodactyl": "aerodactylmega"
+    },
+    "aggronite": {
+      "aggron": "aggronmega"
+    },
+    "alakazite": {
+      "alakazam": "alakazammega"
+    },
+    "altarianite": {
+      "altaria": "altariamega"
+    },
+    "ampharosite": {
+      "ampharos": "ampharosmega"
+    },
+    "audinite": {
+      "audino": "audinomega"
+    },
+    "banettite": {
+      "banette": "banettemega"
+    },
+    "barbaracite": {
+      "barbaracle": "barbaraclemega"
+    },
+    "baxcalibrite": {
+      "baxcalibur": "baxcaliburmega"
+    },
+    "beedrillite": {
+      "beedrill": "beedrillmega"
+    },
+    "blastoisinite": {
+      "blastoise": "blastoisemega"
+    },
+    "blazikenite": {
+      "blaziken": "blazikenmega"
+    },
+    "blueorb": {
+      "kyogre": "kyogreprimal"
+    },
+    "cameruptite": {
+      "camerupt": "cameruptmega"
+    },
+    "chandelurite": {
+      "chandelure": "chandeluremega"
+    },
+    "charizarditex": {
+      "charizard": "charizardmegax"
+    },
+    "charizarditey": {
+      "charizard": "charizardmegay"
+    },
+    "chesnaughtite": {
+      "chesnaught": "chesnaughtmega"
+    },
+    "chimechite": {
+      "chimecho": "chimechomega"
+    },
+    "clefablite": {
+      "clefable": "clefablemega"
+    },
+    "cornerstonemask": {
+      "ogerponcornerstone": "ogerponcornerstonetera"
+    },
+    "crabominite": {
+      "crabominable": "crabominablemega"
+    },
+    "crucibellite": {
+      "crucibelle": "crucibellemega"
+    },
+    "darkranite": {
+      "darkrai": "darkraimega"
+    },
+    "delphoxite": {
+      "delphox": "delphoxmega"
+    },
+    "diancite": {
+      "diancie": "dianciemega"
+    },
+    "dragalgite": {
+      "dragalge": "dragalgemega"
+    },
+    "dragoninite": {
+      "dragonite": "dragonitemega"
+    },
+    "drampanite": {
+      "drampa": "drampamega"
+    },
+    "eelektrossite": {
+      "eelektross": "eelektrossmega"
+    },
+    "emboarite": {
+      "emboar": "emboarmega"
+    },
+    "excadrite": {
+      "excadrill": "excadrillmega"
+    },
+    "falinksite": {
+      "falinks": "falinksmega"
+    },
+    "feraligite": {
+      "feraligatr": "feraligatrmega"
+    },
+    "floettite": {
+      "floetteeternal": "floettemega"
+    },
+    "froslassite": {
+      "froslass": "froslassmega"
+    },
+    "galladite": {
+      "gallade": "gallademega"
+    },
+    "garchompite": {
+      "garchomp": "garchompmega"
+    },
+    "garchompitez": {
+      "garchomp": "garchompmegaz"
+    },
+    "gardevoirite": {
+      "gardevoir": "gardevoirmega"
+    },
+    "gengarite": {
+      "gengar": "gengarmega"
+    },
+    "glalitite": {
+      "glalie": "glaliemega"
+    },
+    "glimmoranite": {
+      "glimmora": "glimmoramega"
+    },
+    "golisopite": {
+      "golisopod": "golisopodmega"
+    },
+    "golurkite": {
+      "golurk": "golurkmega"
+    },
+    "greninjite": {
+      "greninja": "greninjamega"
+    },
+    "gyaradosite": {
+      "gyarados": "gyaradosmega"
+    },
+    "hawluchanite": {
+      "hawlucha": "hawluchamega"
+    },
+    "hearthflamemask": {
+      "ogerponhearthflame": "ogerponhearthflametera"
+    },
+    "heatranite": {
+      "heatran": "heatranmega"
+    },
+    "heracronite": {
+      "heracross": "heracrossmega"
+    },
+    "houndoominite": {
+      "houndoom": "houndoommega"
+    },
+    "kangaskhanite": {
+      "kangaskhan": "kangaskhanmega"
+    },
+    "latiasite": {
+      "latias": "latiasmega"
+    },
+    "latiosite": {
+      "latios": "latiosmega"
+    },
+    "lopunnite": {
+      "lopunny": "lopunnymega"
+    },
+    "lucarionite": {
+      "lucario": "lucariomega"
+    },
+    "lucarionitez": {
+      "lucario": "lucariomegaz"
+    },
+    "magearnite": {
+      "magearna": "magearnamega",
+      "magearnaoriginal": "magearnaoriginalmega"
+    },
+    "malamarite": {
+      "malamar": "malamarmega"
+    },
+    "manectite": {
+      "manectric": "manectricmega"
+    },
+    "mawilite": {
+      "mawile": "mawilemega"
+    },
+    "medichamite": {
+      "medicham": "medichammega"
+    },
+    "meganiumite": {
+      "meganium": "meganiummega"
+    },
+    "meowsticite": {
+      "meowstic": "meowsticmmega",
+      "meowsticf": "meowsticfmega"
+    },
+    "metagrossite": {
+      "metagross": "metagrossmega"
+    },
+    "mewtwonitex": {
+      "mewtwo": "mewtwomegax"
+    },
+    "mewtwonitey": {
+      "mewtwo": "mewtwomegay"
+    },
+    "pidgeotite": {
+      "pidgeot": "pidgeotmega"
+    },
+    "pinsirite": {
+      "pinsir": "pinsirmega"
+    },
+    "pyroarite": {
+      "pyroar": "pyroarmega"
+    },
+    "raichunitex": {
+      "raichu": "raichumegax"
+    },
+    "raichunitey": {
+      "raichu": "raichumegay"
+    },
+    "redorb": {
+      "groudon": "groudonprimal"
+    },
+    "rustedshield": {
+      "zamazenta": "zamazentacrowned"
+    },
+    "rustedsword": {
+      "zacian": "zaciancrowned"
+    },
+    "sablenite": {
+      "sableye": "sableyemega"
+    },
+    "salamencite": {
+      "salamence": "salamencemega"
+    },
+    "sceptilite": {
+      "sceptile": "sceptilemega"
+    },
+    "scizorite": {
+      "scizor": "scizormega"
+    },
+    "scolipite": {
+      "scolipede": "scolipedemega"
+    },
+    "scovillainite": {
+      "scovillain": "scovillainmega"
+    },
+    "scraftinite": {
+      "scrafty": "scraftymega"
+    },
+    "sharpedonite": {
+      "sharpedo": "sharpedomega"
+    },
+    "skarmorite": {
+      "skarmory": "skarmorymega"
+    },
+    "slowbronite": {
+      "slowbro": "slowbromega"
+    },
+    "staraptite": {
+      "staraptor": "staraptormega"
+    },
+    "starminite": {
+      "starmie": "starmiemega"
+    },
+    "steelixite": {
+      "steelix": "steelixmega"
+    },
+    "swampertite": {
+      "swampert": "swampertmega"
+    },
+    "tatsugirinite": {
+      "tatsugiri": "tatsugiricurlymega",
+      "tatsugiridroopy": "tatsugiridroopymega",
+      "tatsugiristretchy": "tatsugiristretchymega"
+    },
+    "tyranitarite": {
+      "tyranitar": "tyranitarmega"
+    },
+    "ultranecroziumz": {
+      "necrozmadawnwings": "necrozmaultra",
+      "necrozmaduskmane": "necrozmaultra"
+    },
+    "venusaurite": {
+      "venusaur": "venusaurmega"
+    },
+    "victreebelite": {
+      "victreebel": "victreebelmega"
+    },
+    "wellspringmask": {
+      "ogerponwellspring": "ogerponwellspringtera"
+    },
+    "zeraorite": {
+      "zeraora": "zeraoramega"
+    },
+    "zygardite": {
+      "zygardecomplete": "zygardemega"
+    }
+  },
+  "changers": [
+    "disguise",
+    "flowergift",
+    "forecast",
+    "gulpmissile",
+    "hungerswitch",
+    "iceface",
+    "powerconstruct",
+    "schooling",
+    "shieldsdown",
+    "stancechange",
+    "terashift",
+    "zenmode",
+    "zerotohero"
+  ],
+  "battle_formes": {
+    "aegislash": [
+      "aegislashblade"
+    ],
+    "castform": [
+      "castformrainy",
+      "castformsnowy",
+      "castformsunny"
+    ],
+    "cherrim": [
+      "cherrimsunshine"
+    ],
+    "cramorant": [
+      "cramorantgorging",
+      "cramorantgulping"
+    ],
+    "darmanitan": [
+      "darmanitanzen"
+    ],
+    "darmanitangalar": [
+      "darmanitangalarzen"
+    ],
+    "eiscue": [
+      "eiscuenoice"
+    ],
+    "greninjabond": [
+      "greninjaash"
+    ],
+    "groudon": [
+      "groudonprimal"
+    ],
+    "kyogre": [
+      "kyogreprimal"
+    ],
+    "meloetta": [
+      "meloettapirouette"
+    ],
+    "mimikyu": [
+      "mimikyubusted"
+    ],
+    "mimikyutotem": [
+      "mimikyubustedtotem"
+    ],
+    "minior": [
+      "miniormeteor"
+    ],
+    "morpeko": [
+      "morpekohangry"
+    ],
+    "necrozmadawnwings": [
+      "necrozmaultra"
+    ],
+    "necrozmaduskmane": [
+      "necrozmaultra"
+    ],
+    "ogerpon": [
+      "ogerpontealtera"
+    ],
+    "ogerponcornerstone": [
+      "ogerponcornerstonetera"
+    ],
+    "ogerponhearthflame": [
+      "ogerponhearthflametera"
+    ],
+    "ogerponwellspring": [
+      "ogerponwellspringtera"
+    ],
+    "palafin": [
+      "palafinhero"
+    ],
+    "ramnarok": [
+      "ramnarokradiant"
+    ],
+    "terapagos": [
+      "terapagosstellar",
+      "terapagosterastal"
+    ],
+    "toxtricitylowkey": [
+      "toxtricitylowkeygmax"
+    ],
+    "urshifurapidstrike": [
+      "urshifurapidstrikegmax"
+    ],
+    "wishiwashi": [
+      "wishiwashischool"
+    ],
+    "zacian": [
+      "zaciancrowned"
+    ],
+    "zamazenta": [
+      "zamazentacrowned"
+    ],
+    "zygarde": [
+      "zygardecomplete"
+    ],
+    "zygarde10": [
+      "zygardecomplete"
+    ]
+  },
+  "abilities": {
+    "abomasnowmega": [
+      "snowwarning"
+    ],
+    "absolmega": [
+      "magicbounce"
+    ],
+    "absolmegaz": [
+      "sharpness"
+    ],
+    "aegislashblade": [
+      "stancechange"
+    ],
+    "aerodactylmega": [
+      "toughclaws"
+    ],
+    "aggronmega": [
+      "filter"
+    ],
+    "alakazammega": [
+      "trace"
+    ],
+    "altariamega": [
+      "pixilate"
+    ],
+    "ampharosmega": [
+      "moldbreaker"
+    ],
+    "audinomega": [
+      "healer"
+    ],
+    "banettemega": [
+      "prankster"
+    ],
+    "barbaraclemega": [
+      "toughclaws"
+    ],
+    "baxcaliburmega": [
+      "thermalexchange"
+    ],
+    "beedrillmega": [
+      "adaptability"
+    ],
+    "blastoisemega": [
+      "megalauncher"
+    ],
+    "blazikenmega": [
+      "speedboost"
+    ],
+    "cameruptmega": [
+      "sheerforce"
+    ],
+    "castformrainy": [
+      "forecast"
+    ],
+    "castformsnowy": [
+      "forecast"
+    ],
+    "castformsunny": [
+      "forecast"
+    ],
+    "chandeluremega": [
+      "infiltrator"
+    ],
+    "charizardmegax": [
+      "toughclaws"
+    ],
+    "charizardmegay": [
+      "drought"
+    ],
+    "cherrimsunshine": [
+      "flowergift"
+    ],
+    "chesnaughtmega": [
+      "bulletproof"
+    ],
+    "chimechomega": [
+      "levitate"
+    ],
+    "clefablemega": [
+      "magicbounce"
+    ],
+    "crabominablemega": [
+      "ironfist"
+    ],
+    "cramorantgorging": [
+      "gulpmissile"
+    ],
+    "cramorantgulping": [
+      "gulpmissile"
+    ],
+    "crucibellemega": [
+      "magicguard"
+    ],
+    "darkraimega": [
+      "baddreams"
+    ],
+    "darmanitangalarzen": [
+      "zenmode"
+    ],
+    "darmanitanzen": [
+      "zenmode"
+    ],
+    "delphoxmega": [
+      "levitate"
+    ],
+    "dianciemega": [
+      "magicbounce"
+    ],
+    "dragalgemega": [
+      "regenerator"
+    ],
+    "dragonitemega": [
+      "multiscale"
+    ],
+    "drampamega": [
+      "berserk"
+    ],
+    "eelektrossmega": [
+      "eelevate"
+    ],
+    "eiscuenoice": [
+      "iceface"
+    ],
+    "emboarmega": [
+      "moldbreaker"
+    ],
+    "excadrillmega": [
+      "piercingdrill"
+    ],
+    "falinksmega": [
+      "defiant"
+    ],
+    "feraligatrmega": [
+      "dragonize"
+    ],
+    "floettemega": [
+      "fairyaura"
+    ],
+    "froslassmega": [
+      "snowwarning"
+    ],
+    "gallademega": [
+      "innerfocus"
+    ],
+    "garchompmega": [
+      "sandforce"
+    ],
+    "garchompmegaz": [
+      "levitate"
+    ],
+    "gardevoirmega": [
+      "pixilate"
+    ],
+    "gengarmega": [
+      "shadowtag"
+    ],
+    "glaliemega": [
+      "refrigerate"
+    ],
+    "glimmoramega": [
+      "adaptability"
+    ],
+    "golisopodmega": [
+      "toughclaws"
+    ],
+    "golurkmega": [
+      "unseenfist"
+    ],
+    "greninjaash": [
+      "battlebond"
+    ],
+    "greninjamega": [
+      "protean"
+    ],
+    "groudonprimal": [
+      "desolateland"
+    ],
+    "gyaradosmega": [
+      "moldbreaker"
+    ],
+    "hawluchamega": [
+      "noguard"
+    ],
+    "heatranmega": [
+      "flamebody",
+      "flashfire"
+    ],
+    "heracrossmega": [
+      "skilllink"
+    ],
+    "houndoommega": [
+      "solarpower"
+    ],
+    "kangaskhanmega": [
+      "parentalbond"
+    ],
+    "kyogreprimal": [
+      "primordialsea"
+    ],
+    "latiasmega": [
+      "levitate"
+    ],
+    "latiosmega": [
+      "levitate"
+    ],
+    "lopunnymega": [
+      "scrappy"
+    ],
+    "lucariomega": [
+      "adaptability"
+    ],
+    "lucariomegaz": [
+      "auraguard"
+    ],
+    "magearnamega": [
+      "soulheart"
+    ],
+    "magearnaoriginalmega": [
+      "soulheart"
+    ],
+    "malamarmega": [
+      "contrary"
+    ],
+    "manectricmega": [
+      "intimidate"
+    ],
+    "mawilemega": [
+      "hugepower"
+    ],
+    "medichammega": [
+      "purepower"
+    ],
+    "meganiummega": [
+      "megasol"
+    ],
+    "meloettapirouette": [
+      "serenegrace"
+    ],
+    "meowsticfmega": [
+      "trace"
+    ],
+    "meowsticmmega": [
+      "trace"
+    ],
+    "metagrossmega": [
+      "toughclaws"
+    ],
+    "mewtwomegax": [
+      "steadfast"
+    ],
+    "mewtwomegay": [
+      "insomnia"
+    ],
+    "mimikyubusted": [
+      "disguise"
+    ],
+    "mimikyubustedtotem": [
+      "disguise"
+    ],
+    "miniormeteor": [
+      "shieldsdown"
+    ],
+    "morpekohangry": [
+      "hungerswitch"
+    ],
+    "necrozmaultra": [
+      "neuroforce"
+    ],
+    "ogerponcornerstonetera": [
+      "embodyaspectcornerstone"
+    ],
+    "ogerponhearthflametera": [
+      "embodyaspecthearthflame"
+    ],
+    "ogerpontealtera": [
+      "embodyaspectteal"
+    ],
+    "ogerponwellspringtera": [
+      "embodyaspectwellspring"
+    ],
+    "palafinhero": [
+      "zerotohero"
+    ],
+    "pidgeotmega": [
+      "noguard"
+    ],
+    "pinsirmega": [
+      "aerilate"
+    ],
+    "pyroarmega": [
+      "firemane"
+    ],
+    "raichumegax": [
+      "electricsurge"
+    ],
+    "raichumegay": [
+      "noguard"
+    ],
+    "ramnarokradiant": [
+      "noguard"
+    ],
+    "sableyemega": [
+      "magicbounce"
+    ],
+    "salamencemega": [
+      "aerilate"
+    ],
+    "sceptilemega": [
+      "lightningrod"
+    ],
+    "scizormega": [
+      "technician"
+    ],
+    "scolipedemega": [
+      "shellarmor"
+    ],
+    "scovillainmega": [
+      "spicyspray"
+    ],
+    "scraftymega": [
+      "intimidate"
+    ],
+    "sharpedomega": [
+      "strongjaw"
+    ],
+    "skarmorymega": [
+      "stalwart"
+    ],
+    "slowbromega": [
+      "shellarmor"
+    ],
+    "staraptormega": [
+      "contrary"
+    ],
+    "starmiemega": [
+      "hugepower"
+    ],
+    "steelixmega": [
+      "sandforce"
+    ],
+    "swampertmega": [
+      "swiftswim"
+    ],
+    "tatsugiricurlymega": [
+      "commander",
+      "stormdrain"
+    ],
+    "tatsugiridroopymega": [
+      "commander",
+      "stormdrain"
+    ],
+    "tatsugiristretchymega": [
+      "commander",
+      "stormdrain"
+    ],
+    "terapagosstellar": [
+      "teraformzero"
+    ],
+    "terapagosterastal": [
+      "terashell"
+    ],
+    "toxtricitylowkeygmax": [
+      "minus",
+      "punkrock",
+      "technician"
+    ],
+    "tyranitarmega": [
+      "sandstream"
+    ],
+    "urshifurapidstrikegmax": [
+      "unseenfist"
+    ],
+    "venusaurmega": [
+      "thickfat"
+    ],
+    "victreebelmega": [
+      "innardsout"
+    ],
+    "wishiwashischool": [
+      "schooling"
+    ],
+    "zaciancrowned": [
+      "intrepidsword"
+    ],
+    "zamazentacrowned": [
+      "dauntlessshield"
+    ],
+    "zeraoramega": [
+      "voltabsorb"
+    ],
+    "zygardecomplete": [
+      "powerconstruct"
+    ],
+    "zygardemega": [
+      "aurabreak"
+    ]
+  }
+}

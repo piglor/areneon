@@ -8,6 +8,7 @@
 // change shows; the ability, item, effect, status, weather, field or side condition a line names directly or in a `[from]` tag.
 import type { BattleTrace, PokemonSet } from "@areneon/schema/types/v1/battle-trace.ts";
 import { SEATS } from "./battle-backend.ts";
+import type { FormTable } from "./form-table.ts";
 
 /** Lower case, letters and digits only (how the engine names ids). */
 export const toId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -39,6 +40,26 @@ export function teamEntities(trace: Pick<BattleTrace, "teams">): string[] {
     for (const move of set.moves) out.add(`move:${toId(move)}`);
   }
   return [...out];
+}
+
+/**
+ * The entities a game is routed on: the starting teams' (`teamEntities`) and everything a team can turn into in the battle by the
+ * `forms` table: the forme (species and abilities) a held item makes of the holder's species (a Mega stone's Mega forme, a Primal orb's, a mask's), and the battle-only formes of a
+ * species that starts with a forme-changing ability. Sorted and unique. The ledger's own evidence keeps `teamEntities`.
+ */
+export function routingEntities(trace: Pick<BattleTrace, "teams">, forms: FormTable): string[] {
+  const out = new Set(teamEntities(trace));
+  const add = (species: string): void => {
+    out.add(`species:${species}`);
+    for (const ability of forms.abilities[species] ?? []) out.add(`ability:${ability}`);
+  };
+  for (const set of setsOf(trace).values()) {
+    const species = toId(set.species);
+    const formed = forms.item_formes[toId(set.item)]?.[species];
+    if (formed !== undefined) add(formed);
+    if (forms.changers.includes(toId(set.ability))) for (const forme of forms.battle_formes[species] ?? []) add(forme);
+  }
+  return [...out].sort();
 }
 
 /** Per step of a trace: the sorted entities present and the sorted entities its lines exercised. */

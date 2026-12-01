@@ -18,7 +18,10 @@ from areneon_contracts.backend_admission import (
 
 PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 BACKEND: dict[str, Any] = {"kind": "toy", "backend_format": 3, "backend_commit": "b" * 40}
-LIMIT_SECONDS = 30.0
+# A CI runner is several times slower than a workstation (read, hash, lines: about 1, 3 and 6 s on
+# one; 40 s for the first two there), and the reader this guards against (jsonschema on every pair,
+# or a quadratic walk) takes about 50 s on a workstation: far above one, below the other.
+LIMIT_SECONDS = 120.0
 
 
 def big_ledger(entities: int) -> dict[str, Any]:
