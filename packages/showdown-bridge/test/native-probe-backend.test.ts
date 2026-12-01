@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Engine } from "../src/engine.ts";
@@ -8,7 +11,7 @@ import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
 import { NATIVE_PROBE_FORMAT, NativeAbstain, recover, nativeAbstained, nativeCase, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
-import { NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
+import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
 
 const FAKE = fileURLToPath(new URL("./support/fake-native-probe.mjs", import.meta.url));
@@ -53,6 +56,53 @@ describe("the process transport", () => {
     p.close();
     expect(p.alive).toBe(false);
     expect(() => p.request(Buffer.from("{}"))).toThrow(NativeProbeError);
+  });
+
+  it("runs an interpreter's script with its own environment and extra arguments (the native battle server's launch)", () => {
+    const p = new NativeProbeProcess({ bin: process.execPath, prefix: [FAKE], dex: "unused", suffix: ["--slots", "4"], env: { FAKE_MODE: "huge" } });
+    processes.push(p);
+    expect(p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [{ kind: "stats" }] }))).length).toBeGreaterThan(60_000);
+  });
+
+  it("resolves exited() once a closed child has been reaped (a tree measurement credits a child's CPU only then)", async () => {
+    process.env.FAKE_MODE = "plain";
+    const p = new NativeProbeProcess({ bin: FAKE, dex: "unused" });
+    processes.push(p);
+    p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [] })));
+    p.close();
+    await p.exited();
+    // A process object that never started a child has nothing to wait for.
+    expect(p.alive).toBe(false);
+  });
+
+  it("keeps a process that only awaits exited() alive until the child is reaped (no unsettled await)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "exited-"));
+    const script = join(dir, "wait.mjs");
+    const module = fileURLToPath(new URL("../src/native-probe-process.ts", import.meta.url));
+    writeFileSync(script, `import { NativeProbeProcess } from ${JSON.stringify(module)};\nconst p = new NativeProbeProcess({ bin: ${JSON.stringify(FAKE)}, dex: "unused" });\np.request(Buffer.from('{"op":"batch","queries":[]}'));\np.close();\nawait p.exited();\nconsole.log("reaped");\n`);
+    const out = execFileSync(process.execPath, [script], { env: { ...process.env, FAKE_MODE: "plain" }, encoding: "utf8" });
+    expect(out.trim()).toBe("reaped");
+  });
+
+  it("kills a child that ignores SIGTERM once kill_after_ms has passed, and does not keep the loop alive before exited() is awaited", async () => {
+    process.env.FAKE_MODE = "ignore-term";
+    const p = new NativeProbeProcess({ bin: FAKE, dex: "unused" }, { kill_after_ms: 300 });
+    processes.push(p);
+    p.request(Buffer.from(JSON.stringify({ op: "batch", queries: [] })));
+    p.close();
+    const began = Date.now();
+    await p.exited();
+    expect(Date.now() - began).toBeGreaterThanOrEqual(250);
+    expect(Date.now() - began).toBeLessThan(10_000);
+    // Already reaped: nothing to wait for, no timer left.
+    await p.exited();
+  });
+
+  it("gives a child that names an environment only the allowlisted variables and the named ones", () => {
+    const parent = { PATH: "/bin", HOME: "/home/x", SECRET_TOKEN: "s3cret", AWS_SECRET_ACCESS_KEY: "k", LANG: "C" };
+    expect(minimalEnv(parent, { PYTHONPATH: "/m" })).toEqual({ PATH: "/bin", HOME: "/home/x", LANG: "C", PYTHONPATH: "/m" });
+    expect(minimalEnv({}, {})).toEqual({});
+    expect(CHILD_ENV_ALLOWLIST).not.toContain("SECRET_TOKEN");
   });
 
   it("ends with an error when the process dies, stays silent or never starts", async () => {

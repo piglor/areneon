@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:areneon:schema:contracts:v1:backend-event",
   "title": "BackendEvent",
-  "description": "One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back). cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.",
+  "description": "One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back; showdown at the first shadow difference of an experiment arm at the provisional tier, cause arm_single_difference, ADR-031 erratum E31.1). cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "seq", "prev", "at", "generation", "attempt", "kind", "cause"],
@@ -14,7 +14,7 @@
     "generation": { "description": "The generation the event happened in.", "type": "integer", "minimum": 0, "maximum": 2147483647 },
     "attempt": { "description": "The attempt of that generation (1 for the first play, k+1 after a re-run).", "type": "integer", "minimum": 1, "maximum": 1000000 },
     "kind": { "enum": ["ledger", "taint", "clear", "mode"] },
-    "cause": { "enum": ["shadow_difference", "reference_limit", "consecutive_differences", "owner_decision", "operator_off"] },
+    "cause": { "enum": ["shadow_difference", "reference_limit", "consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"] },
     "admission_hash": { "description": "kind ledger only: the admission_hash of the ledger in force from this event on.", "$ref": "#/$defs/Hash" },
     "generations": {
       "description": "kinds taint and clear only: the generations tainted or cleared, sorted and unique (reader rule), a taint naming only earlier generations.",
