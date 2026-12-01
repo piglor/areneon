@@ -1,7 +1,7 @@
 // The command of the engine-swap arms (`scripts/engine-arm.ts`): play a plan of fresh battles on one engine and leave an ArmReport (and,
 // with --games-out, one digest line per game) for `throughput-bench.ts run --arm command`.
 //
-//   engine-arm.ts --engine showdown|native --games N [--start 0] [--max-turns 100] [--concurrency 32] [--dataset DIR]
+//   engine-arm.ts --engine showdown|native --fork-commit SHA --games N [--start 0] [--max-turns 100] [--concurrency 32] [--dataset DIR]
 //                 --report FILE [--games-out FILE] [--native-python PY --native-data DIR --native-module DIR --fork-commit SHA]
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,11 +66,13 @@ export async function runEngineArm(argv: readonly string[], repoRoot: string, se
   const maxTurns = count("max-turns", values["max-turns"], 1);
   const concurrency = count("concurrency", values.concurrency, 1);
   if (values.report === undefined) throw new ArmUsageError("--report is required");
+  const fork = values["fork-commit"];
+  if (fork === undefined || !/^[0-9a-f]{40}$/.test(fork)) throw new ArmUsageError("--fork-commit is required: 40 lower-case hex digits (it names the plan of both arms)");
   const t0 = performance.now();
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
   const pool = armPool(engine, values.dataset);
-  // Both arms draw the same plan: the seed is the engine-independent one of the native backend version.
-  const seed = freshSeed({ backend_commit: values["fork-commit"] ?? "0".repeat(40), backend_format: NATIVE_BATTLE_FORMAT });
+  // Both arms draw the same plan: the seed is the fresh seed of the native backend version, so both arms are given the fork commit.
+  const seed = freshSeed({ backend_commit: fork, backend_format: NATIVE_BATTLE_FORMAT });
   const plan = Array.from({ length: games }, (_, i) => plannedGame(seed, pool, start + i));
   let server_ms: number | undefined;
   let results: GameResult[];
@@ -86,13 +88,12 @@ export async function runEngineArm(argv: readonly string[], repoRoot: string, se
     const python = values["native-python"];
     const data = values["native-data"];
     const mod = values["native-module"];
-    const fork = values["fork-commit"];
-    if (seams.native === undefined && (python === undefined || data === undefined || mod === undefined || fork === undefined)) throw new ArmUsageError("the native arm needs --native-python, --native-data, --native-module and --fork-commit");
+    if (seams.native === undefined && (python === undefined || data === undefined || mod === undefined)) throw new ArmUsageError("the native arm needs --native-python, --native-data and --native-module");
     const backend =
       seams.native?.(engine) ??
       nativeBattleBackend(engine, {
         command: { bin: python as string, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data as string, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod as string, ...(values["native-threads"] === undefined ? {} : { RAYON_NUM_THREADS: String(count("native-threads", values["native-threads"], 1)) }) } },
-        backend_commit: fork as string,
+        backend_commit: fork,
         judge: "none",
         start_ms: count("native-start-ms", values["native-start-ms"], 1),
       });

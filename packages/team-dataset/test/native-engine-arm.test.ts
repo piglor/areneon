@@ -86,7 +86,7 @@ describe("the command", () => {
   const out = () => mkdtempSync(join(tmpdir(), "engine-arm-"));
   it("plays the Showdown arm and leaves a report and per-game digests", async () => {
     const dir = out();
-    const { results } = await runEngineArm(["--engine", "showdown", "--games", "2", "--max-turns", "100", "--report", join(dir, "r.json"), "--games-out", join(dir, "g.jsonl")], ROOT);
+    const { results } = await runEngineArm(["--engine", "showdown", "--fork-commit", COMMIT, "--games", "2", "--max-turns", "100", "--report", join(dir, "r.json"), "--games-out", join(dir, "g.jsonl")], ROOT);
     expect(results).toHaveLength(2);
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")));
     expect(report.counts.games).toBe(2);
@@ -102,6 +102,17 @@ describe("the command", () => {
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")));
     expect(report).toMatchObject({ arm: { id: "native-engine" }, counts: { games: 3, games_on_showdown: 0 }, stages: [{ name: "native_server_wait", ms: 8 }] });
   }, 300_000);
+  it("gives both arms one plan: the same plan hash and the same games, whichever engine plays them", async () => {
+    const dir = out();
+    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined, counts: { server_ms: 1 } });
+    const sd = await runEngineArm(["--engine", "showdown", "--games", "4", "--fork-commit", COMMIT, "--report", join(dir, "sd.json")], ROOT);
+    const nat = await runEngineArm(["--engine", "native", "--games", "4", "--concurrency", "3", "--fork-commit", COMMIT, "--report", join(dir, "nat.json")], ROOT, { native: stand as never });
+    expect(nat.results).toEqual(sd.results);
+    const plan = (file: string) => readArmReport(JSON.parse(readFileSync(join(dir, file), "utf8"))).plan;
+    expect(plan("nat.json")).toEqual(plan("sd.json"));
+    const other = await runEngineArm(["--engine", "showdown", "--games", "4", "--fork-commit", "d".repeat(40), "--report", join(dir, "o.json")], ROOT);
+    expect(other.results.map((r) => r.digest)).not.toEqual(sd.results.map((r) => r.digest));
+  }, 600_000);
   it("fails when the native server does not start (the real backend is built from the flags)", async () => {
     const dir = out();
     const args = ["--engine", "native", "--games", "1", "--report", join(dir, "r.json"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", "/nonexistent", "--fork-commit", COMMIT, "--native-start-ms", "300", "--native-threads", "2"];
@@ -111,7 +122,8 @@ describe("the command", () => {
     [["--engine", "gpu", "--games", "1", "--report", "x"], "--engine is showdown or native"],
     [["--engine", "showdown", "--games", "0", "--report", "x"], "--games must be an integer of at least 1"],
     [["--engine", "showdown", "--games", "1"], "--report is required"],
-    [["--engine", "native", "--games", "1", "--report", "x"], "the native arm needs"],
+    [["--engine", "showdown", "--games", "1", "--report", "x"], "--fork-commit is required"],
+    [["--engine", "native", "--games", "1", "--report", "x", "--fork-commit", COMMIT], "the native arm needs"],
     [["--nope"], "Unknown option"],
   ])("refuses %j", async (args, message) => {
     await expect(runEngineArm(args, ROOT)).rejects.toThrow(ArmUsageError);
@@ -135,12 +147,15 @@ it("has the built module when it is required", () => {
       backend.close();
     }
   }, 600_000);
-  it("is run by the command with the native flags", async () => {
+  it("is run by the command with the native flags, and plays what the Showdown command plays", async () => {
     const dir = out2();
     await runEngineArm(["--engine", "native", "--games", "3", "--concurrency", "2", "--report", join(dir, "r.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")));
     expect(report).toMatchObject({ arm: { id: "native-engine" }, counts: { games: 3, games_on_showdown: 0 } });
     expect(report.stages[0]?.name).toBe("native_server_wait");
+    const sd = await runEngineArm(["--engine", "showdown", "--games", "3", "--fork-commit", COMMIT, "--report", join(dir, "sd.json")], ROOT);
+    const nat = await runEngineArm(["--engine", "native", "--games", "3", "--concurrency", "2", "--report", join(dir, "n2.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
+    expect(nat.results).toEqual(sd.results);
   }, 600_000);
 });
 const out2 = (): string => mkdtempSync(join(tmpdir(), "engine-arm-native-"));
