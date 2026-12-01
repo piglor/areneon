@@ -32,6 +32,7 @@ const OPTIONS = {
   "native-module": { type: "string" },
   "fork-commit": { type: "string" },
   "native-start-ms": { type: "string", default: "30000" },
+  "native-threads": { type: "string" },
 } as const;
 
 /** The loop's own pool over a verified dataset (default the committed fixtures: dev and training splits, never validation). */
@@ -90,7 +91,7 @@ export async function runEngineArm(argv: readonly string[], repoRoot: string, se
     const backend =
       seams.native?.(engine) ??
       nativeBattleBackend(engine, {
-        command: { bin: python as string, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data as string, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod as string } },
+        command: { bin: python as string, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data as string, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod as string, ...(values["native-threads"] === undefined ? {} : { RAYON_NUM_THREADS: String(count("native-threads", values["native-threads"], 1)) }) } },
         backend_commit: fork as string,
         judge: "none",
         start_ms: count("native-start-ms", values["native-start-ms"], 1),

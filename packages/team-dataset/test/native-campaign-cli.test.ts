@@ -85,7 +85,7 @@ describe("the commands over a stand-in backend", () => {
 
 describe("the real native backend of the shard command", () => {
   it("fails when the server does not start", async () => {
-    const args = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(dir(), "s.jsonl"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", "/nonexistent", "--native-start-ms", "300"];
+    const args = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(dir(), "s.jsonl"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", "/nonexistent", "--native-start-ms", "300", "--native-threads", "1"];
     await expect(runCampaign(args, ROOT)).rejects.toThrow("did not start in time");
   }, 120_000);
 });

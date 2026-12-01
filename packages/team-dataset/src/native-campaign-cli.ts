@@ -33,6 +33,7 @@ const OPTIONS = {
   "native-data": { type: "string" },
   "native-module": { type: "string" },
   "native-start-ms": { type: "string", default: "30000" },
+  "native-threads": { type: "string" },
 } as const;
 
 export class CampaignUsageError extends Error {
@@ -86,7 +87,7 @@ function nativeCommand(values: Values, repoRoot: string): { command: { bin: stri
   const data = values["native-data"];
   const mod = values["native-module"];
   if (python === undefined || data === undefined || mod === undefined) throw new CampaignUsageError("--native-python, --native-data and --native-module are required");
-  return { command: { bin: python, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod } } };
+  return { command: { bin: python, prefix: [join(repoRoot, "packages/native-engine-bridge/python/battle_server.py")], dex: join(data, "format", `${FORMAT}.json`), env: { PYTHONPATH: mod, ...(values["native-threads"] === undefined ? {} : { RAYON_NUM_THREADS: String(count("native-threads", values["native-threads"], 1)) }) } } };
 }
 
 export type ClosableBackend = BattleBackend & { close(): void };

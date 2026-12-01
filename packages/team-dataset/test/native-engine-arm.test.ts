@@ -102,7 +102,7 @@ describe("the command", () => {
   }, 300_000);
   it("fails when the native server does not start (the real backend is built from the flags)", async () => {
     const dir = out();
-    const args = ["--engine", "native", "--games", "1", "--report", join(dir, "r.json"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", "/nonexistent", "--fork-commit", COMMIT, "--native-start-ms", "300"];
+    const args = ["--engine", "native", "--games", "1", "--report", join(dir, "r.json"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", "/nonexistent", "--fork-commit", COMMIT, "--native-start-ms", "300", "--native-threads", "2"];
     await expect(runEngineArm(args, ROOT)).rejects.toThrow("did not start in time");
   }, 120_000);
   it.each([
