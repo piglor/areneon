@@ -118,8 +118,11 @@ export const MENTION = /vendor\/ninjask|\.tmp\/ninjask|^\s*(import|from)\s+ninja
 /** Files that are about the pin itself. A backend adapter's directory joins this list by a reviewed edit. */
 export const ALLOWED = new Set([
   "packages/showdown-bridge/src/ninjask-pin.ts",
-  // The G-a measurement harness (#443): training-play throughput only, outside the root Cargo workspace, never shipped or
-  // evaluating; its path dependency on vendor/ninjask is the one thing here that names the engine.
+  // The native campaign names the fork checkout it attests (its HEAD and audit files: the code that ran).
+  "packages/team-dataset/src/native-campaign-cli.ts",
+  // A stand-in for the `ninjask` module in the native battle server's own logic test.
+  "tests/native_engine_bridge/test_battle_server.py",
+  // The native loop crate depends on the vendored fork by path (ADR-032 L2, outside the root workspace).
   "crates/areneon-loop-ninjask/Cargo.toml",
 ]);
 /** The guards themselves name what they forbid. */
