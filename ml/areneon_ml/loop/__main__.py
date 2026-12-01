@@ -859,7 +859,12 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     if args.backend_ledger is not None:
         if not declared:
             raise LoopError("--backend-ledger: the run config declares no native battle backend")
-        load_backend_ledger(config, args.backend_ledger, engine_data["showdown_commit"])
+        pin = engine_data.get("showdown_commit")
+        if not isinstance(pin, str):
+            raise LoopError(
+                "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
+            )
+        load_backend_ledger(config, args.backend_ledger, pin)
     game = GameData.from_table(engine_data)
     player = NodePlayer(
         repo=REPO,

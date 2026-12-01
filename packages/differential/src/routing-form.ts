@@ -70,6 +70,29 @@ export function routingFormLines(form: RoutingForm): string {
 
 const sortedUnique = (values: readonly string[]): boolean => values.every((v, i) => i === 0 || (values[i - 1] as string) < v);
 
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const hasOnly = (v: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean => required.every((k) => k in v) && Object.keys(v).every((k) => required.includes(k) || optional.includes(k));
+const isString = (v: unknown): v is string => typeof v === "string";
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** Whether a header holds exactly the fields of a form's header, each of its shape (so a reader never meets a missing or foreign type). */
+function headerProblem(h: Record<string, unknown>): string | null {
+  if (!hasOnly(h, ["schema_version", "form", "admission_hash", "level", "backend", "showdown_commit", "corpora"], ["tier"])) return "the header holds the form's fields and no others";
+  if (!isString(h.admission_hash) || !/^[0-9a-f]{64}$/.test(h.admission_hash)) return "the header's admission_hash is a SHA-256 hash";
+  if (h.level !== "battle-step" && h.level !== "mechanics-query") return "the header's level is battle-step or mechanics-query";
+  if ("tier" in h && h.tier !== "provisional" && h.tier !== "full") return "the header's tier is provisional or full";
+  if (!isString(h.showdown_commit)) return "the header names the pin";
+  const b = h.backend;
+  if (!isObject(b) || !hasOnly(b, ["kind", "backend_format", "backend_commit"]) || !isString(b.kind) || !isCount(b.backend_format) || !isString(b.backend_commit)) return "the header's backend is a kind, a format and a commit";
+  if (!Array.isArray(h.corpora)) return "the header's corpora are an array";
+  for (const c of h.corpora as unknown[]) {
+    if (!isObject(c) || !hasOnly(c, ["id", "kind"], ["battles", "actor_mix"]) || !isString(c.id) || !["fresh", "regression", "shadow"].includes(c.kind as string)) return "a corpus is an id and a kind";
+    if ("battles" in c && !isCount(c.battles)) return "a corpus's battles are a count";
+    if ("actor_mix" in c && (!Array.isArray(c.actor_mix) || c.actor_mix.length === 0 || !c.actor_mix.every(isString) || !sortedUnique(c.actor_mix as string[]))) return "actor_mix must be sorted and unique ids";
+  }
+  return null;
+}
+
 /** Read the lines back: canonical, in order, with every rule the lines can show, for the pin of the reading checkout. */
 export function readRoutingForm(text: string, expected: { showdown_commit: string }): RoutingForm {
   const fail = (message: string): never => {
@@ -92,23 +115,36 @@ export function readRoutingForm(text: string, expected: { showdown_commit: strin
     });
   const first = parsed[0];
   if (first === undefined || !("header" in first)) return fail("the lines start with the header");
-  const form = { ...(first.header as object), entities: [] as RoutingEntity[], unadmitted_pairs: [] as [string, string][] } as RoutingForm;
+  if (!isObject(first.header)) return fail("the header is an object");
+  const problem = headerProblem(first.header);
+  if (problem !== null) return fail(problem);
+  const form = { ...first.header, entities: [] as RoutingEntity[], unadmitted_pairs: [] as [string, string][] } as RoutingForm;
   const runs: [number, number[]][] = [];
   for (const line of parsed.slice(1)) {
     const kind = Object.keys(line)[0] as string;
     if (kind !== "entity" && kind !== "pairs") fail("a line holds one kind of value: entity or pairs after the header");
-    if (kind === "pairs") runs.push(line.pairs as [number, number[]]);
-    else if (runs.length > 0) fail("the lines hold entities, then pairs");
-    else form.entities.push(line.entity as RoutingEntity);
+    if (kind === "pairs") {
+      const run = line.pairs;
+      if (!Array.isArray(run) || run.length !== 2 || !isCount(run[0]) || !Array.isArray(run[1]) || !run[1].every(isCount)) return fail("a pairs line is a first index and the indices after it");
+      runs.push(run as [number, number[]]);
+    } else if (runs.length > 0) fail("the lines hold entities, then pairs");
+    else {
+      const row = line.entity;
+      if (!isObject(row) || !hasOnly(row, ["id", "admitted", "exercised"]) || !isString(row.id)) return fail("an entity row is its id, a flag and a count");
+      form.entities.push(row as unknown as RoutingEntity);
+    }
   }
   if (form.schema_version !== 1 || form.form !== "routing/1") fail("an unknown form version");
   if (form.showdown_commit !== expected.showdown_commit) fail("the form is for another pinned engine");
   if (!sortedUnique(form.entities.map((e) => e.id))) fail("entities must be sorted by id and unique");
   if (form.entities.some((e) => typeof e.admitted !== "boolean" || !Number.isSafeInteger(e.exercised) || e.exercised < 0)) fail("an entity row is its id, a flag and a count");
   let previous: [number, number] = [-1, -1];
+  let previousFirst = -1;
   for (const run of runs) {
     const [a, bs] = run;
-    if (!Array.isArray(bs) || bs.length === 0) fail("a pairs line names a first member and at least one second");
+    if (a <= previousFirst) fail("pairs must be sorted and unique");
+    previousFirst = a;
+    if (bs.length === 0) fail("a pairs line names a first member and at least one second");
     for (const b of bs) {
       const first = form.entities[a];
       const second = form.entities[b];
@@ -139,6 +175,10 @@ export interface RoutingView {
 
 export function routingView(form: RoutingForm): RoutingView {
   const pairs = new Map<string, string[]>();
-  for (const [a, b] of form.unadmitted_pairs) pairs.set(a, [...(pairs.get(a) ?? []), b]);
+  for (const [a, b] of form.unadmitted_pairs) {
+    const list = pairs.get(a);
+    if (list === undefined) pairs.set(a, [b]);
+    else list.push(b);
+  }
   return { tier: form.tier, admitted: new Set(form.entities.filter((e) => e.admitted).map((e) => e.id)), exercised: new Map(form.entities.map((e) => [e.id, e.exercised])), pairs };
 }

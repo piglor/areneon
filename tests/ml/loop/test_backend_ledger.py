@@ -13,6 +13,8 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import LoopError
 
+from tests.contracts.test_backend_admission_scale import big_ledger
+
 ROOT = Path(__file__).resolve().parents[3]
 PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 SAMPLES = ROOT / "fixtures/contracts/v1"
@@ -149,3 +151,34 @@ def test_a_run_without_a_backend_has_no_ledger_to_load(tmp_path: Path) -> None:
     )
     with pytest.raises(LoopError, match="declares no native battle backend"):
         load_backend_ledger(plain, write(tmp_path, ledger()), PIN)
+
+
+def full_ledger(mix: list[str] | None) -> dict[str, Any]:
+    """A small full-tier ledger (200,000 fresh battles), valid for the reader."""
+    out = big_ledger(4)
+    out["tier"] = "full"
+    out["corpora"][0]["battles"] = 200_000
+    if mix is not None:
+        out["corpora"][0]["actor_mix"] = mix
+    return out
+
+
+def test_a_full_tier_ledger_with_a_learned_pair_serves_format_2_outside_an_arm(
+    tmp_path: Path,
+) -> None:
+    led = full_ledger(["policy:" + "ab" * 32, "uniform-all"])
+    cfg = config(led, routing_format=2, arm=False)
+    assert routing_of(cfg) == {"routing_format": 2, "tier": "full", "experiment_arm": False}
+    assert load_backend_ledger(cfg, write(tmp_path, led), PIN) == led
+
+
+@pytest.mark.parametrize("mix", [None, ["uniform-all"]])
+def test_a_full_tier_ledger_without_a_learned_pair_is_refused_for_format_2_outside_an_arm(
+    tmp_path: Path, mix: list[str] | None
+) -> None:
+    led = full_ledger(mix)
+    with pytest.raises(LoopError, match="learned pair"):
+        load_backend_ledger(config(led, routing_format=2, arm=False), write(tmp_path, led), PIN)
+    # format 1, or an arm, needs no learned pair
+    load_backend_ledger(config(led, routing_format=1, arm=False), write(tmp_path, led), PIN)
+    load_backend_ledger(config(led, routing_format=2, arm=True), write(tmp_path, led), PIN)

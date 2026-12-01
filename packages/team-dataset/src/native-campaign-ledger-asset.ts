@@ -51,12 +51,13 @@ export function releaseCommand(asset: LedgerAsset, file: string, note: string): 
 }
 
 /** The ledger a downloaded body holds (gzip or plain lines), refused unless its `admission_hash` is the one named. */
-export function readLedgerAsset(body: Uint8Array, expected: { admission_hash: string; showdown_commit: string }): BackendAdmission {
-  if (body.length > MAX_ASSET_BYTES) throw new AdmissionError("the downloaded ledger is larger than any ledger this repository publishes");
+export function readLedgerAsset(body: Uint8Array, expected: { admission_hash: string; showdown_commit: string }, caps: { asset: number; ledger: number } = { asset: MAX_ASSET_BYTES, ledger: MAX_LEDGER_BYTES }): BackendAdmission {
+  // Compressed input is bounded by the asset cap, plain lines (the real ledger is 70 MB) by the ledger cap.
+  const gzip = body[0] === 0x1f && body[1] === 0x8b;
+  if (body.length > (gzip ? caps.asset : caps.ledger)) throw new AdmissionError("the downloaded ledger is larger than any ledger this repository publishes");
   let text: string;
   try {
-    const gzip = body[0] === 0x1f && body[1] === 0x8b;
-    text = (gzip ? gunzipSync(body, { maxOutputLength: MAX_LEDGER_BYTES }) : Buffer.from(body)).toString("utf8");
+    text = (gzip ? gunzipSync(body, { maxOutputLength: caps.ledger }) : Buffer.from(body)).toString("utf8");
   } catch {
     throw new AdmissionError("the downloaded ledger cannot be read (not gzip, or larger than any ledger this repository publishes)");
   }

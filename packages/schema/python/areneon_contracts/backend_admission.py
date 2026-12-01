@@ -16,10 +16,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
-from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
+from jsonschema import Draft202012Validator
+
+from areneon_contracts.contracts import ContractError, jcs, schema, sha256_hex, validate
 
 N_EXERCISED = 20
 N_PAIR = 5
@@ -238,10 +242,62 @@ def _check_pairs(pairs: list[dict[str, Any]], admitted: set[str], fresh_items: i
             raise AdmissionError("a pair's admitted flag must equal the recomputed admission")
 
 
+_PAIR_KEYS = frozenset({"a", "b", "co_present", "co_exercised", "co_equal", "admitted"})
+_PAIR_COUNTS = ("co_present", "co_exercised", "co_equal")
+
+
+@cache
+def _pair_validator() -> Draft202012Validator:
+    return Draft202012Validator(
+        {"$defs": schema("backend-admission")["$defs"], "$ref": "#/$defs/Pair"}
+    )
+
+
+def _validate_pairs(pairs: list[Any]) -> None:
+    """The schema's verdict on ``pairs`` at the size of a real ledger (575k rows).
+
+    jsonschema takes about 200 microseconds a row, so the rows go through a check that accepts
+    only what the schema's ``Pair`` definition certainly accepts (read from the schema, not
+    copied); any row it does not accept is given to the schema itself, which names the fault.
+    """
+    defs = schema("backend-admission")["$defs"]
+    entity = defs["EntityId"]
+    pattern = re.compile(entity["pattern"])
+    low, high = entity["minLength"], entity["maxLength"]
+    top = defs["Count"]["maximum"]
+    for row in pairs:
+        if (
+            type(row) is dict
+            and row.keys() == _PAIR_KEYS
+            and type(row["admitted"]) is bool
+            and all(type(row[k]) is int and 0 <= row[k] <= top for k in _PAIR_COUNTS)
+            and all(
+                type(row[k]) is str and low <= len(row[k]) <= high and pattern.fullmatch(row[k])
+                for k in ("a", "b")
+            )
+        ):
+            continue
+        errors = sorted(_pair_validator().iter_errors(row), key=lambda e: e.message)
+        found = "; ".join(e.message for e in errors) or "a pair is malformed"
+        raise ContractError(f"backend-admission v1: /pairs {found}")
+
+
+def _validate_ledger(value: object) -> None:
+    """The schema, with the pairs (most of a real ledger) checked by ``_validate_pairs``."""
+    if isinstance(value, dict) and isinstance(value.get("pairs"), list):
+        pairs = value["pairs"]
+        if len(pairs) > schema("backend-admission")["properties"]["pairs"]["maxItems"]:
+            raise ContractError("backend-admission v1: /pairs has too many items")
+        validate("backend-admission", {**value, "pairs": []})
+        _validate_pairs(pairs)
+        return
+    validate("backend-admission", value)
+
+
 def read_backend_admission(value: object, showdown_commit: str) -> dict[str, Any]:
     """Read a ledger at the pin ``showdown_commit``: the schema, then every recomputed rule."""
     try:
-        validate("backend-admission", value)
+        _validate_ledger(value)
     except ContractError as exc:
         raise AdmissionError(str(exc)) from exc
     ledger: dict[str, Any] = value  # type: ignore[assignment]

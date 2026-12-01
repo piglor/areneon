@@ -66,6 +66,12 @@ describe("usage", () => {
     await expect(run("check", "--form", formFile)).rejects.toThrow("--ledger is required");
     await expect(run("pack", "--unknown")).rejects.toThrow(LedgerAssetUsageError);
     await expect(run("fetch", "--form", formFile, "--asset", join(dir, "asset", ledgerAsset(ledger(), "gen9championsvgc2026regmc").location.name))).rejects.toThrow("--out is required");
-    await expect(run("pack", "--ledger", ledgerFile, "--form", formFile)).rejects.toThrow("--asset-dir is required");
+    const untouched = join(dir, "untouched.jsonl");
+    await expect(run("pack", "--ledger", ledgerFile, "--form", untouched)).rejects.toThrow("--asset-dir is required");
+    expect(() => readFileSync(untouched)).toThrow();
+    // fetch validates --out before it reads or downloads anything
+    let downloads = 0;
+    await expect(runLedgerAsset(["fetch", "--form", formFile], { showdown_commit: PIN, fetcher: async () => { downloads += 1; throw new Error("no"); } })).rejects.toThrow("--out is required");
+    expect(downloads).toBe(0);
   });
 });

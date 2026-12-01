@@ -51,29 +51,33 @@ export async function runLedgerAsset(argv: readonly string[], seams: LedgerAsset
   const expect = { showdown_commit: seams.showdown_commit };
   const readForm = () => readRoutingForm(readFileSync(need("form", values.form), "utf8"), expect);
   if (command === "pack") {
+    const formFile = need("form", values.form);
+    const dir = need("asset-dir", values["asset-dir"]);
     const ledger = readAdmissionLines(readFileSync(need("ledger", values.ledger), "utf8"), expect);
     const asset = ledgerAsset(ledger, values["format-id"]);
     const form = routingForm(ledger);
-    writeFileSync(need("form", values.form), routingFormLines(form));
-    const dir = need("asset-dir", values["asset-dir"]);
+    const formText = routingFormLines(form);
+    writeFileSync(formFile, formText);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, asset.location.name);
     writeFileSync(file, asset.bytes);
     const note = `The full admission ledger ${asset.admission_hash} (canonical lines, gzip). Its routing form is committed in the repository; a reader refuses a download whose admission_hash differs.`;
-    return { admission_hash: asset.admission_hash, asset: file, asset_sha256: asset.sha256, asset_bytes: asset.bytes.length, form: values.form, form_bytes: Buffer.byteLength(routingFormLines(form)), entities: form.entities.length, unadmitted_pairs: form.unadmitted_pairs.length, release_command: releaseCommand(asset, file, note) };
+    return { admission_hash: asset.admission_hash, asset: file, asset_sha256: asset.sha256, asset_bytes: asset.bytes.length, form: formFile, form_bytes: Buffer.byteLength(formText), entities: form.entities.length, unadmitted_pairs: form.unadmitted_pairs.length, release_command: releaseCommand(asset, file, note) };
   }
   if (command === "check") {
     const ledger = readAdmissionLines(readFileSync(need("ledger", values.ledger), "utf8"), expect);
-    checkRoutingForm(readForm(), ledger);
-    return { ok: true, admission_hash: readForm().admission_hash };
+    const form = readForm();
+    checkRoutingForm(form, ledger);
+    return { ok: true, admission_hash: form.admission_hash };
   }
   if (command === "fetch") {
+    const outFile = need("out", values.out);
     const form = readForm();
     const named = { admission_hash: form.admission_hash, showdown_commit: seams.showdown_commit };
     const ledger = values.asset !== undefined ? readLedgerAsset(readFileSync(values.asset), named) : await fetchLedgerAsset(assetLocation(values["format-id"], form.admission_hash), named, seams.fetcher);
     checkRoutingForm(form, ledger);
-    writeFileSync(need("out", values.out), admissionLines(ledger));
-    return { ok: true, admission_hash: form.admission_hash, out: values.out };
+    writeFileSync(outFile, admissionLines(ledger));
+    return { ok: true, admission_hash: form.admission_hash, out: outFile };
   }
   throw new LedgerAssetUsageError("the commands are pack, check and fetch");
 }

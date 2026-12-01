@@ -439,3 +439,19 @@ def test_a_ledger_for_a_run_without_a_backend_is_refused(
     assert main(run(config_file, tmp_path / "r", 1, "--backend-ledger", str(ledger))) != 0
     assert "declares no native" in capsys.readouterr().err
     assert built == []
+
+
+def test_an_engine_data_file_without_a_pin_is_refused_not_a_key_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    table = json.loads(DATA.read_text())
+    table.pop("showdown_commit")
+    bad = tmp_path / "engine-data.json"
+    bad.write_text(json.dumps(table))
+    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger))
+    args[args.index("--engine-data") + 1] = str(bad)
+    assert main(args) != 0
+    assert "showdown_commit" in capsys.readouterr().err
+    assert built == []

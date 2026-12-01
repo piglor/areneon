@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { admissionHash, admissionLines, type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
-import { assetLocation, fetchLedgerAsset, ledgerAsset, MAX_ASSET_BYTES, readLedgerAsset, releaseCommand } from "../src/native-campaign-ledger-asset.ts";
+import { assetLocation, fetchLedgerAsset, ledgerAsset, MAX_ASSET_BYTES, MAX_LEDGER_BYTES, readLedgerAsset, releaseCommand } from "../src/native-campaign-ledger-asset.ts";
 
 const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
 const SAMPLE = new URL("../../../fixtures/contracts/v1/backend-admission/valid/battle-step-provisional.json", import.meta.url);
@@ -55,7 +55,20 @@ describe("the hash-checked reader", () => {
     expect(() => readLedgerAsset(gzipSync("not a ledger\n"), expected())).toThrow("not JSON");
     expect(() => readLedgerAsset(Buffer.from([0x1f, 0x8b, 1, 2, 3]), expected())).toThrow("cannot be read");
     expect(() => readLedgerAsset(Buffer.from(admissionLines(ledger())), { ...expected(), showdown_commit: "0".repeat(40) })).toThrow("another pinned engine");
-    expect(() => readLedgerAsset(new Uint8Array(MAX_ASSET_BYTES + 1), expected())).toThrow("larger than any ledger");
+    expect(MAX_ASSET_BYTES).toBeLessThan(MAX_LEDGER_BYTES);
+  });
+  it("bounds compressed input by the asset cap and plain lines by the ledger cap (the real plain ledger is 70 MB, above the asset cap)", () => {
+    const caps = { asset: 100, ledger: 1000 };
+    const plain = Buffer.from(admissionLines(ledger()));
+    expect(plain.length).toBeGreaterThan(caps.ledger);
+    expect(() => readLedgerAsset(plain, expected(), caps)).toThrow("larger than any ledger");
+    const gz = ledgerAsset(ledger(), FORMAT).bytes;
+    expect(gz.length).toBeGreaterThan(caps.asset);
+    expect(() => readLedgerAsset(gz, expected(), { asset: caps.asset, ledger: 1e9 })).toThrow("larger than any ledger");
+    // a plain body above the compressed cap is not refused for its size
+    expect(readLedgerAsset(plain, expected(), { asset: caps.asset, ledger: 1e9 })).toEqual(ledger());
+    // the compressed body inflating past the ledger cap is refused while inflating
+    expect(() => readLedgerAsset(gz, expected(), { asset: 1e9, ledger: 1000 })).toThrow("cannot be read");
   });
 });
 

@@ -32,7 +32,12 @@ export function unadmittedPairs(ledger: BackendAdmission): ReadonlyMap<string, r
   let found = adjacency.get(ledger);
   if (found === undefined) {
     const map = new Map<string, string[]>();
-    for (const pair of ledger.pairs) if (!pair.admitted) map.set(pair.a, [...(map.get(pair.a) ?? []), pair.b]);
+    for (const pair of ledger.pairs) {
+      if (pair.admitted) continue;
+      const list = map.get(pair.a);
+      if (list === undefined) map.set(pair.a, [pair.b]);
+      else list.push(pair.b);
+    }
     found = map;
     adjacency.set(ledger, found);
   }
