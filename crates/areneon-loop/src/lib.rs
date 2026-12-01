@@ -1,10 +1,20 @@
-//! The native training loop's deterministic core (ADR-032, step L0).
+//! The native training loop's core (ADR-032, steps L0 and L2).
 //!
-//! This crate holds what must be bit-equal to the Python worker and the TypeScript harness before any
-//! loop exists: the draw `u` and the choice among candidates ([`sampler`]), and the `policy:` identity
-//! with the `native-wave` inference member ([`policy_id`]). It has no engine, no GPU, no torch and no
-//! network dependency, and it decides nothing about mechanics or legality.
+//! L0 holds what must be bit-equal to the Python worker and the TypeScript harness before any loop
+//! exists: the draw `u` and the choice among candidates ([`sampler`]), and the `policy:` identity with
+//! the `native-wave` inference member ([`policy_id`]). L2 adds the wave scheduler ([`wave`]): slots in two
+//! half-waves, the policy-row buffer by role and candidate bucket ([`policy`]), refill in plan order
+//! ([`plan`]), inline scripted seats, `[Unavailable choice]` refusals, the asynchronous advance, wait and
+//! apply, and the `NativeGameRecord` ([`record`]). The engine is a port ([`engine`]); [`fake`] is the
+//! exact test double. The crate has no CUDA, torch or network dependency and decides nothing about
+//! mechanics or legality.
 
+pub mod engine;
+pub mod fake;
 pub mod json;
+pub mod plan;
+pub mod policy;
 pub mod policy_id;
+pub mod record;
 pub mod sampler;
+pub mod wave;

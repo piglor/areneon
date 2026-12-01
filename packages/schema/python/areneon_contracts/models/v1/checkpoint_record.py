@@ -5,7 +5,15 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import MISSING, BaseModel, ConfigDict, Field, RootModel, StrictStr
+from pydantic import (
+    MISSING,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    StrictInt,
+    StrictStr,
+)
 
 
 class Sha256(RootModel[StrictStr]):
@@ -37,6 +45,16 @@ class VersionManifest(BaseModel):
     """
     SHA-256 of Areneon's format rules record (ADR-007).
     """
+
+
+class Simulator(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["battle-native"]
+    backend_format: Annotated[StrictInt, Field(ge=1, le=2147483647)]
+    backend_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
+    admission_hash: Sha256
 
 
 class CheckpointRecord(BaseModel):
@@ -106,4 +124,10 @@ class CheckpointRecord(BaseModel):
     )
     """
     The version manifests of the games this run's checkpoints trained on (ADR-027 section 5a): present only for a run with sheet_regimes, sorted by their JCS bytes, each once. The closed (target) format's manifest is `manifest`, which must be one of them; the others are the open-sheet formats of the same regulation. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+    simulators: Annotated[list[Simulator] | MISSING, Field(max_length=16, min_length=1)] = (
+        MISSING
+    )
+    """
+    The simulators the training games of this checkpoint were played on, beyond the pinned Showdown engine (ADR-031 section 4): present only for a run with a native battle backend, sorted by JCS bytes and unique (reader rule). admission_hash is the run's root ledger. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
     """
