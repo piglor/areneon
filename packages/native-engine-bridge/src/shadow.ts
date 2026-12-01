@@ -6,7 +6,7 @@
 // Replay and recording are ports: the training loop (N7) supplies Showdown's replay of a plan entry and the native game's recorded
 // steps; this module holds the comparison, the tally and the classification. A replay the pinned reference cannot take (the TS
 // enumerator's two-reviver limit) is `REFERENCE_LIMIT`: those games are not compared, their entities are revoked, no taint follows.
-import { addItem, type BackendAdmission, type CorpusTally, sha256Jcs } from "@areneon/differential";
+import { addItem, type BackendAdmission, type CorpusTally, LEVEL_2_RULE, sha256Jcs, type SizeRule } from "@areneon/differential";
 import {
   addBattles,
   type BattleBackend,
@@ -16,7 +16,6 @@ import {
   type InteractionClasses,
   newBattleCorpus,
 } from "@areneon/differential/battle";
-import { LEVEL_2_RULE, type SizeRule } from "@areneon/differential";
 import { NATIVE_BATTLE_FORMAT } from "./battle-backend.ts";
 import { type ShadowGame, weightedShadowSample } from "./shadow-sample.ts";
 
@@ -92,6 +91,7 @@ export const shadowCorpusId = (generation: number, attempt: number): string => `
 /** Replay and compare the sample of `input.games`; null when there are no native games (nothing to check). */
 export async function runShadow(input: ShadowInput): Promise<ShadowReport | null> {
   if (input.games.length === 0) return null;
+  if (new Set(input.games.map((g) => g.id)).size !== input.games.length) throw new ShadowError("the generation's native games must have distinct ids");
   const sample = weightedShadowSample(input.games, input.ledger, input.rule ?? LEVEL_2_RULE);
   const byId = new Map(input.games.map((g) => [g.id, g]));
   const traces: BattleTrace[] = [];

@@ -97,7 +97,8 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
   let differing = standing.differing;
   let mode = standing.mode;
   if (natural) {
-    const hit = new Set(revoked);
+    // A recording that is not one answer per step admits nothing any more: every entity admitted until now is lost, not only those of one item.
+    const hit = (report as ShadowReport).tally.count_mismatches > 0 ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : new Set(revoked);
     const newly = sortedUnique(standing.history.filter((h) => h.generation < shadowed.generation && h.entities.some((e) => hit.has(e))).map((h) => h.generation)).filter((g) => !tainted.includes(g));
     if (newly.length > 0) {
       events = append(events, shadowed, { kind: "taint", cause: "shadow_difference", generations: newly as [number, ...number[]] });

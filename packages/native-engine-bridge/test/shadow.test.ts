@@ -87,6 +87,11 @@ describe("the shadow check", () => {
     expect(await runShadow({ ...base, games: [], replay: async () => REFERENCE_LIMIT })).toBeNull();
     await expect(runShadow({ ...base, games: [{ id: "a", entities: [] }], replay: async () => traceNamed("b") })).rejects.toThrow(ShadowError);
   });
+  it("refuses two native games with one id (their recordings could not be told apart)", async () => {
+    const trace = traceNamed("g1");
+    const game = { id: "g1", entities: entitiesOf(trace) };
+    await expect(runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [game, game], ledger, classes, replay: async () => trace, recorded: () => echo(trace), backend_commit: BACKEND.backend_commit })).rejects.toThrow("distinct ids");
+  });
   it("takes the recording as it is: a missing step is a refusal, not a pass", async () => {
     const trace = traceNamed("g1");
     const report = await runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [{ id: "g1", entities: entitiesOf(trace) }], ledger, classes, replay: async () => trace, recorded: () => echo(trace).slice(0, 1), backend_commit: BACKEND.backend_commit });

@@ -109,6 +109,23 @@ describe("differences in two consecutive generations", () => {
   });
 });
 
+describe("a recording that is not one answer per step", () => {
+  it("is a difference that revokes the whole backend through the ledger, taints, re-runs and counts for the fallback", async () => {
+    const report = await reportOf(ledger, 5, 1, "equal");
+    report.tally.count_mismatches = 1;
+    const s = history(newStanding(ledger), 2);
+    const out = afterShadow(s, { ...at(5), report, entities: TEAM });
+    expect(out.decision).toEqual({ kind: "rerun", attempt: 2 });
+    expect(out.standing.events.map((e) => [e.kind, e.cause])).toEqual([["ledger", "shadow_difference"], ["taint", "shadow_difference"]]);
+    expect(out.standing.ledger.entities.every((e) => !e.admitted)).toBe(true);
+    expect(out.standing.ledger.corpora.find((c) => c.kind === "shadow")?.count_mismatches).toBe(1);
+    expect(out.standing.differing).toEqual([5]);
+    expect(routeGame(out.standing, TEAM)).toMatchObject({ route: "showdown" });
+    expect(routeGame(out.standing, ["ability:p"]).route).toBe("showdown");
+    readBackendEvents([...out.standing.events]);
+  });
+});
+
 describe("a reference limit", () => {
   it("revokes and re-runs but taints nothing and does not count towards the fallback", async () => {
     let s = history(newStanding(ledger), 1);
