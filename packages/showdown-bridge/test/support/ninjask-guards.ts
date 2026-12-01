@@ -116,7 +116,12 @@ export const SCANNED =
   /^(packages\/[^/]+\/(src|scripts|testing|web)\/|packages\/schema\/python\/|ml\/|scripts\/|tests\/|config\/|services\/|crates\/|\.github\/|Makefile$)/;
 export const MENTION = /vendor\/ninjask|\.tmp\/ninjask|^\s*(import|from)\s+ninjask\b|["']ninjask["']/m;
 /** Files that are about the pin itself. A backend adapter's directory joins this list by a reviewed edit. */
-export const ALLOWED = new Set(["packages/showdown-bridge/src/ninjask-pin.ts"]);
+export const ALLOWED = new Set([
+  "packages/showdown-bridge/src/ninjask-pin.ts",
+  // The G-a measurement harness (#443): training-play throughput only, outside the root Cargo workspace, never shipped or
+  // evaluating; its path dependency on vendor/ninjask is the one thing here that names the engine.
+  "crates/areneon-loop-ninjask/Cargo.toml",
+]);
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);
 /** The only places outside it that build the engine: the Makefile target `ninjask` and the job `ninjask` of the CI workflow. */
