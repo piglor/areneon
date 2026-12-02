@@ -109,11 +109,9 @@ export interface Shadowed extends At {
   /**
    * The class of each differing or reference-limit game (`classifyDifferences`): ONE reading of the report decides the fallback count,
    * the taints and which games are natural differences. Absent: every differing game counts as a natural difference (the
-   * unclassified reading). `game_entities` is then required whenever the report has reference-limit games beside natural ones.
+   * unclassified reading); a report with reference-limit games needs them (`classes are required ...`).
    */
   classes?: readonly { game: string; class: DifferenceClass }[];
-  /** The entities of each sampled game, by id: what a natural difference taints (a reference-limit game never taints). */
-  game_entities?: ReadonlyMap<string, readonly string[]>;
 }
 
 const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
@@ -121,19 +119,18 @@ const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)
 /** The attempt a generation's next shadow check is: 1, or one more than the last attempt the log holds an event for. */
 export const nextAttempt = (standing: Standing, generation: number): number => standing.events.reduce((last, e) => (e.generation === generation ? Math.max(last, e.attempt) : last), 0) + 1;
 
-/** The entities a natural difference taints: those of the natural games when the caller names them, else everything the shadow newly revoked. */
-function naturalEntities(shadowed: Shadowed, classes: readonly { game: string; class: DifferenceClass }[], revoked: readonly string[]): Set<string> {
-  if (shadowed.game_entities === undefined) {
-    if (shadowed.classes !== undefined && classes.some((c) => c.class === "reference_limit")) throw new StandingError("game_entities are required when the report holds reference-limit games");
-    return new Set(revoked);
-  }
+/**
+ * The entities a natural difference taints: those the differing step of each natural game revoked (the tally's difference item, which
+ * `addBattles` revokes by), never the entities the game could reach. A reference-limit game revokes its whole set and taints nothing.
+ */
+function naturalEntities(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): Set<string> {
+  const taints = new Set(classes.filter((c) => consequenceOf(c.class).taint).map((c) => c.game));
   const hit = new Set<string>();
-  for (const { game, class: cls } of classes) {
-    if (!consequenceOf(cls).taint) continue;
-    const entities = shadowed.game_entities.get(game);
-    if (entities === undefined) throw new StandingError("a natural difference names a game whose entities are not given");
-    for (const id of entities) hit.add(id);
-  }
+  // The corpus lists the natural games' differences first, in the report's order, then the reference-limit items.
+  report.differences.forEach((difference, index) => {
+    if (!taints.has(difference.battle_id)) return;
+    for (const id of report.tally.differences[index]?.entities ?? []) hit.add(id);
+  });
   return hit;
 }
 
@@ -149,11 +146,10 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
   }
   const found = report as ShadowReport;
   const mismatch = found.tally.count_mismatches > 0;
+  if (shadowed.classes === undefined && found.reference_limit.length > 0) throw new StandingError("classes are required when the report holds reference-limit games");
   const classes = shadowed.classes ?? [...new Set(found.differences.map((d) => d.battle_id))].map((game) => ({ game, class: "logic" as DifferenceClass }));
   const natural = mismatch || classes.some((c) => consequenceOf(c.class).counts_for_fallback);
-  const before = standing.ledger.revoked.map((r) => r.id);
   const ledger = withCorpus(standing.ledger, found.tally);
-  const revoked = ledger.revoked.map((r) => r.id).filter((id) => !before.includes(id));
   let events = append(standing.events, shadowed, { kind: "ledger", cause: natural ? "shadow_difference" : REFERENCE_LIMIT, admission_hash: admissionHash(ledger) });
   let tainted = standing.tainted;
   let differing = standing.differing;
@@ -161,7 +157,7 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
   if (natural) {
     // A recording that is not one answer per step admits nothing any more: every entity admitted until now is lost, not only those of one item.
     // Otherwise only the entities of the games that differed NATURALLY taint; a reference-limit game revokes and never taints.
-    const hit = mismatch ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : naturalEntities(shadowed, classes, revoked);
+    const hit = mismatch ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : naturalEntities(found, classes);
     const newly = sortedUnique(standing.history.filter((h) => h.generation < shadowed.generation && h.entities.some((e) => hit.has(e))).map((h) => h.generation)).filter((g) => !tainted.includes(g));
     if (newly.length > 0) {
       events = append(events, shadowed, { kind: "taint", cause: "shadow_difference", generations: newly as [number, ...number[]] });

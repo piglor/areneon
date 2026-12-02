@@ -330,16 +330,19 @@ describe("what the machine refuses", () => {
 });
 
 describe("time", () => {
-  it("is read when each event is written and never goes back before an earlier event", async () => {
-    let clock = 1_800_000_100;
+  it("is read when each event is written; a clock that is not a non-negative integer or goes back is refused, never clamped", async () => {
     const ports = tracks((attempt) => (attempt === 1 ? "differs" : "equal"));
-    ports.now = () => clock;
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      const error = await failure(runGeneration(newStanding(ledger), 3, { ...ports, now: () => bad }));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("the clock reads a non-negative integer of seconds");
+    }
+    let clock = 1_800_000_100;
     const first = await runGeneration(newStanding(ledger), 3, { ...ports, now: () => clock });
     clock = 1_800_000_050; // the clock went back
-    const out = await runGeneration(first.standing, 4, { ...ports, now: () => clock });
-    const times = out.standing.events.map((e) => e.at);
-    expect(times).toEqual([...times].sort((a, b) => a - b));
-    expect(times.at(-1)).toBe(1_800_000_100);
+    const error = await failure(runGeneration(first.standing, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")) && { ...ports, now: () => clock }));
+    expect(error).toBeInstanceOf(StandingError);
+    expect(error.message).toBe("the clock went back before the log's last event");
   });
 });
 
@@ -383,8 +386,8 @@ describe("resuming a run", () => {
     s = (await runGeneration(s, 3, tracks(once("differs")))).standing;
     s = (await runGeneration(s, 4, tracks(once("differs"), undefined, () => "other"))).standing;
     expect(s.events.map((e) => e.cause)).toContain("consecutive_differences");
-    s = setMode(s, { generation: 5, attempt: 1, at: 1_800_000_500 }, "native", "owner_decision");
-    s = (await runGeneration(s, 5, tracks(once("canary")))).standing;
+    s = setMode(s, { generation: 5, attempt: 1, at: 1_800_000_000 }, "native", "owner_decision");
+    s = (await runGeneration(s, 5, tracks(once("canary")), { last_committed: 4 })).standing;
     expect(s.events.map((e) => e.cause)).toEqual(expect.arrayContaining(["reference_limit", "shadow_difference", "consecutive_differences", "owner_decision", "canary_failure"]));
     expect(resumeStanding(input(s))).toEqual(s);
   });
@@ -394,7 +397,7 @@ describe("resuming a run", () => {
     const resumed = resumeStanding(input(error.standing));
     expect(nextAttempt(resumed, 4)).toBe(2);
     expect(admissionHash(resumed.ledger)).toBe(admissionHash(error.standing.ledger));
-    const out = await runGeneration(resumed, 4, tracks(() => "equal"));
+    const out = await runGeneration(resumed, 4, tracks(() => "equal"), { last_committed: 0 });
     expect(out.committed_attempt).toBe(2);
   });
   it("rebuilds the taints a clear left standing, with the clear's chain head journaled, and starts in the mode it is told", async () => {
@@ -436,5 +439,43 @@ describe("resuming a run", () => {
     const events = structuredClone([...s.events]);
     const resumed = resumeStanding({ ...input(s), events });
     expect(resumed.events[0]).not.toBe(events[0]);
+  });
+});
+
+describe("the generation is after every committed one, and a failed discard is not swallowed", () => {
+  it("refuses a generation at or before one named by the log's events or by last_committed, before any play", async () => {
+    const touched = await runGeneration(newStanding(ledger), 5, tracks((attempt) => (attempt === 1 ? "differs" : "equal")));
+    const log: Log = { events: [], calls: [] };
+    for (const bad of [5, 4]) {
+      const error = await failure(runGeneration(touched.standing, bad, tracks(() => "equal", log)));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("the generation is an integer after the last committed generation");
+    }
+    // A generation played on Showdown leaves no history: the caller names it.
+    const error = await failure(runGeneration(newStanding(ledger), 7, tracks(() => "equal", log), { last_committed: 7 }));
+    expect(error.message).toBe("the generation is an integer after the last committed generation");
+    expect(log.calls).toEqual([]);
+    expect((await runGeneration(newStanding(ledger), 8, tracks(() => "equal"), { last_committed: 7 })).committed_attempt).toBe(1);
+  });
+  it("puts a discard that fails during error cleanup on the abort", async () => {
+    const ports = tracks(() => "throws");
+    ports.discard = async () => {
+      throw new Error("the disk is gone");
+    };
+    const error = (await failure(runGeneration(newStanding(ledger), 4, ports))) as GenerationAbort;
+    expect(error).toBeInstanceOf(GenerationAbort);
+    expect(error.discard_failed).toBe(true);
+    expect(error.message).toContain("the native process died");
+    expect(error.message).toContain("the disk is gone");
+  });
+});
+
+describe("resuming checks more", () => {
+  it("reads the ledger as a ledger even when a ledger event exists, and checks the initial mode and the routing format", async () => {
+    const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
+    const base = { ledger: s.ledger, routing: s.routing, events: s.events, committed: s.history, journaled: [] };
+    expect(() => resumeStanding({ ...base, ledger: { ...s.ledger, tier: "bogus" } as never })).toThrow(StandingError);
+    expect(() => resumeStanding({ ...base, events: [], initial_mode: "elsewhere" as never })).toThrow(StandingError);
+    expect(() => resumeStanding({ ...base, routing: { ...s.routing, routing_format: 3 } as never })).toThrow(StandingError);
   });
 });
