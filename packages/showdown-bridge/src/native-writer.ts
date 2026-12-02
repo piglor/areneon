@@ -7,7 +7,7 @@
 // The rows sidecar (play-time rows) and the tensor audit run per record. Any failure (a refused record, an audit mismatch, a write
 // error) discards the attempt: the Episodes and sidecars it wrote are removed with its directory and never reach a stream.
 // Writers are concurrent tasks of one Node process here; separate writer processes are the caller's choice (G-d decides).
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { FeatureConfigs } from "./candidate-features.ts";
 import { type Json, jcs } from "./canonical-json.ts";
@@ -32,6 +32,19 @@ export class NativeAuditError extends Error {
 export interface NativeWriterFs {
   write(path: string, data: string): Promise<void>;
   rename(from: string, to: string): void;
+  /** Flush a directory's entries (after renames into it); the default fsyncs the directory. */
+  syncDir?(path: string): void;
+  /** Test seam standing for a killed process, which cannot clean up: keep the directory when the attempt fails. */
+  keepOnFailure?: boolean;
+}
+
+function syncDirectory(path: string): void {
+  const descriptor = openSync(path, "r");
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 const durableFs: NativeWriterFs = {
@@ -46,6 +59,7 @@ const durableFs: NativeWriterFs = {
     return Promise.resolve();
   },
   rename: renameSync,
+  syncDir: syncDirectory,
 };
 
 export interface NativeWriterOptions {
@@ -67,8 +81,6 @@ export interface NativeWriterOptions {
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
   audit?: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>;
   auditSeat?: (side: string) => boolean;
-  /** Test seam standing for a killed process, which cannot clean up: keep the directory when the attempt fails. */
-  keepOnFailure?: boolean;
 }
 
 export interface NativeAttemptResult {
@@ -80,11 +92,7 @@ export interface NativeAttemptResult {
 const PLAYERS = ["p1", "p2"] as const;
 
 function clean(dir: string): void {
-  try {
-    for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
-  } catch {
-    // no directory yet
-  }
+  for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
 async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"]): Promise<StoredRef[]> {
@@ -143,7 +151,9 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
         (error: unknown) => {
           failure ??= { error };
         },
-      ).finally(() => active.delete(task));
+      ).catch((error: unknown) => {
+        failure ??= { error }; // a throwing onGameDone
+      }).finally(() => active.delete(task));
       active.add(task);
       if (active.size >= options.concurrency) await Promise.race(active);
     }
@@ -152,8 +162,11 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   }
   await Promise.all(active);
   if (failure !== null) {
-    if (options.keepOnFailure !== true) discard(options);
+    if ((options.fs ?? durableFs).keepOnFailure !== true) discard(options);
     throw (failure as { error: unknown }).error;
   }
+  const fs = options.fs ?? durableFs;
+  fs.syncDir?.(episodes);
+  if (options.features !== undefined && existsSync(options.features.dir)) fs.syncDir?.(options.features.dir);
   return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit };
 }

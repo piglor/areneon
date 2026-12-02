@@ -1,5 +1,10 @@
 // The native Episode writer (ADR-032 section 6): bounded concurrent writers, whole files only, and a failed attempt leaves nothing.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { episodeHash } from "../src/episode.ts";
+import { decisionObservations } from "../src/episode-io.ts";
+import { nodeSha256 } from "../src/player-channel.ts";
+import { episodeFeatureRows } from "../src/training-loader.ts";
+import type { FeatureConfigs } from "../src/candidate-features.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -140,9 +145,9 @@ describe("writeNativeAttempt", () => {
       },
       rename: renameSync,
     };
-    const opts = await withManifest(dir, { fs: crashing, keepOnFailure: true });
+    const opts = await withManifest(dir, { fs: { ...crashing, keepOnFailure: true } });
     await expect(writeNativeAttempt(records, opts)).rejects.toThrow("crash");
-    // `keepOnFailure` (a test seam standing for a killed process, which cannot clean up) shows what a crash leaves behind on disk.
+    // `fs.keepOnFailure` (a test seam standing for a killed process, which cannot clean up) shows what a crash leaves behind on disk.
     expect(visible(dir).every((n) => !n.startsWith("."))).toBe(true);
     for (const name of visible(dir)) {
       const text = readFileSync(join(dir, "episodes", name), "utf8");
@@ -175,6 +180,89 @@ describe("writeNativeAttempt", () => {
     expect(out.games).toHaveLength(1);
     expect(existsSync(rows) ? readdirSync(rows) : []).toEqual([]); // no decision carried rows: no sidecar
   }, 120_000);
+
+  it("fsyncs the episodes directory after every rename, so a finished rename survives a crash", async () => {
+    const dir = scratch();
+    const events: string[] = [];
+    const spy: NativeWriterFs = {
+      write: async (path, data) => writeFileSync(path, data),
+      rename: (from, to) => {
+        events.push("rename");
+        renameSync(from, to);
+      },
+      syncDir: (path) => events.push(`sync:${path}`),
+    };
+    await writeNativeAttempt(records.slice(0, 2), await withManifest(dir, { fs: spy }));
+    expect(events.filter((e) => e === "rename")).toHaveLength(4);
+    const last = events.lastIndexOf("rename");
+    expect(events.slice(last + 1)).toContain(`sync:${join(dir, "episodes")}`);
+  }, 120_000);
+
+  it("does not offer keepOnFailure on the public options", async () => {
+    // @ts-expect-error keepOnFailure is a seam of the file operations, not of the options
+    const bad: Parameters<typeof writeNativeAttempt>[1] = { ...(await withManifest(scratch())), keepOnFailure: true };
+    expect(bad).toBeDefined();
+  });
+
+  it("discards the attempt and rethrows when onGameDone throws, with every writer drained", async () => {
+    const dir = scratch();
+    let calls = 0;
+    const opts = await withManifest(dir, {
+      onGameDone: () => {
+        calls += 1;
+        throw new Error("done hook");
+      },
+    });
+    await expect(writeNativeAttempt(records, opts)).rejects.toThrow("done hook");
+    expect(calls).toBeGreaterThanOrEqual(1);
+    expect(existsSync(dir)).toBe(false);
+  }, 120_000);
+
+  it("discards the attempt when the record iterator throws", async () => {
+    const dir = scratch();
+    async function* broken(): AsyncGenerator<NativeGameRecord> {
+      yield records[0] as NativeGameRecord;
+      throw new Error("iterator broke");
+    }
+    await expect(writeNativeAttempt(broken(), await withManifest(dir))).rejects.toThrow("iterator broke");
+    expect(existsSync(dir)).toBe(false);
+  }, 120_000);
+
+  it("writes a non-empty rows sidecar, and removes the rows directory when the attempt fails", async () => {
+    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    const withHash = (h: string) => {
+      const raw = structuredClone(tiny);
+      raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: h } };
+      return readTrainingRunConfig(raw);
+    };
+    let setHash = "";
+    try {
+      featureSetup(engine, withHash("0".repeat(64)));
+    } catch (error) {
+      setHash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+    }
+    const configs: FeatureConfigs = (featureSetup(engine, withHash(setHash)) as NonNullable<ReturnType<typeof featureSetup>>).configs;
+    const probe = await withManifest(scratch());
+    const base = structuredClone(records[0]) as NativeGameRecord;
+    const { nativeSeatEpisodes } = await import("../src/index.ts");
+    const [episode] = (await nativeSeatEpisodes(base, pool, RUN, sides, probe.manifest)) as [Awaited<ReturnType<typeof nativeSeatEpisodes>>[number]];
+    const hash = await episodeHash(episode, nodeSha256);
+    const rows = await episodeFeatureRows(episode, hash, { engine, configs });
+    const seqs = (await decisionObservations(episode)).map((o) => o.identity.request_seq);
+    const withRows: NativeGameRecord = { ...base, decisions: seqs.map((request_seq, i) => ({ player: "p1" as const, request_seq, rows: JSON.parse(JSON.stringify(rows[i])), tensor_sha256: "a".repeat(64) })) };
+    const dir = scratch();
+    const rowsDir = join(dir, "rows");
+    const extra = { features: { engine, configs, dir: rowsDir }, rowsSeat: (side: string) => side === sides.p1 };
+    await writeNativeAttempt([withRows], await withManifest(dir, extra));
+    expect(readdirSync(rowsDir)).toEqual([`${hash}.rows.json`]);
+    const failing = scratch();
+    const failingRows = join(failing, "rows");
+    const bad = structuredClone(records[1]) as NativeGameRecord;
+    bad.team_hashes.p1 = "f".repeat(64);
+    await expect(writeNativeAttempt([withRows, bad], await withManifest(failing, { ...extra, features: { engine, configs, dir: failingRows }, concurrency: 1 }))).rejects.toBeInstanceOf(NativeRecordError);
+    expect(existsSync(failingRows)).toBe(false);
+    expect(existsSync(failing)).toBe(false);
+  }, 240_000);
 
   it("refuses a concurrency below 1", async () => {
     await expect(writeNativeAttempt(records, await withManifest(scratch(), { concurrency: 0 }))).rejects.toThrow("concurrency");
