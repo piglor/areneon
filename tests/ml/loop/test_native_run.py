@@ -270,3 +270,53 @@ def test_the_play_error_survives_a_failed_recovery(tmp_path: Path) -> None:
     with pytest.raises(PlayError, match="the play script failed") as caught:
         loop(tmp_path, Failing()).run(1)
     assert isinstance(caught.value.__cause__, NativeStandingError)
+
+
+DELTA = {"corpora": [], "entities": [], "revoked": [{"id": "x"}], "pairs_removed": []}
+
+
+class RevokingPlayer(NativePlayer):
+    """Generation 1 revokes: its summary carries the ledger delta the revision made."""
+
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        native = request.native
+        assert native is not None
+        if request.generation == 1:
+            summary = layout.read_json(native.summary_path)
+            summary["ledger_delta"] = DELTA
+            layout.write_json(native.summary_path, summary)
+
+
+def test_the_ledger_in_force_after_a_revision_is_handed_to_the_next_generation(
+    tmp_path: Path,
+) -> None:
+    player = RevokingPlayer()
+    loop(tmp_path, player).run(3)
+    assert [s.get("ledger_delta") for s in player.states] == [None, DELTA, DELTA]
+    # It is staged with the generation (hashed) and survives a resume.
+    assert (layout.generation_dir(tmp_path, 1) / "native-ledger-delta.json").exists()
+    again = RevokingPlayer()
+    loop(tmp_path, again).run(4)
+    assert again.states[-1]["ledger_delta"] == DELTA
+
+
+def test_an_aborted_generations_ledger_delta_outlives_it(tmp_path: Path) -> None:
+    class Aborting(AbortingPlayer):
+        def play(self, request: PlayRequest) -> None:
+            try:
+                super().play(request)
+            finally:
+                native = request.native
+                assert native is not None
+                if native.summary_path.exists():
+                    summary = layout.read_json(native.summary_path)
+                    if summary.get("aborted"):
+                        summary["ledger_delta"] = DELTA
+                        layout.write_json(native.summary_path, summary)
+
+    player = Aborting()
+    with pytest.raises(PlayError):
+        loop(tmp_path, player).run(1)
+    loop(tmp_path, player).run(1)
+    assert player.states[-1]["ledger_delta"] == DELTA

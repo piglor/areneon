@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import replay
 from areneon_ml.inspector.readers import InspectError
+from areneon_ml.inspector.replay import opponent_matches
 from areneon_ml.loop import layout
+from areneon_ml.loop.native_run import routed_policy_id_of
 
 from tests.ml.inspector.support import FIXTURE, copy_run, edit, edit_episode
 
@@ -201,3 +203,12 @@ def test_an_episode_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
 def test_the_ids_of_a_page_are_link_ids() -> None:
     assert replay.GAME_NAME.format(game=7) == "game-000007"
     assert replay.to_id("Farfetch\u2019d, L50") == "farfetchdl50"
+
+
+def test_a_native_generations_routed_self_play_rows_name_the_routed_id() -> None:
+    pair = "policy:" + "c" * 64
+    assert opponent_matches(pair, "self", pair)
+    assert opponent_matches(routed_policy_id_of(pair), "self", pair)
+    assert not opponent_matches("policy:" + "d" * 64, "self", pair)
+    assert opponent_matches("random-legal@tiny", "random-legal@tiny", pair)
+    assert not opponent_matches(pair, "random-legal@tiny", pair)

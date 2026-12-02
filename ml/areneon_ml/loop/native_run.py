@@ -26,6 +26,11 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
 HISTORY = "native-history.json"
+#: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
+#: in the generation (hashed with it) as ``{after_seq, delta}``; the same shape in the run-level
+#: sidecar below for a generation that did not commit.
+LEDGER_DELTA = "native-ledger-delta.json"
+ABORTED_DELTA = "ledger-delta.json"
 SUMMARY_DIR = "native"
 HASH_LENGTH = 64
 
@@ -117,10 +122,32 @@ def recover_aborted(run_dir: Path) -> int:
                 f"{path.name} cannot be read: repair or remove it by hand ({error})"
             ) from error
         if isinstance(summary, dict) and summary.get("aborted") is True:
-            added += append_aborted(run_dir, summary.get("events", []))
+            events = summary.get("events", [])
+            added += append_aborted(run_dir, events)
+            if events and summary.get("ledger_delta") is not None:
+                layout.write_json(
+                    directory / ABORTED_DELTA,
+                    {"after_seq": events[-1]["seq"] + 1, "delta": summary["ledger_delta"]},
+                )
     for scratch in directory.glob(".*-g*.json"):
         scratch.unlink()
     return added
+
+
+def ledger_delta_in_force(run_dir: Path, generations: list[int]) -> dict[str, Any] | None:
+    """The ledger delta of the latest revision: the one whose log position (``after_seq``) is
+    highest among the committed generations' staged files and the aborted generations' sidecar."""
+    found: list[dict[str, Any]] = []
+    for generation in generations:
+        path = layout.generation_dir(run_dir, generation) / LEDGER_DELTA
+        if path.exists():
+            found.append(layout.read_json(path))
+    sidecar = summary_dir(run_dir) / ABORTED_DELTA
+    if sidecar.exists():
+        found.append(layout.read_json(sidecar))
+    if not found:
+        return None
+    return max(found, key=lambda entry: entry["after_seq"])["delta"]  # type: ignore[no-any-return]
 
 
 def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dict[str, Any]:
@@ -134,6 +161,7 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
         "routing": native.routing,
         "events": events,
         "committed": committed_history(run_dir, committed_generations),
+        "ledger_delta": ledger_delta_in_force(run_dir, committed_generations),
         "journaled": journaled_heads(native, events),
         "last_committed": max(committed_generations, default=0),
     }
