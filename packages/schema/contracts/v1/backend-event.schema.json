@@ -14,7 +14,7 @@
     "generation": { "description": "The generation the event happened in.", "type": "integer", "minimum": 0, "maximum": 2147483647 },
     "attempt": { "description": "The attempt of that generation (1 for the first play, k+1 after a re-run).", "type": "integer", "minimum": 1, "maximum": 1000000 },
     "kind": { "enum": ["ledger", "taint", "clear", "mode"] },
-    "cause": { "enum": ["shadow_difference", "reference_limit", "consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"] },
+    "cause": { "enum": ["shadow_difference", "reference_limit", "consecutive_differences", "owner_decision", "operator_off", "arm_single_difference", "canary_failure"] },
     "admission_hash": { "description": "kind ledger only: the admission_hash of the ledger in force from this event on.", "$ref": "#/$defs/Hash" },
     "generations": {
       "description": "kinds taint and clear only: the generations tainted or cleared, sorted and unique (reader rule), a taint naming only earlier generations.",

@@ -159,6 +159,15 @@ export function setMode(standing: Standing, where: At, mode: Mode, cause: "owner
 }
 
 /**
+ * A privacy canary or invariance failure stops native play at once (ADR-031 section 3, trigger T3): a `mode` event to Showdown with its
+ * own cause, logged even when the run is already on Showdown (the owner must see it). It lifts only by the owner's `setMode(..., "native",
+ * "owner_decision")` once the defect is fixed; no later shadow result brings native play back.
+ */
+export function haltOnCanary(standing: Standing, where: At): Standing {
+  return { ...standing, mode: "showdown", events: append(standing.events, where, { kind: "mode", cause: "canary_failure", backend_mode: "showdown" }) };
+}
+
+/**
  * The owner clears tainted generations. `journaled` are the chain heads the owner journaled OUTSIDE the run: they must agree with
  * the log (`checkClearHeads`: a rollback or fork is refused) and the standing's current head must be among them, so a clear is
  * appended only to a chain whose head is anchored; the caller journals the new head (the clear's) before the next clear.

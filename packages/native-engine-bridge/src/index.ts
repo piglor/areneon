@@ -6,5 +6,5 @@ export { classifyDifferences, type Consequence, consequenceOf, type DifferenceCl
 export { type BoundedExposure, boundedExposure, corpusBoundPpb, sumBounded } from "./bounded-exposure.ts";
 export { type Exposure, exposureOf, sumExposure } from "./exposure.ts";
 export { recordedBattleBackend, REFERENCE_LIMIT, runShadow, type ShadowInput, type ShadowReport, shadowCorpusId, ShadowError } from "./shadow.ts";
-export { adoptionBlockers, afterShadow, clearTaint, type Decision, newStanding, nextAttempt, restoreHistory, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
+export { adoptionBlockers, afterShadow, clearTaint, type Decision, haltOnCanary, newStanding, nextAttempt, restoreHistory, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
 export { type GameRoute, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";

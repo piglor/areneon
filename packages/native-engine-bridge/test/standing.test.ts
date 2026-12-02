@@ -2,7 +2,7 @@
 // mode and the event log; every state the log reaches is a log `readBackendEvents` accepts.
 import { admissionHash, type BackendAdmission, backendEventHead, readBackendEvents } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
-import { adoptionBlockers, afterShadow, clearTaint, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
+import { adoptionBlockers, afterShadow, clearTaint, haltOnCanary, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
 import { entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
 
 const TEAM = entitiesOf(traceNamed("x"));
@@ -157,6 +157,28 @@ describe("the attempt number", () => {
     expect(() => afterShadow(rerun, { ...at(4, 1), report: null, entities: TEAM })).toThrow(StandingError);
     expect(() => afterShadow(rerun, { ...at(4, 3), report: null, entities: TEAM })).toThrow(StandingError);
     expect(afterShadow(rerun, { ...at(4, 2), report: null, entities: TEAM }).decision).toEqual({ kind: "commit" });
+  });
+});
+
+describe("a privacy canary failure", () => {
+  it("stops native play at once: a mode event with its own cause, every game then routed to Showdown", () => {
+    const s = haltOnCanary(newStanding(ledger), at(3));
+    expect(s.mode).toBe("showdown");
+    expect(s.events.at(-1)).toMatchObject({ kind: "mode", cause: "canary_failure", backend_mode: "showdown" });
+    expect(routeGame(s, TEAM)).toEqual({ route: "showdown", reason: "mode" });
+    readBackendEvents([...s.events]);
+  });
+  it("is logged again when the run is already on Showdown (the owner must see it), and survives a later difference", async () => {
+    const off = setMode(newStanding(ledger), at(2), "showdown", "operator_off");
+    expect(haltOnCanary(off, at(3)).events.map((e) => e.cause)).toEqual(["operator_off", "canary_failure"]);
+    const halted = haltOnCanary(newStanding(ledger), at(3));
+    const after = afterShadow(halted, { ...at(4), report: await reportOf(ledger, 4, 1, "differs"), entities: TEAM });
+    expect(after.standing.mode).toBe("showdown");
+  });
+  it("lifts only by the owner's decision", () => {
+    const halted = haltOnCanary(newStanding(ledger), at(3));
+    expect(() => setMode(halted, at(4), "native", "operator_off")).toThrow(StandingError);
+    expect(setMode(halted, at(4), "native", "owner_decision").mode).toBe("native");
   });
 });
 
