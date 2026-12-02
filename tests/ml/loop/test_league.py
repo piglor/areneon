@@ -150,8 +150,9 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    # 16 here, and the three mixed-format samples in tests/ml/loop/test_sheet_regimes.py
-    assert len(list((RECORDS / "reader-invalid").iterdir())) == 19
+    # 16 here, the three mixed-format samples in tests/ml/loop/test_sheet_regimes.py and the nine
+    # native-count samples below
+    assert len(list((RECORDS / "reader-invalid").iterdir())) == 28
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in (RECORDS / "invalid").iterdir()))
@@ -320,3 +321,69 @@ def test_a_version_2_record_belongs_to_its_config() -> None:
     gap = json.loads(json.dumps(raw2()).replace('"m1"', '"m3"'))
     with pytest.raises(LeagueRecordError, match="without gaps"):
         read_league_run_record_v2(gap, population_config())
+
+
+# ADR-032 / ADR-031 erratum E31.1: the native counts, present exactly for a config with a
+# native backend.
+def native_config() -> Any:
+    return read_run_config(
+        json.loads((SAMPLES / "training-run-config/valid/native-backend-arm.json").read_text())
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("native-games-do-not-sum.json", r"native_games \+ routed_games must equal games"),
+        ("native-shadow-exceeds-native.json", "shadow_games cannot exceed native_games"),
+        ("native-divergences-exceed-shadow.json", "divergences cannot exceed shadow_games"),
+        (
+            "native-unadmitted-exceeds-native.json",
+            "unadmitted_pair_games cannot exceed native_games",
+        ),
+        ("native-shadow-unadmitted-exceeds.json", "shadow_unadmitted_games cannot exceed"),
+        ("native-sum-below-games.json", "unadmitted_pair_sum must be at least"),
+        ("native-sum-without-games.json", "and 0 exactly when that is 0"),
+    ],
+)
+def test_the_native_count_rules(name: str, message: str) -> None:
+    with pytest.raises(LeagueRecordError, match=message):
+        read_league_run_record(raw(f"reader-invalid/{name}"), native_config())
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("native-exposure-max-wrong.json", "max_expected_contaminated must be ceil"),
+        (
+            "native-exposure-half.json",
+            "exposure_p_bound_ppb and max_expected_contaminated come together",
+        ),
+    ],
+)
+def test_the_bounded_exposure_rules(name: str, message: str) -> None:
+    with pytest.raises(LeagueRecordError, match=message):
+        read_league_run_record(raw(f"reader-invalid/{name}"), native_config())
+
+
+def test_the_bounded_exposure_sample_reads() -> None:
+    record = read_league_run_record(raw("valid/native-exposure.json"), native_config())
+    assert record.native is not None
+    assert record.native["max_expected_contaminated"] == 1
+    assert record.native["exposure_p_bound_ppb"] == 150_000_000
+
+
+def test_the_native_sample_reads_with_the_native_config_only() -> None:
+    config = native_config()
+    record = read_league_run_record(raw("valid/native.json"), config)
+    assert record.native is not None
+    assert record.native["native_games"] + record.native["routed_games"] == record.games
+    with pytest.raises(LeagueRecordError, match="exist exactly for a config with a native"):
+        read_league_run_record(raw("valid/native.json"), tiny_config())
+    plain = raw() | {"run_config_hash": config.hash}
+    with pytest.raises(LeagueRecordError, match="exist exactly for a config with a native"):
+        read_league_run_record(plain, config)
+
+
+def test_a_record_without_native_counts_reads_as_before() -> None:
+    assert read_league_run_record(raw(), tiny_config()).native is None
