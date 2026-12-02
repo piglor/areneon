@@ -1431,3 +1431,7 @@ file or any other missing file (records, `train-report.json`, `learner-<g>.json`
 `generation.json`, the team set, ...) still fails. The generation being evaluated, the other run's
 compared generation and each run's newest generation are always verified whole. The flag is
 operational (no record or hash changes) and training, resume and `provenance` never use it.
+
+## 13. Native generations: failures and their events
+
+A run whose config declares `generation.backends` plays its generations through the attempt machine (ADR-032). A generation that does not commit (attempts exhausted, a failed discard, a canary halt) still leaves the events it wrote (ledger revocations, taints, a mode change to Showdown): the play script writes them to its `--native-summary` file (`aborted: true`, atomically: temporary file, fsync, rename) before it exits non-zero, and the driver appends them to the run log under the run lock. A resume appends any that a crash kept out of the log (`recover_aborted`); a summary file it cannot read is refused and left in place, never deleted. If the Node process dies before it writes the summary, the events are lost and a retry replays the same plan. `--journaled-heads FILE` (a JSON list of `{seq, hash}` chain heads the owner journaled outside the run) is required once the run log holds an owner `clear`, and is refused for a run that declares no backend.

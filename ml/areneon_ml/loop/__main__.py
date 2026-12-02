@@ -61,6 +61,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
@@ -227,6 +228,13 @@ def _add_run(commands: Any) -> None:
         help="the root ledger (the admission lines form) of the run's native battle backend: "
         "required exactly when the config declares generation.backends; its hash, backend "
         "version, tier and routing must be what the config says (ADR-031 erratum E31.1)",
+    )
+    run.add_argument(
+        "--journaled-heads",
+        type=Path,
+        default=None,
+        help="the chain heads ({seq, hash} list, JSON) the owner journaled outside the run: "
+        "required once the run log holds an owner clear of tainted generations",
     )
     run.add_argument(
         "--load-processes",
@@ -856,6 +864,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     declared = routing_of(config) is not None
     if declared and args.backend_ledger is None:
         raise LoopError("the config declares generation.backends: give its root --backend-ledger")
+    if args.journaled_heads is not None and not declared:
+        raise LoopError("--journaled-heads: the run config declares no native battle backend")
     if args.backend_ledger is not None:
         if not declared:
             raise LoopError("--backend-ledger: the run config declares no native battle backend")
@@ -864,7 +874,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise LoopError(
                 "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
             )
-        load_backend_ledger(config, args.backend_ledger, pin)
+        native = NativeRun(
+            load_backend_ledger(config, args.backend_ledger, pin),
+            routing_of(config) or {},
+            args.journaled_heads,
+        )
+    else:
+        native = None
     game = GameData.from_table(engine_data)
     player = NodePlayer(
         repo=REPO,
@@ -910,6 +926,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_memory_mb = args.load_memory_mb
     loop.learner_micro_batch = args.learner_micro_batch
     loop.profile = args.profile
+    loop.native = native
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
 

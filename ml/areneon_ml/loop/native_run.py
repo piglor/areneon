@@ -1,0 +1,143 @@
+"""The driver's side of a natively played generation (ADR-032 section 7, N7 S7f).
+
+The Node play script runs the attempt machine (``native-generation.ts``) and knows nothing of the
+run directory's log. This module builds what it is handed (the standing: the ledger in force, the
+routing, the run's event log and the committed generations' native entities) and reads back what it
+returns (the events the generation added, its history entry, the tensor audit). The events are
+staged in the generation's partial directory and appended to the run log after the commit, by the
+one writer in ``backend_events.py``, under the run lock.
+
+Where things live: ``<generation>/native-history.json`` is part of the generation (hashed with it;
+it is what a later revocation taints and is deterministic), and ``<run>/native/g<N>.json`` is the
+generation's summary (audit cost, attempts), written after the commit and outside every hash, like
+the run-metrics record.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from areneon_contracts.contracts import jcs, sha256_hex
+
+from areneon_ml.loop import layout
+from areneon_ml.loop.backend_events import append_aborted, read_run_log
+
+HISTORY = "native-history.json"
+SUMMARY_DIR = "native"
+HASH_LENGTH = 64
+
+
+class NativeStandingError(ValueError):
+    """The standing for a native generation cannot be built from what the run has."""
+
+
+@dataclass(frozen=True)
+class NativeRun:
+    """A run's native battle backend: its root ledger (read and checked by ``load_backend_ledger``)
+    and the routing the config declares."""
+
+    ledger: dict[str, Any]
+    routing: dict[str, Any]
+    #: The chain heads the owner journaled OUTSIDE the run (``--journaled-heads``): a JSON list of
+    #: ``{seq, hash}``. A run whose log holds an owner ``clear`` cannot resume without them.
+    journaled_heads: Path | None = None
+
+
+@dataclass(frozen=True)
+class NativeRequest:
+    """What one generation's play call is given: the standing file the Node side reads, where it
+    writes its summary, and the policy id the games routed to Showdown are labelled with."""
+
+    state_path: Path
+    summary_path: Path
+    routed_policy_id: str
+
+
+def routed_policy_id_of(policy_id: str) -> str:
+    """The behaviour id of the routed Showdown games (ADR-032 section 4): ``policy:`` + the
+    SHA-256 of the JCS of ``{native_routed_of: <the pair's id>}``, a valid policy id that is
+    another policy than the pair's own and than any baseline."""
+    return f"policy:{sha256_hex(jcs({'native_routed_of': policy_id}))}"
+
+
+def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:
+    """The native entities of each committed generation that played a native game."""
+    found: list[dict[str, Any]] = []
+    for generation in generations:
+        path = layout.generation_dir(run_dir, generation) / HISTORY
+        if path.exists():
+            entry = layout.read_json(path)
+            found.append({"generation": entry["generation"], "entities": entry["entities"]})
+    return found
+
+
+def journaled_heads(native: NativeRun, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The heads the owner journaled (``--journaled-heads``): needed once the log holds a clear."""
+    if native.journaled_heads is None:
+        if any(event["kind"] == "clear" for event in events):
+            raise NativeStandingError(
+                "the run log holds an owner clear: give --journaled-heads, "
+                "the file of chain heads ({seq, hash} list) the owner journaled outside the run"
+            )
+        return []
+    try:
+        heads = json.loads(native.journaled_heads.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise NativeStandingError(f"--journaled-heads cannot be read: {error}") from error
+    if not isinstance(heads, list) or not all(
+        isinstance(h, dict)
+        and set(h) == {"seq", "hash"}
+        and isinstance(h["seq"], int)
+        and not isinstance(h["seq"], bool)
+        and isinstance(h["hash"], str)
+        and len(h["hash"]) == HASH_LENGTH
+        for h in heads
+    ):
+        raise NativeStandingError("--journaled-heads must hold a list of {seq, hash} heads")
+    return heads
+
+
+def recover_aborted(run_dir: Path) -> int:
+    """At a resume: append the events an aborted generation's summary holds and the log lacks
+    (a crash between the failed play and the append), then drop every scratch file of the
+    native directory. Needs the run lock."""
+    directory = summary_dir(run_dir)
+    if not directory.is_dir():
+        return 0
+    added = 0
+    for path in sorted(directory.glob(".summary-g*.json")):
+        try:
+            summary = layout.read_json(path)
+        except (OSError, ValueError) as error:
+            # Never skip and delete it: its events may be the only record of a canary halt.
+            raise NativeStandingError(
+                f"{path.name} cannot be read: repair or remove it by hand ({error})"
+            ) from error
+        if isinstance(summary, dict) and summary.get("aborted") is True:
+            added += append_aborted(run_dir, summary.get("events", []))
+    for scratch in directory.glob(".*-g*.json"):
+        scratch.unlink()
+    return added
+
+
+def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dict[str, Any]:
+    """The JSON the play script resumes its standing from."""
+    events = read_run_log(run_dir)
+    committed_generations = [
+        g for g in range(1, last_committed + 1) if layout.generation_dir(run_dir, g).is_dir()
+    ]
+    return {
+        "ledger": native.ledger,
+        "routing": native.routing,
+        "events": events,
+        "committed": committed_history(run_dir, committed_generations),
+        "journaled": journaled_heads(native, events),
+        "last_committed": max(committed_generations, default=0),
+    }
+
+
+def summary_dir(run_dir: Path) -> Path:
+    return run_dir / SUMMARY_DIR

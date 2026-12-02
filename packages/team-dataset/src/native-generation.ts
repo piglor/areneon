@@ -1,0 +1,242 @@
+// One generation played with the native backend (ADR-031 section 3, ADR-032 section 7, N7 S7f): the attempt machine over the real
+// generation code. Each attempt plays the whole generation (routed games on Showdown, the others on the native host) into its own partial
+// directory; the shadow check, the tensor audit and the canary decide whether it commits. A committed attempt's files are moved into `out`
+// and the generation's own files written beside them; a discarded attempt leaves nothing. The standing's events, the history and the audit
+// are handed back for the driver's one event writer (`backend_events.py`, under the run lock); nothing here appends to a log.
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { admissionHash, type BackendEvent } from "@areneon/differential";
+import type { FormTable, InteractionClasses } from "@areneon/differential/battle";
+import {
+  type AttemptPlay,
+  type AttemptRecord,
+  gameEntities,
+  GenerationAbort,
+  type GenerationPorts,
+  REFERENCE_LIMIT,
+  routePlan,
+  runGeneration,
+  runShadow,
+  type ShadowInput,
+  type ShadowReport,
+  type Standing,
+} from "@areneon/native-engine-bridge";
+import {
+  type GenerationOptions,
+  type GenerationResult,
+  type NativeAttemptResult,
+  NativeAuditError,
+  type NativeWriterOptions,
+  planGeneration,
+  poolShape,
+  readLeagueRunRecord,
+  writeGeneration,
+} from "@areneon/showdown-bridge";
+import { playGeneration } from "@areneon/showdown-bridge";
+import { jcs, type Json } from "@areneon/showdown-bridge";
+import type { NativeBackend } from "./native-host.ts";
+
+export type AuditMode = "full" | "sampled" | "off";
+
+export interface NativeAuditInput {
+  mode: AuditMode;
+  /** The writers' recomputation of an observation's tensor digest (the encoder; absent only with mode `off`). */
+  digest?: NonNullable<NativeWriterOptions["audit"]>;
+  /** With mode `sampled`: audit the games whose plan index is a multiple of this stride. */
+  stride?: number;
+}
+
+export interface NativeGenerationInput {
+  options: Omit<GenerationOptions, "generation" | "episodes_dir" | "stream_path" | "native" | "routed_policy_id"> & { generation: number };
+  routed_policy_id: string;
+  /** The generation's directory: the committed attempt's files end up here, the others leave nothing. */
+  out: string;
+  standing: Standing;
+  backend: NativeBackend;
+  forms: FormTable;
+  classes: InteractionClasses;
+  writers: number;
+  now: () => number;
+  audit?: NativeAuditInput;
+  max_attempts?: number;
+  /** The driver's last committed generation (Showdown ones included). */
+  last_committed?: number;
+  /** Test seams: the routing (default `routePlan`), a game's entities (default the forms table's), the shadow check. */
+  route?: (plan: readonly { game: number }[], standing: Standing) => ReadonlySet<number>;
+  entities?: (entry: { game: number; teams: { p1: number; p2: number } }) => string[];
+  shadow?: GenerationPorts["shadow"];
+}
+
+export interface NativeSummary {
+  committed_attempt: number;
+  attempts: AttemptRecord[];
+  /** The events this generation added to the standing's log, in order: the driver appends them. */
+  events: BackendEvent[];
+  /** The committed generation's native entities (what a later revocation taints); null when it played no native game. */
+  history: { generation: number; entities: string[] } | null;
+  /** The tensor audit of the committed attempt: its mode, the decisions checked and mismatched, and the time the recomputation took. */
+  tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
+  native: NonNullable<GenerationResult["run_record"]["native"]>;
+}
+
+const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
+
+/** Remove the `attempts` directory when no attempt is left in it. */
+function dropAttemptsDir(out: string): void {
+  try {
+    rmdirSync(join(out, "attempts"));
+  } catch {
+    // another attempt's files are still there, or it is already gone
+  }
+}
+
+export async function playNativeGeneration(input: NativeGenerationInput): Promise<{ standing: Standing; summary: NativeSummary; result: GenerationResult }> {
+  const { options, out, backend } = input;
+  const { generation, config, pool } = options;
+  const audit = input.audit ?? { mode: "off" as const };
+  if (audit.mode !== "off" && audit.digest === undefined) throw new Error("a tensor audit needs its digest");
+  if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
+  const plan = planGeneration(config, generation, poolShape(pool));
+  const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
+  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number } }>();
+  const seen: { report: ShadowReport | null } = { report: null };
+  const startEvents = input.standing.events.length;
+
+  const entitiesOf = input.entities ?? ((entry) => gameEntities(pool.teams[entry.teams.p1] as never, pool.teams[entry.teams.p2] as never, input.forms));
+  const sideId = (entry: (typeof plan)[number], seat: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== seat ? entry.opponent.policy_id : options.policy_id);
+  const route =
+    input.route ??
+    ((entries, standing) => {
+      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms });
+      return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
+    });
+
+  const ports: GenerationPorts = {
+    now: input.now,
+    async play({ attempt, standing }): Promise<AttemptPlay> {
+      const dir = attemptDir(attempt);
+      mkdirSync(join(dir, "episodes"), { recursive: true });
+      const ledger_hash = admissionHash(standing.ledger);
+      const routed = route(plan, standing);
+      const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: entitiesOf(e) }));
+      let digestMs = 0;
+      let checked = 0;
+      const digest = audit.digest;
+      const native = {
+        route: () => routed,
+        writers: input.writers,
+        play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => backend.play(entries, tools, { generation, attempt, ledger_hash }),
+        ...(audit.mode === "off" || digest === undefined
+          ? {}
+          : {
+              audit: {
+                digest: async (observation: Parameters<typeof digest>[0]) => {
+                  const t0 = performance.now();
+                  try {
+                    return await digest(observation);
+                  } finally {
+                    digestMs += performance.now() - t0;
+                  }
+                },
+                ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}),
+              },
+            }),
+        on_written: (written: NativeAttemptResult) => {
+          checked = written.audit.checked;
+        },
+      };
+      let result: GenerationResult;
+      try {
+        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), stream_path: join(dir, "stream.jsonl"), native });
+      } catch (error) {
+        // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
+        if (error instanceof NativeAuditError) return { plan_hash: sha(plan), games: [], classes: input.classes, replay: async () => REFERENCE_LIMIT, recorded: () => [], backend_commit: backend.backend_commit, canary_failed: true };
+        throw error;
+      }
+      // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
+      const shadowed = natives.filter((g) => backend.has(g.id));
+      state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) } });
+      return { plan_hash: sha(plan), games: shadowed, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit };
+    },
+    forced: (game) => backend.forced(game),
+    async discard(_generation, attempt) {
+      state.delete(attempt);
+      backend.forget();
+      rmSync(attemptDir(attempt), { recursive: true, force: true });
+      dropAttemptsDir(out);
+    },
+    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = await runShadow(shadowInput))),
+  };
+  if (input.shadow !== undefined) {
+    const inner = input.shadow;
+    ports.shadow = async (shadowInput) => (seen.report = await inner(shadowInput));
+  }
+
+  const ran = await (async () => {
+    try {
+      return await runGeneration(input.standing, generation, ports, { ...(input.max_attempts === undefined ? {} : { max_attempts: input.max_attempts }), ...(input.last_committed === undefined ? {} : { last_committed: input.last_committed }) });
+    } catch (error) {
+      throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents) : error;
+    }
+  })();
+  const kept = state.get(ran.committed_attempt);
+  if (kept === undefined) throw new Error("the committed attempt left no result");
+  const dir = attemptDir(ran.committed_attempt);
+  mkdirSync(out, { recursive: true });
+  for (const name of readdirSync(dir)) renameSync(join(dir, name), join(out, name));
+  rmSync(join(out, "attempts"), { recursive: true, force: true });
+
+  const exposure = seen.report?.exposure;
+  const nativeGames = kept.routed;
+  const counts = {
+    native_games: nativeGames,
+    routed_games: plan.length - nativeGames,
+    shadow_games: seen.report?.sample.length ?? 0,
+    divergences: seen.report?.differences.length ?? 0,
+    unadmitted_pair_games: exposure?.games_with_pairs ?? 0,
+    unadmitted_pair_sum: exposure?.pairs ?? 0,
+    shadow_unadmitted_games: exposure?.sampled_with_pairs ?? 0,
+  };
+  // The record the generation wrote carries no native counts; they are added here and the whole record is read back, so a bad one cannot leave.
+  const run_record = readLeagueRunRecord({ ...kept.result.run_record, native: counts });
+  const result: GenerationResult = { ...kept.result, episodes_dir: join(out, "episodes"), stream_path: join(out, "stream.jsonl"), run_record };
+  writeGeneration(out, result);
+  const entities = [...new Set(kept.natives.flatMap((g) => g.entities))].sort();
+  return {
+    standing: ran.standing,
+    result,
+    summary: {
+      committed_attempt: ran.committed_attempt,
+      attempts: ran.attempts,
+      events: ran.standing.events.slice(startEvents) as BackendEvent[],
+      history: kept.natives.length === 0 ? null : { generation, entities },
+      tensor_audit: { mode: audit.mode, checked: kept.audit.checked, mismatched: 0, ms: kept.audit.ms },
+      native: counts,
+    },
+  };
+}
+
+/** What an aborted generation hands back (the play script writes it as the summary with `aborted: true`; the driver appends its events). */
+export interface NativeAbortSummary {
+  aborted: true;
+  message: string;
+  committed_attempt: null;
+  attempts: AttemptRecord[];
+  /** The events the generation added to the standing's log before it stopped (revocations, a canary's mode change, taints), in order. */
+  events: BackendEvent[];
+  /** Dropping the failed attempt's files failed too: they may remain. */
+  discard_failed: boolean;
+}
+
+/** A generation that did not commit, with the standing it left: its events must outlive it (a canary halt especially). */
+export class NativeGenerationAborted extends Error {
+  override name = "NativeGenerationAborted";
+  readonly summary: NativeAbortSummary;
+  readonly standing: Standing;
+  constructor(abort: GenerationAbort, startEvents: number) {
+    super(abort.message, { cause: abort });
+    this.standing = abort.standing;
+    this.summary = { aborted: true, message: abort.message, committed_attempt: null, attempts: [...abort.attempts], events: abort.standing.events.slice(startEvents) as BackendEvent[], discard_failed: abort.discard_failed };
+  }
+}

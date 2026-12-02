@@ -113,4 +113,29 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(JSON.parse(lines[0] as string)).toMatchObject({ examples: 7 });
     expect(await runGenerationCli([...args(join(dir, "o7")), "--shard", "1/2"], () => undefined, source, "play.ts")).toBe(0);
   }, 120_000);
+
+  const nativeArgs = (out: string, name: string): string[] => {
+    const state = join(dir, `${name}-state.json`);
+    writeFileSync(state, "{}");
+    return [...base(out), "--native-state", state, "--native-summary", join(dir, `${name}-summary.json`), "--routed-policy-id", `policy:${"e".repeat(64)}`];
+  };
+
+  it("writes the summary a native generation hands back and prints its result", async () => {
+    const lines: string[] = [];
+    const runner = () => Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } });
+    expect(await runGenerationCli(nativeArgs(join(dir, "n1"), "n1"), (line) => lines.push(line), source, "play.ts", undefined, undefined, undefined, runner)).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "n1-summary.json"), "utf8"))).toEqual({ committed_attempt: 1, events: [] });
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ examples: 3 });
+  }, 120_000);
+
+  it("writes the summary of a generation that did not commit before it fails, so its events outlive it", async () => {
+    const aborted = { aborted: true, message: "x", committed_attempt: null, attempts: [], events: [{ kind: "mode", seq: 0 }], discard_failed: false };
+    const runner = () => Promise.reject(Object.assign(new Error("the generation was not committed"), { summary: aborted }));
+    await expect(runGenerationCli(nativeArgs(join(dir, "n2"), "n2"), () => undefined, source, "play.ts", undefined, undefined, undefined, runner)).rejects.toThrow(/not committed/);
+    expect(JSON.parse(readFileSync(join(dir, "n2-summary.json"), "utf8"))).toEqual(aborted);
+    // An error with no aborted summary leaves no file.
+    const plain = () => Promise.reject(new Error("boom"));
+    await expect(runGenerationCli(nativeArgs(join(dir, "n3"), "n3"), () => undefined, source, "play.ts", undefined, undefined, undefined, plain)).rejects.toThrow("boom");
+    expect(() => readFileSync(join(dir, "n3-summary.json"))).toThrow();
+  }, 120_000);
 });

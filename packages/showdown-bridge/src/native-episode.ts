@@ -13,7 +13,7 @@ import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequest } from "./request.ts";
-import type { Player } from "./runner.ts";
+import type { ForfeitCause, Player } from "./runner.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
@@ -41,6 +41,17 @@ export interface NativeGameRecord {
   choices: { player: Player; request_seq: number; choice: string; refused?: string }[];
   decisions: NativeDecisionRecord[];
   winner: Player | null;
+  turns: number;
+}
+
+/** A native game whose seat forfeited (evaluation protocol D2): no record and no Episode, a scored loss with its cause, as `playOne` records it. */
+export interface NativeForfeit {
+  plan_index: number;
+  loser: Player;
+  winner: Player;
+  cause: ForfeitCause;
+  request_seq: number;
+  detail: string;
   turns: number;
 }
 

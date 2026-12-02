@@ -55,6 +55,11 @@ function traceSet(set: PokemonSet): TraceSet {
   return { ...set, gender: set.gender as TraceSet["gender"], moves: [...set.moves] };
 }
 
+/** The entities a game of these two teams can reach under the forms table: what the routing reads and the shadow sample and the taints count. */
+export function gameEntities(p1: readonly PokemonSet[], p2: readonly PokemonSet[], forms: FormTable): string[] {
+  return routingEntities({ teams: { p1: p1.map(traceSet) as TraceTeam, p2: p2.map(traceSet) as TraceTeam } }, forms);
+}
+
 export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts: RouteCounts } {
   const prefixes = input.native_actors ?? NATIVE_ACTOR_PREFIXES;
   const seen = new Set<number>();
@@ -66,7 +71,7 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
     const p2 = input.teams[entry.teams.p2];
     if (p1 === undefined || p2 === undefined) throw new RoutePlanError("a team index is not in the pool");
     const foreign = [entry.actors.p1, entry.actors.p2].find((id) => !prefixes.some((prefix) => id.startsWith(prefix)));
-    const routed = routeGame(input.standing, routingEntities({ teams: { p1: p1.map(traceSet) as TraceTeam, p2: p2.map(traceSet) as TraceTeam } }, input.forms));
+    const routed = routeGame(input.standing, gameEntities(p1, p2, input.forms));
     const reason = routed.route === "native" ? null : routed.reason;
     if (reason === "mode") routes.push({ game: entry.game, route: "showdown", reason: "mode" });
     else if (foreign !== undefined) routes.push({ game: entry.game, route: "showdown", reason: "scripted_actor", detail: foreign });

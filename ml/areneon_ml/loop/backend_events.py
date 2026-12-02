@@ -106,3 +106,26 @@ def reconcile_run(run_dir: Path, generation_dirs: Iterable[Path]) -> int:
     """At a resume: append what the committed generations (ascending) staged and the log lacks."""
     assert_run_lock_held(run_dir)
     return sum(append_committed(run_dir, directory) for directory in generation_dirs)
+
+
+def append_aborted(run_dir: Path, events: Sequence[dict[str, Any]]) -> int:
+    """Append the events a generation wrote before it failed to commit (a canary halt, ledger
+    revocations, taints); how many were added.
+
+    Needs the run lock. They continue the log's chain; one already logged is skipped, so a
+    resume may offer them again. An event at a logged position with another line is refused.
+    """
+    assert_run_lock_held(run_dir)
+    path = run_dir / EVENT_LOG
+    if path.exists():
+        _drop_torn_tail(path)
+    logged = read_run_log(run_dir)
+    todo = reconcile(logged, events)
+    if not todo:
+        return 0
+    with path.open("ab") as handle:
+        handle.write(backend_event_log_text(todo).encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    sync_dir(run_dir)
+    return len(todo)

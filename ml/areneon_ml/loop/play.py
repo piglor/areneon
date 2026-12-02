@@ -26,6 +26,7 @@ from typing import Any, Protocol
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.loop import memory_guard as guard
+from areneon_ml.loop.native_run import NativeRequest
 
 
 class PlayError(RuntimeError):
@@ -39,6 +40,9 @@ class PlayRequest:
     preview: str
     battle: str
     out_dir: Path
+    #: A natively played generation (N7 S7f): absent for every other run, whose command line is
+    #: the one it always was.
+    native: NativeRequest | None = None
 
 
 class GenerationPlayer(Protocol):
@@ -281,6 +285,15 @@ class NodePlayer:
             *("--encoder-version", self.encoder_version),
             *("--worker-python", self.worker_python),
             *("--out", str(request.out_dir)),
+            *(
+                ()
+                if request.native is None
+                else (
+                    *("--native-state", str(request.native.state_path)),
+                    *("--native-summary", str(request.native.summary_path)),
+                    *("--routed-policy-id", request.native.routed_policy_id),
+                )
+            ),
             # Absent at one worker, so the default command line is the one it always was.
             *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
             *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),

@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ArmUsageError, armPool, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
 import { engineArmReport, type GameResult, planHash, plannedGame, playOnBackend, playShowdownGame } from "../src/native-engine-arm.ts";
 
+import { PYTHON_MESSAGE, PYTHON_OK } from "../../native-engine-bridge/test/support.ts";
 const FORMAT = "gen9championsvgc2026regmc";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const engine = loadEngine();
@@ -135,6 +136,7 @@ describe("the command", () => {
 });
 
 it("has the built module when it is required", () => {
+  if (REQUIRED) expect(PYTHON_OK, PYTHON_MESSAGE).toBe(true);
   if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
 });
 

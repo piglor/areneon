@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 /** Everything that names the backend: the TS package and its entry point, the Python loop package and the native module binding. */
 // Words, not import shapes: a relative, multi-name or parenthesized Python import, an importlib string and a TS specifier all name it.
 // The fragments ("engine-bridge", a string ending in "native-" and then a plus) catch a specifier built by concatenation.
-export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module/;
+export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module|native-run|native-host|native-generation|native_run|playNativeGeneration|nativeGenerationRunner|nativeHost\b/;
 
 /** The evaluation kinds, by path: any source whose path has one of these words is an evaluation, comparison or admission-sampling path. */
 export const EVALUATION_KINDS: Record<string, RegExp> = {
@@ -41,6 +41,15 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
   "packages/team-dataset/src/native-engine-arm-cli.ts",
+  // The training generation host and runner of the native backend (ADR-032), reached from the play script only.
+  "packages/team-dataset/src/native-generation.ts",
+  "packages/team-dataset/src/native-host.ts",
+  "packages/team-dataset/src/native-run.ts",
+  // The driver's side of a native generation: it builds the standing and appends the events (it names the Node runner, imports no engine).
+  "ml/areneon_ml/loop/__main__.py",
+  "ml/areneon_ml/loop/driver.py",
+  "ml/areneon_ml/loop/native_run.py",
+  "ml/areneon_ml/loop/play.py",
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",
@@ -133,6 +142,13 @@ describe("the native backend is reachable only from the training play script", (
       ["packages/bot-client/src/session.ts", ts, "a2"],
       ["ml/areneon_ml/inspector/resimulate.py", py, "replay"],
     ];
+    // The generation host and runner names (a progress or search source that imports one reaches the backend through it).
+    for (const name of ["playNativeGeneration", "nativeGenerationRunner", "nativeHost"]) {
+      cases.push(["packages/team-dataset/src/progress-pool.ts", `import { ${name} } from "./x.ts";`, "progress"]);
+      cases.push(["packages/showdown-bridge/src/search-actor.ts", `const r = ${name}(o);`, "search"]);
+    }
+    for (const mod of ["native-run", "native-host", "native-generation"]) cases.push(["packages/team-dataset/src/progress-pool.ts", `import { x } from "./${mod}.ts";`, "progress"]);
+    cases.push(["ml/areneon_ml/progress/run.py", "from areneon_ml.loop.native_run import NativeRun\n", "progress"]);
     for (const [file, text, kind] of cases) expect(scanSource(file, text).map((f) => f.what), file).toContain(`${kind} source names the native backend`);
   });
 
@@ -192,11 +208,20 @@ describe("the native backend is reachable only from the training play script", (
   it("negative controls: an unlisted source is flagged, the allowed users and the backend's homes are not", () => {
     const ts = 'import { nativeBattleBackend } from "@areneon/native-engine-bridge";';
     expect(scanSource("packages/team-dataset/src/league-generation.ts", ts).map((f) => f.what)).toEqual(["names the native backend outside the training play script"]);
-    expect(scanSource("ml/areneon_ml/loop/driver.py", "from areneon_ml.native_play import setup\n")).toHaveLength(1);
+    expect(scanSource("ml/areneon_ml/loop/records.py", "from areneon_ml.native_play import setup\n")).toHaveLength(1);
     expect(scanSource("packages/team-dataset/scripts/play-generation.ts", ts)).toEqual([]);
     expect(scanSource("packages/native-engine-bridge/src/shadow-sample.ts", ts)).toEqual([]);
     expect(scanSource("ml/areneon_ml/native_play/rinv.py", py())).toEqual([]);
     expect(scanSource("packages/showdown-bridge/src/progress-pool.ts", "const x = 1;")).toEqual([]);
+  });
+
+  it("the allow-list is per file: the loop's Python sources name nothing native but native_run", () => {
+    for (const name of ["driver.py", "play.py", "__main__.py"]) {
+      const text = readFileSync(join(ROOT, "ml/areneon_ml/loop", name), "utf8");
+      // Only the helper module's own name (the import and its names), nothing of the backend, the bridge or the binding.
+      const rest = text.replaceAll(/native_run|NativeRun|NativeRequest|NativeStandingError/g, "");
+      expect(rest.match(NATIVE_NAMES)?.[0], name).toBeUndefined();
+    }
   });
 });
 

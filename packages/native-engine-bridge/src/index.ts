@@ -7,5 +7,6 @@ export { type BoundedExposure, boundedExposure, corpusBoundPpb, sumBounded } fro
 export { type Exposure, exposureOf, sumExposure } from "./exposure.ts";
 export { recordedBattleBackend, REFERENCE_LIMIT, runShadow, type ShadowInput, type ShadowReport, shadowCorpusId, ShadowError } from "./shadow.ts";
 export { adoptionBlockers, afterShadow, clearTaint, type Decision, haltOnCanary, newStanding, nextAttempt, restoreHistory, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
-export { type GameRoute, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";
+export { type GameRoute, gameEntities, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";
 export { type AttemptPlay, type AttemptRecord, DEFAULT_MAX_ATTEMPTS, GenerationAbort, type GenerationPorts, type GenerationResult, resumeStanding, type ResumeInput, runGeneration } from "./attempt-machine.ts";
+export { type BackendGame, type BackendGameInput, NativePlayError, playBackendGame } from "./battle-play.ts";
