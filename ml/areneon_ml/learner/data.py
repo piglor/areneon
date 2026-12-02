@@ -304,7 +304,11 @@ class Collected:
         ]
 
 
-def _ready(manifest: dict[str, Any], behaviour_policy_id: str) -> None:
+def _ready(
+    manifest: dict[str, Any],
+    behaviour_policy_id: str,
+    routed_behaviour_policy_id: str | None = None,
+) -> None:
     if "search_labels" in manifest:
         raise LearnerDataError(
             "the PPO path refuses a TrainingSet with search_labels: label streams have their own"
@@ -316,6 +320,12 @@ def _ready(manifest: dict[str, Any], behaviour_policy_id: str) -> None:
         raise LearnerDataError(
             "the TrainingSet was not played by the policy being trained: "
             f"{manifest.get('behaviour_policy_id')!r}, not {behaviour_policy_id!r}"
+        )
+    # ADR-032 section 4: a native generation has two ids for one frozen pair, both the run's.
+    if manifest.get("routed_behaviour_policy_id") != routed_behaviour_policy_id:
+        raise LearnerDataError(
+            "the TrainingSet's routed policy id is not the run's: "
+            f"{manifest.get('routed_behaviour_policy_id')!r}, not {routed_behaviour_policy_id!r}"
         )
 
 
@@ -331,8 +341,13 @@ def trajectories(  # noqa: PLR0913
     aux_moves: bool = False,
     groups: Groups | None = None,
     aux_opponent: tuple[str, ...] = (),
+    routed_behaviour_policy_id: str | None = None,
 ) -> list[Trajectory]:
     """The trajectories of a learner-ready stream played by ``behaviour_policy_id``.
+
+    ``routed_behaviour_policy_id`` is the run-derived second id of a native generation (ADR-032
+    section 4): the set's ``routed_behaviour_policy_id`` must equal it, absent on both sides for
+    every other run, so a set whose ids are not the run's is refused.
 
     ``stream`` is the text or, for a stream too large to hold as one string (#998), the path
     of its file, which is checked and read line by line. With ``processes`` above 1 a stream
@@ -358,7 +373,7 @@ def trajectories(  # noqa: PLR0913
     ``groups`` (``clone.situation_weights``, ADR-010 erratum A13.2) reads each Battle step's
     situation group from the example alone (``Step.group``).
     """
-    _ready(manifest, behaviour_policy_id)
+    _ready(manifest, behaviour_policy_id, routed_behaviour_policy_id)
     if processes > 1 and isinstance(stream, Path):
         from areneon_ml.learner.parallel import parallel_trajectories  # noqa: PLC0415
 

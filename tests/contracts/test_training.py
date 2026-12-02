@@ -11,6 +11,7 @@ import pytest
 from areneon_contracts.contracts import ContractError, jcs, sha256_hex
 from areneon_contracts.training import (
     TrainingStreamError,
+    _check_manifest,
     check_stream_file,
     read_stream,
     stream_lines,
@@ -267,3 +268,40 @@ def test_the_file_reader_refuses_bytes_that_are_not_utf8(tmp_path: Path) -> None
     manifest = {**SET, "examples": 1, "stream_sha256": sha256_hex(bad)}
     with pytest.raises(TrainingStreamError, match="not UTF-8"):
         check_stream_file(path, manifest)
+
+
+ROUTED_SET = {**SET, "routed_behaviour_policy_id": "policy:routed"}
+
+
+def test_a_routed_id_is_read_beside_the_primary() -> None:
+    assert (
+        len(read_stream(STREAM, manifest_for(STREAM, routed_behaviour_policy_id="policy:r"))) == 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"routed_behaviour_policy_id": SET["behaviour_policy_id"]}, "must differ"),
+        ({"learner_ready": None}, "needs learner_ready"),
+    ],
+)
+def test_a_routed_id_that_breaks_a_reader_rule_is_refused(
+    changes: dict[str, Any], match: str
+) -> None:
+    changes = {"routed_behaviour_policy_id": "policy:r", **changes}
+    manifest = {k: v for k, v in manifest_for(STREAM, **changes).items() if v is not None}
+    with pytest.raises(TrainingStreamError, match=match):
+        read_stream(STREAM, manifest)
+
+
+def test_the_routed_reader_invalid_corpus_samples_are_refused() -> None:
+    for name, match in (
+        ("routed-equals-primary", "must differ"),
+        ("routed-without-learner-ready", "needs learner_ready"),
+    ):
+        stored = sample(f"training-set/reader-invalid/{name}.json")
+        with pytest.raises(TrainingStreamError, match=match):
+            read_stream(STREAM, stored)
+    # The valid sample is a whole set (not STREAM's), so only its manifest rules run.
+    assert _check_manifest(sample("training-set/valid/native-routed.json")) is True

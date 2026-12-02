@@ -109,6 +109,10 @@ export function readTrainingSet(value: unknown): TrainingSet {
   if (set.learner_ready === true && set.behaviour_policy_id === undefined) {
     throw new TrainingLoaderError("a learner_ready TrainingSet must name its behaviour_policy_id");
   }
+  if (set.routed_behaviour_policy_id !== undefined) {
+    if (set.learner_ready !== true || set.behaviour_policy_id === undefined) throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id needs learner_ready and behaviour_policy_id");
+    if (set.routed_behaviour_policy_id === set.behaviour_policy_id) throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id must differ from its behaviour_policy_id");
+  }
   const labels = set.search_labels;
   if (labels !== undefined) {
     if (labels.labelled !== set.examples) throw new TrainingLoaderError("the TrainingSet's search_labels.labelled must equal its examples");
@@ -185,6 +189,13 @@ export interface TrainingInput {
    * the TrainingSet.
    */
   behaviour_policy_id: string;
+  /**
+   * The pair's second behaviour id of a native generation (ADR-032 section 4): the routed Showdown games are played by the stdio worker
+   * under the pair's other id, so an Episode of either id trains. Different from `behaviour_policy_id` (the caller derives that one as the
+   * pair's `native-wave` id; a policy id is a digest, so this module cannot tell). Recorded in the TrainingSet only when given, so every
+   * set without it keeps its bytes.
+   */
+  routed_behaviour_policy_id?: string;
   /**
    * The run's candidate feature set (ADR-022 section 3), when it names one: every example then carries
    * `candidate_features` recomputed here with the same builder the play-time actor used, from the Episode's own
@@ -423,11 +434,11 @@ export async function writeStoredTrainingStream(input: StoredTrainingInput, opti
 /** Every Episode as `[hash, Episode]`, validated, in the order the stream lists them (hash order). */
 export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[string, Episode] | [string, Episode, readonly Observation[] | undefined]>;
 
-function memoryFeed({ episodes, known_synthetic, behaviour_policy_id }: TrainingInput): EpisodeFeed {
+function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: TrainingInput): EpisodeFeed {
   return async function* (evaluated) {
     const accepted = new Map<string, { episode: Episode; observations: readonly Observation[] | undefined }>();
     for (const [index, value] of episodes.entries()) {
-      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id);
+      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id);
       const hash = await episodeHash(episode, nodeSha256);
       if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
       if (accepted.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
@@ -441,7 +452,7 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id }: Training
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id }: StoredTrainingInput): EpisodeFeed {
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: StoredTrainingInput): EpisodeFeed {
   return async function* (evaluated) {
     const seen = new Set<string>();
     for (const [index, { hash }] of episodes.entries()) {
@@ -458,7 +469,7 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id }: StoredTrai
       } catch (error) {
         throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
       }
-      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id);
+      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id);
       if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
       yield [hash, episode, observations];
     }
@@ -467,12 +478,13 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id }: StoredTrai
 
 /** The checks, the examples in stream order and the TrainingSet; `each` gets every example and its line. */
 export async function streamTraining(
-  { evaluation_manifests, behaviour_policy_id, features, sheet, formats }: Pick<TrainingInput, "evaluation_manifests" | "behaviour_policy_id" | "features" | "sheet" | "formats">,
+  { evaluation_manifests, behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats }: Pick<TrainingInput, "evaluation_manifests" | "behaviour_policy_id" | "routed_behaviour_policy_id" | "features" | "sheet" | "formats">,
   feed: EpisodeFeed,
   limits: ChunkLimits,
   each: (example: TrainingExample, line: string) => void,
   data_class: TrainingSet["data_class"] = "synthetic",
 ): Promise<TrainingSet> {
+  if (routed_behaviour_policy_id === behaviour_policy_id) throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id must differ from its behaviour_policy_id");
   const manifestHashes = new Set<string>();
   const evaluated = new Set<string>();
   for (const value of evaluation_manifests) {
@@ -506,13 +518,14 @@ export async function streamTraining(
     evaluation_manifest_hashes: [...manifestHashes].sort(),
     learner_ready: true,
     behaviour_policy_id,
+    ...(routed_behaviour_policy_id === undefined ? {} : { routed_behaviour_policy_id }),
     examples: count,
     stream_sha256: digest.digest("hex"),
   };
 }
 
-export async function readTraining(value: unknown, index: number, known_synthetic: SyntheticTeamHashes, behaviour_policy_id: string): Promise<Episode> {
-  return (await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id)).episode;
+export async function readTraining(value: unknown, index: number, known_synthetic: SyntheticTeamHashes, behaviour_policy_id: string, routed_behaviour_policy_id?: string): Promise<Episode> {
+  return (await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id)).episode;
 }
 
 /** `readTraining`, with the decision observations its `readEpisode` check built (`undefined` when they are not `decisionObservations`' regime, #1192). */
@@ -521,6 +534,7 @@ export async function readTrainingObserved(
   index: number,
   known_synthetic: SyntheticTeamHashes,
   behaviour_policy_id: string,
+  routed_behaviour_policy_id?: string,
 ): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
   const { episode, observations } = await readEpisodeObserved(value, { known_synthetic }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
@@ -536,8 +550,10 @@ export async function readTrainingObserved(
   if (episode.data_class !== "synthetic" || episode.rights !== "cc0-synthetic") {
     throw new TrainingLoaderError(`Episode ${index} is ${episode.data_class} with ${episode.rights} rights: only synthetic, cc0-synthetic data is loaded`);
   }
-  if (episode.provenance.behaviour_policy_id !== behaviour_policy_id) {
-    throw new TrainingLoaderError(`Episode ${index} was played by ${episode.provenance.behaviour_policy_id}, not ${behaviour_policy_id}: only the trained policy's own seats train`);
+  const played = episode.provenance.behaviour_policy_id;
+  if (played !== behaviour_policy_id && played !== routed_behaviour_policy_id) {
+    const wanted = routed_behaviour_policy_id === undefined ? behaviour_policy_id : `${behaviour_policy_id} or ${routed_behaviour_policy_id}`;
+    throw new TrainingLoaderError(`Episode ${index} was played by ${played}, not ${wanted}: only the trained policy's own seats train`);
   }
   return { episode, observations };
 }
