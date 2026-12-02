@@ -1,0 +1,172 @@
+// The writer of a native attempt's Episodes (ADR-032 section 6, step L4).
+//
+// Records of finished native games are consumed one at a time with at most `concurrency` in flight (bounded memory: the iterable
+// is pulled only when a writer is free), each turned into its two Episodes by `nativeSeatEpisodes` (one Episode definition) and
+// written as `episodes/<hash>.json`. A file is written under a dot-name and renamed into place, so a name ending in `.json` is
+// always a whole Episode, whatever kills the writer; a dot-file left by a killed writer is removed when the next attempt starts.
+// The rows sidecar (play-time rows) and the tensor audit run per record. Any failure (a refused record, an audit mismatch, a write
+// error) discards the attempt: the Episodes and sidecars it wrote are removed with its directory and never reach a stream.
+// Writers are concurrent tasks of one Node process here; separate writer processes are the caller's choice (G-d decides).
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import type { FeatureConfigs } from "./candidate-features.ts";
+import { type Json, jcs } from "./canonical-json.ts";
+import type { Engine } from "./engine.ts";
+import { episodeHash } from "./episode.ts";
+import type { VersionManifest } from "./formats.ts";
+import type { StoredRef, TrainingPool } from "./league-generation.ts";
+import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
+import { auditNativeTensors, writeNativeRows } from "./native-rows.ts";
+import { nodeSha256 } from "./player-channel.ts";
+import type { decisionObservations } from "./episode-io.ts";
+import type { Player } from "./runner.ts";
+
+export class NativeAuditError extends Error {
+  override name = "NativeAuditError";
+  constructor() {
+    super("a recorded tensor digest differs from the recomputed one: the attempt fails");
+  }
+}
+
+/** The file operations the writer uses (a test seam; the default flushes each file and renames it into place). */
+export interface NativeWriterFs {
+  write(path: string, data: string): Promise<void>;
+  rename(from: string, to: string): void;
+  /** Flush a directory's entries (after renames into it); the default fsyncs the directory. */
+  syncDir?(path: string): void;
+  /** Test seam standing for a killed process, which cannot clean up: keep the directory when the attempt fails. */
+  keepOnFailure?: boolean;
+}
+
+function syncDirectory(path: string): void {
+  const descriptor = openSync(path, "r");
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+const durableFs: NativeWriterFs = {
+  write(path, data) {
+    const descriptor = openSync(path, "w");
+    try {
+      writeSync(descriptor, data);
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    return Promise.resolve();
+  },
+  rename: renameSync,
+  syncDir: syncDirectory,
+};
+
+export interface NativeWriterOptions {
+  /** The attempt's partial directory; `episodes/` (and `rows/` with `features`) are made inside it. */
+  dir: string;
+  pool: TrainingPool;
+  run_id: string;
+  manifest: VersionManifest;
+  /** Each seat's behaviour policy for a record (from the plan's sides). */
+  sides: (record: NativeGameRecord) => Record<Player, string>;
+  /** Records in flight at once (the number of writers), at least 1. */
+  concurrency: number;
+  fs?: NativeWriterFs;
+  /** Called after each record's files are in place. */
+  onGameDone?: (plan_index: number) => void;
+  /** With `rowsSeat`: leave the play-time rows of every seat it accepts, in `features.dir`. */
+  features?: { engine: Engine; configs: FeatureConfigs; dir: string };
+  rowsSeat?: (side: string) => boolean;
+  /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
+  audit?: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>;
+  auditSeat?: (side: string) => boolean;
+}
+
+export interface NativeAttemptResult {
+  /** Per game, in plan order: the Episodes written, in seat order. */
+  games: { plan_index: number; stored: StoredRef[] }[];
+  audit: { checked: number; mismatched: number[] };
+}
+
+const PLAYERS = ["p1", "p2"] as const;
+
+function clean(dir: string): void {
+  for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
+}
+
+async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"]): Promise<StoredRef[]> {
+  const fs = options.fs ?? durableFs;
+  const sides = options.sides(record);
+  const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, options.manifest);
+  const stored: StoredRef[] = [];
+  for (const [index, episode] of episodes.entries()) {
+    const player = PLAYERS[index] as Player;
+    const hash = await episodeHash(episode, nodeSha256);
+    const path = join(options.dir, "episodes", `${hash}.json`);
+    const tmp = join(options.dir, "episodes", `.${hash}.tmp`);
+    await fs.write(tmp, `${jcs(episode as unknown as Json)}\n`);
+    fs.rename(tmp, path);
+    stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
+    if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
+      await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, episode, hash, options.features.dir);
+    }
+    if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true) {
+      const result = await auditNativeTensors(record, player, episode, options.audit);
+      audit.checked += result.checked;
+      if (result.mismatched.length > 0) throw new NativeAuditError();
+    }
+  }
+  return stored;
+}
+
+/** Remove what this attempt made (its Episodes, its rows directory and the directory itself if nothing else is in it). */
+function discard(options: NativeWriterOptions): void {
+  rmSync(join(options.dir, "episodes"), { recursive: true, force: true });
+  if (options.features !== undefined) rmSync(options.features.dir, { recursive: true, force: true });
+  try {
+    rmdirSync(options.dir);
+  } catch {
+    // other files of the partial directory are the caller's to discard
+  }
+}
+
+export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord> | Iterable<NativeGameRecord>, options: NativeWriterOptions): Promise<NativeAttemptResult> {
+  if (!Number.isInteger(options.concurrency) || options.concurrency < 1) throw new RangeError("the writer concurrency is a positive integer");
+  const episodes = join(options.dir, "episodes");
+  mkdirSync(episodes, { recursive: true });
+  clean(episodes);
+  const audit = { checked: 0, mismatched: [] as number[] };
+  const games: NativeAttemptResult["games"] = [];
+  const active = new Set<Promise<void>>();
+  let failure: { error: unknown } | null = null;
+  try {
+    for await (const record of records) {
+      if (failure !== null) break;
+      const task: Promise<void> = writeRecord(record, options, audit).then(
+        (stored) => {
+          games.push({ plan_index: record.plan_index, stored });
+          options.onGameDone?.(record.plan_index);
+        },
+        (error: unknown) => {
+          failure ??= { error };
+        },
+      ).catch((error: unknown) => {
+        failure ??= { error }; // a throwing onGameDone
+      }).finally(() => active.delete(task));
+      active.add(task);
+      if (active.size >= options.concurrency) await Promise.race(active);
+    }
+  } catch (error) {
+    failure ??= { error };
+  }
+  await Promise.all(active);
+  if (failure !== null) {
+    if ((options.fs ?? durableFs).keepOnFailure !== true) discard(options);
+    throw (failure as { error: unknown }).error;
+  }
+  const fs = options.fs ?? durableFs;
+  fs.syncDir?.(episodes);
+  if (options.features !== undefined && existsSync(options.features.dir)) fs.syncDir?.(options.features.dir);
+  return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit };
+}
