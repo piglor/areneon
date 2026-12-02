@@ -76,7 +76,7 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
         "events": read_run_log(run_dir),
         "committed": committed_history(run_dir, committed_generations),
         "journaled": [],
-        "last_committed": last_committed,
+        "last_committed": max(committed_generations, default=0),
     }
 
 

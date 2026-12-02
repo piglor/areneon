@@ -5,15 +5,17 @@
 import type { BattleBackend, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
 import { type ForcedOutcome, type NativeBattleOptions, nativeBattleBackend, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Engine, type GamePlan, type NativeGameRecord, type NativeTools, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
+import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeTools, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
 import type { BattleStepOutput } from "@areneon/differential/battle";
 
 /** What the generation host needs of a native backend. */
 export interface NativeBackend {
   /** Play the routed games; each record's steps and choices stay available to `steps` and `replay` until `forget`. */
-  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string }): AsyncIterable<NativeGameRecord>;
+  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string }): AsyncIterable<NativeGameRecord | NativeForfeit>;
   /** The id the shadow check names a played game by. */
   id(entry: Pick<GamePlan, "game">): string;
+  /** Whether the game was played to an end (a forfeited game has no steps to shadow). */
+  has(id: string): boolean;
   steps(id: string): readonly BattleStepOutput[];
   replay(id: string): Promise<BattleTrace | typeof REFERENCE_LIMIT>;
   forced(id: string): Promise<ForcedOutcome>;
@@ -83,10 +85,15 @@ export function nativeHost(options: NativeHostOptions): NativeBackend {
           ledger_hash: ctx.ledger_hash,
           max_turns: options.max_turns,
         });
+        if (played.record === null) {
+          yield played.forfeit as NativeForfeit;
+          continue;
+        }
         kept.set(id(entry), { entry, steps: played.steps, choices: played.record.choices });
         yield played.record;
       }
     },
+    has: (name) => kept.has(name),
     steps: (name) => (kept.get(name) as Kept).steps,
     replay: (name) => traceOf(name),
     async forced(name) {

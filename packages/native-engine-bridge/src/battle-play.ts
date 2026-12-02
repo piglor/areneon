@@ -9,7 +9,7 @@
 // recorded steps align with a Showdown replay's.
 import type { Action, BattleBackend, BattleStartInput, BattleStepOutput, MaskEntry, Seat, StepRequest } from "@areneon/differential/battle";
 import { SEATS } from "@areneon/differential/battle";
-import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash } from "@areneon/showdown-bridge";
+import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, type NativeForfeit, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash } from "@areneon/showdown-bridge";
 
 export class NativePlayError extends Error {
   override name = "NativePlayError";
@@ -33,7 +33,9 @@ export interface BackendGameInput {
 }
 
 export interface BackendGame {
-  record: NativeGameRecord;
+  /** Null for a forfeited game. */
+  record: NativeGameRecord | null;
+  forfeit?: NativeForfeit;
   /** The start output, then each step's merged output: what the shadow check compares. */
   steps: BattleStepOutput[];
 }
@@ -67,6 +69,7 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
   let winner: Seat | null = null;
   let turns = 0;
   let capped = false;
+  const lost: { forfeit?: NativeForfeit } = {};
   const held = new Map<Seat, Action>();
 
   const take = (out: BattleStepOutput): void => {
@@ -120,7 +123,19 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
       }
       const actions: Action[] = [];
       if (asked.length === 0 && held.size === 0) throw new NativePlayError("the game is neither over nor waiting for a choice");
-      const answers = await Promise.all(asked.map(async ({ seat, request }) => actors[seat](request, { player: seat, channel: channels[seat].slice(), team: brought[seat] })));
+      // A seat's forfeit ends the game as a loss for it; a seat that answers is never asked again (the other seat's answer is dropped, as the runner's is).
+      const answers = await Promise.all(
+        asked.map(async ({ seat, request }) => {
+          try {
+            return await actors[seat](request, { player: seat, channel: channels[seat].slice(), team: brought[seat] });
+          } catch (error) {
+            if (!(error instanceof ForfeitSignal)) throw error;
+            lost.forfeit ??= { plan_index: input.plan_index, loser: seat, winner: seat === "p1" ? "p2" : "p1", cause: error.cause_class, request_seq: request.request_seq, detail: error.detail, turns };
+            return "";
+          }
+        }),
+      );
+      if (lost.forfeit !== undefined) break;
       asked.forEach(({ seat, request }, i) => {
         const choice = answers[i] as string;
         choices.push({ player: seat, request_seq: request.request_seq, choice });
@@ -156,10 +171,10 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
     }
   } catch (error) {
     backend.release([handle]);
-    if (error instanceof ForfeitSignal) throw new NativePlayError(`a native game's seat forfeited (${error.cause_class})`);
     throw error;
   }
   backend.release([handle]);
+  if (lost.forfeit !== undefined) return { record: null, forfeit: lost.forfeit, steps };
   const record: NativeGameRecord = {
     plan_index: input.plan_index,
     seed: input.seed,

@@ -154,8 +154,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         if (error instanceof NativeAuditError) return { plan_hash: sha(plan), games: [], classes: input.classes, replay: async () => REFERENCE_LIMIT, recorded: () => [], backend_commit: backend.backend_commit, canary_failed: true };
         throw error;
       }
-      state.set(attempt, { result, natives, audit: { checked, ms: Math.round(digestMs) } });
-      return { plan_hash: sha(plan), games: natives, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit };
+      // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
+      const shadowed = natives.filter((g) => backend.has(g.id));
+      state.set(attempt, { result, natives: shadowed, audit: { checked, ms: Math.round(digestMs) } });
+      return { plan_hash: sha(plan), games: shadowed, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit };
     },
     forced: (game) => backend.forced(game),
     async discard(_generation, attempt) {

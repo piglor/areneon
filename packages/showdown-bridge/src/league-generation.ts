@@ -36,7 +36,7 @@ import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-ha
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
-import type { NativeGameRecord } from "./native-episode.ts";
+import type { NativeForfeit, NativeGameRecord } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -978,7 +978,7 @@ const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">)
 export interface NativePlay {
   route: (plan: readonly GamePlan[]) => ReadonlySet<number>;
   /** Yields the records of the games it is given; `tools` builds the guarded actors of a game, as a Showdown game's are built. */
-  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord>;
+  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | NativeForfeit>;
   writers: number;
   /** With `audit`: the writers recompute each audited seat's tensor digest (an audit mismatch is a `NativeAuditError`). `game` narrows it to some plan indices (a sampled audit). */
   audit?: { digest: NonNullable<NativeWriterOptions["audit"]>; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
@@ -1026,22 +1026,33 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
       p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : policy_id,
     };
   };
+  const forfeited = new Map<number, NativeForfeit>();
   async function* seen(): AsyncGenerator<NativeGameRecord> {
     for await (const record of native.play(plan, nativeTools(options))) {
-      if (!byGame.has(record.plan_index) || finished.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
+      if (!byGame.has(record.plan_index) || finished.has(record.plan_index) || forfeited.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
+      // A forfeit has no Episode: it is a scored loss with its cause, and never reaches the Episode writer.
+      if ("loser" in record) {
+        forfeited.set(record.plan_index, record);
+        continue;
+      }
       finished.set(record.plan_index, record);
       yield record;
     }
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
-    if (finished.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size} of the ${plan.length} games it was given`);
+    if (finished.size + forfeited.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size} of the ${plan.length} games it was given`);
   }
   const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
-  return result.games.map(({ plan_index, stored }) => {
+  const played = result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
     const record = finished.get(plan_index) as NativeGameRecord;
     return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns }, episodes: [], stored };
   });
+  const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
+    const entry = byGame.get(plan_index) as GamePlan;
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [] };
+  });
+  return [...played, ...lost].sort((a, b) => a.game - b.game);
 }
 
 /** The routed id of a native generation must name another policy than the pair's own and than any configured baseline (ADR-032 section 4). */

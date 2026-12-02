@@ -12,7 +12,7 @@ import { newStanding, type Standing } from "@areneon/native-engine-bridge";
 import { actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { COMMIT, HAVE_NATIVE, nativeCommand, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 
@@ -120,6 +120,23 @@ describe("a generation played with the native backend", () => {
     expect(existsSync(join(out, "attempts"))).toBe(false);
   }, 300_000);
 
+  it("records a native game whose seat forfeits as a scored loss with its cause and no Episodes, and commits", async () => {
+    const out = join(dir, "forfeit");
+    mkdirSync(out, { recursive: true });
+    let asked = 0;
+    const failing = client();
+    const ask = failing.ask.bind(failing);
+    failing.ask = (battle, query) => (++asked === 3 ? Promise.reject(new Error("the worker died")) : ask(battle, query));
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config, generation: 1, policy_id: POLICY, client: failing, pool } }));
+    expect(run.summary.committed_attempt).toBe(1);
+    const generation = JSON.parse(readFileSync(join(out, "generation.json"), "utf8")) as { forfeits: number; forfeit_causes: Record<string, number>; games: { outcome: string; forfeit?: { cause: string } }[] };
+    expect(generation.forfeits).toBe(1);
+    expect(generation.forfeit_causes).toEqual({ crash: 1 });
+    const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { forfeits: number; played: number; native: { native_games: number } };
+    expect(record.forfeits).toBe(1);
+    expect(record.native.native_games).toBeGreaterThan(0);
+  }, 300_000);
+
   it("refuses an audit without its digest or a sampled audit without a stride", async () => {
     const out = join(dir, "bad-audit");
     await expect(playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { audit: { mode: "full" } }))).rejects.toThrow("digest");
@@ -129,6 +146,7 @@ describe("a generation played with the native backend", () => {
 
 const run = HAVE_NATIVE ? describe : describe.skip;
 it("has the built module when it is required", () => {
+  if (REQUIRED) expect(PYTHON_OK, PYTHON_MESSAGE).toBe(true);
   if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
 });
 run("a generation whose routed games are played by the real native engine", () => {

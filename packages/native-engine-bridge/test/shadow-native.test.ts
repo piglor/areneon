@@ -7,9 +7,10 @@ import { committedBattles, recordBattleTrace } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { afterShadow, newStanding, nativeBattleBackend, runShadow, weightedShadowSample } from "../src/index.ts";
 import { classes, ledgerOf } from "./shadow-support.ts";
-import { COMMIT, engine, HAVE_NATIVE, nativeCommand, REQUIRED } from "./support.ts";
+import { COMMIT, engine, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "./support.ts";
 
 it("has the built module when it is required", () => {
+  if (REQUIRED) expect(PYTHON_OK, PYTHON_MESSAGE).toBe(true);
   if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
 });
 

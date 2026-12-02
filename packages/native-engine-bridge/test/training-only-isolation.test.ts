@@ -41,6 +41,10 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
   "packages/team-dataset/src/native-engine-arm-cli.ts",
+  // The training generation host and runner of the native backend (ADR-032), reached from the play script only.
+  "packages/team-dataset/src/native-generation.ts",
+  "packages/team-dataset/src/native-host.ts",
+  "packages/team-dataset/src/native-run.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",

@@ -5,7 +5,7 @@ import { runShadow } from "../src/index.ts";
 import { teamEntities } from "@areneon/differential/battle";
 import { classes, ledgerOf } from "./shadow-support.ts";
 import type { BattleBackend } from "@areneon/differential/battle";
-import { actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { ForfeitSignal, actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,13 +24,13 @@ describe("a game played on a battle backend", () => {
     const seed = "sodium,00000000000000000000000000000007";
     const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-0", format_id: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
     const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: first, p2: first }, maxTurns: 300 });
-    expect(played.record.channels).toEqual(reference.channels);
-    expect(played.record.winner).toBe(reference.winner);
-    expect(played.record.turns).toBe(reference.turns);
-    expect(played.record.choices).toEqual(reference.choices.map(({ player, request_seq, choice, refused }) => ({ player, request_seq, choice, ...(refused === undefined ? {} : { refused }) })));
-    expect(played.record.team_hashes).toEqual(reference.team_hashes);
+    expect(played.record?.channels).toEqual(reference.channels);
+    expect(played.record?.winner).toBe(reference.winner);
+    expect(played.record?.turns).toBe(reference.turns);
+    expect(played.record?.choices).toEqual(reference.choices.map(({ player, request_seq, choice, refused }) => ({ player, request_seq, choice, ...(refused === undefined ? {} : { refused }) })));
+    expect(played.record?.team_hashes).toEqual(reference.team_hashes);
     const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
-    expect(() => nativeEpisodeSource(played.record, { teams: pool.teams, manifest })).not.toThrow();
+    expect(() => nativeEpisodeSource(played.record as never, { teams: pool.teams, manifest })).not.toThrow();
     expect(played.steps.length).toBeGreaterThan(5);
   }, 120_000);
 
@@ -50,8 +50,18 @@ describe("a game played on a battle backend", () => {
     const seed = "sodium,0000000000000000000000000000000b";
     const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-2", format_id: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: stall, p2: stall }, plan_index: 2, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 2 });
     const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: stall, p2: stall }, maxTurns: 2 });
-    expect(played.record.channels).toEqual(reference.channels);
-    expect(played.record.winner).toBe(reference.winner);
+    expect(played.record?.channels).toEqual(reference.channels);
+    expect(played.record?.winner).toBe(reference.winner);
+  }, 120_000);
+
+  it("ends a game whose seat forfeits as a scored loss with its cause, and plays no further", async () => {
+    const quits: Actor = (request) => {
+      if (request.request_seq === 2) throw new ForfeitSignal("latency_overrun", "too slow");
+      return first(request);
+    };
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: "sodium,0000000000000000000000000000000d", teams: teams(0, 1), actors: { p1: quits, p2: first }, plan_index: 4, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    expect(played.record).toBeNull();
+    expect(played.forfeit).toMatchObject({ loser: "p1", cause: "latency_overrun", request_seq: 2, detail: "too slow", winner: "p2" });
   }, 120_000);
 
   it("refuses a candidate list that is not the enumerator's, a refused start and a seat that forfeits", async () => {

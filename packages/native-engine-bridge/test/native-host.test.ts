@@ -10,9 +10,10 @@ import { type Actor, actorRule, GOLDEN_FORMAT, type PokemonSet, readTrainingRunC
 import { describe, expect, it } from "vitest";
 import { nativeBattleBackend, playBackendGame, runShadow } from "../src/index.ts";
 import { classes, ledgerOf } from "./shadow-support.ts";
-import { COMMIT, engine, HAVE_NATIVE, nativeCommand, REQUIRED } from "./support.ts";
+import { COMMIT, engine, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "./support.ts";
 
 it("has the built module when it is required", () => {
+  if (REQUIRED) expect(PYTHON_OK, PYTHON_MESSAGE).toBe(true);
   if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
 });
 
@@ -29,9 +30,9 @@ run("a game hosted by the native engine", () => {
     try {
       const played = await playBackendGame({ engine, backend: backend as BattleBackend, battle_id: "game-0", format_id: GOLDEN_FORMAT, seed, teams, actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
       const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams, actors: { p1: first, p2: first }, maxTurns: 300 });
-      expect(played.record.channels).toEqual(reference.channels);
-      expect(played.record.winner).toBe(reference.winner);
-      const replayed = await recordBattleTrace(engine, { battle_id: "game-0", format_id: GOLDEN_FORMAT, seed, teams, actors: { p1: replayActor(played.record.choices as never, "p1"), p2: replayActor(played.record.choices as never, "p2") }, max_turns: 300 });
+      expect(played.record?.channels).toEqual(reference.channels);
+      expect(played.record?.winner).toBe(reference.winner);
+      const replayed = await recordBattleTrace(engine, { battle_id: "game-0", format_id: GOLDEN_FORMAT, seed, teams, actors: { p1: replayActor(played.record?.choices as never, "p1"), p2: replayActor(played.record?.choices as never, "p2") }, max_turns: 300 });
       const trace = replayed.trace as unknown as BattleTrace;
       const ledger = ledgerOf([{ count: 30, entities: ["species:x"] }]);
       const report = await runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [{ id: "game-0", entities: teamEntities(trace) }], ledger, classes, replay: async () => trace, recorded: () => played.steps, backend_commit: COMMIT });
