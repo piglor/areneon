@@ -255,3 +255,17 @@ def test_a_sheet_pair_game_row_is_read_and_checked() -> None:
         broken["games"][0]["sheet"] = copy
         with pytest.raises(InspectError, match=message):
             readers.read_generation(broken, 1)
+
+
+def test_a_game_row_names_the_engine_that_played_it() -> None:
+    """ADR-031 section 4: `engine` is showdown or native, and nothing else."""
+    assert readers.read_generation(load("generation.json"), 1).games[0].engine is None
+    for engine in ("showdown", "native"):
+        generation = load("generation.json")
+        generation["games"][0]["engine"] = engine
+        assert readers.read_generation(generation, 1).games[0].engine == engine
+    for bad in ("ninjask", "", 1, None):
+        generation = load("generation.json")
+        generation["games"][0]["engine"] = bad
+        with pytest.raises(InspectError, match="engine"):
+            readers.read_generation(generation, 1)

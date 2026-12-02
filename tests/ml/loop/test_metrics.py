@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.contracts import ContractError
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.metrics import (
@@ -262,3 +263,37 @@ def test_the_micro_batch_is_recorded_only_when_set() -> None:
     chunked = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(learner_micro_batch=64))
     assert chunked["learner_micro_batch"] == 64
     assert read_run_metrics(chunked, tiny_config(), 1) == chunked
+
+
+AUDIT = {"mode": "full", "checked": 480, "mismatched": 0, "ms": 1_250}
+
+
+def test_the_tensor_audit_cost_is_recorded_apart_and_absent_keeps_the_bytes() -> None:
+    """ADR-032 section 5.4: the audit's cost is an optional key, outside every hash."""
+    plain = build_metrics(tiny_config(), 1, {}, Counts(), Peaks())
+    assert "tensor_audit" not in plain
+    audited = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(tensor_audit=AUDIT))
+    assert audited["tensor_audit"] == AUDIT
+    assert {k: v for k, v in audited.items() if k != "tensor_audit"} == plain
+    assert read_run_metrics(audited, tiny_config(), 1) == audited
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"mismatched": 481}, "mismatches"),
+        ({"mode": "some"}, "mode"),
+        ({"ms": 1.5}, "ms"),
+        ({"extra": 1}, "tensor_audit"),
+    ],
+)
+def test_a_tensor_audit_that_breaks_the_contract_is_refused(
+    change: dict[str, Any], message: str
+) -> None:
+    def attempt() -> None:
+        peaks = Peaks(tensor_audit=AUDIT | change)
+        record = build_metrics(tiny_config(), 1, {}, Counts(), peaks)
+        read_run_metrics(record, tiny_config(), 1)
+
+    with pytest.raises((MetricsError, ContractError), match=message):
+        attempt()
