@@ -1185,6 +1185,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/legacy-battle": legacyExample,
     "training-set/league": training.set,
     "training-set/legacy": legacySet,
+    "training-set/native-routed": { ...training.set, behaviour_policy_id: `policy:${hexOf("6")}`, routed_behaviour_policy_id: `policy:${hexOf("7")}` },
     "evaluation-run-manifest/sealed": sealedManifest,
     "evaluation-run-manifest/open-empty": { schema_version: 1, run_id: "eval-run-2", sealed: false, episode_hashes: [] },
     "request-identity/a1": identity,
@@ -1580,6 +1581,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/search-labels-unsorted": labelsSet((l) => (l.refused = [{ reason: "below_min_valid", count: 2 }, { reason: "belief_refused", count: 1 }])),
     "training-set/search-labels-duplicate-reason": labelsSet((l) => (l.refused = [{ reason: "belief_refused", count: 1 }, { reason: "belief_refused", count: 2 }])),
     "training-set/search-labels-count-mismatch": labelsSet((l) => (l.labelled = training.set.examples + 1)),
+    // Schema-valid, refused by readTrainingSet and the Python stream check (the profile has no if/then): the routed id of ADR-032 section 4.
+    "training-set/routed-equals-primary": { ...training.set, routed_behaviour_policy_id: training.set.behaviour_policy_id },
+    "training-set/routed-without-learner-ready": mutated(training.set, (t) => {
+      delete t.learner_ready;
+      t.routed_behaviour_policy_id = `policy:${hexOf("7")}`;
+    }),
     "training-set/unsorted-episodes": { ...training.set, episode_hashes: [hashB, hashA] },
     "training-set/duplicate-manifests": { ...training.set, evaluation_manifest_hashes: [hashA, hashA] },
     "episode/sparring-synthetic": collected({ kind: "sparring", session_id: "sparring-session-1" }),
@@ -1974,6 +1981,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/search-labels-zero-count": labelsSet((l) => (l.refused = [{ reason: "belief_refused", count: 0 }])),
     "training-example/unknown-outcome": { ...exampleOf("battle"), outcome: "draw" },
     "training-set/learner-ready-false": { ...training.set, learner_ready: false },
+    "training-set/empty-routed-id": { ...training.set, routed_behaviour_policy_id: "" },
     "training-set/empty-policy-id": { ...training.set, behaviour_policy_id: "" },
     "training-set/no-stream-hash": mutated(training.set, (t) => delete t.stream_sha256),
     "training-set/no-examples": { ...training.set, examples: 0 },

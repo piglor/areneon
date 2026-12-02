@@ -120,6 +120,11 @@ class LabelReader:
             )
         if manifest.get("learner_ready") is not True:
             raise LearnerDataError("the label TrainingSet is not learner_ready")
+        if "routed_behaviour_policy_id" in manifest:
+            raise LearnerDataError(
+                "the label TrainingSet has a routed_behaviour_policy_id: a native generation's set"
+                " never carries search labels (ADR-032 section 7)"
+            )
         if manifest.get("behaviour_policy_id") != behaviour_policy_id:
             raise LearnerDataError(
                 "the label TrainingSet was not played by the policy being trained: "

@@ -738,6 +738,8 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/training-run-config/reader-invalid/warm-start-same-id.json",
       "v1/training-set/reader-invalid/duplicate-manifests.json",
       "v1/training-set/reader-invalid/learner-ready-no-policy.json",
+      "v1/training-set/reader-invalid/routed-equals-primary.json",
+      "v1/training-set/reader-invalid/routed-without-learner-ready.json",
       "v1/training-set/reader-invalid/search-labels-count-mismatch.json",
       "v1/training-set/reader-invalid/search-labels-duplicate-reason.json",
       "v1/training-set/reader-invalid/search-labels-unsorted.json",
@@ -845,6 +847,8 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     ["v1/training-set/reader-invalid/search-labels-duplicate-reason.json", readTrainingSet, "sorted by reason and unique"],
     ["v1/training-set/reader-invalid/search-labels-unsorted.json", readTrainingSet, "sorted by reason and unique"],
     ["v1/training-set/reader-invalid/learner-ready-no-policy.json", readTrainingSet, "must name its behaviour_policy_id"],
+    ["v1/training-set/reader-invalid/routed-equals-primary.json", readTrainingSet, "routed_behaviour_policy_id must differ"],
+    ["v1/training-set/reader-invalid/routed-without-learner-ready.json", readTrainingSet, "routed_behaviour_policy_id needs learner_ready"],
     ["v1/training-set/reader-invalid/duplicate-manifests.json", readTrainingSet, "evaluation_manifest_hashes must be sorted and unique"],
   ])("the reader refuses %s", (file, reader, message) => {
     expect(Object.keys(fresh)).toContain(file);
