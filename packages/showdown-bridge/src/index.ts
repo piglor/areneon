@@ -100,6 +100,7 @@ export {
   type NativeGameRecord,
   type NativePool,
 } from "./native-episode.ts";
+export { NativeAuditError, type NativeAttemptResult, type NativeWriterFs, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
 export { auditNativeTensors, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
