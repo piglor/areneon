@@ -4,21 +4,19 @@
 // attempt discarded and plays the generation again as attempt k+1 under the revised ledger. A privacy canary failure halts native play
 // at once and the generation is re-played on Showdown. It writes no file: the standing's events are staged and appended by the
 // driver's one event writer (`backend_events.py`), the discard and the commit are the driver's.
-import { admissionHash, type BackendAdmission, type BackendEvent, readBackendEvents, type RoutingPolicy } from "@areneon/differential";
-import { classifyDifferences, consequenceOf, type DifferenceClass, type ForcedOutcome } from "./classify.ts";
-import { type ShadowInput, runShadow } from "./shadow.ts";
+import { admissionHash, type BackendAdmission, type BackendEvent, checkClearHeads, readBackendAdmission, readBackendEvents, type RoutingPolicy } from "@areneon/differential";
+import { classifyDifferences, type DifferenceClass, type ForcedOutcome } from "./classify.ts";
+import { type ShadowInput, type ShadowReport, runShadow } from "./shadow.ts";
 import { afterShadow, type Decision, haltOnCanary, type Mode, newStanding, nextAttempt, restoreHistory, type Standing, StandingError } from "./standing.ts";
 
 /** What one attempt's play hands the machine: the native games and what the shadow check replays them with. */
 export interface AttemptPlay extends Omit<ShadowInput, "generation" | "attempt" | "ledger" | "routing_format"> {
-  /** Every entity of every native game of this attempt (not only the sample): what a later revocation taints. */
-  entities: readonly string[];
   /** The privacy canary or the invariance check failed on this attempt's games or rows (ADR-031 section 3, T3). */
   canary_failed?: boolean;
 }
 
 export interface GenerationPorts {
-  /** UTC seconds, for the events. */
+  /** UTC seconds, read when each event is written (an event's time never goes back before the log's last). */
   now(): number;
   /** Play the generation as `attempt` under `standing` (its mode and ledger decide the routing) and leave its files in the attempt's partial directory. */
   play(attempt: { generation: number; attempt: number; standing: Standing }): Promise<AttemptPlay>;
@@ -26,6 +24,8 @@ export interface GenerationPorts {
   forced(game: string): Promise<ForcedOutcome>;
   /** Drop everything the attempt wrote: nothing of a discarded attempt reaches a stream. */
   discard(generation: number, attempt: number): Promise<void>;
+  /** A seam for tests: the shadow check (default `runShadow`). */
+  shadow?: (input: ShadowInput) => Promise<ShadowReport | null>;
 }
 
 export interface AttemptRecord {
@@ -42,34 +42,72 @@ export interface GenerationResult {
   attempts: AttemptRecord[];
 }
 
+/**
+ * A generation that did not commit: attempts ran out, or a port failed. Every attempt it played is discarded. `standing` holds the
+ * events the generation wrote before it stopped (ledger, taint, mode, canary_failure), which the driver appends to the run's log;
+ * `cause` is the failure of a port, when there was one (the message is then its message).
+ */
+export class GenerationAbort extends StandingError {
+  override name = "GenerationAbort";
+  readonly standing: Standing;
+  readonly attempts: readonly AttemptRecord[];
+  constructor(message: string, standing: Standing, attempts: readonly AttemptRecord[], cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.standing = standing;
+    this.attempts = attempts;
+  }
+}
+
 export const DEFAULT_MAX_ATTEMPTS = 8;
 
-/** Play `generation` until an attempt commits. Throws a `StandingError` when `max_attempts` attempts were all discarded (each discarded). */
+const lastAt = (standing: Standing): number => standing.events.reduce((last, e) => Math.max(last, e.at), 0);
+/** The time of the next event: now, but never before the log's last. */
+const stamp = (ports: GenerationPorts, standing: Standing): number => Math.max(ports.now(), lastAt(standing));
+const entitiesOfGames = (games: readonly { entities: readonly string[] }[]): string[] => [...new Set(games.flatMap((g) => g.entities))].sort();
+
+/**
+ * Play `generation` until an attempt commits. Throws a `GenerationAbort` (a `StandingError`) when `max_attempts` attempts were all
+ * discarded or a port failed; each attempt that did not commit is discarded first, and the abort carries the standing's events.
+ */
 export async function runGeneration(start: Standing, generation: number, ports: GenerationPorts, options: { max_attempts?: number } = {}): Promise<GenerationResult> {
   const max = options.max_attempts ?? DEFAULT_MAX_ATTEMPTS;
+  if (!Number.isInteger(max) || max < 1) throw new StandingError("max_attempts is an integer of at least 1");
+  const committed = start.history.reduce((last, h) => Math.max(last, h.generation), 0);
+  if (!Number.isInteger(generation) || generation <= committed) throw new StandingError("the generation is an integer after the last committed generation");
+  const shadow = ports.shadow ?? runShadow;
   let standing = start;
   const attempts: AttemptRecord[] = [];
   for (;;) {
     const attempt = nextAttempt(standing, generation);
-    const where = { generation, attempt, at: ports.now() };
-    const { entities, canary_failed = false, ...input } = await ports.play({ generation, attempt, standing });
-    if (canary_failed) {
-      standing = haltOnCanary(standing, where);
-      await ports.discard(generation, attempt);
-      attempts.push({ attempt, classes: [], decision: { kind: "rerun", attempt: attempt + 1 }, canary_failed: true });
-    } else {
-      const report = await runShadow({ ...input, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
-      const classes = report === null || (report.differences.length === 0 && report.reference_limit.length === 0) ? [] : await classifyDifferences(report, (game) => ports.forced(game));
-      const out = afterShadow(standing, { ...where, report, entities });
-      // The classes and the standing are two readings of one report: they must agree on what counts towards the fallback.
-      const counts = classes.some((c) => consequenceOf(c.class).counts_for_fallback) || (report?.tally.count_mismatches ?? 0) > 0;
-      if ((counts || standing.differing.includes(generation)) !== out.standing.differing.includes(generation)) throw new StandingError("the difference classes and the standing disagree about the fallback count");
-      standing = out.standing;
-      attempts.push({ attempt, classes, decision: out.decision, canary_failed: false });
-      if (out.decision.kind === "commit") return { standing, committed_attempt: attempt, attempts };
-      await ports.discard(generation, attempt);
+    let kept = false;
+    try {
+      const { canary_failed = false, ...input } = await ports.play({ generation, attempt, standing });
+      if (standing.mode !== "native" && input.games.length > 0) throw new StandingError("the attempt played native games in showdown mode");
+      if (canary_failed) {
+        standing = haltOnCanary(standing, { generation, attempt, at: stamp(ports, standing) });
+        attempts.push({ attempt, classes: [], decision: { kind: "rerun", attempt: attempt + 1 }, canary_failed: true });
+      } else {
+        const report = await shadow({ ...input, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
+        const classes = report === null || (report.differences.length === 0 && report.reference_limit.length === 0) ? [] : await classifyDifferences(report, (game) => ports.forced(game));
+        const game_entities = new Map(input.games.map((g) => [g.id, g.entities]));
+        const out = afterShadow(standing, { generation, attempt, at: stamp(ports, standing), report, entities: entitiesOfGames(input.games), classes, game_entities });
+        standing = out.standing;
+        attempts.push({ attempt, classes, decision: out.decision, canary_failed: false });
+        if (out.decision.kind === "commit") {
+          kept = true;
+          return { standing, committed_attempt: attempt, attempts };
+        }
+      }
+    } catch (error) {
+      if (!kept) await ports.discard(generation, attempt).catch(() => undefined);
+      throw new GenerationAbort((error as Error).message, standing, attempts, error);
     }
-    if (attempts.length >= max) throw new StandingError(`the generation was not committed within ${max} attempts`);
+    try {
+      await ports.discard(generation, attempt);
+    } catch (error) {
+      throw new GenerationAbort((error as Error).message, standing, attempts, error);
+    }
+    if (attempts.length >= max) throw new GenerationAbort(`the generation was not committed within ${max} attempts`, standing, attempts);
   }
 }
 
@@ -79,25 +117,44 @@ export interface ResumeInput {
   routing: RoutingPolicy;
   events: readonly BackendEvent[];
   committed: readonly { generation: number; entities: readonly string[] }[];
+  /** The chain heads the owner journaled outside the run: they must agree with the log, and every `clear` needs its own head among them (`checkClearHeads`). */
+  journaled: readonly { seq: number; hash: string }[];
   /** The mode the run started in, when its log holds no `mode` event (default native). */
   initial_mode?: Mode;
 }
 
-/** A standing rebuilt from the run's own records: the log is checked as a chain, its last ledger event must be the ledger in force. */
-export function resumeStanding(input: ResumeInput): Standing {
-  const events = [...input.events];
-  readBackendEvents(events);
-  const last = events.filter((e) => e.kind === "ledger").at(-1);
-  if (last !== undefined && last.admission_hash !== admissionHash(input.ledger)) throw new StandingError("the log's last ledger event is not the ledger in force");
-  const mode = events.filter((e) => e.kind === "mode").at(-1)?.backend_mode ?? input.initial_mode ?? "native";
-  const tainted = new Set<number>();
-  for (const e of events) {
-    for (const g of e.generations ?? []) {
-      if (e.kind === "taint") tainted.add(g);
-      if (e.kind === "clear") tainted.delete(g);
-    }
+/** Run `check`, whatever it throws a `StandingError`: a resume has one error class. */
+function standingly<T>(check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw error instanceof StandingError ? error : new StandingError((error as Error).message, { cause: error });
   }
-  const differing = [...new Set(events.filter((e) => e.kind === "ledger" && e.cause === "shadow_difference").map((e) => e.generation))].sort((a, b) => a - b);
-  const base = { ...newStanding(input.ledger, mode as Mode, input.routing), events, tainted: [...tainted].sort((a, b) => a - b), differing };
-  return restoreHistory(base, input.committed);
+}
+
+/**
+ * A standing rebuilt from the run's own records. The log is checked as a chain and against the journaled heads (a clear needs its
+ * head, as `clearTaint` does); its last ledger event must be the ledger in force, and a log with no ledger event leaves the ledger
+ * to be read as a ledger. Nothing of the caller's objects is kept.
+ */
+export function resumeStanding(input: ResumeInput): Standing {
+  return standingly(() => {
+    const events = readBackendEvents(structuredClone([...input.events]));
+    checkClearHeads(events, input.journaled);
+    const ledger = structuredClone(input.ledger);
+    const last = events.filter((e) => e.kind === "ledger").at(-1);
+    if (last === undefined) readBackendAdmission(ledger, { showdown_commit: ledger.showdown_commit });
+    else if (last.admission_hash !== admissionHash(ledger)) throw new StandingError("the log's last ledger event is not the ledger in force");
+    const mode = events.filter((e) => e.kind === "mode").at(-1)?.backend_mode ?? input.initial_mode ?? "native";
+    const tainted = new Set<number>();
+    for (const e of events) {
+      for (const g of e.generations ?? []) {
+        if (e.kind === "taint") tainted.add(g);
+        if (e.kind === "clear") tainted.delete(g);
+      }
+    }
+    const differing = [...new Set(events.filter((e) => e.kind === "ledger" && e.cause === "shadow_difference").map((e) => e.generation))].sort((a, b) => a - b);
+    const base = { ...newStanding(ledger, mode as Mode, structuredClone(input.routing)), events, tainted: [...tainted].sort((a, b) => a - b), differing };
+    return restoreHistory(base, structuredClone([...input.committed]));
+  });
 }

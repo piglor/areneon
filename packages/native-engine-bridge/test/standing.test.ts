@@ -224,3 +224,14 @@ describe("the owner and the operator", () => {
     expect(routeGame(setMode(down, at(6), "native", "owner_decision"), ["ability:p"]).route).toBe("native");
   });
 });
+
+describe("one reading of the classes", () => {
+  it("needs the entities of the games when a report mixes natural and reference-limit games, and of every natural game", async () => {
+    const report = await reportOf(ledger, 4, 1, "differs", "a");
+    const mixed = { ...at(4), report: { ...report, reference_limit: ["b"] }, entities: TEAM, classes: [{ game: "a", class: "logic" as const }, { game: "b", class: "reference_limit" as const }] };
+    expect(() => afterShadow(newStanding(ledger), mixed)).toThrow(new StandingError("game_entities are required when the report holds reference-limit games"));
+    expect(() => afterShadow(newStanding(ledger), { ...mixed, game_entities: new Map([["b", TEAM]]) })).toThrow(new StandingError("a natural difference names a game whose entities are not given"));
+    const out = afterShadow(history(newStanding(ledger), 2, ["item:only-b"]), { ...mixed, game_entities: new Map([["a", TEAM], ["b", ["item:only-b"]]]) });
+    expect(out.standing.tainted).toEqual([]);
+  });
+});
