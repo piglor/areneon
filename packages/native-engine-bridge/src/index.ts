@@ -3,6 +3,8 @@ export { DEFAULT_NATIVE_THREADS, NativeCommandError, nativeServerCommand, type N
 export { type Judge, type Mode, NativeBattleError } from "./battle-wire.ts";
 export { countPairs, freshExercised, gameWeight, MAX_WEIGHT, PAIR_WEIGHT, THIN_EXERCISED, type ShadowGame, unadmittedPairs, weightedShadowSample } from "./shadow-sample.ts";
 export { classifyDifferences, type Consequence, consequenceOf, type DifferenceClass, type ForcedOutcome } from "./classify.ts";
+export { type BoundedExposure, boundedExposure, corpusBoundPpb, sumBounded } from "./bounded-exposure.ts";
 export { type Exposure, exposureOf, sumExposure } from "./exposure.ts";
 export { recordedBattleBackend, REFERENCE_LIMIT, runShadow, type ShadowInput, type ShadowReport, shadowCorpusId, ShadowError } from "./shadow.ts";
 export { adoptionBlockers, afterShadow, clearTaint, type Decision, newStanding, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
+export { type GameRoute, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";
