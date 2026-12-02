@@ -264,7 +264,7 @@ def test_a_game_row_names_the_engine_that_played_it() -> None:
         generation = load("generation.json")
         generation["games"][0]["engine"] = engine
         assert readers.read_generation(generation, 1).games[0].engine == engine
-    for bad in ("ninjask", "", 1, None):
+    for bad in ("other", "", 1, None):
         generation = load("generation.json")
         generation["games"][0]["engine"] = bad
         with pytest.raises(InspectError, match="engine"):
