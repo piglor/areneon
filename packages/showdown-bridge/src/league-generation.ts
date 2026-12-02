@@ -859,6 +859,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
     if (options.features !== undefined || options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support features, sheets or labels yet");
+    if (config.sheet_regimes !== undefined) throw new GenerationError("the native play seam does not support sheet_regimes: every native game is played under the closed format");
+    checkNativeEpisodesDir(options.episodes_dir);
     const routed = options.native.route(shardGames);
     const known = new Set(shardGames.map((entry) => entry.game));
     for (const game of routed) if (!known.has(game)) throw new GenerationError(`the route names a game (${game}) outside this process's share`);
@@ -979,10 +981,15 @@ export interface NativePlay {
   writers: number;
 }
 
+/** The native seam writes into the generation's own episodes directory, whether or not it routes a game. */
+function checkNativeEpisodesDir(episodes_dir: string | undefined): asserts episodes_dir is string {
+  if (episodes_dir === undefined || basename(episodes_dir) !== "episodes") throw new GenerationError("the native play seam needs episodes_dir to be the generation's episodes directory");
+}
+
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
 async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[]): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
-  if (episodes_dir === undefined || basename(episodes_dir) !== "episodes") throw new GenerationError("the native play seam needs episodes_dir to be the generation's episodes directory");
+  checkNativeEpisodesDir(episodes_dir);
   const byGame = new Map(plan.map((entry) => [entry.game, entry]));
   const finished = new Map<number, NativeGameRecord>();
   const sidesOf = (record: NativeGameRecord): Record<Player, string> => {
@@ -998,9 +1005,10 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
       finished.set(record.plan_index, record);
       yield record;
     }
+    // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
+    if (finished.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size} of the ${plan.length} games it was given`);
   }
   const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers });
-  if (result.games.length !== plan.length) throw new GenerationError(`the native backend played ${result.games.length} of the ${plan.length} games it was given`);
   return result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
     const record = finished.get(plan_index) as NativeGameRecord;

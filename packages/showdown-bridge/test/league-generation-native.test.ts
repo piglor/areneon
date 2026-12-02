@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { GOLDEN_FORMAT, firstLegal } from "../src/golden.ts";
 import { type Engine, loadEngine, type NativeGameRecord, type PolicyClient } from "../src/index.ts";
-import { type GamePlan, type GenerationOptions, GenerationError, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
+import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
@@ -95,7 +95,8 @@ describe("the native play seam", () => {
   it("refuses a seam without the spilled path, a route outside this process's games, and a routed id the generation lacks", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const { episodes_dir: _drop, ...spill } = opts("a");
-    await expect(playEntries({ ...spill, native })).rejects.toThrow(GenerationError);
+    await expect(playEntries({ ...spill, routed_policy_id: ROUTED, native })).rejects.toThrow(/episodes_dir/);
+    await expect(playEntries({ ...opts("a2", { routed_policy_id: ROUTED, native }), episodes_dir: join(dir, "a2", "elsewhere") })).rejects.toThrow(/episodes_dir/);
     await expect(playEntries(opts("b", { routed_policy_id: ROUTED, native: { ...native, route: () => new Set([9999]) } }))).rejects.toThrow(/route names a game/);
     await expect(playEntries(opts("c", { native }))).rejects.toThrow(/routed_policy_id/);
   });
@@ -113,5 +114,40 @@ describe("the native play seam", () => {
     const change = { routed_policy_id: ROUTED, native: { route: () => all, play: dying, writers: 1 } };
     await expect(playEntries(opts("dead", change))).rejects.toThrow("backend down");
     expect(existsSync(join(dir, "dead", "episodes"))).toBe(false);
+  }, 300_000);
+
+  it("refuses features, sheets, labels and sheet_regimes with the seam", async () => {
+    const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
+    const base = { routed_policy_id: ROUTED, native };
+    await expect(playEntries(opts("f", { ...base, features: {} as never }))).rejects.toThrow(/features, sheets or labels/);
+    await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/features, sheets or labels/);
+    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/features, sheets or labels/);
+    const regimes = { ...config, sheet_regimes: {} as never };
+    await expect(playEntries(opts("r", { ...base, config: regimes }))).rejects.toThrow(/sheet_regimes/);
+  });
+
+  it("refuses an unknown or repeated game from the backend", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    const make = (bad: (r: NativeGameRecord) => NativeGameRecord[]) =>
+      async function* (entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord> {
+        for await (const record of nativePlay(entries.slice(0, 1))) for (const r of bad(record)) yield r;
+      };
+    for (const [name, bad] of [["unknown", (r: NativeGameRecord) => [{ ...r, plan_index: 99999 }]], ["twice", (r: NativeGameRecord) => [r, r]]] as const) {
+      const change = { routed_policy_id: ROUTED, native: { route: () => all, play: make(bad), writers: 1 } };
+      await expect(playEntries(opts(`bad-${name}`, change))).rejects.toThrow(/did not ask it to play, or returned it twice/);
+      expect(existsSync(join(dir, `bad-${name}`, "episodes"))).toBe(false);
+    }
+  }, 300_000);
+
+  it("fails and leaves no native Episode when the backend returns fewer games than routed without throwing", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    async function* short(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord> {
+      yield* nativePlay(entries.slice(0, 2));
+    }
+    const change = { routed_policy_id: ROUTED, native: { route: () => all, play: short, writers: 1 } };
+    await expect(playEntries(opts("short", change))).rejects.toThrow(/played 2 of the/);
+    expect(existsSync(join(dir, "short", "episodes"))).toBe(false);
   }, 300_000);
 });
