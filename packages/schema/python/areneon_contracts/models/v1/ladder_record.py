@@ -188,7 +188,13 @@ class NoSelection(BaseModel):
         extra="forbid",
     )
     kind: Literal["none"]
-    failed: Literal["no_ready_member", "too_few_pairs", "lower_bound", "anchor_minimum", "root_floor"]
+    failed: Literal[
+        "no_ready_member",
+        "too_few_pairs",
+        "lower_bound",
+        "anchor_minimum",
+        "root_floor",
+    ]
 
 
 class Copy(BaseModel):

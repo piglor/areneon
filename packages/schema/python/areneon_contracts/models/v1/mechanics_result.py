@@ -75,7 +75,9 @@ class Unsupported(BaseModel):
     """
     The gap ledger rows the result depends on, sorted and unique (reader rule).
     """
-    reason: Literal["history_unknown", "query_kind", "random_effect", "scenario_rule_table"]
+    reason: Literal[
+        "history_unknown", "query_kind", "random_effect", "scenario_rule_table"
+    ]
     """
     query_kind: the kind is not in the mechanics config's scope. scenario_rule_table: the engine's rule tables differ from the config's scenario. random_effect: the engine drew a random number the probe does not expect. history_unknown: a history fact the channel cannot settle was asked at both ends of its range and the answers differ.
     """
