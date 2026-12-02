@@ -147,7 +147,7 @@ describe("an experiment arm at the provisional tier", () => {
     readBackendEvents([...out.standing.events]);
   });
   it("does not stop for a reference limit: it revokes and re-runs natively with no taint", async () => {
-    const out = afterShadow(newStanding(ledger, "native", ARM), { ...at(2), report: await reportOf(ledger, 2, 1, "limit"), entities: TEAM });
+    const out = afterShadow(newStanding(ledger, "native", ARM), { ...at(2), report: await reportOf(ledger, 2, 1, "limit"), entities: TEAM, classes: [{ game: "g2", class: "reference_limit" }] });
     expect(out.decision).toEqual({ kind: "rerun", attempt: 2 });
     expect(out.standing.mode).toBe("native");
     expect(out.standing.events.map((e) => [e.kind, e.cause])).toEqual([["ledger", "reference_limit"]]);

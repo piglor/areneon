@@ -23,7 +23,13 @@ _CAUSES = {
     "ledger": {"shadow_difference", "reference_limit"},
     "taint": {"shadow_difference"},
     "clear": {"owner_decision"},
-    "mode": {"consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"},
+    "mode": {
+        "consecutive_differences",
+        "owner_decision",
+        "operator_off",
+        "arm_single_difference",
+        "canary_failure",
+    },
 }
 _FIELD = {
     "ledger": "admission_hash",
@@ -69,6 +75,7 @@ def _check_event(event: dict[str, Any]) -> None:
         "consecutive_differences",
         "operator_off",
         "arm_single_difference",
+        "canary_failure",
     )
     if kind == "mode" and to_showdown and event["backend_mode"] != "showdown":
         raise BackendEventError("that cause switches to showdown")

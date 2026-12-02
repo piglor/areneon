@@ -25,6 +25,7 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/taint": taint(),
       "backend-event/mode-showdown": mode(),
       "backend-event/mode-arm-single-difference": change(mode, (e) => (e.cause = "arm_single_difference")),
+      "backend-event/mode-canary-failure": change(mode, (e) => (e.cause = "canary_failure")),
       "backend-event/mode-owner-native": change(mode, (e) => {
         e.cause = "owner_decision";
         e.backend_mode = "native";
@@ -50,6 +51,11 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
         e.cause = "arm_single_difference";
         e.backend_mode = "native";
       }),
+      "backend-event/canary-failure-native": change(mode, (e) => {
+        e.cause = "canary_failure";
+        e.backend_mode = "native";
+      }),
+      "backend-event/canary-failure-on-ledger": change(ledger, (e) => (e.cause = "canary_failure")),
       "backend-event/arm-single-difference-on-ledger": change(ledger, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-native-on-showdown-cause": change(mode, (e) => (e.backend_mode = "native")),
     },

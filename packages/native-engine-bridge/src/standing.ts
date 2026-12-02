@@ -19,6 +19,7 @@
 // the standing is made: format 1 keeps a game off the native engine for a listed, unadmitted pair, format 2 routes on entities only.
 import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkClearHeads, checkRouting, backendEventHead, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
 import type { ShadowReport } from "./shadow.ts";
+import { consequenceOf, type DifferenceClass } from "./classify.ts";
 import { REFERENCE_LIMIT } from "./shadow.ts";
 
 export type Mode = "native" | "showdown";
@@ -105,12 +106,50 @@ export interface Shadowed extends At {
   report: ShadowReport | null;
   /** Every entity of every native game of this attempt (not only the sample): what a later revocation taints. */
   entities: readonly string[];
+  /**
+   * The class of each differing or reference-limit game (`classifyDifferences`): ONE reading of the report decides the fallback count,
+   * the taints and which games are natural differences. Absent: every differing game counts as a natural difference (the
+   * unclassified reading); a report with reference-limit games needs them (`classes are required ...`).
+   */
+  classes?: readonly { game: string; class: DifferenceClass }[];
 }
 
 const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
 
 /** The attempt a generation's next shadow check is: 1, or one more than the last attempt the log holds an event for. */
 export const nextAttempt = (standing: Standing, generation: number): number => standing.events.reduce((last, e) => (e.generation === generation ? Math.max(last, e.attempt) : last), 0) + 1;
+
+/**
+ * The entities a natural difference taints: those the differing step of each natural game revoked (the tally's difference item, which
+ * `addBattles` revokes by), never the entities the game could reach. A reference-limit game revokes its whole set and taints nothing.
+ */
+function naturalEntities(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): Set<string> {
+  const taints = new Set(classes.filter((c) => consequenceOf(c.class).taint).map((c) => c.game));
+  const hit = new Set<string>();
+  // The corpus lists the natural games' differences first, in the report's order, then one item per reference-limit game.
+  const items = report.tally.differences;
+  const limited = report.reference_limit.length;
+  if (items.length !== report.differences.length + limited) throw new StandingError("the tally's differences do not line up with the report's differences and reference-limit games");
+  if (items.some((item, index) => (item.field === REFERENCE_LIMIT) !== (index >= report.differences.length))) throw new StandingError("the tally's reference-limit items are not the tail of its differences");
+  report.differences.forEach((difference, index) => {
+    if (!taints.has(difference.battle_id)) return;
+    for (const id of (items[index] as { entities: string[] }).entities) hit.add(id);
+  });
+  return hit;
+}
+
+/** `classes` must cover exactly the report's differing and reference-limit games, each once. A reference-limit game must be class reference_limit; a differing game may be too, when its forced replay hit the limit. */
+function checkClasses(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): void {
+  const limited = new Set(report.reference_limit);
+  const expected = new Set([...report.differences.map((d) => d.battle_id), ...limited]);
+  const seen = new Set<string>();
+  for (const { game, class: cls } of classes) {
+    if (!expected.has(game) || seen.has(game)) throw new StandingError("classes name exactly the differing and reference-limit games, each once");
+    if (limited.has(game) && cls !== "reference_limit") throw new StandingError("a game the shadow could not replay is class reference_limit");
+    seen.add(game);
+  }
+  if (seen.size !== expected.size) throw new StandingError("classes name exactly the differing and reference-limit games, each once");
+}
 
 /** The standing and decision after an attempt's shadow check; `shadowed.attempt` must be `nextAttempt` (else a `StandingError`). */
 export function afterShadow(standing: Standing, shadowed: Shadowed): { standing: Standing; decision: Decision } {
@@ -122,17 +161,21 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
     const history = shadowed.entities.length === 0 ? standing.history : [...standing.history.filter((h) => h.generation !== shadowed.generation), { generation: shadowed.generation, entities: [...new Set(shadowed.entities)].sort() }].sort((a, b) => a.generation - b.generation);
     return { standing: { ...standing, history }, decision: { kind: "commit" } };
   }
-  const natural = (report as ShadowReport).differences.length > 0 || (report as ShadowReport).tally.count_mismatches > 0;
-  const before = standing.ledger.revoked.map((r) => r.id);
-  const ledger = withCorpus(standing.ledger, (report as ShadowReport).tally);
-  const revoked = ledger.revoked.map((r) => r.id).filter((id) => !before.includes(id));
+  const found = report as ShadowReport;
+  const mismatch = found.tally.count_mismatches > 0;
+  if (shadowed.classes === undefined && found.reference_limit.length > 0) throw new StandingError("classes are required when the report holds reference-limit games");
+  if (shadowed.classes !== undefined) checkClasses(found, shadowed.classes);
+  const classes = shadowed.classes ?? [...new Set(found.differences.map((d) => d.battle_id))].map((game) => ({ game, class: "logic" as DifferenceClass }));
+  const natural = mismatch || classes.some((c) => consequenceOf(c.class).counts_for_fallback);
+  const ledger = withCorpus(standing.ledger, found.tally);
   let events = append(standing.events, shadowed, { kind: "ledger", cause: natural ? "shadow_difference" : REFERENCE_LIMIT, admission_hash: admissionHash(ledger) });
   let tainted = standing.tainted;
   let differing = standing.differing;
   let mode = standing.mode;
   if (natural) {
     // A recording that is not one answer per step admits nothing any more: every entity admitted until now is lost, not only those of one item.
-    const hit = (report as ShadowReport).tally.count_mismatches > 0 ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : new Set(revoked);
+    // Otherwise only the entities of the games that differed NATURALLY taint; a reference-limit game revokes and never taints.
+    const hit = mismatch ? new Set(standing.ledger.entities.filter((e) => e.admitted).map((e) => e.id)) : naturalEntities(found, classes);
     const newly = sortedUnique(standing.history.filter((h) => h.generation < shadowed.generation && h.entities.some((e) => hit.has(e))).map((h) => h.generation)).filter((g) => !tainted.includes(g));
     if (newly.length > 0) {
       events = append(events, shadowed, { kind: "taint", cause: "shadow_difference", generations: newly as [number, ...number[]] });
@@ -159,6 +202,15 @@ export function setMode(standing: Standing, where: At, mode: Mode, cause: "owner
 }
 
 /**
+ * A privacy canary or invariance failure stops native play at once (ADR-031 section 3, trigger T3): a `mode` event to Showdown with its
+ * own cause, logged even when the run is already on Showdown (the owner must see it). It lifts only by the owner's `setMode(..., "native",
+ * "owner_decision")` once the defect is fixed; no later shadow result brings native play back.
+ */
+export function haltOnCanary(standing: Standing, where: At): Standing {
+  return { ...standing, mode: "showdown", events: append(standing.events, where, { kind: "mode", cause: "canary_failure", backend_mode: "showdown" }) };
+}
+
+/**
  * The owner clears tainted generations. `journaled` are the chain heads the owner journaled OUTSIDE the run: they must agree with
  * the log (`checkClearHeads`: a rollback or fork is refused) and the standing's current head must be among them, so a clear is
  * appended only to a chain whose head is anchored; the caller journals the new head (the clear's) before the next clear.
@@ -178,3 +230,23 @@ export function clearTaint(standing: Standing, where: At, generations: readonly 
 
 /** A lineage with an uncleared taint is no adoption evidence: the generations to refuse. */
 export const adoptionBlockers = (standing: Standing): readonly number[] => standing.tainted;
+
+/**
+ * A resumed run's history, rebuilt from its COMMITTED generations (the run's own records, e.g. each generation's routed plan):
+ * the event log does not say which generation held which native entities, so a standing made fresh at a resume would miss
+ * a later revocation's taints silently. `committed` is ascending and unique by generation, each with sorted, unique,
+ * non-empty entities (a generation with no native games is left out, as `afterShadow` leaves it). The standing may hold no
+ * other history, and every generation its taints name must be in `committed`.
+ */
+export function restoreHistory(standing: Standing, committed: readonly { generation: number; entities: readonly string[] }[]): Standing {
+  let previous = 0;
+  for (const { generation, entities } of committed) {
+    if (!Number.isSafeInteger(generation) || generation <= previous) throw new StandingError("the committed generations are ascending, unique and at least 1");
+    previous = generation;
+    if (entities.length === 0 || entities.some((id, i) => i > 0 && (entities[i - 1] as string) >= id)) throw new StandingError("a generation's entities are sorted, unique and not empty");
+  }
+  const history = committed.map(({ generation, entities }) => ({ generation, entities: [...entities] }));
+  if (standing.history.length > 0 && JSON.stringify(standing.history) !== JSON.stringify(history)) throw new StandingError("the standing already holds another history");
+  if (!standing.tainted.every((g) => history.some((h) => h.generation === g))) throw new StandingError("a tainted generation is not among the committed ones");
+  return { ...standing, history };
+}

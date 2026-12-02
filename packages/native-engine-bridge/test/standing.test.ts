@@ -2,8 +2,10 @@
 // mode and the event log; every state the log reaches is a log `readBackendEvents` accepts.
 import { admissionHash, type BackendAdmission, backendEventHead, readBackendEvents } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
-import { adoptionBlockers, afterShadow, clearTaint, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
-import { entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
+import { adoptionBlockers, afterShadow, clearTaint, haltOnCanary, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
+import type { BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
+import { REFERENCE_LIMIT, runShadow, type ShadowReport } from "../src/index.ts";
+import { BACKEND, classes, echo, entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
 
 const TEAM = entitiesOf(traceNamed("x"));
 let ledger: BackendAdmission;
@@ -129,7 +131,7 @@ describe("a recording that is not one answer per step", () => {
 describe("a reference limit", () => {
   it("revokes and re-runs but taints nothing and does not count towards the fallback", async () => {
     let s = history(newStanding(ledger), 1);
-    const limit = afterShadow(s, { ...at(2), report: await reportOf(ledger, 2, 1, "limit"), entities: TEAM });
+    const limit = afterShadow(s, { ...at(2), report: await reportOf(ledger, 2, 1, "limit"), entities: TEAM, classes: [{ game: "g2", class: "reference_limit" }] });
     expect(limit.decision).toEqual({ kind: "rerun", attempt: 2 });
     expect(limit.standing.events.map((e) => [e.kind, e.cause])).toEqual([["ledger", "reference_limit"]]);
     expect(limit.standing.tainted).toEqual([]);
@@ -157,6 +159,28 @@ describe("the attempt number", () => {
     expect(() => afterShadow(rerun, { ...at(4, 1), report: null, entities: TEAM })).toThrow(StandingError);
     expect(() => afterShadow(rerun, { ...at(4, 3), report: null, entities: TEAM })).toThrow(StandingError);
     expect(afterShadow(rerun, { ...at(4, 2), report: null, entities: TEAM }).decision).toEqual({ kind: "commit" });
+  });
+});
+
+describe("a privacy canary failure", () => {
+  it("stops native play at once: a mode event with its own cause, every game then routed to Showdown", () => {
+    const s = haltOnCanary(newStanding(ledger), at(3));
+    expect(s.mode).toBe("showdown");
+    expect(s.events.at(-1)).toMatchObject({ kind: "mode", cause: "canary_failure", backend_mode: "showdown" });
+    expect(routeGame(s, TEAM)).toEqual({ route: "showdown", reason: "mode" });
+    readBackendEvents([...s.events]);
+  });
+  it("is logged again when the run is already on Showdown (the owner must see it), and survives a later difference", async () => {
+    const off = setMode(newStanding(ledger), at(2), "showdown", "operator_off");
+    expect(haltOnCanary(off, at(3)).events.map((e) => e.cause)).toEqual(["operator_off", "canary_failure"]);
+    const halted = haltOnCanary(newStanding(ledger), at(3));
+    const after = afterShadow(halted, { ...at(4), report: await reportOf(ledger, 4, 1, "differs"), entities: TEAM });
+    expect(after.standing.mode).toBe("showdown");
+  });
+  it("lifts only by the owner's decision", () => {
+    const halted = haltOnCanary(newStanding(ledger), at(3));
+    expect(() => setMode(halted, at(4), "native", "operator_off")).toThrow(StandingError);
+    expect(setMode(halted, at(4), "native", "owner_decision").mode).toBe("native");
   });
 });
 
@@ -200,5 +224,63 @@ describe("the owner and the operator", () => {
     const down = afterShadow(fallen, { ...at(5), report: await reportOf(fallen.ledger, 5, 1, "differs", "b"), entities: TEAM }).standing;
     expect(routeGame(down, ["ability:p"])).toEqual({ route: "showdown", reason: "mode" });
     expect(routeGame(setMode(down, at(6), "native", "owner_decision"), ["ability:p"]).route).toBe("native");
+  });
+});
+
+describe("one reading of the classes", () => {
+  const withGames = async (generation: number, games: { id: string; kind: "differs" | "limit"; entities: string[] }[]) => {
+    const traces = new Map(games.map((g) => [g.id, traceNamed(g.id)]));
+    const recorded = (id: string) => {
+      const steps = echo(traces.get(id) as BattleTrace);
+      steps[0] = { ...(steps[0] as BattleStepOutput), draws: [] };
+      return steps;
+    };
+    return (await runShadow({ generation, attempt: 1, plan_hash: "8".repeat(64), games: games.map((g) => ({ id: g.id, entities: g.entities })), ledger, classes, replay: async (id) => (games.find((g) => g.id === id)?.kind === "limit" ? REFERENCE_LIMIT : (traces.get(id) as BattleTrace)), recorded, backend_commit: BACKEND.backend_commit })) as ShadowReport;
+  };
+  it("a natural difference taints only through the entities it revoked, not through the entities its game can reach", async () => {
+    // As in a real run, the game's entities hold "move:struggle" and the reachable formes, which no step of it exercised.
+    const report = await withGames(4, [{ id: "a", kind: "differs", entities: [...TEAM, "move:struggle", "species:reachable"] }]);
+    const s = history(newStanding(ledger), 2, ["move:struggle", "species:reachable"]);
+    const out = afterShadow(s, { ...at(4), report, entities: TEAM, classes: [{ game: "a", class: "logic" }] });
+    expect(out.standing.tainted).toEqual([]);
+    const touched = afterShadow(history(newStanding(ledger), 2, TEAM), { ...at(4), report, entities: TEAM, classes: [{ game: "a", class: "logic" }] });
+    expect(touched.standing.tainted).toEqual([2]);
+  });
+  it("a reference-limit game beside a natural one revokes its entities and never taints", async () => {
+    const report = await withGames(4, [
+      { id: "a", kind: "differs", entities: TEAM },
+      { id: "b", kind: "limit", entities: ["move:struggle", "species:reachable"] },
+    ]);
+    const s = history(newStanding(ledger), 2, ["move:struggle"]);
+    const out = afterShadow(s, { ...at(4), report, entities: TEAM, classes: [{ game: "a", class: "logic" }, { game: "b", class: "reference_limit" }] });
+    expect(out.standing.tainted).toEqual([]);
+  });
+  it("refuses a report with reference-limit games and no classes", async () => {
+    const report = await withGames(4, [{ id: "b", kind: "limit", entities: TEAM }]);
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM })).toThrow(new StandingError("classes are required when the report holds reference-limit games"));
+  });
+  it("refuses a tally whose differences do not line up with the report's", async () => {
+    const report = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }]);
+    const classesOf = [{ game: "a", class: "logic" as const }];
+    const short = { ...report, tally: { ...report.tally, differences: [] } };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: short, entities: TEAM, classes: classesOf })).toThrow(StandingError);
+    const longer = { ...report, tally: { ...report.tally, differences: [...report.tally.differences, ...report.tally.differences] } };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: longer, entities: TEAM, classes: classesOf })).toThrow(StandingError);
+    const swapped = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }, { id: "b", kind: "limit", entities: TEAM }]);
+    const tally = { ...swapped.tally, differences: [...swapped.tally.differences].reverse() };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: { ...swapped, tally }, entities: TEAM, classes: [{ game: "a", class: "logic" }, { game: "b", class: "reference_limit" }] })).toThrow(StandingError);
+  });
+  it("refuses classes that do not cover exactly the differing and reference-limit games, each once, in their own class", async () => {
+    const report = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }, { id: "b", kind: "limit", entities: TEAM }]);
+    const bad: { game: string; class: "logic" | "draw_stream" | "reference_limit" }[][] = [
+      [{ game: "a", class: "logic" }],
+      [{ game: "b", class: "reference_limit" }],
+      [{ game: "a", class: "logic" }, { game: "a", class: "logic" }, { game: "b", class: "reference_limit" }],
+      [{ game: "a", class: "logic" }, { game: "b", class: "logic" }],
+      [{ game: "a", class: "logic" }, { game: "b", class: "reference_limit" }, { game: "c", class: "logic" }],
+    ];
+    for (const classes of bad) expect(() => afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM, classes })).toThrow(StandingError);
+    const ok = afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM, classes: [{ game: "b", class: "reference_limit" }, { game: "a", class: "logic" }] });
+    expect(ok.decision.kind).toBe("rerun");
   });
 });
