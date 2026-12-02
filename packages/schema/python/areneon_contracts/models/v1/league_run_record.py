@@ -117,6 +117,44 @@ class VersionManifest(BaseModel):
     """
 
 
+class NativeCounts(BaseModel):
+    """
+    Where a native-backed generation played its games (ADR-032, ADR-031 erratum E31.1). Counts only; wall time and rates live in run metrics.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    native_games: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Games played on the native engine. native_games + routed_games = games.
+    """
+    routed_games: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Games routed to the Showdown path in the same generation (an entity of a team not admitted, or the mode not native).
+    """
+    shadow_games: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Natively played games the shadow check replayed on Showdown (at most native_games).
+    """
+    divergences: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Shadow games whose replay differed (at most shadow_games).
+    """
+    unadmitted_pair_games: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Native games holding at least one listed, unadmitted pair among the starting teams (E31.1 report; at most native_games).
+    """
+    unadmitted_pair_sum: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    The sum of u over native games, u being the number of a game's starting-team pairs that are listed and unadmitted (E31.1 report; at least unadmitted_pair_games, and 0 exactly when that is 0).
+    """
+    shadow_unadmitted_games: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
+    """
+
+
 class BaselineRecord(BaseModel):
     """
     One scripted baseline whose play depends on more than its policy id. games equals the opponent entry of the same policy id; counts are the sums over those games, all integers (reader rules: probe_runs and unsupported_queries do not exceed queries; preview_decisions plus scored_decisions do not exceed decisions).
@@ -214,4 +252,8 @@ class LeagueRunRecord(BaseModel):
     regimes: Regimes | MISSING = MISSING
     """
     Games per sheet regime (ADR-027 section 5a): present only for a run with sheet_regimes. open + closed = games; a baseline game counts as closed. The counts equal those of the plan's per-entry formats. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    """
+    native: NativeCounts | MISSING = MISSING
+    """
+    Native-play counts of the generation (ADR-032, ADR-031 erratum E31.1): present only for a run whose generation.backends names a native battle backend, so every other run keeps its record bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it. Reader rules: native_games + routed_games = games, shadow_games <= native_games, divergences <= shadow_games, unadmitted_pair_games <= native_games, shadow_unadmitted_games <= min(shadow_games, unadmitted_pair_games), and unadmitted_pair_sum >= unadmitted_pair_games with 0 exactly when that is 0.
     """

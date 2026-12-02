@@ -799,6 +799,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "generation").backends = [entry];
       if (arm !== undefined) c.experiment_arm = arm;
     });
+  // ADR-032 / E31.1: a generation of a run with a native battle backend; the counts of where its six games were played.
+  const nativeRunConfigHash = await runConfigHash(nativeBackendWith(nativeBackend, true) as unknown as TrainingRunConfig);
+  const nativeCounts = { native_games: 5, routed_games: 1, shadow_games: 2, divergences: 0, unadmitted_pair_games: 4, unadmitted_pair_sum: 310, shadow_unadmitted_games: 2 };
+  const nativeLeagueRun = { ...leagueRun, run_config_hash: nativeRunConfigHash, native: nativeCounts };
   const openManifest = { ...record.manifest, format_id: sheetRegimes.open_format, format_rules_hash: hexOf("d") };
   const gameManifests = [record.manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1));
   const sheetRunConfigHash = await runConfigHash(sheetRegimesWith(() => undefined) as unknown as TrainingRunConfig);
@@ -1167,6 +1171,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     }),
     "league-run-record/damage-aware": damageRun,
     "league-run-record/sheet-regimes": sheetLeagueRun,
+    "league-run-record/native": nativeLeagueRun,
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
     "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
@@ -1318,6 +1323,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
+    "league-run-record/native-games-do-not-sum": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, routed_games: 2 })),
+    "league-run-record/native-shadow-exceeds-native": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, shadow_games: 6, routed_games: 1 })),
+    "league-run-record/native-divergences-exceed-shadow": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, divergences: 3 })),
+    "league-run-record/native-unadmitted-exceeds-native": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, unadmitted_pair_games: 6 })),
+    "league-run-record/native-shadow-unadmitted-exceeds": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, shadow_unadmitted_games: 3 })),
+    "league-run-record/native-sum-below-games": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, unadmitted_pair_sum: 3 })),
+    "league-run-record/native-sum-without-games": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, unadmitted_pair_games: 0, shadow_unadmitted_games: 0 })),
     "league-run-record/regimes-do-not-sum": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 3 })),
     "league-run-record/regimes-without-manifests": mutated(sheetLeagueRun, (r) => delete r.game_manifests),
     "league-run-record/manifests-unsorted": mutated(sheetLeagueRun, (r) => (r.game_manifests = [...gameManifests].reverse())),
@@ -1620,6 +1632,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/experiment-arm-false": nativeBackendWith(nativeBackend, false),
     "training-run-config/sheet-regimes-share-over": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_share_ppm = 1000001)),
     "training-run-config/sheet-regimes-unknown-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "oracle")),
+    "league-run-record/native-extra-field": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, other: 0 })),
+    "league-run-record/native-missing-count": mutated(nativeLeagueRun, (r) => delete (r.native as Record<string, unknown>).divergences),
+    "league-run-record/native-fractional-count": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, native_games: 4.5 })),
     "league-run-record/regimes-extra-field": mutated(sheetLeagueRun, (r) => (r.regimes = { open: 2, closed: 4, other: 0 })),
     "checkpoint-record/game-manifests-empty": recordWith((r) => (r.game_manifests = [])),
     "checkpoint-record/short-checkpoint-id": recordWith((r) => (r.checkpoint_id = "abc")),

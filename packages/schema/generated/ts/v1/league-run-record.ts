@@ -74,6 +74,7 @@ export interface LeagueRunRecord {
     open: number;
     closed: number;
   };
+  native?: NativeCounts;
 }
 /**
  * This interface was referenced by `LeagueRunRecord`'s JSON-Schema
@@ -185,4 +186,73 @@ export interface VersionManifest {
    * SHA-256 of Areneon's format rules record (ADR-007).
    */
   format_rules_hash: string;
+}
+/**
+ * Native-play counts of the generation (ADR-032, ADR-031 erratum E31.1): present only for a run whose generation.backends names a native battle backend, so every other run keeps its record bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it. Reader rules: native_games + routed_games = games, shadow_games <= native_games, divergences <= shadow_games, unadmitted_pair_games <= native_games, shadow_unadmitted_games <= min(shadow_games, unadmitted_pair_games), and unadmitted_pair_sum >= unadmitted_pair_games with 0 exactly when that is 0.
+ */
+export interface NativeCounts {
+  /**
+   * Games played on the native engine. native_games + routed_games = games.
+   */
+  native_games: number;
+  /**
+   * Games routed to the Showdown path in the same generation (an entity of a team not admitted, or the mode not native).
+   */
+  routed_games: number;
+  /**
+   * Natively played games the shadow check replayed on Showdown (at most native_games).
+   */
+  shadow_games: number;
+  /**
+   * Shadow games whose replay differed (at most shadow_games).
+   */
+  divergences: number;
+  /**
+   * Native games holding at least one listed, unadmitted pair among the starting teams (E31.1 report; at most native_games).
+   */
+  unadmitted_pair_games: number;
+  /**
+   * The sum of u over native games, u being the number of a game's starting-team pairs that are listed and unadmitted (E31.1 report; at least unadmitted_pair_games, and 0 exactly when that is 0).
+   */
+  unadmitted_pair_sum: number;
+  /**
+   * Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
+   */
+  shadow_unadmitted_games: number;
+}
+/**
+ * Where a native-backed generation played its games (ADR-032, ADR-031 erratum E31.1). Counts only; wall time and rates live in run metrics.
+ *
+ * This interface was referenced by `LeagueRunRecord`'s JSON-Schema
+ * via the `definition` "NativeCounts".
+ */
+export interface NativeCounts1 {
+  /**
+   * Games played on the native engine. native_games + routed_games = games.
+   */
+  native_games: number;
+  /**
+   * Games routed to the Showdown path in the same generation (an entity of a team not admitted, or the mode not native).
+   */
+  routed_games: number;
+  /**
+   * Natively played games the shadow check replayed on Showdown (at most native_games).
+   */
+  shadow_games: number;
+  /**
+   * Shadow games whose replay differed (at most shadow_games).
+   */
+  divergences: number;
+  /**
+   * Native games holding at least one listed, unadmitted pair among the starting teams (E31.1 report; at most native_games).
+   */
+  unadmitted_pair_games: number;
+  /**
+   * The sum of u over native games, u being the number of a game's starting-team pairs that are listed and unadmitted (E31.1 report; at least unadmitted_pair_games, and 0 exactly when that is 0).
+   */
+  unadmitted_pair_sum: number;
+  /**
+   * Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
+   */
+  shadow_unadmitted_games: number;
 }
