@@ -41,10 +41,11 @@ jobs:
       - uses: ./.github/actions/pnpm-install
       - name: the fork's pinned Rust toolchain (read from its rust-toolchain.toml, never typed here)
         id: toolchain
+        shell: bash
         run: |
           set -euo pipefail
-          channel=$(sed -n 's/^channel *= *"\([0-9.]*\)".*/\1/p' vendor/ninjask/rust-toolchain.toml)
-          test -n "$channel"
+          channel=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' vendor/ninjask/rust-toolchain.toml)
+          [[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the fork's toolchain channel is not a version number: '$channel'" >&2; exit 1; }
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
