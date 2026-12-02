@@ -6,9 +6,8 @@
 // ledger in force and the mode, so any split of the plan gives the same routes; the counts are what the run record keeps.
 //
 // Until the `damage-aware@v3` port is admitted (#1588) its games are routed with reason `scripted_actor`, and counted.
-import { routingEntities, type FormTable } from "@areneon/differential/battle";
+import { type BattleTrace, type FormTable, type PokemonSet as TraceSet, routingEntities } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
-import type { BattleTrace, PokemonSet as TraceSet } from "@areneon/schema/types/v1/battle-trace.ts";
 
 type TraceTeam = BattleTrace["teams"]["p1"];
 import { routeGame, type Standing } from "./standing.ts";
