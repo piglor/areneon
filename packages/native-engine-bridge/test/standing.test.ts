@@ -1,6 +1,6 @@
 // The native backend's standing (ADR-031 sections 3, 4, 8): routing, and what a shadow result does to the ledger, the taints, the
 // mode and the event log; every state the log reaches is a log `readBackendEvents` accepts.
-import { admissionHash, type BackendAdmission, readBackendEvents } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, backendEventHead, readBackendEvents } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
 import { adoptionBlockers, afterShadow, clearTaint, newStanding, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
 import { entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
@@ -144,13 +144,26 @@ describe("the owner and the operator", () => {
   const tainted = async () => afterShadow(history(newStanding(ledger), 1), { ...at(2), report: await reportOf(ledger, 2, 1, "differs"), entities: TEAM }).standing;
   it("clear a taint, never one that is not there", async () => {
     const s = await tainted();
-    const cleared = clearTaint(s, at(3), [1]);
+    const cleared = clearTaint(s, at(3), [1], [backendEventHead(s.events) as { seq: number; hash: string }]);
     expect(cleared.tainted).toEqual([]);
     expect(adoptionBlockers(cleared)).toEqual([]);
     expect(cleared.events.at(-1)).toMatchObject({ kind: "clear", cause: "owner_decision", generations: [1] });
-    expect(() => clearTaint(cleared, at(4), [1])).toThrow(StandingError);
-    expect(() => clearTaint(s, at(3), [])).toThrow(StandingError);
+    expect(() => clearTaint(cleared, at(4), [1], [backendEventHead(cleared.events) as { seq: number; hash: string }])).toThrow(StandingError);
+    expect(() => clearTaint(s, at(3), [], [backendEventHead(s.events) as { seq: number; hash: string }])).toThrow(StandingError);
     readBackendEvents([...cleared.events]);
+  });
+  it("refuse a clear whose chain head the owner did not journal, or that disagrees with the log", async () => {
+    const s = await tainted();
+    const head = backendEventHead(s.events) as { seq: number; hash: string };
+    expect(() => clearTaint(s, at(3), [1], [])).toThrow("journaled");
+    expect(() => clearTaint(s, at(3), [1], [{ seq: head.seq - 1, hash: head.hash }])).toThrow(StandingError);
+    expect(() => clearTaint(s, at(3), [1], [{ seq: head.seq, hash: "0".repeat(64) }])).toThrow("rollback or fork");
+    // A journaled head older than the current one is not the head of the chain being extended.
+    const first = backendEventHead(s.events.slice(0, 1)) as { seq: number; hash: string };
+    expect(() => clearTaint(s, at(3), [1], [first])).toThrow("current chain head");
+    // The cleared log's own head must be journaled before the next clear: a second clear needs the new head.
+    const cleared = clearTaint(s, at(3), [1], [head]);
+    expect(() => readBackendEvents([...cleared.events])).not.toThrow();
   });
   it("switch the mode: the owner either way, the operator only off", () => {
     const s = newStanding(ledger);
