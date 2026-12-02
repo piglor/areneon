@@ -238,7 +238,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const regression: BattleCorpus[] = [];
   if (values.regression === true) regression.push(await regressionCorpus(engine, values, repoRoot, seams, classes));
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [pair.policy_id] }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.slice(0, battles).reduce((n, b) => n + pick(b), 0);
   const report = {

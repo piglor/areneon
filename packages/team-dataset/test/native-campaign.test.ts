@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadEngine } from "@areneon/showdown-bridge";
 import { poolHash } from "../src/differential-battle.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
-import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
+import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, ledgerTier, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
 
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 const classes = readInteractionClasses(JSON.parse(readFileSync(root("config/differential/battle-interaction-classes.v1.json"), "utf8")));
@@ -128,6 +128,14 @@ describe("the provisional ledger", () => {
     expect(campaignLedger(input(all)).ledger).toEqual(ledger);
     expect(ledgerCounts(ledger)).toEqual({ entities: { listed: 2, admitted: 2, by_kind: { move: 1, species: 1 } }, pairs: { listed: 1, admitted: 1 }, revoked: 0 });
   }, 120_000);
+  it("names the tier by the battles and carries the actors' policy ids in the fresh corpus", () => {
+    expect(ledgerTier(199_999)).toBe("provisional");
+    expect(ledgerTier(200_000)).toBe("full");
+    const pair = `policy:${"a".repeat(64)}`;
+    const { ledger } = campaignLedger({ ...input(Array.from({ length: 6 }, (_, i) => fake(i)), 6), actor_mix: [pair] });
+    expect(ledger.corpora[0]?.actor_mix).toEqual([pair]);
+    expect(campaignLedger(input(Array.from({ length: 6 }, (_, i) => fake(i)), 6)).ledger.corpora[0]?.actor_mix).toBeUndefined();
+  });
   it("revokes the entities of a differing battle's item and counts its battle as not native", () => {
     const all = Array.from({ length: 20_000 }, (_, i) => (i === 7 ? fake(i, { difference: { mode: "forced", kind: "draws", step: 3, seat: null, where: "w" } }) : fake(i)));
     const { ledger, native_share_ppm } = campaignLedger(input(all));

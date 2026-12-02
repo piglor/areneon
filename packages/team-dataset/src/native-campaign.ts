@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, type Json, jcs, sha256Jcs } from "@areneon/differential";
+import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, FRESH_BATTLES, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import {
   type BattleBackend,
   type BattleCorpus,
@@ -189,6 +189,9 @@ export function auditHashes(forkDir: string): string[] {
     .sort();
 }
 
+/** The tier a corpus of this many fresh battles can claim: full from 200,000 (ADR-031 section 2), else provisional. */
+export const ledgerTier = (battles: number): "full" | "provisional" => (battles >= FRESH_BATTLES.full ? "full" : "provisional");
+
 export interface CampaignLedgerInput {
   backend: BackendIdentity;
   showdown_commit: string;
@@ -199,6 +202,8 @@ export interface CampaignLedgerInput {
   pool_hash: string;
   classes: InteractionClasses;
   audits: readonly string[];
+  /** The policy ids of the actors that played the fresh corpus, sorted and unique (the ledger's `actor_mix`): the pair's, when a pair played. */
+  actor_mix?: readonly string[];
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
   /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
@@ -220,13 +225,13 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
   const sorted = [...input.fresh].sort((a, b) => a.index - b.index).slice(0, input.battles);
   if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the shards do not hold battles 0 to ${input.battles - 1} without a gap`);
   const seed = campaignSeed(input.backend);
-  const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: input.battles }, input.classes);
+  const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: input.battles, ...(input.actor_mix === undefined ? {} : { actor_mix: [...input.actor_mix].sort() }) }, input.classes);
   for (const b of sorted) {
     input.verify(b);
     addCampaignBattle(corpus, b);
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: "provisional", audits: input.audits });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier(input.battles), audits: input.audits });
   const standing = newStanding(ledger);
   const native = sorted.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / sorted.length) };
