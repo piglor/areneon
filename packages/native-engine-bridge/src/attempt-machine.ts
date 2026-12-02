@@ -116,7 +116,7 @@ export async function runGeneration(start: Standing, generation: number, ports: 
         }
       }
     } catch (error) {
-      const cleaned: { ok: true } | { ok: false; error: unknown } = await ports.discard(generation, attempt).then(() => ({ ok: true as const }), (failure: unknown) => ({ ok: false as const, error: failure }));
+      const cleaned: { ok: true } | { ok: false; error: unknown } = await Promise.resolve().then(() => ports.discard(generation, attempt)).then(() => ({ ok: true as const }), (failure: unknown) => ({ ok: false as const, error: failure }));
       const message = cleaned.ok ? messageOf(error) : `${messageOf(error)} (and discarding the attempt failed: ${messageOf(cleaned.error)})`;
       throw new GenerationAbort(message, standing, attempts, error, !cleaned.ok);
     }

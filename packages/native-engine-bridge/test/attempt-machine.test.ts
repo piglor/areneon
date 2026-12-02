@@ -533,6 +533,17 @@ describe("a failing port is always reported with the standing and the attempts",
       expect(both.message).toBe(`${String(reason)} (and discarding the attempt failed: ${String(reason)})`);
     }
   });
+  it("reports a discard that throws synchronously in the error path", async () => {
+    const ports = tracks(() => "throws");
+    ports.discard = (() => {
+      throw new Error("sync disk failure");
+    }) as never;
+    const error = (await failure(runGeneration(newStanding(ledger), 4, ports))) as GenerationAbort;
+    expect(error).toBeInstanceOf(GenerationAbort);
+    expect(error.discard_failed).toBe(true);
+    expect(error.message).toContain("the native process died");
+    expect(error.message).toContain("sync disk failure");
+  });
   it("reports a discard of a finished attempt that rejects with null", async () => {
     const ports = tracks((attempt) => (attempt === 1 ? "differs" : "equal"));
     ports.discard = async () => Promise.reject(null);

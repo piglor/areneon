@@ -138,7 +138,7 @@ function naturalEntities(report: ShadowReport, classes: readonly { game: string;
   return hit;
 }
 
-/** `classes` must cover exactly the report's differing and reference-limit games, each once, a reference-limit game in its own class and no other game in it. */
+/** `classes` must cover exactly the report's differing and reference-limit games, each once. A reference-limit game must be class reference_limit; a differing game may be too, when its forced replay hit the limit. */
 function checkClasses(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): void {
   const limited = new Set(report.reference_limit);
   const expected = new Set([...report.differences.map((d) => d.battle_id), ...limited]);
