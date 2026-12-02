@@ -1150,6 +1150,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
+    "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
     "run-metrics/inference-divergence": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2000, sampled: 256, differing: 3, max_prior_diff_ppm: 41, target_met: true })),
     "run-metrics/inference-device": runMetricsWith((r) => {
       r.inference_divergence = { max_batch: 2, device: "cuda", decisions: 2000, sampled: 256, differing: 5, max_prior_diff_ppm: 63, target_met: true };
@@ -1648,6 +1649,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/blank-lineage": recordWith((r) => (r.lineage_id = "")),
     "checkpoint-record/no-learner-state": recordWith((r) => delete r.learner_state_hash),
     "run-metrics/extra-field": runMetricsWith((r) => (r.notes = "x")),
+    "run-metrics/tensor-audit-extra-field": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 1, mismatched: 0, ms: 1, share: 1 })),
+    "run-metrics/tensor-audit-unknown-mode": runMetricsWith((r) => (r.tensor_audit = { mode: "some", checked: 1, mismatched: 0, ms: 1 })),
     "run-metrics/inference-divergence-extra-field": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0, target_met: true, share: 1 })),
     "run-metrics/inference-device-extra-field": runMetricsWith((r) => (r.inference_device = { device: "cuda", workers: 1, device_batches: 1, cpu_batches: 0, allocation_fallbacks: 0, forced: false, seconds: 1 })),
     "run-metrics/inference-divergence-fractional": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0.5, target_met: true })),

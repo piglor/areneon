@@ -46,6 +46,7 @@ export interface RunMetrics {
    * The learner's thread count, as the run config names it.
    */
   threads: number;
+  tensor_audit?: TensorAudit;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -216,4 +217,16 @@ export interface InferenceDevice {
   cpu_batches: Count;
   allocation_fallbacks: Count;
   forced: boolean;
+}
+/**
+ * The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A diagnostic outside every hash.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "TensorAudit".
+ */
+export interface TensorAudit {
+  mode: "full" | "sampled";
+  checked: Count;
+  mismatched: Count;
+  ms: Count;
 }

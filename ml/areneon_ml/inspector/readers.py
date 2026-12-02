@@ -20,6 +20,7 @@ from areneon_ml.loop.sheet_counts import SheetCounts, SheetCountsError, read_she
 HEX64 = re.compile(r"[0-9a-f]{64}")
 SEED = re.compile(r"sodium,[0-9a-f]{32}")
 SEATS = ("p1", "p2")
+ENGINES = ("showdown", "native")
 
 #: Closed key sets of the loop's files: (required, optional).
 PLAN_KEYS = (
@@ -29,7 +30,7 @@ PLAN_KEYS = (
 BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
-    frozenset({"forfeit", "feature_belief", "sheet"}),
+    frozenset({"forfeit", "feature_belief", "sheet", "engine"}),
 )
 BELIEF_KEYS = (
     frozenset({"decisions", "worlds_sampled", "redraws", "contradicted_worlds", "fallbacks"}),
@@ -156,6 +157,8 @@ class GameRow:
     forfeit: Forfeit | None
     #: The opponent sheet block counts of the game (only a pair that reads ``opponent_sheet``).
     sheet: SheetCounts | None = None
+    #: The engine that played the game (ADR-031 section 4); only a native generation says.
+    engine: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +213,14 @@ def read_plan(raw: object) -> tuple[PlanEntry, ...]:
     return tuple(entries)
 
 
+def _read_engine(row: dict[str, Any], what: str) -> str | None:
+    """The optional `engine` of a game row: showdown or native (ADR-031 section 4)."""
+    engine = row.get("engine")
+    if "engine" in row and engine not in ENGINES:
+        raise InspectError(f"{what} engine is not showdown or native")
+    return None if engine is None else str(engine)
+
+
 def _read_game(item: object, index: int) -> GameRow:
     what = f"generation.json game {index}"
     row = closed(item, GAME_KEYS, what)
@@ -250,6 +261,7 @@ def _read_game(item: object, index: int) -> GameRow:
             sheet = read_sheet_counts(row["sheet"], f"{what} sheet")
         except SheetCountsError as exc:
             raise InspectError(str(exc)) from exc
+    engine = _read_engine(row, what)
     return GameRow(
         index,
         text(row["seed"], f"{what} seed"),
@@ -259,6 +271,7 @@ def _read_game(item: object, index: int) -> GameRow:
         integer(row["turns"], f"{what} turns"),
         forfeit,
         sheet,
+        engine,
     )
 
 
