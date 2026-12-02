@@ -96,6 +96,7 @@ export { EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSourc
 export {
   NativeRecordError,
   nativeEpisodeSource,
+  nativeSeatEpisodes,
   type NativeGameRecord,
   type NativePool,
 } from "./native-episode.ts";
