@@ -408,7 +408,13 @@ export async function runGenerationCli(
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || features !== undefined || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no feature set, opponent sheet or search labels yet");
-      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")) });
+      const summaryPath = values["native-summary"];
+      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")) }).catch((error: unknown) => {
+        // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
+        const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
+        if (summary?.aborted === true) writeFileSync(summaryPath, `${jcs(summary as unknown as Json)}\n`);
+        throw error;
+      });
       writeFileSync(values["native-summary"], `${jcs(ran.summary as Json)}\n`);
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
       return 0;

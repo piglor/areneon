@@ -13,7 +13,7 @@ import { actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, ty
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
-import { playNativeGeneration } from "../src/native-generation.ts";
+import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 
 const engine = loadEngine();
@@ -134,7 +134,42 @@ describe("a generation played with the native backend", () => {
     expect(generation.forfeit_causes).toEqual({ crash: 1 });
     const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { forfeits: number; played: number; native: { native_games: number } };
     expect(record.forfeits).toBe(1);
-    expect(record.native.native_games).toBeGreaterThan(0);
+    // The routing decides what counts as native: a forfeited native game is still a routed one, and the shadow only checks the games played to an end.
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const routed = Math.ceil(plan.length / 2);
+    const counts = record.native as unknown as Record<string, number>;
+    const n = (key: string): number => counts[key] as number;
+    expect(n("native_games")).toBe(routed);
+    expect(n("routed_games")).toBe(plan.length - routed);
+    expect(n("shadow_games")).toBeLessThanOrEqual(routed - 1);
+    expect(n("shadow_unadmitted_games")).toBeLessThanOrEqual(n("shadow_games"));
+    expect(n("unadmitted_pair_games")).toBeLessThanOrEqual(n("native_games"));
+  }, 300_000);
+
+  it("hands back the events of an aborted generation: a canary, then a failed discard", async () => {
+    const out = join(dir, "abort-canary");
+    mkdirSync(out, { recursive: true });
+    const backend = standIn(() => false);
+    const forget = (): void => {
+      throw new Error("the backend would not forget");
+    };
+    const failing = { ...backend, forget } as NativeBackend;
+    const error = (await playNativeGeneration(input(out, newStanding(ledger), failing, { audit: { mode: "full", digest: async () => "0".repeat(64) } })).catch((e: unknown) => e)) as NativeGenerationAborted;
+    expect(error).toBeInstanceOf(NativeGenerationAborted);
+    expect(error.summary.aborted).toBe(true);
+    expect(error.summary.discard_failed).toBe(true);
+    expect(error.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
+    expect(error.standing.mode).toBe("showdown");
+  }, 300_000);
+
+  it("hands back the revocations of a generation that was not committed within its attempts", async () => {
+    const out = join(dir, "abort-exhausted");
+    mkdirSync(out, { recursive: true });
+    const error = (await playNativeGeneration(input(out, newStanding(ledger), standIn(() => true), { max_attempts: 1 })).catch((e: unknown) => e)) as NativeGenerationAborted;
+    expect(error).toBeInstanceOf(NativeGenerationAborted);
+    expect(error.summary.discard_failed).toBe(false);
+    expect(error.summary.events.map((e) => e.kind)).toEqual(["ledger"]);
+    expect(error.standing.ledger.revoked.length).toBeGreaterThan(0);
   }, 300_000);
 
   it("refuses an audit without its digest or a sampled audit without a stride", async () => {

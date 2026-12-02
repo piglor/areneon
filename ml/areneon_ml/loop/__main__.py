@@ -230,6 +230,13 @@ def _add_run(commands: Any) -> None:
         "version, tier and routing must be what the config says (ADR-031 erratum E31.1)",
     )
     run.add_argument(
+        "--journaled-heads",
+        type=Path,
+        default=None,
+        help="the chain heads ({seq, hash} list, JSON) the owner journaled outside the run: "
+        "required once the run log holds an owner clear of tainted generations",
+    )
+    run.add_argument(
         "--load-processes",
         type=_workers,
         default=1,
@@ -866,7 +873,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
                 "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
             )
         native = NativeRun(
-            load_backend_ledger(config, args.backend_ledger, pin), routing_of(config) or {}
+            load_backend_ledger(config, args.backend_ledger, pin),
+            routing_of(config) or {},
+            args.journaled_heads,
         )
     else:
         native = None

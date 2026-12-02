@@ -16,8 +16,14 @@ from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
-from areneon_ml.loop.native_run import HISTORY, NativeRun, routed_policy_id_of
-from areneon_ml.loop.play import PlayRequest
+from areneon_ml.loop.native_run import (
+    HISTORY,
+    NativeRun,
+    NativeStandingError,
+    routed_policy_id_of,
+    standing_state,
+)
+from areneon_ml.loop.play import PlayError, PlayRequest
 
 from tests.ml.loop.support import FakePlayer, Killed, killer, make_loop
 
@@ -131,3 +137,100 @@ def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:
     assert re.fullmatch(r"policy:[0-9a-f]{64}", routed)
     assert routed != pair
     assert routed == routed_policy_id_of(pair)
+
+
+class AbortingPlayer(NativePlayer):
+    """A play script whose generation 1 does not commit (a canary halt): it writes the aborted
+    summary with the events it wrote, and fails."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.abort_events: list[dict[str, Any]] = []
+
+    def play(self, request: PlayRequest) -> None:
+        native = request.native
+        assert native is not None
+        if request.generation != 1 or self.abort_events:
+            return super().play(request)
+        state = json.loads(native.state_path.read_text())
+        self.states.append(state)
+        self.abort_events = [
+            next_event(
+                state["events"], 1, kind="mode", cause="canary_failure", backend_mode="showdown"
+            )
+        ]
+        layout.write_json(
+            native.summary_path,
+            {
+                "aborted": True,
+                "message": "x",
+                "committed_attempt": None,
+                "attempts": [],
+                "events": self.abort_events,
+                "discard_failed": False,
+            },
+        )
+        raise PlayError("the generation did not commit")
+
+
+def test_the_events_of_an_aborted_generation_outlive_it(tmp_path: Path) -> None:
+    player = AbortingPlayer()
+    with pytest.raises(PlayError):
+        loop(tmp_path, player).run(1)
+    # The canary halt is in the run log although nothing committed.
+    assert [e["kind"] for e in read_run_log(tmp_path)][:1] == ["mode"]
+    assert (layout.latest_complete(tmp_path) or object()).generation == 0  # type: ignore[attr-defined]
+    # The resume is handed the halt.
+    loop(tmp_path, player).run(1)
+    assert [e["kind"] for e in player.states[-1]["events"]] == ["mode"]
+
+
+def test_an_aborted_summary_a_crash_kept_unappended_is_appended_at_the_resume(
+    tmp_path: Path,
+) -> None:
+    player = AbortingPlayer()
+    layout.ensure_run_dirs(tmp_path)
+    directory = tmp_path / "native"
+    directory.mkdir()
+    event = next_event([], 1, kind="mode", cause="canary_failure", backend_mode="showdown")
+    layout.write_json(directory / ".summary-g000001.json", {"aborted": True, "events": [event]})
+    player.abort_events = [event]  # so this player plays generation 1 normally
+    loop(tmp_path, player).run(1)
+    assert [e["kind"] for e in read_run_log(tmp_path)][:1] == ["mode"]
+
+
+def test_stale_scratch_files_are_removed_at_the_resume(tmp_path: Path) -> None:
+    directory = tmp_path / "native"
+    directory.mkdir(parents=True)
+    (directory / ".state-g000007.json").write_text("{}")
+    (directory / ".summary-g000007.json").write_text("{}")
+    loop(tmp_path, NativePlayer()).run(0)
+    assert not list(directory.glob(".*-g*.json"))
+
+
+def test_a_torn_tail_of_the_run_log_is_cut_and_the_append_completes(tmp_path: Path) -> None:
+    with pytest.raises(Killed):
+        loop(tmp_path, NativePlayer(), killer(1, "committed")).run(1)
+    staged = (layout.generation_dir(tmp_path, 1) / STAGED).read_text()
+    # The append was killed half way through the line.
+    (tmp_path / EVENT_LOG).write_text(staged[: len(staged) // 2])
+    loop(tmp_path, NativePlayer()).run(1)
+    assert (tmp_path / EVENT_LOG).read_text() == staged
+
+
+def test_a_run_log_with_an_owner_clear_needs_its_journaled_heads(tmp_path: Path) -> None:
+    taint = next_event([], 2, kind="taint", cause="shadow_difference", generations=[1])
+    clear = next_event([taint], 3, kind="clear", cause="owner_decision", generations=[1])
+    (tmp_path / EVENT_LOG).write_text("".join(jcs(e).decode() + "\n" for e in (taint, clear)))
+    native = NativeRun(ledger={}, routing={})
+    with pytest.raises(NativeStandingError, match="journaled"):
+        standing_state(native, tmp_path, 1)
+    heads = tmp_path / "heads.json"
+    heads.write_text(json.dumps([{"seq": 1, "hash": line_hash(clear)}]))
+    with_heads = NativeRun(ledger={}, routing={}, journaled_heads=heads)
+    assert standing_state(with_heads, tmp_path, 1)["journaled"] == [
+        {"seq": 1, "hash": line_hash(clear)}
+    ]
+    # A run with no clear needs none.
+    (tmp_path / EVENT_LOG).write_text(jcs(taint).decode() + "\n")
+    assert standing_state(native, tmp_path, 1)["journaled"] == []

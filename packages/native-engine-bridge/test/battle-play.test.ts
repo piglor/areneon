@@ -5,7 +5,7 @@ import { runShadow } from "../src/index.ts";
 import { teamEntities } from "@areneon/differential/battle";
 import { classes, ledgerOf } from "./shadow-support.ts";
 import type { BattleBackend } from "@areneon/differential/battle";
-import { ForfeitSignal, actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { ForfeitSignal, loadRandomCorpus, pendingFirstActor, RANDOM_MAX_TURNS, UNAVAILABLE_DIR, actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +52,7 @@ describe("a game played on a battle backend", () => {
     const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: stall, p2: stall }, maxTurns: 2 });
     expect(played.record?.channels).toEqual(reference.channels);
     expect(played.record?.winner).toBe(reference.winner);
+    expect(played.record?.choices).toEqual(reference.choices.map(({ player, request_seq, choice, refused }) => ({ player, request_seq, choice, ...(refused === undefined ? {} : { refused }) })));
   }, 120_000);
 
   it("ends a game whose seat forfeits as a scored loss with its cause, and plays no further", async () => {
@@ -64,11 +65,47 @@ describe("a game played on a battle backend", () => {
     expect(played.forfeit).toMatchObject({ loser: "p1", cause: "latency_overrun", request_seq: 2, detail: "too slow", winner: "p2" });
   }, 120_000);
 
-  it("refuses a candidate list that is not the enumerator's, a refused start and a seat that forfeits", async () => {
+  it("refuses a candidate list that is not the enumerator's and a refused start", async () => {
     const real = backend();
     const lying: BattleBackend = { ...real, start: (b) => real.start(b).map((r) => (r.ok && r.result.output.requests.p1[0]?.mask !== undefined ? { ...r, result: { ...r.result, output: { ...r.result.output, requests: { ...r.result.output.requests, p1: r.result.output.requests.p1.map((q) => ({ ...q, mask: q.mask?.slice(1) })) } } } } : r)) as never };
     const input = { engine, format_id: GOLDEN_FORMAT, seed: "sodium,0000000000000000000000000000000c", teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300, battle_id: "game-3" };
     await expect(playBackendGame({ ...input, backend: lying })).rejects.toThrow(/candidate list/);
     await expect(playBackendGame({ ...input, backend: { ...real, start: () => [{ ok: false, error: new Error("x") }] } as never })).rejects.toThrow(/did not start/);
+  }, 120_000);
+  it("plays pending-first seats through refusals on both seats, equal to the runner (the unavailable corpus)", async () => {
+    let refusals = 0;
+    for (const [i, battle] of loadRandomCorpus(UNAVAILABLE_DIR).entries()) {
+      const actors = () => ({ p1: pendingFirstActor(battle.actor_seeds.p1), p2: pendingFirstActor(battle.actor_seeds.p2) });
+      const played = await playBackendGame({ engine, backend: backend(), battle_id: `u-${i}`, format_id: GOLDEN_FORMAT, seed: battle.seed, teams: battle.teams, actors: actors(), plan_index: i, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: RANDOM_MAX_TURNS });
+      const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed: battle.seed, teams: battle.teams, actors: actors(), maxTurns: RANDOM_MAX_TURNS });
+      expect(played.record?.channels).toEqual(reference.channels);
+      expect(played.record?.choices).toEqual(reference.choices.map(({ player, request_seq, choice, refused }) => ({ player, request_seq, choice, ...(refused === undefined ? {} : { refused }) })));
+      refusals += reference.choices.filter((c) => c.refused !== undefined).length;
+    }
+    expect(refusals).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("releases the game's handle on a forfeit and on a throw", async () => {
+    const released: unknown[] = [];
+    const spy = (): BattleBackend => ({ ...backend(), release: (h: unknown[]) => { released.push(...h); } }) as never;
+    const base = { engine, format_id: GOLDEN_FORMAT, seed: "sodium,0000000000000000000000000000000e", teams: teams(0, 1), plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 };
+    const quits: Actor = () => { throw new ForfeitSignal("crash", "x"); };
+    await playBackendGame({ ...base, backend: spy(), battle_id: "r-1", actors: { p1: quits, p2: first } });
+    expect(released.length).toBe(1);
+    const broken: Actor = () => { throw new Error("defect"); };
+    await expect(playBackendGame({ ...base, backend: spy(), battle_id: "r-2", actors: { p1: broken, p2: first } })).rejects.toThrow(/defect/);
+    expect(released.length).toBe(2);
+  }, 120_000);
+
+  it("aborts on an error that is not a revealed Unavailable choice, on either seat's channel", async () => {
+    const base = { engine, format_id: GOLDEN_FORMAT, seed: "sodium,0000000000000000000000000000000f", teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 };
+    const inject = (seat: "p1" | "p2", text: string): BattleBackend => {
+      const real = backend();
+      let calls = 0;
+      return { ...real, step: (b: Parameters<BattleBackend["step"]>[0]) => real.step(b).map((r) => (r.ok && ++calls === 1 ? { ...r, result: { ...r.result, channels: { ...r.result.channels, [seat]: [...r.result.channels[seat], `|error|${text}`] } } } : r)) } as never;
+    };
+    await expect(playBackendGame({ ...base, backend: inject("p1", "[Invalid choice] nope"), battle_id: "e-1" })).rejects.toThrow(/refused a choice/);
+    await expect(playBackendGame({ ...base, backend: inject("p1", "[Unavailable choice] x"), battle_id: "e-2" })).rejects.toThrow(/refused a choice/);
+    await expect(playBackendGame({ ...base, backend: inject("p2", "[Unavailable choice] x"), battle_id: "e-3" })).rejects.toThrow(/refused a choice/);
   }, 120_000);
 });

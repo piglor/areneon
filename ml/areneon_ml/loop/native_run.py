@@ -15,6 +15,7 @@ the run-metrics record.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,12 @@ from typing import Any
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import read_run_log
+from areneon_ml.loop.backend_events import append_aborted, read_run_log
+
+
+class NativeStandingError(ValueError):
+    """The standing for a native generation cannot be built from what the run has."""
+
 
 HISTORY = "native-history.json"
 SUMMARY_DIR = "native"
@@ -35,6 +41,9 @@ class NativeRun:
 
     ledger: dict[str, Any]
     routing: dict[str, Any]
+    #: The chain heads the owner journaled OUTSIDE the run (``--journaled-heads``): a JSON list of
+    #: ``{seq, hash}``. A run whose log holds an owner ``clear`` cannot resume without them.
+    journaled_heads: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -65,17 +74,53 @@ def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, A
     return found
 
 
+def journaled_heads(native: NativeRun, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The heads the owner journaled (``--journaled-heads``): needed once the log holds a clear."""
+    if native.journaled_heads is None:
+        if any(event["kind"] == "clear" for event in events):
+            raise NativeStandingError(
+                "the run log holds an owner clear: give --journaled-heads, "
+                "the file of chain heads ({seq, hash} list) the owner journaled outside the run"
+            )
+        return []
+    heads = json.loads(native.journaled_heads.read_text(encoding="utf-8"))
+    if not isinstance(heads, list):
+        raise NativeStandingError("--journaled-heads must hold a list of {seq, hash} heads")
+    return heads  # type: ignore[no-any-return]
+
+
+def recover_aborted(run_dir: Path) -> int:
+    """At a resume: append the events an aborted generation's summary holds and the log lacks
+    (a crash between the failed play and the append), then drop every scratch file of the
+    native directory. Needs the run lock."""
+    directory = summary_dir(run_dir)
+    if not directory.is_dir():
+        return 0
+    added = 0
+    for path in sorted(directory.glob(".summary-g*.json")):
+        try:
+            summary = layout.read_json(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(summary, dict) and summary.get("aborted") is True:
+            added += append_aborted(run_dir, summary.get("events", []))
+    for scratch in directory.glob(".*-g*.json"):
+        scratch.unlink()
+    return added
+
+
 def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dict[str, Any]:
     """The JSON the play script resumes its standing from."""
+    events = read_run_log(run_dir)
     committed_generations = [
         g for g in range(1, last_committed + 1) if layout.generation_dir(run_dir, g).is_dir()
     ]
     return {
         "ledger": native.ledger,
         "routing": native.routing,
-        "events": read_run_log(run_dir),
+        "events": events,
         "committed": committed_history(run_dir, committed_generations),
-        "journaled": [],
+        "journaled": journaled_heads(native, events),
         "last_committed": max(committed_generations, default=0),
     }
 

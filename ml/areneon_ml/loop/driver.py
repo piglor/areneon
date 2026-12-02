@@ -70,6 +70,8 @@ from areneon_ml.loop.native_run import (
     HISTORY,
     NativeRequest,
     NativeRun,
+    NativeStandingError,
+    recover_aborted,
     routed_policy_id_of,
     standing_state,
     summary_dir,
@@ -315,6 +317,9 @@ class Loop:
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
         if self.native is not None:
+            # Events an aborted generation wrote (a canary halt, revocations) that a crash kept out
+            # the run log; this also drops the scratch files of a killed play.
+            recover_aborted(self.run_dir)
             # Events a committed generation staged and a crash kept out of the run log.
             reconcile_run(
                 self.run_dir,
@@ -554,16 +559,23 @@ class Loop:
         """Play the generation into ``work``; a native run's summary, staged, else None."""
         generation = previous.generation + 1
         request = self._native_request(generation, pair, previous.generation)
-        self.player.play(
-            PlayRequest(
-                generation,
-                pair,
-                previous.checkpoints["preview"],
-                previous.checkpoints["battle"],
-                work,
-                request,
+        try:
+            self.player.play(
+                PlayRequest(
+                    generation,
+                    pair,
+                    previous.checkpoints["preview"],
+                    previous.checkpoints["battle"],
+                    work,
+                    request,
+                )
             )
-        )
+        except Exception:
+            # A generation that did not commit still leaves its events: a canary halt must survive.
+            if request is not None:
+                assert_run_lock_held(self.run_dir)
+                recover_aborted(self.run_dir)
+            raise
         return self._stage_native(work, request)
 
     def _native_request(
@@ -575,9 +587,11 @@ class Loop:
         directory = summary_dir(self.run_dir)
         directory.mkdir(exist_ok=True)
         state_path = directory / f".state-g{generation:06d}.json"
-        layout.write_atomic(
-            state_path, jcs(standing_state(self.native, self.run_dir, last_committed)) + b"\n"
-        )
+        try:
+            standing = standing_state(self.native, self.run_dir, last_committed)
+        except NativeStandingError as error:
+            raise LoopError(str(error)) from error
+        layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
             state_path, directory / f".summary-g{generation:06d}.json", routed_policy_id_of(pair)
         )

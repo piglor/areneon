@@ -9,7 +9,7 @@
 // recorded steps align with a Showdown replay's.
 import type { Action, BattleBackend, BattleStartInput, BattleStepOutput, MaskEntry, Seat, StepRequest } from "@areneon/differential/battle";
 import { SEATS } from "@areneon/differential/battle";
-import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, type NativeForfeit, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash } from "@areneon/showdown-bridge";
+import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, judgeSubmission, type NativeForfeit, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash } from "@areneon/showdown-bridge";
 
 export class NativePlayError extends Error {
   override name = "NativePlayError";
@@ -71,6 +71,8 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
   let capped = false;
   const lost: { forfeit?: NativeForfeit } = {};
   const held = new Map<Seat, Action>();
+  // Each seat's last submission and whether it was a pending candidate, kept across rounds: a refusal can be read a round after the answer.
+  const submitted = new Map<Seat, { entry: NativeGameRecord["choices"][number]; pending: boolean }>();
 
   const take = (out: BattleStepOutput): void => {
     for (const s of SEATS) {
@@ -138,7 +140,9 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
       if (lost.forfeit !== undefined) break;
       asked.forEach(({ seat, request }, i) => {
         const choice = answers[i] as string;
-        choices.push({ player: seat, request_seq: request.request_seq, choice });
+        const entry = { player: seat, request_seq: request.request_seq, choice };
+        choices.push(entry);
+        submitted.set(seat, { entry, pending: (request.legal?.pending ?? []).includes(choice) });
         held.set(seat, { kind: "choice", seat, choice });
       });
       // The seats' answers in seat order; one that a refusal's new step left unsent waits for the next round.
@@ -153,16 +157,17 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
         if (settled?.ok !== true) throw new NativePlayError("the native engine refused a step");
         parts.push(settled.result);
         // A refused pending candidate: the engine says so in the seat's own lines and sends a new request, as the runner records it.
-        if (action.kind === "choice") {
-          for (const line of settled.result.channels[action.seat]) {
+        // Only a revealed [Unavailable choice] to a pending submission is that; any other error, or one on the other seat's channel, aborts.
+        for (const seat of SEATS) {
+          for (const line of settled.result.channels[seat]) {
             if (!line.startsWith(ERROR)) continue;
-            const entry = [...choices].reverse().find((c) => c.player === action.seat);
-            if (entry === undefined || !(asked.find((a) => a.seat === action.seat)?.request.legal?.pending ?? []).includes(entry.choice)) {
-              throw new NativePlayError("the native engine refused a choice it listed as legal");
-            }
-            entry.refused = line.slice(ERROR.length);
+            const text = line.slice(ERROR.length);
+            const sent = action.kind === "choice" && action.seat === seat ? submitted.get(seat) : undefined;
+            if (sent === undefined || !sent.pending || !judgeSubmission(sent.entry.choice, text).revealed) throw new NativePlayError("the native engine refused a choice it listed as legal");
+            sent.entry.refused = text;
           }
         }
+        if (action.kind === "choice") submitted.delete(action.seat);
         if (closes(settled.result)) break;
       }
       output = merge(parts);
