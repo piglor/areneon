@@ -126,12 +126,29 @@ export const nextAttempt = (standing: Standing, generation: number): number => s
 function naturalEntities(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): Set<string> {
   const taints = new Set(classes.filter((c) => consequenceOf(c.class).taint).map((c) => c.game));
   const hit = new Set<string>();
-  // The corpus lists the natural games' differences first, in the report's order, then the reference-limit items.
+  // The corpus lists the natural games' differences first, in the report's order, then one item per reference-limit game.
+  const items = report.tally.differences;
+  const limited = report.reference_limit.length;
+  if (items.length !== report.differences.length + limited) throw new StandingError("the tally's differences do not line up with the report's differences and reference-limit games");
+  if (items.some((item, index) => (item.field === REFERENCE_LIMIT) !== (index >= report.differences.length))) throw new StandingError("the tally's reference-limit items are not the tail of its differences");
   report.differences.forEach((difference, index) => {
     if (!taints.has(difference.battle_id)) return;
-    for (const id of report.tally.differences[index]?.entities ?? []) hit.add(id);
+    for (const id of (items[index] as { entities: string[] }).entities) hit.add(id);
   });
   return hit;
+}
+
+/** `classes` must cover exactly the report's differing and reference-limit games, each once, a reference-limit game in its own class and no other game in it. */
+function checkClasses(report: ShadowReport, classes: readonly { game: string; class: DifferenceClass }[]): void {
+  const limited = new Set(report.reference_limit);
+  const expected = new Set([...report.differences.map((d) => d.battle_id), ...limited]);
+  const seen = new Set<string>();
+  for (const { game, class: cls } of classes) {
+    if (!expected.has(game) || seen.has(game)) throw new StandingError("classes name exactly the differing and reference-limit games, each once");
+    if (limited.has(game) && cls !== "reference_limit") throw new StandingError("a game the shadow could not replay is class reference_limit");
+    seen.add(game);
+  }
+  if (seen.size !== expected.size) throw new StandingError("classes name exactly the differing and reference-limit games, each once");
 }
 
 /** The standing and decision after an attempt's shadow check; `shadowed.attempt` must be `nextAttempt` (else a `StandingError`). */
@@ -147,6 +164,7 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
   const found = report as ShadowReport;
   const mismatch = found.tally.count_mismatches > 0;
   if (shadowed.classes === undefined && found.reference_limit.length > 0) throw new StandingError("classes are required when the report holds reference-limit games");
+  if (shadowed.classes !== undefined) checkClasses(found, shadowed.classes);
   const classes = shadowed.classes ?? [...new Set(found.differences.map((d) => d.battle_id))].map((game) => ({ game, class: "logic" as DifferenceClass }));
   const natural = mismatch || classes.some((c) => consequenceOf(c.class).counts_for_fallback);
   const ledger = withCorpus(standing.ledger, found.tally);
@@ -223,7 +241,7 @@ export const adoptionBlockers = (standing: Standing): readonly number[] => stand
 export function restoreHistory(standing: Standing, committed: readonly { generation: number; entities: readonly string[] }[]): Standing {
   let previous = 0;
   for (const { generation, entities } of committed) {
-    if (!Number.isInteger(generation) || generation <= previous) throw new StandingError("the committed generations are ascending, unique and at least 1");
+    if (!Number.isSafeInteger(generation) || generation <= previous) throw new StandingError("the committed generations are ascending, unique and at least 1");
     previous = generation;
     if (entities.length === 0 || entities.some((id, i) => i > 0 && (entities[i - 1] as string) >= id)) throw new StandingError("a generation's entities are sorted, unique and not empty");
   }

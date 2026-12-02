@@ -67,10 +67,12 @@ const lastAt = (standing: Standing): number => standing.events.reduce((last, e) 
 /** The time of the next event: the clock's reading, which must be an integer and not before the log's last event. */
 const stamp = (ports: GenerationPorts, standing: Standing): number => {
   const now = ports.now();
-  if (!Number.isInteger(now) || now < 0) throw new StandingError("the clock reads a non-negative integer of seconds");
+  if (!Number.isSafeInteger(now) || now < 0) throw new StandingError("the clock reads a non-negative integer of seconds");
   if (now < lastAt(standing)) throw new StandingError("the clock went back before the log's last event");
   return now;
 };
+/** The words of whatever a port rejected with: an Error's message, else the value as a string (null and undefined included). */
+const messageOf = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure));
 const entitiesOfGames = (games: readonly { entities: readonly string[] }[]): string[] => [...new Set(games.flatMap((g) => g.entities))].sort();
 
 /**
@@ -79,13 +81,19 @@ const entitiesOfGames = (games: readonly { entities: readonly string[] }[]): str
  */
 export async function runGeneration(start: Standing, generation: number, ports: GenerationPorts, options: { max_attempts?: number; last_committed?: number } = {}): Promise<GenerationResult> {
   const max = options.max_attempts ?? DEFAULT_MAX_ATTEMPTS;
-  if (!Number.isInteger(max) || max < 1) throw new StandingError("max_attempts is an integer of at least 1");
-  // Showdown generations leave no history: the log's events and the caller's `last_committed` name them.
-  // `last_committed` is the driver's own list of committed generations (Showdown ones included) and is authoritative; without it the
-  // history and the log's events stand in, so a generation the log names is never played again by mistake.
+  if (!Number.isSafeInteger(max) || max < 1) throw new StandingError("max_attempts is an integer of at least 1");
+  // Showdown generations leave no history: the log's events and the caller's `last_committed` name them. Event generations are
+  // monotonic, so every generation below the highest one in the log is committed (the highest may still be in progress); the
+  // caller's `last_committed` may say the highest is committed too, but never less than the history or the log show.
   const historyMax = start.history.reduce((last, h) => Math.max(last, h.generation), 0);
-  const committed = Math.max(historyMax, options.last_committed ?? start.events.reduce((last, e) => Math.max(last, e.generation), 0));
-  if (!Number.isInteger(generation) || generation <= committed) throw new StandingError("the generation is an integer after the last committed generation");
+  const eventsMax = start.events.reduce((last, e) => Math.max(last, e.generation), 0);
+  const last = options.last_committed;
+  if (last !== undefined) {
+    if (!Number.isSafeInteger(last) || last < 0) throw new StandingError("last_committed is a non-negative safe integer");
+    if (last < historyMax || (eventsMax > 0 && last < eventsMax - 1)) throw new StandingError("last_committed is below a generation the log shows committed");
+  }
+  const committed = Math.max(historyMax, eventsMax - 1, last ?? eventsMax);
+  if (!Number.isSafeInteger(generation) || generation <= committed) throw new StandingError("the generation is an integer after the last committed generation");
   const shadow = ports.shadow ?? runShadow;
   let standing = start;
   const attempts: AttemptRecord[] = [];
@@ -100,7 +108,7 @@ export async function runGeneration(start: Standing, generation: number, ports: 
       } else {
         const report = await shadow({ ...input, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
         const classes = report === null || (report.differences.length === 0 && report.reference_limit.length === 0) ? [] : await classifyDifferences(report, (game) => ports.forced(game));
-        const out = afterShadow(standing, { generation, attempt, at: stamp(ports, standing), report, entities: entitiesOfGames(input.games), classes });
+        const out = afterShadow(standing, { generation, attempt, get at() { return stamp(ports, standing); }, report, entities: entitiesOfGames(input.games), classes });
         standing = out.standing;
         attempts.push({ attempt, classes, decision: out.decision, canary_failed: false });
         if (out.decision.kind === "commit") {
@@ -108,14 +116,14 @@ export async function runGeneration(start: Standing, generation: number, ports: 
         }
       }
     } catch (error) {
-      const cleaned = await ports.discard(generation, attempt).then(() => null, (failure: unknown) => failure as Error);
-      const message = cleaned === null ? (error as Error).message : `${(error as Error).message} (and discarding the attempt failed: ${cleaned.message})`;
-      throw new GenerationAbort(message, standing, attempts, error, cleaned !== null);
+      const cleaned: { ok: true } | { ok: false; error: unknown } = await ports.discard(generation, attempt).then(() => ({ ok: true as const }), (failure: unknown) => ({ ok: false as const, error: failure }));
+      const message = cleaned.ok ? messageOf(error) : `${messageOf(error)} (and discarding the attempt failed: ${messageOf(cleaned.error)})`;
+      throw new GenerationAbort(message, standing, attempts, error, !cleaned.ok);
     }
     try {
       await ports.discard(generation, attempt);
     } catch (error) {
-      throw new GenerationAbort((error as Error).message, standing, attempts, error, true);
+      throw new GenerationAbort(messageOf(error), standing, attempts, error, true);
     }
     if (attempts.length >= max) throw new GenerationAbort(`the generation was not committed within ${max} attempts`, standing, attempts);
   }
@@ -151,10 +159,10 @@ export function resumeStanding(input: ResumeInput): Standing {
   return standingly(() => {
     const events = readBackendEvents(structuredClone([...input.events]));
     checkClearHeads(events, input.journaled);
-    const ledger = structuredClone(input.ledger);
     const last = events.filter((e) => e.kind === "ledger").at(-1);
-    readBackendAdmission(ledger, { showdown_commit: ledger.showdown_commit });
+    const ledger = readBackendAdmission(structuredClone(input.ledger), { showdown_commit: input.ledger.showdown_commit });
     if (input.initial_mode !== undefined && input.initial_mode !== "native" && input.initial_mode !== "showdown") throw new StandingError("initial_mode is native or showdown");
+    if (typeof input.routing.experiment_arm !== "boolean") throw new StandingError("experiment_arm is a boolean");
     if (input.routing.routing_format !== 1 && input.routing.routing_format !== 2) throw new StandingError("routing_format is 1 or 2");
     if (last !== undefined && last.admission_hash !== admissionHash(ledger)) throw new StandingError("the log's last ledger event is not the ledger in force");
     const mode = events.filter((e) => e.kind === "mode").at(-1)?.backend_mode ?? input.initial_mode ?? "native";
@@ -166,7 +174,7 @@ export function resumeStanding(input: ResumeInput): Standing {
       }
     }
     const differing = [...new Set(events.filter((e) => e.kind === "ledger" && e.cause === "shadow_difference").map((e) => e.generation))].sort((a, b) => a - b);
-    const base = { ...newStanding(ledger, mode as Mode, structuredClone(input.routing)), events, tainted: [...tainted].sort((a, b) => a - b), differing };
+    const base = { ...newStanding(ledger, mode, structuredClone(input.routing)), events, tainted: [...tainted].sort((a, b) => a - b), differing };
     return restoreHistory(base, structuredClone([...input.committed]));
   });
 }

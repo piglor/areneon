@@ -340,7 +340,7 @@ describe("time", () => {
     let clock = 1_800_000_100;
     const first = await runGeneration(newStanding(ledger), 3, { ...ports, now: () => clock });
     clock = 1_800_000_050; // the clock went back
-    const error = await failure(runGeneration(first.standing, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")) && { ...ports, now: () => clock }));
+    const error = await failure(runGeneration(first.standing, 4, { ...tracks((attempt) => (attempt === 1 ? "differs" : "equal"), undefined, () => "other"), now: () => clock }));
     expect(error).toBeInstanceOf(StandingError);
     expect(error.message).toBe("the clock went back before the log's last event");
   });
@@ -397,7 +397,7 @@ describe("resuming a run", () => {
     const resumed = resumeStanding(input(error.standing));
     expect(nextAttempt(resumed, 4)).toBe(2);
     expect(admissionHash(resumed.ledger)).toBe(admissionHash(error.standing.ledger));
-    const out = await runGeneration(resumed, 4, tracks(() => "equal"), { last_committed: 0 });
+    const out = await runGeneration(resumed, 4, tracks(() => "equal"), { last_committed: 3 });
     expect(out.committed_attempt).toBe(2);
   });
   it("rebuilds the taints a clear left standing, with the clear's chain head journaled, and starts in the mode it is told", async () => {
@@ -477,5 +477,94 @@ describe("resuming checks more", () => {
     expect(() => resumeStanding({ ...base, ledger: { ...s.ledger, tier: "bogus" } as never })).toThrow(StandingError);
     expect(() => resumeStanding({ ...base, events: [], initial_mode: "elsewhere" as never })).toThrow(StandingError);
     expect(() => resumeStanding({ ...base, routing: { ...s.routing, routing_format: 3 } as never })).toThrow(StandingError);
+  });
+});
+
+describe("last_committed is validated and never lowers what the log shows", () => {
+  /** A run on Showdown: generation 3 committed after a canary event, generation 4 started (a canary event) and aborted. */
+  const aborted = async (): Promise<Standing> => {
+    const first = await runGeneration(newStanding(ledger), 3, tracks((attempt) => (attempt === 1 ? "canary" : "equal")));
+    const ports = tracks((attempt) => (attempt === 1 ? "canary" : "throws"));
+    const error = (await failure(runGeneration(first.standing, 4, ports, { last_committed: 3 }))) as GenerationAbort;
+    expect(error.standing.events.map((e) => e.generation)).toEqual([3, 4]);
+    return error.standing;
+  };
+  it("resumes the uncommitted generation 4 with last_committed 3 and refuses replaying 3", async () => {
+    const s = await aborted();
+    expect((await runGeneration(s, 4, tracks(() => "equal"), { last_committed: 3 })).committed_attempt).toBe(2);
+    const error = await failure(runGeneration(s, 3, tracks(() => "equal"), { last_committed: 3 }));
+    expect(error.message).toBe("the generation is an integer after the last committed generation");
+  });
+  it("refuses a last_committed below what the log's events show committed, or below the history", async () => {
+    const s = await aborted();
+    for (const low of [0, 2]) {
+      const error = await failure(runGeneration(s, 4, tracks(() => "equal"), { last_committed: low }));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("last_committed is below a generation the log shows committed");
+    }
+    const withHistory = (await runGeneration(newStanding(ledger), 5, tracks(() => "equal"))).standing;
+    const error = await failure(runGeneration(withHistory, 7, tracks(() => "equal"), { last_committed: 4 }));
+    expect(error.message).toBe("last_committed is below a generation the log shows committed");
+  });
+  it("refuses NaN, negative and fractional values", async () => {
+    for (const bad of [Number.NaN, -1, 2.5, Number.POSITIVE_INFINITY]) {
+      const error = await failure(runGeneration(newStanding(ledger), 4, tracks(() => "equal"), { last_committed: bad }));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("last_committed is a non-negative safe integer");
+    }
+  });
+});
+
+describe("a failing port is always reported with the standing and the attempts", () => {
+  it("turns a non-Error rejection (null, undefined, a primitive) of play and of discard into messages", async () => {
+    for (const reason of [null, undefined, "boom", 7]) {
+      const ports = tracks(() => "equal");
+      ports.play = async () => Promise.reject(reason);
+      const error = (await failure(runGeneration(newStanding(ledger), 4, ports))) as GenerationAbort;
+      expect(error).toBeInstanceOf(GenerationAbort);
+      expect(error.message).toBe(String(reason));
+      expect(error.standing).toBeDefined();
+      expect(error.attempts).toEqual([]);
+      expect(error.discard_failed).toBe(false);
+      ports.discard = async () => Promise.reject(reason);
+      const both = (await failure(runGeneration(newStanding(ledger), 4, ports))) as GenerationAbort;
+      expect(both).toBeInstanceOf(GenerationAbort);
+      expect(both.discard_failed).toBe(true);
+      expect(both.message).toBe(`${String(reason)} (and discarding the attempt failed: ${String(reason)})`);
+    }
+  });
+  it("reports a discard of a finished attempt that rejects with null", async () => {
+    const ports = tracks((attempt) => (attempt === 1 ? "differs" : "equal"));
+    ports.discard = async () => Promise.reject(null);
+    const error = (await failure(runGeneration(newStanding(ledger), 4, ports))) as GenerationAbort;
+    expect(error).toBeInstanceOf(GenerationAbort);
+    expect(error.discard_failed).toBe(true);
+    expect(error.message).toBe("null");
+  });
+});
+
+describe("the clock", () => {
+  it("is not read by a passing attempt", async () => {
+    const ports = tracks(() => "equal");
+    const out = await runGeneration(newStanding(ledger), 4, {
+      ...ports,
+      now: () => {
+        throw new Error("the clock was read");
+      },
+    });
+    expect(out.committed_attempt).toBe(1);
+  });
+});
+
+describe("resuming validates the routing policy", () => {
+  it("refuses an experiment_arm that is not a boolean", () => {
+    const s = newStanding(ledger);
+    for (const bad of ["yes", 1, null, undefined]) {
+      expect(() => resumeStanding({ ledger, routing: { ...s.routing, experiment_arm: bad } as never, events: [], committed: [], journaled: [] })).toThrow(StandingError);
+    }
+  });
+  it("keeps the frozen ledger the reader returns", () => {
+    const s = newStanding(ledger);
+    expect(Object.isFrozen(resumeStanding({ ledger, routing: s.routing, events: [], committed: [], journaled: [] }).ledger)).toBe(true);
   });
 });

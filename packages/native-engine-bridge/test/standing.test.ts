@@ -259,4 +259,28 @@ describe("one reading of the classes", () => {
     const report = await withGames(4, [{ id: "b", kind: "limit", entities: TEAM }]);
     expect(() => afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM })).toThrow(new StandingError("classes are required when the report holds reference-limit games"));
   });
+  it("refuses a tally whose differences do not line up with the report's", async () => {
+    const report = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }]);
+    const classesOf = [{ game: "a", class: "logic" as const }];
+    const short = { ...report, tally: { ...report.tally, differences: [] } };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: short, entities: TEAM, classes: classesOf })).toThrow(StandingError);
+    const longer = { ...report, tally: { ...report.tally, differences: [...report.tally.differences, ...report.tally.differences] } };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: longer, entities: TEAM, classes: classesOf })).toThrow(StandingError);
+    const swapped = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }, { id: "b", kind: "limit", entities: TEAM }]);
+    const tally = { ...swapped.tally, differences: [...swapped.tally.differences].reverse() };
+    expect(() => afterShadow(newStanding(ledger), { ...at(4), report: { ...swapped, tally }, entities: TEAM, classes: [{ game: "a", class: "logic" }, { game: "b", class: "reference_limit" }] })).toThrow(StandingError);
+  });
+  it("refuses classes that do not cover exactly the differing and reference-limit games, each once, in their own class", async () => {
+    const report = await withGames(4, [{ id: "a", kind: "differs", entities: TEAM }, { id: "b", kind: "limit", entities: TEAM }]);
+    const bad: { game: string; class: "logic" | "draw_stream" | "reference_limit" }[][] = [
+      [{ game: "a", class: "logic" }],
+      [{ game: "b", class: "reference_limit" }],
+      [{ game: "a", class: "logic" }, { game: "a", class: "logic" }, { game: "b", class: "reference_limit" }],
+      [{ game: "a", class: "logic" }, { game: "b", class: "logic" }],
+      [{ game: "a", class: "logic" }, { game: "b", class: "reference_limit" }, { game: "c", class: "logic" }],
+    ];
+    for (const classes of bad) expect(() => afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM, classes })).toThrow(StandingError);
+    const ok = afterShadow(newStanding(ledger), { ...at(4), report, entities: TEAM, classes: [{ game: "b", class: "reference_limit" }, { game: "a", class: "logic" }] });
+    expect(ok.decision.kind).toBe("rerun");
+  });
 });
