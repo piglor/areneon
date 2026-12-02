@@ -19,6 +19,7 @@ from areneon_contracts.backend_event import (
 )
 from areneon_ml.loop.backend_events import (
     EVENT_LOG,
+    STAGED,
     append_committed,
     read_run_log,
     reconcile_run,
@@ -94,7 +95,10 @@ def test_a_staged_event_that_conflicts_with_the_log_is_refused(tmp_path: Path) -
 
 
 def test_a_gap_in_the_chain_is_refused_and_writes_nothing(tmp_path: Path) -> None:
-    g = generation(tmp_path, 2, events()[1:])  # staged events start at seq 1, the log is empty
+    g = tmp_path / "generations" / "g000002"
+    g.mkdir(parents=True)
+    # Written directly: stage_events refuses a gapped chain. The staged events start at seq 1.
+    (g / STAGED).write_text(backend_event_log_text(events()[1:]))
     with run_lock(tmp_path), pytest.raises(BackendEventError):
         append_committed(tmp_path, g)
     assert not (tmp_path / EVENT_LOG).exists()
@@ -119,6 +123,25 @@ def test_a_torn_last_line_is_dropped_and_its_event_appended_again(tmp_path: Path
     with run_lock(tmp_path):
         assert append_committed(tmp_path, g) == 1
     assert read_run_log(tmp_path) == events()
+
+
+def test_a_torn_first_and_only_line_is_dropped(tmp_path: Path) -> None:
+    g = generation(tmp_path, 1, events()[:1])
+    (tmp_path / EVENT_LOG).write_text('{"seq":0')  # no newline anywhere
+    with run_lock(tmp_path):
+        assert append_committed(tmp_path, g) == 1
+    assert read_run_log(tmp_path) == events()[:1]
+
+
+def test_stage_refuses_an_invalid_chain_and_writes_nothing(tmp_path: Path) -> None:
+    with pytest.raises(BackendEventError):
+        stage_events(tmp_path, events()[1:])
+    assert not (tmp_path / STAGED).exists()
+
+
+def test_reconcile_needs_the_run_lock_even_with_no_generation(tmp_path: Path) -> None:
+    with pytest.raises(RunDirError, match="run lock"):
+        reconcile_run(tmp_path, [])
 
 
 def test_a_torn_line_inside_the_log_is_not_repaired(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ from typing import Any
 from areneon_contracts.backend_event import (
     backend_event_log_text,
     read_backend_event_log,
+    read_backend_events,
     reconcile,
 )
 
@@ -38,6 +39,7 @@ STAGED = "backend-events.jsonl"
 def stage_events(directory: Path, events: Sequence[dict[str, Any]]) -> None:
     """Stage a generation's events in its (partial) directory; no event, no file."""
     if events:
+        read_backend_events(events)  # an invalid chain is never staged, so never sealed
         write_file(directory / STAGED, backend_event_log_text(events).encode("utf-8"))
 
 
@@ -102,4 +104,5 @@ def append_committed(run_dir: Path, generation_dir: Path) -> int:
 
 def reconcile_run(run_dir: Path, generation_dirs: Iterable[Path]) -> int:
     """At a resume: append what the committed generations (ascending) staged and the log lacks."""
+    assert_run_lock_held(run_dir)
     return sum(append_committed(run_dir, directory) for directory in generation_dirs)
