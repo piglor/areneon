@@ -20,8 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from areneon_contracts.contracts import jcs, sha256_hex
-
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
@@ -59,13 +57,6 @@ class NativeRequest:
     state_path: Path
     summary_path: Path
     routed_policy_id: str
-
-
-def routed_policy_id_of(policy_id: str) -> str:
-    """The behaviour id of the routed Showdown games (ADR-032 section 4): ``policy:`` + the
-    SHA-256 of the JCS of ``{native_routed_of: <the pair's id>}``, a valid policy id that is
-    another policy than the pair's own and than any baseline."""
-    return f"policy:{sha256_hex(jcs({'native_routed_of': policy_id}))}"
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

@@ -73,7 +73,6 @@ from areneon_ml.loop.native_run import (
     NativeRun,
     NativeStandingError,
     recover_aborted,
-    routed_policy_id_of,
     standing_state,
     summary_dir,
 )
@@ -93,6 +92,7 @@ from areneon_ml.loop.records import (
     team_set_hash,
     team_set_manifest,
 )
+from areneon_ml.loop.routed_id import routed_policy_id_of
 from areneon_ml.loop.sheet_regimes import manifests_problem
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start

@@ -41,7 +41,7 @@ from areneon_ml.inspector.readers import (
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.loop.league import LeagueRecordError, check_generation_plan, read_league_run_record
-from areneon_ml.loop.native_run import routed_policy_id_of
+from areneon_ml.loop.routed_id import routed_policy_id_of
 
 _NON_ID = re.compile(r"[^a-z0-9]")
 #: A page name is built only from ids that match this (ADR-017 4c).

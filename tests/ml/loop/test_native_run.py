@@ -20,10 +20,10 @@ from areneon_ml.loop.native_run import (
     HISTORY,
     NativeRun,
     NativeStandingError,
-    routed_policy_id_of,
     standing_state,
 )
 from areneon_ml.loop.play import PlayError, PlayRequest
+from areneon_ml.loop.routed_id import routed_policy_id_of
 
 from tests.ml.loop.support import FakePlayer, Killed, killer, make_loop
 
