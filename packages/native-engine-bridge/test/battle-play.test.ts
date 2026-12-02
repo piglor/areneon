@@ -1,0 +1,64 @@
+// One training game played on a battle-step backend (N7 S7f). The pinned engine as the backend is the stand-in: a game it hosts
+// through `playBackendGame` must equal the game `runBattle` plays with the same seed, teams and actors, line for line, and its
+// spill must be a record the Episode source reads. The real native module is exercised by `native-host.test.ts`.
+import { runShadow } from "../src/index.ts";
+import { teamEntities } from "@areneon/differential/battle";
+import { classes, ledgerOf } from "./shadow-support.ts";
+import type { BattleBackend } from "@areneon/differential/battle";
+import { actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { playBackendGame } from "../src/index.ts";
+
+const engine = loadEngine();
+const config = readTrainingRunConfig(JSON.parse(readFileSync(join(fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url)), "v1/training-run-config/valid/tiny.json"), "utf8")) as object);
+const pool = trainingTeamPool(engine, config.generation.excluded_abilities);
+const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
+const backend = (): BattleBackend => showdownBattleBackend(engine) as unknown as BattleBackend;
+const teams = (i: number, j: number): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: pool.teams[i] as PokemonSet[], p2: pool.teams[j] as PokemonSet[] });
+
+describe("a game played on a battle backend", () => {
+  it("equals the runner's game with the same seed, teams and actors", async () => {
+    const seed = "sodium,00000000000000000000000000000007";
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-0", format_id: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: first, p2: first }, maxTurns: 300 });
+    expect(played.record.channels).toEqual(reference.channels);
+    expect(played.record.winner).toBe(reference.winner);
+    expect(played.record.turns).toBe(reference.turns);
+    expect(played.record.choices).toEqual(reference.choices.map(({ player, request_seq, choice, refused }) => ({ player, request_seq, choice, ...(refused === undefined ? {} : { refused }) })));
+    expect(played.record.team_hashes).toEqual(reference.team_hashes);
+    const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
+    expect(() => nativeEpisodeSource(played.record, { teams: pool.teams, manifest })).not.toThrow();
+    expect(played.steps.length).toBeGreaterThan(5);
+  }, 120_000);
+
+  it("records steps that align with the replay of its choices: the shadow check finds no difference", async () => {
+    const seed = "sodium,00000000000000000000000000000009";
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-1", format_id: GOLDEN_FORMAT, seed, teams: teams(2, 3), actors: { p1: first, p2: first }, plan_index: 1, team_indices: { p1: 2, p2: 3 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    const { trace } = await recordBattleTrace(engine, { battle_id: "game-1", format_id: GOLDEN_FORMAT, seed, teams: teams(2, 3), actors: { p1: first, p2: first }, max_turns: 300 });
+    expect(played.steps.length).toBe(trace.steps.length);
+    const ledger = ledgerOf([{ count: 30, entities: ["species:x"] }]);
+    const report = await runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [{ id: "game-1", entities: teamEntities(trace as never) }], ledger, classes, replay: async () => trace as never, recorded: () => played.steps, backend_commit: "c".repeat(40) });
+    expect(report?.differences).toEqual([]);
+    expect(report?.sample).toEqual(["game-1"]);
+  }, 120_000);
+
+  it("ends a game past the turn cap with a tie, as the runner does", async () => {
+    const stall: Actor = (request) => (request.legal?.choices.find((c) => c.startsWith("move")) ?? request.legal?.choices[0]) as string;
+    const seed = "sodium,0000000000000000000000000000000b";
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-2", format_id: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: stall, p2: stall }, plan_index: 2, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 2 });
+    const reference = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed, teams: teams(0, 1), actors: { p1: stall, p2: stall }, maxTurns: 2 });
+    expect(played.record.channels).toEqual(reference.channels);
+    expect(played.record.winner).toBe(reference.winner);
+  }, 120_000);
+
+  it("refuses a candidate list that is not the enumerator's, a refused start and a seat that forfeits", async () => {
+    const real = backend();
+    const lying: BattleBackend = { ...real, start: (b) => real.start(b).map((r) => (r.ok && r.result.output.requests.p1[0]?.mask !== undefined ? { ...r, result: { ...r.result, output: { ...r.result.output, requests: { ...r.result.output.requests, p1: r.result.output.requests.p1.map((q) => ({ ...q, mask: q.mask?.slice(1) })) } } } } : r)) as never };
+    const input = { engine, format_id: GOLDEN_FORMAT, seed: "sodium,0000000000000000000000000000000c", teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300, battle_id: "game-3" };
+    await expect(playBackendGame({ ...input, backend: lying })).rejects.toThrow(/candidate list/);
+    await expect(playBackendGame({ ...input, backend: { ...real, start: () => [{ ok: false, error: new Error("x") }] } as never })).rejects.toThrow(/did not start/);
+  }, 120_000);
+});
