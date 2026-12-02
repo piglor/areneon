@@ -61,6 +61,7 @@ class BackendEvent(BaseModel):
         "owner_decision",
         "operator_off",
         "arm_single_difference",
+        "canary_failure",
     ]
     admission_hash: Hash | MISSING = MISSING
     """

@@ -38,7 +38,8 @@ export interface BackendEvent {
     | "consecutive_differences"
     | "owner_decision"
     | "operator_off"
-    | "arm_single_difference";
+    | "arm_single_difference"
+    | "canary_failure";
   /**
    * kind ledger only: the admission_hash of the ledger in force from this event on.
    */
