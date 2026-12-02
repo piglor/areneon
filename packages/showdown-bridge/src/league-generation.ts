@@ -11,7 +11,7 @@
 // is reported by its hash, which becomes the team-set manifest of the run.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { jcs, type Json } from "./canonical-json.ts";
 import { type DamageAwareActor, type DamageAwareOptions, damageAwareActor } from "./damage-aware-actor.ts";
@@ -35,6 +35,8 @@ import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./p
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
+import { writeNativeAttempt } from "./native-writer.ts";
+import type { NativeGameRecord } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -429,6 +431,13 @@ export interface GenerationOptions {
    * Absent for every other run, which keeps every byte.
    */
   routed_policy_id?: string;
+  /**
+   * The native play seam (ADR-032 section 7, N7). Absent: every game is played as always, byte for byte. Present: `route` names the games
+   * of this process's share that the native backend plays (`play` yields their records, `writers` Episode writers consume them under
+   * the pair's own `policy_id`); every other game is played by the Showdown path under `routed_policy_id`, which is then required.
+   * Needs the spilled path (`episodes_dir` ending in `episodes`); a run with features, sheets or labels is refused (a later slice).
+   */
+  native?: NativePlay;
   /** A started worker client; `beginGame` (when it has one) runs before each wave, as the client's overrun rule asks. */
   client: PolicyClient & { beginGame?: () => Promise<void> };
   /**
@@ -841,12 +850,27 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   const { config, generation, policy_id, client } = options;
   const plan = planGeneration(config, generation, poolShape(options.pool));
   checkRegimes(options, plan);
-  // The damage-aware records are read once, and only when a game of this process needs them.
-  const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
-  const { pool } = withRecords;
+  const { pool } = options;
   const workers = [client, ...(options.peers ?? [])];
-  const mine = plan.filter((entry) => entry.game % shard.of === shard.index);
+  const shardGames = plan.filter((entry) => entry.game % shard.of === shard.index);
   const entries: PlayedEntry[] = [];
+  let mine = shardGames;
+  let showdownId = policy_id;
+  if (options.native !== undefined) {
+    if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
+    if (options.features !== undefined || options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support features, sheets or labels yet");
+    const routed = options.native.route(shardGames);
+    const known = new Set(shardGames.map((entry) => entry.game));
+    for (const game of routed) if (!known.has(game)) throw new GenerationError(`the route names a game (${game}) outside this process's share`);
+    showdownId = options.routed_policy_id;
+    mine = shardGames.filter((entry) => !routed.has(entry.game));
+    // First: a failed attempt discards the episodes directory whole (the writer's rule), before any Showdown game has written to it.
+    const natives = shardGames.filter((entry) => routed.has(entry.game));
+    if (natives.length > 0) entries.push(...(await playNative(options, options.native, natives)));
+  }
+  // The damage-aware records are read once, and only when a game of this process needs them. With the native seam the games played here are the routed ones, under the routed id.
+  const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config), policy_id: showdownId };
+
   const waveSize = config.generation.n_parallel * workers.length;
   const activity = options.activity ?? { busy: 0 };
   const stopped = (): void => {
@@ -874,7 +898,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       const { outcome, record, baseline } = game;
       const reported = baseline === undefined ? {} : { baseline };
       if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
-      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
+      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
       if (outcome.kind === "forfeit" || record === null) {
         // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
         const kept = options.episodes_dir === undefined ? {} : { stored: [] };
@@ -887,8 +911,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
         continue;
       }
       const sides: Record<Player, string> = {
-        p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : policy_id,
-        p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : policy_id,
+        p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : showdownId,
+        p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : showdownId,
       };
       const episodes = await seatEpisodes(record, entry.teams, pool, config.seeds.run_key, sides);
       const base = { game: entry.game, row: { ...row, outcome: "played" as const, winner: record.winner, turns: record.turns }, ...reported };
@@ -942,11 +966,47 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       activity.busy--;
     }
   }
-  return entries;
+  return entries.sort((a, b) => a.game - b.game);
 }
 
 /** Whether this generation is labelled: the run asks for it and the generation is at or after its start. */
 const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">): boolean => options.labels !== undefined && options.generation >= options.labels.start_generation;
+
+/** The native backend as a generation sees it: a route over its games and a source of their records. */
+export interface NativePlay {
+  route: (plan: readonly GamePlan[]) => ReadonlySet<number>;
+  play: (plan: readonly GamePlan[]) => AsyncIterable<NativeGameRecord>;
+  writers: number;
+}
+
+/** Play the routed games natively and write their Episodes; returns their entries by game. */
+async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[]): Promise<PlayedEntry[]> {
+  const { config, policy_id, pool, episodes_dir } = options;
+  if (episodes_dir === undefined || basename(episodes_dir) !== "episodes") throw new GenerationError("the native play seam needs episodes_dir to be the generation's episodes directory");
+  const byGame = new Map(plan.map((entry) => [entry.game, entry]));
+  const finished = new Map<number, NativeGameRecord>();
+  const sidesOf = (record: NativeGameRecord): Record<Player, string> => {
+    const entry = byGame.get(record.plan_index) as GamePlan;
+    return {
+      p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : policy_id,
+      p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : policy_id,
+    };
+  };
+  async function* seen(): AsyncGenerator<NativeGameRecord> {
+    for await (const record of native.play(plan)) {
+      if (!byGame.has(record.plan_index) || finished.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
+      finished.set(record.plan_index, record);
+      yield record;
+    }
+  }
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers });
+  if (result.games.length !== plan.length) throw new GenerationError(`the native backend played ${result.games.length} of the ${plan.length} games it was given`);
+  return result.games.map(({ plan_index, stored }) => {
+    const entry = byGame.get(plan_index) as GamePlan;
+    const record = finished.get(plan_index) as NativeGameRecord;
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns }, episodes: [], stored };
+  });
+}
 
 /** The routed id of a native generation must name another policy than the pair's own and than any configured baseline (ADR-032 section 4). */
 export function checkRoutedId(options: Pick<GenerationOptions, "config" | "policy_id" | "routed_policy_id">): void {
