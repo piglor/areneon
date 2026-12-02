@@ -298,6 +298,20 @@ describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
     expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
   });
 
+  const exposureCases = [0, 1, 2, 3, 4, 5, 6].flatMap((games) => [1, 150_000_000, 333_333_334, 500_000_000, 1_000_000_000].map((p) => [games, p] as const));
+  it.each(exposureCases)("the maximum for %i native games at %i ppb is ceil(native_games x p / 10^9), and only that", (nativeGames, p) => {
+    const base = sample("league-run-record", "native-exposure") as { games: number; native: Record<string, number> };
+    const exact = Number((BigInt(nativeGames) * BigInt(p) + 999_999_999n) / 1_000_000_000n);
+    const withMax = (value: number): unknown => ({
+      ...base,
+      native: { ...base.native, native_games: nativeGames, routed_games: base.games - nativeGames, shadow_games: 0, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0, exposure_p_bound_ppb: p, max_expected_contaminated: value },
+    });
+    expect(readLeagueRunRecord(withMax(exact)).native).toMatchObject({ max_expected_contaminated: exact });
+    for (const wrong of new Set([exact + 1, Math.max(exact - 1, 0)])) {
+      if (wrong !== exact) expect(() => readLeagueRunRecord(withMax(wrong))).toThrow(/max_expected_contaminated must be ceil/);
+    }
+  });
+
   it("refuses a bound above 10^9 parts per billion at the schema", () => {
     const record = sample("league-run-record", "native-exposure") as { native: Record<string, number> };
     expect(() => readLeagueRunRecord({ ...record, native: { ...record.native, exposure_p_bound_ppb: 1_000_000_001 } })).toThrow();

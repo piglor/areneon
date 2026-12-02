@@ -85,6 +85,9 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 4096
+    },
+    "tensor_audit": {
+      "$ref": "#/$defs/TensorAudit"
     }
   },
   "$defs": {
@@ -448,6 +451,34 @@
         },
         "forced": {
           "type": "boolean"
+        }
+      }
+    },
+    "TensorAudit": {
+      "description": "The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A diagnostic outside every hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "checked",
+        "mismatched",
+        "ms"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "full",
+            "sampled"
+          ]
+        },
+        "checked": {
+          "$ref": "#/$defs/Count"
+        },
+        "mismatched": {
+          "$ref": "#/$defs/Count"
+        },
+        "ms": {
+          "$ref": "#/$defs/Count"
         }
       }
     }
