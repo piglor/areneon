@@ -17,10 +17,10 @@
     "@areneon/opponent-model": "workspace:*",
     "@areneon/schema": "workspace:*",
     "@areneon/showdown-bridge": "workspace:*",
-    "hyparquet": "1.31.5",
+    "hyparquet": "1.33.2",
     "hyparquet-compressors": "1.1.2"
   },
   "devDependencies": {
-    "hyparquet-writer": "0.17.0"
+    "hyparquet-writer": "0.18.1"
   }
 }

@@ -54,7 +54,14 @@ class BackendEvent(BaseModel):
     The attempt of that generation (1 for the first play, k+1 after a re-run).
     """
     kind: Literal["ledger", "taint", "clear", "mode"]
-    cause: Literal["shadow_difference", "reference_limit", "consecutive_differences", "owner_decision", "operator_off", "arm_single_difference"]
+    cause: Literal[
+        "shadow_difference",
+        "reference_limit",
+        "consecutive_differences",
+        "owner_decision",
+        "operator_off",
+        "arm_single_difference",
+    ]
     admission_hash: Hash | MISSING = MISSING
     """
     kind ledger only: the admission_hash of the ledger in force from this event on.
