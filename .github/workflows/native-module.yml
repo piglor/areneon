@@ -73,11 +73,12 @@ jobs:
           out="native-module-$short"
           mkdir -p "$out/ninjask/target/release"
           cp -r .tmp/ninjask/python .tmp/ninjask/data "$out/ninjask/"
+          find "$out" -name __pycache__ -type d -prune -exec rm -rf {} +
           cp .tmp/ninjask/build.json "$out/ninjask/build.json"
           cp .tmp/ninjask/target/release/ninjask-probe "$out/ninjask/target/release/ninjask-probe"
           # Where the module came from: the commit of this repository that was built (the fetch script checks it).
           node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ref:process.env.REF,fork_commit:b.fork_commit})+'\n')" > "$out/ninjask/SOURCE.json"
-          (cd "$out" && find ninjask -type f ! -name '*.pyc' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+          (cd "$out" && find ninjask -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
           echo "name=$out" >> "$GITHUB_OUTPUT"
         env:
           REF: ${{ inputs.ref || github.ref_name }}
