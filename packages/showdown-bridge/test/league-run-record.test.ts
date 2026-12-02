@@ -259,3 +259,77 @@ describe("the LeagueRunRecord version 2 reader (ADR-021 §8)", () => {
     expect(record.episodes).toBe(2 * record.played);
   });
 });
+
+describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
+  const nativeConfig = () => readTrainingRunConfig(sample("training-run-config", "native-backend-arm"));
+  const native = () => readLeagueRunRecord(sample("league-run-record", "native"));
+  const bad = (name: string): Record<string, unknown> => readerInvalid(name);
+
+  it("reads the sample, which belongs to a config with a native battle backend and to none without", async () => {
+    const record = native();
+    expect(record.native).toEqual({ native_games: 5, routed_games: 1, shadow_games: 2, divergences: 0, unadmitted_pair_games: 4, unadmitted_pair_sum: 310, shadow_unadmitted_games: 2 });
+    await expect(checkLeagueRunRecord(record, nativeConfig())).resolves.toBeUndefined();
+    await expect(checkLeagueRunRecord({ ...record, run_config_hash: await runConfigHash(config()) }, config())).rejects.toThrow(/exactly for a config with a native battle backend/);
+    const tiny = readLeagueRunRecord(sample("league-run-record", "tiny"));
+    await expect(checkLeagueRunRecord({ ...tiny, run_config_hash: await runConfigHash(nativeConfig()) }, nativeConfig())).rejects.toThrow(/exactly for a config with a native battle backend/);
+  });
+
+  it.each([
+    ["native-games-do-not-sum", /native_games \+ routed_games must equal games/],
+    ["native-shadow-exceeds-native", /shadow_games cannot exceed native_games/],
+    ["native-divergences-exceed-shadow", /divergences cannot exceed shadow_games/],
+    ["native-unadmitted-exceeds-native", /unadmitted_pair_games cannot exceed native_games/],
+    ["native-shadow-unadmitted-exceeds", /shadow_unadmitted_games cannot exceed/],
+    ["native-sum-below-games", /unadmitted_pair_sum must be at least/],
+    ["native-sum-without-games", /and 0 exactly when that is 0/],
+  ])("refuses %s", (name, message) => {
+    expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
+  });
+
+  it("reads the bounded-exposure figure (E31.1 / ADR-031 section 3): p_bound and ceil(native_games x p_bound)", () => {
+    const record = readLeagueRunRecord(sample("league-run-record", "native-exposure"));
+    expect(record.native).toMatchObject({ native_games: 5, exposure_p_bound_ppb: 150_000_000, max_expected_contaminated: 1 });
+  });
+
+  it.each([
+    ["native-exposure-max-wrong", /max_expected_contaminated must be ceil/],
+    ["native-exposure-half", /exposure_p_bound_ppb and max_expected_contaminated come together/],
+  ])("refuses %s", (name, message) => {
+    expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
+  });
+
+  it("refuses a bound above 10^9 parts per billion at the schema", () => {
+    const record = sample("league-run-record", "native-exposure") as { native: Record<string, number> };
+    expect(() => readLeagueRunRecord({ ...record, native: { ...record.native, exposure_p_bound_ppb: 1_000_000_001 } })).toThrow();
+  });
+
+  it("accepts zero native games with a zero maximum", () => {
+    const zero = { native_games: 0, routed_games: 6, shadow_games: 0, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0, exposure_p_bound_ppb: 150_000_000, max_expected_contaminated: 0 };
+    expect(readLeagueRunRecord({ ...sample("league-run-record", "native"), native: zero }).native).toEqual(zero);
+  });
+
+  it("accepts zeros (a native run whose generation routed everything away)", () => {
+    const zero = { native_games: 0, routed_games: 6, shadow_games: 0, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
+    expect(readLeagueRunRecord({ ...sample("league-run-record", "native"), native: zero }).native).toEqual(zero);
+  });
+
+  it("builds the counts into the record only when given, so every other record keeps its bytes", async () => {
+    const pair = `policy:${"a".repeat(64)}`;
+    const games = [{ opponent: pair, outcome: "played" as const }];
+    const facts = { config: nativeConfig(), generation: 1, pair_policy_id: pair, plan: [], games };
+    const plain = await buildLeagueRunRecord(facts);
+    expect("native" in plain).toBe(false);
+    const counts = { native_games: 1, routed_games: 0, shadow_games: 1, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
+    const built = await buildLeagueRunRecord({ ...facts, native: counts });
+    expect(built.native).toEqual(counts);
+    const { native: _native, ...rest } = built;
+    expect(await leagueRunRecordHash(rest as typeof built)).toBe(await leagueRunRecordHash(plain));
+    await expect(buildLeagueRunRecord({ ...facts, native: { ...counts, routed_games: 1 } })).rejects.toThrow(/native_games \+ routed_games/);
+  });
+
+  it("leaves every committed record that predates the field without it (pinned)", () => {
+    for (const name of ["tiny", "self-play-only", "mixed-causes", "damage-aware", "damage-aware-refusals", "sheet-regimes"]) {
+      expect("native" in sample("league-run-record", name), name).toBe(false);
+    }
+  });
+});

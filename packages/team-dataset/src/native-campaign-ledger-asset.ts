@@ -9,7 +9,7 @@ import { AdmissionError, admissionHash, admissionLines, type BackendAdmission, r
 
 /** The repository the assets are published on. */
 export const ASSET_REPO = "piglor/areneon";
-/** The most a downloaded asset may be, compressed and decompressed (the provisional ledger is 6.9 MB and 70 MB). */
+/** The most a downloaded asset may be, compressed and decompressed (the full ledger is 8.2 MB and 73 MB). */
 export const MAX_ASSET_BYTES = 64 * 1024 * 1024;
 export const MAX_LEDGER_BYTES = 512 * 1024 * 1024;
 
