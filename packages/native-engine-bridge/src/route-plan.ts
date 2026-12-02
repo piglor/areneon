@@ -1,0 +1,78 @@
+// Per-game routing of a generation's plan (ADR-031 section 2 with erratum E31.1; ADR-032 section 7).
+//
+// A game is played natively only if the mode is native, every seat's actor is a native one and every entity the game can reach
+// (`routingEntities` of both teams under the forms table) is admitted (`routeGame`, which under `routing_format` 2 reads entities only).
+// Everything else is played on Showdown in the same generation. Pure: a game's route is a function of its plan entry alone, the
+// ledger in force and the mode, so any split of the plan gives the same routes; the counts are what the run record keeps.
+//
+// Until the `damage-aware@v3` port is admitted (#1588) its games are routed with reason `scripted_actor`, and counted.
+import { routingEntities, type FormTable } from "@areneon/differential/battle";
+import type { PokemonSet } from "@areneon/showdown-bridge";
+import { routeGame, type Standing } from "./standing.ts";
+
+/** The actor ids that have a native implementation, by prefix: the learned pair, `random-legal` and `actor-rule` (ADR-032 section 7). */
+export const NATIVE_ACTOR_PREFIXES: readonly string[] = ["actor-rule@", "policy:", "random-legal@"];
+
+export class RoutePlanError extends Error {
+  override name = "RoutePlanError";
+}
+
+export interface PlanGame {
+  game: number;
+  /** Indices into the pool. */
+  teams: { p1: number; p2: number };
+  /** The behaviour policy id of each seat. */
+  actors: { p1: string; p2: string };
+}
+
+export type GameRoute = { game: number; route: "native" } | { game: number; route: "showdown"; reason: "mode" | "scripted_actor" | "entity" | "pair"; detail?: string };
+
+export interface RouteCounts {
+  games: number;
+  native: number;
+  showdown: number;
+  /** Games on Showdown by reason, sorted by reason. */
+  reasons: { reason: string; count: number }[];
+}
+
+export interface RoutePlanInput {
+  games: readonly PlanGame[];
+  standing: Standing;
+  /** The pool's teams, indexed as the plan indexes them. */
+  teams: readonly (readonly PokemonSet[])[];
+  forms: FormTable;
+  /** The prefixes of the actors that play natively (default `NATIVE_ACTOR_PREFIXES`). */
+  native_actors?: readonly string[];
+}
+
+export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts: RouteCounts } {
+  const prefixes = input.native_actors ?? NATIVE_ACTOR_PREFIXES;
+  const seen = new Set<number>();
+  const routes: GameRoute[] = [];
+  for (const entry of input.games) {
+    if (seen.has(entry.game)) throw new RoutePlanError("a game appears twice in the plan");
+    seen.add(entry.game);
+    const p1 = input.teams[entry.teams.p1];
+    const p2 = input.teams[entry.teams.p2];
+    if (p1 === undefined || p2 === undefined) throw new RoutePlanError("a team index is not in the pool");
+    const foreign = [entry.actors.p1, entry.actors.p2].find((id) => !prefixes.some((prefix) => id.startsWith(prefix)));
+    if (input.standing.mode !== "native") {
+      routes.push({ game: entry.game, route: "showdown", reason: "mode" });
+    } else if (foreign !== undefined) {
+      routes.push({ game: entry.game, route: "showdown", reason: "scripted_actor", detail: foreign });
+    } else {
+      const routed = routeGame(input.standing, routingEntities({ teams: { p1: [...p1], p2: [...p2] } } as never, input.forms));
+      if (routed.route === "native") routes.push({ game: entry.game, route: "native" });
+      else if (routed.reason === "mode") routes.push({ game: entry.game, route: "showdown", reason: "mode" });
+      else if ("entity" in routed.reason) routes.push({ game: entry.game, route: "showdown", reason: "entity", detail: routed.reason.entity });
+      else routes.push({ game: entry.game, route: "showdown", reason: "pair", detail: routed.reason.pair.join("|") });
+    }
+  }
+  const byReason = new Map<string, number>();
+  for (const route of routes) if (route.route === "showdown") byReason.set(route.reason, (byReason.get(route.reason) ?? 0) + 1);
+  const native = routes.filter((r) => r.route === "native").length;
+  return {
+    routes,
+    counts: { games: routes.length, native, showdown: routes.length - native, reasons: [...byReason].sort(([a], [b]) => (a < b ? -1 : 1)).map(([reason, count]) => ({ reason, count })) },
+  };
+}
