@@ -304,6 +304,32 @@ def test_the_ledger_in_force_after_a_revision_is_handed_to_the_next_generation(
 def test_an_aborted_generations_ledger_delta_outlives_it(tmp_path: Path) -> None:
     class Aborting(AbortingPlayer):
         def play(self, request: PlayRequest) -> None:
+            native = request.native
+            assert native is not None
+            if request.generation == 1 and not self.abort_events:
+                state = json.loads(native.state_path.read_text())
+                self.abort_events = [
+                    next_event(
+                        state["events"],
+                        1,
+                        kind="ledger",
+                        cause="shadow_difference",
+                        admission_hash=H,
+                    )
+                ]
+                layout.write_json(
+                    native.summary_path,
+                    {
+                        "aborted": True,
+                        "events": self.abort_events,
+                        "ledger_delta": DELTA,
+                        "attempts": [],
+                        "committed_attempt": None,
+                        "discard_failed": False,
+                        "message": "x",
+                    },
+                )
+                raise PlayError("the generation did not commit")
             try:
                 super().play(request)
             finally:
@@ -320,3 +346,12 @@ def test_an_aborted_generations_ledger_delta_outlives_it(tmp_path: Path) -> None
         loop(tmp_path, player).run(1)
     loop(tmp_path, player).run(1)
     assert player.states[-1]["ledger_delta"] == DELTA
+
+
+def test_a_ledger_delta_without_a_ledger_event_in_the_log_is_refused(tmp_path: Path) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    generation = layout.generation_dir(tmp_path, 1)
+    generation.mkdir(parents=True)
+    layout.write_json(generation / "native-ledger-delta.json", {"after_seq": 3, "delta": DELTA})
+    with pytest.raises(NativeStandingError, match="no ledger event"):
+        standing_state(NativeRun(ledger={}, routing={}), tmp_path, 1)

@@ -41,7 +41,7 @@ from areneon_ml.inspector.readers import (
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.loop.league import LeagueRecordError, check_generation_plan, read_league_run_record
-from areneon_ml.loop.routed_id import routed_policy_id_of
+from areneon_ml.loop.routed_id import opponent_matches
 
 _NON_ID = re.compile(r"[^a-z0-9]")
 #: A page name is built only from ids that match this (ADR-017 4c).
@@ -168,15 +168,7 @@ def _generation_files(
     plan = read_plan(plan_raw)
     if len(plan) != len(gen_file.games):
         raise InspectError(f"g{generation:06d}: plan.json and generation.json differ in game count")
-    return path, plan, gen_file, record.pair_policy_id
-
-
-def opponent_matches(row_opponent: str, planned: str, pair: str) -> bool:
-    """Whether a game row names the opponent its plan draws: the pair itself for self-play, which a
-    native generation labels with the routed id for the games it sent to Showdown (ADR-032)."""
-    if planned != "self":
-        return row_opponent == planned
-    return row_opponent in (pair, routed_policy_id_of(pair))
+    return path, plan, gen_file, record.pair_policy_id, record.native is not None
 
 
 def read_games(
@@ -185,7 +177,7 @@ def read_games(
     """The replays of ``games`` (None: every played game) of one generation, read and checked."""
     config = read_run_dir_config(run_dir)
     refuse_non_public(config)
-    path, plan, gen_file, pair = _generation_files(run_dir, generation, config)
+    path, plan, gen_file, pair, native = _generation_files(run_dir, generation, config)
     wanted = list(range(len(plan))) if games is None else games
     for index in wanted:
         if not 0 <= index < len(plan):
@@ -194,7 +186,9 @@ def read_games(
     out = []
     for index in wanted:
         entry, row = plan[index], gen_file.games[index]
-        if row.seed != entry.seed or not opponent_matches(row.opponent, entry.opponent, pair):
+        if row.seed != entry.seed or not opponent_matches(
+            row.opponent, entry.opponent, pair, native=native
+        ):
             raise InspectError(
                 f"g{generation:06d} game {index}: plan.json and generation.json differ"
             )

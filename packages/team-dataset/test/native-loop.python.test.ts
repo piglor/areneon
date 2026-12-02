@@ -73,16 +73,18 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
   const games = (runDir: string, g: number): GameRow[] => json<{ games: GameRow[] }>(runDir, "generations", gen(g), "generation.json").games;
   const partial = (runDir: string, g: number, ...path: string[]): string => join(runDir, "generations", `.${gen(g)}.partial`, ...path);
 
-  async function killWhen(runDir: string, ready: () => boolean): Promise<void> {
+  /** Start the driver and SIGKILL its process group once `ready` holds; false when the driver finished first (the window was missed). */
+  async function killWhen(runDir: string, ready: () => boolean): Promise<boolean> {
     const child: ChildProcess = spawn(PYTHON, args(configPath, runDir, GENERATIONS, ...withLedger), { env: process.env, detached: true, stdio: "ignore" });
     const exited = new Promise<number | null>((resolve) => child.once("close", (code) => resolve(code)));
     const deadline = Date.now() + 600_000;
     while (!ready()) {
-      if (child.exitCode !== null || Date.now() > deadline) throw new Error("the driver ended or stalled before the kill point");
+      if (child.exitCode !== null) return false;
+      if (Date.now() > deadline) throw new Error("the driver stalled before the kill point");
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     process.kill(-(child.pid as number), "SIGKILL");
-    expect(await exited).toBeNull();
+    return (await exited) === null;
   }
 
   beforeAll(() => {
@@ -143,9 +145,15 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
       const later = json<{ games: number; native: Record<string, number> }>(native, "generations", gen(g), "league-run.json");
       expect((later.native.native_games as number) + (later.native.routed_games as number)).toBe(later.games);
       expect(later.native.divergences).toBe(0);
+      // A run that revoked would fall back to Showdown and distort a measurement: every generation plays native games and shadows them.
+      expect(later.native.native_games, `generation ${g}`).toBeGreaterThan(0);
+      expect(later.native.shadow_games, `generation ${g}`).toBeGreaterThan(0);
     }
   });
 
+  // The resume path after a revision (the ledger in force rebuilt from `native-ledger-delta.json`) is covered by the unit tests
+  // (`native-ledger-delta.test.ts`, `tests/ml/loop/test_native_run.py`): a clean run never revises, and seeding a revision here would need
+  // a doctored native engine or ledger.
   it("appends an event log that verifies, with a ledger and a taint event for each revision the shadow forced", () => {
     const log = join(native, "backend-events.jsonl");
     const events = existsSync(log) ? readBackendEventLog(readFileSync(log, "utf8")) : [];
@@ -191,6 +199,9 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
     expect(a.map((r) => [r.game, r.seed])).toEqual(b.map((r) => [r.game, r.seed]));
     expect(expected.showdownGames.size).toBe(expected.showdown);
     const chosen = [...expected.showdownGames, ...a.filter((r) => !expected.showdownGames.has(r.game) && r.outcome === "played").slice(0, 4).map((r) => r.game)];
+    // The plain inspector (every page, the routed rows included) reads the run too.
+    execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "inspect", "--run-dir", native, "--out", join(dir, "inspect"), "--node", process.execPath, "--engine-data", DATA], { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 });
+    expect(existsSync(join(dir, "inspect", "index.html"))).toBe(true);
     for (const game of chosen) {
       const out = join(dir, `resim-${game}`);
       const inspect = (): string => execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "inspect", "--run-dir", native, "--resimulate", `1:${game}`, "--out", out, "--node", process.execPath, "--engine-data", DATA], { encoding: "utf8", env: process.env, maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "pipe"] });
@@ -205,19 +216,14 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
 
   it("reaches the same hashes after a kill at a stage and a resume", async () => {
     const play = join(dir, "killed-playing");
-    await killWhen(play, () => existsSync(partial(play, 2)));
+    expect(await killWhen(play, () => existsSync(partial(play, 2))), "the driver finished before the play-stage kill").toBe(true);
     const resumedPlay = run(configPath, play, ...withLedger);
     expect(resumedPlay.learner_state_hash).toBe(nativeSummary.learner_state_hash);
     // The seal window: the driver has trained and is sealing.
     for (let attempt = 1; ; attempt++) {
       const at = join(dir, `killed-sealing-${attempt}`);
-      let killed = false;
-      try {
-        await killWhen(at, () => existsSync(partial(at, 2, "train-report.json")) && !existsSync(partial(at, 2, "manifest.json")));
-        killed = existsSync(partial(at, 2)) && !existsSync(join(at, "generations", gen(2)));
-      } catch {
-        // the driver finished before the signal
-      }
+      const signalled = await killWhen(at, () => existsSync(partial(at, 2, "train-report.json")) && !existsSync(partial(at, 2, "manifest.json")));
+      const killed = signalled && existsSync(partial(at, 2)) && !existsSync(join(at, "generations", gen(2)));
       if (killed) {
         expect(run(configPath, at, ...withLedger).learner_state_hash).toBe(nativeSummary.learner_state_hash);
         for (const g of [1, 2, 3]) expect(manifest(at, g).training_set_hash).toBe(manifest(native, g).training_set_hash);

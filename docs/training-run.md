@@ -1438,7 +1438,12 @@ A run whose config declares `generation.backends` plays its generations through 
 
 ### Running a native run (the owner's M-A command)
 
-The native backend plays training generations only (ADR-031); evaluation, progress and search never reach it. A run needs the built module, the real full-tier root ledger the repository's routing form names, and a config whose `generation.backends` names that ledger (`backend_commit`, `admission_hash`, `routing_format` 2, `tier` `full`).
+The native backend plays training generations only (ADR-031); evaluation, progress and search never reach it. A run needs the built module, the real full-tier root ledger the repository's routing form names, and a config whose `generation.backends` names that ledger (`backend_format`, `backend_commit`, `admission_hash`, `routing_format` 2, `tier` `full`); `backend_format` and `backend_commit` are the ledger header's `backend` fields, `admission_hash` is the ledger's computed hash (the header has none):
+
+```json
+"generation": { "backends": [ { "kind": "battle-native", "backend_format": "<ledger backend_format>", "backend_commit": "4524805dcad89d6826b76458550b132f6c7f9196",
+  "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
+```
 
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
@@ -1447,7 +1452,8 @@ node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
-  --generations N --backend-ledger .tmp/native-ledger.jsonl
+  --generations N --backend-ledger .tmp/native-ledger.jsonl \
+  --worker-python .venv/bin/python --node node   # the flags the end-to-end test passes
 ```
 
 Each generation plays the games its routing admits on the native engine and the rest on Showdown under the routed id, shadow-checks a weighted sample against the pinned engine, and commits only an attempt whose shadow is clean (a difference revokes the entities involved, taints earlier generations that held them, and re-runs the generation as the next attempt). `RUN/backend-events.jsonl` is the hash-chained log of those events; `RUN/native/g<N>.json` holds each generation's summary (attempts, what each shadow saw, tensor audit, the ledger delta); the ledger in force is kept as a delta from the root ledger in each generation (`native-ledger-delta.json`) and in `RUN/native/ledger-delta.json` for a generation that did not commit, which is what a resume rebuilds the standing from.

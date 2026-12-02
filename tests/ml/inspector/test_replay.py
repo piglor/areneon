@@ -207,8 +207,16 @@ def test_the_ids_of_a_page_are_link_ids() -> None:
 
 def test_a_native_generations_routed_self_play_rows_name_the_routed_id() -> None:
     pair = "policy:" + "c" * 64
-    assert opponent_matches(pair, "self", pair)
-    assert opponent_matches(routed_policy_id_of(pair), "self", pair)
-    assert not opponent_matches("policy:" + "d" * 64, "self", pair)
-    assert opponent_matches("random-legal@tiny", "random-legal@tiny", pair)
-    assert not opponent_matches(pair, "random-legal@tiny", pair)
+    assert opponent_matches(pair, "self", pair, native=True)
+    assert opponent_matches(routed_policy_id_of(pair), "self", pair, native=True)
+    assert not opponent_matches("policy:" + "d" * 64, "self", pair, native=True)
+    assert opponent_matches("random-legal@tiny", "random-legal@tiny", pair, native=True)
+    assert not opponent_matches(pair, "random-legal@tiny", pair, native=True)
+
+
+def test_a_routed_row_is_accepted_only_in_a_native_generation() -> None:
+    pair = "policy:" + "c" * 64
+    routed = routed_policy_id_of(pair)
+    assert opponent_matches(routed, "self", pair, native=True)
+    assert not opponent_matches(routed, "self", pair, native=False)
+    assert opponent_matches(pair, "self", pair, native=False)

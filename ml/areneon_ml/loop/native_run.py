@@ -147,12 +147,18 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
     committed_generations = [
         g for g in range(1, last_committed + 1) if layout.generation_dir(run_dir, g).is_dir()
     ]
+    delta = ledger_delta_in_force(run_dir, committed_generations)
+    if delta is not None and not any(event["kind"] == "ledger" for event in events):
+        raise NativeStandingError(
+            "a ledger delta is kept but the run log holds no ledger event: refusing a ledger "
+            "the log does not vouch for"
+        )
     return {
         "ledger": native.ledger,
         "routing": native.routing,
         "events": events,
         "committed": committed_history(run_dir, committed_generations),
-        "ledger_delta": ledger_delta_in_force(run_dir, committed_generations),
+        "ledger_delta": delta,
         "journaled": journaled_heads(native, events),
         "last_committed": max(committed_generations, default=0),
     }

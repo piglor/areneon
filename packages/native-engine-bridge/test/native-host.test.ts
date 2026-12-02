@@ -43,7 +43,7 @@ run("a game hosted by the native engine", () => {
     }
   }, 600_000);
 
-  it("passes the shadow check on games whose pending candidates the engine refuses: an unjudged pending candidate is not a difference", async () => {
+  it("passes the shadow check on games whose pending candidates the engine refuses: training play judges them, so their verdicts equal Showdown's", async () => {
     // Pending-first play (the unavailable corpus's teams and seeds) submits pending candidates the engine refuses as [Unavailable choice]:
     // Showdown's verdict on them is pending_illegal. A backend that does not judge (judge none) reports them unjudged; that is not a
     // difference, and a real verdict that differs still is.

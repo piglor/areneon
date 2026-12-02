@@ -44,6 +44,7 @@ from areneon_ml.loop.league import (
     check_generation_plan,
     read_league_run_record,
 )
+from areneon_ml.loop.routed_id import opponent_matches
 
 CONFIG_NAME = layout.CONFIG
 RESULTS = ("win", "tie", "loss", "forfeit")
@@ -292,8 +293,13 @@ def _check_generation_files(
     return record, plan, generation, team_set
 
 
-def _join(
-    number: int, plan: tuple[PlanEntry, ...], generation: Any, pool: Pool, pair: str
+def _join(  # noqa: PLR0913, PLR0917
+    number: int,
+    plan: tuple[PlanEntry, ...],
+    generation: Any,
+    pool: Pool,
+    pair: str,
+    native: bool = False,
 ) -> tuple[Game, ...]:
     if len(generation.games) != len(plan):
         raise InspectError(
@@ -304,7 +310,7 @@ def _join(
         if row.seed != entry.seed:
             where = f"g{number:06d} game {entry.game}"
             raise InspectError(f"{where}: its seed differs between plan.json and generation.json")
-        if row.opponent != (pair if entry.opponent == "self" else entry.opponent):
+        if not opponent_matches(row.opponent, entry.opponent, pair, native=native):
             raise InspectError(
                 f"g{number:06d} game {entry.game}: its opponent differs between the two files"
             )
@@ -358,9 +364,8 @@ def _check_counts(
     causes = Counter(g.row.forfeit.cause for g in games if g.row.forfeit is not None)
     if gen_file.forfeit_causes is not None and gen_file.forfeit_causes != dict(causes):
         raise InspectError(f"g{number:06d}: forfeit_causes are not the causes of its game rows")
-    per_kind = Counter(
-        g.row.opponent if g.plan.opponent != "self" else record.pair_policy_id for g in games
-    )
+    # A self-play row carries the pair id or, in a native generation, the routed id (`_join`).
+    per_kind = Counter(g.row.opponent for g in games)
     if sorted(per_kind.items()) != sorted(record.opponents):
         raise InspectError(f"g{number:06d}: the opponents of league-run.json are not the plan's")
 
@@ -395,7 +400,9 @@ def _read_played(
 ) -> tuple[Generation, tuple[Game, ...]]:
     """One generation with games: its files read, joined to its Episodes and checked."""
     record, plan, gen_file, team_set = _check_generation_files(number, path, config, pool)
-    games = _join(number, plan, gen_file, pool, record.pair_policy_id)
+    games = _join(
+        number, plan, gen_file, pool, record.pair_policy_id, native=record.native is not None
+    )
     _check_episodes(number, games, _episodes(path, gen_file.episode_hashes, config.run_key))
     drawn = tuple(sorted({h for g in games for h in g.hashes.values()}))
     if gen_file.team_hashes != drawn:
