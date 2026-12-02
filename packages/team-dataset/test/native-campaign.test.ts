@@ -1,4 +1,4 @@
-// The native campaign's compact battle form, its equivalence with the harness's own corpus run, and the provisional ledger built from it.
+// The native campaign's compact battle form, its equivalence with the harness's own corpus run, and the ledger built from it.
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,7 +98,7 @@ describe("the compact form is the harness's own corpus run", () => {
   });
 });
 
-describe("the provisional ledger", () => {
+describe("the campaign ledger", () => {
   const fake = (index: number, over: Partial<CampaignBattle> = {}): CampaignBattle => ({
     source: SOURCE,
     index,
@@ -128,13 +128,27 @@ describe("the provisional ledger", () => {
     expect(campaignLedger(input(all)).ledger).toEqual(ledger);
     expect(ledgerCounts(ledger)).toEqual({ entities: { listed: 2, admitted: 2, by_kind: { move: 1, species: 1 } }, pairs: { listed: 1, admitted: 1 }, revoked: 0 });
   }, 120_000);
-  it("names the tier by the battles and carries the actors' policy ids in the fresh corpus", () => {
-    expect(ledgerTier(199_999)).toBe("provisional");
-    expect(ledgerTier(200_000)).toBe("full");
+  it("names the tier full only when the battles, the classes, the audits and a learned pair all hold", () => {
     const pair = `policy:${"a".repeat(64)}`;
-    const { ledger } = campaignLedger({ ...input(Array.from({ length: 6 }, (_, i) => fake(i)), 6), actor_mix: [pair] });
-    expect(ledger.corpora[0]?.actor_mix).toEqual([pair]);
+    const mix = ["pending-first", pair, "random-legal", "uniform-all"];
+    const ok = { battles: 200_000, classes: new Map([["a", { tagged: 200, equal: 200 }]]), audits, actor_mix: mix };
+    expect(ledgerTier(ok)).toBe("full");
+    expect(ledgerTier({ ...ok, battles: 199_999 })).toBe("provisional");
+    expect(ledgerTier({ ...ok, classes: new Map([["a", { tagged: 200, equal: 200 }], ["b", { tagged: 199, equal: 199 }]]) })).toBe("provisional");
+    expect(ledgerTier({ ...ok, classes: new Map([["a", { tagged: 300, equal: 299 }]]) })).toBe("provisional");
+    expect(ledgerTier({ ...ok, audits: audits.slice(1) })).toBe("provisional");
+    expect(ledgerTier({ ...ok, audits: [...audits, "4".repeat(64)] })).toBe("provisional");
+    expect(ledgerTier({ ...ok, actor_mix: ["uniform-all"] })).toBe("provisional");
+    expect(ledgerTier({ ...ok, actor_mix: undefined })).toBe("provisional");
+  });
+  it("carries the actors' ids in the fresh corpus and refuses an empty actor mix", () => {
+    const pair = `policy:${"a".repeat(64)}`;
+    const mix = ["random-legal", pair];
+    const { ledger } = campaignLedger({ ...input(Array.from({ length: 6 }, (_, i) => fake(i)), 6), actor_mix: [...mix].reverse() });
+    expect(ledger.corpora[0]?.actor_mix).toEqual([pair, "random-legal"]);
+    expect(ledger.tier).toBe("provisional");
     expect(campaignLedger(input(Array.from({ length: 6 }, (_, i) => fake(i)), 6)).ledger.corpora[0]?.actor_mix).toBeUndefined();
+    expect(() => campaignLedger({ ...input(Array.from({ length: 6 }, (_, i) => fake(i)), 6), actor_mix: [] })).toThrow("actor_mix");
   });
   it("revokes the entities of a differing battle's item and counts its battle as not native", () => {
     const all = Array.from({ length: 20_000 }, (_, i) => (i === 7 ? fake(i, { difference: { mode: "forced", kind: "draws", step: 3, seat: null, where: "w" } }) : fake(i)));

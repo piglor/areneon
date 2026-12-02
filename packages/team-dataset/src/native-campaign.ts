@@ -1,6 +1,6 @@
 // The first campaign of the native battle backend (ADR-031 milestone M-A, #1533 part d): fresh battles recorded on the unmodified
 // pinned engine and replayed on the native backend natural-seed AND forced-draw, compared at every step (ADR-031 section 2), tallied
-// into the fresh corpus of a provisional level-2 `BackendAdmission` ledger. The compact per-battle form below is what a shard writes
+// into the fresh corpus of a level-2 `BackendAdmission` ledger (provisional or full by the corpus, `ledgerTier`). The compact per-battle form below is what a shard writes
 // so the ledger can be built from shards run apart (a battle is a function of its index alone): the team entities, the entities each
 // step exercised (the present ones at step k are the team's plus every earlier or this step's exercised ones, `stepFacts`), the
 // interaction classes of each step and the first difference. Nothing of a battle's lines is kept. An admission/measurement tool: no
@@ -8,9 +8,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addItem, type BackendAdmission, type BackendIdentity, buildLedger, FRESH_BATTLES, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, type Json, jcs, sha256Jcs } from "@areneon/differential";
+import { addItem, type BackendAdmission, type BackendIdentity, AUDITS_REQUIRED, buildLedger, FRESH_BATTLES, freshCorpusId, freshSeed, type ItemResult, type CorpusTally, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import {
   type BattleBackend,
+  type BattleClassesCount,
   type BattleCorpus,
   type BattleDifference,
   type BattleTrace,
@@ -189,8 +190,16 @@ export function auditHashes(forkDir: string): string[] {
     .sort();
 }
 
-/** The tier a corpus of this many fresh battles can claim: full from 200,000 (ADR-031 section 2), else provisional. */
-export const ledgerTier = (battles: number): "full" | "provisional" => (battles >= FRESH_BATTLES.full ? "full" : "provisional");
+/**
+ * The tier a fresh corpus can claim (ADR-031 section 2, erratum E31.1 item 4): `full` only with at least 200,000 battles, every
+ * interaction class at 200 or more exercising steps and all of them equal, exactly the three audits, and a corpus that a learned pair
+ * (a `policy:` id in `actor_mix`) played; otherwise `provisional`. The ledger readers cannot check the classes (a ledger carries none).
+ */
+export function ledgerTier(corpus: { battles: number; classes: ReadonlyMap<string, BattleClassesCount>; audits: readonly string[]; actor_mix?: readonly string[] | undefined }): "full" | "provisional" {
+  const classesHold = [...corpus.classes.values()].every((c) => c.equal >= 200 && c.equal === c.tagged);
+  const learned = (corpus.actor_mix ?? []).some((id) => id.startsWith("policy:"));
+  return corpus.battles >= FRESH_BATTLES.full && classesHold && corpus.audits.length === AUDITS_REQUIRED && learned ? "full" : "provisional";
+}
 
 export interface CampaignLedgerInput {
   backend: BackendIdentity;
@@ -202,7 +211,7 @@ export interface CampaignLedgerInput {
   pool_hash: string;
   classes: InteractionClasses;
   audits: readonly string[];
-  /** The policy ids of the actors that played the fresh corpus, sorted and unique (the ledger's `actor_mix`): the pair's, when a pair played. */
+  /** Every actor that played the fresh corpus, sorted and unique (the ledger's `actor_mix`): the scripted mixes and the pair's policy id. Never empty when given. */
   actor_mix?: readonly string[];
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
@@ -222,6 +231,7 @@ export interface CampaignResult {
 
 /** The ledger from the fresh battles in battle order (the same ledger whatever shards the battles came from). */
 export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
+  if (input.actor_mix !== undefined && input.actor_mix.length === 0) throw new CampaignError("actor_mix names at least one actor when given");
   const sorted = [...input.fresh].sort((a, b) => a.index - b.index).slice(0, input.battles);
   if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the shards do not hold battles 0 to ${input.battles - 1} without a gap`);
   const seed = campaignSeed(input.backend);
@@ -231,7 +241,7 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
     addCampaignBattle(corpus, b);
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier(input.battles), audits: input.audits });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier({ battles: input.battles, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix }), audits: input.audits });
   const standing = newStanding(ledger);
   const native = sorted.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / sorted.length) };

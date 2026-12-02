@@ -6,7 +6,7 @@
 //          (fork commit, pool, format, turn cap). Resumable: lines already in --out are kept if they are of this corpus and shard
 //          (a line of another corpus, or another shard's, is an error, never skipped), and a torn last line is cut off first.
 //   ledger --fork-commit SHA --shards A.jsonl,B.jsonl --battles N --out LEDGER.jsonl --report REPORT.json [--regression]
-//          the provisional level-2 ledger from the shards in battle order (the same bytes whatever shards the battles came from), after
+//          the level-2 ledger (tier by the corpus: provisional, or full at 200,000 battles with the classes, audits and a learned pair) from the shards in battle order (the same bytes whatever shards the battles came from), after
 //          holding every line to the corpus (source, seed and teams recomputed from the draw), the committed battles as a regression
 //          corpus (natural-seed), and a counts report with the f estimate (in-sample).
 //
@@ -238,7 +238,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const regression: BattleCorpus[] = [];
   if (values.regression === true) regression.push(await regressionCorpus(engine, values, repoRoot, seams, classes));
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [pair.policy_id] }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.slice(0, battles).reduce((n, b) => n + pick(b), 0);
   const report = {
