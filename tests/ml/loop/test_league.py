@@ -387,3 +387,35 @@ def test_the_native_sample_reads_with_the_native_config_only() -> None:
 
 def test_a_record_without_native_counts_reads_as_before() -> None:
     assert read_league_run_record(raw(), tiny_config()).native is None
+
+
+@pytest.mark.parametrize("p_bound", [1, 150_000_000, 333_333_334, 500_000_000, 1_000_000_000])
+@pytest.mark.parametrize("native_games", range(7))
+def test_the_bounded_exposure_maximum_across_native_game_counts(
+    native_games: int, p_bound: int
+) -> None:
+    """ceil(native_games x p / 10^9) is accepted for every split of six games, and only it."""
+    sample = raw("valid/native-exposure.json")
+    exact = -(-native_games * p_bound // 1_000_000_000)
+
+    def with_max(value: int) -> dict[str, Any]:
+        native = dict(sample["native"])
+        native.update(
+            native_games=native_games,
+            routed_games=sample["games"] - native_games,
+            shadow_games=0,
+            divergences=0,
+            unadmitted_pair_games=0,
+            unadmitted_pair_sum=0,
+            shadow_unadmitted_games=0,
+            exposure_p_bound_ppb=p_bound,
+            max_expected_contaminated=value,
+        )
+        return sample | {"native": native}
+
+    record = read_league_run_record(with_max(exact), native_config())
+    assert record.native is not None
+    assert record.native["max_expected_contaminated"] == exact
+    for wrong in {exact + 1, max(exact - 1, 0)} - {exact}:
+        with pytest.raises(LeagueRecordError, match="max_expected_contaminated must be ceil"):
+            read_league_run_record(with_max(wrong), native_config())

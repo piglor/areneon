@@ -71,7 +71,9 @@ describe("the native play seam", () => {
     const plain = await playEntries(opts("plain"));
     const none = await playEntries(opts("none", { routed_policy_id: ROUTED, native: { route: () => new Set(), play: nativePlay, writers: 2 } }));
     const routedOnly = await playEntries(opts("routed", { policy_id: ROUTED }));
-    expect(none).toEqual(routedOnly);
+    expect(none.map((e) => e.row.engine)).toEqual(none.map(() => "showdown"));
+    expect(none.map(({ row: { engine: _e, ...row }, ...rest }) => ({ ...rest, row }))).toEqual(routedOnly);
+    expect(routedOnly.every((e) => !("engine" in e.row))).toBe(true);
     expect(plain.length).toBe(none.length);
   }, 300_000);
 
@@ -86,6 +88,7 @@ describe("the native play seam", () => {
       expect(ids.length).toBeGreaterThan(0);
       expect(ids.every((id) => id === own)).toBe(true);
       expect(entry.row.outcome).toBe("played");
+      expect(entry.row.engine).toBe(native.has(entry.game) ? "native" : "showdown");
     }
     const files = readdirSync(join(dir, "mixed", "episodes")).filter((n) => n.endsWith(".json")).map((n) => n.replace(".json", "")).sort();
     expect(files).toEqual(stored(played));
