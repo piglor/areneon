@@ -173,3 +173,23 @@ export function clearTaint(standing: Standing, where: At, generations: readonly 
 
 /** A lineage with an uncleared taint is no adoption evidence: the generations to refuse. */
 export const adoptionBlockers = (standing: Standing): readonly number[] => standing.tainted;
+
+/**
+ * A resumed run's history, rebuilt from its COMMITTED generations (the run's own records, e.g. each generation's routed plan):
+ * the event log does not say which generation held which native entities, so a standing made fresh at a resume would miss
+ * a later revocation's taints silently. `committed` is ascending and unique by generation, each with sorted, unique,
+ * non-empty entities (a generation with no native games is left out, as `afterShadow` leaves it). The standing may hold no
+ * other history, and every generation its taints name must be in `committed`.
+ */
+export function restoreHistory(standing: Standing, committed: readonly { generation: number; entities: readonly string[] }[]): Standing {
+  let previous = 0;
+  for (const { generation, entities } of committed) {
+    if (!Number.isInteger(generation) || generation <= previous) throw new StandingError("the committed generations are ascending, unique and at least 1");
+    previous = generation;
+    if (entities.length === 0 || entities.some((id, i) => i > 0 && (entities[i - 1] as string) >= id)) throw new StandingError("a generation's entities are sorted, unique and not empty");
+  }
+  const history = committed.map(({ generation, entities }) => ({ generation, entities: [...entities] }));
+  if (standing.history.length > 0 && JSON.stringify(standing.history) !== JSON.stringify(history)) throw new StandingError("the standing already holds another history");
+  if (!standing.tainted.every((g) => history.some((h) => h.generation === g))) throw new StandingError("a tainted generation is not among the committed ones");
+  return { ...standing, history };
+}

@@ -5,5 +5,5 @@ export { countPairs, freshExercised, gameWeight, MAX_WEIGHT, PAIR_WEIGHT, THIN_E
 export { type BoundedExposure, boundedExposure, corpusBoundPpb, sumBounded } from "./bounded-exposure.ts";
 export { type Exposure, exposureOf, sumExposure } from "./exposure.ts";
 export { recordedBattleBackend, REFERENCE_LIMIT, runShadow, type ShadowInput, type ShadowReport, shadowCorpusId, ShadowError } from "./shadow.ts";
-export { adoptionBlockers, afterShadow, clearTaint, type Decision, newStanding, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
+export { adoptionBlockers, afterShadow, clearTaint, type Decision, newStanding, type Routed, restoreHistory, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
 export { type GameRoute, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";
