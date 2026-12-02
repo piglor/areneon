@@ -864,6 +864,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     declared = routing_of(config) is not None
     if declared and args.backend_ledger is None:
         raise LoopError("the config declares generation.backends: give its root --backend-ledger")
+    if args.journaled_heads is not None and not declared:
+        raise LoopError("--journaled-heads: the run config declares no native battle backend")
     if args.backend_ledger is not None:
         if not declared:
             raise LoopError("--backend-ledger: the run config declares no native battle backend")

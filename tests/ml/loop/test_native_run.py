@@ -203,7 +203,7 @@ def test_stale_scratch_files_are_removed_at_the_resume(tmp_path: Path) -> None:
     directory = tmp_path / "native"
     directory.mkdir(parents=True)
     (directory / ".state-g000007.json").write_text("{}")
-    (directory / ".summary-g000007.json").write_text("{}")
+    layout.write_json(directory / ".summary-g000007.json", {"events": []})
     loop(tmp_path, NativePlayer()).run(0)
     assert not list(directory.glob(".*-g*.json"))
 
@@ -234,3 +234,39 @@ def test_a_run_log_with_an_owner_clear_needs_its_journaled_heads(tmp_path: Path)
     # A run with no clear needs none.
     (tmp_path / EVENT_LOG).write_text(jcs(taint).decode() + "\n")
     assert standing_state(native, tmp_path, 1)["journaled"] == []
+
+
+def test_an_unreadable_aborted_summary_is_kept_and_refused(tmp_path: Path) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    directory = tmp_path / "native"
+    directory.mkdir()
+    broken = directory / ".summary-g000001.json"
+    broken.write_text("{not json")
+    with pytest.raises(NativeStandingError, match="cannot be read"):
+        loop(tmp_path, NativePlayer()).run(1)
+    assert broken.exists()
+
+
+def test_the_journaled_heads_file_is_checked(tmp_path: Path) -> None:
+    native = NativeRun(ledger={}, routing={}, journaled_heads=tmp_path / "missing.json")
+    with pytest.raises(NativeStandingError, match="cannot be read"):
+        standing_state(native, tmp_path, 0)
+    heads = tmp_path / "heads.json"
+    for bad in ('{"seq": 1}', '[{"seq": "1", "hash": "' + "a" * 64 + '"}]', '[{"seq": 1}]', "[1]"):
+        heads.write_text(bad)
+        with pytest.raises(NativeStandingError, match="list of"):
+            standing_state(NativeRun(ledger={}, routing={}, journaled_heads=heads), tmp_path, 0)
+
+
+def test_the_play_error_survives_a_failed_recovery(tmp_path: Path) -> None:
+    class Failing(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            native = request.native
+            assert native is not None
+            # An unreadable summary makes the recovery itself fail.
+            native.summary_path.write_text("{not json")
+            raise PlayError("the play script failed")
+
+    with pytest.raises(PlayError, match="the play script failed") as caught:
+        loop(tmp_path, Failing()).run(1)
+    assert isinstance(caught.value.__cause__, NativeStandingError)

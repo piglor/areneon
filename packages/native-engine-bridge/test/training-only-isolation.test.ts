@@ -214,6 +214,15 @@ describe("the native backend is reachable only from the training play script", (
     expect(scanSource("ml/areneon_ml/native_play/rinv.py", py())).toEqual([]);
     expect(scanSource("packages/showdown-bridge/src/progress-pool.ts", "const x = 1;")).toEqual([]);
   });
+
+  it("the allow-list is per file: the loop's Python sources name nothing native but native_run", () => {
+    for (const name of ["driver.py", "play.py", "__main__.py"]) {
+      const text = readFileSync(join(ROOT, "ml/areneon_ml/loop", name), "utf8");
+      // Only the helper module's own name (the import and its names), nothing of the backend, the bridge or the binding.
+      const rest = text.replaceAll(/native_run|NativeRun|NativeRequest|NativeStandingError/g, "");
+      expect(rest.match(NATIVE_NAMES)?.[0], name).toBeUndefined();
+    }
+  });
 });
 
 function py(): string {

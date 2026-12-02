@@ -25,13 +25,13 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
+HISTORY = "native-history.json"
+SUMMARY_DIR = "native"
+HASH_LENGTH = 64
+
 
 class NativeStandingError(ValueError):
     """The standing for a native generation cannot be built from what the run has."""
-
-
-HISTORY = "native-history.json"
-SUMMARY_DIR = "native"
 
 
 @dataclass(frozen=True)
@@ -83,10 +83,21 @@ def journaled_heads(native: NativeRun, events: list[dict[str, Any]]) -> list[dic
                 "the file of chain heads ({seq, hash} list) the owner journaled outside the run"
             )
         return []
-    heads = json.loads(native.journaled_heads.read_text(encoding="utf-8"))
-    if not isinstance(heads, list):
+    try:
+        heads = json.loads(native.journaled_heads.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise NativeStandingError(f"--journaled-heads cannot be read: {error}") from error
+    if not isinstance(heads, list) or not all(
+        isinstance(h, dict)
+        and set(h) == {"seq", "hash"}
+        and isinstance(h["seq"], int)
+        and not isinstance(h["seq"], bool)
+        and isinstance(h["hash"], str)
+        and len(h["hash"]) == HASH_LENGTH
+        for h in heads
+    ):
         raise NativeStandingError("--journaled-heads must hold a list of {seq, hash} heads")
-    return heads  # type: ignore[no-any-return]
+    return heads
 
 
 def recover_aborted(run_dir: Path) -> int:
@@ -100,8 +111,11 @@ def recover_aborted(run_dir: Path) -> int:
     for path in sorted(directory.glob(".summary-g*.json")):
         try:
             summary = layout.read_json(path)
-        except (OSError, ValueError):
-            continue
+        except (OSError, ValueError) as error:
+            # Never skip and delete it: its events may be the only record of a canary halt.
+            raise NativeStandingError(
+                f"{path.name} cannot be read: repair or remove it by hand ({error})"
+            ) from error
         if isinstance(summary, dict) and summary.get("aborted") is True:
             added += append_aborted(run_dir, summary.get("events", []))
     for scratch in directory.glob(".*-g*.json"):

@@ -5,7 +5,7 @@
 // generation's `generation.json`. Exit 0 ok, 1 a generation that failed, 2 a
 // usage or configuration error. Nothing is retried.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -172,6 +172,19 @@ export function forwardedFlags(values: Record<string, string | string[] | boolea
 /** `{[key]: value}` when the flag was given, else nothing (so an absent flag leaves no key). */
 function optionalValue<K extends string>(key: K, value: string | undefined): { [P in K]?: string } {
   return (value === undefined ? {} : { [key]: value }) as { [P in K]?: string };
+}
+
+/** Write `text` to `path` through a temporary file: fsynced, then renamed, so the file is whole or absent. */
+function writeSummaryAtomically(path: string, text: string): void {
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, "w");
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
 }
 
 /** Run one generation; returns the process exit code and writes its one JSON line with `print`. */
@@ -412,7 +425,13 @@ export async function runGenerationCli(
       const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
-        if (summary?.aborted === true) writeFileSync(summaryPath, `${jcs(summary as unknown as Json)}\n`);
+        if (summary?.aborted === true) {
+          try {
+            writeSummaryAtomically(summaryPath, `${jcs(summary as unknown as Json)}\n`);
+          } catch {
+            // The generation's own failure is what the driver must see; the events are lost with the write (a retry replays the plan).
+          }
+        }
         throw error;
       });
       writeFileSync(values["native-summary"], `${jcs(ran.summary as Json)}\n`);

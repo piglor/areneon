@@ -570,11 +570,15 @@ class Loop:
                     request,
                 )
             )
-        except Exception:
+        except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
             if request is not None:
-                assert_run_lock_held(self.run_dir)
-                recover_aborted(self.run_dir)
+                try:
+                    assert_run_lock_held(self.run_dir)
+                    recover_aborted(self.run_dir)
+                except Exception as recovery:
+                    # The play's own failure is what the operator must see.
+                    raise play_error from recovery
             raise
         return self._stage_native(work, request)
 
