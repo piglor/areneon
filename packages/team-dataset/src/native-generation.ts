@@ -15,7 +15,6 @@ import {
   gameEntities,
   GenerationAbort,
   type GenerationPorts,
-  REFERENCE_LIMIT,
   routePlan,
   runGeneration,
   runShadow,
@@ -124,6 +123,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });
 
+  const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
   const ports: GenerationPorts = {
     now: input.now,
     async play({ attempt, standing }): Promise<AttemptPlay> {
@@ -163,13 +163,13 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), stream_path: join(dir, "stream.jsonl"), native });
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
-        if (error instanceof NativeAuditError) return { plan_hash: sha(plan), games: [], classes: input.classes, replay: async () => REFERENCE_LIMIT, recorded: () => [], backend_commit: backend.backend_commit, canary_failed: true };
+        if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
         throw error;
       }
       // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
       const shadowed = natives.filter((g) => backend.has(g.id));
       state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) } });
-      return { plan_hash: sha(plan), games: shadowed, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit };
+      return attemptPlay(shadowed);
     },
     forced: (game) => backend.forced(game),
     async discard(_generation, attempt) {
@@ -192,8 +192,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents, input.root_ledger ?? input.standing.ledger, shadowSeen) : error;
     }
   })();
-  const kept = state.get(ran.committed_attempt);
-  if (kept === undefined) throw new Error("the committed attempt left no result");
+  // Every attempt that can commit has played (the canary return is never a committed attempt), so its result is there.
+  const kept = state.get(ran.committed_attempt) as NonNullable<ReturnType<typeof state.get>>;
   const dir = attemptDir(ran.committed_attempt);
   mkdirSync(out, { recursive: true });
   for (const name of readdirSync(dir)) renameSync(join(dir, name), join(out, name));

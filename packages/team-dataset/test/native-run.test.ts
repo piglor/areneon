@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { actorRule, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeRunError, nativeGenerationRunner } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nowSeconds } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -44,6 +44,15 @@ describe("the native generation runner", () => {
     await expect(nativeGenerationRunner(context(without as never, "x"))).rejects.toThrow(NativeRunError);
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
     await expect(nativeGenerationRunner(context(withBackend, "x"))).rejects.toThrow("ARENEON_NINJASK_PYTHON");
+  });
+  it("rebuilds the ledger in force from a kept delta before the module is needed, and reads the clock in whole seconds", async () => {
+    vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
+    const base = context(withBackend, "x");
+    const state = { ...base.state, ledger_delta: { corpora: [], entities: [], revoked: [], pairs_removed: [] } };
+    await expect(nativeGenerationRunner({ ...base, state } as never)).rejects.toThrow("ARENEON_NINJASK_PYTHON");
+    await expect(nativeGenerationRunner({ ...base, state: { ...base.state, ledger_delta: null } } as never)).rejects.toThrow("ARENEON_NINJASK_PYTHON");
+    expect(Number.isInteger(nowSeconds())).toBe(true);
+    expect(Math.abs(nowSeconds() - Date.now() / 1000)).toBeLessThan(2);
   });
   it("plays a generation whose games are all routed to Showdown and hands back the summary", async () => {
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "python3");

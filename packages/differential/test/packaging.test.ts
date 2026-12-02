@@ -18,7 +18,7 @@ const NAME = "@areneon/differential";
 /** The composition root's files that may join the core with the bridge (and their tests and scripts). */
 // The composition root's joining files, and the native battle backend (ADR-031): it implements the differential core's `BattleBackend`
 // and runs its admission ledger and shadow check, so its sources (and the campaign files of the composition root that drive it) name the core. The training-only native-play root (generation, host, run, ledger-delta and their tests) is listed by exact path.
-const JOINING = /^packages\/(team-dataset\/(src|test|scripts)\/(differential|native-campaign|native-engine-arm)[a-z.-]*\.ts|native-engine-bridge\/(src|test)\/[a-z.-]+\.ts|team-dataset\/(src\/native-(generation|host|run|ledger-delta)|test\/native-(generation|run|ledger-delta|loop\.python)(\.test)?)\.ts)$/;
+const JOINING = /^packages\/(team-dataset\/(src|test|scripts)\/(differential|native-campaign|native-engine-arm)[a-z.-]*\.ts|native-engine-bridge\/(src|test)\/[a-z.-]+\.ts|team-dataset\/(src\/native-(generation|host|run|ledger-delta)|test\/native-(generation(-ports)?|run|ledger-delta|loop\.python)(\.test)?)\.ts)$/;
 
 describe("the differential core package", () => {
   it("depends on the schema package only", () => {
