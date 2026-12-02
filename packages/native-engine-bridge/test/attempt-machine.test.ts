@@ -1,20 +1,26 @@
 // The attempt state machine of a native generation (ADR-031 section 3, ADR-032 section 7, N7 S7c): play an attempt, run the shadow
-// check, classify any difference with forced draws, let the standing decide, and either commit or discard the attempt and play the
-// generation again as attempt k+1 under the revised ledger. A canary failure halts native play at once. A resumed run rebuilds its
-// standing from the log and its committed generations.
-import { admissionHash, type BackendAdmission } from "@areneon/differential";
+// check, classify any difference with forced draws, let the standing decide (one reading of the classes decides the fallback count,
+// the taints and the revocations), and either commit or discard the attempt and play the generation again as attempt k+1 under the
+// revised ledger. A canary failure halts native play at once. Whatever stops a generation leaves nothing of the attempt behind and
+// hands the standing back. A resumed run rebuilds its standing from the log and its committed generations.
+import { admissionHash, type BackendAdmission, backendEventHead } from "@areneon/differential";
 import { type BattleStepOutput, type BattleTrace } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
-import { backendEventHead } from "@areneon/differential";
 import {
   type AttemptPlay,
   clearTaint,
+  DEFAULT_MAX_ATTEMPTS,
   type ForcedOutcome,
+  GenerationAbort,
   type GenerationPorts,
   newStanding,
+  nextAttempt,
   REFERENCE_LIMIT,
   resumeStanding,
+  routeGame,
   runGeneration,
+  runShadow,
+  type ShadowReport,
   setMode,
   type Standing,
   StandingError,
@@ -22,60 +28,106 @@ import {
 import { BACKEND, classes, echo, entitiesOf, ledgerOf, traceNamed } from "./shadow-support.ts";
 
 const TEAM = entitiesOf(traceNamed("x"));
+/** A trace sharing no entity with `traceNamed`'s: every species, ability, item and move gets a suffix. */
+const otherTrace = (id: string): BattleTrace => {
+  const trace = traceNamed(id);
+  for (const seat of ["p1", "p2"] as const) {
+    trace.teams[seat] = trace.teams[seat].map((set) => ({ ...set, species: `${set.species}z`, name: "", ability: set.ability === "" ? "" : `${set.ability}z`, item: set.item === "" ? "" : `${set.item}z`, moves: set.moves.map((m) => `${m}z`) })) as never;
+  }
+  return trace;
+};
+const TEAM2 = entitiesOf(otherTrace("x"));
 let ledger: BackendAdmission;
 beforeAll(() => {
   ledger = ledgerOf([
     { count: 60, entities: TEAM },
+    { count: 60, entities: TEAM2 },
     { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] },
     { count: 25, entities: ["ability:p"] },
     { count: 25, entities: ["ability:q"] },
   ]);
 });
 
-type Script = "equal" | "differs" | "limit" | "canary" | "none";
-const tracks = (script: (attempt: number, standing: Standing) => Script, calls: { attempt: number; mode: string; ledger: string }[] = [], discarded: number[] = [], forcedAsked: string[] = []) => {
-  const ports: GenerationPorts = {
+type Kind = "equal" | "differs" | "limit" | "none";
+interface Game {
+  id: string;
+  kind: Kind;
+  trace: BattleTrace;
+}
+type Script = Kind | "canary" | "throws" | { games: Game[] };
+interface Log {
+  events: string[];
+  calls: { generation: number; attempt: number; mode: string; ledger: string; native: number }[];
+}
+const outcome: { value: ForcedOutcome } = { value: "equal" };
+
+/** Ports whose play routes every game through `routeGame` (a revoked team is played on Showdown), as the real driver's does. */
+function tracks(script: (attempt: number, generation: number, standing: Standing) => Script, log: Log = { events: [], calls: [] }, variant: (generation: number) => "team" | "other" = () => "team") {
+  const ports: GenerationPorts & { shadow?: (input: never) => Promise<ShadowReport | null> } = {
     now: () => 1_800_000_000,
     async play({ generation, attempt, standing }): Promise<AttemptPlay> {
-      calls.push({ attempt, mode: standing.mode, ledger: admissionHash(standing.ledger) });
-      const kind = script(attempt, standing);
+      log.events.push(`play${attempt}`);
+      const kind = script(attempt, generation, standing);
+      if (kind === "throws") throw new Error("the native process died");
       const id = `g${generation}`;
-      const trace: BattleTrace = traceNamed(id);
-      const recorded: BattleStepOutput[] = echo(trace);
-      if (kind === "differs") recorded[0] = { ...(recorded[0] as BattleStepOutput), draws: [] };
-      const native = kind !== "none" && kind !== "canary" && standing.mode === "native";
+      const trace = variant(generation) === "team" ? traceNamed(id) : otherTrace(id);
+      const wanted: Game[] = typeof kind === "object" ? kind.games : kind === "none" || kind === "canary" ? [] : [{ id, kind, trace }];
+      const games = wanted.filter((g) => routeGame(standing, entitiesOf(g.trace)).route === "native");
+      log.calls.push({ generation, attempt, mode: standing.mode, ledger: admissionHash(standing.ledger), native: games.length });
+      const byId = new Map(games.map((g) => [g.id, g]));
       return {
         plan_hash: "8".repeat(64),
-        games: native ? [{ id, entities: entitiesOf(trace) }] : [],
-        entities: native ? TEAM : [],
+        games: games.map((g) => ({ id: g.id, entities: entitiesOf(g.trace) })),
         classes,
         backend_commit: BACKEND.backend_commit,
-        replay: async () => (kind === "limit" ? REFERENCE_LIMIT : trace),
-        recorded: () => recorded,
+        replay: async (gameId: string) => ((byId.get(gameId) as Game).kind === "limit" ? REFERENCE_LIMIT : (byId.get(gameId) as Game).trace),
+        recorded: (gameId: string) => {
+          const game = byId.get(gameId) as Game;
+          const steps: BattleStepOutput[] = echo(game.trace);
+          if (game.kind === "differs") steps[0] = { ...(steps[0] as BattleStepOutput), draws: [] };
+          return steps;
+        },
         canary_failed: kind === "canary",
       };
     },
     async forced(game) {
-      forcedAsked.push(game);
+      log.events.push(`forced:${game}`);
       return outcome.value;
     },
     async discard(_generation, attempt) {
-      discarded.push(attempt);
+      log.events.push(`discard${attempt}`);
     },
   };
   return ports;
+}
+const trail = (log: Log): string[] => log.events;
+
+/** The failure of a promise, for checks of its type and message. */
+async function failure(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("expected a failure");
+}
+
+const mixedGames = (generation: number): Game[] => {
+  const a = traceNamed(`g${generation}a`);
+  const b = otherTrace(`g${generation}b`);
+  return [
+    { id: `g${generation}a`, kind: "differs", trace: a },
+    { id: `g${generation}b`, kind: "limit", trace: b },
+  ];
 };
-const outcome: { value: ForcedOutcome } = { value: "equal" };
 
 describe("a generation whose shadow passes", () => {
   it("commits attempt 1, discards nothing and writes no event", async () => {
-    const calls: { attempt: number; mode: string; ledger: string }[] = [];
-    const discarded: number[] = [];
-    const out = await runGeneration(newStanding(ledger), 4, tracks(() => "equal", calls, discarded));
+    const log: Log = { events: [], calls: [] };
+    const out = await runGeneration(newStanding(ledger), 4, tracks(() => "equal", log));
     expect(out.committed_attempt).toBe(1);
     expect(out.attempts).toEqual([{ attempt: 1, classes: [], decision: { kind: "commit" }, canary_failed: false }]);
-    expect(calls).toHaveLength(1);
-    expect(discarded).toEqual([]);
+    expect(trail(log)).toEqual(["play1"]);
     expect(out.standing.events).toEqual([]);
     expect(out.standing.history).toEqual([{ generation: 4, entities: [...TEAM].sort() }]);
   });
@@ -87,22 +139,19 @@ describe("a generation whose shadow passes", () => {
 });
 
 describe("a difference", () => {
-  it("discards the attempt, re-plays the generation as attempt 2 under the revised ledger, and commits when that passes", async () => {
+  it("discards the attempt BEFORE the next play, re-plays the generation as attempt 2 with the revoked team on Showdown, and commits", async () => {
     outcome.value = "equal";
-    const calls: { attempt: number; mode: string; ledger: string }[] = [];
-    const discarded: number[] = [];
-    const asked: string[] = [];
-    const start = newStanding(ledger);
-    const out = await runGeneration(start, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), calls, discarded, asked));
+    const log: Log = { events: [], calls: [] };
+    const out = await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), log));
     expect(out.committed_attempt).toBe(2);
-    expect(discarded).toEqual([1]);
-    expect(asked).toEqual(["g4"]);
+    expect(trail(log)).toEqual(["play1", "forced:g4", "discard1", "play2"]);
+    expect(log.calls.map((c) => c.native)).toEqual([1, 0]);
     expect(out.attempts.map((a) => [a.attempt, a.decision.kind, a.classes])).toEqual([
       [1, "rerun", [{ game: "g4", class: "draw_stream" }]],
       [2, "commit", []],
     ]);
-    expect(calls[1]?.ledger).not.toBe(calls[0]?.ledger);
-    expect(calls[1]?.ledger).toBe(admissionHash(out.standing.ledger));
+    expect(log.calls[1]?.ledger).not.toBe(log.calls[0]?.ledger);
+    expect(log.calls[1]?.ledger).toBe(admissionHash(out.standing.ledger));
     expect(out.standing.events.map((e) => [e.kind, e.attempt])).toEqual([["ledger", 1]]);
   });
   it("treats draw_stream and logic alike: both revoke and count towards the fallback", async () => {
@@ -120,43 +169,181 @@ describe("a difference", () => {
     expect(out.standing.differing).toEqual([]);
     expect(out.standing.tainted).toEqual([]);
   });
+  it("a differing game whose forced replay is itself a reference limit revokes only: no fallback count, no taint, nothing leaks", async () => {
+    outcome.value = REFERENCE_LIMIT;
+    try {
+      const log: Log = { events: [], calls: [] };
+      const earlier = await runGeneration(newStanding(ledger), 3, tracks(() => "equal"));
+      const out = await runGeneration(earlier.standing, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), log));
+      expect(out.attempts[0]?.classes).toEqual([{ game: "g4", class: "reference_limit" }]);
+      expect(out.standing.differing).toEqual([]);
+      expect(out.standing.tainted).toEqual([]);
+      expect(out.standing.events.map((e) => [e.kind, e.cause])).toEqual([["ledger", "reference_limit"]]);
+      expect(trail(log)).toEqual(["play1", "forced:g4", "discard1", "play2"]);
+    } finally {
+      outcome.value = "equal";
+    }
+  });
+  it("in a mixed report only the game that differed taints: a reference-limit game revokes without tainting its earlier generations", async () => {
+    outcome.value = "equal";
+    // generation 2 held only the reference-limit game's entities, generation 3 the differing game's.
+    let s = (await runGeneration(newStanding(ledger), 2, tracks(() => "equal", undefined, () => "other"))).standing;
+    s = (await runGeneration(s, 3, tracks(() => "equal"))).standing;
+    const out = await runGeneration(s, 4, tracks((attempt) => (attempt === 1 ? { games: mixedGames(4) } : "equal")));
+    expect(out.attempts[0]?.classes).toEqual([
+      { game: "g4a", class: "draw_stream" },
+      { game: "g4b", class: "reference_limit" },
+    ]);
+    expect(out.standing.tainted).toEqual([3]);
+    expect(out.standing.differing).toEqual([4]);
+    expect(out.standing.ledger.revoked.map((r) => r.id)).toEqual(expect.arrayContaining([...TEAM, ...TEAM2]));
+  });
   it("asks the forced replay for differing games only, never for a reference limit or a passing generation", async () => {
-    const asked: string[] = [];
-    await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "limit" : "equal"), [], [], asked));
-    await runGeneration(newStanding(ledger), 5, tracks(() => "equal", [], [], asked));
-    expect(asked).toEqual([]);
+    const log: Log = { events: [], calls: [] };
+    await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "limit" : "equal"), log));
+    await runGeneration(newStanding(ledger), 5, tracks(() => "equal", log));
+    expect(log.events.filter((e) => e.startsWith("forced"))).toEqual([]);
+  });
+  it("a count mismatch is a difference like any other: the whole backend is revoked and the generation re-run on Showdown", async () => {
+    const ports = tracks((attempt) => (attempt === 1 ? "equal" : "equal"));
+    ports.shadow = async (input) => {
+      const report = (await runShadow(input)) as ShadowReport;
+      if ((input as { attempt: number }).attempt === 1) report.tally.count_mismatches = 1;
+      return report;
+    };
+    const out = await runGeneration(newStanding(ledger), 4, ports);
+    expect(out.committed_attempt).toBe(2);
+    expect(out.attempts[0]).toMatchObject({ classes: [], decision: { kind: "rerun", attempt: 2 } });
+    expect(out.standing.differing).toEqual([4]);
+    expect(out.standing.ledger.entities.every((e) => !e.admitted)).toBe(true);
+  });
+  it("in an experiment arm at the provisional tier the first difference sets Showdown at once (arm_single_difference)", async () => {
+    const arm = newStanding(ledger, "native", { routing_format: 2, tier: ledger.tier as NonNullable<BackendAdmission["tier"]>, experiment_arm: true });
+    const log: Log = { events: [], calls: [] };
+    const out = await runGeneration(arm, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), log));
+    expect(out.standing.mode).toBe("showdown");
+    expect(out.standing.events.map((e) => e.cause)).toEqual(["shadow_difference", "arm_single_difference"]);
+    expect(log.calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
   });
   it("two consecutive differing generations switch to Showdown: the re-run is played in showdown mode", async () => {
     outcome.value = "equal";
     const first = await runGeneration(newStanding(ledger), 3, tracks((attempt) => (attempt === 1 ? "differs" : "equal")));
-    const calls: { attempt: number; mode: string; ledger: string }[] = [];
-    const second = await runGeneration(first.standing, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), calls));
+    const log: Log = { events: [], calls: [] };
+    const second = await runGeneration(first.standing, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), log, () => "other"));
     expect(second.standing.mode).toBe("showdown");
-    expect(calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
+    expect(log.calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
     expect(second.committed_attempt).toBe(2);
     expect(second.standing.events.map((e) => e.cause)).toContain("consecutive_differences");
   });
-  it("gives up with a StandingError, discarding the last attempt too, when attempts run out", async () => {
-    const discarded: number[] = [];
-    await expect(runGeneration(newStanding(ledger), 4, tracks(() => "differs", [], discarded), { max_attempts: 2 })).rejects.toThrow(StandingError);
-    expect(discarded).toEqual([1, 2]);
+});
+
+describe("a generation that does not commit", () => {
+  it("gives up after max_attempts with every attempt discarded, and hands the standing's events back on the error", async () => {
+    const log: Log = { events: [], calls: [] };
+    const error = (await failure(runGeneration(newStanding(ledger), 4, tracks(() => "differs", log), { max_attempts: 2 }))) as GenerationAbort;
+    expect(error).toBeInstanceOf(GenerationAbort);
+    expect(error).toBeInstanceOf(StandingError);
+    expect(error.message).toBe("the generation was not committed within 2 attempts");
+    expect(trail(log).filter((e) => e.startsWith("discard"))).toEqual(["discard1"]);
+    expect(error.standing.events.map((e) => [e.kind, e.attempt])).toEqual([["ledger", 1]]);
+    expect(error.attempts.map((a) => a.attempt)).toEqual([1, 2]);
   });
-  it("discards before re-playing, and a failing discard stops the generation", async () => {
+  it("runs DEFAULT_MAX_ATTEMPTS attempts when no bound is given", async () => {
+    expect(DEFAULT_MAX_ATTEMPTS).toBe(8);
+    const log: Log = { events: [], calls: [] };
+    const abort = new Set<number>();
+    const ports = tracks(() => "canary", log);
+    ports.discard = async (_g, attempt) => {
+      abort.add(attempt);
+    };
+    const error = await failure(runGeneration(newStanding(ledger), 4, ports));
+    expect(error.message).toBe("the generation was not committed within 8 attempts");
+    expect([...abort]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+  it("discards the attempt when play, the shadow check, the forced replay or the standing throws, and keeps the earlier attempts' events", async () => {
+    outcome.value = "equal";
+    const throwing = async (where: "play" | "shadow" | "forced"): Promise<{ error: Error; log: Log }> => {
+      const log: Log = { events: [], calls: [] };
+      const ports = tracks((attempt) => (attempt === 1 ? "differs" : where === "play" ? "throws" : "differs"), log);
+      if (where === "shadow") ports.shadow = async (input) => ((input as { attempt: number }).attempt === 2 ? Promise.reject(new Error("shadow died")) : runShadow(input));
+      if (where === "forced") {
+        const first = ports.forced;
+        let n = 0;
+        ports.forced = async (game) => (n++ === 1 ? Promise.reject(new Error("forced died")) : first(game));
+      }
+      return { error: await failure(runGeneration(newStanding(ledger), 4, ports)), log };
+    };
+    for (const [where, message] of [["play", "the native process died"], ["shadow", "shadow died"], ["forced", "forced died"]] as const) {
+      const { error, log } = await throwing(where);
+      expect(error.message).toBe(message);
+      expect(error).toBeInstanceOf(GenerationAbort);
+      expect(log.events.filter((e) => e.startsWith("discard"))).toEqual(["discard1", "discard2"]);
+      expect((error as GenerationAbort).standing.events.map((e) => e.kind)).toEqual(["ledger"]);
+    }
+  });
+  it("hands back the canary failure's event too when a later attempt dies", async () => {
+    const error = (await failure(runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "canary" : "throws"))))) as GenerationAbort;
+    expect(error.standing.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
+    expect(error.standing.mode).toBe("showdown");
+  });
+  it("a failing discard stops the generation, with its own message", async () => {
     const ports = tracks((attempt) => (attempt === 1 ? "differs" : "equal"));
     ports.discard = async () => {
       throw new Error("disk");
     };
-    await expect(runGeneration(newStanding(ledger), 4, ports)).rejects.toThrow("disk");
+    const error = await failure(runGeneration(newStanding(ledger), 4, ports));
+    expect(error.message).toBe("disk");
+    expect(error).toBeInstanceOf(GenerationAbort);
+  });
+});
+
+describe("what the machine refuses", () => {
+  it("a max_attempts that is not an integer of at least 1", async () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const error = await failure(runGeneration(newStanding(ledger), 4, tracks(() => "equal"), { max_attempts: bad }));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("max_attempts is an integer of at least 1");
+    }
+  });
+  it("a generation that is not an integer after the last committed one", async () => {
+    const done = (await runGeneration(newStanding(ledger), 4, tracks(() => "equal"))).standing;
+    for (const bad of [4, 3, 0, -2, 5.5, Number.NaN]) {
+      const error = await failure(runGeneration(done, bad, tracks(() => "equal")));
+      expect(error).toBeInstanceOf(StandingError);
+      expect(error.message).toBe("the generation is an integer after the last committed generation");
+    }
+  });
+  it("native games played in showdown mode", async () => {
+    const off = setMode(newStanding(ledger), { generation: 3, attempt: 1, at: 1 }, "showdown", "operator_off");
+    const ports = tracks(() => "equal");
+    const play = ports.play;
+    ports.play = async (input) => ({ ...(await play(input)), games: [{ id: "g4", entities: TEAM }] });
+    const error = await failure(runGeneration(off, 4, ports));
+    expect(error).toBeInstanceOf(StandingError);
+    expect(error.message).toBe("the attempt played native games in showdown mode");
+  });
+});
+
+describe("time", () => {
+  it("is read when each event is written and never goes back before an earlier event", async () => {
+    let clock = 1_800_000_100;
+    const ports = tracks((attempt) => (attempt === 1 ? "differs" : "equal"));
+    ports.now = () => clock;
+    const first = await runGeneration(newStanding(ledger), 3, { ...ports, now: () => clock });
+    clock = 1_800_000_050; // the clock went back
+    const out = await runGeneration(first.standing, 4, { ...ports, now: () => clock });
+    const times = out.standing.events.map((e) => e.at);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(times.at(-1)).toBe(1_800_000_100);
   });
 });
 
 describe("a privacy canary failure", () => {
   it("halts native play at once: the attempt is discarded and the generation is re-played on Showdown", async () => {
-    const calls: { attempt: number; mode: string; ledger: string }[] = [];
-    const discarded: number[] = [];
-    const out = await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "canary" : "equal"), calls, discarded));
-    expect(discarded).toEqual([1]);
-    expect(calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
+    const log: Log = { events: [], calls: [] };
+    const out = await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "canary" : "equal"), log));
+    expect(trail(log)).toEqual(["play1", "discard1", "play2"]);
+    expect(log.calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
     expect(out.committed_attempt).toBe(2);
     expect(out.attempts[0]).toMatchObject({ attempt: 1, canary_failed: true, decision: { kind: "rerun", attempt: 2 } });
     expect(out.standing.events.map((e) => [e.kind, e.cause, e.attempt])).toEqual([["mode", "canary_failure", 1]]);
@@ -171,15 +358,39 @@ describe("a privacy canary failure", () => {
 });
 
 describe("resuming a run", () => {
+  const input = (s: Standing, journaled: readonly { seq: number; hash: string }[] = []) => ({ ledger: s.ledger, routing: s.routing, events: s.events, committed: s.history, journaled });
+
   it("rebuilds mode, taints and differing generations from the log and the history from the committed generations", async () => {
     outcome.value = "equal";
     let s = (await runGeneration(newStanding(ledger), 2, tracks(() => "equal"))).standing;
     s = (await runGeneration(s, 3, tracks(() => "equal"))).standing;
     s = (await runGeneration(s, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
-    const resumed = resumeStanding({ ledger: s.ledger, routing: s.routing, events: s.events, committed: s.history });
-    expect(resumed).toEqual(s);
+    expect(resumeStanding(input(s))).toEqual(s);
   });
-  it("rebuilds the taints a clear left standing, and starts in the mode it is told when the log holds no mode event", async () => {
+  it("rebuilds a log with reference_limit, canary_failure and consecutive_differences events", async () => {
+    outcome.value = "equal";
+    let s = (await runGeneration(newStanding(ledger), 2, tracks(() => "equal"))).standing;
+    s = (await runGeneration(s, 3, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
+    s = (await runGeneration(s, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal"), undefined, () => "other"))).standing;
+    expect(s.events.map((e) => e.cause)).toEqual(expect.arrayContaining(["shadow_difference", "consecutive_differences"]));
+    const back = setMode(s, { generation: 5, attempt: 1, at: 1_800_000_500 }, "native", "owner_decision");
+    let t = (await runGeneration(back, 5, tracks((attempt) => (attempt === 1 ? "canary" : "equal")))).standing;
+    expect(t.events.map((e) => e.cause)).toContain("canary_failure");
+    t = setMode(t, { generation: 6, attempt: 1, at: 1_800_000_600 }, "native", "owner_decision");
+    const limited = await runGeneration(t, 6, tracks((attempt) => (attempt === 1 ? "limit" : "equal"), undefined, () => "other"));
+    expect(limited.standing.events.map((e) => e.cause)).toContain("reference_limit");
+    expect(resumeStanding(input(limited.standing))).toEqual(limited.standing);
+  });
+  it("resumes in the middle of a generation: the next attempt follows the last logged one under the revised ledger", async () => {
+    outcome.value = "equal";
+    const error = (await failure(runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "throws"))))) as GenerationAbort;
+    const resumed = resumeStanding(input(error.standing));
+    expect(nextAttempt(resumed, 4)).toBe(2);
+    expect(admissionHash(resumed.ledger)).toBe(admissionHash(error.standing.ledger));
+    const out = await runGeneration(resumed, 4, tracks(() => "equal"));
+    expect(out.committed_attempt).toBe(2);
+  });
+  it("rebuilds the taints a clear left standing, with the clear's chain head journaled, and starts in the mode it is told", async () => {
     outcome.value = "equal";
     let s = (await runGeneration(newStanding(ledger), 2, tracks(() => "equal"))).standing;
     s = (await runGeneration(s, 3, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
@@ -187,15 +398,36 @@ describe("resuming a run", () => {
     const head = backendEventHead(s.events) as { seq: number; hash: string };
     const cleared = clearTaint(s, { generation: 4, attempt: 1, at: 1_800_000_001 }, [2], [head]);
     expect(cleared.tainted).toEqual([]);
-    expect(resumeStanding({ ledger: cleared.ledger, routing: cleared.routing, events: cleared.events, committed: cleared.history })).toEqual(cleared);
-    expect(resumeStanding({ ledger, routing: newStanding(ledger).routing, events: [], committed: [], initial_mode: "showdown" }).mode).toBe("showdown");
+    const clearHead = backendEventHead(cleared.events) as { seq: number; hash: string };
+    expect(resumeStanding(input(cleared, [clearHead]))).toEqual(cleared);
+    const refused = await failure(Promise.resolve().then(() => resumeStanding(input(cleared))));
+    expect(refused).toBeInstanceOf(StandingError);
+    expect(refused.message).toBe("a clear needs its chain head journaled");
+    expect(resumeStanding({ ledger, routing: newStanding(ledger).routing, events: [], committed: [], journaled: [], initial_mode: "showdown" }).mode).toBe("showdown");
   });
-  it("refuses a log whose last ledger event is not the ledger in force", async () => {
+  it("refuses a journaled head that is not on the log (a rollback or a fork)", async () => {
     const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
-    expect(() => resumeStanding({ ledger, routing: s.routing, events: s.events, committed: s.history })).toThrow(StandingError);
+    const error = await failure(Promise.resolve().then(() => resumeStanding(input(s, [{ seq: 0, hash: "f".repeat(64) }]))));
+    expect(error).toBeInstanceOf(StandingError);
+    expect(error.message).toBe("a journaled head does not match the log (rollback or fork)");
   });
-  it("refuses a log that does not read as a chain", async () => {
+  it("refuses a log whose last ledger event is not the ledger in force, with one error class", async () => {
     const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
-    expect(() => resumeStanding({ ledger: s.ledger, routing: s.routing, events: [{ ...(s.events[0] as object), seq: 5 } as never], committed: s.history })).toThrow();
+    const error = await failure(Promise.resolve().then(() => resumeStanding({ ...input(s), ledger })));
+    expect(error).toBeInstanceOf(StandingError);
+    expect(error.message).toBe("the log's last ledger event is not the ledger in force");
+  });
+  it("refuses a log that does not read as a chain, and a ledger that is not a ledger, as a StandingError", async () => {
+    const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
+    const chain = await failure(Promise.resolve().then(() => resumeStanding({ ...input(s), events: [{ ...(s.events[0] as object), seq: 5 } as never] })));
+    expect(chain).toBeInstanceOf(StandingError);
+    const bogus = await failure(Promise.resolve().then(() => resumeStanding({ ...input(newStanding(ledger)), ledger: { ...ledger, level: "nonsense" } as never })));
+    expect(bogus).toBeInstanceOf(StandingError);
+  });
+  it("does not alias the caller's events", async () => {
+    const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
+    const events = structuredClone([...s.events]);
+    const resumed = resumeStanding({ ...input(s), events });
+    expect(resumed.events[0]).not.toBe(events[0]);
   });
 });
