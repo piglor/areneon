@@ -11,25 +11,29 @@ import { describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 /** Everything that names the backend: the TS package and its entry point, the Python loop package and the native module binding. */
-export const NATIVE_NAMES = /native-engine-bridge|nativeBattleBackend|areneon_ml\.native_play|areneon_ml\/native_play|from areneon_ml import native_play|areneon_loop_ninjask|areneon-loop-ninjask|native_module/;
+// Words, not import shapes: a relative, multi-name or parenthesized Python import, an importlib string and a TS specifier all name it.
+// The fragments ("engine-bridge", a string ending in "native-" and then a plus) catch a specifier built by concatenation.
+export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module/;
 
 /** The evaluation kinds, by path: any source whose path has one of these words is an evaluation, comparison or admission-sampling path. */
 export const EVALUATION_KINDS: Record<string, RegExp> = {
   progress: /progress/i,
   "head-to-head": /head-to-head|h2h|versus/i,
-  "private-test": /private[-_]test|private-team-store|private/i,
+  "private-test": /private[-_]test/i,
+  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|reducer-sweep/i,
+  "eval-dataset": /eval[-_]dataset/i,
   "best-response": /best[-_]response/i,
   scripted: /scripted/i,
   search: /search/i,
   sealed: /sealed/i,
   "admission-sampling": /admission[-_]?sampl|sample[-_]admission|shadow[-_]sample/i,
   evaluation: /evaluation|evaluate/i,
-  a2: /bot-client|a2[-_]|session/i,
+  a2: /bot-client|local-server|a2[-_]|session/i,
   replay: /replay|resimulate|inspector/i,
 };
 
 /** The backend's own homes (never scanned) and the only other places that may name it: the training play script and the admission tools. */
-export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop-ninjask\//;
+export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask)?\//;
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
@@ -43,6 +47,24 @@ export const ALLOWED_USERS = new Set([
   "scripts/fetch-native-module.sh",
 ]);
 
+const NON_LITERAL_IMPORT = /(?<![\w"'`.])import\(\s*(?!["'`][^"'`$+]*["'`]\s*[),])/;
+const NON_LITERAL_PY_IMPORT = /\b(?:import_module|__import__)\s*\(\s*(?!["'][^"'+]*["']\s*[),])/;
+const PACKAGE = /["'][^"']*native-engine-bridge[^"']*["']/;
+
+/** An allowed user may use the backend but not hand it on: no `export ... from` of the package, and no export of a name imported from it. */
+export function reexports(file: string, text: string): Finding[] {
+  const found: Finding[] = [];
+  if (new RegExp(`export\\s+(?:type\\s+)?(?:\\*|\\{[^}]*\\})(?:\\s+as\\s+\\w+)?\\s+from\\s+${PACKAGE.source}`).test(text)) found.push({ file, what: "re-exports the native backend" });
+  const imported = [...text.matchAll(new RegExp(`import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s+from\\s+${PACKAGE.source}`, "g"))].flatMap((m) =>
+    (m[1] as string).split(",").map((n) => (n.trim().split(/\s+as\s+/).at(-1) ?? "").trim()).filter(Boolean),
+  );
+  for (const name of imported) {
+    const exported = new RegExp(`export\\s+(?:type\\s+)?\\{[^}]*\\b${name}\\b[^}]*\\}(?!\\s+from)|export\\s+(?:const|let|var)\\s+\\w+\\s*(?::[^=]+)?=\\s*${name}\\b|export\\s+default\\s+${name}\\b`);
+    if (exported.test(text)) found.push({ file, what: `re-exports ${name} from the native backend` });
+  }
+  return found;
+}
+
 export interface Finding {
   file: string;
   what: string;
@@ -50,10 +72,15 @@ export interface Finding {
 
 /** Scan one shipped source file (repo-relative path). Pure, so the controls can feed it doctored text. */
 export function scanSource(file: string, text: string): Finding[] {
-  if (HOMES.test(file) || !NATIVE_NAMES.test(text)) return [];
+  if (HOMES.test(file)) return [];
   const found: Finding[] = [];
-  for (const [kind, pattern] of Object.entries(EVALUATION_KINDS)) if (pattern.test(file)) found.push({ file, what: `${kind} source names the native backend` });
-  if (found.length === 0 && !ALLOWED_USERS.has(file)) found.push({ file, what: "names the native backend outside the training play script" });
+  const kinds = Object.entries(EVALUATION_KINDS).filter(([, pattern]) => pattern.test(file));
+  // A dynamic import whose specifier is not a plain literal cannot be resolved statically: refused in an evaluation-kind source.
+  if (kinds.length > 0 && (file.endsWith(".py") ? NON_LITERAL_PY_IMPORT.test(text) : NON_LITERAL_IMPORT.test(text))) found.push({ file, what: "an evaluation-kind source has a non-literal dynamic import" });
+  if (ALLOWED_USERS.has(file)) found.push(...reexports(file, text));
+  if (!NATIVE_NAMES.test(text)) return found;
+  for (const [kind] of kinds) found.push({ file, what: `${kind} source names the native backend` });
+  if (kinds.length === 0 && !ALLOWED_USERS.has(file)) found.push({ file, what: "names the native backend outside the training play script" });
   return found;
 }
 
@@ -63,11 +90,11 @@ function walk(dir: string, out: string[]): string[] {
     if (SKIP.has(name) || name.startsWith(".")) continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) walk(path, out);
-    else if (/\.(ts|mts|cts|cjs|js|mjs|py|sh)$/.test(name) && !name.endsWith(".test.ts") && !name.endsWith(".d.ts")) out.push(path);
+    else if (/\.(ts|mts|cts|cjs|js|mjs|py|sh|rs)$/.test(name) && !name.endsWith(".test.ts") && !name.endsWith(".d.ts")) out.push(path);
   }
   return out;
 }
-const shipped = (): string[] => ["packages", "ml", "scripts", "services", "crates"].flatMap((d) => (statSync(join(ROOT, d), { throwIfNoEntry: false })?.isDirectory() ? walk(join(ROOT, d), []) : []));
+const shipped = (): string[] => ["packages", "ml", "scripts", "services", "crates", "evaluation"].flatMap((d) => (statSync(join(ROOT, d), { throwIfNoEntry: false })?.isDirectory() ? walk(join(ROOT, d), []) : []));
 
 describe("the native backend is reachable only from the training play script", () => {
   it("no evaluation-kind source, and no shipped source outside the allowed users, names the backend", () => {
@@ -75,7 +102,7 @@ describe("the native backend is reachable only from the training play script", (
     expect(files.length).toBeGreaterThan(100);
     const names = files.map((f) => relative(ROOT, f));
     // The scan sees every evaluation kind's real sources, so an empty result is not an empty walk.
-    for (const kind of ["progress", "best-response", "scripted", "search", "sealed", "private-test"]) {
+    for (const kind of ["progress", "best-response", "scripted", "search", "sealed", "private-test", "eval-dataset", "a2", "never-native", "head-to-head", "replay"]) {
       expect(names.some((n) => EVALUATION_KINDS[kind]?.test(n)), kind).toBe(true);
     }
     expect(names).toContain("ml/areneon_ml/native_play/inference.py");
@@ -107,6 +134,59 @@ describe("the native backend is reachable only from the training play script", (
       ["ml/areneon_ml/inspector/resimulate.py", py, "replay"],
     ];
     for (const [file, text, kind] of cases) expect(scanSource(file, text).map((f) => f.what), file).toContain(`${kind} source names the native backend`);
+  });
+
+  it("negative controls: every bypass shape is flagged", () => {
+    const what = (file: string, text: string) => scanSource(file, text).map((f) => f.what);
+    const progressPy = "ml/areneon_ml/progress/run.py";
+    // Python: relative, multi-name, parenthesized and importlib forms.
+    for (const text of [
+      "from .. import native_play\n",
+      "from ..native_play import inference\n",
+      "from ..native_play.buckets import bucket_index\n",
+      "from areneon_ml import device, native_play\n",
+      "from areneon_ml import (\n    device,\n    native_play,\n)\n",
+      'importlib.import_module("..native_play", __package__)\n',
+      'importlib.import_module("areneon_ml.native_play")\n',
+      "import areneon_loop\n",
+      "import native_module\n",
+    ]) expect(what(progressPy, text), text).toContain("progress source names the native backend");
+    // Python: a name built at run time cannot be resolved, so a non-literal import is refused in an evaluation source.
+    expect(what(progressPy, 'importlib.import_module("areneon_ml." + "native_" + "play")\n')).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(progressPy, "importlib.import_module(name)\n")).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(progressPy, '__import__(x)\n')).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(progressPy, 'importlib.import_module("json")\n')).toEqual([]);
+    // TypeScript: a dynamic import of the package, by literal, by concatenation and by variable.
+    const evalTs = "packages/showdown-bridge/src/progress-pool.ts";
+    expect(what(evalTs, 'const m = await import("@areneon/native-engine-bridge");')).toContain("progress source names the native backend");
+    expect(what(evalTs, 'const m = await import("@areneon/" + "native-engine-bridge");')).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(evalTs, 'const m = await import("@areneon/native-" + "engine-bridge");')).toContain("progress source names the native backend");
+    expect(what(evalTs, "const m = await import(spec);")).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(evalTs, "const m = await import(`@areneon/${x}`);")).toContain("an evaluation-kind source has a non-literal dynamic import");
+    expect(what(evalTs, 'const m = await import("node:fs");')).toEqual([]);
+    // Rust, and the added kinds.
+    expect(what("crates/areneon-eval/src/search.rs", "use areneon_loop::wave;")).toContain("search source names the native backend");
+    for (const file of ["packages/showdown-bridge/src/eval-dataset.ts", "packages/local-server/src/server.ts", "packages/showdown-bridge/src/hypothetical-preview.ts", "packages/team-dataset/src/preview-solve.ts", "packages/team-dataset/src/prediction-quality.ts", "packages/team-dataset/scripts/reducer-sweep.ts", "evaluation/run.ts"]) {
+      expect(what(file, 'import "@areneon/native-engine-bridge";').length, file).toBeGreaterThan(0);
+    }
+    expect(what("packages/showdown-bridge/src/eval-dataset.ts", 'import "@areneon/native-engine-bridge";')).toEqual(["eval-dataset source names the native backend"]);
+    expect(what("packages/local-server/src/server.ts", 'import "@areneon/native-engine-bridge";')).toEqual(["a2 source names the native backend"]);
+    expect(what("packages/team-dataset/scripts/reducer-sweep.ts", 'import "@areneon/native-engine-bridge";')).toEqual(["never-native source names the native backend"]);
+  });
+
+  it("negative controls: an allowed user may not hand the backend on", () => {
+    const play = "packages/team-dataset/scripts/play-generation.ts";
+    const what = (text: string) => scanSource(play, text).map((f) => f.what);
+    expect(what('import { routeGame } from "@areneon/native-engine-bridge";\nrouteGame();')).toEqual([]);
+    expect(what('export * from "@areneon/native-engine-bridge";')).toContain("re-exports the native backend");
+    expect(what('export { routeGame } from "@areneon/native-engine-bridge";')).toContain("re-exports the native backend");
+    expect(what('export type { Standing } from "@areneon/native-engine-bridge";')).toContain("re-exports the native backend");
+    expect(what('import { routeGame as r } from "@areneon/native-engine-bridge";\nexport { r };')).toEqual(["re-exports r from the native backend"]);
+    expect(what('import { routeGame } from "@areneon/native-engine-bridge";\nexport { x, routeGame };')).toEqual(["re-exports routeGame from the native backend"]);
+    expect(what('import { routeGame } from "@areneon/native-engine-bridge";\nexport const wrapped = routeGame;')).toEqual(["re-exports routeGame from the native backend"]);
+    expect(what('import { routeGame } from "@areneon/native-engine-bridge";\nexport default routeGame;')).toEqual(["re-exports routeGame from the native backend"]);
+    // Every allowed file is held to the rule, not only the play script.
+    expect(scanSource("packages/team-dataset/src/native-campaign.ts", 'export * from "@areneon/native-engine-bridge";').map((f) => f.what)).toEqual(["re-exports the native backend"]);
   });
 
   it("negative controls: an unlisted source is flagged, the allowed users and the backend's homes are not", () => {
