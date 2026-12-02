@@ -119,7 +119,7 @@ describe("the native backend is reachable only from the training play script", (
       ["ml/areneon_ml/progress/run.py", py, "progress"],
       ["packages/showdown-bridge/src/scripted-h2h.ts", ts, "head-to-head"],
       ["ml/areneon_ml/progress/versus.py", binding, "head-to-head"],
-      ["packages/private-team-store/src/private-test.ts", ts, "private-test"],
+      ["packages/team-dataset/src/private-test.ts", ts, "private-test"],
       ["ml/areneon_ml/private/private_test.py", py, "private-test"],
       ["packages/showdown-bridge/src/best-response.ts", ts, "best-response"],
       ["ml/areneon_ml/progress/best_response.py", binding, "best-response"],
