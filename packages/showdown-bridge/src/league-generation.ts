@@ -560,6 +560,8 @@ export interface GameRow {
    * Absent for every other run, so those keep their bytes.
    */
   feature_belief?: BeliefRowCounts;
+  /** Only a generation with the native play seam (ADR-031 section 4): the engine that played this game. Absent for every other run, so those keep their bytes. */
+  engine?: "showdown" | "native";
   /**
    * Only a game of a pair that reads `opponent_sheet` (ADR-025 erratum E4 point 5): the blocks its seats' builders built in this game
    * and the refusals by code, summed over the seats. Absent for every other run, so those keep their bytes.
@@ -900,7 +902,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       const { outcome, record, baseline } = game;
       const reported = baseline === undefined ? {} : { baseline };
       if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
-      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
+      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
       if (outcome.kind === "forfeit" || record === null) {
         // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
         const kept = options.episodes_dir === undefined ? {} : { stored: [] };
@@ -1046,7 +1048,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   const played = result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
     const record = finished.get(plan_index) as NativeGameRecord;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns }, episodes: [], stored };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const }, episodes: [], stored };
   });
   const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
     const entry = byGame.get(plan_index) as GamePlan;

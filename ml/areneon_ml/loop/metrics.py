@@ -94,6 +94,8 @@ class Peaks:
     #: The ``inference_device`` value of a run whose config says ``generation.inference.device``
     #: (ADR-030 step 4, #1458): where its policy workers' batched passes ran.
     inference_device: dict[str, Any] | None = None
+    #: The ``tensor_audit`` value of a generation with natively played games (ADR-032 section 5.4).
+    tensor_audit: dict[str, Any] | None = None
 
 
 def build_metrics(
@@ -137,6 +139,8 @@ def build_metrics(
         record["learner_micro_batch"] = peaks.learner_micro_batch
     if peaks.inference_device is not None:
         record["inference_device"] = peaks.inference_device
+    if peaks.tensor_audit is not None:
+        record["tensor_audit"] = peaks.tensor_audit
     validate("run-metrics", record)
     return record
 
@@ -208,13 +212,26 @@ def read_run_metrics(raw: object, config: RunConfig, generation: int) -> dict[st
             )
         if raw["peak_accelerator_reserved_bytes"] < raw["peak_accelerator_memory_bytes"]:
             raise MetricsError("the allocator cannot have reserved less than the tensors used")
+    _check_diagnostics(raw, config)
+    return raw
+
+
+def _check_diagnostics(raw: dict[str, Any], config: RunConfig) -> None:
+    """The optional diagnostic blocks, each checked by its own rule."""
     if "profile" in raw:
         check_profile(raw["profile"])
     if "inference_divergence" in raw:
         check_divergence(raw["inference_divergence"], config)
     if "inference_device" in raw:
         check_inference_device(raw["inference_device"], config)
-    return raw
+    if "tensor_audit" in raw:
+        check_tensor_audit(raw["tensor_audit"])
+
+
+def check_tensor_audit(found: dict[str, Any]) -> None:
+    """The audit cannot find more mismatches than the decisions it compared."""
+    if found["mismatched"] > found["checked"]:
+        raise MetricsError("the tensor audit cannot find more mismatches than it checked")
 
 
 def check_divergence(found: dict[str, Any], config: RunConfig) -> None:
