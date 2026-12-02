@@ -7,6 +7,7 @@ by the TypeScript tests): the driver is what is under test here."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -122,3 +123,11 @@ def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     assert not (tmp_path / EVENT_LOG).exists()
     loop(tmp_path, NativePlayer()).run(1)
     assert len(read_run_log(tmp_path)) == 1
+
+
+def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:
+    pair = "policy:" + "c" * 64
+    routed = routed_policy_id_of(pair)
+    assert re.fullmatch(r"policy:[0-9a-f]{64}", routed)
+    assert routed != pair
+    assert routed == routed_policy_id_of(pair)

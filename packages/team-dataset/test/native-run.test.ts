@@ -1,0 +1,63 @@
+// The Python driver's native runner (N7 S7f): the standing it is handed becomes a resumed standing, and the generation is played into `out`.
+// With the pool's entities not admitted by the test ledger every game is routed to Showdown, which exercises the whole path (resume, routing,
+// attempt, commit, record) without the native engine; the games the native engine plays are in `native-generation.test.ts`.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { actorRule, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
+import { NativeRunError, nativeGenerationRunner } from "../src/native-run.ts";
+
+const engine = loadEngine();
+const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
+const withBackend = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
+const without = readTrainingRunConfig(raw);
+const client = {
+  beginGame: () => Promise.resolve(),
+  ask(_battle: unknown, query: { identity: unknown; policy_id: string; candidates: { choice: string; pending: boolean }[] }) {
+    return Promise.resolve({ schema_version: 1, identity: query.identity, choice: actorRule({ choices: query.candidates.filter((c) => !c.pending).map((c) => c.choice), pending: [] }), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_time" });
+  },
+} as unknown as PolicyClient as never;
+const dirs: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const context = (config: typeof withBackend, out: string) => ({
+  engine,
+  config,
+  generation: 1,
+  policy_id: `policy:${"c".repeat(64)}`,
+  routed_policy_id: `policy:${"d".repeat(64)}`,
+  client,
+  pool: trainingTeamPool(engine, config.generation.excluded_abilities),
+  out,
+  state: { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }]), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 },
+});
+
+describe("the native generation runner", () => {
+  it("refuses a config with no native backend and a missing module", async () => {
+    await expect(nativeGenerationRunner(context(without as never, "x"))).rejects.toThrow(NativeRunError);
+    vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
+    await expect(nativeGenerationRunner(context(withBackend, "x"))).rejects.toThrow("ARENEON_NINJASK_PYTHON");
+  });
+  it("plays a generation whose games are all routed to Showdown and hands back the summary", async () => {
+    vi.stubEnv("ARENEON_NINJASK_PYTHON", "python3");
+    vi.stubEnv("ARENEON_NINJASK_PYTHONPATH", "/nowhere");
+    vi.stubEnv("ARENEON_NINJASK_DATA", "/nowhere");
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-run-"));
+    dirs.push(out);
+    const ran = await nativeGenerationRunner(context(withBackend, out));
+    expect(ran.examples).toBeGreaterThan(0);
+    const summary = ran.summary as { committed_attempt: number; native: { native_games: number }; history: unknown; events: unknown[] };
+    expect(summary.committed_attempt).toBe(1);
+    expect(summary.native.native_games).toBe(0);
+    expect(summary.history).toBeNull();
+    expect(summary.events).toEqual([]);
+    void BACKEND;
+  }, 300_000);
+});
