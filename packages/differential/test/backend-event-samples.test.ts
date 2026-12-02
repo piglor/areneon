@@ -16,6 +16,8 @@ const names = (kind: string): string[] => readdirSync(join(SAMPLES, DIR, kind)).
 const READER_INVALID: Record<string, string> = {
   "arm-single-difference-native": "switches to showdown",
   "arm-single-difference-on-ledger": "does not take that cause",
+  "canary-failure-native": "switches to showdown",
+  "canary-failure-on-ledger": "does not take that cause",
   "cause-for-another-kind": "does not take that cause",
   "clear-of-untainted": "tainted",
   "ledger-without-hash": "carries admission_hash",

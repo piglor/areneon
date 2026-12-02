@@ -121,6 +121,8 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/backend-admission/reader-invalid/wrong-fresh-seed.json",
       "v1/backend-event/reader-invalid/arm-single-difference-native.json",
       "v1/backend-event/reader-invalid/arm-single-difference-on-ledger.json",
+      "v1/backend-event/reader-invalid/canary-failure-native.json",
+      "v1/backend-event/reader-invalid/canary-failure-on-ledger.json",
       "v1/backend-event/reader-invalid/cause-for-another-kind.json",
       "v1/backend-event/reader-invalid/clear-of-untainted.json",
       "v1/backend-event/reader-invalid/ledger-without-hash.json",

@@ -81,6 +81,12 @@ describe("the backend event log", () => {
     expect(() => readBackendEvents(withChange(0, { cause: "arm_single_difference" }))).toThrow("does not take that cause");
     expect(() => readBackendEvents(withChange(1, { cause: "arm_single_difference" }))).toThrow("does not take that cause");
   });
+  it("takes canary_failure on a mode event to Showdown only (ADR-031 section 3: a privacy canary failure stops native play)", () => {
+    expect(readBackendEvents(withChange(2, { cause: "canary_failure" }))).toHaveLength(4);
+    expect(() => readBackendEvents(withChange(2, { cause: "canary_failure", backend_mode: "native" }))).toThrow("switches to showdown");
+    expect(() => readBackendEvents(withChange(0, { cause: "canary_failure" }))).toThrow("does not take that cause");
+    expect(() => readBackendEvents(withChange(1, { cause: "canary_failure" }))).toThrow("does not take that cause");
+  });
   it("allows a mode switch by the owner to native", () => {
     expect(readBackendEvents(withChange(2, { cause: "owner_decision", backend_mode: "native" }))).toHaveLength(4);
   });
