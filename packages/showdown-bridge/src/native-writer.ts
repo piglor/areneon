@@ -81,6 +81,8 @@ export interface NativeWriterOptions {
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
   audit?: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>;
   auditSeat?: (side: string) => boolean;
+  /** Narrows the audit to some games (a sampled audit); absent: every game. */
+  auditGame?: (plan_index: number) => boolean;
 }
 
 export interface NativeAttemptResult {
@@ -111,7 +113,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, episode, hash, options.features.dir);
     }
-    if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true) {
+    if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
       const result = await auditNativeTensors(record, player, episode, options.audit);
       audit.checked += result.checked;
       if (result.mismatched.length > 0) throw new NativeAuditError();

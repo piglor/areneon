@@ -297,13 +297,9 @@ export interface PolicyGameOptions {
   skip_unread_judge?: true;
 }
 
-/**
- * Play one A1 game with policy seats. The seed is taken once and used for
- * both the battle and the sampler, so the two cannot differ; each policy seat
- * is guarded as role `policy`. Call `client.beginGame()` before it.
- */
-export async function policyGame(options: PolicyGameOptions): Promise<PlayedGame> {
-  const { engine, formatId, seed, game, teams, known_synthetic, seats, latency_budget, maxTurns, skip_unread_judge } = options;
+/** The guarded actors of a game's two seats, built exactly as `policyGame` builds them (a native host plays the same actors on its own battle). */
+export function policyActors(options: PolicyGameOptions): Record<Player, Actor> {
+  const { engine, formatId, seed, game, teams, known_synthetic, seats, latency_budget } = options;
   const manifest = resolveFormat(engine, formatId).manifest;
   const channel_class = battleClass({ p1: teamHash(teams.p1), p2: teamHash(teams.p2) }, known_synthetic);
   const actorOf = (player: Player): Actor => {
@@ -325,12 +321,22 @@ export async function policyGame(options: PolicyGameOptions): Promise<PlayedGame
     });
     return guardActor(actor, { role: "policy", latency_budget });
   };
+  return { p1: actorOf("p1"), p2: actorOf("p2") };
+}
+
+/**
+ * Play one A1 game with policy seats. The seed is taken once and used for
+ * both the battle and the sampler, so the two cannot differ; each policy seat
+ * is guarded as role `policy`. Call `client.beginGame()` before it.
+ */
+export async function policyGame(options: PolicyGameOptions): Promise<PlayedGame> {
+  const { engine, formatId, seed, teams, maxTurns, skip_unread_judge } = options;
   return playGame({
     engine,
     formatId,
     seed,
     teams,
-    actors: { p1: actorOf("p1"), p2: actorOf("p2") },
+    actors: policyActors(options),
     ...(maxTurns === undefined ? {} : { maxTurns }),
     ...(skip_unread_judge === undefined ? {} : { skip_unread_judge }),
   });

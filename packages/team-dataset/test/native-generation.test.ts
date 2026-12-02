@@ -1,0 +1,153 @@
+// A generation played with the native backend (ADR-031 section 3, ADR-032 section 7, N7 S7f): the attempt machine over the real generation
+// code and the real native host plumbing. The pinned Showdown stands in for the native engine (`natural` and `forcedBackend` seams of
+// `nativeHost`) in the unit cases; one case plays routed games on the REAL native engine and requires the shadow check to pass them
+// (skipped without the built module; the `ninjask` CI job requires it).
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type BackendAdmission } from "@areneon/differential";
+import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
+import { newStanding, type Standing } from "@areneon/native-engine-bridge";
+import { actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
+import { COMMIT, HAVE_NATIVE, nativeCommand, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { playNativeGeneration } from "../src/native-generation.ts";
+import { nativeHost, type NativeBackend } from "../src/native-host.ts";
+
+const engine = loadEngine();
+const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
+const config = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
+const POLICY = `policy:${"c".repeat(64)}`;
+const ROUTED = `policy:${"d".repeat(64)}`;
+const TEAM = entitiesOf(traceNamed("x"));
+const forms = { forms: [] } as never;
+let pool: TrainingPool;
+let dir: string;
+let ledger: BackendAdmission;
+beforeAll(() => {
+  pool = trainingTeamPool(engine, config.generation.excluded_abilities);
+  dir = mkdtempSync(join(tmpdir(), "areneon-native-generation-"));
+  ledger = ledgerOf([{ count: 60, entities: TEAM }, { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] }, { count: 25, entities: ["ability:p"] }, { count: 25, entities: ["ability:q"] }]);
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({
+  beginGame: () => Promise.resolve(),
+  ask(_battle, query) {
+    const open = query.candidates.filter((c) => !c.pending).map((c) => c.choice);
+    const pending = query.candidates.filter((c) => c.pending).map((c) => c.choice);
+    return Promise.resolve({ schema_version: 1 as const, identity: query.identity, choice: actorRule({ choices: open, pending }), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_time" } as never);
+  },
+});
+
+/** A stand-in native engine: the pinned Showdown, whose first step output has its draws dropped on the attempts `corrupt` names. */
+const standIn = (corrupt: (attempt: number) => boolean): NativeBackend => {
+  let attempt = 0;
+  const real = showdownBattleBackend(engine) as unknown as BattleBackend;
+  const natural: BattleBackend = {
+    ...real,
+    start: (batch) =>
+      real.start(batch).map((r) => (r.ok && corrupt(attempt) ? { ...r, result: { ...r.result, output: { ...r.result.output, draws: [] } } } : r)) as never,
+  };
+  const host = nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => natural, forcedBackend: () => real });
+  return {
+    ...host,
+    play(entries, tools, ctx) {
+      attempt = ctx.attempt;
+      return host.play(entries, tools, ctx);
+    },
+  };
+};
+const even = (plan: readonly { game: number }[], s: Standing) => new Set(s.mode === "native" ? plan.filter((e) => e.game % 2 === 0).map((e) => e.game) : []);
+const input = (out: string, standing: Standing, backend: NativeBackend, change: Record<string, unknown> = {}) => ({
+  options: { engine, config, generation: 1, policy_id: POLICY, client: client(), pool },
+  routed_policy_id: ROUTED,
+  out,
+  standing,
+  backend,
+  forms,
+  classes,
+  writers: 2,
+  now: () => 1_800_000_000,
+  route: even,
+  entities: () => TEAM,
+  ...change,
+});
+const filesOf = (out: string): string[] => readdirSync(out).sort();
+
+describe("a generation played with the native backend", () => {
+  it("commits attempt 1: files, run record counts, and what the driver is handed back", async () => {
+    const out = join(dir, "clean");
+    mkdirSync(out, { recursive: true });
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false)));
+    expect(run.summary.committed_attempt).toBe(1);
+    expect(filesOf(out)).toEqual(["episodes", "generation.json", "league-run.json", "plan.json", "stream.jsonl", "training-set.json"]);
+    const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { games: number; native: Record<string, number> };
+    const plan = planGeneration(config, 1, poolShape(pool));
+    expect(record.native).toMatchObject({ native_games: Math.ceil(plan.length / 2), routed_games: Math.floor(plan.length / 2), divergences: 0 });
+    expect((record.native.native_games ?? 0) + (record.native.routed_games ?? 0)).toBe(record.games);
+    expect(run.summary.events).toEqual([]);
+    expect(run.summary.history).toEqual({ generation: 1, entities: [...TEAM].sort() });
+    expect(run.summary.tensor_audit).toEqual({ mode: "off", checked: 0, mismatched: 0, ms: 0 });
+  }, 300_000);
+
+  it("discards a differing attempt whole and commits attempt 2, with the ledger event handed back", async () => {
+    const out = join(dir, "rerun");
+    mkdirSync(out, { recursive: true });
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn((attempt) => attempt === 1)));
+    expect(run.summary.committed_attempt).toBe(2);
+    expect(run.summary.attempts.map((a) => [a.attempt, a.decision.kind])).toEqual([[1, "rerun"], [2, "commit"]]);
+    expect(run.summary.events.map((e) => [e.kind, e.attempt])).toEqual([["ledger", 1]]);
+    expect(existsSync(join(out, "attempts"))).toBe(false);
+    expect(readdirSync(join(out, "episodes")).filter((n) => n.endsWith(".json")).length).toBeGreaterThan(0);
+    expect(run.standing.ledger.revoked.length).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("treats a failed tensor audit as a canary failure: native play halts and the generation is played on Showdown", async () => {
+    const out = join(dir, "canary");
+    mkdirSync(out, { recursive: true });
+    // The stand-in records no tensor digests, so every audited decision mismatches.
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { audit: { mode: "full", digest: async () => "0".repeat(64) } }));
+    expect(run.summary.committed_attempt).toBe(2);
+    expect(run.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
+    expect(run.standing.mode).toBe("showdown");
+    const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { native: Record<string, number> };
+    expect(record.native.native_games).toBe(0);
+    expect(existsSync(join(out, "attempts"))).toBe(false);
+  }, 300_000);
+
+  it("refuses an audit without its digest or a sampled audit without a stride", async () => {
+    const out = join(dir, "bad-audit");
+    await expect(playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { audit: { mode: "full" } }))).rejects.toThrow("digest");
+    await expect(playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { audit: { mode: "sampled", digest: async () => "" } }))).rejects.toThrow("stride");
+  });
+});
+
+const run = HAVE_NATIVE ? describe : describe.skip;
+it("has the built module when it is required", () => {
+  if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
+});
+run("a generation whose routed games are played by the real native engine", () => {
+  it("commits attempt 1: the shadow check finds the real engine's games equal to Showdown's replay of their choices", async () => {
+    const out = join(dir, "real");
+    mkdirSync(out, { recursive: true });
+    const host = nativeHost({ engine, command: nativeCommand(), backend_commit: COMMIT, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns });
+    try {
+      const run = await playNativeGeneration(input(out, newStanding(ledger), host));
+      expect(run.summary.committed_attempt).toBe(1);
+      expect(run.summary.events).toEqual([]);
+      const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { native: Record<string, number> };
+      expect(record.native.native_games).toBeGreaterThan(0);
+      expect(record.native.shadow_games).toBeGreaterThan(0);
+      expect(record.native.divergences).toBe(0);
+    } finally {
+      await host.close();
+    }
+  }, 900_000);
+});
+
+export type { BattleStepOutput, GamePlan };

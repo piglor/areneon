@@ -35,13 +35,13 @@ import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./p
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
-import { writeNativeAttempt } from "./native-writer.ts";
+import { type NativeAttemptResult, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
 import type { NativeGameRecord } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
 import type { PolicyQueryInput } from "./policy-protocol.ts";
-import { type PolicyGameOptions, policyGame, type PolicySeat } from "./policy-actor.ts";
+import { type PolicyGameOptions, policyActors, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { batchRunnerOf } from "./candidate-features.ts";
 import { type SeamStats, WaveSeam } from "./probe-batch.ts";
 import { readerSha256 } from "@areneon/public-state";
@@ -977,8 +977,35 @@ const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">)
 /** The native backend as a generation sees it: a route over its games and a source of their records. */
 export interface NativePlay {
   route: (plan: readonly GamePlan[]) => ReadonlySet<number>;
-  play: (plan: readonly GamePlan[]) => AsyncIterable<NativeGameRecord>;
+  /** Yields the records of the games it is given; `tools` builds the guarded actors of a game, as a Showdown game's are built. */
+  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord>;
   writers: number;
+  /** With `audit`: the writers recompute each audited seat's tensor digest (an audit mismatch is a `NativeAuditError`). `game` narrows it to some plan indices (a sampled audit). */
+  audit?: { digest: NonNullable<NativeWriterOptions["audit"]>; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
+  /** Called with the writers' result once the attempt's Episodes are written (the audit's count). */
+  on_written?: (result: NativeAttemptResult) => void;
+}
+
+/** What a native host needs from the generation to play a game: the game's guarded actors. */
+export interface NativeTools {
+  actors: (entry: GamePlan) => Promise<Record<Player, Actor>>;
+}
+
+/** The actors of a native game: the pair's seats (the stdio worker answers them) and a native-capable scripted baseline, as `playOne` builds them. */
+function nativeTools(options: GenerationOptions): NativeTools {
+  const { engine, config, policy_id, pool } = options;
+  const { generation: settings } = config;
+  const budget = { preview_ms: settings.latency_budget_ms.preview_ms, battle_ms: settings.latency_budget_ms.battle_ms };
+  const play = settings.play?.temperature_ppm === undefined ? undefined : { temperature_ppm: settings.play.temperature_ppm };
+  return {
+    async actors(entry) {
+      await options.client.beginGame?.();
+      const seat: PolicySeat = { client: options.client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }) };
+      const baseline = entry.opponent === "self" ? undefined : baselineActor(options, entry.opponent, entry, budget).actor;
+      const seats: PolicyGameOptions["seats"] = baseline === undefined ? { p1: seat, p2: seat } : entry.policy_seat === "p1" ? { p1: seat, p2: baseline } : { p1: baseline, p2: seat };
+      return policyActors({ engine, formatId: entry.format_id ?? config.format_id, seed: entry.seed, game: entry.game, teams: { p1: pool.teams[entry.teams.p1] as PokemonSet[], p2: pool.teams[entry.teams.p2] as PokemonSet[] }, known_synthetic: pool.known_synthetic, seats, latency_budget: budget });
+    },
+  };
 }
 
 /** The native seam writes into the generation's own episodes directory, whether or not it routes a game. */
@@ -1000,7 +1027,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     };
   };
   async function* seen(): AsyncGenerator<NativeGameRecord> {
-    for await (const record of native.play(plan)) {
+    for await (const record of native.play(plan, nativeTools(options))) {
       if (!byGame.has(record.plan_index) || finished.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
       finished.set(record.plan_index, record);
       yield record;
@@ -1008,7 +1035,8 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
     if (finished.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size} of the ${plan.length} games it was given`);
   }
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers });
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
+  native.on_written?.(result);
   return result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
     const record = finished.get(plan_index) as NativeGameRecord;

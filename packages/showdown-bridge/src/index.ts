@@ -213,7 +213,7 @@ export {
   PolicyWorkerError,
   UnsupportedCandidateError,
 } from "./evaluation-harness.ts";
-export { type PolicyActorOptions, policyActor, type PolicyGameOptions, policyGame, type PolicySeat, RANDOM_PREVIEW_POLICY, randomPreviewSeed, type SamplerInput, sampleU } from "./policy-actor.ts";
+export { type PolicyActorOptions, policyActor, policyActors, type PolicyGameOptions, policyGame, type PolicySeat, RANDOM_PREVIEW_POLICY, randomPreviewSeed, type SamplerInput, sampleU } from "./policy-actor.ts";
 export {
   contractVersions,
   type EvaluateQueryInput,
@@ -875,4 +875,4 @@ export { nativeAbstained, nativeCase, NativeAbstain, type NativeCounts, nativePr
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
 export { exportFormTable, FORM_TABLE_FILE, type FormTable, FormTableError, readFormTable } from "./form-table.ts";
-export { type GamePlan, type GenerationOptions, type GenerationResult, type NativePlay, type PlayedEntry, trainingTeamPool, type TrainingPool, writeGeneration } from "./league-generation.ts";
+export { type GamePlan, type GenerationOptions, type GenerationResult, type NativePlay, type NativeTools, type PlayedEntry, trainingTeamPool, type TrainingPool, writeGeneration } from "./league-generation.ts";
