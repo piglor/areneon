@@ -50,4 +50,5 @@
 /rust-toolchain.toml  @arceushui
 /crates/  @arceushui
 /scripts/fetch-native-module.sh @arceushui
+/scripts/native_module_artifact.py @arceushui
 /.github/workflows/native-module.yml @arceushui

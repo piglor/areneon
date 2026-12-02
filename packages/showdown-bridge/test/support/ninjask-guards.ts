@@ -98,6 +98,8 @@ export function ownedPaths(codeowners: string): string[] {
 export const NATIVE_MODULE_WORKFLOW = "native-module.yml";
 /** Its local counterpart: downloads, verifies and installs the CI-built module at .tmp/ninjask. */
 export const NATIVE_MODULE_FETCH = "scripts/fetch-native-module.sh";
+/** The helper that verifies and installs the downloaded artifact (it names the artifact layout `ninjask/`). */
+export const NATIVE_MODULE_HELPER = "scripts/native_module_artifact.py";
 
 /**
  * The workflows that would fetch vendor/ninjask where they must not: `submodules: true` or `recursive` outside ci.yml (whose
@@ -135,7 +137,7 @@ export const ALLOWED = new Set([
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);
 /** The only places outside it that build the engine: the Makefile target `ninjask` and the job `ninjask` of the CI workflow. */
-export const BUILD_FILES = new Set(["Makefile", ".github/workflows/ci.yml", `.github/workflows/${NATIVE_MODULE_WORKFLOW}`, NATIVE_MODULE_FETCH]);
+export const BUILD_FILES = new Set(["Makefile", ".github/workflows/ci.yml", `.github/workflows/${NATIVE_MODULE_WORKFLOW}`, NATIVE_MODULE_FETCH, NATIVE_MODULE_HELPER]);
 /** The vendored tree carries real public player teams (pools/, third-party, attributed in its NOTICE): nothing here reads them. */
 export const POOLS = /ninjask\/pools|vgcpastes/i;
 export const TEXT = /\.(ts|js|mjs|cjs|py|sh|json|jsonl|ya?ml|toml|sql|html|css)$|^Makefile$/;
@@ -153,7 +155,7 @@ export function outsideBuildBlocks(path: string, text: string): string {
   }
   if (path === ".github/workflows/ci.yml") return text.replace(jobBlock(text, "ninjask"), "").replace(/^\s*#.*$/gm, "");
   // The native-module workflow only builds the engine: all of it is a build block.
-  if (path === `.github/workflows/${NATIVE_MODULE_WORKFLOW}` || path === NATIVE_MODULE_FETCH) return "";
+  if (path === `.github/workflows/${NATIVE_MODULE_WORKFLOW}` || path === NATIVE_MODULE_FETCH || path === NATIVE_MODULE_HELPER) return "";
   // A comment in a workflow or other YAML explains; it runs nothing.
   return /\.ya?ml$/.test(path) ? text.replace(/^\s*#.*$/gm, "") : text;
 }
