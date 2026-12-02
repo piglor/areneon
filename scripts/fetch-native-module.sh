@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Downloads the native module that the "Native module" workflow built at a git ref and installs it at .tmp/ninjask (the layout
+# `make ninjask` makes), so a campaign or a training run can use a CI-built module without a local Rust build.
+#   scripts/fetch-native-module.sh REF [--dest DIR]
+# REF is a branch, tag or commit of this repository. This script only finds and downloads: it takes a successful run of
+# native-module.yml that was dispatched on main (never one from another branch or a push) and names REF's commit, whose artifact
+# has not expired, or dispatches one on main and waits. All verification and the install are scripts/native_module_artifact.py
+# (stdlib Python, run isolated): exact file set, no links, hashes, build and source commits, atomic swap. Needs gh
+# (authenticated), git, jq and python3; no Rust, no Node.
+set -euo pipefail
+shopt -s inherit_errexit
+
+die() { echo "fetch-native-module: $*" >&2; exit 1; }
+HEX40='^[0-9a-f]{40}$'
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+[[ $# -ge 1 && "$1" != -* ]] || die "usage: fetch-native-module.sh REF [--dest DIR]"
+ref="$1"
+shift
+dest=".tmp/ninjask" mkparent="--mkparent"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dest) [[ $# -ge 2 ]] || die "--dest needs a directory"; dest="$2"; mkparent=""; shift 2 ;;
+    *) die "unknown argument $1" ;;
+  esac
+done
+
+repo=$(git config --get remote.origin.url | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
+sha=$(git rev-parse --verify --end-of-options "$ref^{commit}" 2>/dev/null || git rev-parse --verify --end-of-options "origin/$ref^{commit}") || die "no such ref $ref"
+[[ "$sha" =~ $HEX40 ]] || die "no such ref $ref"
+pinned=$(git show "$sha:packages/showdown-bridge/src/ninjask-pin.ts" | sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p')
+[[ "$pinned" =~ $HEX40 ]] || die "no PINNED_NINJASK_COMMIT at $ref"
+
+title="native module @ $sha"
+# Only runs of the reviewed workflow on main, started by hand: a branch could carry its own copy of the workflow.
+RUNS='.headBranch == "main" and .event == "workflow_dispatch"'
+list_runs() { # the runs of this commit's title above run id $1 that succeeded (ids, one per line)
+  gh run list --repo "$repo" --workflow native-module.yml --branch main --event workflow_dispatch --limit 100 \
+    --json databaseId,displayTitle,conclusion,headBranch,event \
+    --jq ".[] | select($RUNS and .displayTitle == \"$title\" and .conclusion == \"success\" and .databaseId > $1) | .databaseId"
+}
+numeric() { [[ "$1" =~ ^[0-9]+$ ]] || die "unexpected answer from gh: $1"; }
+find_run() { # the newest such run whose artifact has not expired; empty if none. A failing gh call is fatal.
+  local list id n
+  list=$(list_runs 0)
+  for id in $list; do
+    numeric "$id"
+    n=$(gh api "repos/$repo/actions/runs/$id/artifacts" --jq '[.artifacts[] | select(.expired == false and (.name | startswith("native-module-")))] | length')
+    numeric "$n"
+    if [[ "$n" -ge 1 ]]; then echo "$id"; return 0; fi
+  done
+}
+
+run=$(find_run)
+if [[ -z "$run" ]]; then
+  echo "no usable run for $sha: dispatching on main" >&2
+  before=$(gh run list --repo "$repo" --workflow native-module.yml --limit 100 --json databaseId --jq 'map(.databaseId) | (max // 0)')
+  numeric "$before"
+  # workflow_dispatch takes a branch or tag for --ref (the workflow file comes from main), the commit goes in as the input.
+  gh workflow run native-module.yml --repo "$repo" --ref main -f ref="$sha"
+  id=""
+  for _ in $(seq 1 "${FETCH_NM_POLLS:-30}"); do
+    sleep "${FETCH_NM_POLL_SECS:-10}"
+    id=$(gh run list --repo "$repo" --workflow native-module.yml --branch main --event workflow_dispatch --limit 50 \
+      --json databaseId,displayTitle,headBranch,event \
+      --jq "[.[] | select($RUNS and .displayTitle == \"$title\" and .databaseId > $before)] | (.[0].databaseId // empty)")
+    [[ -n "$id" ]] && break
+  done
+  [[ -n "$id" ]] || die "the dispatched run did not appear"
+  numeric "$id"
+  gh run watch "$id" --repo "$repo" >&2 || true
+  [[ "$(gh run view "$id" --repo "$repo" --json conclusion --jq .conclusion)" == "success" ]] || die "run $id did not succeed"
+  run=$id
+fi
+numeric "$run"
+echo "run $run" >&2
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+gh run download "$run" --repo "$repo" --dir "$tmp/dl" >&2
+python3 -I "$here/native_module_artifact.py" install --download "$tmp/dl" --pinned "$pinned" --sha "$sha" --dest "$dest" $mkparent
