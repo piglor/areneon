@@ -72,6 +72,20 @@ function checkRegimes(record: LeagueRunRecord): void {
   if (new Set(manifests.map((m) => `${m.showdown_commit}/${m.regulation}`)).size > 1) throw new LeagueRunRecordError("game_manifests must share one engine commit and regulation");
 }
 
+/** The native counts (ADR-032, E31.1): the games split exactly, and each sub-count is bounded by the one it is drawn from. */
+function checkNative(record: LeagueRunRecord): void {
+  const n = record.native;
+  if (n === undefined) return;
+  if (n.native_games + n.routed_games !== record.games) throw new LeagueRunRecordError("native_games + routed_games must equal games");
+  if (n.shadow_games > n.native_games) throw new LeagueRunRecordError("shadow_games cannot exceed native_games");
+  if (n.divergences > n.shadow_games) throw new LeagueRunRecordError("divergences cannot exceed shadow_games");
+  if (n.unadmitted_pair_games > n.native_games) throw new LeagueRunRecordError("unadmitted_pair_games cannot exceed native_games");
+  if (n.shadow_unadmitted_games > Math.min(n.shadow_games, n.unadmitted_pair_games)) throw new LeagueRunRecordError("shadow_unadmitted_games cannot exceed shadow_games or unadmitted_pair_games");
+  if (n.unadmitted_pair_sum < n.unadmitted_pair_games || (n.unadmitted_pair_sum > 0) !== (n.unadmitted_pair_games > 0)) {
+    throw new LeagueRunRecordError("unadmitted_pair_sum must be at least unadmitted_pair_games, and 0 exactly when that is 0");
+  }
+}
+
 /** Read a record: the schema (which fixes the derivation version), then the count and order rules. */
 export function readLeagueRunRecord(value: unknown): LeagueRunRecord {
   if (!validRecord(value)) throw new LeagueRunRecordError(`invalid LeagueRunRecord: ${JSON.stringify(validRecord.errors)}`);
@@ -96,6 +110,7 @@ export function readLeagueRunRecord(value: unknown): LeagueRunRecord {
   }
   checkBaselines(record.baselines, record.opponents, "");
   checkRegimes(record);
+  checkNative(record);
   return record;
 }
 
@@ -112,6 +127,9 @@ export async function checkLeagueRunRecord(record: LeagueRunRecord | LeagueRunRe
   if (config.sheet_regimes !== undefined && record.game_manifests?.map((m) => m.format_id).sort().join() !== [config.format_id, config.sheet_regimes.open_format].sort().join()) {
     throw new LeagueRunRecordError("game_manifests must hold one manifest for each of the run's two formats");
   }
+  // `native` exists exactly for a config that names a native battle backend (ADR-032).
+  const nativeConfig = (config.generation.backends ?? []).some((backend) => backend.kind === "battle-native");
+  if ((record.native !== undefined) !== nativeConfig) throw new LeagueRunRecordError("native counts exist exactly for a config with a native battle backend");
   // `baselines` exists exactly for the config's damage-aware entries, with the same policy ids and games.
   const expected = config.generation.baseline_games.filter((baseline) => baseline.actor === "damage-aware" && baseline.games > 0).map((baseline) => `${baseline.policy_id}:${baseline.games}`).sort();
   const actual = (record.baselines ?? []).map((entry) => `${entry.policy_id}:${entry.games}`).sort();
@@ -147,6 +165,8 @@ export interface LeagueRunFacts {
   /** Only a run with `sheet_regimes` (ADR-027 5a): games per regime and the manifests of the run's formats, sorted by JCS bytes. */
   regimes?: { open: number; closed: number };
   game_manifests?: readonly VersionManifestRecord[];
+  /** Only a run with a native battle backend (ADR-032, E31.1): where the games were played and what the shadow check found. */
+  native?: NonNullable<LeagueRunRecord["native"]>;
 }
 
 type VersionManifestRecord = NonNullable<LeagueRunRecord["game_manifests"]>[number];
@@ -204,6 +224,8 @@ export async function buildLeagueRunRecord(facts: LeagueRunFacts): Promise<Leagu
     // Present only for a run with sheet_regimes, so every other run writes the bytes it always did.
     ...(facts.regimes === undefined ? {} : { regimes: facts.regimes }),
     ...(facts.game_manifests === undefined ? {} : { game_manifests: facts.game_manifests }),
+    // Present only for a run with a native battle backend, so every other run writes the bytes it always did.
+    ...(facts.native === undefined ? {} : { native: facts.native }),
   });
 }
 
