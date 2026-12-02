@@ -6,7 +6,7 @@ name: Native module
 # fork's pinned toolchain and CPython 3.12.9, so the module and the probe load on the same kind of machine. The artifact is
 # named `native-module-<fork commit short>` and holds `ninjask/` (python, data, target/release/ninjask-probe, build.json, SOURCE.json)
 # and SHA256SUMS; it is kept for 30 days.
-run-name: native module @ ${{ inputs.ref }}
+run-name: native module @ ${{ inputs.ref || github.sha }}
 
 on:
   push: # TEMPORARY
