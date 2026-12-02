@@ -9,9 +9,8 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import replay
 from areneon_ml.inspector.readers import InspectError
-from areneon_ml.inspector.replay import opponent_matches
 from areneon_ml.loop import layout
-from areneon_ml.loop.routed_id import routed_policy_id_of
+from areneon_ml.loop.routed_id import opponent_matches, routed_policy_id_of
 
 from tests.ml.inspector.support import FIXTURE, copy_run, edit, edit_episode
 

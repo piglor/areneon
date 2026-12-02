@@ -158,3 +158,45 @@ describe("a game played on a battle backend", () => {
     expect(played.record?.winner).toBe("p1");
   }, 120_000);
 });
+
+describe("the engine's wire faults a game refuses", () => {
+  const base = { engine, format_id: GOLDEN_FORMAT, seed: "sodium,00000000000000000000000000000021", teams: teams(0, 1), actors: { p1: first, p2: first }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 };
+  type Out = Extract<ReturnType<BattleBackend["start"]>[number], { ok: true }>["result"]["output"];
+  const withStart = (change: (output: Out) => Out): BattleBackend => {
+    const real = backend();
+    return { ...real, start: (b: Parameters<BattleBackend["start"]>[0]) => real.start(b).map((r) => (r.ok ? { ...r, result: { ...r.result, output: change(r.result.output) } } : r)) } as never;
+  };
+  const noSteps = { ...backend(), step: () => [{ ok: false as const, error: new Error("x") }] } as never as BattleBackend;
+
+  it("refuses an open request with no request line, and one whose hash is not the channel's", async () => {
+    const stripped = withStart((o) => ({ ...o, channels: { ...o.channels, p1: o.channels.p1.filter((l) => !l.startsWith("|request|")) } }));
+    await expect(playBackendGame({ ...base, backend: stripped, battle_id: "w-1" })).rejects.toThrow(/no request line/);
+    const wrong = withStart((o) => ({ ...o, requests: { ...o.requests, p1: o.requests.p1.map((r) => ({ ...r, request_hash: "0".repeat(64) })) } }));
+    await expect(playBackendGame({ ...base, backend: wrong, battle_id: "w-2" })).rejects.toThrow(/not the one its channel carries/);
+  }, 120_000);
+
+  it("refuses a game that is neither over nor waiting for a choice", async () => {
+    const idle = withStart((o) => ({ ...o, requests: { p1: [], p2: [] } }));
+    await expect(playBackendGame({ ...base, backend: idle, battle_id: "w-3" })).rejects.toThrow(/neither over nor waiting/);
+  }, 120_000);
+
+  it("refuses a step the engine refuses, in a round and at the turn cap", async () => {
+    await expect(playBackendGame({ ...base, backend: noSteps, battle_id: "w-4" })).rejects.toThrow(/refused a step/);
+    await expect(playBackendGame({ ...base, max_turns: 0, backend: noSteps, battle_id: "w-5" })).rejects.toThrow(/refused a step/);
+  }, 120_000);
+
+  it("keeps the first forfeit when both seats forfeit in one round, and carries a request's rqid into its legal set", async () => {
+    const quits = (cause: "crash" | "latency_overrun"): Actor => () => { throw new ForfeitSignal(cause, cause); };
+    const both = await playBackendGame({ ...base, backend: backend(), battle_id: "w-6", actors: { p1: quits("crash"), p2: quits("latency_overrun") } });
+    expect(both.forfeit).toMatchObject({ loser: "p1", cause: "crash" });
+    const seen: (number | string | undefined)[] = [];
+    const rq = withStart((o) => {
+      const line = [...o.channels.p1].reverse().find((l) => l.startsWith("|request|")) as string;
+      const body = { ...(JSON.parse(line.slice(9)) as object), rqid: 7 };
+      return { ...o, channels: { ...o.channels, p1: o.channels.p1.map((l) => (l === line ? `|request|${JSON.stringify(body)}` : l)) } };
+    });
+    const spy: Actor = (request) => { if (request.request_seq === 1) seen.push(request.legal?.rqid); return first(request); };
+    await playBackendGame({ ...base, backend: rq, battle_id: "w-7", actors: { p1: spy, p2: first } });
+    expect(seen).toEqual([7]);
+  }, 120_000);
+});

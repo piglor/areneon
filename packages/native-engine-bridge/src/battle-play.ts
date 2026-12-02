@@ -98,7 +98,7 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
         continue;
       }
       const lines = output.channels;
-      const asked: { seat: Seat; request: RequestRecord; mask: MaskEntry[] }[] = [];
+      const asked: { seat: Seat; request: RequestRecord; pending: string[] }[] = [];
       for (const seat of SEATS) {
         const open = [...output.requests[seat]].reverse().find((r) => r.mask !== undefined);
         if (open === undefined) continue;
@@ -112,6 +112,7 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
         if (!same(own.map((c) => c.choice), mask.map((m) => m.choice)) || own.some((c, i) => c.pending !== (mask[i]?.verdict !== "legal"))) {
           throw new NativePlayError("the native engine's candidate list is not the enumerator's");
         }
+        const pending = mask.filter((m) => m.verdict !== "legal").map((m) => m.choice);
         request.legal = {
           schema_version: 1,
           request_seq: request.request_seq,
@@ -119,9 +120,9 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
           ...(request.rqid === undefined ? {} : { rqid: request.rqid }),
           showdown_commit: engine.commit,
           choices: mask.filter((m) => m.verdict === "legal").map((m) => m.choice),
-          pending: mask.filter((m) => m.verdict !== "legal").map((m) => m.choice),
+          pending,
         };
-        asked.push({ seat, request, mask });
+        asked.push({ seat, request, pending });
       }
       const actions: Action[] = [];
       if (asked.length === 0 && held.size === 0) throw new NativePlayError("the game is neither over nor waiting for a choice");
@@ -138,11 +139,11 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
         }),
       );
       if (lost.forfeit !== undefined) break;
-      asked.forEach(({ seat, request }, i) => {
+      asked.forEach(({ seat, request, pending }, i) => {
         const choice = answers[i] as string;
         const entry = { player: seat, request_seq: request.request_seq, choice };
         choices.push(entry);
-        submitted.set(seat, { entry, pending: (request.legal?.pending ?? []).includes(choice) });
+        submitted.set(seat, { entry, pending: pending.includes(choice) });
         held.set(seat, { kind: "choice", seat, choice });
       });
       // The seats' answers in seat order; one that a refusal's new step left unsent waits for the next round.

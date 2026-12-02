@@ -153,7 +153,7 @@ def read_seat(path: Path, run_key: str, plan: PlanEntry, pair: str, row: GameRow
 
 def _generation_files(
     run_dir: Path, generation: int, config: RunConfig
-) -> tuple[Path, tuple[PlanEntry, ...], Any, str]:
+) -> tuple[Path, tuple[PlanEntry, ...], Any, str, bool]:
     if generation < 1:
         raise InspectError("generation 0 (the seeded pair) plays no games")
     path = layout.generation_dir(run_dir, generation)

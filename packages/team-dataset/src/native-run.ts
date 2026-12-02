@@ -30,6 +30,9 @@ const need = (name: string): string => {
   return value;
 };
 
+/** Wall-clock seconds, the generation's event clock. */
+export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
+
 export const nativeGenerationRunner: NativeGenerationRunner = async (context) => {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
@@ -60,7 +63,7 @@ export const nativeGenerationRunner: NativeGenerationRunner = async (context) =>
       forms,
       classes,
       writers: state.writers ?? 2,
-      now: () => Math.floor(Date.now() / 1000),
+      now: nowSeconds,
       last_committed: state.last_committed,
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: ran.summary };
