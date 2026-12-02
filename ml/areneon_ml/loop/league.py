@@ -156,6 +156,14 @@ def _check_native(raw: dict[str, Any], config: RunConfig) -> dict[str, int] | No
         raise LeagueRecordError(
             "shadow_unadmitted_games cannot exceed shadow_games or unadmitted_pair_games"
         )
+    if ("exposure_p_bound_ppb" in n) != ("max_expected_contaminated" in n):
+        raise LeagueRecordError("exposure_p_bound_ppb and max_expected_contaminated come together")
+    if "exposure_p_bound_ppb" in n and n["max_expected_contaminated"] != -(
+        -n["native_games"] * n["exposure_p_bound_ppb"] // 1_000_000_000
+    ):
+        raise LeagueRecordError(
+            "max_expected_contaminated must be ceil(native_games x exposure_p_bound_ppb / 10^9)"
+        )
     if n["unadmitted_pair_sum"] < n["unadmitted_pair_games"] or (n["unadmitted_pair_sum"] > 0) != (
         n["unadmitted_pair_games"] > 0
     ):

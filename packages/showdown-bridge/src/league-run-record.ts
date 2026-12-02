@@ -81,6 +81,10 @@ function checkNative(record: LeagueRunRecord): void {
   if (n.divergences > n.shadow_games) throw new LeagueRunRecordError("divergences cannot exceed shadow_games");
   if (n.unadmitted_pair_games > n.native_games) throw new LeagueRunRecordError("unadmitted_pair_games cannot exceed native_games");
   if (n.shadow_unadmitted_games > Math.min(n.shadow_games, n.unadmitted_pair_games)) throw new LeagueRunRecordError("shadow_unadmitted_games cannot exceed shadow_games or unadmitted_pair_games");
+  if ((n.exposure_p_bound_ppb === undefined) !== (n.max_expected_contaminated === undefined)) throw new LeagueRunRecordError("exposure_p_bound_ppb and max_expected_contaminated come together");
+  if (n.exposure_p_bound_ppb !== undefined && BigInt(n.max_expected_contaminated as number) !== (BigInt(n.native_games) * BigInt(n.exposure_p_bound_ppb) + 999_999_999n) / 1_000_000_000n) {
+    throw new LeagueRunRecordError("max_expected_contaminated must be ceil(native_games x exposure_p_bound_ppb / 10^9)");
+  }
   if (n.unadmitted_pair_sum < n.unadmitted_pair_games || (n.unadmitted_pair_sum > 0) !== (n.unadmitted_pair_games > 0)) {
     throw new LeagueRunRecordError("unadmitted_pair_sum must be at least unadmitted_pair_games, and 0 exactly when that is 0");
   }

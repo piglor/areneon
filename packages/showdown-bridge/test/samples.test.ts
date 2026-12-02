@@ -323,6 +323,8 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/league-run-record/reader-invalid/episodes-not-two-per-game.json",
       "v1/league-run-record/reader-invalid/manifests-unsorted.json",
       "v1/league-run-record/reader-invalid/native-divergences-exceed-shadow.json",
+      "v1/league-run-record/reader-invalid/native-exposure-half.json",
+      "v1/league-run-record/reader-invalid/native-exposure-max-wrong.json",
       "v1/league-run-record/reader-invalid/native-games-do-not-sum.json",
       "v1/league-run-record/reader-invalid/native-shadow-exceeds-native.json",
       "v1/league-run-record/reader-invalid/native-shadow-unadmitted-exceeds.json",

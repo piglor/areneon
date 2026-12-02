@@ -150,9 +150,9 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    # 16 here, the three mixed-format samples in tests/ml/loop/test_sheet_regimes.py and the seven
+    # 16 here, the three mixed-format samples in tests/ml/loop/test_sheet_regimes.py and the nine
     # native-count samples below
-    assert len(list((RECORDS / "reader-invalid").iterdir())) == 26
+    assert len(list((RECORDS / "reader-invalid").iterdir())) == 28
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in (RECORDS / "invalid").iterdir()))
@@ -349,6 +349,28 @@ def native_config() -> Any:
 def test_the_native_count_rules(name: str, message: str) -> None:
     with pytest.raises(LeagueRecordError, match=message):
         read_league_run_record(raw(f"reader-invalid/{name}"), native_config())
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("native-exposure-max-wrong.json", "max_expected_contaminated must be ceil"),
+        (
+            "native-exposure-half.json",
+            "exposure_p_bound_ppb and max_expected_contaminated come together",
+        ),
+    ],
+)
+def test_the_bounded_exposure_rules(name: str, message: str) -> None:
+    with pytest.raises(LeagueRecordError, match=message):
+        read_league_run_record(raw(f"reader-invalid/{name}"), native_config())
+
+
+def test_the_bounded_exposure_sample_reads() -> None:
+    record = read_league_run_record(raw("valid/native-exposure.json"), native_config())
+    assert record.native is not None
+    assert record.native["max_expected_contaminated"] == 1
+    assert record.native["exposure_p_bound_ppb"] == 150_000_000
 
 
 def test_the_native_sample_reads_with_the_native_config_only() -> None:

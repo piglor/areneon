@@ -286,6 +286,28 @@ describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
     expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
   });
 
+  it("reads the bounded-exposure figure (E31.1 / ADR-031 section 3): p_bound and ceil(native_games x p_bound)", () => {
+    const record = readLeagueRunRecord(sample("league-run-record", "native-exposure"));
+    expect(record.native).toMatchObject({ native_games: 5, exposure_p_bound_ppb: 150_000_000, max_expected_contaminated: 1 });
+  });
+
+  it.each([
+    ["native-exposure-max-wrong", /max_expected_contaminated must be ceil/],
+    ["native-exposure-half", /exposure_p_bound_ppb and max_expected_contaminated come together/],
+  ])("refuses %s", (name, message) => {
+    expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
+  });
+
+  it("refuses a bound above 10^9 parts per billion at the schema", () => {
+    const record = sample("league-run-record", "native-exposure") as { native: Record<string, number> };
+    expect(() => readLeagueRunRecord({ ...record, native: { ...record.native, exposure_p_bound_ppb: 1_000_000_001 } })).toThrow();
+  });
+
+  it("accepts zero native games with a zero maximum", () => {
+    const zero = { native_games: 0, routed_games: 6, shadow_games: 0, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0, exposure_p_bound_ppb: 150_000_000, max_expected_contaminated: 0 };
+    expect(readLeagueRunRecord({ ...sample("league-run-record", "native"), native: zero }).native).toEqual(zero);
+  });
+
   it("accepts zeros (a native run whose generation routed everything away)", () => {
     const zero = { native_games: 0, routed_games: 6, shadow_games: 0, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
     expect(readLeagueRunRecord({ ...sample("league-run-record", "native"), native: zero }).native).toEqual(zero);

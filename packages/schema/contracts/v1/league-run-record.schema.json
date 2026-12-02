@@ -380,6 +380,18 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "exposure_p_bound_ppb": {
+          "description": "The bounded-exposure rate bound (ADR-031 section 3): the per-game contamination probability bound the admission corpus supports, in parts per billion (the rule of three, 3/n at 95%, rounded up). Optional, with max_expected_contaminated; present together or not at all.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "max_expected_contaminated": {
+          "description": "ceil(native_games x exposure_p_bound_ppb / 10^9): the most contaminated native games expected in this generation (the run's figure is recomputed from the summed games, never summed from these).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       }
     }
