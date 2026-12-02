@@ -77,6 +77,37 @@ describe("routePlan", () => {
     expect(out.routes[0]).toEqual({ game: 0, route: "showdown", reason: "pair", detail: "ability:p|ability:q" });
   });
 
+  it("reads a foreign actor in seat p1 as well as p2", () => {
+    const out = routePlan({ games: [game(0, [0, 1], ["damage-aware@v3", PAIR])], standing: newStanding(ledger), teams: POOL, forms: FORMS });
+    expect(out.routes[0]).toEqual({ game: 0, route: "showdown", reason: "scripted_actor", detail: "damage-aware@v3" });
+  });
+
+  it("passes the forms table through: a reachable forme the ledger lacks sends the game to Showdown", () => {
+    const forms: FormTable = { ...FORMS, reached: Object.fromEntries(entitiesOf(trace).filter((id) => id.startsWith("species:")).map((id) => [id, ["species:brandnewforme"]])) };
+    const plain = routePlan({ games: [game(0, [0, 1])], standing: newStanding(ledger), teams: POOL, forms: FORMS });
+    const withForms = routePlan({ games: [game(0, [0, 1])], standing: newStanding(ledger), teams: POOL, forms });
+    expect(plain.routes[0]?.route).toBe("native");
+    expect(withForms.routes[0]?.route).toBe("showdown");
+  });
+
+  it("under routing_format 2 admits a game with an unadmitted listed pair (entities only)", () => {
+    const pairLedger = ledgerOf([
+      { count: 60, entities: [...entitiesOf(trace), "move:struggle"] },
+      { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] },
+      { count: 25, entities: ["ability:p"] },
+      { count: 25, entities: ["ability:q"] },
+    ]);
+    const withAbilities = KNOWN.map((set, i) => ({ ...set, ability: i === 0 ? "P" : i === 1 ? "Q" : set.ability }));
+    const standing = newStanding(pairLedger, "native", { routing_format: 2, tier: pairLedger.tier as NonNullable<BackendAdmission["tier"]>, experiment_arm: true });
+    const out = routePlan({ games: [game(0, [0, 3])], standing, teams: [...POOL, withAbilities], forms: FORMS });
+    expect(out.routes[0]).toEqual({ game: 0, route: "native" });
+  });
+
+  it("refuses a pool set whose gender the trace contract does not hold", () => {
+    const odd = KNOWN.map((set, i) => (i === 0 ? { ...set, gender: "X" } : set));
+    expect(() => routePlan({ games: [game(0, [0, 3])], standing: newStanding(ledger), teams: [...POOL, odd], forms: FORMS })).toThrow("gender");
+  });
+
   it("names the native actors as data: the pair, random-legal and actor-rule, not damage-aware", () => {
     expect(NATIVE_ACTOR_PREFIXES).toEqual(["actor-rule@", "policy:", "random-legal@"]);
   });

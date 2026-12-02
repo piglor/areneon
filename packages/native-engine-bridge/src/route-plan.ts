@@ -8,6 +8,9 @@
 // Until the `damage-aware@v3` port is admitted (#1588) its games are routed with reason `scripted_actor`, and counted.
 import { routingEntities, type FormTable } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
+import type { BattleTrace, PokemonSet as TraceSet } from "@areneon/schema/types/v1/battle-trace.ts";
+
+type TraceTeam = BattleTrace["teams"]["p1"];
 import { routeGame, type Standing } from "./standing.ts";
 
 /** The actor ids that have a native implementation, by prefix: the learned pair, `random-legal` and `actor-rule` (ADR-032 section 7). */
@@ -45,6 +48,14 @@ export interface RoutePlanInput {
   native_actors?: readonly string[];
 }
 
+const GENDERS: readonly string[] = ["", "M", "F", "N"];
+
+/** A pool set as the trace contract holds it: the contract closes `gender` to four values, which the engine's set types as a string. */
+function traceSet(set: PokemonSet): TraceSet {
+  if (!GENDERS.includes(set.gender)) throw new RoutePlanError("a pool set has a gender the trace contract does not hold");
+  return { ...set, gender: set.gender as TraceSet["gender"], moves: [...set.moves] };
+}
+
 export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts: RouteCounts } {
   const prefixes = input.native_actors ?? NATIVE_ACTOR_PREFIXES;
   const seen = new Set<number>();
@@ -56,17 +67,13 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
     const p2 = input.teams[entry.teams.p2];
     if (p1 === undefined || p2 === undefined) throw new RoutePlanError("a team index is not in the pool");
     const foreign = [entry.actors.p1, entry.actors.p2].find((id) => !prefixes.some((prefix) => id.startsWith(prefix)));
-    if (input.standing.mode !== "native") {
-      routes.push({ game: entry.game, route: "showdown", reason: "mode" });
-    } else if (foreign !== undefined) {
-      routes.push({ game: entry.game, route: "showdown", reason: "scripted_actor", detail: foreign });
-    } else {
-      const routed = routeGame(input.standing, routingEntities({ teams: { p1: [...p1], p2: [...p2] } } as never, input.forms));
-      if (routed.route === "native") routes.push({ game: entry.game, route: "native" });
-      else if (routed.reason === "mode") routes.push({ game: entry.game, route: "showdown", reason: "mode" });
-      else if ("entity" in routed.reason) routes.push({ game: entry.game, route: "showdown", reason: "entity", detail: routed.reason.entity });
-      else routes.push({ game: entry.game, route: "showdown", reason: "pair", detail: routed.reason.pair.join("|") });
-    }
+    const routed = routeGame(input.standing, routingEntities({ teams: { p1: p1.map(traceSet) as TraceTeam, p2: p2.map(traceSet) as TraceTeam } }, input.forms));
+    const reason = routed.route === "native" ? null : routed.reason;
+    if (reason === "mode") routes.push({ game: entry.game, route: "showdown", reason: "mode" });
+    else if (foreign !== undefined) routes.push({ game: entry.game, route: "showdown", reason: "scripted_actor", detail: foreign });
+    else if (reason === null) routes.push({ game: entry.game, route: "native" });
+    else if ("entity" in reason) routes.push({ game: entry.game, route: "showdown", reason: "entity", detail: reason.entity });
+    else routes.push({ game: entry.game, route: "showdown", reason: "pair", detail: reason.pair.join("|") });
   }
   const byReason = new Map<string, number>();
   for (const route of routes) if (route.route === "showdown") byReason.set(route.reason, (byReason.get(route.reason) ?? 0) + 1);
