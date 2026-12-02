@@ -5,8 +5,10 @@
 import { admissionHash, type BackendAdmission } from "@areneon/differential";
 import { type BattleStepOutput, type BattleTrace } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
+import { backendEventHead } from "@areneon/differential";
 import {
   type AttemptPlay,
+  clearTaint,
   type ForcedOutcome,
   type GenerationPorts,
   newStanding,
@@ -176,6 +178,17 @@ describe("resuming a run", () => {
     s = (await runGeneration(s, 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
     const resumed = resumeStanding({ ledger: s.ledger, routing: s.routing, events: s.events, committed: s.history });
     expect(resumed).toEqual(s);
+  });
+  it("rebuilds the taints a clear left standing, and starts in the mode it is told when the log holds no mode event", async () => {
+    outcome.value = "equal";
+    let s = (await runGeneration(newStanding(ledger), 2, tracks(() => "equal"))).standing;
+    s = (await runGeneration(s, 3, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
+    expect(s.tainted).toEqual([2]);
+    const head = backendEventHead(s.events) as { seq: number; hash: string };
+    const cleared = clearTaint(s, { generation: 4, attempt: 1, at: 1_800_000_001 }, [2], [head]);
+    expect(cleared.tainted).toEqual([]);
+    expect(resumeStanding({ ledger: cleared.ledger, routing: cleared.routing, events: cleared.events, committed: cleared.history })).toEqual(cleared);
+    expect(resumeStanding({ ledger, routing: newStanding(ledger).routing, events: [], committed: [], initial_mode: "showdown" }).mode).toBe("showdown");
   });
   it("refuses a log whose last ledger event is not the ledger in force", async () => {
     const s = (await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "differs" : "equal")))).standing;
