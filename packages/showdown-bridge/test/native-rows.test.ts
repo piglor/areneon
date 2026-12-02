@@ -73,11 +73,28 @@ beforeAll(async () => {
 
 describe("native play rows", () => {
   it("collects a seat's rows by request number and skips the other seat's", () => {
-    const withOther: NativeGameRecord = { ...native, decisions: [...native.decisions, { player: "p2", request_seq: 1, rows: null, tensor_sha256: digestOf(1) }] };
+    const withOther: NativeGameRecord = { ...native, decisions: [...native.decisions, { player: "p2", request_seq: 1, rows: native.decisions[0]?.rows as never, tensor_sha256: digestOf(1) }] };
     const played = nativePlayRows(withOther, "p1");
     expect([...played.keys()]).toEqual(seqs);
-    expect(nativePlayRows(withOther, "p2").size).toBe(0);
+    expect(nativePlayRows(withOther, "p2").size).toBe(1);
   });
+
+  it("treats an undefined rows field as no rows", () => {
+    const missing = { ...native, decisions: native.decisions.map((d, i) => (i === 0 ? ({ player: d.player, request_seq: d.request_seq, tensor_sha256: d.tensor_sha256 } as never) : d)) };
+    expect(nativePlayRows(missing, "p1").has(seqs[0] as number)).toBe(false);
+  });
+
+  it("refuses an Episode of the other seat", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "native-rows-")), "seat");
+    await expect(writeNativeRows({ engine, configs }, native, "p2", episode, hash, dir)).rejects.toThrowError(NativeRecordError);
+    await expect(auditNativeTensors(native, "p2", episode, async () => "")).rejects.toThrowError(NativeRecordError);
+  });
+
+  it("writes nothing when a row names another feature set", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "native-rows-")), "set");
+    const bad: NativeGameRecord = { ...native, decisions: native.decisions.map((d, i) => (i === 0 ? { ...d, rows: { ...(d.rows as object), feature_set_hash: "1".repeat(64) } as never } : d)) };
+    expect(await writeNativeRows({ engine, configs }, bad, "p1", episode, hash, dir)).toBe(false);
+  }, 60_000);
 
   it("refuses two decisions of one request", () => {
     const dup: NativeGameRecord = { ...native, decisions: [...native.decisions, native.decisions[0] as never] };
@@ -102,6 +119,11 @@ describe("native tensor audit", () => {
   it("passes when every decision's digest is the recomputed one", async () => {
     const report = await auditNativeTensors(native, "p1", episode, async (o) => digestOf(o.identity.request_seq));
     expect(report).toEqual({ checked: seqs.length, mismatched: [] });
+  });
+
+  it("refuses two decisions of one request", async () => {
+    const dup = { ...native, decisions: [...native.decisions, native.decisions[0] as never] };
+    await expect(auditNativeTensors(dup, "p1", episode, async (o) => digestOf(o.identity.request_seq))).rejects.toThrowError(NativeRecordError);
   });
 
   it("names the decisions whose digest differs or that the record lacks", async () => {

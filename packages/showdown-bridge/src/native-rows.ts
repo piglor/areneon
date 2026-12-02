@@ -21,13 +21,13 @@ export function nativePlayRows(record: NativeGameRecord, player: Player): Map<nu
     if (decision.player !== player) continue;
     if (seen.has(decision.request_seq)) throw new NativeRecordError("bad_decision");
     seen.add(decision.request_seq);
-    if (decision.rows !== null) rows.set(decision.request_seq, decision.rows as unknown as AnyCandidateFeatures);
+    if (decision.rows != null) rows.set(decision.request_seq, decision.rows as unknown as AnyCandidateFeatures);
   }
   return rows;
 }
 
 /** Leave the play-time rows of `player`'s Episode in `dir`; false (nothing written) when any decision lacks rows of the set. */
-export function writeNativeRows(
+export async function writeNativeRows(
   context: { engine: Engine; configs: FeatureConfigs },
   record: NativeGameRecord,
   player: Player,
@@ -35,6 +35,7 @@ export function writeNativeRows(
   hash: string,
   dir: string,
 ): Promise<boolean> {
+  if (episode.player !== player) throw new NativeRecordError("bad_decision");
   return writePlayRows(context, episode, hash, nativePlayRows(record, player), dir);
 }
 
@@ -54,7 +55,13 @@ export async function auditNativeTensors(
   episode: Episode,
   digest: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>,
 ): Promise<TensorAudit> {
-  const recorded = new Map(record.decisions.filter((d) => d.player === player).map((d) => [d.request_seq, d.tensor_sha256]));
+  if (episode.player !== player) throw new NativeRecordError("bad_decision");
+  const recorded = new Map<number, string>();
+  for (const d of record.decisions) {
+    if (d.player !== player) continue;
+    if (recorded.has(d.request_seq)) throw new NativeRecordError("bad_decision");
+    recorded.set(d.request_seq, d.tensor_sha256);
+  }
   const observations = await decisionObservations(episode);
   const mismatched: number[] = [];
   for (const observation of observations) {
