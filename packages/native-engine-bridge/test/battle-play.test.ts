@@ -5,7 +5,7 @@ import { runShadow } from "../src/index.ts";
 import { teamEntities } from "@areneon/differential/battle";
 import { classes, ledgerOf } from "./shadow-support.ts";
 import type { BattleBackend } from "@areneon/differential/battle";
-import { ForfeitSignal, loadRandomCorpus, pendingFirstActor, RANDOM_MAX_TURNS, UNAVAILABLE_DIR, actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { decodeRequest, enumerateCandidates, ForfeitSignal, loadRandomCorpus, pendingFirstActor, RANDOM_MAX_TURNS, UNAVAILABLE_DIR, actorRule, type Actor, GOLDEN_FORMAT, loadEngine, nativeEpisodeSource, type PokemonSet, readTrainingRunConfig, recordBattleTrace, resolveFormat, runBattle, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,5 +107,54 @@ describe("a game played on a battle backend", () => {
     await expect(playBackendGame({ ...base, backend: inject("p1", "[Invalid choice] nope"), battle_id: "e-1" })).rejects.toThrow(/refused a choice/);
     await expect(playBackendGame({ ...base, backend: inject("p1", "[Unavailable choice] x"), battle_id: "e-2" })).rejects.toThrow(/refused a choice/);
     await expect(playBackendGame({ ...base, backend: inject("p2", "[Unavailable choice] x"), battle_id: "e-3" })).rejects.toThrow(/refused a choice/);
+  }, 120_000);
+
+  it("reads a held seat's refusal a round after its answer, when both seats submitted a pending choice", async () => {
+    // A stub backend that serves pending candidates (maybeTrapped) on both seats: p1's choice is refused, p2's is held and is refused
+    // in the next round, when only p1 has an open request.
+    const real = backend();
+    const started = real.start([{ battle_id: "stub", format_id: GOLDEN_FORMAT, seed: "sodium,00000000000000000000000000000011", teams: teams(0, 1) as never, draws: [] }])[0];
+    if (started?.ok !== true) throw new Error("no start");
+    let out = started.result.output;
+    for (const seat of ["p1", "p2"] as const) {
+      const line = [...out.channels[seat]].reverse().find((l) => l.startsWith("|request|")) as string;
+      const choice = enumerateCandidates(decodeRequest(line.slice(9))).candidates[0]?.choice as string;
+      const settled = real.step([{ handle: started.result.handle, actions: [{ kind: "choice", seat, choice }], draws: [] }])[0];
+      if (settled?.ok !== true) throw new Error("no step");
+      out = { ...settled.result, channels: { p1: [...out.channels.p1, ...settled.result.channels.p1], p2: [...out.channels.p2, ...settled.result.channels.p2] } };
+    }
+    const serve = (seat: "p1" | "p2", seq: number) => {
+      const line = [...out.channels[seat]].reverse().find((l) => l.startsWith("|request|")) as string;
+      const body = JSON.parse(line.slice(9)) as { active: { maybeTrapped?: boolean }[] };
+      for (const a of body.active) a.maybeTrapped = true;
+      const text = JSON.stringify(body);
+      const decoded = decodeRequest(text);
+      const mask = enumerateCandidates(decoded).candidates.map((c) => ({ choice: c.choice, verdict: c.pending ? ("pending_legal" as const) : ("legal" as const) }));
+      expect(mask.some((m) => m.verdict !== "legal")).toBe(true);
+      return { line: `|request|${text}`, request: { request_seq: seq, request_hash: decoded.request_hash, mask } };
+    };
+    const empty = { channels: { p1: [], p2: [] }, requests: { p1: [], p2: [] }, draws: [], ended: false, winner: null, turns: 1 };
+    const a1 = serve("p1", 1), a2 = serve("p2", 1), b1 = serve("p1", 2), b2 = serve("p2", 2);
+    const refusal = "|error|[Unavailable choice] hidden";
+    const script = [
+      { ...empty, channels: { p1: [refusal, b1.line], p2: [] }, requests: { p1: [b1.request], p2: [] } },
+      empty,
+      { ...empty, channels: { p1: [], p2: [refusal, b2.line] }, requests: { p1: [], p2: [b2.request] } },
+      { ...empty, ended: true, winner: "p1" as const },
+    ];
+    let call = 0;
+    const stub = {
+      id: "stub",
+      backend_format: 1,
+      backend_commit: "0".repeat(40),
+      start: () => [{ ok: true as const, result: { handle: "h", output: { ...empty, channels: { p1: [a1.line], p2: [a2.line] }, requests: { p1: [a1.request], p2: [a2.request] } } } }],
+      step: () => [{ ok: true as const, result: script[call++] as never }],
+      release: () => undefined,
+    } as unknown as BattleBackend;
+    const pendingFirst: Actor = (request) => (request.legal?.pending[0] ?? request.legal?.choices[0]) as string;
+    const played = await playBackendGame({ engine, backend: stub, battle_id: "stub", format_id: GOLDEN_FORMAT, seed: "sodium,00000000000000000000000000000011", teams: teams(0, 1), actors: { p1: pendingFirst, p2: pendingFirst }, plan_index: 0, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    const refused = played.record?.choices.filter((c) => c.refused !== undefined).map((c) => [c.player, c.request_seq]);
+    expect(refused).toEqual([["p1", 1], ["p2", 1]]);
+    expect(played.record?.winner).toBe("p1");
   }, 120_000);
 });
