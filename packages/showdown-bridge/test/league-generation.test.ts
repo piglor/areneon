@@ -347,6 +347,34 @@ describe("writeGeneration", () => {
   });
 });
 
+describe("routed_policy_id (ADR-032 section 4, #1584)", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "areneon-routed-"));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const opts = (change: Partial<GenerationOptions> = {}): GenerationOptions => ({ engine, config, generation: 1, policy_id: POLICY, client: actorClient(), pool, ...change });
+  const ROUTED = "policy:routed";
+  it("records the routed id and keeps every Episode and stream byte, in memory and spilled", async () => {
+    const plain = await playGeneration(opts());
+    const routed = await playGeneration(opts({ routed_policy_id: ROUTED }));
+    expect(routed.set.routed_behaviour_policy_id).toBe(ROUTED);
+    expect(routed.set).toEqual({ ...plain.set, routed_behaviour_policy_id: ROUTED });
+    expect(memoryStream(routed)).toBe(memoryStream(plain));
+    const out = join(dir, "spilled");
+    mkdirSync(join(out, "episodes"), { recursive: true });
+    const spilled = await playGeneration(opts({ routed_policy_id: ROUTED, stream_path: join(out, "stream.jsonl"), episodes_dir: join(out, "episodes") }));
+    expect(spilled.set).toEqual(routed.set);
+    expect(spilled.episode_hashes).toEqual(plain.episode_hashes);
+  });
+  it("fails fast on an empty id, the pair's own id or a configured baseline's id", async () => {
+    await expect(playGeneration(opts({ routed_policy_id: "" }))).rejects.toThrow(/routed_policy_id must not be empty/);
+    await expect(playGeneration(opts({ routed_policy_id: POLICY }))).rejects.toThrow(/routed_policy_id must differ from policy_id/);
+    const withBaseline = readTrainingRunConfig({ ...(sample("tiny") as object), generation: { ...config.generation, games: 2, baseline_games: [{ actor: "random-legal", policy_id: "random-legal@tiny", games: 2 }] } });
+    await expect(playGeneration(opts({ config: withBaseline, routed_policy_id: "random-legal@tiny" }))).rejects.toThrow(/routed_policy_id must not be a baseline's policy id/);
+  });
+});
+
 describe("a stream over the string limit (#998)", () => {
   let dir: string;
   beforeAll(() => {

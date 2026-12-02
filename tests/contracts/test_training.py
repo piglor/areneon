@@ -270,9 +270,6 @@ def test_the_file_reader_refuses_bytes_that_are_not_utf8(tmp_path: Path) -> None
         check_stream_file(path, manifest)
 
 
-ROUTED_SET = {**SET, "routed_behaviour_policy_id": "policy:routed"}
-
-
 def test_a_routed_id_is_read_beside_the_primary() -> None:
     assert (
         len(read_stream(STREAM, manifest_for(STREAM, routed_behaviour_policy_id="policy:r"))) == 2
@@ -284,6 +281,8 @@ def test_a_routed_id_is_read_beside_the_primary() -> None:
     [
         ({"routed_behaviour_policy_id": SET["behaviour_policy_id"]}, "must differ"),
         ({"learner_ready": None}, "needs learner_ready"),
+        ({"learner_ready": None, "behaviour_policy_id": None}, "needs learner_ready"),
+        ({"behaviour_policy_id": None}, "must name its behaviour_policy_id"),
     ],
 )
 def test_a_routed_id_that_breaks_a_reader_rule_is_refused(

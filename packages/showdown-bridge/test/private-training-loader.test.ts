@@ -10,6 +10,7 @@ import {
   evaluationRunManifest,
   loadEngine,
   loadPrivateTrainingSet,
+  type PrivateTrainingInput,
   loadTrainingSet,
   nodeSha256,
   PRIVATE_LOADER_REFUSALS,
@@ -100,6 +101,15 @@ describe("loadPrivateTrainingSet", () => {
     expect(set.stream_sha256).toBe(await nodeSha256(new TextEncoder().encode(stream)));
     expect(set.examples).toBe(examples.length);
     expect(readTrainingSet(set)).toEqual(set);
+  });
+
+  it("never stamps a routed id: the input has no such field, and a smuggled one is ignored (ADR-032 section 4)", async () => {
+    // @ts-expect-error PrivateTrainingInput has no routed_behaviour_policy_id
+    const typed: PrivateTrainingInput = { episodes: [], evaluation_manifests: [], known_synthetic: KNOWN, behaviour_policy_id: POLICY, run_key: RUN, holdout_team_hashes: new Set<string>(), routed_behaviour_policy_id: "policy:routed" };
+    expect(typed).toBeDefined();
+    const smuggled = { episodes: [item(p1)], evaluation_manifests: [], known_synthetic: KNOWN, behaviour_policy_id: POLICY, run_key: RUN, holdout_team_hashes: new Set<string>(), routed_behaviour_policy_id: POLICY } as unknown as PrivateTrainingInput;
+    const { set } = await loadPrivateTrainingSet(smuggled);
+    expect(Object.keys(set)).not.toContain("routed_behaviour_policy_id");
   });
 
   it("accepts a hold-out set that holds neither team", async () => {

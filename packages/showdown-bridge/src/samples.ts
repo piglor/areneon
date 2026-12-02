@@ -1185,7 +1185,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/legacy-battle": legacyExample,
     "training-set/league": training.set,
     "training-set/legacy": legacySet,
-    "training-set/native-routed": { ...training.set, routed_behaviour_policy_id: `policy:${hexOf("7")}` },
+    "training-set/native-routed": { ...training.set, behaviour_policy_id: `policy:${hexOf("6")}`, routed_behaviour_policy_id: `policy:${hexOf("7")}` },
     "evaluation-run-manifest/sealed": sealedManifest,
     "evaluation-run-manifest/open-empty": { schema_version: 1, run_id: "eval-run-2", sealed: false, episode_hashes: [] },
     "request-identity/a1": identity,

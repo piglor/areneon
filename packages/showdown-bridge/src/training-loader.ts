@@ -484,6 +484,7 @@ export async function streamTraining(
   each: (example: TrainingExample, line: string) => void,
   data_class: TrainingSet["data_class"] = "synthetic",
 ): Promise<TrainingSet> {
+  if (routed_behaviour_policy_id === "") throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id must not be empty");
   if (routed_behaviour_policy_id === behaviour_policy_id) throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id must differ from its behaviour_policy_id");
   const manifestHashes = new Set<string>();
   const evaluated = new Set<string>();

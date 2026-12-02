@@ -837,6 +837,7 @@ function checkRegimes(options: GenerationOptions, plan: readonly GamePlan[]): Re
 export async function playEntries(options: GenerationOptions, shard: Shard = { index: 0, of: 1 }): Promise<PlayedEntry[]> {
   checkShard(shard);
   refusePrivatePool(options.pool);
+  checkRoutedId(options);
   const { config, generation, policy_id, client } = options;
   const plan = planGeneration(config, generation, poolShape(options.pool));
   checkRegimes(options, plan);
@@ -947,6 +948,15 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
 /** Whether this generation is labelled: the run asks for it and the generation is at or after its start. */
 const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">): boolean => options.labels !== undefined && options.generation >= options.labels.start_generation;
 
+/** The routed id of a native generation must name another policy than the pair's own and than any configured baseline (ADR-032 section 4). */
+export function checkRoutedId(options: Pick<GenerationOptions, "config" | "policy_id" | "routed_policy_id">): void {
+  const { routed_policy_id } = options;
+  if (routed_policy_id === undefined) return;
+  if (routed_policy_id === "") throw new GenerationError("routed_policy_id must not be empty");
+  if (routed_policy_id === options.policy_id) throw new GenerationError("routed_policy_id must differ from policy_id");
+  if (options.config.generation.baseline_games.some((baseline) => baseline.policy_id === routed_policy_id)) throw new GenerationError("routed_policy_id must not be a baseline's policy id");
+}
+
 /** Whether a seat's behaviour id is the frozen pair's own: its primary id or, in a native generation, its routed one (ADR-032 section 4). */
 export const ownSeat = (id: string, policy_id: string, routed_policy_id?: string): boolean => id === policy_id || (routed_policy_id !== undefined && id === routed_policy_id);
 
@@ -1012,6 +1022,7 @@ export function watchIdle(live: (() => number) | undefined, activity: { busy: nu
 export async function playGeneration(options: GenerationOptions): Promise<GenerationResult> {
   const { engine, config, generation, policy_id, pool } = options;
   refusePrivatePool(pool);
+  checkRoutedId(options);
   const plan = planGeneration(config, generation, poolShape(pool));
   const regimes = checkRegimes(options, plan);
   const stop = new AbortController();

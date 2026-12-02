@@ -139,6 +139,7 @@ def test_the_teacher_stream_is_read_into_battle_steps_only(tmp_path: Path) -> No
         ({"data_class": "private"}, "not synthetic"),
         ({"learner_ready": False}, "not learner_ready"),
         ({"behaviour_policy_id": POLICY}, "scripted teacher"),
+        ({"routed_behaviour_policy_id": "policy:routed"}, "routed_behaviour_policy_id"),
     ],
 )
 def test_the_manifest_refusals(change: dict[str, Any], message: str) -> None:

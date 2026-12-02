@@ -35,7 +35,7 @@ describe("a TrainingSet without a routed id is unchanged", () => {
 });
 
 describe("loadTrainingSet with a routed id", () => {
-  it("trains both ids' seats, records the routed id, and writes the same stream as the one-id load of the same Episodes", async () => {
+  it("trains both ids' seats and records the routed id; the examples carry neither id", async () => {
     const p1 = await seat("p1", PRIMARY);
     const p2 = await seat("p2", ROUTED);
     const { set, stream } = await load([p1, p2], { routed_behaviour_policy_id: ROUTED });
@@ -43,9 +43,11 @@ describe("loadTrainingSet with a routed id", () => {
     expect(set.routed_behaviour_policy_id).toBe(ROUTED);
     expect(set.episode_hashes).toHaveLength(2);
     expect(readTrainingSet(set)).toEqual(set);
-    // The ids only gate which Episodes train: the examples carry neither.
-    const same = await load([p1, p2], { routed_behaviour_policy_id: ROUTED });
-    expect(same.stream).toBe(stream);
+    // The ids only gate which Episodes train: the same Episodes under one id give the same examples (an Episode's hash, and so the
+    // line's `episode_hash` and the stream order, cover its own id: that key is left out and the lines sorted).
+    const one = await load([await seat("p1", PRIMARY), await seat("p2", PRIMARY)]);
+    const bare = (text: string) => text.split("\n").filter(Boolean).map((line) => JSON.stringify({ ...(JSON.parse(line) as Record<string, unknown>), episode_hash: 0 })).sort();
+    expect(bare(stream)).toEqual(bare(one.stream));
     expect(stream).not.toContain(ROUTED);
     // An Episode of the routed id alone is refused without the field.
     await expect(load([p1, p2])).rejects.toThrow(/was played by policy:routed, not policy:primary/);
@@ -53,6 +55,10 @@ describe("loadTrainingSet with a routed id", () => {
 
   it("refuses an Episode under a third id", async () => {
     await expect(load([await seat("p1", PRIMARY), await seat("p2", "policy:third")], { routed_behaviour_policy_id: ROUTED })).rejects.toThrow(/policy:third, not policy:primary or policy:routed/);
+  });
+
+  it("refuses an empty routed id, which would write a schema-invalid set", async () => {
+    await expect(load([await seat("p1", PRIMARY)], { routed_behaviour_policy_id: "" })).rejects.toThrow(/routed_behaviour_policy_id must not be empty/);
   });
 
   it("refuses a routed id equal to the primary", async () => {
