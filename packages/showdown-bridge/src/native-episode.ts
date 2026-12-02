@@ -7,12 +7,14 @@
 // one Episode definition; every check here is against the pool and the lines.
 import type { Json } from "./canonical-json.ts";
 import type { PokemonSet } from "./engine.ts";
-import type { EpisodeSource } from "./episode-io.ts";
+import type { Episode } from "./episode.ts";
+import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
+import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequest } from "./request.ts";
 import type { Player } from "./runner.ts";
-import { teamHash } from "./team-class.ts";
+import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
 /** Per policy decision: the play-time feature rows and the digest of the encoder tensors. */
@@ -76,6 +78,8 @@ export class NativeRecordError extends Error {
     this.code = code;
   }
 }
+
+type StampSets = Parameters<typeof stampTeam>[0];
 
 const PLAYERS = ["p1", "p2"] as const;
 
@@ -144,4 +148,34 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
     winner: record.winner,
     turns: record.turns,
   };
+}
+
+/**
+ * One Episode per seat of a natively played game: `seatEpisodes`' definition (a league collection record with `run_id`, the
+ * battle seed and the other seat's policy id, each seat classified by BOTH teams, which are stamped from the pool the plan
+ * drew from) applied to the `EpisodeSource` of the record, so there is one Episode definition (ADR-032 section 6).
+ * `sides` names each seat's behaviour policy. A team outside `pool.known_synthetic` is stamped private.
+ */
+export async function nativeSeatEpisodes(
+  record: NativeGameRecord,
+  pool: TrainingPool,
+  run_id: string,
+  sides: Record<Player, string>,
+  manifest: VersionManifest,
+): Promise<Episode[]> {
+  const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
+  const episodes: Episode[] = [];
+  for (const player of PLAYERS) {
+    const rival = player === "p1" ? "p2" : "p1";
+    episodes.push(
+      await episodeFromRecord(source, player, {
+        team: stampTeam(pool.teams[record.team_indices[player]] as StampSets, pool.known_synthetic),
+        opponent_team: stampTeam(pool.teams[record.team_indices[rival]] as StampSets, pool.known_synthetic),
+        known_synthetic: pool.known_synthetic,
+        behaviour_policy_id: sides[player],
+        collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
+      }),
+    );
+  }
+  return episodes;
 }

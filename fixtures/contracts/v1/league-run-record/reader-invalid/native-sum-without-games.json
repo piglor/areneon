@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "tiny-run",
+  "run_config_hash": "7337c48028cb67997d4236af528c65d7aff6643572bb28541a6ad4b9587bb510",
+  "generation": 1,
+  "seed_derivation": "league-seed/1",
+  "plan_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pair_policy_id": "policy:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "games": 6,
+  "played": 5,
+  "forfeits": 1,
+  "forfeit_causes": [
+    {
+      "cause": "crash",
+      "count": 1
+    }
+  ],
+  "episodes": 10,
+  "opponents": [
+    {
+      "opponent_policy_id": "policy:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "games": 4
+    },
+    {
+      "opponent_policy_id": "random-legal@tiny",
+      "games": 2
+    }
+  ],
+  "native": {
+    "native_games": 5,
+    "routed_games": 1,
+    "shadow_games": 2,
+    "divergences": 0,
+    "unadmitted_pair_games": 0,
+    "unadmitted_pair_sum": 310,
+    "shadow_unadmitted_games": 0
+  }
+}
