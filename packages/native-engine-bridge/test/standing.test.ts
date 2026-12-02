@@ -2,7 +2,7 @@
 // mode and the event log; every state the log reaches is a log `readBackendEvents` accepts.
 import { admissionHash, type BackendAdmission, readBackendEvents } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
-import { adoptionBlockers, afterShadow, clearTaint, newStanding, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
+import { adoptionBlockers, afterShadow, clearTaint, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
 import { entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
 
 const TEAM = entitiesOf(traceNamed("x"));
@@ -137,6 +137,26 @@ describe("a reference limit", () => {
     s = afterShadow(limit.standing, { ...at(2, 2), report: null, entities: [] }).standing;
     const next = afterShadow(s, { ...at(3), report: await reportOf(s.ledger, 3, 1, "differs", "z"), entities: TEAM });
     expect(next.standing.mode).toBe("native");
+  });
+});
+
+describe("the attempt number", () => {
+  it("is 1 for a generation with no logged event and one more than the last logged attempt after a re-run", async () => {
+    const s0 = newStanding(ledger);
+    expect(nextAttempt(s0, 4)).toBe(1);
+    const rerun = afterShadow(s0, { ...at(4, 1), report: await reportOf(ledger, 4, 1, "differs"), entities: TEAM });
+    expect(nextAttempt(rerun.standing, 4)).toBe(2);
+    expect(nextAttempt(rerun.standing, 5)).toBe(1);
+    expect(rerun.decision).toEqual({ kind: "rerun", attempt: 2 });
+  });
+  it("refuses a shadow result whose attempt is not the next one (a repeat, a skip, or a first attempt other than 1)", async () => {
+    const s0 = newStanding(ledger);
+    expect(() => afterShadow(s0, { ...at(4, 2), report: null, entities: TEAM })).toThrow(StandingError);
+    expect(() => afterShadow(s0, { ...at(4, 0), report: null, entities: TEAM })).toThrow(StandingError);
+    const rerun = afterShadow(s0, { ...at(4, 1), report: await reportOf(ledger, 4, 1, "differs"), entities: TEAM }).standing;
+    expect(() => afterShadow(rerun, { ...at(4, 1), report: null, entities: TEAM })).toThrow(StandingError);
+    expect(() => afterShadow(rerun, { ...at(4, 3), report: null, entities: TEAM })).toThrow(StandingError);
+    expect(afterShadow(rerun, { ...at(4, 2), report: null, entities: TEAM }).decision).toEqual({ kind: "commit" });
   });
 });
 
