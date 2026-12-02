@@ -29,7 +29,7 @@ import { type MemberFlag, parseMemberFlag, runCalibrationCli, runPopulationCli }
 import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
-import { readTrainingRunConfig, runConfigHash } from "./training-run-config.ts";
+import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 
 // The further-game-process helpers live in `shard-process.ts` (the population generation uses them too); re-exported for the existing importers.
 export { combineUsage, featuresDirOf, optionalFlag, readShardFile, type ResourceUsage, type ShardProcess, startShard, writeShardFile };
@@ -39,6 +39,21 @@ export class UsageError extends Error {
 }
 
 /** Where a run's teams come from: the CLI asks for the pool once the config and the engine are read. */
+/** What a native generation runner is handed: the run's single process, its worker client and pool, and the driver's standing (JSON). */
+export interface NativeGenerationContext {
+  engine: Engine;
+  config: TrainingRunConfig;
+  generation: number;
+  policy_id: string;
+  routed_policy_id: string;
+  client: PolicyWorkerClient;
+  pool: TrainingPool;
+  out: string;
+  state: unknown;
+}
+/** Plays the generation natively (the composition root supplies it: the bridge does not import the native engine bridge) and writes it into `out`. */
+export type NativeGenerationRunner = (context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>;
+
 export type PoolSource = (engine: Engine, config: PoolRequest) => TrainingPool;
 
 /**
@@ -102,9 +117,15 @@ const FLAGS = {
   "past-pool": { type: "string" },
   // A population run's generation 0 (ADR-021 section 4): play the anchor calibration, no member and no worker.
   calibrate: { type: "boolean" },
+  // A native generation (ADR-032 section 7, N7 S7f), played by the native backend through the attempt machine: the driver's JSON of the
+  // standing (ledger, routing, event log, committed history), where the summary of what the generation did is written, and the policy id
+  // the games routed to Showdown are labelled with. All three or none; one game process.
+  "native-state": { type: "string" },
+  "native-summary": { type: "string" },
+  "routed-policy-id": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a population run gives per member instead. */
 const PER_MEMBER: readonly (keyof typeof FLAGS)[] = ["preview", "battle", "policy-id"];
 
@@ -166,6 +187,8 @@ export async function runGenerationCli(
   beliefFeatures?: BeliefFeaturesFactory,
   /** The search setup factory, for a run config that asks for search labels (the composition root supplies it). */
   searchSetups?: SearchSetupFactory,
+  /** The native generation runner, for a run the driver plays natively (`--native-state`). */
+  nativeRunner?: NativeGenerationRunner,
 ): Promise<number> {
   let values: Record<Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu">, string | undefined> & { member?: string[]; calibrate?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean };
   try {
@@ -381,6 +404,15 @@ export async function runGenerationCli(
     const others = Promise.all(children.map((child) => child.entries));
     // The stream goes straight to its file in chunks as the examples are made (#998).
     mkdirSync(need("out"), { recursive: true });
+    if (values["native-state"] !== undefined) {
+      if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
+      if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
+      if (processes > 1 || features !== undefined || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no feature set, opponent sheet or search labels yet");
+      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")) });
+      writeFileSync(values["native-summary"], `${jcs(ran.summary as Json)}\n`);
+      print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
+      return 0;
+    }
     const result = await playGeneration({ engine, config, generation, policy_id: need("policy-id"), client, peers, pool, ...divergence.observer, stream_path: join(need("out"), "stream.jsonl"), episodes_dir: episodesDir, ...labelArgs, ...(labelling ? { labels_path: join(need("out"), "labels.jsonl") } : {}), belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...seam.options, features_dir: featuresDir, ...(own === undefined ? {} : { shard: own }), others: others.then((all) => all.flat()), live_children: () => children.filter((child) => child.alive()).length });
     timed("merge", () => writeGeneration(need("out"), result));
     // The labelling counts of this generation (also in generation.json): a generation with no label is told from a broken labeller by them.

@@ -6,10 +6,11 @@ import { interimPoolSource, runGenerationCli, UsageError } from "@areneon/showdo
 import { beliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { progressSearchSetup } from "../src/progress-search-setup.ts";
+import { nativeGenerationRunner } from "../src/native-run.ts";
 import { datasetPoolSource } from "../src/loop-pool.ts";
 
 try {
-  process.exitCode = await runGenerationCli(process.argv.slice(2), console.log, datasetPoolSource(interimPoolSource), process.argv[1], beliefWorldsFactory, (context) => createBeliefFeatures(context), progressSearchSetup);
+  process.exitCode = await runGenerationCli(process.argv.slice(2), console.log, datasetPoolSource(interimPoolSource), process.argv[1], beliefWorldsFactory, (context) => createBeliefFeatures(context), progressSearchSetup, nativeGenerationRunner);
 } catch (error) {
   console.error(`play-generation: ${(error as Error).message}`);
   process.exitCode = error instanceof UsageError ? 2 : 1;

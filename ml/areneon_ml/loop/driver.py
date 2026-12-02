@@ -44,6 +44,13 @@ from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
 from areneon_ml.loop import layout
+from areneon_ml.loop.backend_events import (
+    append_committed,
+    assert_run_lock_held,
+    read_run_log,
+    reconcile_run,
+    stage_events,
+)
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.league import (
     LeagueRecordError,
@@ -58,6 +65,14 @@ from areneon_ml.loop.metrics import (
     driver_peak_rss_bytes,
     profile_record,
     write_metrics,
+)
+from areneon_ml.loop.native_run import (
+    HISTORY,
+    NativeRequest,
+    NativeRun,
+    routed_policy_id_of,
+    standing_state,
+    summary_dir,
 )
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.population_provenance import (
@@ -249,6 +264,9 @@ class Loop:
         self._learner: Learner | None = None
         self._frozen: Frozen | None = None
         self._teacher: TeacherSet | None = None
+        #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
+        #: attempt machine and its events staged, committed and appended by this driver.
+        self.native: NativeRun | None = None
 
     # -- the run directory ---------------------------------------------------
 
@@ -296,6 +314,16 @@ class Loop:
         layout.discard_stale_checkpoint_files(self.run_dir)
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
+        if self.native is not None:
+            # Events a committed generation staged and a crash kept out of the run log.
+            reconcile_run(
+                self.run_dir,
+                [
+                    layout.generation_dir(self.run_dir, g)
+                    for g in range(1, (newest.generation if newest else 0) + 1)
+                    if layout.generation_dir(self.run_dir, g).is_dir()
+                ],
+            )
         if newest is None:
             self._frozen = self._initial()
         else:
@@ -442,15 +470,7 @@ class Loop:
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
-            self.player.play(
-                PlayRequest(
-                    generation,
-                    pair,
-                    previous.checkpoints["preview"],
-                    previous.checkpoints["battle"],
-                    work,
-                )
-            )
+            native_summary = self._play_generation(previous, pair, work)
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
@@ -478,6 +498,9 @@ class Loop:
                     self._encoders,
                     pair,
                     load_workers(self.load_processes, self.load_auto, self.load_memory_mb),
+                    routed_behaviour_policy_id=(
+                        None if self.native is None else routed_policy_id_of(pair)
+                    ),
                     shaping=self.config.ppo.shaping is not None,
                     aux_moves=self.config.ppo.aux_moves is not None,
                     aux_opponent=self.config.ppo.aux_opponent.heads
@@ -521,7 +544,70 @@ class Loop:
             label_set_hashes=label_sets,
             game_manifests=game_manifests,
         )
-        return self._seal(generation, work, sealing, timing)
+        return self._finish_native(
+            generation, native_summary, self._seal(generation, work, sealing, timing)
+        )
+
+    # -- native generations (N7 S7f) -----------------------------------------
+
+    def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
+        """Play the generation into ``work``; a native run's summary, staged, else None."""
+        generation = previous.generation + 1
+        request = self._native_request(generation, pair, previous.generation)
+        self.player.play(
+            PlayRequest(
+                generation,
+                pair,
+                previous.checkpoints["preview"],
+                previous.checkpoints["battle"],
+                work,
+                request,
+            )
+        )
+        return self._stage_native(work, request)
+
+    def _native_request(
+        self, generation: int, pair: str, last_committed: int
+    ) -> NativeRequest | None:
+        """The standing file for the play script, or None for a run with no native backend."""
+        if self.native is None:
+            return None
+        directory = summary_dir(self.run_dir)
+        directory.mkdir(exist_ok=True)
+        state_path = directory / f".state-g{generation:06d}.json"
+        layout.write_atomic(
+            state_path, jcs(standing_state(self.native, self.run_dir, last_committed)) + b"\n"
+        )
+        return NativeRequest(
+            state_path, directory / f".summary-g{generation:06d}.json", routed_policy_id_of(pair)
+        )
+
+    def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
+        """Read what the play script says it did, and stage the generation's part of it: the
+        whole event chain so far (the contract's reader needs a chain from seq 0) and the native
+        entities a later revocation taints. Both are part of the generation, so hashed with it."""
+        if request is None:
+            return None
+        summary = layout.read_json(request.summary_path)
+        assert_run_lock_held(self.run_dir)
+        stage_events(work, [*read_run_log(self.run_dir), *summary["events"]])
+        if summary.get("history") is not None:
+            layout.write_json(work / HISTORY, summary["history"])
+        return summary  # type: ignore[no-any-return]
+
+    def _finish_native(
+        self, generation: int, summary: dict[str, Any] | None, frozen: Frozen
+    ) -> Frozen:
+        """After the commit: append the staged events to the run log, then record the summary
+        (audit cost and attempts: outside every hash) and drop the scratch files."""
+        if summary is None:
+            return frozen
+        append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        directory = summary_dir(self.run_dir)
+        layout.write_atomic(directory / f"g{generation:06d}.json", jcs(summary) + b"\n")
+        for scratch in directory.glob(f".*-g{generation:06d}.json"):
+            scratch.unlink()
+        return frozen
 
     def _load_teacher(
         self, label_sets: tuple[str, ...]

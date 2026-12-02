@@ -61,6 +61,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
@@ -864,7 +865,11 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise LoopError(
                 "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
             )
-        load_backend_ledger(config, args.backend_ledger, pin)
+        native = NativeRun(
+            load_backend_ledger(config, args.backend_ledger, pin), routing_of(config) or {}
+        )
+    else:
+        native = None
     game = GameData.from_table(engine_data)
     player = NodePlayer(
         repo=REPO,
@@ -910,6 +915,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_memory_mb = args.load_memory_mb
     loop.learner_micro_batch = args.learner_micro_batch
     loop.profile = args.profile
+    loop.native = native
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
 
