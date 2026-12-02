@@ -1,0 +1,65 @@
+// The rows sidecar and the tensor audit of a natively played game (ADR-032 sections 5.4 and 6, step L4).
+//
+// The native loop records, per policy decision, the feature rows it built at play time and the SHA-256 of the
+// encoder tensors it fed the network. Here the rows become the Episode's `<episode hash>.rows.json` (the very file
+// `writePlayRows` writes, so the stream writer reads it unchanged), and the digests are held against the ones the
+// writers recompute from the written Episode, which holds only the player's own channel.
+import type { FeatureConfigs } from "./candidate-features.ts";
+import type { Engine } from "./engine.ts";
+import type { Episode } from "./episode.ts";
+import { decisionObservations } from "./episode-io.ts";
+import type { AnyCandidateFeatures } from "./feature-build.ts";
+import { writePlayRows } from "./feature-recompute.ts";
+import { NativeRecordError, type NativeGameRecord } from "./native-episode.ts";
+import type { Player } from "./runner.ts";
+
+/** The rows of one seat's decisions by request number; a decision without rows (a pair with no feature set) is left out. */
+export function nativePlayRows(record: NativeGameRecord, player: Player): Map<number, AnyCandidateFeatures> {
+  const seen = new Set<number>();
+  const rows = new Map<number, AnyCandidateFeatures>();
+  for (const decision of record.decisions) {
+    if (decision.player !== player) continue;
+    if (seen.has(decision.request_seq)) throw new NativeRecordError("bad_decision");
+    seen.add(decision.request_seq);
+    if (decision.rows !== null) rows.set(decision.request_seq, decision.rows as unknown as AnyCandidateFeatures);
+  }
+  return rows;
+}
+
+/** Leave the play-time rows of `player`'s Episode in `dir`; false (nothing written) when any decision lacks rows of the set. */
+export function writeNativeRows(
+  context: { engine: Engine; configs: FeatureConfigs },
+  record: NativeGameRecord,
+  player: Player,
+  episode: Episode,
+  hash: string,
+  dir: string,
+): Promise<boolean> {
+  return writePlayRows(context, episode, hash, nativePlayRows(record, player), dir);
+}
+
+export interface TensorAudit {
+  checked: number;
+  /** Request numbers whose recorded digest is not the recomputed one, or that the record has no decision for. */
+  mismatched: number[];
+}
+
+/**
+ * Compare, per decision of the Episode, the digest the loop recorded with `digest(observation)`, the writers' recomputation
+ * of the unpadded `EncodedQuery` digest (the Python `Encoder.encode`, behind this port). Any mismatch fails the attempt.
+ */
+export async function auditNativeTensors(
+  record: NativeGameRecord,
+  player: Player,
+  episode: Episode,
+  digest: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>,
+): Promise<TensorAudit> {
+  const recorded = new Map(record.decisions.filter((d) => d.player === player).map((d) => [d.request_seq, d.tensor_sha256]));
+  const observations = await decisionObservations(episode);
+  const mismatched: number[] = [];
+  for (const observation of observations) {
+    const seq = observation.identity.request_seq;
+    if (recorded.get(seq) !== (await digest(observation))) mismatched.push(seq);
+  }
+  return { checked: observations.length, mismatched };
+}
