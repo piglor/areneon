@@ -1,0 +1,87 @@
+name: Native module
+
+# Builds the vendored native engine (`make ninjask`: the Python module, the probe process and the Reg M-C format exports) at a
+# git ref and uploads it as one artifact, so a campaign or a training run can use a CI-built module instead of building one
+# locally (scripts/fetch-native-module.sh downloads and verifies it). Manual only. Built on ubuntu-22.04 (glibc 2.35) with the
+# fork's pinned toolchain and CPython 3.12.9, so the module and the probe load on the same kind of machine. The artifact is
+# named `native-module-<fork commit short>` and holds `ninjask/` (python, data, target/release/ninjask-probe, build.json, SOURCE.json)
+# and SHA256SUMS; it is kept for 30 days.
+run-name: native module @ ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The git ref (branch, tag or commit) of this repository to build, with its submodules
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.9"
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-native-module-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-native-module-${{ runner.os }}-1.97.1-
+      - uses: ./.github/actions/showdown
+      - run: make ninjask
+      - name: the build is of the pinned fork commit, from a clean checkout, and names the pinned Showdown
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p' packages/showdown-bridge/src/ninjask-pin.ts)
+          built=$(node -p "require('./.tmp/ninjask/build.json').fork_commit")
+          clean=$(node -p "require('./.tmp/ninjask/build.json').fork_clean")
+          echo "pinned $pinned, built $built, clean $clean"
+          test -n "$pinned" && test "$built" = "$pinned" && test "$clean" = "true"
+          showdown=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
+          test "$showdown" = "$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)"
+      - name: stage the artifact (the layout of .tmp/ninjask, no build directory but the probe)
+        id: stage
+        run: |
+          set -euo pipefail
+          short=$(node -p "require('./.tmp/ninjask/build.json').fork_commit.slice(0, 8)")
+          out="native-module-$short"
+          mkdir -p "$out/ninjask/target/release"
+          cp -r .tmp/ninjask/python .tmp/ninjask/data "$out/ninjask/"
+          cp .tmp/ninjask/build.json "$out/ninjask/build.json"
+          cp .tmp/ninjask/target/release/ninjask-probe "$out/ninjask/target/release/ninjask-probe"
+          # Where the module came from: the commit of this repository that was built (the fetch script checks it).
+          node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ref:process.env.REF,fork_commit:b.fork_commit})+'\n')" > "$out/ninjask/SOURCE.json"
+          (cd "$out" && find ninjask -type f ! -name '*.pyc' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+          echo "name=$out" >> "$GITHUB_OUTPUT"
+        env:
+          REF: ${{ inputs.ref }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.stage.outputs.name }}
+          path: ${{ steps.stage.outputs.name }}
+          retention-days: 30
+          if-no-files-found: error
