@@ -43,9 +43,9 @@ art=$(find "$tmp" -maxdepth 1 -mindepth 1 -type d -name 'native-module-*' | head
 listed=$(cd "$art" && awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
 present=$(cd "$art" && find ninjask -type f | LC_ALL=C sort)
 [[ "$listed" == "$present" ]] || { echo "the artifact holds files SHA256SUMS does not list" >&2; exit 1; }
-built=$(node -p "const b=require('$PWD/$art/ninjask/build.json');b.fork_commit+' '+b.fork_clean")
+built=$(node -p "const b=require('$art/ninjask/build.json');b.fork_commit+' '+b.fork_clean")
 [[ "$built" == "$pinned true" ]] || { echo "build.json says '$built', not the clean pinned fork commit $pinned at $ref" >&2; exit 1; }
-src=$(node -p "require('$PWD/$art/ninjask/SOURCE.json').monorepo_commit")
+src=$(node -p "require('$art/ninjask/SOURCE.json').monorepo_commit")
 [[ "$src" == "$sha" ]] || { echo "the artifact was built from $src, not $sha" >&2; exit 1; }
 
 rm -rf "$dest.new"
