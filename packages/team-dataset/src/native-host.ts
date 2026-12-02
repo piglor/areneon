@@ -4,7 +4,7 @@
 // for a differing game, replays the Showdown trace on the same engine in forced mode (draws taken from the trace).
 import type { BattleBackend, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
-import { type ForcedOutcome, type NativeBattleOptions, nativeBattleBackend, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
+import { type ForcedOutcome, type NativeBattleOptions, nativeBattleBackend, PLAY_JUDGE, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
 import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeTools, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
 import type { BattleStepOutput } from "@areneon/differential/battle";
 
@@ -49,7 +49,7 @@ export function nativeHost(options: NativeHostOptions): NativeBackend {
   const kept = new Map<string, Kept>();
   const backends: { close(): void; closeAndWait?(): Promise<void> }[] = [];
   const open = (mode: "natural" | "forced", make: (() => BattleBackend) | undefined): BattleBackend => {
-    const backend = make?.() ?? nativeBattleBackend(options.engine, { command: options.command, backend_commit: options.backend_commit, mode, judge: mode === "natural" ? "none" : "all" });
+    const backend = make?.() ?? nativeBattleBackend(options.engine, { command: options.command, backend_commit: options.backend_commit, mode, judge: mode === "natural" ? PLAY_JUDGE : "all" });
     backends.push(backend as never);
     return backend;
   };

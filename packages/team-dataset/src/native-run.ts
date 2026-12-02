@@ -14,6 +14,7 @@ import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type NativeGenerationRunner, readFormTable } from "@areneon/showdown-bridge";
+import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { nativeHost } from "./native-host.ts";
 
@@ -33,8 +34,10 @@ export const nativeGenerationRunner: NativeGenerationRunner = async (context) =>
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; writers?: number; threads?: number };
-  const ledger = readBackendAdmission(state.ledger, { showdown_commit: engine.commit });
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
+  const root = readBackendAdmission(state.ledger, { showdown_commit: engine.commit });
+  // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
+  const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
   const standing = resumeStanding({ ...state, ledger });
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
@@ -52,6 +55,7 @@ export const nativeGenerationRunner: NativeGenerationRunner = async (context) =>
       routed_policy_id: context.routed_policy_id,
       out,
       standing,
+      root_ledger: root,
       backend: host,
       forms,
       classes,

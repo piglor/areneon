@@ -68,11 +68,11 @@ from areneon_ml.loop.metrics import (
 )
 from areneon_ml.loop.native_run import (
     HISTORY,
+    LEDGER_DELTA,
     NativeRequest,
     NativeRun,
     NativeStandingError,
     recover_aborted,
-    routed_policy_id_of,
     standing_state,
     summary_dir,
 )
@@ -92,6 +92,7 @@ from areneon_ml.loop.records import (
     team_set_hash,
     team_set_manifest,
 )
+from areneon_ml.loop.routed_id import routed_policy_id_of
 from areneon_ml.loop.sheet_regimes import manifests_problem
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
@@ -608,7 +609,12 @@ class Loop:
             return None
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
-        stage_events(work, [*read_run_log(self.run_dir), *summary["events"]])
+        chain = [*read_run_log(self.run_dir), *summary["events"]]
+        stage_events(work, chain)
+        if summary.get("ledger_delta") is not None:
+            layout.write_json(
+                work / LEDGER_DELTA, {"after_seq": len(chain), "delta": summary["ledger_delta"]}
+            )
         if summary.get("history") is not None:
             layout.write_json(work / HISTORY, summary["history"])
         return summary  # type: ignore[no-any-return]

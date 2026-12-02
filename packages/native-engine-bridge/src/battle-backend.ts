@@ -26,6 +26,13 @@ export const NATIVE_BATTLE_FORMAT = 1;
 const COMMIT = /^[0-9a-f]{40}$/;
 const REQUEST = "|request|";
 
+/**
+ * The judge a TRAINING game's backend is built with. Pending candidates (those whose legality depends on hidden state) must carry the
+ * engine's real verdict, because the shadow check compares masks with Showdown's; an unjudged one would read as legal where Showdown
+ * refuses it (`pending_illegal`). Non-pending candidates are the engine's own list and need no copy-and-choose.
+ */
+export const PLAY_JUDGE: Judge = "pending";
+
 export interface NativeBattleOptions {
   /** The interpreter (`bin`), the server script (`prefix`) and the format export (`dex`). */
   command: NativeProbeCommand;

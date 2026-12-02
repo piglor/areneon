@@ -6,7 +6,8 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { admissionHash, type BackendEvent } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, type BackendEvent } from "@areneon/differential";
+import { type LedgerDelta, ledgerDelta } from "./native-ledger-delta.ts";
 import type { FormTable, InteractionClasses } from "@areneon/differential/battle";
 import {
   type AttemptPlay,
@@ -48,6 +49,8 @@ export interface NativeAuditInput {
 }
 
 export interface NativeGenerationInput {
+  /** The run's root ledger, when `standing` already holds a revised one (a resumed run): the summary's `ledger_delta` is relative to it. */
+  root_ledger?: BackendAdmission;
   options: Omit<GenerationOptions, "generation" | "episodes_dir" | "stream_path" | "native" | "routed_policy_id"> & { generation: number };
   routed_policy_id: string;
   /** The generation's directory: the committed attempt's files end up here, the others leave nothing. */
@@ -78,6 +81,10 @@ export interface NativeSummary {
   /** The tensor audit of the committed attempt: its mode, the decisions checked and mismatched, and the time the recomputation took. */
   tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
   native: NonNullable<GenerationResult["run_record"]["native"]>;
+  /** The ledger in force after this generation, as a delta from the root (null when it is the root): a resume rebuilds the standing from it. */
+  ledger_delta: LedgerDelta | null;
+  /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
+  shadow: { attempt: number; battles: number; steps: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
 
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
@@ -101,6 +108,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
   const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number } }>();
   const seen: { report: ShadowReport | null } = { report: null };
+  const shadowSeen: NativeSummary["shadow"] = [];
+  const noted = (report: ShadowReport | null): ShadowReport | null => {
+    if (report !== null) shadowSeen.push({ attempt: report.attempt, battles: report.battles, steps: report.steps, differences: report.differences.map((d) => ({ battle_id: d.battle_id, kind: d.kind, seat: (d as { seat?: string | null }).seat ?? null, step: d.step, where: String((d as { where?: unknown }).where ?? "") })) });
+    return report;
+  };
   const startEvents = input.standing.events.length;
 
   const entitiesOf = input.entities ?? ((entry) => gameEntities(pool.teams[entry.teams.p1] as never, pool.teams[entry.teams.p2] as never, input.forms));
@@ -166,18 +178,18 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       rmSync(attemptDir(attempt), { recursive: true, force: true });
       dropAttemptsDir(out);
     },
-    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = await runShadow(shadowInput))),
+    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = noted(await runShadow(shadowInput)))),
   };
   if (input.shadow !== undefined) {
     const inner = input.shadow;
-    ports.shadow = async (shadowInput) => (seen.report = await inner(shadowInput));
+    ports.shadow = async (shadowInput) => (seen.report = noted(await inner(shadowInput)));
   }
 
   const ran = await (async () => {
     try {
       return await runGeneration(input.standing, generation, ports, { ...(input.max_attempts === undefined ? {} : { max_attempts: input.max_attempts }), ...(input.last_committed === undefined ? {} : { last_committed: input.last_committed }) });
     } catch (error) {
-      throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents) : error;
+      throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents, input.root_ledger ?? input.standing.ledger, shadowSeen) : error;
     }
   })();
   const kept = state.get(ran.committed_attempt);
@@ -213,6 +225,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       history: kept.natives.length === 0 ? null : { generation, entities },
       tensor_audit: { mode: audit.mode, checked: kept.audit.checked, mismatched: 0, ms: kept.audit.ms },
       native: counts,
+      ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
+      shadow: shadowSeen,
     },
   };
 }
@@ -227,6 +241,8 @@ export interface NativeAbortSummary {
   events: BackendEvent[];
   /** Dropping the failed attempt's files failed too: they may remain. */
   discard_failed: boolean;
+  ledger_delta: LedgerDelta | null;
+  shadow: NativeSummary["shadow"];
 }
 
 /** A generation that did not commit, with the standing it left: its events must outlive it (a canary halt especially). */
@@ -234,9 +250,9 @@ export class NativeGenerationAborted extends Error {
   override name = "NativeGenerationAborted";
   readonly summary: NativeAbortSummary;
   readonly standing: Standing;
-  constructor(abort: GenerationAbort, startEvents: number) {
+  constructor(abort: GenerationAbort, startEvents: number, root: BackendAdmission, shadow: NativeSummary["shadow"]) {
     super(abort.message, { cause: abort });
     this.standing = abort.standing;
-    this.summary = { aborted: true, message: abort.message, committed_attempt: null, attempts: [...abort.attempts], events: abort.standing.events.slice(startEvents) as BackendEvent[], discard_failed: abort.discard_failed };
+    this.summary = { aborted: true, message: abort.message, committed_attempt: null, attempts: [...abort.attempts], events: abort.standing.events.slice(startEvents) as BackendEvent[], discard_failed: abort.discard_failed, ledger_delta: ledgerDelta(root, abort.standing.ledger), shadow };
   }
 }
