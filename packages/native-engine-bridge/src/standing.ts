@@ -17,7 +17,7 @@
 //
 // The run's routing policy (`routing_format`, tier, experiment arm) is part of the standing and is checked against the ledger when
 // the standing is made: format 1 keeps a game off the native engine for a listed, unadmitted pair, format 2 routes on entities only.
-import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkRouting, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkClearHeads, checkRouting, backendEventHead, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
 import type { ShadowReport } from "./shadow.ts";
 import { REFERENCE_LIMIT } from "./shadow.ts";
 
@@ -109,9 +109,14 @@ export interface Shadowed extends At {
 
 const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
 
-/** The standing and decision after an attempt's shadow check. */
+/** The attempt a generation's next shadow check is: 1, or one more than the last attempt the log holds an event for. */
+export const nextAttempt = (standing: Standing, generation: number): number => standing.events.reduce((last, e) => (e.generation === generation ? Math.max(last, e.attempt) : last), 0) + 1;
+
+/** The standing and decision after an attempt's shadow check; `shadowed.attempt` must be `nextAttempt` (else a `StandingError`). */
 export function afterShadow(standing: Standing, shadowed: Shadowed): { standing: Standing; decision: Decision } {
   const { report } = shadowed;
+  const expected = nextAttempt(standing, shadowed.generation);
+  if (shadowed.attempt !== expected) throw new StandingError("an attempt follows the generation's last logged one (the caller passes attempt + 1)");
   const differs = report !== null && (report.differences.length > 0 || report.reference_limit.length > 0 || report.tally.count_mismatches > 0);
   if (!differs) {
     const history = shadowed.entities.length === 0 ? standing.history : [...standing.history.filter((h) => h.generation !== shadowed.generation), { generation: shadowed.generation, entities: [...new Set(shadowed.entities)].sort() }].sort((a, b) => a.generation - b.generation);
@@ -153,10 +158,21 @@ export function setMode(standing: Standing, where: At, mode: Mode, cause: "owner
   return { ...standing, mode, events: append(standing.events, where, { kind: "mode", cause, backend_mode: mode }) };
 }
 
-/** The owner clears tainted generations (the chain head after the event is journaled outside the run by the caller). */
-export function clearTaint(standing: Standing, where: At, generations: readonly number[]): Standing {
+/**
+ * The owner clears tainted generations. `journaled` are the chain heads the owner journaled OUTSIDE the run: they must agree with
+ * the log (`checkClearHeads`: a rollback or fork is refused) and the standing's current head must be among them, so a clear is
+ * appended only to a chain whose head is anchored; the caller journals the new head (the clear's) before the next clear.
+ */
+export function clearTaint(standing: Standing, where: At, generations: readonly number[], journaled: readonly { seq: number; hash: string }[]): Standing {
   const cleared = sortedUnique(generations);
   if (cleared.length === 0 || !cleared.every((g) => standing.tainted.includes(g))) throw new StandingError("a clear names only tainted generations");
+  try {
+    checkClearHeads(standing.events, journaled);
+  } catch (error) {
+    throw new StandingError((error as Error).message);
+  }
+  const head = backendEventHead(standing.events);
+  if (head === null || !journaled.some((h) => h.seq === head.seq && h.hash === head.hash)) throw new StandingError("the current chain head must be journaled before a clear");
   return { ...standing, tainted: standing.tainted.filter((g) => !cleared.includes(g)), events: append(standing.events, where, { kind: "clear", cause: "owner_decision", generations: cleared as [number, ...number[]] }) };
 }
 

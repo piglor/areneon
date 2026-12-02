@@ -9,6 +9,8 @@ import {
   loadEngine,
   NativeRecordError,
   nativeEpisodeSource,
+  nativeSeatEpisodes,
+  type GenerationTeamPool,
   type NativeGameRecord,
   type NativePool,
   runBattle,
@@ -23,6 +25,7 @@ import {
   RANDOM_MAX_TURNS,
   UNAVAILABLE_DIR,
 } from "../src/random-corpus.ts";
+import { seatEpisodes } from "../src/league-generation.ts";
 import { firstLegal, syntheticTeam } from "../src/golden.ts";
 
 let engine: Engine;
@@ -195,4 +198,58 @@ describe("nativeEpisodeSource refusals", () => {
     expect(mutate((n) => ((n as { channels: unknown }).channels = null))).toBe("bad_shape");
     expect(code(() => nativeEpisodeSource(null as never, toNative(record, teams).pool))).toBe("bad_shape");
   });
+});
+
+describe("nativeSeatEpisodes", () => {
+  const sides = { p1: "native-wave@test", p2: "random-legal@v1" };
+  const RUN = "run-native-seat";
+
+  /** The pool the plan drew from: the two teams, sorted by hash as a plan's pool is. */
+  function poolOf(teams: { p1: unknown[]; p2: unknown[] }): { pool: GenerationTeamPool; indices: Record<"p1" | "p2", number> } {
+    const sets = [teams.p1, teams.p2] as unknown as GenerationTeamPool["teams"][number][];
+    const order = sets.map((s, i) => ({ s, h: teamHash(s), i })).sort((a, b) => (a.h < b.h ? -1 : 1));
+    const indexOf = (i: number) => order.findIndex((o) => o.i === i);
+    return {
+      pool: {
+        teams: order.map((o) => o.s),
+        hashes: order.map((o) => o.h),
+        known_synthetic: syntheticTeamHashes(order.map((o) => o.h)),
+      },
+      indices: { p1: indexOf(0), p2: indexOf(1) },
+    };
+  }
+
+  it("is byte-identical to seatEpisodes on the A1 record of committed battles, collection included", async () => {
+    for (const battle of loadRandomCorpus().slice(0, 3)) {
+      const { id, seed, actor_seeds, teams } = battle;
+      const record = await playRandomBattle(engine, { id, seed, actor_seeds, teams });
+      const { pool, indices } = poolOf(teams);
+      const { native } = toNative(record, teams);
+      native.team_indices = indices;
+      const viaNative = await nativeSeatEpisodes(native, pool, RUN, sides, record.manifest);
+      const viaA1 = await seatEpisodes(record, indices, pool, RUN, sides);
+      expect(viaNative.map((e) => jcs(e as unknown as Json))).toEqual(viaA1.map((e) => jcs(e as unknown as Json)));
+      expect(viaNative.map((e) => e.provenance.collection?.kind)).toEqual(["league", "league"]);
+    }
+  }, 120_000);
+
+  it("stamps a team outside known_synthetic as private, so the Episode is private", async () => {
+    const battle = loadRandomCorpus()[0] as ReturnType<typeof loadRandomCorpus>[number];
+    const record = await playRandomBattle(engine, battle);
+    const { pool, indices } = poolOf(battle.teams);
+    const { native } = toNative(record, battle.teams);
+    native.team_indices = indices;
+    const unknown = { ...pool, known_synthetic: syntheticTeamHashes([]) };
+    const episodes = await nativeSeatEpisodes(native, unknown, RUN, sides, record.manifest);
+    expect(episodes.every((e) => e.data_class === "private")).toBe(true);
+  }, 60_000);
+
+  it("refuses a record whose team index names another pool team", async () => {
+    const battle = loadRandomCorpus()[0] as ReturnType<typeof loadRandomCorpus>[number];
+    const record = await playRandomBattle(engine, battle);
+    const { pool, indices } = poolOf(battle.teams);
+    const { native } = toNative(record, battle.teams);
+    native.team_indices = { p1: indices.p2, p2: indices.p1 };
+    await expect(nativeSeatEpisodes(native, pool, RUN, sides, record.manifest)).rejects.toMatchObject({ code: "team_hash_mismatch" });
+  }, 60_000);
 });
