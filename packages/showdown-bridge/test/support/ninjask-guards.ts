@@ -129,6 +129,8 @@ export const ALLOWED = new Set([
   "tests/native_engine_bridge/test_battle_server.py",
   // The native loop crate depends on the vendored fork by path (ADR-032 L2, outside the root workspace).
   "crates/areneon-loop-ninjask/Cargo.toml",
+  // The test of the script that downloads the CI-built module (it names the artifact layout `ninjask/`).
+  "tests/scripts/test_fetch_native_module.py",
 ]);
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);

@@ -9,6 +9,8 @@ name: Native module
 run-name: native module @ ${{ inputs.ref }}
 
 on:
+  push: # TEMPORARY
+    branches: [1533-native-module-workflow]
   workflow_dispatch:
     inputs:
       ref:
@@ -27,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -39,9 +41,16 @@ jobs:
         with:
           python-version: "3.12.9"
       - uses: ./.github/actions/pnpm-install
+      - name: the fork's pinned Rust toolchain (read from its rust-toolchain.toml, never typed here)
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\([0-9.]*\)".*/\1/p' vendor/ninjask/rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
-          toolchain: 1.97.1
+          toolchain: ${{ steps.toolchain.outputs.channel }}
       - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -49,8 +58,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .tmp/ninjask/target
-          key: cargo-native-module-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
-          restore-keys: cargo-native-module-${{ runner.os }}-1.97.1-
+          key: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-
       - uses: ./.github/actions/showdown
       - run: make ninjask
       - name: the build is of the pinned fork commit, from a clean checkout, and names the pinned Showdown
@@ -76,10 +85,10 @@ jobs:
           cp .tmp/ninjask/target/release/ninjask-probe "$out/ninjask/target/release/ninjask-probe"
           # Where the module came from: the commit of this repository that was built (the fetch script checks it).
           node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ref:process.env.REF,fork_commit:b.fork_commit})+'\n')" > "$out/ninjask/SOURCE.json"
-          (cd "$out" && find ninjask -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+          (cd "$out" && find ninjask -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
           echo "name=$out" >> "$GITHUB_OUTPUT"
         env:
-          REF: ${{ inputs.ref }}
+          REF: ${{ inputs.ref || github.ref_name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.stage.outputs.name }}

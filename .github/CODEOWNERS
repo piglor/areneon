@@ -49,3 +49,5 @@
 /deny.toml  @arceushui
 /rust-toolchain.toml  @arceushui
 /crates/  @arceushui
+/scripts/fetch-native-module.sh @arceushui
+/.github/workflows/native-module.yml @arceushui
