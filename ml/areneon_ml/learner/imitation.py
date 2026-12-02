@@ -52,6 +52,11 @@ def check_teacher_manifest(manifest: Mapping[str, Any], expected_hash: str | Non
         raise LearnerDataError("the teacher TrainingSet is not synthetic")
     if manifest.get("learner_ready") is not True:
         raise LearnerDataError("the teacher TrainingSet is not learner_ready")
+    if "routed_behaviour_policy_id" in manifest:
+        raise LearnerDataError(
+            "the teacher TrainingSet has a routed_behaviour_policy_id: a native generation's set"
+            " is never a teacher set (ADR-032 section 7)"
+        )
     behaviour = manifest.get("behaviour_policy_id")
     if not isinstance(behaviour, str) or TEACHER_ID.match(behaviour) is None:
         raise LearnerDataError(

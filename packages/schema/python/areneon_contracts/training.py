@@ -297,6 +297,16 @@ def _check_manifest(manifest: object, private_pool: bool = False) -> bool:
     ready = manifest.get("learner_ready") is True
     if ready and "behaviour_policy_id" not in manifest:
         raise TrainingStreamError("a learner_ready TrainingSet must name its behaviour_policy_id")
+    if "routed_behaviour_policy_id" in manifest:
+        if not ready or "behaviour_policy_id" not in manifest:
+            raise TrainingStreamError(
+                "training-set: routed_behaviour_policy_id needs learner_ready and"
+                " behaviour_policy_id"
+            )
+        if manifest["routed_behaviour_policy_id"] == manifest["behaviour_policy_id"]:
+            raise TrainingStreamError(
+                "training-set: routed_behaviour_policy_id must differ from behaviour_policy_id"
+            )
     return ready
 
 

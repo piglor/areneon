@@ -120,3 +120,25 @@ def test_a_stream_file_gives_the_trajectories_of_its_text(tmp_path: Path) -> Non
     path.write_text(text + "\n", encoding="utf-8")
     with pytest.raises(LearnerDataError, match="stream_sha256"):
         trajectories(path, manifest, encoders(), POLICY)
+
+
+ROUTED = "policy:routed"
+
+
+def test_a_set_with_a_routed_id_trains_only_under_the_run_derived_pair_of_ids() -> None:
+    """ADR-032 section 4: both ids are the run's; a plain run refuses a routed set."""
+    text, manifest = make_stream()
+    routed = {**manifest, "routed_behaviour_policy_id": ROUTED}
+    found = trajectories(text, routed, encoders(), POLICY, routed_behaviour_policy_id=ROUTED)
+    plain = trajectories(text, manifest, encoders(), POLICY)
+    assert [(t.role, t.score, len(t.steps)) for t in found] == [
+        (t.role, t.score, len(t.steps)) for t in plain
+    ]
+    with pytest.raises(LearnerDataError, match="routed policy id is not the run's"):
+        trajectories(text, routed, encoders(), POLICY)
+    with pytest.raises(LearnerDataError, match="routed policy id is not the run's"):
+        trajectories(text, routed, encoders(), POLICY, routed_behaviour_policy_id="policy:other")
+    with pytest.raises(LearnerDataError, match="routed policy id is not the run's"):
+        trajectories(text, manifest, encoders(), POLICY, routed_behaviour_policy_id=ROUTED)
+    with pytest.raises(LearnerDataError, match="not played by the policy being trained"):
+        trajectories(text, routed, encoders(), "policy:other", routed_behaviour_policy_id=ROUTED)

@@ -273,6 +273,15 @@ def test_a_label_stream_of_another_identity_is_refused(
         reader().read(path, manifest, POLICY, IDENTITY)
 
 
+def test_a_label_stream_with_a_routed_id_is_refused(tmp_path: Path) -> None:
+    text, manifest, _ = label_stream()
+    manifest["routed_behaviour_policy_id"] = "policy:routed"
+    path = tmp_path / "labels.jsonl"
+    path.write_text(text)
+    with pytest.raises(LearnerDataError, match="routed_behaviour_policy_id"):
+        reader().read(path, manifest, POLICY, IDENTITY)
+
+
 def test_a_label_stream_is_refused_when_not_what_it_claims(tmp_path: Path) -> None:
     text, manifest, _ = label_stream()
     path = tmp_path / "labels.jsonl"

@@ -78,7 +78,15 @@ export interface PrivateEpisodeInput {
   opponent_team_hash: string;
 }
 
-export interface PrivateTrainingInput extends Omit<TrainingInput, "episodes"> {
+// A private set never carries the routed id of a native generation (ADR-032 sections 4 and 7).
+/** The input without a routed id, even one a caller smuggled past the type: a private set never carries it. */
+function withoutRoutedId(input: PrivateTrainingInput): PrivateTrainingInput {
+  const copy: Record<string, unknown> = { ...input };
+  delete copy.routed_behaviour_policy_id;
+  return copy as unknown as PrivateTrainingInput;
+}
+
+export interface PrivateTrainingInput extends Omit<TrainingInput, "episodes" | "routed_behaviour_policy_id"> {
   episodes: readonly PrivateEpisodeInput[];
   /** The private run's key: every Episode's `collection.run_id` must equal it. */
   run_key: string;
@@ -114,7 +122,7 @@ export async function loadPrivateTrainingSet(input: PrivateTrainingInput, limits
   const pieces: string[] = [];
   let chars = 0;
   const set: TrainingSet = await streamTraining(
-    input,
+    withoutRoutedId(input),
     feed,
     limits,
     (example, line) => {

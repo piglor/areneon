@@ -423,6 +423,12 @@ export interface GenerationOptions {
   generation: number;
   /** The frozen pair's `behaviour_policy_id` (`policy:` + SHA-256). */
   policy_id: string;
+  /**
+   * The pair's second behaviour id of a native generation (ADR-032 section 4, #1584): the routed Showdown games are played by the stdio worker
+   * under the pair's other id. Both sets of seats stay in the stream, so the seat filter accepts either id and the TrainingSet records this one.
+   * Absent for every other run, which keeps every byte.
+   */
+  routed_policy_id?: string;
   /** A started worker client; `beginGame` (when it has one) runs before each wave, as the client's overrun rule asks. */
   client: PolicyClient & { beginGame?: () => Promise<void> };
   /**
@@ -831,6 +837,7 @@ function checkRegimes(options: GenerationOptions, plan: readonly GamePlan[]): Re
 export async function playEntries(options: GenerationOptions, shard: Shard = { index: 0, of: 1 }): Promise<PlayedEntry[]> {
   checkShard(shard);
   refusePrivatePool(options.pool);
+  checkRoutedId(options);
   const { config, generation, policy_id, client } = options;
   const plan = planGeneration(config, generation, poolShape(options.pool));
   checkRegimes(options, plan);
@@ -897,7 +904,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
           stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
           // The sheet sidecar (#1315), the same way: the blocks the seat built at play time; a gap or a failure leaves the stream writer to recompute.
           const playedSheets = game.play_sheets?.[seat === 0 ? "p1" : "p2"];
-          if (playedSheets !== undefined && options.sheet !== undefined && options.features_dir !== undefined && episode.provenance.behaviour_policy_id === policy_id) {
+          if (playedSheets !== undefined && options.sheet !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
             try {
               await writePlaySheets(options.sheet.port.features_hash, episode, hash, playedSheets, options.features_dir);
             } catch (error) {
@@ -906,7 +913,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
           }
           // The play-time sidecar: the pair's own seat leaves the rows it attached to its queries (a gap leaves nothing: the post-game pass builds them).
           const played = game.play_rows?.[seat === 0 ? "p1" : "p2"];
-          if (played !== undefined && options.features !== undefined && options.features_dir !== undefined && episode.provenance.behaviour_policy_id === policy_id) {
+          if (played !== undefined && options.features !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
             // A failure here skips the sidecar (the post-game pass builds the rows) and never fails the generation; it is logged without any content.
             try {
               await writePlayRows({ engine: options.engine, configs: options.features }, episode, hash, played, options.features_dir);
@@ -921,7 +928,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   }
   if (options.features_dir !== undefined && options.features !== undefined && options.episodes_dir !== undefined) {
     const dir = options.episodes_dir;
-    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ref.behaviour_policy_id === policy_id);
+    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     await writeFeatureRows({ engine: options.engine, configs: options.features, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), options.features_dir, () => options.signal?.aborted === true);
   }
   if (labelsActive(options) && options.labels_dir !== undefined && options.episodes_dir !== undefined) {
@@ -940,6 +947,18 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
 
 /** Whether this generation is labelled: the run asks for it and the generation is at or after its start. */
 const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">): boolean => options.labels !== undefined && options.generation >= options.labels.start_generation;
+
+/** The routed id of a native generation must name another policy than the pair's own and than any configured baseline (ADR-032 section 4). */
+export function checkRoutedId(options: Pick<GenerationOptions, "config" | "policy_id" | "routed_policy_id">): void {
+  const { routed_policy_id } = options;
+  if (routed_policy_id === undefined) return;
+  if (routed_policy_id === "") throw new GenerationError("routed_policy_id must not be empty");
+  if (routed_policy_id === options.policy_id) throw new GenerationError("routed_policy_id must differ from policy_id");
+  if (options.config.generation.baseline_games.some((baseline) => baseline.policy_id === routed_policy_id)) throw new GenerationError("routed_policy_id must not be a baseline's policy id");
+}
+
+/** Whether a seat's behaviour id is the frozen pair's own: its primary id or, in a native generation, its routed one (ADR-032 section 4). */
+export const ownSeat = (id: string, policy_id: string, routed_policy_id?: string): boolean => id === policy_id || (routed_policy_id !== undefined && id === routed_policy_id);
 
 /** The pair's own stored Episodes of played entries, with the game that played each. */
 function labelRefs(entries: readonly PlayedEntry[], policy_id: string, dir: string): LabelEpisodeRef[] {
@@ -1003,6 +1022,7 @@ export function watchIdle(live: (() => number) | undefined, activity: { busy: nu
 export async function playGeneration(options: GenerationOptions): Promise<GenerationResult> {
   const { engine, config, generation, policy_id, pool } = options;
   refusePrivatePool(pool);
+  checkRoutedId(options);
   const plan = planGeneration(config, generation, poolShape(pool));
   const regimes = checkRegimes(options, plan);
   const stop = new AbortController();
@@ -1042,10 +1062,10 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   if (options.episodes_dir !== undefined) {
     if (options.stream_path === undefined) throw new GenerationError("episodes_dir needs stream_path");
     const dir = options.episodes_dir;
-    const ownRefs = refs.filter((ref) => ref.behaviour_policy_id === policy_id);
+    const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await writeStoredTrainingStream({ episodes: stored, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }), ...(options.sheet === undefined ? {} : { sheet: { ...options.sheet, ...(options.features_dir === undefined ? {} : { precomputed: readSheetBlocks(options.sheet.port.features_hash, options.features_dir) }) } }), ...formatsOf(config) }, { ...limits, path: options.stream_path });
+    set = await writeStoredTrainingStream({ episodes: stored, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }), ...(options.sheet === undefined ? {} : { sheet: { ...options.sheet, ...(options.features_dir === undefined ? {} : { precomputed: readSheetBlocks(options.sheet.port.features_hash, options.features_dir) }) } }), ...formatsOf(config) }, { ...limits, path: options.stream_path });
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");
@@ -1067,9 +1087,9 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
       }
     }
   } else {
-    const own = episodes.filter((episode) => episode.provenance.behaviour_policy_id === policy_id);
+    const own = episodes.filter((episode) => ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (own.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
-    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }), ...(options.sheet === undefined ? {} : { sheet: options.sheet }), ...formatsOf(config) };
+    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }), ...(options.sheet === undefined ? {} : { sheet: options.sheet }), ...formatsOf(config) };
     if (options.stream_path === undefined) {
       ({ stream, set } = await loadTrainingSet(input, limits));
     } else {

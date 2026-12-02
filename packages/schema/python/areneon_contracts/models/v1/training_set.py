@@ -91,6 +91,12 @@ class TrainingSet(BaseModel):
     """
     The loader's behaviour_policy_id filter value: the one policy whose own seats this stream trains (ADR-010 §1). Every Episode in it has that policy as its provenance.behaviour_policy_id.
     """
+    routed_behaviour_policy_id: Annotated[StrictStr | MISSING, Field(min_length=1)] = (
+        MISSING
+    )
+    """
+    Optional (ADR-032 section 4, a minor change within v1): the second behaviour id of a native generation. The routed Showdown games are played by the stdio worker under the pair's other policy id, so one frozen pair has two ids; both sets of seats stay in the stream, and every Episode's provenance.behaviour_policy_id is one of the two. Absent keeps every existing set's bytes. Reader rules (the profile has no if/then): present only with learner_ready and behaviour_policy_id, and not equal to behaviour_policy_id; the learner also requires both ids to be the run's (behaviour_policy_id the pair's native-wave id).
+    """
     search_labels: SearchLabels | MISSING = MISSING
     """
     Optional (ADR-026 erratum E2 decision 4): present exactly on the manifest of a label stream, whose every example carries search_target. The search identity is stream-level, here only. A PPO stream's manifest has no such block, so every existing value keeps its bytes and hash (a minor change within v1). Reader rules: labelled equals examples; refused sorted by reason, unique. A generation with zero labels omits the label files (labelled is at least 1).
