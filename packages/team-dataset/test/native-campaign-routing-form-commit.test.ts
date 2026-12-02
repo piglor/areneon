@@ -26,8 +26,9 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     expect(report.fresh.battles).toBe(200_000);
     const fresh = form.corpora.find((c) => c.kind === "fresh");
     expect(fresh?.battles).toBe(200_000);
-    expect(fresh?.actor_mix).toHaveLength(1);
-    expect(fresh?.actor_mix?.[0]).toMatch(/^policy:[0-9a-f]{64}$/);
+    expect(fresh?.actor_mix).toHaveLength(4);
+    expect(fresh?.actor_mix?.filter((id) => id.startsWith("policy:"))).toHaveLength(1);
+    expect(fresh?.actor_mix?.filter((id) => !id.startsWith("policy:"))).toEqual(["pending-first", "random-legal", "uniform-all"]);
   });
   it("serves entity routing at the full tier, in an experiment arm or not", () => {
     checkRouting(form, { routing_format: 2, tier: "full", experiment_arm: true });
