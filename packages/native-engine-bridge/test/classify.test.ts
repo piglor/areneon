@@ -1,6 +1,6 @@
 // A difference found in natural-seed play is classified by a forced-draw native replay from the plan entry (ADR-031 section 3).
 import { describe, expect, it } from "vitest";
-import { classifyDifferences, type ForcedOutcome, REFERENCE_LIMIT, type ShadowReport } from "../src/index.ts";
+import { classifyDifferences, consequenceOf, type ForcedOutcome, REFERENCE_LIMIT, type ShadowReport } from "../src/index.ts";
 
 const report = (differing: string[], limited: string[] = []): ShadowReport =>
   ({
@@ -58,5 +58,15 @@ describe("classifyDifferences", () => {
 
   it("has nothing to classify for a clean report", async () => {
     expect(await classifyDifferences(report([]), async () => "differs")).toEqual([]);
+  });
+});
+
+describe("consequenceOf", () => {
+  it("revokes and taints for a draw-stream difference exactly as for a logic one (the draw requests differ: a failed comparison)", () => {
+    expect(consequenceOf("draw_stream")).toEqual(consequenceOf("logic"));
+    expect(consequenceOf("logic")).toEqual({ revoke: true, taint: true, counts_for_fallback: true });
+  });
+  it("only a reference limit is milder: it revokes, never taints and does not count towards the fallback", () => {
+    expect(consequenceOf("reference_limit")).toEqual({ revoke: true, taint: false, counts_for_fallback: false });
   });
 });
