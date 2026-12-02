@@ -70,6 +70,8 @@ class LeagueRunRecord:
     raw: dict[str, Any]
     #: ``regimes`` (ADR-027 5a), only for a run with ``sheet_regimes``: games per regime.
     regimes: tuple[int, int] | None = None
+    #: ``native`` (ADR-032, E31.1), only for a run with a native battle backend: the counts as read.
+    native: dict[str, int] | None = None
 
 
 def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
@@ -95,6 +97,7 @@ def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
         raise LeagueRecordError("the forfeit causes' counts must sum to forfeits")
     _check_baselines(raw)
     regimes = _check_regimes(raw, config)
+    native = _check_native(raw, config)
     if raw["run_id"] != config.run_key:
         raise LeagueRecordError(f"run_id {raw['run_id']} is not the config's run key")
     if raw["run_config_hash"] != config.hash:
@@ -123,7 +126,52 @@ def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
         forfeit_causes=causes,
         raw=raw,
         regimes=regimes,
+        native=native,
     )
+
+
+def _check_native(raw: dict[str, Any], config: RunConfig) -> dict[str, int] | None:
+    """The native counts (ADR-032, E31.1; TS ``checkNative``): present exactly for a config that
+    names a native battle backend, the games split exactly and each sub-count is bounded by its
+    parent."""
+    has_backend = any(
+        b.get("kind") == "battle-native" for b in config.raw["generation"].get("backends", [])
+    )
+    if ("native" in raw) != has_backend:
+        raise LeagueRecordError(
+            "native counts exist exactly for a config with a native battle backend"
+        )
+    if "native" not in raw:
+        return None
+    n: dict[str, int] = raw["native"]
+    if n["native_games"] + n["routed_games"] != raw["games"]:
+        raise LeagueRecordError("native_games + routed_games must equal games")
+    if n["shadow_games"] > n["native_games"]:
+        raise LeagueRecordError("shadow_games cannot exceed native_games")
+    if n["divergences"] > n["shadow_games"]:
+        raise LeagueRecordError("divergences cannot exceed shadow_games")
+    if n["unadmitted_pair_games"] > n["native_games"]:
+        raise LeagueRecordError("unadmitted_pair_games cannot exceed native_games")
+    if n["shadow_unadmitted_games"] > min(n["shadow_games"], n["unadmitted_pair_games"]):
+        raise LeagueRecordError(
+            "shadow_unadmitted_games cannot exceed shadow_games or unadmitted_pair_games"
+        )
+    if ("exposure_p_bound_ppb" in n) != ("max_expected_contaminated" in n):
+        raise LeagueRecordError("exposure_p_bound_ppb and max_expected_contaminated come together")
+    if "exposure_p_bound_ppb" in n and n["max_expected_contaminated"] != -(
+        -n["native_games"] * n["exposure_p_bound_ppb"] // 1_000_000_000
+    ):
+        raise LeagueRecordError(
+            "max_expected_contaminated must be ceil(native_games x exposure_p_bound_ppb / 10^9)"
+        )
+    if n["unadmitted_pair_sum"] < n["unadmitted_pair_games"] or (n["unadmitted_pair_sum"] > 0) != (
+        n["unadmitted_pair_games"] > 0
+    ):
+        raise LeagueRecordError(
+            "unadmitted_pair_sum must be at least unadmitted_pair_games, "
+            "and 0 exactly when that is 0"
+        )
+    return n
 
 
 def _check_regimes(raw: dict[str, Any], config: RunConfig) -> tuple[int, int] | None:
