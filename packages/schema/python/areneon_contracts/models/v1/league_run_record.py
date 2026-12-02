@@ -153,6 +153,18 @@ class NativeCounts(BaseModel):
     """
     Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
     """
+    exposure_p_bound_ppb: Annotated[StrictInt | MISSING, Field(ge=0, le=1000000000)] = (
+        MISSING
+    )
+    """
+    The bounded-exposure rate bound (ADR-031 section 3): the per-game contamination probability bound the admission corpus supports, in parts per billion (the rule of three, 3/n at 95%, rounded up). Optional, with max_expected_contaminated; present together or not at all.
+    """
+    max_expected_contaminated: Annotated[
+        StrictInt | MISSING, Field(ge=0, le=9007199254740991)
+    ] = MISSING
+    """
+    ceil(native_games x exposure_p_bound_ppb / 10^9): the most contaminated native games expected in this generation (the run's figure is recomputed from the summed games, never summed from these).
+    """
 
 
 class BaselineRecord(BaseModel):

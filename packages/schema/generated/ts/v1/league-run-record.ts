@@ -219,6 +219,14 @@ export interface NativeCounts {
    * Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
    */
   shadow_unadmitted_games: number;
+  /**
+   * The bounded-exposure rate bound (ADR-031 section 3): the per-game contamination probability bound the admission corpus supports, in parts per billion (the rule of three, 3/n at 95%, rounded up). Optional, with max_expected_contaminated; present together or not at all.
+   */
+  exposure_p_bound_ppb?: number;
+  /**
+   * ceil(native_games x exposure_p_bound_ppb / 10^9): the most contaminated native games expected in this generation (the run's figure is recomputed from the summed games, never summed from these).
+   */
+  max_expected_contaminated?: number;
 }
 /**
  * Where a native-backed generation played its games (ADR-032, ADR-031 erratum E31.1). Counts only; wall time and rates live in run metrics.
@@ -255,4 +263,12 @@ export interface NativeCounts1 {
    * Shadow games that held at least one such pair, so the shadow's sampled share of those games is shadow_unadmitted_games over unadmitted_pair_games (E31.1 report; at most the smaller of shadow_games and unadmitted_pair_games).
    */
   shadow_unadmitted_games: number;
+  /**
+   * The bounded-exposure rate bound (ADR-031 section 3): the per-game contamination probability bound the admission corpus supports, in parts per billion (the rule of three, 3/n at 95%, rounded up). Optional, with max_expected_contaminated; present together or not at all.
+   */
+  exposure_p_bound_ppb?: number;
+  /**
+   * ceil(native_games x exposure_p_bound_ppb / 10^9): the most contaminated native games expected in this generation (the run's figure is recomputed from the summed games, never summed from these).
+   */
+  max_expected_contaminated?: number;
 }

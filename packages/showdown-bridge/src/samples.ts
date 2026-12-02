@@ -803,6 +803,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const nativeRunConfigHash = await runConfigHash(nativeBackendWith(nativeBackend, true) as unknown as TrainingRunConfig);
   const nativeCounts = { native_games: 5, routed_games: 1, shadow_games: 2, divergences: 0, unadmitted_pair_games: 4, unadmitted_pair_sum: 310, shadow_unadmitted_games: 2 };
   const nativeLeagueRun = { ...leagueRun, run_config_hash: nativeRunConfigHash, native: nativeCounts };
+  const exposureCounts = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000, max_expected_contaminated: 1 };
   const openManifest = { ...record.manifest, format_id: sheetRegimes.open_format, format_rules_hash: hexOf("d") };
   const gameManifests = [record.manifest, openManifest].sort((a, b) => (jcs(a as unknown as Json) < jcs(b as unknown as Json) ? -1 : 1));
   const sheetRunConfigHash = await runConfigHash(sheetRegimesWith(() => undefined) as unknown as TrainingRunConfig);
@@ -1172,6 +1173,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/damage-aware": damageRun,
     "league-run-record/sheet-regimes": sheetLeagueRun,
     "league-run-record/native": nativeLeagueRun,
+    "league-run-record/native-exposure": { ...nativeLeagueRun, native: exposureCounts },
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
     "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
@@ -1323,6 +1325,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
+    "league-run-record/native-exposure-max-wrong": mutated(nativeLeagueRun, (r) => (r.native = { ...exposureCounts, max_expected_contaminated: 2 })),
+    "league-run-record/native-exposure-half": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000 })),
     "league-run-record/native-games-do-not-sum": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, routed_games: 2 })),
     "league-run-record/native-shadow-exceeds-native": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, shadow_games: 6, routed_games: 1 })),
     "league-run-record/native-divergences-exceed-shadow": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, divergences: 3 })),
