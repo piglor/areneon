@@ -109,9 +109,14 @@ export interface Shadowed extends At {
 
 const sortedUnique = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
 
-/** The standing and decision after an attempt's shadow check. */
+/** The attempt a generation's next shadow check is: 1, or one more than the last attempt the log holds an event for. */
+export const nextAttempt = (standing: Standing, generation: number): number => standing.events.reduce((last, e) => (e.generation === generation ? Math.max(last, e.attempt) : last), 0) + 1;
+
+/** The standing and decision after an attempt's shadow check; `shadowed.attempt` must be `nextAttempt` (else a `StandingError`). */
 export function afterShadow(standing: Standing, shadowed: Shadowed): { standing: Standing; decision: Decision } {
   const { report } = shadowed;
+  const expected = nextAttempt(standing, shadowed.generation);
+  if (shadowed.attempt !== expected) throw new StandingError("an attempt follows the generation's last logged one (the caller passes attempt + 1)");
   const differs = report !== null && (report.differences.length > 0 || report.reference_limit.length > 0 || report.tally.count_mismatches > 0);
   if (!differs) {
     const history = shadowed.entities.length === 0 ? standing.history : [...standing.history.filter((h) => h.generation !== shadowed.generation), { generation: shadowed.generation, entities: [...new Set(shadowed.entities)].sort() }].sort((a, b) => a.generation - b.generation);
