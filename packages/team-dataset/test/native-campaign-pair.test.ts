@@ -288,7 +288,9 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const report = (await runCampaign(ledger("2"), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
     expect(report.fresh.battles).toBe(5);
     expect(report.fresh.differences).toBe(0);
-    expect(readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit }).tier).toBe("provisional");
+    const written = readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit });
+    expect(written.tier).toBe("provisional");
+    expect(written.corpora.find((c) => c.kind === "fresh")?.actor_mix).toEqual(["pending-first", found.policy_id, "random-legal", "uniform-all"].sort());
     // ... so another generation's pair, or no pair, is another corpus, for the shard (not resumed) and for the ledger.
     await expect(runCampaign(ledger("1"), ROOT, undefined, seams)).rejects.toThrow("another corpus");
     await expect(runCampaign(["ledger", ...head, "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
