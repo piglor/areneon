@@ -1,0 +1,198 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": []
+  }
+ },
+ "teams": {
+  "p1": [
+   {
+    "name": "Hatterene",
+    "species": "Hatterene",
+    "item": "Scolipite",
+    "ability": "Healer",
+    "moves": [
+     "Skill Swap",
+     "Facade",
+     "Trick Room",
+     "Agility"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "Rotom",
+    "species": "Rotom",
+    "item": "Golurkite",
+    "ability": "Levitate",
+    "moves": [
+     "Thunder",
+     "Hyper Voice",
+     "Thunder Wave",
+     "Electro Ball"
+    ],
+    "nature": "Serious",
+    "gender": "N",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "Meowscarada",
+    "species": "Meowscarada",
+    "item": "Galladite",
+    "ability": "Protean",
+    "moves": [
+     "Low Sweep",
+     "Trailblaze",
+     "Fling",
+     "Sucker Punch"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "Runerigus",
+    "species": "Runerigus",
+    "item": "Big Root",
+    "ability": "Wandering Spirit",
+    "moves": [
+     "Taunt",
+     "Confuse Ray",
+     "Will-O-Wisp",
+     "Haze"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "Sandaconda",
+    "species": "Sandaconda",
+    "item": "Glimmoranite",
+    "ability": "Shed Skin",
+    "moves": [
+     "Sandstorm",
+     "Coil",
+     "Round",
+     "Giga Impact"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "Indeedee",
+    "species": "Indeedee",
+    "item": "Heat Rock",
+    "ability": "Inner Focus",
+    "moves": [
+     "Round",
+     "Sleep Talk",
+     "Tri Attack",
+     "Power Split"
+    ],
+    "nature": "Serious",
+    "gender": "M",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   }
+  ]
+ }
+}

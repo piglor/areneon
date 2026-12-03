@@ -280,6 +280,43 @@ impl<'w, W: Write> JsonWriter<'w, W> {
         Ok(())
     }
 
+    /// Write a number of millionths as the decimal JCS gives it (`0.5`, `0.333333`, `1`, `0`): the shortest form of
+    /// a float rounded to six places, which is what the reducer's `hp_fraction` is.
+    ///
+    /// # Errors
+    /// [`WriteError::Number`] outside 0..=1,000,000, otherwise as [`JsonWriter::string`].
+    pub fn millionths(&mut self, value: i64) -> Result<(), WriteError> {
+        self.guard(|w| w.millionths_inner(value))
+    }
+
+    fn millionths_inner(&mut self, value: i64) -> Result<(), WriteError> {
+        if !(0..=1_000_000).contains(&value) {
+            return Err(WriteError::Number);
+        }
+        self.before_value()?;
+        let whole = value / 1_000_000;
+        let mut fraction = value % 1_000_000;
+        if fraction == 0 {
+            write!(self.out, "{whole}")?;
+        } else {
+            let mut digits = [b'0'; 6];
+            for slot in digits.iter_mut().rev() {
+                *slot = b'0' + u8::try_from(fraction % 10).unwrap_or(0);
+                fraction /= 10;
+            }
+            let mut end = digits.len();
+            while end > 0 && digits.get(end - 1) == Some(&b'0') {
+                end -= 1;
+            }
+            write!(self.out, "{whole}.")?;
+            for digit in digits.iter().take(end) {
+                self.out.write_char(char::from(*digit))?;
+            }
+        }
+        self.after_value();
+        Ok(())
+    }
+
     /// Write a boolean value.
     ///
     /// # Errors
@@ -341,6 +378,37 @@ mod tests {
             w.finish()?;
         }
         Ok(out)
+    }
+
+    #[test]
+    fn millionths_are_the_shortest_decimal() {
+        for (value, want) in [
+            (0, "0"),
+            (1, "0.000001"),
+            (500_000, "0.5"),
+            (333_333, "0.333333"),
+            (7_812, "0.007812"),
+            (1_000_000, "1"),
+        ] {
+            let out = render(|w| w.millionths(value)).unwrap();
+            assert_eq!(out.as_str(), want, "{value}");
+        }
+        assert_eq!(
+            render(|w| w.millionths(-1)).unwrap_err(),
+            WriteError::Number
+        );
+        assert_eq!(
+            render(|w| w.millionths(1_000_001)).unwrap_err(),
+            WriteError::Number
+        );
+        let in_array = render(|w| {
+            w.begin_array()?;
+            w.millionths(250_000)?;
+            w.millionths(1_000_000)?;
+            w.end_array()
+        })
+        .unwrap();
+        assert_eq!(in_array.as_str(), "[0.25,1]");
     }
 
     #[test]
