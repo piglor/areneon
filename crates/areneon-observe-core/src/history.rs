@@ -17,7 +17,15 @@
     clippy::too_many_lines,
     clippy::float_cmp,
     clippy::similar_names,
-    clippy::many_single_char_names
+    clippy::many_single_char_names,
+    clippy::collapsible_if,
+    clippy::large_enum_variant,
+    clippy::large_stack_arrays,
+    clippy::large_types_passed_by_value,
+    clippy::unused_self,
+    clippy::match_same_arms,
+    clippy::single_match_else,
+    clippy::result_large_err
 )]
 
 use core::fmt::{self, Write};
@@ -232,12 +240,14 @@ fn js_number(text: &str) -> Option<f64> {
 /// A JS number as an integer, when it is one and within the safe range.
 fn js_integer(value: f64) -> Option<i64> {
     const LIMIT: f64 = 9_007_199_254_740_991.0;
-    if value.is_finite() && value.fract() == 0.0 && value.abs() <= LIMIT {
-        #[allow(clippy::cast_possible_truncation)]
-        Some(value as i64)
-    } else {
-        None
+    if !(value.is_finite() && value.abs() <= LIMIT) {
+        return None;
     }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    let whole = value as i64;
+    #[allow(clippy::cast_precision_loss)]
+    let back = whole as f64;
+    (back == value).then_some(whole)
 }
 
 /// The reference's `toId`: lower case, everything but a-z and 0-9 dropped.
@@ -281,7 +291,7 @@ fn tag(part: &str) -> Option<(&str, &str)> {
         .char_indices()
         .find(|&(_, c)| !(c.is_ascii_alphabetic() || c == '_'))
         .map(|(at, _)| at)?;
-    if end == 0 || inner.get(end..)?.chars().next() != Some(']') {
+    if end == 0 || !inner.get(end..)?.starts_with(']') {
         return None;
     }
     let key = inner.get(..end)?;
@@ -777,7 +787,7 @@ impl<'a> HistoryReader<'a> {
     }
 
     fn counter(&self, o: &Occupant) -> Option<i64> {
-        let back = if self.upkeep_at == self.turn { 0 } else { 1 };
+        let back = i64::from(self.upkeep_at != self.turn);
         if o.stall_count == 0 || o.stall_turn < self.turn - back {
             return None;
         }
@@ -1778,7 +1788,7 @@ impl<'a> HistoryReader<'a> {
             for (cell, code) in codes.iter_mut().zip(o.attackers.as_slice()) {
                 *cell = *code;
             }
-            sort_by(codes.get_mut(..n).unwrap_or(&mut []), |a, b| a.cmp(b));
+            sort_by(codes.get_mut(..n).unwrap_or(&mut []), u8::cmp);
             w.begin_array()?;
             for code in codes.iter().take(n) {
                 let mut text = FixedStr::<16>::new();
