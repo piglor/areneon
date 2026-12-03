@@ -47,7 +47,7 @@ export function verdict(log: unknown, regime: TeamSheets): PlayerViewCase["expec
 /** The first `|request|` line's index and the index of the last line before the second request: a short, real prefix. */
 function prefix(lines: string[]): string[] {
   const requests = lines.flatMap((line, index) => (line.startsWith("|request|") ? [index] : []));
-  return lines.slice(0, (requests[1] ?? lines.length - 1) + 1);
+  return lines.slice(0, (requests[1] as number) + 1);
 }
 
 export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
@@ -85,8 +85,7 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
   const cases: PlayerViewCase[] = closed.map(([id, log]) => ({ id, regime: "closed", log, expected: verdict(log, "closed") }));
 
   // The open regime: a real open-sheet channel, and its mutations.
-  const open = loadOpenSheetCorpus()[0];
-  if (open === undefined) throw new Error("the open-sheet corpus is empty");
+  const open = loadOpenSheetCorpus()[0] as ReturnType<typeof loadOpenSheetCorpus>[number];
   const o1 = open.channels.p1.lines;
   const upToPreview = o1.slice(0, o1.findIndex((l) => l.startsWith("|request|")) + 1);
   const sheets = upToPreview.flatMap((l, i) => (l.startsWith("|showteam|") ? [i] : []));
@@ -102,7 +101,7 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
   for (const [id, log, regime] of openCases) cases.push({ id, regime, log, expected: verdict(log, regime) });
 
   // The omniscient logs of committed seeded battles: both sides' exact values, which no player channel holds.
-  const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
+  const engine = loadEngine();
   for (const battle of loadRandomCorpus().slice(0, 4)) {
     const { id, seed, actor_seeds, teams } = battle;
     const record = await playRandomBattle(engine, { id, seed, actor_seeds, teams });
