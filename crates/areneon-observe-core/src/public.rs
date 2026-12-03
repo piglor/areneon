@@ -2898,7 +2898,10 @@ mod tests {
         }
     }
 
-    fn request_overflow(entries: &[RequestEntry<'_>], actives: &[RequestActive<'_>]) -> Option<Field> {
+    fn request_overflow(
+        entries: &[RequestEntry<'_>],
+        actives: &[RequestActive<'_>],
+    ) -> Option<Field> {
         let mut reader = PublicReader::new(0, &DATA).unwrap();
         let body = RequestBody {
             kind: ReqKind::Move,
@@ -2913,17 +2916,45 @@ mod tests {
 
     #[test]
     fn a_request_that_does_not_fit_is_refused() {
-        let nine = [("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1), ("f", 1), ("g", 1), ("h", 1), ("i", 1)];
-        assert_eq!(request_overflow(&[entry("p1: A", &nine[..STATS], &[])], &[]), None);
-        assert_eq!(request_overflow(&[entry("p1: A", &nine, &[])], &[]), Some(Field::Stats));
+        let nine = [
+            ("a", 1),
+            ("b", 1),
+            ("c", 1),
+            ("d", 1),
+            ("e", 1),
+            ("f", 1),
+            ("g", 1),
+            ("h", 1),
+            ("i", 1),
+        ];
+        assert_eq!(
+            request_overflow(&[entry("p1: A", &nine[..STATS], &[])], &[]),
+            None
+        );
+        assert_eq!(
+            request_overflow(&[entry("p1: A", &nine, &[])], &[]),
+            Some(Field::Stats)
+        );
         let key = "k".repeat(STAT_KEY_BYTES + 1);
         let long_key = [(key.as_str(), 1)];
-        assert_eq!(request_overflow(&[entry("p1: A", &long_key, &[])], &[]), Some(Field::Stats));
+        assert_eq!(
+            request_overflow(&[entry("p1: A", &long_key, &[])], &[]),
+            Some(Field::Stats)
+        );
         let moves = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"];
-        assert_eq!(request_overflow(&[entry("p1: A", &[], &moves[..MOVES_OWN])], &[]), None);
-        assert_eq!(request_overflow(&[entry("p1: A", &[], &moves)], &[]), Some(Field::Moves));
+        assert_eq!(
+            request_overflow(&[entry("p1: A", &[], &moves[..MOVES_OWN])], &[]),
+            None
+        );
+        assert_eq!(
+            request_overflow(&[entry("p1: A", &[], &moves)], &[]),
+            Some(Field::Moves)
+        );
         let ident = format!("p1: {}", "N".repeat(NAME_BYTES + 1));
-        assert_eq!(request_overflow(&[entry(&ident, &[], &[])], &[]), Some(Field::Nickname));
+        assert_eq!(
+            request_overflow(&[entry(&ident, &[], &[])], &[]),
+            Some(Field::Nickname)
+        );
     }
 
     #[test]
@@ -2931,10 +2962,20 @@ mod tests {
         let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
         let moves: Vec<ActiveMove<'_>> = ids
             .iter()
-            .map(|id| ActiveMove { id, pp: Some(5), name: None })
+            .map(|id| ActiveMove {
+                id,
+                pp: Some(5),
+                name: None,
+            })
             .collect();
-        let fits = [RequestActive { moves: &moves[..PP], can_mega: false }];
-        let over = [RequestActive { moves: &moves, can_mega: false }];
+        let fits = [RequestActive {
+            moves: &moves[..PP],
+            can_mega: false,
+        }];
+        let over = [RequestActive {
+            moves: &moves,
+            can_mega: false,
+        }];
         let own = [entry("p1: A", &[], &[])];
         assert_eq!(request_overflow(&own, &fits), None);
         assert_eq!(request_overflow(&own, &over), Some(Field::Pp));

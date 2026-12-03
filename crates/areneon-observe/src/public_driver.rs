@@ -149,9 +149,11 @@ fn truthy(value: Option<&Value>) -> bool {
 /// The one message of every refusal of a request shape the reference cannot take (it throws a TypeError there).
 pub const SHAPE_MESSAGE: &str = "public: request shape the reference cannot take";
 /// A line names a member of `Object.prototype` (which the reference's plain objects would find).
-pub const PROTO_MESSAGE: &str = "public: a name of Object.prototype is outside the supported subset";
+pub const PROTO_MESSAGE: &str =
+    "public: a name of Object.prototype is outside the supported subset";
 /// A `|swap|` position the reference would turn into a character code outside the supported range.
-pub const SWAP_MESSAGE: &str = "public: a swap position of 65536 or more is outside the supported subset";
+pub const SWAP_MESSAGE: &str =
+    "public: a swap position of 65536 or more is outside the supported subset";
 /// A request body `serde_json` and `JSON.parse` could read differently.
 pub const BODY_MESSAGE: &str = "public: request JSON outside the supported subset";
 
@@ -735,10 +737,16 @@ mod tests {
     }
 
     fn names() -> Vec<String> {
-        ["constructor", "toString", "valueOf", "__proto__", "hasOwnProperty"]
-            .iter()
-            .map(|n| String::from(*n))
-            .collect()
+        [
+            "constructor",
+            "toString",
+            "valueOf",
+            "__proto__",
+            "hasOwnProperty",
+        ]
+        .iter()
+        .map(|n| String::from(*n))
+        .collect()
     }
 
     #[test]
@@ -780,11 +788,20 @@ mod tests {
                 assert!(out[0].jcs.contains("Object.prototype"), "{line}");
                 assert!(out[0].jcs.contains("\"index\":1"), "{line}");
             }
-            for line in ["|swap|p1a: A|65536", "|swap|p1a: A|000065536", "|swap|p1a: A|99999999999999999999"] {
+            for line in [
+                "|swap|p1a: A|65536",
+                "|swap|p1a: A|000065536",
+                "|swap|p1a: A|99999999999999999999",
+            ] {
                 let out = records("p1", &lines(&[line]), d, &names, false);
                 assert!(out[0].jcs.contains("swap position"), "{line}");
             }
-            for line in ["|swap|p1a: A|65535", "|swap|p1a: A|x", "|swap|p1a: A", "|turn|65536"] {
+            for line in [
+                "|swap|p1a: A|65535",
+                "|swap|p1a: A|x",
+                "|swap|p1a: A",
+                "|turn|65536",
+            ] {
                 let out = records("p1", &lines(&[line]), d, &names, false);
                 assert!(!out[0].jcs.contains("Unsupported"), "{line}");
             }
@@ -810,7 +827,11 @@ mod tests {
                 (shallow.as_str(), false),
             ] {
                 let out = records("p1", &[body.to_owned()], d, &[], false);
-                assert_eq!(out[0].jcs.contains("outside the supported subset"), refused, "{body}");
+                assert_eq!(
+                    out[0].jcs.contains("outside the supported subset"),
+                    refused,
+                    "{body}"
+                );
             }
         });
     }
