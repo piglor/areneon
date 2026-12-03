@@ -486,8 +486,8 @@ fn reference_message(message: &str, raw: &str) -> String {
     out
 }
 
-fn fail_record(index: usize, fail: Fail, raw: Option<&str>) -> Record {
-    match fail {
+fn fail_record(index: usize, fail: &Fail, raw: Option<&str>) -> Record {
+    match *fail {
         Fail::Refuse(class, message) => {
             let message = match raw {
                 Some(raw) => reference_message(message.as_str(), raw),
@@ -759,7 +759,7 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
         .collect();
     let mut reducer = match Reducer::new(seat, &sets, vocab) {
         Ok(reducer) => reducer,
-        Err(fail) => return vec![fail_record(0, fail, None)],
+        Err(fail) => return vec![fail_record(0, &fail, None)],
     };
     let mut out = Vec::new();
     for (index, raw) in lines.iter().enumerate() {
@@ -776,7 +776,7 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
             reducer.feed(raw)
         };
         if let Err(fail) = result {
-            out.push(fail_record(index, fail, Some(raw)));
+            out.push(fail_record(index, &fail, Some(raw)));
             return out;
         }
         if raw.starts_with("|request|") {
