@@ -45,6 +45,31 @@ difference in every comparison. `bit-equality self-run --rust` compares a refere
 nothing is ported: a run with no equal comparison never passes. The CI sweeps are #1591 and the capacity export #1592;
 the seams are `Driver` (a Rust port is one more driver) and `corpus::jobs`.
 
+## Encoder (step A3a: the option-less encoder; #1595)
+
+`areneon-observe-core::encoder` is a bit-equal port of `Encoder.encode` / `EncoderSession` of
+`ml/areneon_ml/model/encoder.py` for the default configuration (no encoder option set), on the native reducer state
+(`Reducer::view`). The core is `no_std` and fixed capacity (`MAX_CANDIDATES` 1024; at most 16 Pokemon, 4 actives and 16
+moves in the last request); `choice.rs` ports `parse_choice`, `sha256.rs` is a one-block SHA-256 for the id bucket (its
+round constants are derived by const fns). The std driver `encoder_driver.rs` loads the engine-data table (which pins
+`encoder_version` and `attribute_digest`), runs a `Session` with the reference's restart rule (a log that does not extend
+the lines already fed, another player or another team starts a fresh reducer; any refusal empties the session) and writes
+records.
+
+The gate (`scripts/native_encoder_gate.py`, `fixtures/native-observation/encoder-view/`, test
+`crates/areneon-observe/tests/encoder_tensors.rs`): a record carries the SHA-256 of each tensor's exact bytes (little
+endian; `int64` and `float32`, so float32 equality is bit equality). Jobs: every decision request of every channel
+corpus (both seats), the A1 and A2 forms of `a2-pairs.json`, the golden choice corpus and the hand-written cases under
+`cases/` (coverage.py branch coverage of `encoder.py` and `candidates.py` found the branches the corpora miss; each has
+a case, and `HAND_WRITTEN_CASES` is their exact count). Job keys are compared in both directions. Where the languages
+could differ both sides refuse with an identical record: the capacities above (`CapacityOverflow`), a non-finite value, a
+query carrying `candidate_features` or `opponent_sheet` (refused as the option-less reference does), and any other
+exception of the reference (`Unsupported`, the crash message). `tests/scripts/test_native_encoder_gate.py` holds the
+fixtures fresh.
+
+Remaining: the encoder options (`recent_history`, `exact_volatiles`, `candidate_matchup`, `candidate_target`,
+`candidate_features`, `opponent_sheet`), the feature sets, `value_only`, and the per-decision latency measurement (A7).
+
 ## Assumed sets (step A4, the round machine; #1597)
 
 `areneon-observe-core::assumed` ports `buildAssumedSet` and `assumedForG` (`damage-aware-assumed-set.ts`,

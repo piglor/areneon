@@ -729,6 +729,69 @@ fn build(value: &Value, seat: &str) -> Result<Built, Fail> {
     })
 }
 
+/// A reducer for `seat` and the own `team` (the sets of a battle file), or the refusal of its construction.
+///
+/// # Errors
+/// The record of the reference's refusal of the construction, at index 0 and line 0.
+pub fn make_reducer<'v>(
+    seat: &str,
+    team: &[Value],
+    vocab: &'v Vocab<'v>,
+) -> Result<Box<Reducer<'v>>, Record> {
+    let storage: Vec<Vec<&str>> = team
+        .iter()
+        .map(|set| {
+            set.get("moves")
+                .and_then(Value::as_array)
+                .map(|m| m.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default()
+        })
+        .collect();
+    let sets: Vec<TeamSet<'_>> = team
+        .iter()
+        .zip(&storage)
+        .map(|(set, moves)| TeamSet {
+            species: set.get("species").and_then(Value::as_str),
+            name: set.get("name").and_then(Value::as_str),
+            item: set.get("item").and_then(Value::as_str),
+            ability: set.get("ability").and_then(Value::as_str),
+            moves: set
+                .get("moves")
+                .and_then(Value::as_array)
+                .map(|_| moves.as_slice()),
+            level: set.get("level").and_then(Value::as_i64),
+            gender: set.get("gender").and_then(Value::as_str),
+            nature: set.get("nature").and_then(Value::as_str),
+        })
+        .collect();
+    Reducer::new(seat, &sets, vocab)
+        .map(Box::new)
+        .map_err(|fail| fail_record(0, &fail, None))
+}
+
+/// One line of the channel at `index` fed to `reducer`: the subset checks of the Python reference, then the reducer.
+///
+/// # Errors
+/// The record of the refusal, at `index` and naming it as the line.
+pub fn feed_line(
+    reducer: &mut Reducer<'_>,
+    seat: &str,
+    index: usize,
+    raw: &str,
+) -> Result<(), Record> {
+    if let Some(why) = line_outside_subset(raw) {
+        return Err(refused(index, "Unsupported", why));
+    }
+    let result = if let Some(body) = raw.strip_prefix("|request|") {
+        feed_request(reducer, seat, raw, body)
+    } else if raw == "|request" {
+        return Err(refused(index, "Unsupported", BODY_MESSAGE));
+    } else {
+        reducer.feed(raw)
+    };
+    result.map_err(|fail| fail_record(index, &fail, Some(raw)))
+}
+
 /// The records the reference driver gives for `seat`'s `lines` and own `team`.
 #[must_use]
 pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) -> Vec<Record> {
@@ -944,6 +1007,14 @@ impl ReducerData {
         Ok(ReducerData {
             vocab: OwnedVocab::new(&engine, history)?,
         })
+    }
+
+    /// Run `f` with the borrowed vocabulary the reducer reads.
+    ///
+    /// # Errors
+    /// The history data is malformed.
+    pub fn with_vocab<R>(&self, f: impl FnOnce(&Vocab<'_>) -> R) -> Result<R, String> {
+        self.vocab.with(f)
     }
 
     /// The records for one channel of a battle file.

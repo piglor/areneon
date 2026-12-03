@@ -23,6 +23,9 @@ pub enum Field {
     Pp,
     Tags,
     Number,
+    Candidates,
+    Actives,
+    Buffer,
     Abilities,
 }
 
@@ -49,6 +52,9 @@ impl Field {
             Field::Pp => "pp",
             Field::Tags => "tags",
             Field::Number => "number",
+            Field::Candidates => "candidates",
+            Field::Actives => "actives",
+            Field::Buffer => "buffer",
             Field::Abilities => "abilities",
         }
     }
@@ -107,6 +113,9 @@ mod tests {
             Field::Pp,
             Field::Tags,
             Field::Number,
+            Field::Candidates,
+            Field::Actives,
+            Field::Buffer,
             Field::Abilities,
         ]
         .map(Field::name);
@@ -131,6 +140,9 @@ mod tests {
                 "pp",
                 "tags",
                 "number",
+                "candidates",
+                "actives",
+                "buffer",
                 "abilities"
             ]
         );
