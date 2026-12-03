@@ -19,9 +19,11 @@
 
 pub mod capacity;
 pub mod error;
+pub mod player_view;
 pub mod stub;
 pub mod view;
 
 pub use error::CoreError;
+pub use player_view::{PlayerView, ValidatedRequest, ValidatorToken};
 pub use stub::Stub;
 pub use view::View;
