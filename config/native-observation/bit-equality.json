@@ -1112,7 +1112,7 @@
   ],
   "crate_trees": {
     "areneon-observe": "c26b4f4faab4eefebcae541ec61e357fc478621c",
-    "areneon-observe-core": "cc3722d08bbc0221ed1800bb74a5d00ead600d9a"
+    "areneon-observe-core": "7bd7db235ab66221f9bb2fbc2520c9fd0f20a655"
   },
   "encoder_versions": {
     "harness-default": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
