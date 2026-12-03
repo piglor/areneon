@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::redundant_closure)]
+    #[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
     fn misplaced_values_and_closers_are_refused() {
         assert_eq!(
             render(|w| {
