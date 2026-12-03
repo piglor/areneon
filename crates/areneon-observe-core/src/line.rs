@@ -71,7 +71,10 @@ mod tests {
         }
         assert_eq!(fields.next(), None);
         assert_eq!(line.count(), 5);
-        assert_eq!((line.field(0), line.field(1), line.field(4), line.field(5)), (Some(""), Some("move"), Some("p1a: A"), None));
+        assert_eq!(
+            (line.field(0), line.field(1), line.field(4), line.field(5)),
+            (Some(""), Some("move"), Some("p1a: A"), None)
+        );
         assert_eq!(line.kind(), Some("move"));
         assert_eq!(line.rest(), Some("p1a: A|Protect|p1a: A"));
     }
@@ -91,6 +94,9 @@ mod tests {
         assert_eq!(Line::new("|").rest(), None);
         assert_eq!(Line::new("|upkeep").kind(), Some("upkeep"));
         assert_eq!(Line::new("|upkeep").rest(), None);
-        assert_eq!(Line::new("|request|{\"a\":\"b|c\"}").rest(), Some("{\"a\":\"b|c\"}"));
+        assert_eq!(
+            Line::new("|request|{\"a\":\"b|c\"}").rest(),
+            Some("{\"a\":\"b|c\"}")
+        );
     }
 }

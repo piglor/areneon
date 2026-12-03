@@ -170,7 +170,10 @@ mod tests {
             v.push(Field::Moves, 3),
             Err(CoreError::Overflow(Field::Moves))
         );
-        assert_eq!((v.len(), v.as_slice(), v.get(1), v.get(2)), (2, &[1, 2][..], Some(&2), None));
+        assert_eq!(
+            (v.len(), v.as_slice(), v.get(1), v.get(2)),
+            (2, &[1, 2][..], Some(&2), None)
+        );
         assert_eq!(v.pop(), Some(2));
         assert_eq!(v.pop(), Some(1));
         assert_eq!(v.pop(), None);
@@ -182,7 +185,10 @@ mod tests {
     #[test]
     fn a_zero_capacity_vector_refuses_every_push() {
         let mut v: FixedVec<u8, 0> = FixedVec::new();
-        assert_eq!(v.push(Field::Roster, 1), Err(CoreError::Overflow(Field::Roster)));
+        assert_eq!(
+            v.push(Field::Roster, 1),
+            Err(CoreError::Overflow(Field::Roster))
+        );
         assert_eq!(v.pop(), None);
     }
 

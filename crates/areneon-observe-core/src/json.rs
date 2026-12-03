@@ -267,7 +267,9 @@ mod tests {
     use super::*;
     use crate::fixed::FixedStr;
 
-    fn render(build: impl FnOnce(&mut JsonWriter<'_, FixedStr<256>>) -> Result<(), WriteError>) -> Result<FixedStr<256>, WriteError> {
+    fn render(
+        build: impl FnOnce(&mut JsonWriter<'_, FixedStr<256>>) -> Result<(), WriteError>,
+    ) -> Result<FixedStr<256>, WriteError> {
         let mut out = FixedStr::<256>::new();
         {
             let mut w = JsonWriter::new(&mut out);
@@ -297,13 +299,21 @@ mod tests {
             w.end_object()
         })
         .unwrap();
-        assert_eq!(out.as_str(), r#"{"a":[1,-2,null,true,"x"],"b":{},"c":false}"#);
+        assert_eq!(
+            out.as_str(),
+            r#"{"a":[1,-2,null,true,"x"],"b":{},"c":false}"#
+        );
     }
 
     #[test]
     fn strings_are_escaped_as_json_stringify_does() {
-        let out = render(|w| w.string("a\"b\\c\u{8}\u{c}\n\r\t\u{1}\u{1f}\u{7f}\u{2028}\u{e9}\u{1f600}")).unwrap();
-        assert_eq!(out.as_str(), "\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\\u001f\u{7f}\u{2028}\u{e9}\u{1f600}\"");
+        let out =
+            render(|w| w.string("a\"b\\c\u{8}\u{c}\n\r\t\u{1}\u{1f}\u{7f}\u{2028}\u{e9}\u{1f600}"))
+                .unwrap();
+        assert_eq!(
+            out.as_str(),
+            "\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\\u001f\u{7f}\u{2028}\u{e9}\u{1f600}\""
+        );
     }
 
     #[test]
@@ -322,22 +332,78 @@ mod tests {
             w.key("a")
         });
         assert_eq!(same, Err(WriteError::Key));
-        assert_eq!(render(|w| { w.begin_object()?; w.key("\u{e9}") }), Err(WriteError::Key));
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.key("\u{e9}")
+            }),
+            Err(WriteError::Key)
+        );
         let long = "k".repeat(KEY_BYTES + 1);
-        assert_eq!(render(|w| { w.begin_object()?; w.key(&long) }), Err(WriteError::Key));
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.key(&long)
+            }),
+            Err(WriteError::Key)
+        );
     }
 
     #[test]
     fn misplaced_values_and_closers_are_refused() {
-        assert_eq!(render(|w| { w.begin_object()?; w.null() }), Err(WriteError::State));
-        assert_eq!(render(|w| { w.begin_object()?; w.key("a")?; w.end_object() }), Err(WriteError::State));
-        assert_eq!(render(|w| { w.begin_object()?; w.key("a")?; w.key("b") }), Err(WriteError::State));
-        assert_eq!(render(|w| { w.begin_array()?; w.key("a") }), Err(WriteError::State));
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.null()
+            }),
+            Err(WriteError::State)
+        );
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.key("a")?;
+                w.end_object()
+            }),
+            Err(WriteError::State)
+        );
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.key("a")?;
+                w.key("b")
+            }),
+            Err(WriteError::State)
+        );
+        assert_eq!(
+            render(|w| {
+                w.begin_array()?;
+                w.key("a")
+            }),
+            Err(WriteError::State)
+        );
         assert_eq!(render(|w| w.key("a")), Err(WriteError::State));
         assert_eq!(render(|w| w.end_object()), Err(WriteError::State));
-        assert_eq!(render(|w| { w.begin_object()?; w.end_array() }), Err(WriteError::State));
-        assert_eq!(render(|w| { w.begin_array()?; w.end_object() }), Err(WriteError::State));
-        assert_eq!(render(|w| { w.null()?; w.null() }), Err(WriteError::State));
+        assert_eq!(
+            render(|w| {
+                w.begin_object()?;
+                w.end_array()
+            }),
+            Err(WriteError::State)
+        );
+        assert_eq!(
+            render(|w| {
+                w.begin_array()?;
+                w.end_object()
+            }),
+            Err(WriteError::State)
+        );
+        assert_eq!(
+            render(|w| {
+                w.null()?;
+                w.null()
+            }),
+            Err(WriteError::State)
+        );
         assert_eq!(render(|w| w.begin_array()), Err(WriteError::State));
         assert_eq!(render(|_| Ok(())), Err(WriteError::State));
     }
@@ -345,8 +411,14 @@ mod tests {
     #[test]
     fn numbers_and_depth_and_output_are_bounded() {
         assert_eq!(render(|w| w.integer(MAX_SAFE + 1)), Err(WriteError::Number));
-        assert_eq!(render(|w| w.integer(-MAX_SAFE - 1)), Err(WriteError::Number));
-        assert_eq!(render(|w| w.integer(MAX_SAFE)).unwrap().as_str(), "9007199254740991");
+        assert_eq!(
+            render(|w| w.integer(-MAX_SAFE - 1)),
+            Err(WriteError::Number)
+        );
+        assert_eq!(
+            render(|w| w.integer(MAX_SAFE)).unwrap().as_str(),
+            "9007199254740991"
+        );
         assert_eq!(
             render(|w| {
                 for _ in 0..=DEPTH {

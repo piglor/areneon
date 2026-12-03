@@ -82,7 +82,9 @@ impl<R: Reader> Session<R> {
             return Err(SnapshotError::Stopped(*refusal));
         }
         let mut writer = JsonWriter::new(out);
-        self.reader.write_state(&mut writer).map_err(SnapshotError::Write)?;
+        self.reader
+            .write_state(&mut writer)
+            .map_err(SnapshotError::Write)?;
         writer.finish().map_err(SnapshotError::Write)
     }
 
@@ -135,7 +137,12 @@ mod tests {
     impl Reader for Turns {
         fn feed(&mut self, index: usize, line: Line<'_>) -> Result<(), Refusal> {
             match line.kind() {
-                Some("bad") => Err(Refusal::new(View::Reducer, "UnknownLineError", index, format_args!("bad line"))),
+                Some("bad") => Err(Refusal::new(
+                    View::Reducer,
+                    "UnknownLineError",
+                    index,
+                    format_args!("bad line"),
+                )),
                 Some("turn") => {
                     self.turns += 1;
                     Ok(())
@@ -157,7 +164,10 @@ mod tests {
         let mut session = Session::new(Turns::default());
         assert_eq!(session.feed("|turn|1"), Ok(Fed::Line));
         assert_eq!(session.feed("|request|{}"), Ok(Fed::Request));
-        assert_eq!((session.lines(), session.requests(), session.reader().turns), (2, 1, 1));
+        assert_eq!(
+            (session.lines(), session.requests(), session.reader().turns),
+            (2, 1, 1)
+        );
         let mut out = FixedStr::<64>::new();
         session.snapshot(&mut out).unwrap();
         assert_eq!(out.as_str(), r#"{"turn":1}"#);
@@ -169,13 +179,19 @@ mod tests {
         let mut session = Session::new(Turns::default());
         session.feed("|turn|1").unwrap();
         let first = session.feed("|bad|x").unwrap_err();
-        assert_eq!((first.class, first.line, first.message()), ("UnknownLineError", 1, "bad line"));
+        assert_eq!(
+            (first.class, first.line, first.message()),
+            ("UnknownLineError", 1, "bad line")
+        );
         assert_eq!(session.feed("|turn|2"), Err(first));
         assert_eq!(session.lines(), 1);
         assert_eq!(session.reader().turns, 1);
         assert_eq!(session.refusal(), Some(&first));
         let mut out = FixedStr::<64>::new();
-        assert_eq!(session.snapshot(&mut out), Err(SnapshotError::Stopped(first)));
+        assert_eq!(
+            session.snapshot(&mut out),
+            Err(SnapshotError::Stopped(first))
+        );
     }
 
     #[test]
@@ -183,6 +199,9 @@ mod tests {
         let mut session = Session::new(Turns::default());
         session.feed("|turn|1").unwrap();
         let mut tiny = FixedStr::<4>::new();
-        assert_eq!(session.snapshot(&mut tiny), Err(SnapshotError::Write(WriteError::Output)));
+        assert_eq!(
+            session.snapshot(&mut tiny),
+            Err(SnapshotError::Write(WriteError::Output))
+        );
     }
 }

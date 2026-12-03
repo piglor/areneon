@@ -45,7 +45,13 @@ impl Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} at line {}: {}", self.class, self.line, self.message())
+        write!(
+            f,
+            "{} at line {}: {}",
+            self.class,
+            self.line,
+            self.message()
+        )
     }
 }
 
@@ -55,8 +61,16 @@ mod tests {
 
     #[test]
     fn a_refusal_keeps_its_parts() {
-        let r = Refusal::new(View::Reducer, "UnknownLineError", 7, format_args!("unknown {}", "x"));
-        assert_eq!((r.view, r.class, r.line, r.truncated, r.message()), (View::Reducer, "UnknownLineError", 7, false, "unknown x"));
+        let r = Refusal::new(
+            View::Reducer,
+            "UnknownLineError",
+            7,
+            format_args!("unknown {}", "x"),
+        );
+        assert_eq!(
+            (r.view, r.class, r.line, r.truncated, r.message()),
+            (View::Reducer, "UnknownLineError", 7, false, "unknown x")
+        );
         let mut shown: FixedStr<64> = FixedStr::new();
         fmt::write(&mut shown, format_args!("{r}")).unwrap();
         assert_eq!(shown.as_str(), "UnknownLineError at line 7: unknown x");
