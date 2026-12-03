@@ -1956,7 +1956,7 @@ mod tests {
 
     fn refused(lines: &[&str]) -> (&'static str, usize, std::string::String) {
         let refusal = run(lines).unwrap_err();
-        (refusal.class, refusal.line, refusal.message().to_owned())
+        (refusal.class, refusal.line, std::string::String::from(refusal.message()))
     }
 
     #[test]
@@ -2057,7 +2057,7 @@ mod tests {
             (
                 "HistoryFactsError",
                 1,
-                "history-facts: malformed_line at line 1".to_owned()
+                std::string::String::from("history-facts: malformed_line at line 1")
             )
         );
         assert_eq!(
