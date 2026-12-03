@@ -553,12 +553,11 @@ fn request_parts(body: &Value) -> Option<(Vec<&str>, Vec<Vec<&str>>)> {
         .get("side")?
         .get("pokemon")
         .and_then(Value::as_array)
-        .map(|list| {
+        .map_or(Some(Vec::new()), |list| {
             list.iter()
                 .map(|p| p.get("ident").and_then(Value::as_str))
                 .collect::<Option<Vec<_>>>()
-        })
-        .unwrap_or(Some(Vec::new()))?;
+        })?;
     let moves = match body.get("active") {
         None => Vec::new(),
         Some(active) => active
@@ -628,17 +627,16 @@ impl<'a> Session<'a> {
                 .get(..self.fed.len())
                 .is_some_and(|head| head == self.fed.as_slice());
         let kept = self.reducer.take().filter(|_| extends);
-        let (mut reducer, from) = match kept {
-            Some(reducer) => (reducer, self.fed.len()),
-            None => {
-                self.fed.clear();
-                self.last = None;
-                let fresh = make_reducer(q.player, q.team, self.encoder.vocab())
-                    .map_err(|rec| refusal_of(&rec))?;
-                q.player.clone_into(&mut self.player);
-                self.team = q.team.to_vec();
-                (fresh, 0)
-            }
+        let (mut reducer, from) = if let Some(reducer) = kept {
+            (reducer, self.fed.len())
+        } else {
+            self.fed.clear();
+            self.last = None;
+            let fresh = make_reducer(q.player, q.team, self.encoder.vocab())
+                .map_err(|rec| refusal_of(&rec))?;
+            q.player.clone_into(&mut self.player);
+            self.team = q.team.to_vec();
+            (fresh, 0)
         };
         for (at, raw) in q.log.iter().enumerate().skip(from) {
             feed_line(&mut reducer, q.player, at, raw).map_err(|rec| refusal_of(&rec))?;
