@@ -65,11 +65,19 @@ function shownPercent(mon: PublicMon): number | null {
   return mon.hp_num;
 }
 
+/** The pieces of an assumed set before the validator judges it: the set exactly as the legality cache keys it, and what was revealed. */
+export interface PreValidationSet {
+  set: PokemonSet;
+  revealed: string[];
+  unplaceable: string[];
+  filler: string | undefined;
+}
+
 /**
- * Build the assumed set of one opponent Pokemon of the player's own view. Throws `AssumedSetError`
- * when no legal set holds what was revealed (the validator's words are in the message).
+ * The complete pre-validation `PokemonSet` of `buildAssumedSet` (ADR-033 section 5: every field with defaults written out). Throws
+ * `AssumedSetError` for what the vocabulary cannot place; the validator's verdict is not asked here.
  */
-export function buildAssumedSet(context: AssumedSetContext, mon: PublicMon, skip_abilities: readonly string[] = []): AssumedSet {
+export function preValidationSet(context: AssumedSetContext, mon: PublicMon, skip_abilities: readonly string[] = []): PreValidationSet {
   const { engine, vocabulary, config } = context;
   if (mon.own) throw new AssumedSetError("an assumed set is for an opponent's Pokemon");
   const rule = config.assumed_set;
@@ -113,6 +121,16 @@ export function buildAssumedSet(context: AssumedSetContext, mon: PublicMon, skip
     ivs,
     level: mon.level ?? vocabulary.rules.adjust_level,
   };
+  return { set, revealed, unplaceable, filler };
+}
+
+/**
+ * Build the assumed set of one opponent Pokemon of the player's own view. Throws `AssumedSetError`
+ * when no legal set holds what was revealed (the validator's words are in the message).
+ */
+export function buildAssumedSet(context: AssumedSetContext, mon: PublicMon, skip_abilities: readonly string[] = []): AssumedSet {
+  const { engine, config } = context;
+  const { set, revealed, unplaceable, filler } = preValidationSet(context, mon, skip_abilities);
   const problems = engine.sim.TeamValidator.get(config.format_id).validateSet(structuredClone(set), {}) ?? [];
   if (problems.length > 0) throw new AssumedSetError(`no legal set holds what was revealed: ${problems.join("; ")}`);
   const paste = exportPaste(engine, [set]);
