@@ -1363,6 +1363,9 @@ impl<'a> WorldReader<'a> {
     fn write_occupant<W: Write>(
         &self,
         w: &mut JsonWriter<'_, W>,
+        side: usize,
+        o: &Occupant,
+    ) -> Result<(), FactsError> {
         w.begin_object()?;
         w.key("active_turns")?;
         w.integer(self.turn - o.switch_turn)?;
