@@ -327,8 +327,8 @@ def _counting_request(self: ChannelReducer, line: Any) -> None:
     _reference_request(self, line)
 
 
-ChannelReducer._apply_request_mon = _counted_apply_request_mon  # type: ignore[method-assign]
-ChannelReducer._request = _counting_request  # type: ignore[method-assign]
+ChannelReducer._apply_request_mon = _counted_apply_request_mon  # type: ignore[method-assign,assignment]
+ChannelReducer._request = _counting_request  # type: ignore[method-assign,assignment]
 
 
 def _bound(reducer: ChannelReducer) -> None:
