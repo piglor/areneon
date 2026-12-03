@@ -115,7 +115,12 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record
         _ => 2,
     };
     let Ok(mut reader) = WorldReader::new(player, data) else {
-        return vec![refusal_record(0, "WorldFactsError", "world-facts: bad_player", None)];
+        return vec![refusal_record(
+            0,
+            "WorldFactsError",
+            "world-facts: bad_player",
+            None,
+        )];
     };
     // `ownChannel`: every line starts with `|` and none is a `|split` marker.
     for (index, line) in lines.iter().enumerate() {
@@ -128,7 +133,12 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record
         };
         if let Some(code) = code {
             let message = format!("world-facts: {code} at line {index}");
-            return vec![refusal_record(index, "WorldFactsError", &message, Some(index))];
+            return vec![refusal_record(
+                index,
+                "WorldFactsError",
+                &message,
+                Some(index),
+            )];
         }
     }
     let mut out = Vec::new();
