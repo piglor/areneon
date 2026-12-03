@@ -867,10 +867,13 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
                 .and_then(|s| s.get(stream))
                 .ok_or("a stream is missing")?,
         )?;
-        let team_name = decision
-            .get("team")
-            .and_then(Value::as_str)
-            .ok_or("no team")?;
+        let team_at = usize::try_from(
+            decision
+                .get("team")
+                .and_then(Value::as_u64)
+                .ok_or("no team")?,
+        )
+        .map_err(|_| "a team index is too large")?;
         out.push(OwnedQuery {
             player: decision
                 .get("seat")
@@ -879,7 +882,7 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
                 .to_owned(),
             team: team_of(
                 doc.get("teams")
-                    .and_then(|t| t.get(team_name))
+                    .and_then(|t| t.get(team_at))
                     .ok_or("a team is missing")?,
             )?,
             kind: decision
