@@ -104,7 +104,7 @@ pub struct Reducer<'a> {
 
 /// The move ids a position's request listed, `None` when it listed none.
 fn pick<'s, 'x>(
-    present: &[bool; 3],
+    present: [bool; 3],
     lists: &'s [FixedVec<&'x str, 16>; 3],
     index: usize,
 ) -> Option<&'s [&'x str]> {
@@ -604,10 +604,7 @@ impl<'a> Reducer<'a> {
             );
         }
         Parsed::parse(raw)?;
-        let moves = match &input {
-            Ok(body) => Some(body),
-            Err(_) => None,
-        };
+        let moves = input.as_ref().ok();
         if let Some(history) = self.history.as_mut() {
             let mut lists: [FixedVec<&str, 16>; 3] =
                 [FixedVec::new(), FixedVec::new(), FixedVec::new()];
@@ -635,9 +632,9 @@ impl<'a> Reducer<'a> {
                 }
             }
             history.feed_request([
-                pick(&present, &lists, 0),
-                pick(&present, &lists, 1),
-                pick(&present, &lists, 2),
+                pick(present, &lists, 0),
+                pick(present, &lists, 1),
+                pick(present, &lists, 2),
             ]);
         }
         match input {
@@ -1059,7 +1056,7 @@ impl<'a> Reducer<'a> {
             if !extra.is_empty() {
                 return refuse(
                     Class::UnknownField,
-                    format_args!("request active carries unknown keys {}", ReprList(*extra)),
+                    format_args!("request active carries unknown keys {}", ReprList(extra)),
                 );
             }
             let Some(&mon_index) = listed.get(index) else {
@@ -1393,7 +1390,7 @@ impl<'a> Reducer<'a> {
             .get(s)
             .and_then(|row| row.get(letter))
             .and_then(Option::as_ref);
-        if !held || !shown_here.is_some_and(|n| n.as_str() == name) {
+        if !(held && shown_here.is_some_and(|n| n.as_str() == name)) {
             return refuse(
                 Class::Malformed,
                 format_args!("swap of a Pokemon that is not in that position"),

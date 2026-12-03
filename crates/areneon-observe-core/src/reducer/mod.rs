@@ -15,7 +15,10 @@
     clippy::unused_self,
     clippy::similar_names,
     clippy::match_same_arms,
-    clippy::single_match_else
+    clippy::single_match_else,
+    clippy::missing_errors_doc,
+    clippy::collapsible_if,
+    clippy::collapsible_else_if
 )]
 
 pub mod feed;

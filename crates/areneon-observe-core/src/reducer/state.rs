@@ -108,10 +108,7 @@ impl Side {
     /// A side of `player` (`p1`, `p2`).
     #[must_use]
     pub fn new(player: &str) -> Self {
-        let mut bytes = [b'p', b'1'];
-        if player == "p2" {
-            bytes = [b'p', b'2'];
-        }
+        let bytes = if player == "p2" { *b"p2" } else { *b"p1" };
         Side {
             player: bytes,
             username: None,
@@ -572,11 +569,13 @@ mod tests {
         assert!(text.contains("\"hp_fraction\":null"));
         assert!(text.ends_with("\"volatiles\":[]}"));
         assert!(!text.contains("phantom") && !text.contains("\"types\""));
-        let mut set = Mon::default();
-        set.phantom = true;
-        set.types = Some(FixedVec::new());
-        set.hp_num = Some(1);
-        set.hp_den = Some(3);
+        let set = Mon {
+            phantom: true,
+            types: Some(FixedVec::new()),
+            hp_num: Some(1),
+            hp_den: Some(3),
+            ..Mon::default()
+        };
         let text = render(|w| set.write(w));
         assert!(text.contains("\"hp_fraction\":0.333333"));
         assert!(text.contains("\"phantom\":true"));
