@@ -1,4 +1,4 @@
-"""The reducer-view gate fixtures equal a fresh run of the Python reference (ADR-033 step A2e-1)."""
+"""The reducer-view gate fixtures equal a fresh run of the Python reference (ADR-033 step A2e)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from scripts import native_reducer_gate as gate
 from scripts.native_reducer_subset import (
     BODY_MESSAGE,
     CRASH_MESSAGE,
-    DEFERRED_MESSAGE,
     DIGITS_MESSAGE,
     NONASCII_MESSAGE,
     SHAPE_MESSAGE,
@@ -37,7 +36,6 @@ def test_the_hand_written_cases_cover_every_unsupported_reason() -> None:
     assert messages == {
         BODY_MESSAGE,
         CRASH_MESSAGE,
-        DEFERRED_MESSAGE,
         DIGITS_MESSAGE,
         NONASCII_MESSAGE,
         SHAPE_MESSAGE,

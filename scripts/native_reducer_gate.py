@@ -32,7 +32,7 @@ from typing import Any
 from areneon_contracts.contracts import jcs
 from areneon_ml.reducer import Vocabulary
 
-from scripts.native_reducer_subset import DEFERRED_MESSAGE, reducer_records
+from scripts.native_reducer_subset import reducer_records
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE_DIR = ROOT / "fixtures" / "native-observation" / "reducer-view"
@@ -82,12 +82,11 @@ def _records(document: dict[str, Any], seat: str, vocab: Vocabulary) -> list[dic
 
 
 def build() -> tuple[dict[str, Any], Expected, dict[str, int]]:
-    """The data file, the expected digests and the counts of the run (records and deferred
-    records)."""
+    """The data file, the expected digests and the counts of the run (records and refusals)."""
     vocab, engine_sha = load_vocabulary()
     data = {"engine_data_sha256": engine_sha, "history_data": vocab.history_data}
     expected: Expected = {}
-    counts = {"records": 0, "channels": 0, "deferred": 0, "unsupported": 0, "refused": 0}
+    counts = {"records": 0, "channels": 0, "unsupported": 0, "refused": 0}
     targets: list[tuple[str, Path]] = []
     for directory, numbered in CORPORA:
         for name in _names(FORMAT_DIR / directory, numbered):
@@ -107,7 +106,6 @@ def build() -> tuple[dict[str, Any], Expected, dict[str, int]]:
                 counts["refused"] += 1
                 if refusal["class"] == "Unsupported":
                     counts["unsupported"] += 1
-                    counts["deferred"] += refusal["message"] == DEFERRED_MESSAGE
     return data, expected, counts
 
 

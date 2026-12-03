@@ -755,6 +755,7 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
                 .map(|_| moves.as_slice()),
             level: set.get("level").and_then(Value::as_i64),
             gender: set.get("gender").and_then(Value::as_str),
+            nature: set.get("nature").and_then(Value::as_str),
         })
         .collect();
     let mut reducer = match Reducer::new(seat, &sets, vocab) {

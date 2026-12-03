@@ -1,0 +1,53 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles",
+    "|player|p1|p1||",
+    "|player|p2|p2||",
+    "|clearpoke",
+    "|poke|p1|Altaria, L50, F|",
+    "|poke|p1|Delphox, L50, M|",
+    "|poke|p2|Altaria, L50, F|",
+    "|poke|p2|Delphox, L50, M|",
+    "|teampreview|2",
+    "|showteam|p1|Altaria||Altarianite|NaturalCure|Substitute,FeatherDance,HyperBeam,FireSpin|Serious|||||50|]Delphox||Pidgeotite|Blaze|PsychUp,ThunderPunch,SunnyDay,BlastBurn|Serious||M|||50|"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [
+   {
+    "name": "",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "N",
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Delphox",
+    "item": "Pidgeotite",
+    "ability": "Blaze",
+    "moves": [
+     "Psych Up",
+     "Thunder Punch",
+     "Sunny Day",
+     "Blast Burn"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "level": 50
+   }
+  ]
+ }
+}

@@ -1,5 +1,5 @@
 """The subset of channels the native reducer reads (ADR-033 step A2e), as the Python reference
-states it.
+states it. The Illusion machinery and the engine's ``|showteam|`` sheet are inside it (A2e-2).
 
 The Rust reducer (``crates/areneon-observe-core/src/reducer/``) is bit-equal with
 ``ChannelReducer`` on
@@ -22,13 +22,8 @@ the Python side of that contract, and the Rust driver
 * a request shape on which the reference raises an exception that is not a ``ReducerError`` (a
   missing
   key, a value of another type) is refused up front (``request_shape_refused``);
-* the Illusion machinery (``|replace|``, the settle of a disguise, a Pokemon shown in a second
-  position) and the engine's ``|showteam|`` are not ported in A2e-1: the line that would enter
-  them is
-  deferred;
-* a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take)
-  is a
-  crash refusal.
+* a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take,
+  a request that lists fewer Pokemon than the position a twin is shown in) is a crash refusal.
 
 A team the reference cannot construct from refuses at index 0 with line 0 (a construction has no
 line).
@@ -49,7 +44,6 @@ DIGITS_MESSAGE = "reducer: a number of more than 15 digits is outside the suppor
 BODY_MESSAGE = "reducer: request JSON outside the supported subset"
 SHAPE_MESSAGE = "reducer: request shape the reference cannot take"
 CRASH_MESSAGE = "reducer: a line the reference cannot take"
-DEFERRED_MESSAGE = "reducer: the Illusion and team-sheet machinery is outside this slice"
 
 PRINTABLE_LOW, PRINTABLE_HIGH = 0x20, 0x7E
 MAX_DEPTH = 128
@@ -72,10 +66,6 @@ ACTIVE_KEYS = frozenset(
 )  # fmt: skip
 MOVE_KEYS = frozenset({"move", "id", "pp", "maxpp", "target", "disabled", "disabledSource"})
 _DIGITS = re.compile(r"[0-9]{16}")
-
-
-class _Deferred(Exception):
-    """A line that would enter machinery A2e-1 does not port."""
 
 
 def char_ok(char: str) -> bool:
@@ -246,27 +236,6 @@ def _own_side(value: Any, seat: str) -> dict[str, Any] | None:
     return side if _phase_named(value) else None
 
 
-class _SubsetReducer(ChannelReducer):
-    """The reference reducer, with the machinery A2e-1 does not port raising ``_Deferred`` where
-    it starts."""
-
-    def _showteam(self, line: Any) -> None:
-        raise _Deferred
-
-    def _replace(self, line: Any) -> None:
-        raise _Deferred
-
-    def _settle(self, *args: Any) -> None:
-        raise _Deferred
-
-    def _bind(self, side: Any, name: str, details: Any, line: Any) -> Any:
-        mon = super()._bind(side, name, details, line)
-        letter = self._ref(line.args[0], line)[1]
-        if (mon.fainted and not mon.own) or mon.active_slot not in (None, letter):
-            raise _Deferred
-        return mon
-
-
 def _unsupported(index: int, message: str) -> dict[str, Any]:
     return {"index": index, "refusal": {"class": "Unsupported", "message": message, "line": index}}
 
@@ -299,12 +268,11 @@ def reducer_records(
 ) -> Iterator[dict[str, Any]]:
     """The state after every ``|request|`` line and at the end; a refusal ends the stream.
 
-    A line outside the subset, one that enters deferred machinery, or one the reference crashes
-    on, is an
-    ``Unsupported`` refusal at that line. A refused construction is a refusal at index 0.
+    A line outside the subset, or one the reference crashes on, is an ``Unsupported`` refusal at
+    that line. A refused construction is a refusal at index 0.
     """
     try:
-        reducer = _SubsetReducer(player, team, vocab)
+        reducer = ChannelReducer(player, team, vocab)
     except ReducerError as error:
         yield _refusal(0, error, 0)
         return
@@ -317,9 +285,6 @@ def reducer_records(
             reducer.feed(raw)
         except ReducerError as error:
             yield _refusal(index, error, index)
-            return
-        except _Deferred:
-            yield _unsupported(index, DEFERRED_MESSAGE)
             return
         except Exception:
             yield _unsupported(index, CRASH_MESSAGE)

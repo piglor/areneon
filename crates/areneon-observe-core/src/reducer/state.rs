@@ -30,6 +30,9 @@ pub const SIDE_CONDITIONS: usize = 23;
 /// Field conditions held at once.
 pub const FIELD_CONDITIONS: usize = 9;
 
+/// Pokemon of an engine-sent team sheet kept per side (a sheet lists a team: the roster's capacity).
+pub const SHEET: usize = ROSTER;
+
 /// An id-keyed number (`dict[str, int]`).
 pub type Counter = (Id, i64);
 
@@ -89,6 +92,18 @@ pub struct Mon {
     pub recent: Recent,
 }
 
+/// `SheetMon`: one Pokemon of an engine-sent team sheet, as built.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SheetMon {
+    pub species: Id,
+    pub item: Option<Id>,
+    pub ability: Id,
+    pub moves: FixedVec<Id, MOVES>,
+    pub nature: Option<Id>,
+    pub gender: Option<FixedStr<4>>,
+    pub level: i64,
+}
+
 /// `SideState`.
 #[derive(Clone, Debug)]
 pub struct Side {
@@ -102,6 +117,8 @@ pub struct Side {
     pub slots: [Option<usize>; 3],
     pub conditions: FixedVec<Counter, SIDE_CONDITIONS>,
     pub condition_started: FixedVec<Counter, SIDE_CONDITIONS>,
+    /// The engine-sent team sheet of an open-format game, kept apart from what the battle reveals.
+    pub sheet: Option<FixedVec<SheetMon, SHEET>>,
 }
 
 impl Side {
@@ -118,6 +135,7 @@ impl Side {
             slots: [None; 3],
             conditions: FixedVec::new(),
             condition_started: FixedVec::new(),
+            sheet: None,
         }
     }
 
@@ -387,6 +405,31 @@ fn write_counters<W: Write>(w: &mut JsonWriter<'_, W>, list: &[Counter]) -> Resu
     w.end_object()
 }
 
+impl SheetMon {
+    /// `SheetMon.to_dict`.
+    ///
+    /// # Errors
+    /// The writer's refusal.
+    pub fn write<W: Write>(&self, w: &mut JsonWriter<'_, W>) -> Result<(), WriteError> {
+        w.begin_object()?;
+        w.key("ability")?;
+        w.string(self.ability.as_str())?;
+        w.key("gender")?;
+        opt(w, self.gender.as_ref().map(FixedStr::as_str))?;
+        w.key("item")?;
+        opt(w, self.item.as_ref().map(Id::as_str))?;
+        w.key("level")?;
+        w.integer(self.level)?;
+        w.key("moves")?;
+        ids(w, self.moves.as_slice(), false)?;
+        w.key("nature")?;
+        opt(w, self.nature.as_ref().map(Id::as_str))?;
+        w.key("species")?;
+        w.string(self.species.as_str())?;
+        w.end_object()
+    }
+}
+
 impl Side {
     /// `SideState.to_dict(turn)`.
     ///
@@ -415,6 +458,14 @@ impl Side {
             mon.write(w)?;
         }
         w.end_array()?;
+        if let Some(sheet) = &self.sheet {
+            w.key("sheet")?;
+            w.begin_array()?;
+            for mon in sheet.as_slice() {
+                mon.write(w)?;
+            }
+            w.end_array()?;
+        }
         w.key("slots")?;
         w.begin_object()?;
         for (letter, held) in LETTERS.iter().zip(self.slots.iter()).take(self.slot_count) {

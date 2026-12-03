@@ -1,20 +1,21 @@
 //! The reducer (`reducer.py`): one player's own channel, line by line, into a [`State`]. The Illusion machinery
 //! (`|replace|`, the settle of a disguise, the phantom entries of a Pokemon shown twice) and the engine-sent team
-//! sheet (`|showteam|`) are not ported here: a line that would enter them is the explicit refusal
-//! [`Fail::Unsupported`] (`DEFERRED`), exactly where the Python wrapper (`scripts/native_reducer_subset.py`) gives it.
+//! sheet (`|showteam|`) are ported with the reference's rules, entries by roster index in place of its object
+//! identity (a reference the reference holds to a replaced or dropped entry is kept detached, see [`Held`]).
 
 use core::fmt::Write;
 
-use crate::capacity::{DERIVED, MOVES, VOLATILES};
+use crate::capacity::{DERIVED, MOVES, ROSTER, VOLATILES};
 use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
 use crate::history::{FactsError, HistoryReader};
 use crate::json::{JsonWriter, WriteError};
 
 use super::request::{ReqActive, ReqKind, ReqMon, RequestInput};
+use super::sheet::parse_sheet;
 use super::state::{
-    Counter, FIELD_CONDITIONS, Mon, Recent, SIDE_CONDITIONS, STAT_KEYS, STATS, Side, State, TYPES,
-    counter_get,
+    Counter, FIELD_CONDITIONS, Mon, Recent, SHEET, SIDE_CONDITIONS, STAT_KEYS, STATS, SheetMon,
+    Side, State, TYPES, counter_get,
 };
 use super::text::{
     Class, Fail, Id, Name, Parsed, Repr, ReprList, Res, cap, error_text, hp_number, integer,
@@ -22,8 +23,6 @@ use super::text::{
 };
 use super::vocab::{Vocab, has};
 
-/// The fixed refusal of everything this slice does not port.
-pub const DEFERRED: &str = "reducer: the Illusion and team-sheet machinery is outside this slice";
 /// An inconsistency of the reducer's own indices (never reached by a channel).
 pub const INTERNAL: &str = "reducer: an internal index is out of range";
 /// A `|request|` line given to the line entry point.
@@ -45,6 +44,10 @@ const FLING_SOURCE: &str = "move: Fling";
 const LISTED: usize = 16;
 /// Move ids of one position a request may list (the history reader keeps 16 of them).
 const REQUEST_MOVES: usize = 32;
+/// Pokemon shown in a second position at once (each holds an added roster entry, six at most per side).
+const PAIRS: usize = 6;
+/// Roster indices a replace may have to skip (the shown entry and both entries of each pair).
+const SKIPPED: usize = 16;
 
 /// The own team's set as the driver read it: a key the document lacks is `None`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,6 +59,52 @@ pub struct TeamSet<'a> {
     pub moves: Option<&'a [&'a str]>,
     pub level: Option<i64>,
     pub gender: Option<&'a str>,
+    /// `given.get("nature")`: `None` when the set has none (the team-sheet check reads it).
+    pub nature: Option<&'a str>,
+}
+
+/// What the team-sheet check reads of an own set: ids and the raw gender, as the reference compares them.
+#[derive(Clone, Copy, Debug, Default)]
+struct TeamRef {
+    species: Id,
+    item: Option<Id>,
+    ability: Id,
+    moves: FixedVec<Id, MOVES>,
+    level: i64,
+    gender: FixedStr<4>,
+    nature: Option<Id>,
+}
+
+/// A reference the reference reducer holds to a Pokemon object (`_actor`, `_stalling`). The reference replaces roster
+/// objects (a restored disguise) and drops them (an ended pair); what it held then stays with the old object, which
+/// is no longer in the roster. Entries here are by index, so such a reference is kept as its own copy.
+#[derive(Clone, Copy, Debug)]
+enum Held {
+    Live(MonRef),
+    Gone(Mon),
+}
+
+/// `_Disguise`: a switch-in bound to the Pokemon it is shown as, until a replace or an own request says who it was.
+#[derive(Clone, Copy, Debug)]
+struct Disguise {
+    /// The roster entry the position is bound to.
+    index: usize,
+    /// That entry before the switch-in (`None`: created by it).
+    before: Option<Mon>,
+}
+
+/// `_Pair`: the same Pokemon shown in two positions (one of the two is an Illusion user).
+#[derive(Clone, Copy, Debug, Default)]
+struct Pair {
+    /// An identity that outlives the renumbering of roster indices.
+    id: u32,
+    side: usize,
+    /// The roster entry shown first.
+    owner: usize,
+    /// The added roster entry.
+    phantom: usize,
+    owner_before: Option<Mon>,
+    phantom_before: Mon,
 }
 
 /// A Pokemon: its side (0 own, 1 opponent) and its roster index.
@@ -95,10 +144,13 @@ pub struct Reducer<'a> {
     history: Option<HistoryReader<'a>>,
     preview_own: u32,
     shown: [[Option<Name>; 3]; 2],
-    disguise: [[Option<usize>; 3]; 2],
+    disguise: [[Option<Disguise>; 3]; 2],
+    pairs: FixedVec<Pair, PAIRS>,
+    next_pair: u32,
+    team: FixedVec<TeamRef, ROSTER>,
     actions: i64,
-    actor: Option<MonRef>,
-    stalling: Option<MonRef>,
+    actor: Option<Held>,
+    stalling: Option<Held>,
     stalling_move: Id,
     stalling_side: usize,
     guards: FixedVec<(u8, Id), 8>,
@@ -220,6 +272,10 @@ impl<'a> Reducer<'a> {
             let mon = Self::own_mon(vocab, set)?;
             push(&mut own.roster, Field::Roster, mon)?;
         }
+        let mut refs: FixedVec<TeamRef, ROSTER> = FixedVec::new();
+        for set in team {
+            push(&mut refs, Field::Roster, Self::team_ref(vocab, set)?)?;
+        }
         let roster = own.roster.as_slice();
         for (at, mon) in roster.iter().enumerate() {
             if roster
@@ -241,12 +297,43 @@ impl<'a> Reducer<'a> {
             preview_own: 0,
             shown: [[None; 3]; 2],
             disguise: [[None; 3]; 2],
+            pairs: FixedVec::new(),
+            next_pair: 0,
+            team: refs,
             actions: 0,
             actor: None,
             stalling: None,
             stalling_move: Id::new(),
             stalling_side: 0,
             guards: FixedVec::new(),
+        })
+    }
+
+    /// What `_check_own_sheet` compares a sheet with: the given set as ids.
+    fn team_ref(vocab: &Vocab<'_>, set: &TeamSet<'_>) -> Res<TeamRef> {
+        let mut moves: FixedVec<Id, MOVES> = FixedVec::new();
+        for given in set.moves.unwrap_or(&[]) {
+            push(&mut moves, Field::Moves, vocab.move_(given)?)?;
+        }
+        let item = match set.item {
+            Some(name) if !name.is_empty() => Some(vocab.item(name)?),
+            _ => None,
+        };
+        let nature = match set.nature {
+            Some(name) => {
+                let id = to_id(name)?;
+                if id.is_empty() { None } else { Some(id) }
+            }
+            None => None,
+        };
+        Ok(TeamRef {
+            species: vocab.species(set.species.unwrap_or(""))?,
+            item,
+            ability: vocab.ability(set.ability.unwrap_or(""))?,
+            moves,
+            level: set.level.unwrap_or_default(),
+            gender: put::<4>(set.gender.unwrap_or(""), Field::Text)?,
+            nature,
         })
     }
 
@@ -662,7 +749,8 @@ impl<'a> Reducer<'a> {
             "poke" => self.poke(p),
             "teampreview" => Self::teampreview(p),
             "teamsize" => self.teamsize(p),
-            "showteam" | "replace" => Err(Fail::Unsupported(DEFERRED)),
+            "showteam" => self.showteam(p),
+            "replace" => self.replace(p),
             "start" => self.start(p),
             "turn" => self.turn(p),
             "win" => self.win(p),
@@ -769,6 +857,7 @@ impl<'a> Reducer<'a> {
         if let Some(row) = self.disguise.get_mut(1) {
             *row = [None; 3];
         }
+        self.pairs.remove_where(|pair| pair.side == 1);
         self.preview_own = 0;
         Ok(())
     }
@@ -880,11 +969,11 @@ impl<'a> Reducer<'a> {
 
     /// `_require_stall_outcome`.
     fn require_stall_outcome(&mut self) -> Res {
-        let Some(r) = self.stalling else {
+        let Some(held) = self.stalling else {
             return Ok(());
         };
         let turn = self.state.turn;
-        let succeeded = self.mon(r)?.recent.stall_turn == Some(turn);
+        let succeeded = self.held_mon(held)?.recent.stall_turn == Some(turn);
         let guarded = self
             .vocab
             .ally_side_moves
@@ -893,7 +982,7 @@ impl<'a> Reducer<'a> {
                 usize::from(*side) == self.stalling_side && *id == self.stalling_move
             });
         if succeeded || guarded {
-            self.stall_succeeded(r)?;
+            self.change_held(true, |mon| Self::stall_succeeded(turn, mon))?;
             self.stalling = None;
             return Ok(());
         }
@@ -903,12 +992,65 @@ impl<'a> Reducer<'a> {
         )
     }
 
-    fn stall_succeeded(&mut self, r: MonRef) -> Res {
-        let turn = self.state.turn;
-        let recent = &mut self.mon_mut(r)?.recent;
+    fn stall_succeeded(turn: i64, mon: &mut Mon) {
+        let recent = &mut mon.recent;
         let kept = recent.stall_turn.is_some_and(|began| began >= turn - 1);
         recent.protect_streak = if kept { recent.protect_streak + 1 } else { 1 };
         recent.stall_turn = Some(turn);
+    }
+
+    /// The Pokemon a held reference names.
+    fn held_mon(&self, held: Held) -> Res<Mon> {
+        match held {
+            Held::Live(r) => self.mon(r).copied(),
+            Held::Gone(mon) => Ok(mon),
+        }
+    }
+
+    /// Change the Pokemon `_stalling` (or else `_actor`) holds, if it holds one.
+    fn change_held(&mut self, stalling: bool, change: impl FnOnce(&mut Mon)) -> Res {
+        let held = if stalling { self.stalling } else { self.actor };
+        match held {
+            None => Ok(()),
+            Some(Held::Live(r)) => {
+                change(self.mon_mut(r)?);
+                Ok(())
+            }
+            Some(Held::Gone(mut mon)) => {
+                change(&mut mon);
+                let slot = if stalling {
+                    &mut self.stalling
+                } else {
+                    &mut self.actor
+                };
+                *slot = Some(Held::Gone(mon));
+                Ok(())
+            }
+        }
+    }
+
+    /// The reference replaced the roster object at `index` of side `s`: what it held of the old one stays with it.
+    fn detach(&mut self, s: usize, index: usize) -> Res {
+        let old = *self.mon((s, index))?;
+        for held in [&mut self.actor, &mut self.stalling] {
+            let live = matches!(held.as_ref(), Some(Held::Live(r)) if *r == (s, index));
+            if live {
+                *held = Some(Held::Gone(old));
+            }
+        }
+        Ok(())
+    }
+
+    /// The reference dropped the roster object at `index` of side `s` (the later entries move down one place).
+    fn drop_held(&mut self, s: usize, index: usize) -> Res {
+        self.detach(s, index)?;
+        for held in [&mut self.actor, &mut self.stalling] {
+            if let Some(Held::Live((side, at))) = held {
+                if *side == s && *at > index {
+                    *at -= 1;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -938,21 +1080,27 @@ impl<'a> Reducer<'a> {
                         push(&mut self.guards, Field::Flags, entry)?;
                     }
                 }
-                if let Some(stalling) = self.stalling {
-                    if self.mon_of(p.arg(0))? == stalling {
-                        self.stall_succeeded(stalling)?;
+                if let Some(held) = self.stalling {
+                    let named = self.mon_of(p.arg(0))?;
+                    if matches!(held, Held::Live(r) if r == named) {
+                        let turn = self.state.turn;
+                        self.change_held(true, |mon| Self::stall_succeeded(turn, mon))?;
                         self.stalling = None;
                     }
                 }
                 Ok(())
             }
             _ => {
-                if let Some(stalling) = self.stalling {
-                    if p.argc() > 0 && self.mon_of(p.arg(0))? == stalling {
-                        let recent = &mut self.mon_mut(stalling)?.recent;
-                        recent.protect_streak = 0;
-                        recent.stall_turn = None;
-                        self.stalling = None;
+                if let Some(held) = self.stalling {
+                    if p.argc() > 0 {
+                        let named = self.mon_of(p.arg(0))?;
+                        if matches!(held, Held::Live(r) if r == named) {
+                            self.change_held(true, |mon| {
+                                mon.recent.protect_streak = 0;
+                                mon.recent.stall_turn = None;
+                            })?;
+                            self.stalling = None;
+                        }
                     }
                 }
                 Ok(())
@@ -1030,6 +1178,12 @@ impl<'a> Reducer<'a> {
         if kind != ReqKind::Preview {
             self.settle_own(input.entries)?;
         }
+        if self.side(0)?.roster.as_slice().iter().any(|mon| mon.phantom) {
+            return refuse(
+                Class::Illusion,
+                format_args!("an own Pokemon the request cannot tell from its twin"),
+            );
+        }
         let mut listed: FixedVec<usize, LISTED> = FixedVec::new();
         for entry in input.entries {
             let index = self.apply_request_mon(entry)?;
@@ -1095,33 +1249,80 @@ impl<'a> Reducer<'a> {
         Ok(())
     }
 
-    /// `_settle_own` up to where it would settle a disguise (deferred).
+    /// `_settle_own`: an own request names the Pokemon in each position, so an Illusion user shown as another
+    /// Pokemon is found here, before its `|replace|`.
     fn settle_own(&mut self, entries: &[ReqMon<'_>]) -> Res {
         let illusion = self.vocab.ability("Illusion")?;
-        for (position, entry) in entries.iter().enumerate() {
-            let Some(shown_as) = self
-                .disguise
-                .first()
-                .and_then(|row| row.get(position))
-                .copied()
-                .flatten()
+        // The reference sorts the positions by whether each is an added entry's (stable, the keys read up front).
+        let mut order: FixedVec<usize, LISTED> = FixedVec::new();
+        for added in [false, true] {
+            for position in 0..entries.len() {
+                if self.is_added(0, position) == added {
+                    push(&mut order, Field::Roster, position)?;
+                }
+            }
+        }
+        for position in order.as_slice().iter().copied() {
+            let (Some(entry), Some(disguise)) =
+                (entries.get(position), self.disguise_at(0, position))
             else {
                 continue;
             };
             let real = self.own_by_ident(entry)?;
-            let shown_here = real == shown_as;
+            let added = self.pair_added(0, disguise.index);
+            let shown_here = real == added.map_or(disguise.index, |pair| pair.owner);
             let is_illusion = self.vocab.ability(Self::entry_ability(entry))? == illusion;
             if !entry.active || shown_here || !is_illusion {
-                if let Some(slot) = self
-                    .disguise
-                    .first_mut()
-                    .and_then(|row| row.get_mut(position))
-                {
-                    *slot = None;
-                }
+                self.set_disguise(0, position, None);
                 continue;
             }
-            return Err(Fail::Unsupported(DEFERRED));
+            self.settle(0, position, real)?;
+        }
+        self.settle_left_pairs(entries, illusion)
+    }
+
+    /// `_settle_left_pairs`: a pair whose first-shown entry left play. If the request finds the real Pokemon in the
+    /// added entry's position, the first one was the Illusion user, and the own team (its abilities are known) names
+    /// it when exactly one Pokemon could be.
+    fn settle_left_pairs(&mut self, entries: &[ReqMon<'_>], illusion: Id) -> Res {
+        let mut ids: FixedVec<u32, PAIRS> = FixedVec::new();
+        for pair in self.pairs.as_slice() {
+            if pair.side == 0 {
+                push(&mut ids, Field::Roster, pair.id)?;
+            }
+        }
+        for id in ids.as_slice().iter().copied() {
+            let Some(pair) = self.pairs.as_slice().iter().find(|p| p.id == id).copied() else {
+                continue;
+            };
+            let twin = *self.mon((0, pair.phantom))?;
+            let owner = *self.mon((0, pair.owner))?;
+            let (Some(slot), Some(owner_before)) = (twin.active_slot, pair.owner_before) else {
+                continue;
+            };
+            if owner.active_slot.is_some() {
+                continue;
+            }
+            let Some(entry) = entries.get(slot) else {
+                return Err(Fail::Unsupported(CRASH));
+            };
+            if self.own_by_ident(entry)? != pair.owner {
+                continue;
+            }
+            let mut users: FixedVec<usize, ROSTER> = FixedVec::new();
+            for (index, mon) in self.side(0)?.roster.as_slice().iter().enumerate() {
+                if mon.ability == Some(illusion) && index != pair.owner && !mon.phantom {
+                    push(&mut users, Field::Roster, index)?;
+                }
+            }
+            if let [user] = users.as_slice() {
+                self.carry(owner, owner_before, (0, *user), None)?;
+                let disguise = Disguise {
+                    index: pair.owner,
+                    before: Some(owner_before),
+                };
+                self.settle_owned(0, disguise, pair)?;
+            }
         }
         Ok(())
     }
@@ -1258,16 +1459,77 @@ impl<'a> Reducer<'a> {
             }
         };
         let details = self.details(p.arg(1))?;
+        let located = self.locate(s, name, &details)?;
+        let mut before = match located {
+            Some(at) => Some(*self.mon((s, at))?),
+            None => None,
+        };
         self.require_stall_outcome()?;
         self.actor = None;
-        let index = self.bind(s, name, &details)?;
-        let r = (s, index);
-        {
-            let mon = self.mon(r)?;
-            if (mon.fainted && !mon.own) || mon.active_slot.is_some_and(|held| held != letter) {
-                return Err(Fail::Unsupported(DEFERRED));
-            }
+        let mut index = self.bind(s, name, &details)?;
+        let bound = *self.mon((s, index))?;
+        if bound.fainted && !bound.own {
+            // A fainted Pokemon cannot come back: the one that fainted was an Illusion user shown as this one (no
+            // `|replace|`). Its faint stays on an entry of its own, whose identity the channel does not give, and
+            // this entry starts again.
+            let mut dead = bound;
+            dead.phantom = true;
+            push(&mut self.side_mut(s)?.roster, Field::Roster, dead)?;
+            let fresh = Mon {
+                own: false,
+                name: bound.name,
+                base_species: bound.base_species,
+                species: bound.species,
+                ..Mon::default()
+            };
+            *self.mon_mut((s, index))? = fresh;
+            before = Some(fresh);
         }
+        let shown_at = self.mon((s, index))?.active_slot;
+        let disguise = match shown_at.filter(|held| *held != letter) {
+            Some(held) => {
+                // Shown in two positions: one of the two is an Illusion user, and the channel does not say which,
+                // so this one gets an entry of its own until a replace or a request.
+                let owner = index;
+                let known = self
+                    .pairs
+                    .as_slice()
+                    .iter()
+                    .find(|pair| pair.side == s && pair.owner == owner)
+                    .copied();
+                match known {
+                    None => {
+                        let first = self.disguise_at(s, held);
+                        index = self.phantom(s, index)?;
+                        let pair = Pair {
+                            id: self.next_pair,
+                            side: s,
+                            owner,
+                            phantom: index,
+                            owner_before: first.and_then(|d| d.before),
+                            phantom_before: *self.mon((s, index))?,
+                        };
+                        self.next_pair += 1;
+                        push(&mut self.pairs, Field::Roster, pair)?;
+                    }
+                    Some(known) => {
+                        if self.mon((s, known.phantom))?.active_slot.is_some() {
+                            return refuse(
+                                Class::Illusion,
+                                format_args!("a Pokemon is shown in three positions"),
+                            );
+                        }
+                        index = known.phantom;
+                    }
+                }
+                Disguise {
+                    index,
+                    before: Some(*self.mon((s, index))?),
+                }
+            }
+            None => Disguise { index, before },
+        };
+        let r = (s, index);
         let previous = self.side(s)?.slots.get(letter).copied().flatten();
         let cause = to_id(p.tag("from").unwrap_or(""))?;
         let passed = match previous {
@@ -1286,9 +1548,7 @@ impl<'a> Reducer<'a> {
         if let Some(slot) = self.shown.get_mut(s).and_then(|row| row.get_mut(letter)) {
             *slot = Some(shown);
         }
-        if let Some(slot) = self.disguise.get_mut(s).and_then(|row| row.get_mut(letter)) {
-            *slot = Some(index);
-        }
+        self.set_disguise(s, letter, Some(disguise));
         self.switch_out(r)?;
         let gender = Self::gender_of(details.gender)?;
         let mon = self.mon_mut(r)?;
@@ -1342,6 +1602,407 @@ impl<'a> Reducer<'a> {
             ability_suppressed: suppressed,
             derived,
         })
+    }
+
+    // ---- Illusion ----
+
+    /// The disguise bound to position `letter` of side `s`.
+    fn disguise_at(&self, s: usize, letter: usize) -> Option<Disguise> {
+        self.disguise
+            .get(s)
+            .and_then(|row| row.get(letter))
+            .copied()
+            .flatten()
+    }
+
+    fn set_disguise(&mut self, s: usize, letter: usize, disguise: Option<Disguise>) {
+        if let Some(slot) = self
+            .disguise
+            .get_mut(s)
+            .and_then(|row| row.get_mut(letter))
+        {
+            *slot = disguise;
+        }
+    }
+
+    /// The pair whose added entry is `index` of side `s`.
+    fn pair_added(&self, s: usize, index: usize) -> Option<Pair> {
+        self.pairs
+            .as_slice()
+            .iter()
+            .find(|pair| pair.side == s && pair.phantom == index)
+            .copied()
+    }
+
+    /// The first pair whose first-shown entry is `index` of side `s`.
+    fn pair_owned(&self, s: usize, index: usize) -> Option<Pair> {
+        self.pairs
+            .as_slice()
+            .iter()
+            .find(|pair| pair.side == s && pair.owner == index)
+            .copied()
+    }
+
+    /// `_is_added`: the position's disguise is an added entry's.
+    fn is_added(&self, s: usize, letter: usize) -> bool {
+        self.disguise_at(s, letter)
+            .is_some_and(|disguise| self.pair_added(s, disguise.index).is_some())
+    }
+
+    /// `_phantom`: a fresh entry for a Pokemon that is already shown in another position; its roster index.
+    fn phantom(&mut self, s: usize, index: usize) -> Res<usize> {
+        let mon = *self.mon((s, index))?;
+        let mut extra = if mon.own {
+            let mut copy = mon;
+            copy.moves_revealed = FixedVec::new();
+            copy
+        } else {
+            Mon {
+                own: false,
+                name: mon.name,
+                base_species: mon.base_species,
+                ..Mon::default()
+            }
+        };
+        extra.phantom = true;
+        let side = self.side_mut(s)?;
+        push(&mut side.roster, Field::Roster, extra)?;
+        Ok(side.roster.len() - 1)
+    }
+
+    /// `_drop_phantom`: remove an added entry and renumber everything that names a later one.
+    fn drop_phantom(&mut self, s: usize, index: usize) -> Res {
+        self.drop_held(s, index)?;
+        let shift = |held: usize| if held > index { held - 1 } else { held };
+        let side = self.side_mut(s)?;
+        side.roster.remove_at(index);
+        for slot in &mut side.slots {
+            if let Some(held) = slot {
+                *held = shift(*held);
+            }
+        }
+        if let Some(row) = self.disguise.get_mut(s) {
+            for disguise in row.iter_mut().flatten() {
+                disguise.index = shift(disguise.index);
+            }
+        }
+        for pair in self.pairs.as_mut_slice() {
+            if pair.side == s {
+                pair.owner = shift(pair.owner);
+                pair.phantom = shift(pair.phantom);
+            }
+        }
+        Ok(())
+    }
+
+    /// `_end_pair`: the pair is resolved; forget it, its positions' disguises and the added entry.
+    fn end_pair(&mut self, pair: Pair) -> Res {
+        let s = pair.side;
+        self.pairs.remove_where(|held| held.id == pair.id);
+        for letter in 0..3 {
+            let named = self
+                .disguise_at(s, letter)
+                .is_some_and(|d| d.index == pair.owner || d.index == pair.phantom);
+            if named {
+                self.set_disguise(s, letter, None);
+            }
+        }
+        self.drop_phantom(s, pair.phantom)
+    }
+
+    /// `_restore`: put the Pokemon the disguise was shown as back as it was before the switch-in; its roster index.
+    fn restore(&mut self, s: usize, disguise: Disguise) -> Res<usize> {
+        let Some(before) = disguise.before else {
+            return Err(Fail::Unsupported(CRASH));
+        };
+        self.detach(s, disguise.index)?;
+        *self.mon_mut((s, disguise.index))? = before;
+        if before.active_slot.is_some() {
+            // It was in play and left when the Illusion user took its place.
+            self.switch_out((s, disguise.index))?;
+        }
+        Ok(disguise.index)
+    }
+
+    /// `_carry`: move what `shown` gained since `before` (the entry at the switch-in) to `real`.
+    fn carry(&mut self, shown: Mon, before: Mon, real: MonRef, letter: Option<usize>) -> Res {
+        let mon = self.mon_mut(real)?;
+        mon.hp_num = shown.hp_num;
+        mon.hp_den = shown.hp_den;
+        mon.status = shown.status;
+        mon.fainted = shown.fainted;
+        if (shown.item, shown.item_known, shown.item_lost)
+            != (before.item, before.item_known, before.item_lost)
+        {
+            mon.item = shown.item;
+            mon.item_known = shown.item_known;
+            mon.item_lost = shown.item_lost;
+        }
+        if shown.ability != before.ability {
+            mon.ability = shown.ability;
+        }
+        if shown.mega != before.mega {
+            mon.mega = shown.mega;
+            mon.mega_stone = shown.mega_stone;
+        }
+        mon.boosts = shown.boosts;
+        mon.volatiles = shown.volatiles;
+        mon.derived = shown.derived;
+        mon.types = shown.types;
+        mon.temp_species = shown.temp_species;
+        mon.ability_suppressed = shown.ability_suppressed;
+        let held = mon.moves_revealed;
+        for id in shown.moves_revealed.as_slice() {
+            if !held.as_slice().contains(id) && !before.moves_revealed.as_slice().contains(id) {
+                push(&mut mon.moves_revealed, Field::Moves, *id)?;
+            }
+        }
+        mon.recent = shown.recent;
+        mon.active_slot = letter;
+        mon.brought = Some(true);
+        Ok(())
+    }
+
+    /// `_settle_owned`: the entry shown first was the Illusion user (its state is carried to it already); the added
+    /// entry is the Pokemon it was shown as, and takes its place again.
+    fn settle_owned(&mut self, s: usize, disguise: Disguise, pair: Pair) -> Res {
+        let twin = *self.mon((s, pair.phantom))?;
+        let restored = self.restore(s, disguise)?;
+        self.carry(twin, pair.phantom_before, (s, restored), twin.active_slot)?;
+        let mon = self.mon_mut((s, restored))?;
+        mon.name = twin.name;
+        mon.species = twin.species;
+        mon.level = twin.level;
+        mon.gender = twin.gender;
+        mon.shiny = twin.shiny;
+        if let Some(slot) = twin.active_slot {
+            if let Some(held) = self.side_mut(s)?.slots.get_mut(slot) {
+                *held = Some(disguise.index);
+            }
+        }
+        self.end_pair(pair)
+    }
+
+    /// `_settle`: the Pokemon at `letter` is the roster entry `real`; carry over what was seen there since its
+    /// switch-in and put the Pokemon it was shown as back. The roster index of `real` afterwards.
+    fn settle(&mut self, s: usize, letter: usize, real: usize) -> Res<usize> {
+        let Some(disguise) = self.disguise_at(s, letter) else {
+            return Err(Fail::Unsupported(CRASH));
+        };
+        self.set_disguise(s, letter, None);
+        let shown = *self.mon((s, disguise.index))?;
+        if self
+            .mon((s, real))?
+            .active_slot
+            .is_some_and(|held| held != letter)
+        {
+            return refuse(
+                Class::Illusion,
+                format_args!("the replaced Pokemon is already in play"),
+            );
+        }
+        let Some(before) = disguise.before else {
+            return refuse(
+                Class::Illusion,
+                format_args!("the disguise was not on the roster"),
+            );
+        };
+        let added = self.pair_added(s, disguise.index);
+        let owned = self.pair_owned(s, disguise.index);
+        self.carry(shown, before, (s, real), Some(letter))?;
+        let mut at = real;
+        if let Some(pair) = added {
+            // The added entry was the Illusion user; the entry shown first is real as it stands.
+            self.end_pair(pair)?;
+            at = if at > pair.phantom { at - 1 } else { at };
+        } else if let Some(pair) = owned {
+            self.settle_owned(s, disguise, pair)?;
+            at = if at > pair.phantom { at - 1 } else { at };
+        } else {
+            self.restore(s, disguise)?;
+        }
+        if let Some(slot) = self.side_mut(s)?.slots.get_mut(letter) {
+            *slot = Some(at);
+        }
+        Ok(at)
+    }
+
+    /// `_locate_real`: the roster entry a replace names: the one called `name`, else the one never shown yet.
+    fn locate_real(&self, s: usize, letter: usize, name: &str, details: &Details) -> Res<usize> {
+        let Some(disguise) = self.disguise_at(s, letter) else {
+            return Err(Fail::Unsupported(CRASH));
+        };
+        let shown = disguise.index;
+        let mut skip: FixedVec<usize, SKIPPED> = FixedVec::new();
+        push(&mut skip, Field::Roster, shown)?;
+        for pair in self.pairs.as_slice() {
+            if shown == pair.owner || shown == pair.phantom {
+                push(&mut skip, Field::Roster, pair.owner)?;
+                push(&mut skip, Field::Roster, pair.phantom)?;
+            }
+        }
+        let roster = self.side(s)?.roster.as_slice();
+        let open = |index: usize, mon: &Mon| !skip.as_slice().contains(&index) && !mon.phantom;
+        let mut found: FixedVec<usize, ROSTER> = FixedVec::new();
+        for (index, mon) in roster.iter().enumerate() {
+            let named = mon.name.as_ref().is_some_and(|n| n.as_str() == name);
+            if open(index, mon) && named {
+                push(&mut found, Field::Roster, index)?;
+            }
+        }
+        if found.is_empty() {
+            for (index, mon) in roster.iter().enumerate() {
+                let unseen = !mon.own
+                    && mon.name.is_none()
+                    && mon.base_species == details.base_species
+                    && mon.species.is_none_or(|held| held == details.species);
+                if open(index, mon) && unseen {
+                    push(&mut found, Field::Roster, index)?;
+                }
+            }
+        }
+        match found.as_slice() {
+            [one] => Ok(*one),
+            [] => refuse(
+                Class::Illusion,
+                format_args!("a replace names a Pokemon outside the roster"),
+            ),
+            _ => refuse(
+                Class::Illusion,
+                format_args!("a replace that fits more than one Pokemon"),
+            ),
+        }
+    }
+
+    /// `_replace`: the disguise at that position ended; the Pokemon named is the real one.
+    fn replace(&mut self, p: &Parsed<'_>) -> Res {
+        p.arity(2, Some(3))?;
+        let (s, letter, name) = self.ref_of(p.arg(0))?;
+        let held = match letter {
+            Some(l) => self.side(s)?.slot(l).map(|index| (l, index)),
+            None => None,
+        };
+        let Some((letter, shown_index)) = held else {
+            return refuse(
+                Class::Malformed,
+                format_args!("replace names a position nobody holds"),
+            );
+        };
+        let details = self.details(p.arg(1))?;
+        let real = if self.disguise_at(s, letter).is_some() {
+            let real = self.locate_real(s, letter, name, &details)?;
+            self.settle(s, letter, real)?
+        } else {
+            // An own request settled it already (`settle_own`): the position holds the real one.
+            let held = self.mon((s, shown_index))?;
+            if !(held.own && held.name.as_ref().is_some_and(|n| n.as_str() == name)) {
+                return refuse(
+                    Class::Illusion,
+                    format_args!("a replace with no disguise on record"),
+                );
+            }
+            shown_index
+        };
+        let r = (s, real);
+        if self.mon(r)?.base_species != details.base_species {
+            return refuse(
+                Class::Illusion,
+                format_args!("the Pokemon shown in a replace is not the roster's"),
+            );
+        }
+        let named = name_of(name)?;
+        let gender = Self::gender_of(details.gender)?;
+        let ability = self.vocab.ability("Illusion")?;
+        {
+            let mon = self.mon_mut(r)?;
+            mon.name = Some(named);
+            mon.brought = Some(true);
+            mon.species = Some(details.species);
+            mon.level = Some(details.level);
+            mon.gender = gender;
+            mon.shiny = details.shiny;
+            mon.ability = Some(ability);
+        }
+        if let Some(slot) = self.shown.get_mut(s).and_then(|row| row.get_mut(letter)) {
+            *slot = Some(named);
+        }
+        if p.argc() > 2 {
+            self.set_hp(r, p.arg(2), true)?;
+        }
+        Ok(())
+    }
+
+    // ---- the engine-sent team sheet ----
+
+    /// `_showteam`: the engine-sent sheet of one side, once per side, before `|start`.
+    fn showteam(&mut self, p: &Parsed<'_>) -> Res {
+        p.arity(2, Some(2))?;
+        if self.state.started {
+            return refuse(Class::Malformed, format_args!("a team sheet after |start"));
+        }
+        let s = self.side_index(p.arg(0))?;
+        if self.side(s)?.sheet.is_some() {
+            return refuse(
+                Class::Malformed,
+                format_args!("a second team sheet for one side"),
+            );
+        }
+        let sheet = parse_sheet(p.arg(1), self.vocab)?;
+        if s == 0 {
+            self.check_own_sheet(&sheet)?;
+        } else if !self.side(s)?.roster.is_empty() {
+            self.check_preview(s, &sheet)?;
+        }
+        self.side_mut(s)?.sheet = Some(sheet);
+        Ok(())
+    }
+
+    /// `_check_preview`: the sheet lists the preview's Pokemon, in the preview's order.
+    fn check_preview(&self, s: usize, sheet: &FixedVec<SheetMon, SHEET>) -> Res {
+        let roster = self.side(s)?.roster.as_slice();
+        let mut same = sheet.len() == roster.len();
+        for (mon, held) in sheet.as_slice().iter().zip(roster) {
+            let base = self.vocab.base_species(mon.species.as_str())?;
+            same &= base == held.base_species;
+        }
+        if same {
+            Ok(())
+        } else {
+            refuse(
+                Class::Malformed,
+                format_args!("a team sheet that is not the team preview's"),
+            )
+        }
+    }
+
+    /// `_check_own_sheet`: the own sheet is the own team without Stat Points, IVs and nickname (a consistency check,
+    /// never an input). An unset gender in the team is the engine's draw, so it is open; `N` (genderless) is shown as
+    /// no gender.
+    fn check_own_sheet(&self, sheet: &FixedVec<SheetMon, SHEET>) -> Res {
+        let mut same = sheet.len() == self.team.len();
+        for (shown, given) in sheet.as_slice().iter().zip(self.team.as_slice()) {
+            let wanted = if given.gender.as_str() == "N" {
+                None
+            } else {
+                Some(given.gender.as_str())
+            };
+            same &= shown.species == given.species
+                && shown.item == given.item
+                && shown.ability == given.ability
+                && shown.moves.as_slice() == given.moves.as_slice()
+                && shown.level == given.level
+                && (given.gender.is_empty()
+                    || shown.gender.as_ref().map(FixedStr::as_str) == wanted)
+                && given.nature.is_none_or(|nature| shown.nature == Some(nature));
+        }
+        if same {
+            Ok(())
+        } else {
+            refuse(
+                Class::Malformed,
+                format_args!("the own team sheet is not the own team"),
+            )
+        }
     }
 
     fn detailschange(&mut self, p: &Parsed<'_>) -> Res {
@@ -1478,7 +2139,7 @@ impl<'a> Reducer<'a> {
             }
         }
         self.require_stall_outcome()?;
-        self.actor = Some(r);
+        self.actor = Some(Held::Live(r));
         let from = p.tag("from");
         if from.is_none() {
             let mon = self.mon_mut(r)?;
@@ -1502,7 +2163,7 @@ impl<'a> Reducer<'a> {
         recent.last_move_turn = Some(turn);
         self.acted(r)?;
         if has(stall, move_id.as_str()) {
-            self.stalling = Some(r);
+            self.stalling = Some(Held::Live(r));
             self.stalling_move = move_id;
             self.stalling_side = self.ref_of(p.arg(0))?.0;
         }
@@ -1552,10 +2213,8 @@ impl<'a> Reducer<'a> {
                     let lost = before - now.unwrap_or(0);
                     if lost > 0 {
                         self.mon_mut(r)?.recent.hp_taken += lost;
-                        if let Some(actor) = self.actor {
-                            if p.tag("from").is_none() {
-                                self.mon_mut(actor)?.recent.hp_dealt += lost;
-                            }
+                        if p.tag("from").is_none() {
+                            self.change_held(false, |mon| mon.recent.hp_dealt += lost)?;
                         }
                     }
                 }
@@ -2134,6 +2793,7 @@ mod tests {
                 moves: Some(&["m01", "m02"]),
                 level: Some(50),
                 gender: Some("F"),
+                nature: None,
             })
             .collect()
     }
@@ -2498,44 +3158,257 @@ mod tests {
     }
 
     #[test]
-    fn the_machinery_this_slice_leaves_out_is_an_explicit_refusal() {
+    fn a_request_line_has_its_own_entry_point_and_a_swap_position_chr_cannot_take_crashes() {
         big(|| {
             let v = vocab(true, false);
-            for line in ["|replace|p2a: O|b, L50", "|showteam|p2|x", "|faint|p2a: O"] {
-                let got = fails(&v, &[line.to_owned()]);
-                if line == "|faint|p2a: O" {
-                    assert!(got.is_none());
-                } else {
-                    assert!(
-                        matches!(got, Some((0, Fail::Unsupported(DEFERRED)))),
-                        "{line}"
-                    );
-                }
-            }
-            // a fainted opponent shown again, and a Pokemon shown in a second position
-            let got = fails(
-                &v,
-                &[
-                    "|faint|p2a: O".to_owned(),
-                    "|switch|p2a: O|b, L50|100/100".to_owned(),
-                ],
-            );
-            assert!(matches!(got, Some((1, Fail::Unsupported(DEFERRED)))));
-            let got = fails(&v, &["|switch|p1b: P0|a, L50, F|100/100".to_owned()]);
-            assert!(matches!(got, Some((0, Fail::Unsupported(DEFERRED)))));
-            // a request line goes through its own entry point; a swap to a position `chr` cannot take crashes
             let got = fails(&v, &["|request|{}".to_owned()]);
             assert!(matches!(got, Some((0, Fail::Unsupported(REQUEST_PATH)))));
             let got = fails(&v, &["|swap|p1a: P0|99999999".to_owned()]);
             assert!(matches!(got, Some((0, Fail::Unsupported(CRASH)))));
-            // an own Pokemon whose disguise a request settles
+        });
+    }
+
+    fn roster_of(reducer: &Reducer<'_>, side: usize) -> Vec<Mon> {
+        reducer.sides[side].roster.as_slice().to_vec()
+    }
+
+    #[test]
+    fn an_own_request_finds_an_illusion_user_before_its_replace() {
+        big(|| {
+            let v = vocab(true, false);
             let mut reducer = start(&v);
             let mut input = entry(&[], &[]);
             input.ability = Some("illusion");
             input.ident = "p1: P1";
             let entries = [input];
+            reducer
+                .feed_request("|request|{}", Ok(&request_for(&entries, &[])))
+                .unwrap();
+            let own = roster_of(&reducer, 0);
+            assert_eq!(own[1].active_slot, Some(0));
+            assert_eq!(own[0].active_slot, None);
+            assert_eq!(reducer.sides[0].slot(0), Some(1));
+            assert!(reducer.disguise_at(0, 0).is_none());
+            // the position now holds the real Pokemon: a replace there names it
+            reducer.feed("|replace|p1a: P1|a, L50, F").unwrap();
+            let (class, message) = match reducer.feed("|replace|p1a: Q|a, L50, F") {
+                Err(Fail::Refuse(class, message)) => (class, message.as_str().to_owned()),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                (class, message.as_str()),
+                (Class::Illusion, "a replace with no disguise on record")
+            );
+        });
+    }
+
+    #[test]
+    fn a_replace_names_the_real_pokemon_and_puts_the_shown_one_back() {
+        big(|| {
+            let v = vocab(true, false);
+            let mut reducer = start(&v);
+            for line in [
+                "|clearpoke",
+                "|poke|p2|a, L50",
+                "|poke|p2|b, L50",
+                "|switch|p2b: Shown|a, L50|50/100",
+                "|-damage|p2b: Shown|20/100",
+                "|replace|p2b: Zorua|b, L50, F|30/100",
+            ] {
+                reducer.feed(line).unwrap();
+            }
+            let opponent = roster_of(&reducer, 1);
+            assert_eq!(opponent.len(), 2);
+            assert_eq!(opponent[1].name.as_ref().map(Name::as_str), Some("Zorua"));
+            assert_eq!(opponent[1].hp_num, Some(30));
+            assert_eq!(opponent[1].ability.as_ref().map(Id::as_str), Some("illusion"));
+            assert_eq!(opponent[1].active_slot, Some(1));
+            assert!(opponent[0].name.is_none() && opponent[0].hp_num.is_none());
+            assert_eq!(reducer.sides[1].slot(1), Some(1));
+            // the disguise is gone
+            assert!(reducer.disguise_at(1, 1).is_none());
+            for (line, class, words) in [
+                (
+                    "|replace|p2c: X|b, L50",
+                    Class::Malformed,
+                    "replace names a position nobody holds",
+                ),
+                (
+                    "|replace|p2: X|b, L50",
+                    Class::Malformed,
+                    "replace names a position nobody holds",
+                ),
+            ] {
+                match reducer.feed(line) {
+                    Err(Fail::Refuse(got, message)) => {
+                        assert_eq!((got, message.as_str()), (class, words));
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_fainted_opponent_shown_again_keeps_its_faint_on_an_entry_of_its_own() {
+        big(|| {
+            let v = vocab(true, false);
+            let mut reducer = start(&v);
+            for line in ["|faint|p2a: O", "|switch|p2a: O|b, L50|100/100"] {
+                reducer.feed(line).unwrap();
+            }
+            let opponent = roster_of(&reducer, 1);
+            assert_eq!(opponent.len(), 2);
+            assert!(!opponent[0].fainted && !opponent[0].phantom);
+            assert!(opponent[1].fainted && opponent[1].phantom);
+            assert_eq!(opponent[0].active_slot, Some(0));
+        });
+    }
+
+    #[test]
+    fn a_pokemon_shown_in_a_second_position_gets_an_entry_until_something_says_which() {
+        big(|| {
+            let v = vocab(true, false);
+            let mut reducer = start(&v);
+            reducer
+                .feed("|switch|p1b: P0|a, L50, F|100/100")
+                .unwrap();
+            let own = roster_of(&reducer, 0);
+            assert_eq!(own.len(), 3);
+            assert!(own[2].phantom && own[2].active_slot == Some(1));
+            assert_eq!(reducer.pairs.len(), 1);
+            let mut input = entry(&[], &[]);
+            input.ident = "p1: P0";
+            let mut other = entry(&[], &[]);
+            other.ident = "p1: P1";
+            let entries = [input, other];
             let got = reducer.feed_request("|request|{}", Ok(&request_for(&entries, &[])));
-            assert!(matches!(got, Err(Fail::Unsupported(DEFERRED))), "{got:?}");
+            match got {
+                Err(Fail::Refuse(class, message)) => assert_eq!(
+                    (class, message.as_str()),
+                    (
+                        Class::Illusion,
+                        "an own Pokemon the request cannot tell from its twin"
+                    )
+                ),
+                other => panic!("{other:?}"),
+            }
+            // an opponent shown in two positions, and the added entry shown again
+            let mut reducer = start(&v);
+            for line in [
+                "|switch|p2b: O|b, L50|100/100",
+                "|switch|p2b: Q|b, L50|100/100",
+                "|switch|p2b: O|b, L50|100/100",
+            ] {
+                reducer.feed(line).unwrap();
+            }
+            let opponent = roster_of(&reducer, 1);
+            assert_eq!(opponent.len(), 3);
+            assert!(opponent[1].phantom && !opponent[2].phantom);
+            assert_eq!((reducer.pairs.len(), reducer.sides[1].slot(1)), (1, Some(1)));
+            reducer.feed("|clearpoke").unwrap();
+            assert_eq!(reducer.pairs.len(), 0);
+        });
+    }
+
+    const SHEET: &str = "a||leftovers|pressure|m01,m02|||F|||50|";
+
+    fn raw(vocab: &Vocab<'static>, team: &[TeamSet<'static>]) -> Reducer<'static> {
+        let leaked: &'static Vocab<'static> = Box::leak(Box::new(*vocab));
+        Reducer::new("p1", team, leaked).unwrap()
+    }
+
+    fn refusal_of(reducer: &mut Reducer<'static>, line: &str) -> (Class, String) {
+        match reducer.feed(line) {
+            Err(Fail::Refuse(class, message)) => (class, message.as_str().to_owned()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_team_sheet_is_kept_and_checked_against_the_own_team_and_the_preview() {
+        big(|| {
+            let v = vocab(true, false);
+            let two = format!("|showteam|p1|{SHEET}]{SHEET}");
+            let mut reducer = raw(&v, &team(2));
+            reducer.feed(&two).unwrap();
+            assert_eq!(reducer.sides[0].sheet.as_ref().map(FixedVec::len), Some(2));
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            reducer.write_state(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert!(text.contains("\"sheet\":[{\"ability\":\"pressure\",\"gender\":\"F\""));
+            assert_eq!(
+                refusal_of(&mut reducer, &two).1,
+                "a second team sheet for one side"
+            );
+            // the own sheet is the own team: size, level, gender, nature
+            let mut fresh = raw(&v, &team(2));
+            assert_eq!(
+                refusal_of(&mut fresh, &format!("|showteam|p1|{SHEET}")).1,
+                "the own team sheet is not the own team"
+            );
+            let changed = SHEET.replace("|50|", "|51|");
+            assert_eq!(
+                refusal_of(&mut fresh, &format!("|showteam|p1|{changed}]{SHEET}")).1,
+                "the own team sheet is not the own team"
+            );
+            let male = SHEET.replace('F', "M");
+            assert_eq!(
+                refusal_of(&mut fresh, &format!("|showteam|p1|{male}]{SHEET}")).1,
+                "the own team sheet is not the own team"
+            );
+            // an unset gender is open, `N` is no gender, a nature is checked when the team has one
+            let mut set = team(1);
+            set[0].gender = Some("");
+            raw(&v, &set).feed(&format!("|showteam|p1|{male}")).unwrap();
+            set[0].gender = Some("N");
+            let none = SHEET.replace('F', "");
+            raw(&v, &set).feed(&format!("|showteam|p1|{none}")).unwrap();
+            assert!(
+                raw(&v, &set)
+                    .feed(&format!("|showteam|p1|{SHEET}"))
+                    .is_err()
+            );
+            set[0].gender = Some("F");
+            set[0].nature = Some("Adamant");
+            let adamant = SHEET.replace("m02|||", "m02|Adamant||");
+            raw(&v, &set).feed(&format!("|showteam|p1|{adamant}")).unwrap();
+            let jolly = SHEET.replace("m02|||", "m02|Jolly||");
+            assert!(raw(&v, &set).feed(&format!("|showteam|p1|{jolly}")).is_err());
+            assert!(raw(&v, &set).feed(&format!("|showteam|p1|{SHEET}")).is_err());
+            // the opponent's sheet is the preview's, when there is one
+            let mut reducer = raw(&v, &team(2));
+            reducer.feed("|showteam|p2|zzz").unwrap_err();
+            reducer.feed("|poke|p2|b, L50").unwrap();
+            assert_eq!(
+                refusal_of(&mut reducer, &format!("|showteam|p2|{SHEET}")).1,
+                "a team sheet that is not the team preview's"
+            );
+            assert_eq!(
+                refusal_of(&mut reducer, &format!("|showteam|p2|{SHEET}]{SHEET}")).1,
+                "a team sheet that is not the team preview's"
+            );
+            reducer.feed("|clearpoke").unwrap();
+            reducer.feed("|poke|p2|a, L50").unwrap();
+            reducer.feed(&format!("|showteam|p2|{SHEET}")).unwrap();
+            assert!(reducer.sides[1].sheet.is_some());
+            let mut open = raw(&v, &team(2));
+            open.feed(&format!("|showteam|p2|{SHEET}")).unwrap();
+            // refusals before the sheet is read
+            assert_eq!(
+                refusal_of(&mut open, "|showteam|p3|x").1,
+                "unsupported side 'p3'"
+            );
+            assert_eq!(
+                refusal_of(&mut open, "|showteam|p2").1,
+                "showteam needs at least 2 fields"
+            );
+            open.feed("|start").unwrap();
+            assert_eq!(
+                refusal_of(&mut open, &two).1,
+                "a team sheet after |start"
+            );
         });
     }
 

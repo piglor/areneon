@@ -1,10 +1,10 @@
-//! The reducer-view gate row of ADR-033 section 8 (step A2e-1): the Rust reducer against the Python reducer
+//! The reducer-view gate row of ADR-033 section 8 (step A2e): the Rust reducer against the Python reducer
 //! (`ChannelReducer` through `scripts/native_reducer_subset.py`) on every channel of every channel corpus, both
 //! seats, and on the hand-written cases, without Python. `fixtures/native-observation/reducer-view/` holds the
 //! reference's data and the SHA-256 of the JCS bytes of each record it gives (`scripts/native_reducer_gate.py`, held
 //! fresh by a pytest test). A record is the state after a `|request|` line and at the end of the channel, or the
-//! reference's refusal, which ends the stream; a line outside the supported subset or in the machinery A2e-1 does
-//! not port is an `Unsupported` refusal on both sides.
+//! reference's refusal, which ends the stream; a line outside the supported subset is an `Unsupported` refusal on both
+//! sides.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,9 +25,9 @@ use sha2::{Digest, Sha256};
 
 const CASES_DIR: &str = "fixtures/native-observation/reducer-view/cases";
 /// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 110;
+const HAND_WRITTEN_CASES: usize = 213;
 /// The channel keys (`file|seat`) of the hand-written cases: a case names the seats it has.
-const HAND_WRITTEN_CHANNELS: usize = 110;
+const HAND_WRITTEN_CHANNELS: usize = 213;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
