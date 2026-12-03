@@ -1,0 +1,83 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|0",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|SunnyDay|[from] ability: Drought|[of] p1a: Alpha",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|1",
+    "|move|p2a: Gamma|Rain Dance|p2a: Gamma",
+    "|-weather|RainDance",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|Sandstorm|[upkeep]",
+    "|-fieldstart|move: Trick Room|[of] p2a: Gamma",
+    "|-fieldstart|move: Grassy Terrain|[from] ability: Grassy Surge|[of] p1b: Beta",
+    "|-fieldstart|move: Magic Room",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|-fieldstart|move: Misty Terrain",
+    "|-fieldstart|move: Trick Room",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-fieldend|move: Trick Room",
+    "|-fieldend|Grassy Terrain",
+    "|-fieldend|Psychic Terrain",
+    "|-fieldend|Nothing Here",
+    "|-weather|none",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|3",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|0",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|SunnyDay|[from] ability: Drought|[of] p1a: Alpha",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|1",
+    "|move|p2a: Gamma|Rain Dance|p2a: Gamma",
+    "|-weather|RainDance",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|Sandstorm|[upkeep]",
+    "|-fieldstart|move: Trick Room|[of] p2a: Gamma",
+    "|-fieldstart|move: Grassy Terrain|[from] ability: Grassy Surge|[of] p1b: Beta",
+    "|-fieldstart|move: Magic Room",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|-fieldstart|move: Misty Terrain",
+    "|-fieldstart|move: Trick Room",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-fieldend|move: Trick Room",
+    "|-fieldend|Grassy Terrain",
+    "|-fieldend|Psychic Terrain",
+    "|-fieldend|Nothing Here",
+    "|-weather|none",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-weather|",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|3",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

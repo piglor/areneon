@@ -57,8 +57,8 @@ pub const TAGS: usize = 8;
 /// Side-condition stall guards in one turn.
 pub const GUARDS: usize = 8;
 
-type Name = FixedStr<NAME_BYTES>;
-type Id = FixedStr<ID_BYTES>;
+pub(crate) type Name = FixedStr<NAME_BYTES>;
+pub(crate) type Id = FixedStr<ID_BYTES>;
 
 /// A timed slot condition: the moves whose use starts it and the turn residuals it lasts.
 #[derive(Clone, Copy, Debug)]
@@ -102,7 +102,7 @@ pub struct HistoryData<'a> {
 
 /// The reference's refusal codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Code {
+pub(crate) enum Code {
     Malformed,
     Unattributable,
     StallUnresolved,
@@ -119,7 +119,7 @@ impl Code {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Fail {
+pub(crate) enum Fail {
     Code(Code),
     Cap(Field),
 }
@@ -133,7 +133,7 @@ impl From<CoreError> for Fail {
     }
 }
 
-type Res<T = ()> = Result<T, Fail>;
+pub(crate) type Res<T = ()> = Result<T, Fail>;
 
 const fn malformed() -> Fail {
     Fail::Code(Code::Malformed)
@@ -183,12 +183,12 @@ const fn terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-fn has_terminator(text: &str) -> bool {
+pub(crate) fn has_terminator(text: &str) -> bool {
     text.chars().any(terminator)
 }
 
 /// `Number(text)`, `None` for NaN.
-fn js_number(text: &str) -> Option<f64> {
+pub(crate) fn js_number(text: &str) -> Option<f64> {
     let t = text.trim_matches(js_space);
     if t.is_empty() {
         return Some(0.0);
@@ -238,7 +238,7 @@ fn js_number(text: &str) -> Option<f64> {
 }
 
 /// A JS number as an integer, when it is one and within the safe range.
-fn js_integer(value: f64) -> Option<i64> {
+pub(crate) fn js_integer(value: f64) -> Option<i64> {
     const LIMIT: f64 = 9_007_199_254_740_991.0;
     if !(value.is_finite() && value.abs() <= LIMIT) {
         return None;
@@ -251,7 +251,7 @@ fn js_integer(value: f64) -> Option<i64> {
 }
 
 /// The reference's `toId`: lower case, everything but a-z and 0-9 dropped.
-fn to_id(text: &str) -> Res<Id> {
+pub(crate) fn to_id(text: &str) -> Res<Id> {
     let mut out = Id::new();
     for c in text.chars() {
         for lower in c.to_lowercase() {
@@ -265,7 +265,7 @@ fn to_id(text: &str) -> Res<Id> {
 }
 
 /// The reference's `effectId`: `toId` of the text without a leading `[a-z ]+: `.
-fn effect_id(text: &str) -> Res<Id> {
+pub(crate) fn effect_id(text: &str) -> Res<Id> {
     let run = text
         .char_indices()
         .find(|&(_, c)| !(c.is_ascii_lowercase() || c == ' '))
@@ -280,12 +280,12 @@ fn effect_id(text: &str) -> Res<Id> {
     to_id(rest)
 }
 
-fn called_tag(from: &str) -> bool {
+pub(crate) fn called_tag(from: &str) -> bool {
     from.starts_with("move:") || from.starts_with("ability:") || from.starts_with("item:")
 }
 
 /// `^\[([A-Za-z_]+)\]\s?(.*)$` over one field.
-fn tag(part: &str) -> Option<(&str, &str)> {
+pub(crate) fn tag(part: &str) -> Option<(&str, &str)> {
     let inner = part.strip_prefix('[')?;
     let end = inner
         .char_indices()
@@ -308,13 +308,13 @@ fn tag(part: &str) -> Option<(&str, &str)> {
 
 /// A parsed identity `^(p[12])([a-c])?: (.+)$`.
 #[derive(Clone, Copy, Debug)]
-struct Ident<'a> {
-    side: usize,
-    letter: Option<usize>,
-    name: &'a str,
+pub(crate) struct Ident<'a> {
+    pub(crate) side: usize,
+    pub(crate) letter: Option<usize>,
+    pub(crate) name: &'a str,
 }
 
-fn ident(text: &str) -> Option<Ident<'_>> {
+pub(crate) fn ident(text: &str) -> Option<Ident<'_>> {
     let rest = text.strip_prefix('p')?;
     let mut chars = rest.chars();
     let side = match chars.next()? {
@@ -340,7 +340,7 @@ fn ident(text: &str) -> Option<Ident<'_>> {
 }
 
 /// Whether `text` starts with `p<side><letter>:` (the reference's template string test); `None` letter is `?`.
-fn names_position(text: &str, side: usize, letter: Option<usize>) -> bool {
+pub(crate) fn names_position(text: &str, side: usize, letter: Option<usize>) -> bool {
     let Some(letter) = letter else { return false };
     let mut expect = FixedStr::<6>::new();
     let ok = write!(
@@ -353,7 +353,7 @@ fn names_position(text: &str, side: usize, letter: Option<usize>) -> bool {
     ok && text.starts_with(expect.as_str())
 }
 
-const BOUNDARY: [&str; 12] = [
+pub(crate) const BOUNDARY: [&str; 12] = [
     "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "", "replace", "swap", "win",
     "tie",
 ];
@@ -448,7 +448,7 @@ impl<'a> Parsed<'a> {
     }
 }
 
-fn listed(list: &[&str], item: &str) -> bool {
+pub(crate) fn listed(list: &[&str], item: &str) -> bool {
     list.contains(&item)
 }
 
@@ -1889,14 +1889,14 @@ impl<'a> HistoryReader<'a> {
     }
 }
 
-fn key_letter(letter: usize) -> FixedStr<1> {
+pub(crate) fn key_letter(letter: usize) -> FixedStr<1> {
     let mut key = FixedStr::<1>::new();
     let _ = key.write_char(char::from(b'a' + u8::try_from(letter).unwrap_or(0)));
     key
 }
 
 /// An insertion sort (the lists are a handful of entries; no allocation, no indexing).
-fn sort_by<T: Copy>(items: &mut [T], cmp: impl Fn(&T, &T) -> core::cmp::Ordering) {
+pub(crate) fn sort_by<T: Copy>(items: &mut [T], cmp: impl Fn(&T, &T) -> core::cmp::Ordering) {
     for i in 1..items.len() {
         let mut j = i;
         while j > 0 {

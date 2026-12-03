@@ -1,0 +1,69 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|move|p1a: Alpha|Spikes|p2a: Gamma",
+    "|-sidestart|p2: Bob|Spikes",
+    "|-sidestart|p2: Bob|move: Spikes",
+    "|move|p2a: Gamma|Reflect|p2a: Gamma",
+    "|-sidestart|p2: Bob|Reflect",
+    "|-sidestart|p1: Amy|move: Light Screen",
+    "|-sidestart|p1: Amy|Tailwind|[of] p1b: Beta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-swapsideconditions",
+    "|-sidestart|p1: Amy|Stealth Rock",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-swapsideconditions",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-sideend|p1: Amy|Reflect",
+    "|-sideend|p2: Bob|Light Screen",
+    "|-sideend|p2: Bob|Spikes",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|move|p1a: Alpha|Spikes|p2a: Gamma",
+    "|-sidestart|p2: Bob|Spikes",
+    "|-sidestart|p2: Bob|move: Spikes",
+    "|move|p2a: Gamma|Reflect|p2a: Gamma",
+    "|-sidestart|p2: Bob|Reflect",
+    "|-sidestart|p1: Amy|move: Light Screen",
+    "|-sidestart|p1: Amy|Tailwind|[of] p1b: Beta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-swapsideconditions",
+    "|-sidestart|p1: Amy|Stealth Rock",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-swapsideconditions",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-sideend|p1: Amy|Reflect",
+    "|-sideend|p2: Bob|Light Screen",
+    "|-sideend|p2: Bob|Spikes",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

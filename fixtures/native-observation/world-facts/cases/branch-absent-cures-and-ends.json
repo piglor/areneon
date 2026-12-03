@@ -1,0 +1,45 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-curestatus|p1a: Alpha|brn",
+    "|-sideend|p1: Alpha|move: Reflect",
+    "|-cureteam|p2: Gamma",
+    "|-fieldend|move: Trick Room",
+    "|-end|p1a: Alpha|confusion",
+    "|-fieldend|Grassy Terrain",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-curestatus|p1a: Alpha|brn",
+    "|-sideend|p1: Alpha|move: Reflect",
+    "|-cureteam|p2: Gamma",
+    "|-fieldend|move: Trick Room",
+    "|-end|p1a: Alpha|confusion",
+    "|-fieldend|Grassy Terrain",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

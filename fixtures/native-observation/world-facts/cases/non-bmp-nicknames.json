@@ -1,0 +1,47 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: 😀|Pikachu, L50|100/100",
+    "|switch|p1b: ～|Raichu, L50|100/100",
+    "|switch|p2a: 😀😀\"q\\|Eevee, L50|100/100",
+    "|switch|p2b: café ☃|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p1a: 😀|Protect|p1a: 😀",
+    "|-singleturn|p1a: 😀|Protect",
+    "|move|p1b: ～|Tackle|p2b: café ☃",
+    "|-start|p2a: 😀😀\"q\\|Taunt",
+    "|-sidestart|p1: Amy|Spikes|[of] p1b: ～",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: 😀|Pikachu, L50|100/100",
+    "|switch|p1b: ～|Raichu, L50|100/100",
+    "|switch|p2a: 😀😀\"q\\|Eevee, L50|100/100",
+    "|switch|p2b: café ☃|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p1a: 😀|Protect|p1a: 😀",
+    "|-singleturn|p1a: 😀|Protect",
+    "|move|p1b: ～|Tackle|p2b: café ☃",
+    "|-start|p2a: 😀😀\"q\\|Taunt",
+    "|-sidestart|p1: Amy|Spikes|[of] p1b: ～",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

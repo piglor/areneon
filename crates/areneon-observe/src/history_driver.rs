@@ -289,6 +289,7 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Reco
 pub struct RustDriver {
     root: std::path::PathBuf,
     data: OwnedData,
+    world: crate::world_driver::OwnedWorldData,
 }
 
 /// Where the gate's engine data lives, relative to the repository root.
@@ -303,9 +304,14 @@ impl RustDriver {
         let text = std::fs::read_to_string(root.join(DATA_FILE))
             .map_err(|e| format!("{DATA_FILE}: {e}"))?;
         let value = serde_json::from_str(&text).map_err(|e| format!("{DATA_FILE}: {e}"))?;
+        let world_text = std::fs::read_to_string(root.join(crate::world_driver::WORLD_DATA_FILE))
+            .map_err(|e| format!("{}: {e}", crate::world_driver::WORLD_DATA_FILE))?;
+        let world_value =
+            serde_json::from_str(&world_text).map_err(|e| format!("world data: {e}"))?;
         Ok(RustDriver {
             root: root.to_path_buf(),
             data: OwnedData::new(value)?,
+            world: crate::world_driver::OwnedWorldData::new(world_value)?,
         })
     }
 }
@@ -340,15 +346,20 @@ impl crate::harness::Driver for RustDriver {
 
     fn run(&self, job: &crate::harness::Job) -> Result<String, crate::harness::HarnessError> {
         use areneon_observe_core::View;
-        if job.view != View::HistoryFacts {
+        if job.view != View::HistoryFacts && job.view != View::WorldFacts {
             return crate::harness::StubDriver.run(job);
         }
         let driver = |why: String| crate::harness::HarnessError::Driver(why);
         let lines = channel_lines(&self.root.join(&job.file), &job.seat).map_err(driver)?;
-        let records = self
-            .data
-            .with(|data| records(&job.seat, &lines, data))
-            .map_err(driver)?;
+        let records = if job.view == View::WorldFacts {
+            self.world
+                .with(|data| crate::world_driver::records(&job.seat, &lines, data))
+                .map_err(driver)?
+        } else {
+            self.data
+                .with(|data| records(&job.seat, &lines, data))
+                .map_err(driver)?
+        };
         let mut out = String::new();
         for record in records {
             out.push_str(&record.jcs);
@@ -494,6 +505,9 @@ mod tests {
         let dir = scratch("driver");
         std::fs::create_dir_all(dir.join("fixtures/native-observation/history-facts")).unwrap();
         std::fs::copy(root().join(DATA_FILE), dir.join(DATA_FILE)).unwrap();
+        let world_file = crate::world_driver::WORLD_DATA_FILE;
+        std::fs::create_dir_all(dir.join(world_file).parent().unwrap()).unwrap();
+        std::fs::copy(root().join(world_file), dir.join(world_file)).unwrap();
         let battle =
             serde_json::json!({"channels": {"p1": {"lines": ["|switch|p1a: A|x", "|request|{}"]}}});
         std::fs::write(dir.join("battle.json"), battle.to_string()).unwrap();
@@ -508,6 +522,8 @@ mod tests {
         let out = driver.run(&job(View::HistoryFacts, "p1")).unwrap();
         assert_eq!(out.lines().count(), 1);
         assert!(out.starts_with("{\"index\":1,\"value\":"), "{out}");
+        let world = driver.run(&job(View::WorldFacts, "p1")).unwrap();
+        assert!(world.starts_with("{\"index\":"), "{world}");
         assert!(matches!(
             driver.run(&job(View::Reducer, "p1")),
             Err(HarnessError::NotPorted(View::Reducer))

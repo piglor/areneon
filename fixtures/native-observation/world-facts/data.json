@@ -1,0 +1,57 @@
+{
+ "stall_moves": [
+  "banefulbunker",
+  "detect",
+  "endure",
+  "kingsshield",
+  "protect",
+  "quickguard",
+  "spikyshield",
+  "wideguard"
+ ],
+ "terrains": [
+  "electricterrain",
+  "grassyterrain",
+  "mistyterrain",
+  "psychicterrain"
+ ],
+ "swap_side_conditions": [
+  "auroraveil",
+  "firepledge",
+  "gmaxcannonade",
+  "gmaxsteelsurge",
+  "gmaxvinelash",
+  "gmaxvolcalith",
+  "gmaxwildfire",
+  "grasspledge",
+  "lightscreen",
+  "luckychant",
+  "mist",
+  "reflect",
+  "safeguard",
+  "spikes",
+  "stealthrock",
+  "stickyweb",
+  "tailwind",
+  "toxicspikes",
+  "waterpledge"
+ ],
+ "toxic_stage_max": 15,
+ "action_sources": [
+  "ability: Dancer",
+  "move: Round"
+ ],
+ "partial_trap_moves": [
+  "bind",
+  "firespin",
+  "infestation",
+  "sandtomb",
+  "snaptrap",
+  "whirlpool",
+  "wrap"
+ ],
+ "ally_side_moves": [
+  "quickguard",
+  "wideguard"
+ ]
+}
