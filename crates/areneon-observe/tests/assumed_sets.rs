@@ -389,3 +389,152 @@ fn the_tables_are_the_vocabularys_and_refuse_a_file_of_another_pin() {
     let missing = AssumedTables::load(&root().join("no-such-root"));
     assert!(matches!(missing, Err(AssumedError::Data(_))));
 }
+
+/// A scratch root holding the three data files, each mutated by the caller (names, config, vocabulary).
+fn doctored(
+    name: &str,
+    mutate: impl FnOnce(&mut Value, &mut Value, &mut Value),
+) -> Result<AssumedTables, AssumedError> {
+    let dir = std::env::temp_dir().join(format!("areneon-assumed-{name}-{}", std::process::id()));
+    let mut names = json(assumed_driver::NAMES_FILE);
+    let mut config = json(assumed_driver::CONFIG_FILE);
+    let mut vocabulary = json(assumed_driver::VOCABULARY_FILE);
+    mutate(&mut names, &mut config, &mut vocabulary);
+    for (file, value) in [
+        (assumed_driver::NAMES_FILE, &names),
+        (assumed_driver::CONFIG_FILE, &config),
+        (assumed_driver::VOCABULARY_FILE, &vocabulary),
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value.to_string()).unwrap();
+    }
+    let loaded = AssumedTables::load(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    loaded
+}
+
+#[test]
+fn the_tables_accept_the_other_rules_and_refuse_every_malformed_file() {
+    let ok = doctored("rules", |_, config, _| {
+        config["assumed_set"]["ability"] = "last_in_vocabulary_order".into();
+        config["assumed_set"]["filler_move"] = "last_in_vocabulary_order".into();
+        config["assumed_set"]["item"] = serde_json::json!({"kind": "fixed", "item": "leftovers"});
+    });
+    assert!(ok.is_ok());
+    let bad: Vec<(&str, Box<dyn FnOnce(&mut Value, &mut Value, &mut Value)>)> = vec![
+        (
+            "ability",
+            Box::new(|_, c, _| c["assumed_set"]["ability"] = "random".into()),
+        ),
+        (
+            "filler",
+            Box::new(|_, c, _| c["assumed_set"]["filler_move"] = 3.into()),
+        ),
+        (
+            "item-kind",
+            Box::new(|_, c, _| c["assumed_set"]["item"]["kind"] = "some".into()),
+        ),
+        (
+            "fixed-item",
+            Box::new(|_, c, _| c["assumed_set"]["item"] = serde_json::json!({"kind": "fixed"})),
+        ),
+        (
+            "points",
+            Box::new(|_, c, _| {
+                c["assumed_set"]["stat_points"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("spe");
+            }),
+        ),
+        (
+            "nature",
+            Box::new(|_, c, _| c["assumed_set"]["nature"] = 1.into()),
+        ),
+        (
+            "format",
+            Box::new(|_, c, _| c["format_id"] = "other".into()),
+        ),
+        (
+            "pin",
+            Box::new(|n, _, _| n["showdown_commit"] = "0".repeat(40).into()),
+        ),
+        (
+            "ivs-short",
+            Box::new(|n, _, _| n["ivs"] = serde_json::json!([31])),
+        ),
+        (
+            "ivs-type",
+            Box::new(|n, _, _| n["ivs"] = serde_json::json!([1, 2, 3, 4, 5, "x"])),
+        ),
+        ("species-list", Box::new(|n, _, _| n["species"] = 1.into())),
+        (
+            "species-entry",
+            Box::new(|n, _, _| n["species"] = serde_json::json!([{"id": 1, "name": "x"}])),
+        ),
+        ("roster", Box::new(|_, _, v| v["roster"] = 1.into())),
+        (
+            "roster-abilities",
+            Box::new(|_, _, v| v["roster"][0]["abilities"] = 1.into()),
+        ),
+        (
+            "roster-ability",
+            Box::new(|_, _, v| v["roster"][0]["abilities"] = serde_json::json!([1])),
+        ),
+        (
+            "adjust",
+            Box::new(|_, _, v| v["rules"]["adjust_level"] = "x".into()),
+        ),
+        ("hash", Box::new(|n, _, _| n["vocabulary_hash"] = 1.into())),
+    ];
+    for (name, mutate) in bad {
+        let result = doctored(name, mutate);
+        assert!(matches!(result, Err(AssumedError::Data(_))), "{name}");
+    }
+}
+
+#[test]
+fn every_error_has_words_and_converts_from_its_source() {
+    use areneon_observe_core::assumed::Fail;
+    use areneon_observe_core::json::WriteError;
+    let errors = [
+        AssumedError::Data("d".to_owned()),
+        AssumedError::Reader("r".to_owned()),
+        AssumedError::from(Fail::Sequence),
+        AssumedError::from(LegalityError::Service("s".to_owned())),
+        AssumedError::Oracle("o".to_owned()),
+        AssumedError::from(WriteError::Key),
+    ];
+    let words: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert!(words.iter().all(|w| w.starts_with("assumed ")), "{words:?}");
+    let distinct: std::collections::BTreeSet<&String> = words.iter().collect();
+    assert_eq!(distinct.len(), words.len());
+    let boxed: Box<dyn std::error::Error> = Box::new(AssumedError::Oracle("o".to_owned()));
+    assert!(boxed.to_string().contains('o'));
+}
+
+#[test]
+fn a_request_body_outside_the_supported_subset_is_the_readers_refusal() {
+    let env = env();
+    let mut source = Recorded {
+        answers: &env.answers,
+        calls: 0,
+        sets: 0,
+    };
+    let mut oracle = |_: &Declared<'_>| -> Result<bool, String> { Ok(false) };
+    // A request whose body is outside the supported subset (a fraction) is refused before the reader sees it.
+    let lines = vec!["|request|{\"x\":1.5}".to_owned()];
+    let mut fresh = cache(&env);
+    let refused = assumed_driver::records(
+        "p1",
+        &lines,
+        &env.public,
+        &[],
+        &env.tables,
+        &mut fresh,
+        &mut source,
+        &mut oracle,
+    );
+    assert!(matches!(refused, Err(AssumedError::Reader(_))));
+}
