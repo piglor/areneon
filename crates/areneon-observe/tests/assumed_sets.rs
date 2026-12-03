@@ -390,6 +390,9 @@ fn the_tables_are_the_vocabularys_and_refuse_a_file_of_another_pin() {
     assert!(matches!(missing, Err(AssumedError::Data(_))));
 }
 
+/// What a doctored-files case does to the names, the config and the vocabulary.
+type Mutate = Box<dyn FnOnce(&mut Value, &mut Value, &mut Value)>;
+
 /// A scratch root holding the three data files, each mutated by the caller (names, config, vocabulary).
 fn doctored(
     name: &str,
@@ -422,7 +425,7 @@ fn the_tables_accept_the_other_rules_and_refuse_every_malformed_file() {
         config["assumed_set"]["item"] = serde_json::json!({"kind": "fixed", "item": "leftovers"});
     });
     assert!(ok.is_ok());
-    let bad: Vec<(&str, Box<dyn FnOnce(&mut Value, &mut Value, &mut Value)>)> = vec![
+    let bad: Vec<(&str, Mutate)> = vec![
         (
             "ability",
             Box::new(|_, c, _| c["assumed_set"]["ability"] = "random".into()),
