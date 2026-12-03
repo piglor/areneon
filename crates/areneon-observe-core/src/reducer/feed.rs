@@ -2043,6 +2043,16 @@ mod tests {
     use crate::history::{HistoryData, StallCounter};
     use crate::reducer::request::ReqMove;
 
+    /// A reducer is a fixed-capacity value of hundreds of kilobytes: the tests run on a stack that holds it.
+    fn big(body: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(body)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     fn leak(mut list: Vec<&'static str>) -> &'static [&'static str] {
         list.sort_unstable();
         list.dedup();
@@ -2182,6 +2192,7 @@ mod tests {
 
     #[test]
     fn a_full_list_refuses_and_never_truncates_in_every_list_of_the_state() {
+        big(|| {
         let v = vocab(true, false);
         // volatiles (16)
         let input = lines((1..=17).map(|n| format!("|-start|p2a: O|v{n:02}")));
@@ -2218,10 +2229,12 @@ mod tests {
             }
         }
         assert!(matches!(got, Some(Fail::Cap(Field::Roster))));
+        });
     }
 
     #[test]
     fn a_text_or_a_name_too_long_for_its_slot_refuses_as_an_overflow() {
+        big(|| {
         let v = vocab(true, false);
         let long = "x".repeat(200);
         for line in [
@@ -2265,6 +2278,7 @@ mod tests {
             Reducer::new("p1", &set, Box::leak(Box::new(v))),
             Err(Fail::Cap(Field::Moves))
         ));
+        });
     }
 
     fn request_for<'a>(
@@ -2294,6 +2308,7 @@ mod tests {
 
     #[test]
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
+        big(|| {
         let v = vocab(true, false);
         let move_ids = numbered("m", 17);
         let rows: Vec<ReqMove<'_>> = move_ids
@@ -2345,10 +2360,12 @@ mod tests {
             run(&request_for(&entries, &[])),
             Err(Fail::Cap(Field::Roster))
         ));
+        });
     }
 
     #[test]
     fn the_history_overflows_through_the_request_and_the_state_says_so() {
+        big(|| {
         let v = vocab(true, true);
         let move_ids = numbered("m", 17);
         let rows = |count: usize| -> Vec<ReqMove<'_>> {
@@ -2394,10 +2411,12 @@ mod tests {
             reducer.write_state(&mut writer),
             Err(StateError::Cap(Field::Moves))
         );
+        });
     }
 
     #[test]
     fn the_state_names_the_history_it_has_or_leaves_the_key_out() {
+        big(|| {
         let with = start(&vocab(true, true));
         let mut text = String::new();
         let mut writer = JsonWriter::new(&mut text);
@@ -2421,10 +2440,12 @@ mod tests {
             text.contains("\"history\":{\"refused\":\"stall_unresolved\"}"),
             "{text}"
         );
+        });
     }
 
     #[test]
     fn a_construction_refuses_in_the_reference_order() {
+        big(|| {
         let v: &'static Vocab<'static> = Box::leak(Box::new(vocab(true, false)));
         let refuse_of = |result: Res<Reducer<'static>>| match result {
             Err(Fail::Refuse(class, message)) => (class, message.as_str().to_owned()),
@@ -2471,10 +2492,12 @@ mod tests {
         reducer.write_state(&mut writer).unwrap();
         writer.finish().unwrap();
         assert!(text.contains("\"name\":\"a\""), "{text}");
+        });
     }
 
     #[test]
     fn the_machinery_this_slice_leaves_out_is_an_explicit_refusal() {
+        big(|| {
         let v = vocab(true, false);
         for line in ["|replace|p2a: O|b, L50", "|showteam|p2|x", "|faint|p2a: O"] {
             let got = fails(&v, &[line.to_owned()]);
@@ -2511,10 +2534,12 @@ mod tests {
         let entries = [input];
         let got = reducer.feed_request("|request|{}", Ok(&request_for(&entries, &[])));
         assert!(matches!(got, Err(Fail::Unsupported(DEFERRED))), "{got:?}");
+        });
     }
 
     #[test]
     fn the_stall_table_and_the_condition_table_are_checked_when_a_line_needs_them() {
+        big(|| {
         let mut v = vocab(true, false);
         v.stall_moves = None;
         let (class, message) = refused(&v, &["|move|p2a: O|tackle|p1a: P0"]);
@@ -2529,5 +2554,6 @@ mod tests {
         let (class, message) = refused(&vocab(true, false), &["|-start|p2a: O|nonsense"]);
         assert_eq!(class, Class::Vocabulary);
         assert_eq!(message, "unknown volatile 'nonsense'");
+        });
     }
 }
