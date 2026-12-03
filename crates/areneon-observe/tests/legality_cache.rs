@@ -375,7 +375,8 @@ fn a_run_root_cache_persists_and_a_second_open_answers_without_the_service() {
     let other =
         LegalityCache::open(&root, FORMAT, COMMIT, &"cd".repeat(32), Limits::default()).unwrap();
     assert!(other.is_empty());
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    // Two cache files and their head sidecars.
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 4);
     assert!(matches!(
         LegalityCache::open(&root, FORMAT, COMMIT, "short", Limits::default()),
         Err(LegalityError::Store(_))
@@ -1127,10 +1128,8 @@ fn a_torn_tail_is_refused_on_load_and_dropped_only_by_the_explicit_repair() {
         &[lines[0].clone(), lines[1].replace("paste", "pasta")],
     );
     tear(&file, b"x");
-    assert!(matches!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
-        Err(LegalityError::Store(_))
-    ));
+    let refused = store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default());
+    assert!(matches!(refused, Err(LegalityError::Store(_))), "{refused:?}");
     fs::write(&file, "no newline at all").unwrap();
     assert!(matches!(
         store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
