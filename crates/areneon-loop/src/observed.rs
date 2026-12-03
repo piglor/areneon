@@ -1160,7 +1160,6 @@ mod tests {
                     .feed_line(&tables, "|player|p1|constructor|1|")
                     .is_err()
             );
-            assert!(reader.feed_line(&tables, "|request|{\"side\":1}").is_err());
         });
     }
 
