@@ -167,7 +167,11 @@ fn resolve<'a>(root: &'a Value, reference: &str) -> Result<&'a Value, SchemaFaul
     Ok(node)
 }
 
-fn check_object(schema: &Map<String, Value>, root: &Value, value: &Value) -> Result<(), SchemaFault> {
+fn check_object(
+    schema: &Map<String, Value>,
+    root: &Value,
+    value: &Value,
+) -> Result<(), SchemaFault> {
     let Some(object) = value.as_object() else {
         return Ok(());
     };
@@ -227,8 +231,16 @@ fn check(root: &Value, schema: &Value, value: &Value) -> Result<(), SchemaFault>
     let schema = schema.as_object().ok_or(SchemaFault::Unsupported)?;
     for (keyword, spec) in schema {
         match keyword.as_str() {
-            "$schema" | "$id" | "title" | "description" | "$defs" | "properties" | "required"
-            | "additionalProperties" | "minimum" | "maximum" => {}
+            "$schema"
+            | "$id"
+            | "title"
+            | "description"
+            | "$defs"
+            | "properties"
+            | "required"
+            | "additionalProperties"
+            | "minimum"
+            | "maximum" => {}
             "type" => check_type(spec, value)?,
             "const" => {
                 if !same_json(spec, value) {
@@ -276,8 +288,7 @@ fn same_json(a: &Value, b: &Value) -> bool {
 /// A [`Refusal`] of rule V1 when the value is not a `PlayerChannelLog`.
 pub fn envelope(value: &Value) -> Result<(Seat, Vec<String>), Refusal> {
     let root = channel_schema();
-    check(root, root, value)
-        .map_err(|_| Refusal::new(Rule::V1, None, "not a PlayerChannelLog"))?;
+    check(root, root, value).map_err(|_| Refusal::new(Rule::V1, None, "not a PlayerChannelLog"))?;
     let seat = value
         .get("player")
         .and_then(Value::as_str)
@@ -303,10 +314,19 @@ struct Decoded {
 
 fn phase_of(request: &Map<String, Value>) -> Result<Phase, String> {
     let marks = [
-        (Phase::Preview, request.get("teamPreview") == Some(&Value::Bool(true))),
+        (
+            Phase::Preview,
+            request.get("teamPreview") == Some(&Value::Bool(true)),
+        ),
         (Phase::Wait, request.get("wait") == Some(&Value::Bool(true))),
-        (Phase::ForceSwitch, request.get("forceSwitch").is_some_and(Value::is_array)),
-        (Phase::Move, request.get("active").is_some_and(Value::is_array)),
+        (
+            Phase::ForceSwitch,
+            request.get("forceSwitch").is_some_and(Value::is_array),
+        ),
+        (
+            Phase::Move,
+            request.get("active").is_some_and(Value::is_array),
+        ),
     ];
     let mut phases = marks.iter().filter(|(_, marked)| *marked).map(|(p, _)| *p);
     let first = phases.next().ok_or("request has no recognisable phase")?;
@@ -317,13 +337,18 @@ fn phase_of(request: &Map<String, Value>) -> Result<Phase, String> {
 }
 
 fn decode(body: &str) -> Result<Decoded, String> {
-    let parsed: Value = serde_json::from_str(body).map_err(|e| format!("request is not JSON: {e}"))?;
+    let parsed: Value =
+        serde_json::from_str(body).map_err(|e| format!("request is not JSON: {e}"))?;
     let root = request_schema();
     check(root, root, &parsed)
         .map_err(|_| "request does not match the engine's request shape".to_owned())?;
     let request = parsed.as_object().ok_or("request is not an object")?;
     let phase = phase_of(request)?;
-    if phase == Phase::Preview && !request.get("maxChosenTeamSize").is_some_and(Value::is_number) {
+    if phase == Phase::Preview
+        && !request
+            .get("maxChosenTeamSize")
+            .is_some_and(Value::is_number)
+    {
         return Err("preview request has no maxChosenTeamSize".to_owned());
     }
     let side = request
@@ -368,7 +393,12 @@ fn request_line(
             ),
         ));
     }
-    Ok(Some(ValidatedRequest::new(token, seat, decoded.phase, decoded.hash)))
+    Ok(Some(ValidatedRequest::new(
+        token,
+        seat,
+        decoded.phase,
+        decoded.hash,
+    )))
 }
 
 fn is_sheet(line: &str) -> bool {
@@ -378,7 +408,8 @@ fn is_sheet(line: &str) -> bool {
 const CLOSED_SHEET: &str = "a closed-sheet format's channel holds a |showteam| line";
 const NO_SIDE: &str = "an open-sheet channel's |showteam| line names no side";
 const SECOND_SHEET: &str = "an open-sheet channel holds a second |showteam| line for one side";
-const NOT_BEFORE_PREVIEW: &str = "an open-sheet channel's |showteam| line is not before Team Preview";
+const NOT_BEFORE_PREVIEW: &str =
+    "an open-sheet channel's |showteam| line is not before Team Preview";
 const PREVIEW_SHEETS: &str =
     "an open-sheet channel's Team Preview request is not preceded by one |showteam| line per side";
 
@@ -414,7 +445,10 @@ fn sheet_binding(lines: &[String], regime: Regime) -> Result<(), String> {
         }
     }
     if let Some(at) = first_request {
-        let body = lines.get(at).and_then(|l| l.strip_prefix(REQUEST)).unwrap_or("");
+        let body = lines
+            .get(at)
+            .and_then(|l| l.strip_prefix(REQUEST))
+            .unwrap_or("");
         let decoded = decode(body)?;
         if decoded.phase == Phase::Preview && counts.iter().filter(|n| **n > 0).count() != 2 {
             return Err(PREVIEW_SHEETS.to_owned());
@@ -535,7 +569,11 @@ impl PlayerStream {
             self.sheet_line(index, line)?;
         }
         if secret_of_opponent(line, self.seat) {
-            return Err(Refusal::new(Rule::V3, Some(index), v3_message(self.seat, line)));
+            return Err(Refusal::new(
+                Rule::V3,
+                Some(index),
+                v3_message(self.seat, line),
+            ));
         }
         let request = request_line(&self.token, self.seat, index, line)?;
         if line == "|start" {
@@ -577,7 +615,13 @@ mod tests {
             },
             "$defs": {"R": {"type": "null"}}
         });
-        assert_eq!(verdict(&schema, &json!({"a": "s", "n": 3, "l": ["x", 1], "c": 2.0, "r": null})), Ok(()));
+        assert_eq!(
+            verdict(
+                &schema,
+                &json!({"a": "s", "n": 3, "l": ["x", 1], "c": 2.0, "r": null})
+            ),
+            Ok(())
+        );
         assert_eq!(verdict(&schema, &json!({"a": true, "n": 5.0})), Ok(()));
         for bad in [
             json!({}),
@@ -617,9 +661,18 @@ mod tests {
             let outcome = verdict(&schema, &value);
             assert_eq!(outcome, Err(SchemaFault::Unsupported), "{schema}");
         }
-        assert_eq!(verdict(&json!({"minimum": "x"}), &json!(3)), Err(SchemaFault::Unsupported));
-        assert_eq!(verdict(&json!({"maximum": "x"}), &json!(3)), Err(SchemaFault::Unsupported));
-        assert_eq!(verdict(&json!({"items": {"pattern": "x"}}), &json!([1])), Err(SchemaFault::Unsupported));
+        assert_eq!(
+            verdict(&json!({"minimum": "x"}), &json!(3)),
+            Err(SchemaFault::Unsupported)
+        );
+        assert_eq!(
+            verdict(&json!({"maximum": "x"}), &json!(3)),
+            Err(SchemaFault::Unsupported)
+        );
+        assert_eq!(
+            verdict(&json!({"items": {"pattern": "x"}}), &json!([1])),
+            Err(SchemaFault::Unsupported)
+        );
     }
 
     #[test]
@@ -645,29 +698,53 @@ mod tests {
         assert!(decode("{nope").is_err());
         assert!(decode(&json!({"wait": true, "side": side, "extra": 1}).to_string()).is_err());
         assert!(decode(&json!({"side": side}).to_string()).is_err());
-        assert!(decode(&json!({"wait": true, "teamPreview": true, "side": side}).to_string()).is_err());
+        assert!(
+            decode(&json!({"wait": true, "teamPreview": true, "side": side}).to_string()).is_err()
+        );
         assert!(decode(&json!({"teamPreview": true, "side": side}).to_string()).is_err());
         assert_eq!(
-            decode(&json!({"teamPreview": true, "maxChosenTeamSize": 4, "side": side}).to_string()).unwrap().phase,
+            decode(&json!({"teamPreview": true, "maxChosenTeamSize": 4, "side": side}).to_string())
+                .unwrap()
+                .phase,
             Phase::Preview
         );
-        assert_eq!(decode(&json!({"forceSwitch": [true], "side": side}).to_string()).unwrap().phase, Phase::ForceSwitch);
-        assert_eq!(decode(&json!({"active": [], "side": side}).to_string()).unwrap().phase, Phase::Move);
+        assert_eq!(
+            decode(&json!({"forceSwitch": [true], "side": side}).to_string())
+                .unwrap()
+                .phase,
+            Phase::ForceSwitch
+        );
+        assert_eq!(
+            decode(&json!({"active": [], "side": side}).to_string())
+                .unwrap()
+                .phase,
+            Phase::Move
+        );
     }
 
     #[test]
     fn a_request_for_the_other_seat_is_a_v4_refusal() {
-        let line = format!("|request|{}", json!({"wait": true, "side": {"name": "n", "id": "p2", "pokemon": []}}));
+        let line = format!(
+            "|request|{}",
+            json!({"wait": true, "side": {"name": "n", "id": "p2", "pokemon": []}})
+        );
         let token = ValidatorToken::issue();
         let refusal = request_line(&token, Seat::P1, 3, &line).unwrap_err();
         assert_eq!((refusal.rule, refusal.line), (Rule::V4, Some(3)));
         assert_eq!(refusal.compared_message(), None);
-        assert!(request_line(&token, Seat::P1, 0, "|move|x").unwrap().is_none());
+        assert!(
+            request_line(&token, Seat::P1, 0, "|move|x")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn rules_and_regimes_have_names() {
-        assert_eq!([Rule::V1, Rule::V2, Rule::V3, Rule::V4].map(Rule::name), ["V1", "V2", "V3", "V4"]);
+        assert_eq!(
+            [Rule::V1, Rule::V2, Rule::V3, Rule::V4].map(Rule::name),
+            ["V1", "V2", "V3", "V4"]
+        );
         assert_eq!(Regime::parse("closed"), Some(Regime::Closed));
         assert_eq!(Regime::parse("open"), Some(Regime::Open));
         assert_eq!(Regime::parse("x"), None);
@@ -677,7 +754,8 @@ mod tests {
     fn the_envelope_is_the_player_channel_log() {
         let good = json!({"schema_version": 1, "data_class": "synthetic", "player": "p2", "lines": ["|a"]});
         assert_eq!(envelope(&good).unwrap(), (Seat::P2, vec!["|a".to_owned()]));
-        let bad = json!({"schema_version": 1, "data_class": "synthetic", "player": "p2", "lines": [1]});
+        let bad =
+            json!({"schema_version": 1, "data_class": "synthetic", "player": "p2", "lines": [1]});
         assert_eq!(envelope(&bad).unwrap_err().rule, Rule::V1);
         assert_eq!(envelope(&json!(null)).unwrap_err().compared_message(), None);
     }
@@ -685,7 +763,10 @@ mod tests {
     #[test]
     fn the_streaming_open_regime_decides_sheets_at_the_first_request() {
         let sheet = |side: &str| format!("|showteam|{side}|x");
-        let preview = format!("|request|{}", json!({"teamPreview": true, "maxChosenTeamSize": 4, "side": {"name": "n", "id": "p1", "pokemon": []}}));
+        let preview = format!(
+            "|request|{}",
+            json!({"teamPreview": true, "maxChosenTeamSize": 4, "side": {"name": "n", "id": "p1", "pokemon": []}})
+        );
         let mut ok = PlayerStream::new(Seat::P1, Regime::Open);
         ok.feed(&sheet("p1")).unwrap();
         ok.feed(&sheet("p2")).unwrap();
@@ -698,10 +779,19 @@ mod tests {
         assert_eq!(late.feed(&sheet("p1")).unwrap_err().rule, Rule::V2);
         let mut twice = PlayerStream::new(Seat::P1, Regime::Open);
         twice.feed(&sheet("p1")).unwrap();
-        assert_eq!(twice.feed(&sheet("p1")).unwrap_err().compared_message(), Some(SECOND_SHEET));
+        assert_eq!(
+            twice.feed(&sheet("p1")).unwrap_err().compared_message(),
+            Some(SECOND_SHEET)
+        );
         let mut nameless = PlayerStream::new(Seat::P1, Regime::Open);
-        assert_eq!(nameless.feed("|showteam").unwrap_err().compared_message(), Some(NO_SIDE));
+        assert_eq!(
+            nameless.feed("|showteam").unwrap_err().compared_message(),
+            Some(NO_SIDE)
+        );
         let mut closed = PlayerStream::new(Seat::P1, Regime::Closed);
-        assert_eq!(closed.feed(&sheet("p1")).unwrap_err().compared_message(), Some(CLOSED_SHEET));
+        assert_eq!(
+            closed.feed(&sheet("p1")).unwrap_err().compared_message(),
+            Some(CLOSED_SHEET)
+        );
     }
 }

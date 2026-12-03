@@ -76,7 +76,12 @@ pub struct ValidatedRequest {
 impl ValidatedRequest {
     /// A request the std validator decoded and checked against the engine-mirror schema.
     #[must_use]
-    pub const fn new(_token: &ValidatorToken, seat: Seat, phase: Phase, request_hash: [u8; 32]) -> Self {
+    pub const fn new(
+        _token: &ValidatorToken,
+        seat: Seat,
+        phase: Phase,
+        request_hash: [u8; 32],
+    ) -> Self {
         ValidatedRequest {
             seat,
             phase,
@@ -134,20 +139,14 @@ impl<'a, L: AsRef<str>> PlayerView<'a, L> {
 const fn js_space(c: char) -> bool {
     matches!(
         c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
     )
 }
 
@@ -245,7 +244,9 @@ mod tests {
 
     #[test]
     fn the_javascript_whitespace_set() {
-        for c in ['\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{2003}', '\u{feff}'] {
+        for c in [
+            '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{2003}', '\u{feff}',
+        ] {
             assert!(js_space(c));
         }
         assert!(!js_space('\u{85}'));

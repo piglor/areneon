@@ -24,7 +24,8 @@ fn root() -> PathBuf {
 
 fn cases() -> Vec<Value> {
     let text =
-        fs::read_to_string(root().join("fixtures/native-observation/player-view/cases.json")).unwrap();
+        fs::read_to_string(root().join("fixtures/native-observation/player-view/cases.json"))
+            .unwrap();
     let doc: Value = serde_json::from_str(&text).unwrap();
     doc["cases"].as_array().unwrap().clone()
 }
@@ -71,13 +72,25 @@ fn batch_equals_typescript_on_every_case() {
                 .iter()
                 .map(|h| h.as_str().unwrap())
                 .collect();
-            let have: Vec<String> = channel.requests().iter().map(|r| hex(r.request_hash())).collect();
+            let have: Vec<String> = channel
+                .requests()
+                .iter()
+                .map(|r| hex(r.request_hash()))
+                .collect();
             assert_eq!(have, want, "{id}: request hashes");
-            assert_eq!(channel.view().lines().len(), log["lines"].as_array().unwrap().len(), "{id}");
+            assert_eq!(
+                channel.view().lines().len(),
+                log["lines"].as_array().unwrap().len(),
+                "{id}"
+            );
             continue;
         }
         let refusal = got.expect_err(id);
-        assert_eq!(refusal.rule.name(), expected["rule"].as_str().unwrap(), "{id}: rule");
+        assert_eq!(
+            refusal.rule.name(),
+            expected["rule"].as_str().unwrap(),
+            "{id}: rule"
+        );
         assert_eq!(
             refusal.line.map(|n| u64::try_from(n).unwrap()),
             expected["line"].as_u64(),
@@ -87,7 +100,11 @@ fn batch_equals_typescript_on_every_case() {
             Some(message) => {
                 assert_eq!(refusal.compared_message(), Some(message), "{id}: message");
             }
-            None => assert_eq!(refusal.compared_message(), None, "{id}: no compared message"),
+            None => assert_eq!(
+                refusal.compared_message(),
+                None,
+                "{id}: no compared message"
+            ),
         }
     }
 }
@@ -119,7 +136,8 @@ fn every_committed_channel_is_accepted_both_ways() {
         if file.kind != Kind::Channels {
             continue;
         }
-        let doc: Value = serde_json::from_str(&fs::read_to_string(root().join(&file.path)).unwrap()).unwrap();
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(root().join(&file.path)).unwrap()).unwrap();
         for player in ["p1", "p2"] {
             let log = &doc["channels"][player];
             let channel = ValidatedChannel::validate(log, Regime::Closed)
@@ -131,7 +149,12 @@ fn every_committed_channel_is_accepted_both_ways() {
                 .filter(|l| l.as_str().unwrap().starts_with("|request|"))
                 .count();
             assert_eq!(channel.requests().len(), requests, "{} {player}", file.path);
-            assert_eq!(stream(log, Regime::Closed).unwrap(), requests, "{} {player}", file.path);
+            assert_eq!(
+                stream(log, Regime::Closed).unwrap(),
+                requests,
+                "{} {player}",
+                file.path
+            );
             seen += 1;
         }
     }
@@ -141,7 +164,11 @@ fn every_committed_channel_is_accepted_both_ways() {
 #[test]
 fn only_the_validator_issues_the_token() {
     let mut issuers = Vec::new();
-    for dir in ["crates/areneon-observe-core/src", "crates/areneon-observe/src", "crates/areneon-loop/src"] {
+    for dir in [
+        "crates/areneon-observe-core/src",
+        "crates/areneon-observe/src",
+        "crates/areneon-loop/src",
+    ] {
         for entry in fs::read_dir(root().join(dir)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "rs") {
