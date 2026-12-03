@@ -19,7 +19,12 @@
 
 pub mod capacity;
 pub mod error;
+pub mod fixed;
+pub mod json;
+pub mod line;
 pub mod player_view;
+pub mod refusal;
+pub mod session;
 pub mod stub;
 pub mod view;
 
