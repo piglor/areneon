@@ -509,6 +509,18 @@ fn a_file_that_is_not_what_the_cache_wrote_is_refused_with_fixed_words() {
         refuse(format!("{}\n{}\n", lines[0], "{\"a\":1}")),
         "an entry is exactly h, key, outcome and set"
     );
+}
+
+#[test]
+fn an_entry_that_is_not_what_the_cache_wrote_is_refused_with_fixed_words() {
+    let (root, file, lines) = persisted("entry");
+    let refuse = |content: String| {
+        fs::write(&file, content).unwrap();
+        match reopen(&root) {
+            Err(LegalityError::Store(words)) => words,
+            other => panic!("expected a store refusal, got {:?}", other.map(|c| c.len())),
+        }
+    };
     let entry: Value = serde_json::from_str(&lines[1]).unwrap();
     let mut no_key = entry.clone();
     no_key.as_object_mut().unwrap().remove("key");
