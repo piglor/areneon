@@ -349,12 +349,12 @@ mod tests {
         ));
         let twelve = vec![one; 12].join("]");
         assert_eq!(parse_sheet(&twelve, &vocab()).unwrap().len(), 12);
-        let nine = entry(4, &vec!["m01"; 9].join(","));
+        let nine = entry(4, &["m01"; 9].join(","));
         assert!(matches!(
             parse_sheet(&nine, &vocab()),
             Err(Fail::Cap(Field::Moves))
         ));
-        let eight = entry(4, &vec!["m01"; 8].join(","));
+        let eight = entry(4, &["m01"; 8].join(","));
         assert_eq!(parse_sheet(&eight, &vocab()).unwrap().len(), 1);
     }
 }

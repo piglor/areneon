@@ -1678,10 +1678,8 @@ impl<'a> Reducer<'a> {
         let shift = |held: usize| if held > index { held - 1 } else { held };
         let side = self.side_mut(s)?;
         side.roster.remove_at(index);
-        for slot in &mut side.slots {
-            if let Some(held) = slot {
-                *held = shift(*held);
-            }
+        for held in side.slots.iter_mut().flatten() {
+            *held = shift(*held);
         }
         if let Some(row) = self.disguise.get_mut(s) {
             for disguise in row.iter_mut().flatten() {
