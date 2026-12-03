@@ -1169,21 +1169,21 @@ mod tests {
     fn a_seat_reads_one_channel_forward_and_only_to_a_request() {
         on_a_worker(|| {
             let tables = tables();
-            let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+            let mut reader = SeatReader::new(tables, Seat::P1).expect("reader");
             let mut channel =
                 SeatChannel::open(Seat::P1, areneon_observe::player_view::Regime::Closed);
             channel.push("|player|p1|Ann|1|").expect("a line");
             assert!(matches!(
-                reader.observe(&tables, &channel, 1),
+                reader.observe(tables, &channel, 1),
                 Err(ObservedError::Reader(_))
             ));
             assert!(matches!(
-                reader.observe(&tables, &channel, 9),
+                reader.observe(tables, &channel, 9),
                 Err(ObservedError::Reader(_))
             ));
             let _ = reader.fed();
             assert!(matches!(
-                reader.observe(&tables, &channel, 0),
+                reader.observe(tables, &channel, 0),
                 Err(ObservedError::Reader(_))
             ));
         });
@@ -1193,10 +1193,10 @@ mod tests {
     fn lines_that_name_a_prototype_member_are_refused_before_reading() {
         on_a_worker(|| {
             let tables = tables();
-            let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+            let mut reader = SeatReader::new(tables, Seat::P1).expect("reader");
             assert!(
                 reader
-                    .feed_line(&tables, "|player|p1|constructor|1|")
+                    .feed_line(tables, "|player|p1|constructor|1|")
                     .is_err()
             );
         });
@@ -1205,11 +1205,11 @@ mod tests {
     #[test]
     fn requests_of_the_wrong_shape_are_defects_and_conditions_are_read_as_the_request_has_them() {
         let tables = tables();
-        assert!(active_moves(&tables, &json!({})).is_err());
-        assert!(active_moves(&tables, &json!({"active": [{}]})).is_err());
-        assert!(active_moves(&tables, &json!({"active": [{"moves": [{}]}]})).is_err());
+        assert!(active_moves(tables, &json!({})).is_err());
+        assert!(active_moves(tables, &json!({"active": [{}]})).is_err());
+        assert!(active_moves(tables, &json!({"active": [{"moves": [{}]}]})).is_err());
         let moves = active_moves(
-            &tables,
+            tables,
             &json!({"active": [{"moves": [{"id": "protect"}, {"id": "flamethrower", "target": "normal"}]}]}),
         )
         .expect("moves");
@@ -1236,7 +1236,7 @@ mod tests {
         let team = [json!({"name": "Ann", "species": "Pikachu"})];
         let bad = |request: Value| {
             let observation = observation(state.clone(), request);
-            with_view(&tables, &observation, &team, |view| view.own().is_err())
+            with_view(tables, &observation, &team, |view| view.own().is_err())
         };
         assert!(bad(json!({})));
         assert!(bad(json!({"active": [{}], "side": {"pokemon": []}})));
@@ -1262,7 +1262,7 @@ mod tests {
                 shown.clone(),
                 json!({"active": [{}], "side": {"pokemon": [pokemon]}}),
             );
-            assert!(with_view(&tables, &observation, &team, |view| view
+            assert!(with_view(tables, &observation, &team, |view| view
                 .own()
                 .is_err()));
         }
@@ -1285,7 +1285,7 @@ mod tests {
             "field_conditions": ["trickroom", "electricterrain"]
         });
         let observation = observation(state, json!({}));
-        with_view(&tables, &observation, &[], |view| {
+        with_view(tables, &observation, &[], |view| {
             let foes = view.foe_slots();
             assert_eq!(foes.len(), 3);
             assert!(
@@ -1313,7 +1313,7 @@ mod tests {
             );
         });
         let calm = observation_of_nothing();
-        with_view(&tables, &calm, &[], |view| {
+        with_view(tables, &calm, &[], |view| {
             assert!(view.foe_slots().is_empty());
             let field = view.field(true);
             assert!(field.weather.is_none() && field.terrain.is_none() && !field.trick_room);
@@ -1339,7 +1339,7 @@ mod tests {
             cache: &mut cache,
             source: &mut source,
         });
-        let mut assumer = ObservedAssumer::new(&tables, &observation, &legality);
+        let mut assumer = ObservedAssumer::new(tables, &observation, &legality);
         assert!(matches!(assumer.assume(0, &[]), Err(AssumeFail::Defect(_))));
     }
 

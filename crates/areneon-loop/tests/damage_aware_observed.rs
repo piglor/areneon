@@ -345,7 +345,7 @@ fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
             // and only the queries differ
             let leaked = play(
                 &fixture,
-                &tables,
+                tables,
                 game,
                 &game["team"],
                 Some(&game["opponent_team"]),
