@@ -157,9 +157,7 @@ const fn index_error<T>() -> Res<T> {
 fn no_state(kind: &str) -> Option<(usize, Option<usize>)> {
     Some(match kind {
         "" | "upkeep" | "-center" | "-combine" | "-nothing" | "-ohko" => (0, Some(0)),
-        "gen" | "rule" | "-crit" | "-fieldactivate" | "-mustrecharge" | "-zbroken" => {
-            (1, Some(1))
-        }
+        "gen" | "rule" | "-crit" | "-fieldactivate" | "-mustrecharge" | "-zbroken" => (1, Some(1)),
         "rated" => (0, Some(1)),
         "uhtml" | "uhtmlchange" | "-hint" | "-message" => (1, None),
         "cant" | "-prepare" => (2, Some(3)),
@@ -209,7 +207,9 @@ impl<'a> Reducer<'a> {
         }
         let seat = usize::from(player == "p2");
         let history = match vocab.history {
-            Some(data) => Some(HistoryReader::new(seat, data).map_err(|_| Fail::Unsupported(INTERNAL))?),
+            Some(data) => {
+                Some(HistoryReader::new(seat, data).map_err(|_| Fail::Unsupported(INTERNAL))?)
+            }
             None => None,
         };
         let mut own = Side::new(player);
@@ -250,7 +250,10 @@ impl<'a> Reducer<'a> {
 
     fn own_mon(vocab: &Vocab<'_>, set: &TeamSet<'_>) -> Res<Mon> {
         let lacks = |key: &str| -> Res<()> {
-            refuse(Class::Malformed, format_args!("own team set lacks {}", Repr(key)))
+            refuse(
+                Class::Malformed,
+                format_args!("own team set lacks {}", Repr(key)),
+            )
         };
         let Some(species) = set.species else {
             return lacks("species").map(|()| Mon::default());
@@ -423,7 +426,10 @@ impl<'a> Reducer<'a> {
     fn parse_hp(&self, text: &str, own: bool) -> Res<(i64, Option<i64>, Option<Id>)> {
         let (number, status) = text.split_once(' ').unwrap_or((text, ""));
         let not_an_hp = || -> Res<(i64, Option<i64>, Option<Id>)> {
-            refuse(Class::Malformed, format_args!("{} is not an HP", Repr(text)))
+            refuse(
+                Class::Malformed,
+                format_args!("{} is not an HP", Repr(text)),
+            )
         };
         let Some((num, den, colour)) = hp_number(number)? else {
             return not_an_hp();
@@ -452,10 +458,7 @@ impl<'a> Reducer<'a> {
             if own || !allowed.contains(colour) {
                 return refuse(
                     Class::Malformed,
-                    format_args!(
-                        "{} has a colour class an HP cannot carry",
-                        Repr(text)
-                    ),
+                    format_args!("{} has a colour class an HP cannot carry", Repr(text)),
                 );
             }
         }
@@ -606,7 +609,8 @@ impl<'a> Reducer<'a> {
             Err(_) => None,
         };
         if let Some(history) = self.history.as_mut() {
-            let mut lists: [FixedVec<&str, 16>; 3] = [FixedVec::new(), FixedVec::new(), FixedVec::new()];
+            let mut lists: [FixedVec<&str, 16>; 3] =
+                [FixedVec::new(), FixedVec::new(), FixedVec::new()];
             let mut present = [false; 3];
             if let Some(body) = moves {
                 for (index, active) in body.actives.iter().enumerate().take(3) {
@@ -804,7 +808,11 @@ impl<'a> Reducer<'a> {
         let mon = Mon {
             own: false,
             base_species: details.base_species,
-            species: if details.hidden { None } else { Some(details.species) },
+            species: if details.hidden {
+                None
+            } else {
+                Some(details.species)
+            },
             level: Some(details.level),
             gender: Self::gender_of(details.gender)?,
             shiny: details.shiny,
@@ -878,12 +886,13 @@ impl<'a> Reducer<'a> {
         };
         let turn = self.state.turn;
         let succeeded = self.mon(r)?.recent.stall_turn == Some(turn);
-        let guarded = self.vocab.ally_side_moves.contains(&self.stalling_move.as_str())
-            && self
-                .guards
-                .as_slice()
-                .iter()
-                .any(|(side, id)| usize::from(*side) == self.stalling_side && *id == self.stalling_move);
+        let guarded = self
+            .vocab
+            .ally_side_moves
+            .contains(&self.stalling_move.as_str())
+            && self.guards.as_slice().iter().any(|(side, id)| {
+                usize::from(*side) == self.stalling_side && *id == self.stalling_move
+            });
         if succeeded || guarded {
             self.stall_succeeded(r)?;
             self.stalling = None;
@@ -921,7 +930,12 @@ impl<'a> Reducer<'a> {
                 let shown = to_id(p.arg(1).strip_prefix("move: ").unwrap_or(p.arg(1)))?;
                 if has(self.vocab.ally_side_moves, shown.as_str()) {
                     let entry = (u8::try_from(s).unwrap_or(0), shown);
-                    if !self.guards.as_slice().iter().any(|g| g.0 == entry.0 && g.1 == entry.1) {
+                    if !self
+                        .guards
+                        .as_slice()
+                        .iter()
+                        .any(|g| g.0 == entry.0 && g.1 == entry.1)
+                    {
                         push(&mut self.guards, Field::Flags, entry)?;
                     }
                 }
@@ -961,7 +975,11 @@ impl<'a> Reducer<'a> {
         self.require_stall_outcome()?;
         for (label, s) in [("own", 0), ("opponent", 1)] {
             let side = self.side(s)?;
-            if side.username.as_ref().is_some_and(|name| name.as_str() == p.arg(0)) {
+            if side
+                .username
+                .as_ref()
+                .is_some_and(|name| name.as_str() == p.arg(0))
+            {
                 self.state.winner = Some(label);
                 return Ok(());
             }
@@ -1020,7 +1038,13 @@ impl<'a> Reducer<'a> {
         }
         if kind != ReqKind::Preview {
             let held = listed;
-            for (index, mon) in self.side_mut(0)?.roster.as_mut_slice().iter_mut().enumerate() {
+            for (index, mon) in self
+                .side_mut(0)?
+                .roster
+                .as_mut_slice()
+                .iter_mut()
+                .enumerate()
+            {
                 mon.brought = Some(held.as_slice().contains(&index));
             }
         }
@@ -1125,7 +1149,11 @@ impl<'a> Reducer<'a> {
         let ability = vocab.ability(Self::entry_ability(entry))?;
         let mut stats: FixedVec<(FixedStr<24>, i64), STATS> = FixedVec::new();
         for (key, value) in entry.stats {
-            push(&mut stats, Field::Stats, (put::<24>(key, Field::Stats)?, *value))?;
+            push(
+                &mut stats,
+                Field::Stats,
+                (put::<24>(key, Field::Stats)?, *value),
+            )?;
         }
         let mut moves: FixedVec<Id, MOVES> = FixedVec::new();
         for name in entry.moves {
@@ -1283,12 +1311,15 @@ impl<'a> Reducer<'a> {
     /// `_passed`: what the outgoing Pokemon hands over on a Baton Pass or Shed Tail switch.
     fn passed(&self, cause: &str, out: MonRef) -> Res<Passed> {
         let from = self.mon(out)?;
-        let kept: FixedVec<Id, VOLATILES> =
-            self.vocab.passed_volatiles(cause, from.volatiles.as_slice())?;
+        let kept: FixedVec<Id, VOLATILES> = self
+            .vocab
+            .passed_volatiles(cause, from.volatiles.as_slice())?;
         let mut derived: FixedVec<(Id, Id), DERIVED> = FixedVec::new();
         for (base, suffix) in from.derived.as_slice() {
             let mut joined = Id::new();
-            if joined.write_str(base.as_str()).is_err() || joined.write_str(suffix.as_str()).is_err() {
+            if joined.write_str(base.as_str()).is_err()
+                || joined.write_str(suffix.as_str()).is_err()
+            {
                 return cap(Field::Id);
             }
             if kept.as_slice().contains(&joined) {
@@ -1303,7 +1334,11 @@ impl<'a> Reducer<'a> {
             false
         };
         Ok(Passed {
-            boosts: if cause == "batonpass" { from.boosts } else { [0; 7] },
+            boosts: if cause == "batonpass" {
+                from.boosts
+            } else {
+                [0; 7]
+            },
             volatiles: kept,
             ability_suppressed: suppressed,
             derived,
@@ -1353,7 +1388,11 @@ impl<'a> Reducer<'a> {
             );
         };
         let held = self.side(s)?.slot(letter).is_some();
-        let shown_here = self.shown.get(s).and_then(|row| row.get(letter)).and_then(Option::as_ref);
+        let shown_here = self
+            .shown
+            .get(s)
+            .and_then(|row| row.get(letter))
+            .and_then(Option::as_ref);
         if !held || !shown_here.is_some_and(|n| n.as_str() == name) {
             return refuse(
                 Class::Malformed,
@@ -1712,9 +1751,17 @@ impl<'a> Reducer<'a> {
             self.state.terrain = Some(found);
             return Ok(());
         }
-        add_id(&mut self.state.field_conditions, Field::FieldConditions, found)?;
+        add_id(
+            &mut self.state.field_conditions,
+            Field::FieldConditions,
+            found,
+        )?;
         if counter_get(self.state.field_started.as_slice(), found.as_str()).is_none() {
-            push(&mut self.state.field_started, Field::FieldConditions, (found, turn))?;
+            push(
+                &mut self.state.field_started,
+                Field::FieldConditions,
+                (found, turn),
+            )?;
         }
         Ok(())
     }
@@ -1756,7 +1803,11 @@ impl<'a> Reducer<'a> {
         let turn = self.state.turn;
         let side = self.side_mut(s)?;
         if counter_get(side.condition_started.as_slice(), found.as_str()).is_none() {
-            push(&mut side.condition_started, Field::SideConditions, (found, turn))?;
+            push(
+                &mut side.condition_started,
+                Field::SideConditions,
+                (found, turn),
+            )?;
         }
         let layers = counter_get(side.conditions.as_slice(), found.as_str()).unwrap_or(0) + 1;
         put_counter(&mut side.conditions, Field::SideConditions, found, layers)
@@ -1816,7 +1867,10 @@ impl<'a> Reducer<'a> {
         let base = self.vocab.resolve_volatile(found, None)?;
         if start && base.as_str() != found && found.starts_with(base.as_str()) {
             let suffix = found.get(base.len()..).unwrap_or("");
-            return Ok(Some((base, put::<{ super::text::ID_BYTES }>(suffix, Field::Id)?)));
+            return Ok(Some((
+                base,
+                put::<{ super::text::ID_BYTES }>(suffix, Field::Id)?,
+            )));
         }
         Ok(None)
     }
@@ -1943,9 +1997,13 @@ impl<'a> Reducer<'a> {
             }
         }
         w.key("opponent")?;
-        self.side(1).map_err(|_| StateError::Write(WriteError::State))?.write(w, self.state.turn)?;
+        self.side(1)
+            .map_err(|_| StateError::Write(WriteError::State))?
+            .write(w, self.state.turn)?;
         w.key("own")?;
-        self.side(0).map_err(|_| StateError::Write(WriteError::State))?.write(w, self.state.turn)?;
+        self.side(0)
+            .map_err(|_| StateError::Write(WriteError::State))?
+            .write(w, self.state.turn)?;
         self.state.write_tail(w)?;
         w.end_object()?;
         Ok(())
@@ -1961,7 +2019,12 @@ struct Passed {
 }
 
 fn put_derived(mon: &mut Mon, base: Id, suffix: Id) -> Res {
-    if let Some(entry) = mon.derived.as_mut_slice().iter_mut().find(|(k, _)| *k == base) {
+    if let Some(entry) = mon
+        .derived
+        .as_mut_slice()
+        .iter_mut()
+        .find(|(k, _)| *k == base)
+    {
         entry.1 = suffix;
         return Ok(());
     }

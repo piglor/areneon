@@ -357,15 +357,52 @@ pub struct Parsed<'a> {
 
 /// The display-only tags of the wire protocol (`KNOWN_TAGS`).
 const KNOWN_TAGS: [&str; 33] = [
-    "identify", "from", "of", "spread", "miss", "still", "silent", "anim", "upkeep", "eat", "msg",
-    "weak", "weaken", "wisher", "persistent", "fail", "notarget", "damage", "consumed", "interrupt",
-    "partiallytrapped", "move", "ability", "forme", "ohko", "heavy", "broken", "fatigue",
-    "premajor", "source", "fromitem", "unidentified", "ruleid",
+    "identify",
+    "from",
+    "of",
+    "spread",
+    "miss",
+    "still",
+    "silent",
+    "anim",
+    "upkeep",
+    "eat",
+    "msg",
+    "weak",
+    "weaken",
+    "wisher",
+    "persistent",
+    "fail",
+    "notarget",
+    "damage",
+    "consumed",
+    "interrupt",
+    "partiallytrapped",
+    "move",
+    "ability",
+    "forme",
+    "ohko",
+    "heavy",
+    "broken",
+    "fatigue",
+    "premajor",
+    "source",
+    "fromitem",
+    "unidentified",
+    "ruleid",
 ];
 /// The tags the engine appends once per call: the last value is kept.
 const REPEATABLE_TAGS: [&str; 1] = ["spread"];
 /// Lines whose text may hold prose: no tag parsing.
-const FREE_TEXT: [&str; 7] = ["uhtml", "uhtmlchange", "-message", "-hint", "rule", "tier", "error"];
+const FREE_TEXT: [&str; 7] = [
+    "uhtml",
+    "uhtmlchange",
+    "-message",
+    "-hint",
+    "rule",
+    "tier",
+    "error",
+];
 
 impl<'a> Parsed<'a> {
     /// Split `raw`.
@@ -439,12 +476,7 @@ impl<'a> Parsed<'a> {
     }
 
     fn set_tag(&mut self, name: &'a str, value: &'a str) -> Res {
-        if let Some(found) = self
-            .tags
-            .as_mut_slice()
-            .iter_mut()
-            .find(|t| t.0 == name)
-        {
+        if let Some(found) = self.tags.as_mut_slice().iter_mut().find(|t| t.0 == name) {
             if !REPEATABLE_TAGS.contains(&name) && (found.1 != value || !value.is_empty()) {
                 return refuse(Class::Malformed, format_args!("duplicate tag [{name}]"));
             }
@@ -545,7 +577,10 @@ mod tests {
 
     #[test]
     fn tags_references_and_prefixes() {
-        assert_eq!(tag("[from] item: Leftovers"), Some(("from", "item: Leftovers")));
+        assert_eq!(
+            tag("[from] item: Leftovers"),
+            Some(("from", "item: Leftovers"))
+        );
         assert_eq!(tag("[still]"), Some(("still", "")));
         assert_eq!(tag("[a1]"), None);
         assert_eq!(tag("[]"), None);
@@ -586,15 +621,24 @@ mod tests {
     fn numbers_follow_the_patterns() {
         assert_eq!(integer("12").unwrap(), 12);
         assert_eq!(integer("-3").unwrap(), -3);
-        assert!(matches!(integer("x"), Err(Fail::Refuse(Class::Malformed, _))));
-        assert!(matches!(integer(""), Err(Fail::Refuse(Class::Malformed, _))));
+        assert!(matches!(
+            integer("x"),
+            Err(Fail::Refuse(Class::Malformed, _))
+        ));
+        assert!(matches!(
+            integer(""),
+            Err(Fail::Refuse(Class::Malformed, _))
+        ));
         assert!(matches!(
             integer("1234567890123456"),
             Err(Fail::Cap(Field::Number))
         ));
         assert_eq!(hp_number("5").unwrap(), Some((5, None, None)));
         assert_eq!(hp_number("5/9").unwrap(), Some((5, Some(9), None)));
-        assert_eq!(hp_number("50/100g").unwrap(), Some((50, Some(100), Some('g'))));
+        assert_eq!(
+            hp_number("50/100g").unwrap(),
+            Some((50, Some(100), Some('g')))
+        );
         assert_eq!(hp_number("5/9x").unwrap(), None);
         assert_eq!(hp_number("5/9gg").unwrap(), None);
         assert_eq!(hp_number("5x").unwrap(), None);
@@ -618,7 +662,10 @@ mod tests {
     #[test]
     fn a_line_splits_into_kind_fields_and_tags() {
         let p = Parsed::parse("|move|p1a: A|Tackle|p2a: B|[spread] p2a|[spread] p2b").unwrap();
-        assert_eq!((p.kind, p.argc(), p.arg(1), p.arg(7)), ("move", 3, "Tackle", ""));
+        assert_eq!(
+            (p.kind, p.argc(), p.arg(1), p.arg(7)),
+            ("move", 3, "Tackle", "")
+        );
         assert_eq!(p.tag("spread"), Some("p2b"));
         assert_eq!(p.tag("from"), None);
         let p = Parsed::parse("|request|{\"a\":\"b|c\"}").unwrap();
@@ -628,7 +675,10 @@ mod tests {
         let p = Parsed::parse("|showteam|p1").unwrap();
         assert_eq!(p.argc(), 1);
         let p = Parsed::parse("|rule|Species Clause: [x]|y").unwrap();
-        assert_eq!((p.argc(), p.free, p.tag("x")), (2, "Species Clause: [x]|y", None));
+        assert_eq!(
+            (p.argc(), p.free, p.tag("x")),
+            (2, "Species Clause: [x]|y", None)
+        );
         let p = Parsed::parse("|").unwrap();
         assert_eq!((p.kind, p.argc()), ("", 0));
         let p = Parsed::parse("|upkeep").unwrap();

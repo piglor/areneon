@@ -373,10 +373,7 @@ impl Mon {
 }
 
 /// A `dict[str, int]` written with its keys sorted.
-fn write_counters<W: Write>(
-    w: &mut JsonWriter<'_, W>,
-    list: &[Counter],
-) -> Result<(), WriteError> {
+fn write_counters<W: Write>(w: &mut JsonWriter<'_, W>, list: &[Counter]) -> Result<(), WriteError> {
     let mut copy: FixedVec<Counter, SIDE_CONDITIONS> = FixedVec::new();
     for entry in list {
         if copy.push(crate::error::Field::Pp, *entry).is_err() {
@@ -471,7 +468,10 @@ impl State {
         let mut elapsed: FixedVec<Counter, FIELD_CONDITIONS> = FixedVec::new();
         for (key, began) in self.field_started.as_slice() {
             if elapsed
-                .push(crate::error::Field::FieldConditions, (*key, self.turn - *began))
+                .push(
+                    crate::error::Field::FieldConditions,
+                    (*key, self.turn - *began),
+                )
                 .is_err()
             {
                 return Err(WriteError::Depth);
@@ -563,7 +563,11 @@ mod tests {
     fn a_default_pokemon_writes_the_reference_keys_in_canonical_order() {
         let mon = Mon::default();
         let text = render(|w| mon.write(w));
-        assert!(text.starts_with("{\"ability\":null,\"ability_suppressed\":false,\"active_slot\":null,"));
+        assert!(
+            text.starts_with(
+                "{\"ability\":null,\"ability_suppressed\":false,\"active_slot\":null,"
+            )
+        );
         assert!(text.contains("\"boosts\":{\"accuracy\":0,\"atk\":0,\"def\":0,\"evasion\":0,\"spa\":0,\"spd\":0,\"spe\":0}"));
         assert!(text.contains("\"hp_fraction\":null"));
         assert!(text.ends_with("\"volatiles\":[]}"));
@@ -586,10 +590,16 @@ mod tests {
         side.slots = [Some(0), None, None];
         side.teamsize = Some(4);
         side.conditions
-            .push(crate::error::Field::SideConditions, (crate::reducer::text::to_id("tailwind").unwrap(), 1))
+            .push(
+                crate::error::Field::SideConditions,
+                (crate::reducer::text::to_id("tailwind").unwrap(), 1),
+            )
             .unwrap();
         side.condition_started
-            .push(crate::error::Field::SideConditions, (crate::reducer::text::to_id("tailwind").unwrap(), 3))
+            .push(
+                crate::error::Field::SideConditions,
+                (crate::reducer::text::to_id("tailwind").unwrap(), 3),
+            )
             .unwrap();
         let text = render(|w| side.write(w, 5));
         assert_eq!(

@@ -260,7 +260,10 @@ mod tests {
             v.item("Nothing"),
             Err(Fail::Refuse(Class::Vocabulary, m)) if m.as_str() == "unknown item 'Nothing'"
         ));
-        assert!(matches!(v.species("zz"), Err(Fail::Refuse(Class::Vocabulary, _))));
+        assert!(matches!(
+            v.species("zz"),
+            Err(Fail::Refuse(Class::Vocabulary, _))
+        ));
         assert!(matches!(
             v.base_species("zz"),
             Err(Fail::Refuse(Class::Vocabulary, _))
@@ -289,7 +292,9 @@ mod tests {
             "fallen"
         );
         assert_eq!(
-            v.resolve_volatile("firespin", Some("move")).unwrap().as_str(),
+            v.resolve_volatile("firespin", Some("move"))
+                .unwrap()
+                .as_str(),
             "firespin"
         );
         assert!(v.resolve_volatile("firespin", Some("item")).is_err());
