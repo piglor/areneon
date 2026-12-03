@@ -308,7 +308,9 @@ def _construction_refusal(
     for at, given in enumerate(team[: ROSTER_CAPACITY + 1]):
         moves = moves_of[at]
         long = isinstance(moves, list) and len(moves) > MOVES_CAPACITY
-        cut = {**given, "moves": moves[: MOVES_CAPACITY + 1]} if long else given
+        cut = given
+        if isinstance(moves, list) and long:
+            cut = {**given, "moves": moves[: MOVES_CAPACITY + 1]}
         try:
             ChannelReducer(player, [cut], vocab)
         except ReducerError as error:
