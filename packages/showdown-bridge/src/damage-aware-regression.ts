@@ -2,7 +2,7 @@
 // For each battle of each corpus (random-play, unavailable, search-fidelity) the actor plays one seat (alternating) against
 // `random-legal`, `pending-first` or itself. Every decision is recorded as the scorer was given it and as the probe answered it
 // (`damage-aware-trace.ts`), with the choice and the actor's counts after it. The Rust port replays the record
-// (`crates/areneon-loop/tests/damage_aware_regression.rs`) and must reproduce every choice and every count. A regression set
+// (the native loop crate's `damage_aware_regression` test) and must reproduce every choice and every count. A regression set
 // only: it is drawn from committed corpora, so it is not admission evidence (ADR-030 rule 7).
 import { join } from "node:path";
 import { damageAwareActor } from "./damage-aware-actor.ts";

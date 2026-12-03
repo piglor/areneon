@@ -1,5 +1,5 @@
 // A recording seam of the damage-aware actor (ADR-032 L4b): what the scorer was given and what every probe answered, per decision.
-// It exists so the native port (`crates/areneon-loop/src/damage_aware.rs`) can be held to this actor's choices and counts on a
+// It exists so the native port (the native loop crate's `damage_aware` module) can be held to this actor's choices and counts on a
 // recorded corpus. It is absent in every real run (an actor built without `trace` calls nothing of it and changes no byte), reads
 // nothing the actor does not already hold and never feeds back into a choice.
 
