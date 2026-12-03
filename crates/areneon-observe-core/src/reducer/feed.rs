@@ -2094,7 +2094,7 @@ mod tests {
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.
     fn vocab(version2: bool, history: bool) -> Vocab<'static> {
-        let mut moves = numbered("m", 20);
+        let mut moves = numbered("m", 30);
         moves.extend(["protect", "tackle", "gastroacid"]);
         let mut conditions = numbered("v", 20);
         conditions.extend(["da", "db", "dc", "dd", "de", "gastroacid", "substitute"]);
@@ -2213,11 +2213,11 @@ mod tests {
             // types of a type change (4)
             let input = lines(["|-start|p2a: O|typechange|fire/grass/ice/rock/water".to_owned()]);
             assert_cap(&v, &input, Field::Volatiles);
-            // side conditions (16) and their start turns
-            let input = lines((1..=17).map(|n| format!("|-sidestart|p1: Al|move: m{n:02}")));
+            // side conditions (23) and their start turns
+            let input = lines((1..=24).map(|n| format!("|-sidestart|p1: Al|move: m{n:02}")));
             assert_cap(&v, &input, Field::SideConditions);
-            // field conditions (8)
-            let input = lines((1..=9).map(|n| format!("|-fieldstart|move: m{n:02}")));
+            // field conditions (9)
+            let input = lines((1..=10).map(|n| format!("|-fieldstart|move: m{n:02}")));
             assert_cap(&v, &input, Field::FieldConditions);
             // the side-condition stalling moves of a turn (8 per game)
             let input = lines((1..=9).map(|n| format!("|-singleturn|p1a: P0|move: qg{n:02}")));

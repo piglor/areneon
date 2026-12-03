@@ -26,9 +26,9 @@ pub const PP: usize = 16;
 /// Entries of a request's `stats` object.
 pub const STATS: usize = 8;
 /// Side conditions held at once.
-pub const SIDE_CONDITIONS: usize = 16;
+pub const SIDE_CONDITIONS: usize = 23;
 /// Field conditions held at once.
-pub const FIELD_CONDITIONS: usize = 8;
+pub const FIELD_CONDITIONS: usize = 9;
 
 /// An id-keyed number (`dict[str, int]`).
 pub type Counter = (Id, i64);

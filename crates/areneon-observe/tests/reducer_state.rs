@@ -25,9 +25,9 @@ use sha2::{Digest, Sha256};
 
 const CASES_DIR: &str = "fixtures/native-observation/reducer-view/cases";
 /// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 107;
+const HAND_WRITTEN_CASES: usize = 110;
 /// The channel keys (`file|seat`) of the hand-written cases: a case names the seats it has.
-const HAND_WRITTEN_CHANNELS: usize = 107;
+const HAND_WRITTEN_CHANNELS: usize = 110;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -184,5 +184,23 @@ fn the_rust_reducer_equals_the_reference_on_every_channel() {
         mismatches.is_empty(),
         "{} mismatches, first: {shown:#?}",
         mismatches.len()
+    );
+}
+
+/// The capacities of the reducer state are the sizes of the pinned engine's condition tables (#1592).
+#[test]
+fn the_capacities_cover_the_engine_condition_tables() {
+    let text = std::fs::read_to_string(
+        root().join("ml/areneon_ml/reducer/data/field-conditions.gen9championsvgc2026regmc.json"),
+    )
+    .unwrap();
+    let table: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        table["side_conditions"].as_array().unwrap().len(),
+        areneon_observe_core::reducer::state::SIDE_CONDITIONS
+    );
+    assert_eq!(
+        table["pseudo_weathers"].as_array().unwrap().len(),
+        areneon_observe_core::reducer::state::FIELD_CONDITIONS
     );
 }
