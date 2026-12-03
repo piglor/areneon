@@ -740,7 +740,7 @@ pub struct ObservedAssumer<'s, 'a> {
 
 impl<'s, 'a> ObservedAssumer<'s, 'a> {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         tables: &'s SeatTables,
         observation: &'s Observation,
         legality: &'s RefCell<Legality<'a>>,
