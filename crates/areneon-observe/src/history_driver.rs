@@ -3,6 +3,8 @@
 //! made by the core's [`HistoryReader`]. The `|request|` JSON is parsed here (the core has no JSON parser) and only the
 //! move ids of each position reach the reader, as `#request` in the reference reads them.
 
+#![allow(clippy::result_large_err)]
+
 use areneon_observe_core::history::{
     FactsError, HistoryData, HistoryReader, SlotCondition, StallCounter,
 };
