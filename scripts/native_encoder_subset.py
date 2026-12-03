@@ -121,6 +121,17 @@ def capacity_field(candidates: Sequence[Any], raw: str | None) -> str | None:
     return None
 
 
+def request_roster_exceeds(raw: str) -> bool:
+    """Whether a ``|request|`` line lists more Pokemon than the Rust reducer's request holds.
+
+    Rust refuses it as the reducer's roster capacity when it reads the line, before any encoder
+    query; the reference reducer has no such bound, so the wrapper states it here.
+    """
+    body = json.loads(raw[len(REQUEST) :])
+    pokemon = body.get("side", {}).get("pokemon", []) if isinstance(body, dict) else []
+    return isinstance(pokemon, list) and len(pokemon) > MAX_REQUEST_POKEMON
+
+
 def _digest(tensor: torch.Tensor) -> dict[str, Any]:
     flat = tensor.contiguous().reshape(-1)
     size = flat.numel() * flat.element_size()
@@ -182,6 +193,8 @@ class Session:
         if why is not None:
             return _unsupported(index, why)["refusal"]  # type: ignore[no-any-return]
         try:
+            if raw.startswith(REQUEST) and request_roster_exceeds(raw):
+                raise CapacityOverflow("roster")
             self._reducer.feed(raw)
         except ReducerError as error:
             return _refusal(index, error, index)["refusal"]  # type: ignore[no-any-return]
