@@ -33,7 +33,8 @@ from areneon_ml.model.encoder import (
 )
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.reducer import ReducerError, Vocabulary
-from areneon_ml.reducer.reducer import ChannelReducer
+
+from scripts.native_reducer_subset import reducer_records
 
 FORMAT = "gen9championsvgc2026regmc"
 
@@ -70,22 +71,6 @@ def _refusal(index: int, error: Exception, line: int | None) -> dict[str, Any]:
         "index": index,
         "refusal": {"class": type(error).__name__, "message": str(error), "line": line},
     }
-
-
-def reducer_records(
-    player: str, lines: list[str], team: list[dict[str, Any]], vocab: Vocabulary
-) -> Iterator[dict[str, Any]]:
-    """The state after every ``|request|`` line and at the end; a refusal ends the stream."""
-    reducer = ChannelReducer(player, team, vocab)
-    for index, raw in enumerate(lines):
-        try:
-            reducer.feed(raw)
-            if raw.startswith("|request|"):
-                yield _record(index, reducer.state.to_dict())
-        except ReducerError as error:
-            yield _refusal(index, error, index)
-            return
-    yield _record(len(lines), reducer.state.to_dict())
 
 
 def _digest(tensor: torch.Tensor) -> dict[str, Any]:
@@ -154,7 +139,7 @@ def answer(job: dict[str, Any]) -> Iterator[dict[str, Any]]:
             raise DriverError("a reducer job names p1 or p2")
         document = _read_json(root / file)
         vocab = Vocabulary.from_engine_data(
-            _read_json(root / "fixtures" / "showdown" / FORMAT / "engine-data.json")
+            _read_json(root / "fixtures" / "showdown" / FORMAT / "engine-data-2.json")
         )
         yield from reducer_records(
             seat, document["channels"][seat]["lines"], document["teams"][seat], vocab

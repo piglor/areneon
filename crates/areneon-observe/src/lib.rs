@@ -23,5 +23,6 @@ pub mod identity;
 pub mod jcs;
 pub mod player_view;
 pub mod public_driver;
+pub mod reducer_driver;
 pub mod references;
 pub mod world_driver;

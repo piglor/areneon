@@ -42,7 +42,7 @@ impl OwnedData {
         Ok(data)
     }
 
-    fn strings(&self, key: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn strings(&self, key: &str) -> Result<Vec<String>, String> {
         let list = self
             .value
             .get(key)
@@ -202,7 +202,7 @@ impl Record {
     }
 }
 
-fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
+pub(crate) fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
     let value =
         json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
     Record {
@@ -291,6 +291,7 @@ pub struct RustDriver {
     data: OwnedData,
     world: crate::world_driver::OwnedWorldData,
     public: crate::public_driver::OwnedPublicData,
+    reducer: std::sync::OnceLock<Result<crate::reducer_driver::ReducerData, String>>,
 }
 
 /// Where the gate's engine data lives, relative to the repository root.
@@ -318,6 +319,7 @@ impl RustDriver {
             data: OwnedData::new(value)?,
             world: crate::world_driver::OwnedWorldData::new(world_value)?,
             public: crate::public_driver::OwnedPublicData::new(&public_value)?,
+            reducer: std::sync::OnceLock::new(),
         })
     }
 }
@@ -352,13 +354,29 @@ impl crate::harness::Driver for RustDriver {
 
     fn run(&self, job: &crate::harness::Job) -> Result<String, crate::harness::HarnessError> {
         use areneon_observe_core::View;
+        let driver = |why: String| crate::harness::HarnessError::Driver(why);
+        if job.view == View::Reducer && job.corpus != "reduced" {
+            let data = self
+                .reducer
+                .get_or_init(|| crate::reducer_driver::ReducerData::load(&self.root))
+                .as_ref()
+                .map_err(|why| driver(why.clone()))?;
+            let records = data
+                .file_records(&self.root.join(&job.file), &job.seat)
+                .map_err(driver)?;
+            let mut out = String::new();
+            for record in records {
+                out.push_str(&record.jcs);
+                out.push('\n');
+            }
+            return Ok(out);
+        }
         if job.view != View::HistoryFacts
             && job.view != View::WorldFacts
             && job.view != View::Public
         {
             return crate::harness::StubDriver.run(job);
         }
-        let driver = |why: String| crate::harness::HarnessError::Driver(why);
         if job.view == View::Public {
             let records = crate::public_driver::file_records(
                 &self.root.join(&job.file),
@@ -557,9 +575,20 @@ mod tests {
             driver.run(&job(View::Public, "p2")),
             Err(HarnessError::Driver(_))
         ));
+        // a golden reducer file is not ported; a channel needs the reducer data, which the scratch root lacks
+        let golden = Job {
+            view: View::Reducer,
+            corpus: "reduced".to_owned(),
+            file: "battle.json".to_owned(),
+            seat: "-".to_owned(),
+        };
+        assert!(matches!(
+            driver.run(&golden),
+            Err(HarnessError::NotPorted(View::Reducer))
+        ));
         assert!(matches!(
             driver.run(&job(View::Reducer, "p1")),
-            Err(HarnessError::NotPorted(View::Reducer))
+            Err(HarnessError::Driver(_))
         ));
         assert!(matches!(
             driver.run(&job(View::HistoryFacts, "p2")),
