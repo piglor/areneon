@@ -2360,7 +2360,12 @@ mod tests {
 
     #[test]
     fn repeated_side_guard_lines_count_once_like_the_references_set() {
-        let mut lines = std::vec!["|switch|p1a: A|x", "|switch|p2a: B|y", "|turn|1", "|move|p1a: A|Quick Guard|p1a: A"];
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Quick Guard|p1a: A"
+        ];
         for _ in 0..(GUARDS + 4) {
             lines.push("|-singleturn|p1a: A|Quick Guard");
         }

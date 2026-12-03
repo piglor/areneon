@@ -203,7 +203,8 @@ impl Record {
 }
 
 fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
-    let value = json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
+    let value =
+        json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
     Record {
         index,
         jcs: crate::jcs::canonicalize(&value).unwrap_or_default(),
