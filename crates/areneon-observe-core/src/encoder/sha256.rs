@@ -88,6 +88,7 @@ fn at(words: &[u32], index: usize) -> u32 {
 
 /// The first four bytes of SHA-256 of `text` as a big-endian integer, or `None` past [`MAX_BYTES`] bytes.
 #[must_use]
+#[allow(clippy::many_single_char_names)] // the FIPS 180-4 working variables
 pub fn first4(text: &str) -> Option<u32> {
     let bytes = text.as_bytes();
     if bytes.len() > MAX_BYTES {

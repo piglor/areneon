@@ -791,19 +791,19 @@ impl<'a> Encoder<'a> {
             },
         };
         let base = species(vocab, mon.base_species.as_str())?;
-        let species_now = match named(&mon.species) {
+        let species_now = match named(mon.species.as_ref()) {
             Some(id) => species(vocab, id.as_str())?,
             None => UNKNOWN,
         };
-        let temp = match named(&mon.temp_species) {
+        let temp = match named(mon.temp_species.as_ref()) {
             Some(id) => species(vocab, id.as_str())?,
             None => NONE,
         };
-        let stone = match named(&mon.mega_stone) {
+        let stone = match named(mon.mega_stone.as_ref()) {
             Some(id) => lookup("item", vocab.items, id.as_str())?,
             None => NONE,
         };
-        let status = match named(&mon.status) {
+        let status = match named(mon.status.as_ref()) {
             Some(id) => lookup("status", vocab.statuses, id.as_str())?,
             None => NONE,
         };
@@ -827,7 +827,7 @@ impl<'a> Encoder<'a> {
         Ok(())
     }
 
-    fn mon_num(&self, mon: &Mon, turn: i64, row: &mut [f32]) -> Res {
+    fn mon_num(&self, mon: &Mon, _turn: i64, row: &mut [f32]) -> Res {
         let config = &self.config;
         row.fill(0.0);
         let fraction = match (mon.hp_num, mon.hp_den) {
@@ -902,8 +902,8 @@ impl<'a> Encoder<'a> {
 }
 
 /// An id that is present and not empty (Python truthiness of `mon.species` and the like).
-fn named(id: &Option<Id>) -> Option<&Id> {
-    id.as_ref().filter(|s| !s.as_str().is_empty())
+fn named(id: Option<&Id>) -> Option<&Id> {
+    id.filter(|s| !s.as_str().is_empty())
 }
 
 fn species(vocab: &Vocab<'_>, id: &str) -> Res<i64> {
