@@ -197,7 +197,7 @@ mod tests {
         let mut s: FixedStr<8> = FixedStr::default();
         write!(s, "ab{}", 12).unwrap();
         assert_eq!((s.as_str(), s.len(), s.is_empty()), ("ab12", 4, false));
-        assert!(write!(s, "{}", "toolong!").is_err());
+        assert!(write!(s, "toolong!").is_err());
         assert_eq!(s.as_str(), "ab12");
         s.write_str("cdef").unwrap();
         assert!(s.write_str("g").is_err());

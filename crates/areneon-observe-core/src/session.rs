@@ -1,6 +1,8 @@
 //! The incremental reader session (ADR-033 section 3): lines are fed in order, the view's state is written at every
 //! `|request|` line and at the end, and after a refusal the reader stops, as `ChannelReducer` does.
 
+#![allow(clippy::result_large_err, clippy::large_enum_variant)] // a Refusal holds its message inline: no allocator in the core
+
 use core::fmt::Write;
 
 use crate::json::{JsonWriter, WriteError};

@@ -382,7 +382,7 @@ mod tests {
             Err(WriteError::State)
         );
         assert_eq!(render(|w| w.key("a")), Err(WriteError::State));
-        assert_eq!(render(|w| w.end_object()), Err(WriteError::State));
+        assert_eq!(render(JsonWriter::end_object), Err(WriteError::State));
         assert_eq!(
             render(|w| {
                 w.begin_object()?;
@@ -404,7 +404,7 @@ mod tests {
             }),
             Err(WriteError::State)
         );
-        assert_eq!(render(|w| w.begin_array()), Err(WriteError::State));
+        assert_eq!(render(JsonWriter::begin_array), Err(WriteError::State));
         assert_eq!(render(|_| Ok(())), Err(WriteError::State));
     }
 
