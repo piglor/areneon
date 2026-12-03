@@ -54,7 +54,7 @@ import {
   readMechanicsQuery,
   type Settled,
 } from "@areneon/showdown-bridge";
-import { type HarnessConfigs, harnessConfigs, mechanicsHarnessLevel, remembering, COMMITTED_CORPORA, corpusBattles, corpusHash } from "./differential-mechanics.ts";
+import { DIFFERENTIAL_FEATURE_SETS, type HarnessConfigs, harnessConfigs, mechanicsHarnessLevel, remembering, COMMITTED_CORPORA, corpusBattles, corpusHash } from "./differential-mechanics.ts";
 import { playSweepBattle } from "./reducer-sweep.ts";
 
 /** The backend kind the ledger names. */
@@ -133,7 +133,7 @@ export function refusedBuild(error: unknown): void {
 }
 
 /** The queries (each once per game and seat's memo; `nativeQueries` and the accumulator keep each once) the `probe-damage/2` builder issues at every request of both seats of `battles`, the oracle answering each as it is asked (one memo per game, as in play). */
-export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend): ParsedMechanicsQuery[] {
+export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): ParsedMechanicsQuery[] {
   const queries: ParsedMechanicsQuery[] = [];
   const ask = (query: ParsedMechanicsQuery): MechanicsResult => {
     queries.push(query);
@@ -153,7 +153,7 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
         const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
         try {
-          driveSync(buildFeaturesG(h.engine, h.configs.sets[NATIVE_FEATURE_SET], channel, team, candidates, memo, NATIVE_FEATURE_SET), ask);
+          driveSync(buildFeaturesG(h.engine, h.configs.sets[featureSet], channel, team, candidates, memo, featureSet), ask);
         } catch (error) {
           refusedBuild(error);
         }

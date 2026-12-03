@@ -10,7 +10,7 @@ import { loadEngine } from "../src/index.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
-import { NATIVE_PROBE_FORMAT, NativeAbstain, recover, nativeAbstained, nativeCase, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
+import { NATIVE_PROBE_FORMAT, NativeAbstain, settleVariants, recover, nativeAbstained, nativeCase, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
 import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
 
@@ -186,7 +186,8 @@ describe("the backend behind the probe's interface", () => {
     process.env.FAKE_MODE = "plain";
     const wide = nativeProbeBackend(engine, { config: withMoveOutcome(config), command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
     backends.push(wide);
-    expect((wide.run([outcome])[0] as { error: NativeAbstain }).error.entity).toBe("kind:move_outcome");
+    // A move_outcome query is sent to the process since N4 (the stand-in abstains on every query it is asked).
+    expect((wide.run([outcome])[0] as { error: NativeAbstain }).error.entity).toBe("move:fake");
     const other = nativeProbeBackend(engine, { config: { ...config, format_id: "gen9other" }, command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
     backends.push(other);
     const thrown = other.run([query("stats")])[0] as { ok: boolean; error: Error };
@@ -239,5 +240,16 @@ describe("the backend behind the probe's interface", () => {
     const withHistory = structuredClone(query("damage")) as ParsedMechanicsQuery;
     (withHistory.query as { history?: unknown }).history = { turn: 1 };
     expect(nativeCase(context, withHistory)).toBeNull();
+  });
+});
+
+describe("settling the history variants of a move_outcome query", () => {
+  const computed = (p: number) => ({ kind: "computed", answer: { kind: "move_outcome", precondition: "chance", precondition_ppm: p, hit_ppm: 1 } }) as never;
+  it("keeps equal answers, calls different ones history_unknown and lets an abstention of any variant decide", () => {
+    expect(settleVariants([computed(5)])).toEqual(computed(5));
+    expect(settleVariants([computed(5), computed(5)])).toEqual(computed(5));
+    expect(settleVariants([computed(5), computed(6)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null });
+    const abstain = { kind: "abstain", entity: "history:volatiles", why: "x" } as never;
+    expect(settleVariants([computed(5), abstain])).toEqual(abstain);
   });
 });

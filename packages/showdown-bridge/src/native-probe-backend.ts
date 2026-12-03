@@ -9,6 +9,7 @@
 // the query to the pinned probe, and admission leaves the entity unadmitted. Showdown stays the oracle.
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { MechanicsConfig } from "./mechanics-config.ts";
+import { historyVariants, type ResolvedHistory } from "./mechanics-history.ts";
 import { probeEnvelope, type ProbeEnvelope } from "./mechanics-probe.ts";
 import type { ParsedMechanicsQuery } from "./mechanics-query.ts";
 import { type Outcome } from "./mechanics-result.ts";
@@ -91,8 +92,21 @@ export class NativeProbeBackendError extends Error {
 interface Pending {
   index: number;
   envelope: Extract<ProbeEnvelope, { kind: "ready" }>;
-  wire: WireQuery;
+  /** One wire query per history variant (the two ends rule); one for a query with no unknown fact. */
+  wires: WireQuery[];
   ids: number[];
+}
+
+/**
+ * The answer of a query asked once per history variant, as the pinned probe combines them: an abstention of any variant is the
+ * query's; equal answers are kept (the first); different ones are `unsupported` (`history_unknown`).
+ */
+export function settleVariants(outcomes: readonly NativeOutcome[]): NativeOutcome {
+  const abstained = outcomes.find((outcome) => outcome.kind === "abstain");
+  if (abstained !== undefined) return abstained;
+  const first = outcomes[0] as NativeOutcome;
+  const key = JSON.stringify(first);
+  return outcomes.some((outcome) => JSON.stringify(outcome) !== key) ? { kind: "unsupported", reason: "history_unknown", position: null } : first;
 }
 
 export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOptions): NativeProbeBackend {
@@ -173,12 +187,13 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
             }
             return id;
           });
-          const wire = wireQuery(query.query, ids);
-          if (wire === null) {
+          const variants = query.query.kind === "move_outcome" ? historyVariants(query.query) : [null];
+          const wires = variants.map((variant) => wireQuery(query.query, ids, variant));
+          if (wires.some((wire) => wire === null)) {
             out[index] = abstain(new NativeAbstain(`kind:${query.query.kind}`, "not implemented"));
             return;
           }
-          pending.push({ index, envelope, wire, ids });
+          pending.push({ index, envelope, wires: wires as WireQuery[], ids });
         } catch (error) {
           out[index] = { ok: false, error };
         }
@@ -194,10 +209,17 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
             for (const [id] of response.failed) refused.add(id);
             counts.frames += 1;
           }
-          const frame = readResponse<BatchResponse>(proc.request(encoder.encode(JSON.stringify({ op: "batch", queries: pending.map((p) => p.wire) }))), "results");
+          const asked = pending.flatMap((p) => p.wires);
+          const frame = readResponse<BatchResponse>(proc.request(encoder.encode(JSON.stringify({ op: "batch", queries: asked }))), "results");
           counts.frames += 1;
-          if (frame.results.length !== pending.length) throw new NativeProtocolError("the native probe answered another number of queries than it was sent");
-          results = frame.results;
+          if (frame.results.length !== asked.length) throw new NativeProtocolError("the native probe answered another number of queries than it was sent");
+          // One outcome per pending query: the variants of a query are consecutive and settled together.
+          let at = 0;
+          results = pending.map((p) => {
+            const slice = frame.results.slice(at, at + p.wires.length);
+            at += p.wires.length;
+            return settleVariants(slice);
+          });
           deaths = 0;
         } catch (error) {
           recover(error);
@@ -238,8 +260,24 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
  */
 export function nativeCase(context: { engine: Engine; config: MechanicsConfig; snapshot?: RulesSnapshot }, query: ParsedMechanicsQuery): { sets: WireSet[]; query: WireQuery } | null {
   const envelope = probeEnvelope(context, query);
-  if (envelope.kind === "done" || hasHistory(query.query)) return null;
+  // A `move_outcome` query is asked once per history variant: `nativeOutcomeCases`.
+  if (envelope.kind === "done" || hasHistory(query.query) || query.query.kind === "move_outcome") return null;
   const sets = envelope.sets.map((set: PokemonSet) => wireSet(set));
   const wire = wireQuery(query.query, sets.map((_, i) => i));
   return wire === null ? null : { sets, query: wire };
+}
+
+/**
+ * A `move_outcome` query in the native layer's own form, one case per history variant (the two ends rule), with the sets numbered
+ * from 0: what the fork's `tests/declared_outcome.rs` reads. Each case carries its resolved history (`null` for none), so the pinned
+ * probe can answer that variant alone (`probeOutcomeVariant`). Null for any other kind or a query the envelope answers.
+ */
+export function nativeOutcomeCases(context: { engine: Engine; config: MechanicsConfig; snapshot?: RulesSnapshot }, query: ParsedMechanicsQuery): { sets: WireSet[]; cases: { resolved: ResolvedHistory | null; query: WireQuery }[] } | null {
+  if (query.query.kind !== "move_outcome") return null;
+  const envelope = probeEnvelope(context, query);
+  if (envelope.kind === "done") return null;
+  const sets = envelope.sets.map((set: PokemonSet) => wireSet(set));
+  const ids = sets.map((_, i) => i);
+  const cases = historyVariants(query.query).map((resolved) => ({ resolved, query: wireQuery(query.query, ids, resolved) as WireQuery }));
+  return { sets, cases };
 }
