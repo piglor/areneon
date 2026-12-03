@@ -671,19 +671,10 @@ enum Winner {
     Tie,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct FlagRecord {
     index: usize,
     reason: Reason,
-}
-
-impl Default for FlagRecord {
-    fn default() -> Self {
-        FlagRecord {
-            index: 0,
-            reason: Reason::new(),
-        }
-    }
 }
 
 /// What a Baton Pass or Shed Tail hands over.
@@ -818,7 +809,7 @@ fn set_hp(m: &mut Mon, text: &str, with_status: bool) -> Res {
 
 /// `addSorted` of the reference.
 fn add_sorted<const N: usize>(list: &mut FixedVec<Id, N>, id: Id) -> Res {
-    if list.as_slice().iter().any(|v| *v == id) {
+    if list.as_slice().contains(&id) {
         return Ok(());
     }
     list.push(Field::Volatiles, id)
@@ -2743,7 +2734,7 @@ mod tests {
     }
 
     fn lines(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| (*s).to_owned()).collect()
+        items.iter().map(|s| String::from(*s)).collect()
     }
 
     fn repeated(count: usize, make: impl Fn(usize) -> String) -> Vec<String> {
