@@ -183,6 +183,20 @@ export function probeEnvelope(context: MechanicsContext, query: ParsedMechanicsQ
   return { kind: "ready", identity, sets, scenario_id: scenarioId, done };
 }
 
+/**
+ * The pinned probe's answer to a `move_outcome` query under ONE resolved history (one variant of the two ends rule), without the
+ * combination of the variants: what the native layer's fixtures (`nativeOutcomeCases`) state per case. Throws a
+ * `MechanicsProbeError` for a declared state or action the engine refuses, as `probeMechanics` does.
+ */
+export function probeOutcomeVariant(context: MechanicsContext, query: ParsedMechanicsQuery, resolved: ResolvedHistory | null): Outcome {
+  const envelope = probeEnvelope(context, query);
+  if (envelope.kind === "done") throw new MechanicsProbeError("the envelope answers this query");
+  const asked = query.query;
+  if (asked.kind !== "move_outcome") throw new MechanicsProbeError("not a move outcome query");
+  const stall = resolved === null ? "" : stallCondition(context.engine, query.format_id);
+  return probeMoveOutcome(context.engine, envelope.scenario_id, asked, envelope.sets, resolved === null ? null : { resolved, stall });
+}
+
 function probeOnce(context: MechanicsContext, query: ParsedMechanicsQuery): ProbeOutcome {
   const { engine, config } = context;
   const envelope = probeEnvelope(context, query);
