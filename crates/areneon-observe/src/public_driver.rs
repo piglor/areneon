@@ -246,7 +246,7 @@ fn body_outside_subset(body: &str) -> bool {
 
 /// The refusal of a line before the reader sees it, in the order the reference's gate checks: a name of
 /// `Object.prototype`, a huge swap position, a request body outside the subset.
-fn refused_before_reading(line: &str, names: &[String]) -> Option<&'static str> {
+pub fn refused_before_reading(line: &str, names: &[String]) -> Option<&'static str> {
     if names_a_prototype_member(line, names) {
         return Some(PROTO_MESSAGE);
     }

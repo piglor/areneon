@@ -26,6 +26,7 @@ pub enum Field {
     Candidates,
     Actives,
     Buffer,
+    Abilities,
 }
 
 impl Field {
@@ -54,6 +55,7 @@ impl Field {
             Field::Candidates => "candidates",
             Field::Actives => "actives",
             Field::Buffer => "buffer",
+            Field::Abilities => "abilities",
         }
     }
 }
@@ -114,6 +116,7 @@ mod tests {
             Field::Candidates,
             Field::Actives,
             Field::Buffer,
+            Field::Abilities,
         ]
         .map(Field::name);
         assert_eq!(
@@ -139,7 +142,8 @@ mod tests {
                 "number",
                 "candidates",
                 "actives",
-                "buffer"
+                "buffer",
+                "abilities"
             ]
         );
     }
