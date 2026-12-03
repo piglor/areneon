@@ -10,9 +10,9 @@ use std::fmt::Write as _;
 
 use areneon_observe_core::history::HistoryData;
 use areneon_observe_core::json::JsonWriter;
+use areneon_observe_core::reducer::feed::INTERNAL;
 use areneon_observe_core::reducer::request::{ReqActive, ReqKind, ReqMon, ReqMove, RequestInput};
 use areneon_observe_core::reducer::text::{self, Fail};
-use areneon_observe_core::reducer::feed::INTERNAL;
 use areneon_observe_core::reducer::{Reducer, StateError, TeamSet, Vocab};
 use serde_json::Value;
 
@@ -257,7 +257,8 @@ pub fn request_shape_refused(value: &Value, seat: &str) -> bool {
     let Some(side) = root.get("side").and_then(Value::as_object) else {
         return false;
     };
-    if !extra_keys(side, &SIDE_KEYS).is_empty() || side.get("id").and_then(Value::as_str) != Some(seat)
+    if !extra_keys(side, &SIDE_KEYS).is_empty()
+        || side.get("id").and_then(Value::as_str) != Some(seat)
     {
         return false;
     }
@@ -436,11 +437,8 @@ impl OwnedVocab {
                 .iter()
                 .map(|(a, b)| (a.as_str(), b.as_str()))
                 .collect();
-            let (moves, items, abilities) = (
-                refs(&self.moves),
-                refs(&self.items),
-                refs(&self.abilities),
-            );
+            let (moves, items, abilities) =
+                (refs(&self.moves), refs(&self.items), refs(&self.abilities));
             let (statuses, weathers, terrains, types) = (
                 refs(&self.statuses),
                 refs(&self.weathers),
@@ -502,9 +500,7 @@ fn fail_record(index: usize, fail: Fail, raw: Option<&str>) -> Record {
             "CapacityOverflow",
             &format!("reducer: capacity {} exceeded", field.name()),
         ),
-        Fail::Unsupported(why) => {
-            refused(index, "Unsupported", why)
-        }
+        Fail::Unsupported(why) => refused(index, "Unsupported", why),
     }
 }
 
@@ -529,11 +525,9 @@ fn state_record(index: usize, reducer: &Reducer<'_>) -> Record {
             "CapacityOverflow",
             &format!("reducer: capacity {} exceeded", field.name()),
         ),
-        Err(StateError::Write(error)) => refused(
-            index,
-            "WriterError",
-            &format!("reducer writer: {error:?}"),
-        ),
+        Err(StateError::Write(error)) => {
+            refused(index, "WriterError", &format!("reducer writer: {error:?}"))
+        }
     }
 }
 
@@ -661,7 +655,10 @@ fn build(value: &Value, seat: &str) -> Result<Built, Fail> {
             details: str_of(map.get("details")),
             condition: str_of(map.get("condition")),
             item: map.get("item").and_then(Value::as_str).map(str::to_owned),
-            ability: map.get("ability").and_then(Value::as_str).map(str::to_owned),
+            ability: map
+                .get("ability")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             base_ability: map
                 .get("baseAbility")
                 .and_then(Value::as_str)
@@ -671,7 +668,12 @@ fn build(value: &Value, seat: &str) -> Result<Built, Fail> {
             moves: map
                 .get("moves")
                 .and_then(Value::as_array)
-                .map(|m| m.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .map(|m| {
+                    m.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default(),
         });
     }
@@ -747,7 +749,10 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
             name: set.get("name").and_then(Value::as_str),
             item: set.get("item").and_then(Value::as_str),
             ability: set.get("ability").and_then(Value::as_str),
-            moves: set.get("moves").and_then(Value::as_array).map(|_| moves.as_slice()),
+            moves: set
+                .get("moves")
+                .and_then(Value::as_array)
+                .map(|_| moves.as_slice()),
             level: set.get("level").and_then(Value::as_i64),
             gender: set.get("gender").and_then(Value::as_str),
         })
@@ -782,12 +787,7 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
     out
 }
 
-fn feed_request(
-    reducer: &mut Reducer<'_>,
-    seat: &str,
-    raw: &str,
-    body: &str,
-) -> Result<(), Fail> {
+fn feed_request(reducer: &mut Reducer<'_>, seat: &str, raw: &str, body: &str) -> Result<(), Fail> {
     if raw.starts_with("|split|") {
         return reducer.feed(raw);
     }

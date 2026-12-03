@@ -25,9 +25,9 @@ use sha2::{Digest, Sha256};
 
 const CASES_DIR: &str = "fixtures/native-observation/reducer-view/cases";
 /// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 0;
+const HAND_WRITTEN_CASES: usize = 107;
 /// The channel keys (`file|seat`) of the hand-written cases: a case names the seats it has.
-const HAND_WRITTEN_CHANNELS: usize = 0;
+const HAND_WRITTEN_CHANNELS: usize = 107;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -86,7 +86,12 @@ fn cases() -> Vec<(String, Vec<String>)> {
         .map(|name| {
             let text = std::fs::read_to_string(root().join(CASES_DIR).join(&name)).unwrap();
             let doc: Value = serde_json::from_str(&text).unwrap();
-            let seats: Vec<String> = doc["channels"].as_object().unwrap().keys().cloned().collect();
+            let seats: Vec<String> = doc["channels"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
             (name, seats)
         })
         .collect()
@@ -97,10 +102,8 @@ fn the_rust_reducer_equals_the_reference_on_every_channel() {
     let want = expected();
     let files = corpus::list(&root()).unwrap();
     let jobs = corpus::jobs(&files, &[View::Reducer], None);
-    let channel_jobs: Vec<&areneon_observe::harness::Job> = jobs
-        .iter()
-        .filter(|j| j.corpus != "reduced")
-        .collect();
+    let channel_jobs: Vec<&areneon_observe::harness::Job> =
+        jobs.iter().filter(|j| j.corpus != "reduced").collect();
     let mut keys: Vec<String> = channel_jobs
         .iter()
         .map(|j| format!("{}|{}", j.file, j.seat))

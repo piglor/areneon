@@ -97,7 +97,7 @@ def build() -> tuple[dict[str, Any], Expected, dict[str, int]]:
         targets.append((path.relative_to(ROOT).as_posix(), path))
     for file, path in targets:
         document = _read(path)
-        for seat in SEATS:
+        for seat in (s for s in SEATS if s in document["channels"]):
             records = _records(document, seat, vocab)
             expected[f"{file}|{seat}"] = [[r["index"], _digest(r)] for r in records]
             counts["records"] += len(records)
