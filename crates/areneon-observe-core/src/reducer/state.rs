@@ -22,7 +22,7 @@ pub const LETTERS: [&str; 4] = ["a", "b", "c", "d"];
 /// Types a Pokemon holds after a type change.
 pub const TYPES: usize = 4;
 /// Move PP entries of an own Pokemon.
-pub const PP: usize = 8;
+pub const PP: usize = 16;
 /// Entries of a request's `stats` object.
 pub const STATS: usize = 8;
 /// Side conditions held at once.
