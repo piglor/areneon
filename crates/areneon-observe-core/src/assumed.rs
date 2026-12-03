@@ -90,7 +90,7 @@ fn name_of<'a>(table: &'a [Named<'a>], id: &str) -> Option<&'a str> {
 }
 
 fn has(list: &[&str], id: &str) -> bool {
-    list.iter().any(|x| *x == id)
+    list.contains(&id)
 }
 
 /// What the machine reads of one opposing Pokemon of the reader's state (the reference's `PublicMon` fields it names).
@@ -1123,7 +1123,7 @@ mod tests {
             .max()
             .unwrap();
         assert!(
-            longest >= 1 && longest <= RULED_OUT,
+            (1..=RULED_OUT).contains(&longest),
             "{longest} > {RULED_OUT}"
         );
     }
