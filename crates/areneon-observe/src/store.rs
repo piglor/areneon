@@ -296,7 +296,7 @@ impl AppendLog {
         Self::open_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
     }
 
-    /// [`AppendLog::open`] waiting at most `wait` for the lock (zero: no wait).
+    /// [`AppendLog::open`] waiting at most `lock_wait` for the lock (zero: no wait).
     ///
     /// # Errors
     /// As [`AppendLog::open`].
@@ -306,7 +306,7 @@ impl AppendLog {
         commit: &str,
         vocabulary_hash: &str,
         limits: &Limits,
-        wait: Duration,
+        lock_wait: Duration,
     ) -> Result<(Self, BTreeMap<Key, Outcome>), LegalityError> {
         let path = path_for(root, format_id, commit, vocabulary_hash)?;
         let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
@@ -316,7 +316,7 @@ impl AppendLog {
             .create(true)
             .open(&path)
             .map_err(|e| io(&e))?;
-        lock_within(&file, wait)?;
+        lock_within(&file, lock_wait)?;
         let bytes = fs::read(&path).map_err(|e| io(&e))?;
         // `is_bare_header` covers an empty file, and only when no sidecar exists: an empty file beside a sidecar lost its data.
         if is_bare_header(&bytes, &want, &path) {
@@ -497,7 +497,7 @@ pub fn repair(
     repair_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
 }
 
-/// [`repair`] waiting at most `wait` for the lock (zero: no wait).
+/// [`repair`] waiting at most `lock_wait` for the lock (zero: no wait).
 ///
 /// # Errors
 /// As [`repair`].
@@ -507,7 +507,7 @@ pub fn repair_with_wait(
     commit: &str,
     vocabulary_hash: &str,
     limits: &Limits,
-    wait: Duration,
+    lock_wait: Duration,
 ) -> Result<u64, LegalityError> {
     let path = path_for(root, format_id, commit, vocabulary_hash)?;
     let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
@@ -517,7 +517,7 @@ pub fn repair_with_wait(
         .write(true)
         .open(&path)
         .map_err(|e| io(&e))?;
-    lock_within(&file, wait)?;
+    lock_within(&file, lock_wait)?;
     let bytes = fs::read(&path).map_err(|e| io(&e))?;
     if is_bare_header(&bytes, &want, &path) {
         // Nothing but a (torn) header and no sidecar: an empty store, made again.
