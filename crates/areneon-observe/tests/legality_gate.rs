@@ -246,7 +246,7 @@ fn the_real_service_answers_what_the_reference_recorded() {
         &[script],
         &root(),
         limits(),
-        std::time::Duration::from_secs(120),
+        std::time::Duration::from_mins(2),
     )
     .unwrap();
     let mut cache = LegalityCache::in_memory(&g.format_id, &g.commit, limits()).unwrap();

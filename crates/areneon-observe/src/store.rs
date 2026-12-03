@@ -144,14 +144,14 @@ fn check_sidecar(file: &Path, heads: &[[u8; 32]]) -> Result<(), LegalityError> {
         .ok_or(LegalityError::Store(
             "the head sidecar count is not a count",
         ))?;
-    let head = object
+    let stated = object
         .get("head")
         .and_then(Value::as_str)
         .ok_or(LegalityError::Store("the head sidecar head is not text"))?;
-    let held = heads.get(count).ok_or(LegalityError::Store(
+    let actual = heads.get(count).ok_or(LegalityError::Store(
         "the file has fewer entries than its head sidecar",
     ))?;
-    if hex(held) != head {
+    if hex(actual) != stated {
         return Err(LegalityError::Store(
             "the head sidecar does not match the chain",
         ));

@@ -26,7 +26,7 @@ use crate::store;
 const USAGE: &str = "usage: legality-cache prewarm --root DIR --sets FILE --vocabulary-hash HEX -- PROGRAM [ARG...] | verify|repair --root DIR --format ID --commit HEX --vocabulary-hash HEX";
 
 /// How long one service call may take.
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(300);
+const SERVICE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// Sets asked about per service call.
 const BATCH: usize = 64;
