@@ -2832,6 +2832,8 @@ mod tests {
     #[test]
     fn more_volatiles_than_capacity_are_refused() {
         let mut all = lines(&[
+            "|gametype|doubles",
+            "|teamsize|p2|6",
             "|poke|p2|Eevee, L50|",
             "|switch|p2a: Echo|Eevee, L50|100/100",
         ]);
@@ -2844,6 +2846,8 @@ mod tests {
     #[test]
     fn more_revealed_moves_than_capacity_are_refused() {
         let mut all = lines(&[
+            "|gametype|doubles",
+            "|teamsize|p2|6",
             "|poke|p2|Eevee, L50|",
             "|switch|p2a: Echo|Eevee, L50|100/100",
         ]);
