@@ -1496,7 +1496,9 @@ impl<'a> HistoryReader<'a> {
     fn transform(&mut self, user: Option<&str>, target: Option<&str>) -> Res {
         let (side, letter) = self.at_checked(user)?;
         let (tside, tletter) = self.at(target).ok_or_else(unattributable)?;
-        let copied = self.occupant(tside, tletter).map_or(0, |o| o.times_attacked);
+        let copied = self
+            .occupant(tside, tletter)
+            .map_or(0, |o| o.times_attacked);
         if let Some(o) = self.occupant_mut(side, letter) {
             o.times_attacked = copied;
             o.used.clear();
