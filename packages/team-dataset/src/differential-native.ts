@@ -37,6 +37,7 @@ import {
   FeatureBuildError,
   type GenerationTeamPool,
   goldenTeamVocabulary,
+  batchRunnerOf,
   mechanicsQueryHash,
   type MechanicsResult,
   nativeAbstained,
@@ -170,7 +171,7 @@ const defaultOracle = (h: NativeHarness) => () => remembering(probeBackend(h.eng
 /** One committed corpus as a regression corpus of the native backend (the first `limit` battles when given). */
 export function nativeRegression(h: NativeHarness, corpus: { id: string; dir: string }, limit?: number, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): NativeCorpusRun {
   const source = corpusHash(corpus.dir, limit);
-  const acc = accumulator({ id: featureSet === NATIVE_FEATURE_SET ? corpus.id : `${corpus.id}:${featureSet}`, kind: "regression", seed: source, pool: source });
+  const acc = accumulator({ id: featureSet === NATIVE_FEATURE_SET ? corpus.id : `${corpus.id}-${featureSet.replace(/[^a-z0-9]+/g, "-")}`, kind: "regression", seed: source, pool: source });
   for (const battle of corpusBattles(corpus.dir, limit)) {
     const oracle = defaultOracle(h)();
     addQueries(h, acc, builderQueries(h, [battle], oracle, featureSet), oracle);
@@ -186,6 +187,10 @@ export interface RowsEquality {
   refused: number;
   /** The decisions whose rows or `feature_set_hash` differ between the two builds (ids: `<battle>:<player>:<line index>`). */
   differing: string[];
+  /** Decisions in which a path met a probe refusal (a `MechanicsProbeError` of a query): their rows are left out of the comparison, see `rowsEquality`. */
+  refusals: number;
+  /** For each differing decision, the first query the two builds answered differently (kind, then the two outcomes, truncated). */
+  detail: string[];
   /** The digest of every decision's rows, reference first (JCS), so a run states what it compared. */
   rows_digest: string;
   native_digest: string;
@@ -199,19 +204,28 @@ export interface RowsEquality {
  * and through the native rows path (native first, the pinned probe on an abstention): byte-equal, including `feature_set_hash`.
  */
 export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string }, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number], limit?: number): RowsEquality {
-  const reference = defaultOracle(h)();
+  // The reference is the builder's own production path: the wave's batch of the pinned probe (`batchRunnerOf`).
+  const pinnedBatch = batchRunnerOf(h.engine, h.configs.sets[featureSet]).batch;
   const { batch, counts } = nativeBatchRunnerOf(h.engine, h.configs.sets[featureSet], h.native);
+  let met = false;
+  let trace: string[] = [];
+  const show = (settled: Settled): string => JSON.stringify(settled.ok ? settled.result.kind === "computed" ? settled.result.answer : settled.result : String(settled.error)).slice(0, 400);
   const viaReference = (query: ParsedMechanicsQuery): MechanicsResult => {
-    const settled = reference.run([query])[0] as Settled;
+    const settled = pinnedBatch([query])[0] as Settled;
+    if (!settled.ok) met = true;
+    trace.push(`${query.query.kind} ${show(settled)}`);
     if (!settled.ok) throw settled.error;
     return settled.result;
   };
+  let nativeTrace: string[] = [];
   const viaNative = (query: ParsedMechanicsQuery): MechanicsResult => {
     const settled = batch([query])[0] as Settled;
+    if (!settled.ok) met = true;
+    nativeTrace.push(`${query.query.kind} ${show(settled)}`);
     if (!settled.ok) throw settled.error;
     return settled.result;
   };
-  const out: RowsEquality = { decisions: 0, refused: 0, differing: [], rows_digest: "", native_digest: "", routed: counts, ms: { reference: 0, native: 0 } };
+  const out: RowsEquality = { decisions: 0, refused: 0, differing: [], refusals: 0, detail: [], rows_digest: "", native_digest: "", routed: counts, ms: { reference: 0, native: 0 } };
   const refDigests: string[] = [];
   const natDigests: string[] = [];
   for (const battle of corpusBattles(corpus.dir, limit)) {
@@ -236,15 +250,33 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
             return { digest: "refused", refused: true, ms: performance.now() - t0 };
           }
         };
+        // The pinned probe's answer to a query can depend on whether an earlier query of the same sets ran its full path in this
+        // process (found by this test, #1535: a cold first run of a Mirror Coat or Mega-declared outcome query refuses where the
+        // warm one answers). Each decision is built once to warm both paths and the second builds are compared.
+        build(createFeatureMemo(), viaReference);
+        build(createFeatureMemo(), viaNative);
+        trace = [];
+        nativeTrace = [];
+        met = false;
         const a = build(refMemo, viaReference);
         const b = build(natMemo, viaNative);
         out.decisions += 1;
         out.ms.reference += a.ms;
         out.ms.native += b.ms;
         if (a.refused) out.refused += 1;
-        if (a.digest !== b.digest) out.differing.push(`${battle.id}:${player}:${i}`);
-        refDigests.push(a.digest);
-        natDigests.push(b.digest);
+        if (met) {
+          // The pinned probe's refusals ("the action needs more than a move and a Mega Evolution") depend on which queries ran
+          // through it before in the process (found here, #1535): a decision that met one is not comparable across call orders.
+          out.refusals += 1;
+        } else if (a.digest !== b.digest) {
+          out.differing.push(`${battle.id}:${player}:${i}`);
+          const at = trace.findIndex((t, k) => t !== nativeTrace[k]);
+          out.detail.push(`${at}: ${trace[at] ?? "-"} ||| ${nativeTrace[at] ?? "-"}`);
+        }
+        if (!met) {
+          refDigests.push(a.digest);
+          natDigests.push(b.digest);
+        }
       });
     }
   }

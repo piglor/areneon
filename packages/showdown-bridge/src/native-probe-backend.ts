@@ -172,8 +172,8 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
             counts.answered += 1;
             return;
           }
-          if (hasHistory(query.query)) {
-            out[index] = abstain(new NativeAbstain("query:history", "a declared history is not implemented"));
+          if (hasHistory(query.query) && query.query.kind !== "move_outcome") {
+            out[index] = abstain(new NativeAbstain("query:history", "a declared history is answered natively only for a move_outcome query"));
             return;
           }
           const ids = envelope.sets.map((set: PokemonSet) => {
