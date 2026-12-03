@@ -101,6 +101,19 @@ impl<T: Copy + Default, const N: usize> FixedVec<T, N> {
         self.len = kept;
     }
 
+    /// Take the item at `index` out, keeping the order of the rest.
+    pub fn remove_at(&mut self, index: usize) -> Option<T> {
+        let item = self.as_slice().get(index).copied()?;
+        for at in index..self.len.saturating_sub(1) {
+            let next = self.items.get(at + 1).copied()?;
+            if let Some(slot) = self.items.get_mut(at) {
+                *slot = next;
+            }
+        }
+        self.len = self.len.saturating_sub(1);
+        Some(item)
+    }
+
     /// The item at `index`.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&T> {
@@ -223,6 +236,21 @@ mod tests {
         assert_eq!(v.as_slice(), &[3, 1]);
         v.remove_where(|_| true);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    fn an_item_is_taken_out_by_place() {
+        let mut v: FixedVec<u8, 4> = FixedVec::new();
+        for n in [1, 2, 3, 4] {
+            v.push(Field::Moves, n).unwrap();
+        }
+        assert_eq!(v.remove_at(1), Some(2));
+        assert_eq!(v.as_slice(), &[1, 3, 4]);
+        assert_eq!(v.remove_at(3), None);
+        assert_eq!(v.remove_at(2), Some(4));
+        assert_eq!(v.remove_at(0), Some(1));
+        assert_eq!(v.remove_at(0), Some(3));
+        assert_eq!(v.remove_at(0), None);
     }
 
     #[test]

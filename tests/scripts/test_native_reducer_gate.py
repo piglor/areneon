@@ -1,16 +1,20 @@
-"""The reducer-view gate fixtures equal a fresh run of the Python reference (ADR-033 step A2e-1)."""
+"""The reducer-view gate fixtures equal a fresh run of the Python reference (ADR-033 step A2e)."""
 
 from __future__ import annotations
 
 import json
+import re
+
+from areneon_ml.reducer import sheet
 
 from scripts import native_reducer_gate as gate
 from scripts.native_reducer_subset import (
     BODY_MESSAGE,
     CRASH_MESSAGE,
-    DEFERRED_MESSAGE,
     DIGITS_MESSAGE,
+    MOVES_CAPACITY,
     NONASCII_MESSAGE,
+    ROSTER_CAPACITY,
     SHAPE_MESSAGE,
     body_outside_subset,
     line_outside_subset,
@@ -37,7 +41,6 @@ def test_the_hand_written_cases_cover_every_unsupported_reason() -> None:
     assert messages == {
         BODY_MESSAGE,
         CRASH_MESSAGE,
-        DEFERRED_MESSAGE,
         DIGITS_MESSAGE,
         NONASCII_MESSAGE,
         SHAPE_MESSAGE,
@@ -55,3 +58,45 @@ def test_the_subset_rules_on_awkward_values() -> None:
         assert not body_outside_subset(body), body
     assert body_outside_subset("[" * 129 + "]" * 129)
     assert not body_outside_subset("[" * 128 + "]" * 128)
+
+
+def _rust_constant(path: str, name: str) -> int:
+    text = (gate.ROOT / path).read_text(encoding="utf-8")
+    found = re.search(rf"\bconst {name}: usize = (\d+);", text)
+    assert found is not None, name
+    return int(found.group(1))
+
+
+def test_the_capacities_the_wrapper_refuses_at_are_the_rust_capacities() -> None:
+    capacity = "crates/areneon-observe-core/src/capacity.rs"
+    assert _rust_constant(capacity, "ROSTER") == ROSTER_CAPACITY
+    assert _rust_constant(capacity, "MOVES") == MOVES_CAPACITY
+    # The sheet's capacity is the reference's own bound (Rust: ``SHEET`` is ``sheet::MAX_POKEMON``).
+    sheet_rs = "crates/areneon-observe-core/src/reducer/sheet.rs"
+    assert _rust_constant(sheet_rs, "MAX_POKEMON") == sheet.MAX_POKEMON
+    state_rs = (gate.ROOT / "crates/areneon-observe-core/src/reducer/state.rs").read_text()
+    assert "pub const SHEET: usize = super::sheet::MAX_POKEMON;" in state_rs
+
+
+def test_the_overflow_records_are_the_ones_rust_emits() -> None:
+    vocab, _ = gate.load_vocabulary()
+    cases = gate.GATE_DIR / "cases"
+    for name, field in (
+        ("sheet-entry-of-9-moves", "moves"),
+        ("sheet-entry-of-9-moves-after-a-good-entry", "moves"),
+        ("a-thirteenth-opponent-roster-entry", "roster"),
+        ("an-own-set-of-9-moves", "moves"),
+        ("an-own-team-of-13-pokemon", "roster"),
+    ):
+        document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
+        refusal = gate._records(document, "p1", vocab)[-1]["refusal"]
+        assert refusal["class"] == "CapacityOverflow"
+        assert refusal["message"] == f"reducer: capacity {field} exceeded"
+    for name in (
+        "sheet-entry-of-8-moves",
+        "a-twelfth-opponent-roster-entry",
+        "an-own-set-of-8-moves",
+        "an-own-team-of-12-pokemon",
+    ):
+        document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
+        assert "refusal" not in gate._records(document, "p1", vocab)[-1]

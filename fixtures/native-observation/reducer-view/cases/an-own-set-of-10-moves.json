@@ -1,0 +1,35 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [
+   {
+    "name": "",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin",
+     "Psych Up",
+     "Thunder Punch",
+     "Sunny Day",
+     "Blast Burn",
+     "Protect",
+     "Taunt"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   }
+  ]
+ }
+}
