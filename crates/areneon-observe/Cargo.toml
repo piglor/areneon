@@ -11,6 +11,10 @@ publish.workspace = true
 name = "bit-equality"
 path = "src/bin/bit_equality.rs"
 
+[[bin]]
+name = "legality-cache"
+path = "src/bin/legality_cache.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 
