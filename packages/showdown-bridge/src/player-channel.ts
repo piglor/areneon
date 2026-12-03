@@ -74,22 +74,51 @@ function secretOfOpponent(line: string, player: string): boolean {
  * A caller that knows its manifest passes `sheetRegimeOf(commit, format_id)`.
  */
 export function playerChannel(log: unknown, team_sheets: TeamSheets = "closed"): PlayerChannel {
+  const refusal = checkChannel(log, team_sheets);
+  if (refusal !== null) throw refusal.error;
+  return log as PlayerChannel;
+}
+
+/** The rule of `playerChannel` a log broke (ADR-033 section 2): V1 schema, V2 sheet binding, V3 opponent secret, V4 request. */
+export type ChannelRule = "V1" | "V2" | "V3" | "V4";
+
+/** A refusal of `playerChannel`: the rule, the index of the first failing line (null for the envelope and the whole-channel V2), and the error it throws. */
+export interface ChannelRefusal {
+  rule: ChannelRule;
+  line: number | null;
+  error: Error;
+}
+
+/**
+ * The checks of `playerChannel` in its order (V1; V2 over the whole channel; then per line V3 and V4), returning the
+ * first refusal instead of throwing it. `playerChannel` throws exactly `error`; the native observation reference
+ * driver reads the rule and the line (ADR-033 section 2, refusal equality).
+ */
+export function checkChannel(log: unknown, team_sheets: TeamSheets = "closed"): ChannelRefusal | null {
   if (!validChannel(log)) {
-    throw new ObservationError(`not a PlayerChannelLog: ${JSON.stringify(validChannel.errors)}`);
+    return { rule: "V1", line: null, error: new ObservationError(`not a PlayerChannelLog: ${JSON.stringify(validChannel.errors)}`) };
   }
   const channel = log as unknown as PlayerChannelLog;
-  assertSheetBinding(channel.lines, team_sheets);
-  for (const line of channel.lines) {
+  try {
+    assertSheetBinding(channel.lines, team_sheets);
+  } catch (error) {
+    return { rule: "V2", line: null, error: error as Error };
+  }
+  for (const [index, line] of channel.lines.entries()) {
     if (secretOfOpponent(line, channel.player)) {
-      throw new ObservationError(`${channel.player}'s channel holds a line only the opponent may see: ${line}`);
+      return { rule: "V3", line: index, error: new ObservationError(`${channel.player}'s channel holds a line only the opponent may see: ${line}`) };
     }
     if (!line.startsWith("|request|")) continue;
-    const { player } = decodeRequest(line.slice("|request|".length));
-    if (player !== channel.player) {
-      throw new ObservationError(`${channel.player}'s channel holds a request for ${player}`);
+    try {
+      const { player } = decodeRequest(line.slice("|request|".length));
+      if (player !== channel.player) {
+        return { rule: "V4", line: index, error: new ObservationError(`${channel.player}'s channel holds a request for ${player}`) };
+      }
+    } catch (error) {
+      return { rule: "V4", line: index, error: error as Error };
     }
   }
-  return channel as PlayerChannel;
+  return null;
 }
 
 /**
