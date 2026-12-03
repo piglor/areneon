@@ -23,6 +23,7 @@ pub mod cache;
 pub mod cache_cli;
 pub mod cli;
 pub mod corpus;
+pub mod encoder_driver;
 pub mod harness;
 pub mod history_driver;
 pub mod identity;
