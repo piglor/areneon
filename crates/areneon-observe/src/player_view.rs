@@ -609,6 +609,67 @@ impl PlayerStream {
     }
 }
 
+/// The owning streaming form: lines are fed one at a time through a [`PlayerStream`] and kept once accepted, so
+/// the loop can hold one seat's channel as it grows and hand the reader a [`PlayerView`] at any request. It mints
+/// the view here, in the validator's own file, like [`ValidatedChannel::view`].
+#[derive(Debug)]
+pub struct SeatStream {
+    seat: Seat,
+    stream: PlayerStream,
+    lines: Vec<String>,
+    requests: Vec<ValidatedRequest>,
+}
+
+impl SeatStream {
+    /// An empty channel of `seat`.
+    #[must_use]
+    pub const fn new(seat: Seat, regime: Regime) -> Self {
+        SeatStream {
+            seat,
+            stream: PlayerStream::new(seat, regime),
+            lines: Vec::new(),
+            requests: Vec::new(),
+        }
+    }
+
+    /// Check and keep the next line; a request line returns its decoding.
+    ///
+    /// # Errors
+    /// A [`Refusal`] naming the line; the refused line is not kept, and every later push repeats the refusal.
+    pub fn push(&mut self, line: &str) -> Result<Option<ValidatedRequest>, Refusal> {
+        let request = self.stream.feed(line)?;
+        self.lines.push(line.to_owned());
+        if let Some(request) = request {
+            self.requests.push(request);
+        }
+        Ok(request)
+    }
+
+    /// Whose channel this is.
+    #[must_use]
+    pub const fn seat(&self) -> Seat {
+        self.seat
+    }
+
+    /// The accepted lines, in order.
+    #[must_use]
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    /// The accepted requests, in order.
+    #[must_use]
+    pub fn requests(&self) -> &[ValidatedRequest] {
+        &self.requests
+    }
+
+    /// The core's view over the accepted lines.
+    #[must_use]
+    pub fn view(&self) -> PlayerView<'_, String> {
+        PlayerView::new(&ValidatorToken::issue(), self.seat, &self.lines)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
