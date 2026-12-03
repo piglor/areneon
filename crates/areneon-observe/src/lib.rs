@@ -4,6 +4,9 @@
 //! compares the references with each other and, later, with the Rust twin ([`harness`]), the corpora list
 //! ([`corpus`]) and the release identity: `bit-equality.json`, its staleness check and the `commit`
 //! derivation with its checkout rules ([`identity`]). No reader, encoder or port is here.
+//!
+//! A4 adds the legality cache of section 5: [`cache`] (`LegalityCache`, its key and outcome), [`store`] (the append-only,
+//! hash-chained file of a run root), [`service`] (the client of the Node legality service) and [`cache_cli`] (prewarm and verify).
 
 #![cfg_attr(
     test,
@@ -15,6 +18,8 @@
     )
 )]
 
+pub mod cache;
+pub mod cache_cli;
 pub mod cli;
 pub mod corpus;
 pub mod harness;
@@ -25,4 +30,6 @@ pub mod player_view;
 pub mod public_driver;
 pub mod reducer_driver;
 pub mod references;
+pub mod service;
+pub mod store;
 pub mod world_driver;
