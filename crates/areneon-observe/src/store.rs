@@ -7,23 +7,42 @@
 //! chain hash, every key from its stored set, and refuses a changed, dropped, reordered or duplicated line, a non-canonical
 //! line, a header for another pin, format or vocabulary, and a file that does not end in a newline (a torn write).
 //!
-//! Writers: the open log holds an exclusive advisory lock (`flock`) on the file for its lifetime; a second writer fails at once
-//! with [`LegalityError::Locked`].
+//! Writers: the open log holds an exclusive advisory lock (`flock`) on the file for its lifetime; a second writer fails with
+//! [`LegalityError::Locked`]. An `flock` belongs to the open file description, which a child forked by ANOTHER thread of the
+//! same process shares until it execs (std opens files `O_CLOEXEC`), so an open can see a transient `Locked` while the process
+//! spawns children. [`AppendLog::open`] and [`repair`] therefore retry, on `Locked` only, for [`LOCK_WAIT`] (about 1 s, backoff
+//! from 5 ms doubling) before they return it; [`AppendLog::open_with_wait`] and [`repair_with_wait`] take the bound (zero: the
+//! answer at once).
 //!
-//! Rollback: beside the file, `<file>.head` holds `{count, head}`, the number of entries and the chain hash after them, rewritten
-//! (temporary file, fsync, rename, directory fsync) after every append. A load refuses a file with fewer entries than the
-//! sidecar's count, or whose chain hash at that count differs, and a missing sidecar. A file with more entries than the sidecar
-//! counts is fine (a crash between the data and the sidecar write). **Residual risk:** an attacker or a restore that loses the
-//! file AND its sidecar together (restoring both from an older backup) is not seen; the chain only proves the file is a prefix
-//! of what some writer wrote.
+//! Rollback: beside the file, `<file>.head` holds `{base, base_head, count, head}`: `count` entries and the chain hash after
+//! them, and the batch boundary the same write started from (`base` entries, chain hash `base_head`). The sidecar is written
+//! AHEAD of the data: an append first makes the sidecar (temporary file, fsync, rename, directory fsync) state the intended
+//! count and head with the previous boundary as the base, then appends and fsyncs the data. So a valid store is in exactly one
+//! of two states: the file holds exactly `count` entries and its chain hash there is `head` (complete), or it holds between
+//! `base` and `count - 1` entries, the chain hash at `base` is `base_head` and the file is the prefix of a batch that was in
+//! progress (torn). A load refuses a file with MORE entries than `count` (an older sidecar), with fewer than `base` (it lost
+//! at least the whole last completed batch beside its sidecar), a chain hash that differs at `base` or, when complete, at
+//! `count`, and a missing sidecar (an empty file beside a sidecar is a file that lost its data, not a new store). A load (and [`repair`]) that finds a torn batch brings the sidecar up to date (`base` =
+//! `count` = the entries held) before it returns. **Residual risk:** losing the file AND its sidecar together to a consistent
+//! older pair (restoring both from an older backup) is not seen; so is losing exactly the last batch of the file while the
+//! sidecar stays (it looks like a crash during that batch). The chain only proves the file is a prefix of what some writer
+//! wrote. In the torn branch only the chain at `base` is checked against the sidecar: the entries between `base` and
+//! `count - 1` are never compared with `head`, so a torn batch's tail is accepted on chain validity alone (a valid replacement
+//! of the in-progress batch's entries, or a cut anywhere between `base` and `count - 1`, is not detected) and the sidecar is
+//! then rewritten to what the file holds. A file that holds only its header (or a torn header) and has no sidecar is a crash before the first sidecar write:
+//! it is an empty new store, and the header and sidecar are made again; any entry without a sidecar is refused.
 //!
 //! Torn tail: a normal load refuses a file that does not end in a newline. [`repair`] is the explicit, separate operation that
-//! drops the bytes after the last newline, only when everything before them verifies, and reports how many it dropped.
+//! drops the bytes after the last newline, only when everything before them verifies, and reports how many it dropped. Its
+//! sidecar refresh (when a torn batch is found) happens BEFORE the truncation, deliberately: a crash between the two leaves a
+//! partial line under a sidecar that is already consistent with the complete lines, which the next repair truncates; the other
+//! order could leave a truncated file under a sidecar that still claims more.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -99,6 +118,28 @@ fn lock(file: &File) -> Result<(), LegalityError> {
     }
 }
 
+/// How long an open or a repair waits for a lock that another holder (or a forked child's copy of it) releases.
+pub const LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// Take the lock, retrying on [`LegalityError::Locked`] only, with exponential backoff from 5 ms, for at most `wait`.
+fn lock_within(file: &File, wait: Duration) -> Result<(), LegalityError> {
+    let start = Instant::now();
+    let mut delay = Duration::from_millis(5);
+    loop {
+        match lock(file) {
+            Err(LegalityError::Locked) => {
+                let left = wait.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(LegalityError::Locked);
+                }
+                std::thread::sleep(delay.min(left));
+                delay = delay.saturating_mul(2);
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Make a file creation, rename or truncation durable: fsync the directory that holds it.
 fn sync_dir(path: &Path) -> Result<(), LegalityError> {
     let dir = path
@@ -110,13 +151,28 @@ fn sync_dir(path: &Path) -> Result<(), LegalityError> {
         .map_err(|e| io(&e))
 }
 
-fn write_sidecar(file: &Path, count: u64, head: &[u8; 32]) -> Result<(), LegalityError> {
+struct Side {
+    count: usize,
+    head: String,
+    base: usize,
+    base_head: String,
+}
+
+fn write_sidecar(
+    file: &Path,
+    count: u64,
+    head: &[u8; 32],
+    base: u64,
+    base_head: &[u8; 32],
+) -> Result<(), LegalityError> {
     let sidecar = sidecar_path(file);
     let mut temporary = sidecar.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
-    let text = jcs::canonicalize(&json!({"count": count, "head": hex(head)}))
-        .map_err(|e| LegalityError::Key(e.to_string()))?;
+    let text = jcs::canonicalize(
+        &json!({"base": base, "base_head": hex(base_head), "count": count, "head": hex(head)}),
+    )
+    .map_err(|e| LegalityError::Key(e.to_string()))?;
     let mut handle = File::create(&temporary).map_err(|e| io(&e))?;
     handle
         .write_all(format!("{text}\n").as_bytes())
@@ -126,37 +182,93 @@ fn write_sidecar(file: &Path, count: u64, head: &[u8; 32]) -> Result<(), Legalit
     sync_dir(&sidecar)
 }
 
-fn check_sidecar(file: &Path, heads: &[[u8; 32]]) -> Result<(), LegalityError> {
+fn read_sidecar(file: &Path) -> Result<Side, LegalityError> {
+    const SHAPE: &str = "the head sidecar is exactly base, base_head, count and head";
     let text = fs::read_to_string(sidecar_path(file))
         .map_err(|_| LegalityError::Store("the head sidecar is missing or unreadable"))?;
     let value: Value = serde_json::from_str(text.trim_end())
         .map_err(|_| LegalityError::Store("the head sidecar is not JSON"))?;
     let object = value
         .as_object()
-        .filter(|o| o.len() == 2)
-        .ok_or(LegalityError::Store(
-            "the head sidecar is exactly count and head",
-        ))?;
-    let count = object
-        .get("count")
-        .and_then(Value::as_u64)
-        .and_then(|c| usize::try_from(c).ok())
-        .ok_or(LegalityError::Store(
-            "the head sidecar count is not a count",
-        ))?;
-    let stated = object
-        .get("head")
-        .and_then(Value::as_str)
-        .ok_or(LegalityError::Store("the head sidecar head is not text"))?;
-    let actual = heads.get(count).ok_or(LegalityError::Store(
-        "the file has fewer entries than its head sidecar",
-    ))?;
-    if hex(actual) != stated {
+        .filter(|o| o.len() == 4)
+        .ok_or(LegalityError::Store(SHAPE))?;
+    let number = |name: &str| {
+        object
+            .get(name)
+            .ok_or(LegalityError::Store(SHAPE))?
+            .as_u64()
+            .and_then(|c| usize::try_from(c).ok())
+            .ok_or(LegalityError::Store("a head sidecar count is not a count"))
+    };
+    let word = |name: &str| {
+        object
+            .get(name)
+            .ok_or(LegalityError::Store(SHAPE))?
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(LegalityError::Store("a head sidecar head is not text"))
+    };
+    Ok(Side {
+        count: number("count")?,
+        head: word("head")?,
+        base: number("base")?,
+        base_head: word("base_head")?,
+    })
+}
+
+/// Check the sidecar against the chain; on a torn batch (fewer entries than `count`) bring it up to date.
+fn check_sidecar(file: &Path, loaded: &Loaded) -> Result<(), LegalityError> {
+    let side = read_sidecar(file)?;
+    let entries = loaded.heads.len().saturating_sub(1);
+    if side.base > side.count {
+        return Err(LegalityError::Store(
+            "the head sidecar batch starts after its count",
+        ));
+    }
+    if entries > side.count {
+        return Err(LegalityError::Store(
+            "the file has more entries than its head sidecar",
+        ));
+    }
+    if entries < side.base {
+        return Err(LegalityError::Store(
+            "the file has fewer entries than its head sidecar's batch start",
+        ));
+    }
+    let at = |n: usize| loaded.heads.get(n).map(|h| hex(h));
+    if at(side.base).as_deref() != Some(side.base_head.as_str()) {
         return Err(LegalityError::Store(
             "the head sidecar does not match the chain",
         ));
     }
-    Ok(())
+    if entries == side.count {
+        if at(entries).as_deref() != Some(side.head.as_str()) {
+            return Err(LegalityError::Store(
+                "the head sidecar does not match the chain",
+            ));
+        }
+        return Ok(());
+    }
+    // A batch that stopped part way: the sidecar says what was intended, the file holds a prefix of it.
+    let n = u64::try_from(entries).unwrap_or(u64::MAX);
+    write_sidecar(file, n, &loaded.head, n, &loaded.head)
+}
+
+/// A file with nothing past a (possibly torn) header and no sidecar: a crash before the first sidecar write.
+fn is_bare_header(bytes: &[u8], want: &str, file: &Path) -> bool {
+    !sidecar_path(file).exists() && format!("{want}\n").as_bytes().starts_with(bytes)
+}
+
+/// Make the store a new empty one: the file is just the header, then the sidecar, each made durable.
+fn start_store(file: &mut File, path: &Path, want: &str) -> Result<[u8; 32], LegalityError> {
+    file.set_len(0).map_err(|e| io(&e))?;
+    file.write_all(format!("{want}\n").as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io(&e))?;
+    sync_dir(path)?;
+    let head = sha(want.as_bytes());
+    write_sidecar(path, 0, &head, 0, &head)?;
+    Ok(head)
 }
 
 /// The open file, the head of its chain and the entries it holds.
@@ -181,6 +293,21 @@ impl AppendLog {
         vocabulary_hash: &str,
         limits: &Limits,
     ) -> Result<(Self, BTreeMap<Key, Outcome>), LegalityError> {
+        Self::open_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
+    }
+
+    /// [`AppendLog::open`] waiting at most `lock_wait` for the lock (zero: no wait).
+    ///
+    /// # Errors
+    /// As [`AppendLog::open`].
+    pub fn open_with_wait(
+        root: &Path,
+        format_id: &str,
+        commit: &str,
+        vocabulary_hash: &str,
+        limits: &Limits,
+        lock_wait: Duration,
+    ) -> Result<(Self, BTreeMap<Key, Outcome>), LegalityError> {
         let path = path_for(root, format_id, commit, vocabulary_hash)?;
         let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
             .map_err(|e| LegalityError::Key(e.to_string()))?;
@@ -189,16 +316,12 @@ impl AppendLog {
             .create(true)
             .open(&path)
             .map_err(|e| io(&e))?;
-        lock(&file)?;
-        let empty = file.metadata().map_err(|e| io(&e))?.len() == 0;
-        if empty {
-            // A new file (or one a crash left empty before its header): header, then the sidecar, each made durable.
-            file.write_all(format!("{want}\n").as_bytes())
-                .and_then(|()| file.sync_all())
-                .map_err(|e| io(&e))?;
-            sync_dir(&path)?;
-            let head = sha(want.as_bytes());
-            write_sidecar(&path, 0, &head)?;
+        lock_within(&file, lock_wait)?;
+        let bytes = fs::read(&path).map_err(|e| io(&e))?;
+        // `is_bare_header` covers an empty file, and only when no sidecar exists: an empty file beside a sidecar lost its data.
+        if is_bare_header(&bytes, &want, &path) {
+            // A new file (or one a crash left empty or with only a header, before its sidecar).
+            let head = start_store(&mut file, &path, &want)?;
             let log = Self {
                 file,
                 path,
@@ -208,9 +331,8 @@ impl AppendLog {
             };
             return Ok((log, BTreeMap::new()));
         }
-        let bytes = fs::read(&path).map_err(|e| io(&e))?;
         let loaded = load(&bytes, &want, format_id, commit, limits)?;
-        check_sidecar(&path, &loaded.heads)?;
+        check_sidecar(&path, &loaded)?;
         let log = Self {
             file,
             path,
@@ -221,8 +343,8 @@ impl AppendLog {
         Ok((log, loaded.entries))
     }
 
-    /// Append entries (the key, the set it is the key of, the outcome) in order, flush them to disk, then rewrite the head
-    /// sidecar, before returning.
+    /// Append entries (the key, the set it is the key of, the outcome) in order: first the head sidecar (ahead), then the data
+    /// flushed to disk, before returning.
     ///
     /// # Errors
     /// [`LegalityError::Poisoned`] after an earlier failed write, [`LegalityError::Io`] on this one (and the log is poisoned).
@@ -256,6 +378,11 @@ impl AppendLog {
         let count = self
             .count
             .saturating_add(u64::try_from(records.len()).unwrap_or(u64::MAX));
+        // The sidecar first, so it is never behind the data.
+        if let Err(error) = write_sidecar(&self.path, count, &head, self.count, &self.head) {
+            self.poisoned = true;
+            return Err(error);
+        }
         let written = self
             .file
             .write_all(buffer.as_bytes())
@@ -263,10 +390,6 @@ impl AppendLog {
         if let Err(error) = written {
             self.poisoned = true;
             return Err(io(&error));
-        }
-        if let Err(error) = write_sidecar(&self.path, count, &head) {
-            self.poisoned = true;
-            return Err(error);
         }
         self.head = head;
         self.count = count;
@@ -371,16 +494,41 @@ pub fn repair(
     vocabulary_hash: &str,
     limits: &Limits,
 ) -> Result<u64, LegalityError> {
+    repair_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
+}
+
+/// [`repair`] waiting at most `lock_wait` for the lock (zero: no wait).
+///
+/// # Errors
+/// As [`repair`].
+pub fn repair_with_wait(
+    root: &Path,
+    format_id: &str,
+    commit: &str,
+    vocabulary_hash: &str,
+    limits: &Limits,
+    lock_wait: Duration,
+) -> Result<u64, LegalityError> {
     let path = path_for(root, format_id, commit, vocabulary_hash)?;
     let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
         .map_err(|e| LegalityError::Key(e.to_string()))?;
-    let file = OpenOptions::new()
+    let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .open(&path)
         .map_err(|e| io(&e))?;
-    lock(&file)?;
+    lock_within(&file, lock_wait)?;
     let bytes = fs::read(&path).map_err(|e| io(&e))?;
+    if is_bare_header(&bytes, &want, &path) {
+        // Nothing but a (torn) header and no sidecar: an empty store, made again.
+        let dropped = if bytes.len() == want.len() + 1 {
+            0
+        } else {
+            bytes.len()
+        };
+        start_store(&mut file, &path, &want)?;
+        return Ok(u64::try_from(dropped).unwrap_or(u64::MAX));
+    }
     let keep = bytes
         .iter()
         .rposition(|b| *b == b'\n')
@@ -389,7 +537,7 @@ pub fn repair(
         .get(..keep)
         .ok_or(LegalityError::Store("the file holds no complete line"))?;
     let loaded = load(prefix, &want, format_id, commit, limits)?;
-    check_sidecar(&path, &loaded.heads)?;
+    check_sidecar(&path, &loaded)?;
     let dropped = bytes.len() - keep;
     if dropped > 0 {
         file.set_len(u64::try_from(keep).unwrap_or(u64::MAX))

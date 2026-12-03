@@ -12,9 +12,9 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -165,11 +165,14 @@ impl<R: BufRead, W: Write> Source for StreamClient<R, W> {
     }
 }
 
-/// The service as a child process; it is killed when the client is dropped. A reader thread forwards each response line, so a
-/// call waits at most `timeout` for it.
+/// The service as a child process; it is killed when the client is dropped. A reader thread forwards each response line and a
+/// writer thread owns the child's stdin, so one call (the write of the request AND the wait for the answer) is bounded by one
+/// `timeout`: a child that never reads its stdin cannot block the caller on a full pipe.
 pub struct ProcessClient {
     child: Child,
-    stdin: ChildStdin,
+    requests: Option<Sender<Vec<u8>>>,
+    written: Receiver<Result<(), LegalityError>>,
+    writer: Option<JoinHandle<()>>,
     lines: Receiver<Result<Vec<u8>, LegalityError>>,
     reader: Option<JoinHandle<()>>,
     limits: Limits,
@@ -211,9 +214,26 @@ impl ProcessClient {
                 }
             }
         });
+        let (requests, inbox) = mpsc::channel::<Vec<u8>>();
+        let (done, written) = mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let mut stdin: ChildStdin = stdin;
+            while let Ok(request) = inbox.recv() {
+                let result = stdin
+                    .write_all(&request)
+                    .and_then(|()| stdin.flush())
+                    .map_err(|e| io_error(&e));
+                let failed = result.is_err();
+                if done.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
         Ok(Self {
             child,
-            stdin,
+            requests: Some(requests),
+            written,
+            writer: Some(writer),
             lines,
             reader: Some(reader),
             limits,
@@ -223,22 +243,29 @@ impl ProcessClient {
     }
 
     fn exchange(&mut self, request: &str, sets: &[Value]) -> Result<Answer, LegalityError> {
-        self.stdin
-            .write_all(request.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| io_error(&e))?;
-        let line = match self.lines.recv_timeout(self.timeout) {
+        let deadline = Instant::now() + self.timeout;
+        let closed = || LegalityError::Service("the service closed the stream".to_owned());
+        let late = || LegalityError::Service("the service did not answer in time".to_owned());
+        self.requests
+            .as_ref()
+            .ok_or_else(closed)?
+            .send(request.as_bytes().to_vec())
+            .map_err(|_| closed())?;
+        match self
+            .written
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(result) => result?,
+            Err(RecvTimeoutError::Timeout) => return Err(late()),
+            Err(RecvTimeoutError::Disconnected) => return Err(closed()),
+        }
+        let line = match self
+            .lines
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
             Ok(line) => line?,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(LegalityError::Service(
-                    "the service did not answer in time".to_owned(),
-                ));
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(LegalityError::Service(
-                    "the service closed the stream".to_owned(),
-                ));
-            }
+            Err(RecvTimeoutError::Timeout) => return Err(late()),
+            Err(RecvTimeoutError::Disconnected) => return Err(closed()),
         };
         parse_response(&line, sets, &self.limits)
     }
@@ -267,8 +294,12 @@ impl Source for ProcessClient {
 
 impl Drop for ProcessClient {
     fn drop(&mut self) {
+        self.requests.take();
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
