@@ -32,6 +32,7 @@
 
 use core::fmt::{self, Write};
 
+use crate::assumed::MonFacts;
 use crate::error::{CoreError, Field};
 use crate::fixed::{FixedStr, FixedVec};
 use crate::json::{JsonWriter, WriteError};
@@ -82,6 +83,8 @@ pub const ARGS: usize = 8;
 const MAX_DIGITS: usize = 15;
 /// Positions of a side (`a` to `c`).
 const LETTERS: usize = 3;
+/// The positions an opponent's active Pokemon can hold ([`PublicReader::opponent_active`] takes one of `0..POSITIONS`).
+pub const POSITIONS: usize = LETTERS;
 /// `STAT_KEYS` of the reference, in its order.
 const STAT_KEYS: [&str; 7] = ["atk", "def", "spa", "spd", "spe", "accuracy", "evasion"];
 /// The stat keys in the order JCS sorts them.
@@ -644,6 +647,29 @@ impl Mon {
         self.name.as_ref().is_some_and(|n| n.as_str() == name)
     }
 
+    /// The fields the assumed-set machine reads.
+    fn facts(&self) -> MonFacts {
+        MonFacts {
+            own: self.own,
+            name: self.name,
+            base_species: self.base_species,
+            species: self.species,
+            level: self.level,
+            gender: self.gender,
+            hp_num: self.hp_num,
+            hp_den: self.hp_den,
+            status: self.status,
+            fainted: self.fainted,
+            boosts: self.boosts,
+            moves_revealed: self.moves_revealed,
+            item: self.item,
+            item_known: self.item_known,
+            ability: self.ability,
+            mega: self.mega,
+            mega_stone: self.mega_stone,
+        }
+    }
+
     /// `switchOut` of the reference.
     fn switch_out(&mut self) {
         self.active_slot = None;
@@ -950,6 +976,17 @@ impl<'a> PublicReader<'a> {
     #[must_use]
     pub const fn requests(&self) -> usize {
         self.requests
+    }
+
+    /// What the assumed-set machine reads of the opponent's Pokemon at position `letter` (`0` is `a`): none when the position is
+    /// empty, absent or out of range. A fainted Pokemon is returned as it is (`fainted`); the caller skips it, as the reference does.
+    #[must_use]
+    pub fn opponent_active(&self, letter: usize) -> Option<MonFacts> {
+        let side = self.sides.get(1)?;
+        let Some(Slot::Held(index)) = side.slots.get(letter).copied() else {
+            return None;
+        };
+        side.roster.get(index).map(Mon::facts)
     }
 
     /// The flags so far: line index and reason.
