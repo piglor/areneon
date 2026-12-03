@@ -397,6 +397,12 @@ impl<'a> Reducer<'a> {
 
     // ---- access ----
 
+    /// The reduced state and both sides (own first), which the encoder reads.
+    #[must_use]
+    pub const fn view(&self) -> (&State, &[Side; 2]) {
+        (&self.state, &self.sides)
+    }
+
     fn side(&self, s: usize) -> Res<&Side> {
         self.sides.get(s).map_or_else(index_error, Ok)
     }

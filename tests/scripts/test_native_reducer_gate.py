@@ -12,6 +12,7 @@ from scripts.native_reducer_subset import (
     BODY_MESSAGE,
     CRASH_MESSAGE,
     DIGITS_MESSAGE,
+    LISTED_CAPACITY,
     MOVES_CAPACITY,
     NONASCII_MESSAGE,
     PAIRS_CAPACITY,
@@ -74,6 +75,7 @@ def test_the_capacities_the_wrapper_refuses_at_are_the_rust_capacities() -> None
     assert _rust_constant(capacity, "MOVES") == MOVES_CAPACITY
     feed = "crates/areneon-observe-core/src/reducer/feed.rs"
     assert _rust_constant(feed, "PAIRS") == PAIRS_CAPACITY
+    assert _rust_constant(feed, "LISTED") == LISTED_CAPACITY
     # The sheet's capacity is the reference's own bound (Rust: ``SHEET`` is ``sheet::MAX_POKEMON``).
     sheet_rs = "crates/areneon-observe-core/src/reducer/sheet.rs"
     assert _rust_constant(sheet_rs, "MAX_POKEMON") == sheet.MAX_POKEMON

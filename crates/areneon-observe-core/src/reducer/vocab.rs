@@ -9,7 +9,7 @@ use crate::history::HistoryData;
 use super::text::{Class, Fail, ID_BYTES, Id, Repr, Res, cap, put, refuse, to_id};
 
 /// `-start` / `-end` words the engine prints that are no condition id and no name of a move, ability or item.
-const PROTOCOL_VOLATILES: [&str; 4] = ["fallen", "perish", "typeadd", "typechange"];
+pub const PROTOCOL_VOLATILES: [&str; 4] = ["fallen", "perish", "typeadd", "typechange"];
 /// The stat ids a derived volatile name may end in.
 const STAT_SUFFIXES: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
 

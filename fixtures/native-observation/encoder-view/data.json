@@ -1,0 +1,16 @@
+{
+ "engine_data_sha256": "25ee4335be7b6f6107c469605124ee7b6681fc38a10fccdda4e5e28369cb88eb",
+ "reducer_view_data_sha256": "186b4cf4bc8d0d1125f572261eafc6aa3a38fd496ba9c79a86869f903d5d8394",
+ "encoder_format": 1,
+ "config": {
+  "volatile_buckets": 4,
+  "condition_buckets": 4,
+  "max_moves": 4,
+  "max_team": 6,
+  "max_picks": 4,
+  "stat_scale": 500.0,
+  "turn_scale": 100.0
+ },
+ "encoder_version": "enc1:071051f907dce3b0cd13b39f71be0efdd5447fe8282df48f85adfb39ce4325c6",
+ "attribute_digest": "81912b46681879e86154434e8027f805ef8805ca3b4727c56ae6631b7de3e1dd"
+}

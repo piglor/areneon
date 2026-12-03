@@ -19,6 +19,7 @@
 
 pub mod assumed;
 pub mod capacity;
+pub mod encoder;
 pub mod error;
 pub mod fixed;
 pub mod history;
