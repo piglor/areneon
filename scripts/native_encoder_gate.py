@@ -96,10 +96,14 @@ def choice_query(case: dict[str, Any], lines: list[str]) -> dict[str, Any]:
 
 
 def case_queries(document: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        make_query(q["kind"], q["player"], document["teams"][q["team"]], q["log"], q["candidates"])
-        for q in document["queries"]
-    ]
+    out = []
+    for q in document["queries"]:
+        query = make_query(
+            q["kind"], q["player"], document["teams"][q["team"]], q["log"], q["candidates"]
+        )
+        query.update({k: q[k] for k in ("candidate_features", "opponent_sheet") if k in q})
+        out.append(query)
+    return out
 
 
 def build() -> tuple[dict[str, Any], Expected, dict[str, int]]:

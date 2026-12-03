@@ -446,6 +446,10 @@ pub struct Query<'q> {
     pub kind: &'q str,
     pub log: &'q [String],
     pub candidates: &'q [(String, bool)],
+    /// A non-null `candidate_features` is on the query.
+    pub features_sent: bool,
+    /// A non-null `opponent_sheet` is on the query.
+    pub sheet_sent: bool,
 }
 
 /// A query that owns its data.
@@ -456,6 +460,8 @@ pub struct OwnedQuery {
     pub kind: String,
     pub log: Vec<String>,
     pub candidates: Vec<(String, bool)>,
+    pub features_sent: bool,
+    pub sheet_sent: bool,
 }
 
 impl OwnedQuery {
@@ -468,6 +474,8 @@ impl OwnedQuery {
             kind: &self.kind,
             log: &self.log,
             candidates: &self.candidates,
+            features_sent: self.features_sent,
+            sheet_sent: self.sheet_sent,
         }
     }
 }
@@ -686,6 +694,8 @@ impl<'a> Session<'a> {
             request: request.as_ref(),
             kind: q.kind,
             candidates: &candidates,
+            features_sent: q.features_sent,
+            sheet_sent: q.sheet_sent,
         };
         let buffers = &mut self.buffers;
         let mut out = Out {
@@ -774,6 +784,8 @@ pub fn channel_records(
             kind,
             log,
             candidates: &[],
+            features_sent: false,
+            sheet_sent: false,
         };
         let rec = session.encode(index, &query);
         let refused = rec.jcs.contains("\"refusal\"");
@@ -892,6 +904,8 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
                 .to_owned(),
             log: lines.into_iter().take(length).collect(),
             candidates: pair_candidates(decision.get("candidates").ok_or("no candidates")?)?,
+            features_sent: false,
+            sheet_sent: false,
         });
     }
     Ok(out)
@@ -942,7 +956,14 @@ pub fn choice_query(case: &Value, lines: &Value) -> Result<OwnedQuery, String> {
         .to_owned(),
         log: lines_of(lines)?,
         candidates,
+        features_sent: false,
+        sheet_sent: false,
     })
+}
+
+/// A key the query carries with a value other than null (`query.get(key) is not None`).
+fn sent(query: &Value, key: &str) -> bool {
+    query.get(key).is_some_and(|v| !v.is_null())
 }
 
 /// The queries of a hand-written case file.
@@ -971,6 +992,8 @@ pub fn case_queries(doc: &Value) -> Result<Vec<OwnedQuery>, String> {
                     .to_owned(),
                 log: lines_of(q.get("log").ok_or("no log")?)?,
                 candidates: pair_candidates(q.get("candidates").ok_or("no candidates")?)?,
+                features_sent: sent(q, "candidate_features"),
+                sheet_sent: sent(q, "opponent_sheet"),
             })
         })
         .collect()

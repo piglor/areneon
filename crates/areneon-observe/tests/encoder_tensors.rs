@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 const GATE: &str = "fixtures/native-observation/encoder-view";
 const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
 /// The hand-written case files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 31;
+const HAND_WRITTEN_CASES: usize = 40;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

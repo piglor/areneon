@@ -233,8 +233,13 @@ class Session:
 
 
 def make_query(
-    kind: str, player: str, team: list[dict[str, Any]], log: list[str], candidates: Any
+    kind: str,
+    player: str,
+    team: list[dict[str, Any]],
+    log: list[str],
+    candidates: Any,
 ) -> dict[str, Any]:
+    """A query (a hand case may add ``candidate_features`` / ``opponent_sheet`` keys to it)."""
     return {
         "observation": {"kind": kind, "player": player, "log": log, "team": {"team": team}},
         "candidates": [{"choice": c, "pending": p} for c, p in candidates],

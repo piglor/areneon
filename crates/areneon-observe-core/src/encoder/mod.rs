@@ -261,6 +261,10 @@ pub struct Input<'a> {
     /// `observation["kind"]`.
     pub kind: &'a str,
     pub candidates: &'a [Candidate<'a>],
+    /// The query carries a non-null `candidate_features`: this encoder reads none, so it refuses.
+    pub features_sent: bool,
+    /// The query carries a non-null `opponent_sheet`: this encoder reads none, so it refuses.
+    pub sheet_sent: bool,
 }
 
 /// A writer into a row of a flat buffer.
@@ -422,6 +426,18 @@ impl<'a> Encoder<'a> {
         }
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let asked = self.request(own, input.request)?;
+        if input.features_sent {
+            return refuse(
+                Class::Encoding,
+                format_args!("the query carries candidate_features this encoder does not read"),
+            );
+        }
+        if input.sheet_sent {
+            return refuse(
+                Class::Encoding,
+                format_args!("the query carries opponent_sheet this encoder does not read"),
+            );
+        }
         let candidates = input.candidates.len();
         if out.cand_cat.len() < candidates * SLOTS * CAND_CAT
             || out.cand_tok.len() < candidates * SLOTS * CAND_TOK
@@ -942,6 +958,9 @@ fn precheck(input: &Input<'_>) -> Res {
     }
     Ok(())
 }
+
+// A name is at most `ID_BYTES` bytes and the bucket hash takes one block, so `Fail::Cap(Field::Id)` cannot occur.
+const _: () = assert!(crate::reducer::text::ID_BYTES <= sha256::MAX_BYTES);
 
 #[cfg(test)]
 mod tests {
