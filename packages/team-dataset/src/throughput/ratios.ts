@@ -28,8 +28,8 @@ export interface SamePool {
 }
 
 export interface RatioReport {
-  showdown_runs: number;
-  native_runs: number;
+  runs_showdown: number;
+  runs_native: number;
   showdown_rate_median: number | null;
   native_rate_median: number | null;
   /** Parts per thousand, or null when an arm has no valid run. */
@@ -90,8 +90,8 @@ export function computeRatios(runs: readonly Run[]): RatioReport {
     same_pool.push({ ...empty, ratio_permille: Math.floor((nativeDecisions * perDecision) / attributed), reason: null, attributed_native_cpu_ms: attributed });
   }
   return {
-    showdown_runs: showdown.length,
-    native_runs: native.length,
+    runs_showdown: showdown.length,
+    runs_native: native.length,
     showdown_rate_median: sdRate,
     native_rate_median: natRate,
     effective_permille: sdRate === null || natRate === null || sdRate === 0 ? null : permille(natRate, sdRate),
@@ -109,7 +109,7 @@ const num = (value: number | null): string => (value === null ? "n/a" : value.to
 
 export function renderRatios(report: RatioReport): string {
   const lines = ["# Native loop play against Showdown loop play (M-A)", ""];
-  lines.push(`Valid runs: Showdown ${report.showdown_runs}, native ${report.native_runs}.`, "");
+  lines.push(`Valid runs: Showdown ${report.runs_showdown}, native ${report.runs_native}.`, "");
   lines.push("| ratio | value |", "| --- | --- |");
   lines.push(`| effective, full plan (routed games and shadow replays included), decisions per host-core-hour, medians | ${x(report.effective_permille)} (${num(report.native_rate_median)} against ${num(report.showdown_rate_median)}) |`);
   lines.push(`| same admitted pool, attributed (see below), median over native runs | ${x(report.same_pool_median_permille)} |`);

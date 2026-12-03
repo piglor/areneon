@@ -34,7 +34,7 @@ describe("computeRatios", () => {
       run("showdown", "sd1", 100_000, 1000),
       run("native-loop", "nat1", 40_000, 1000, play()),
     ]);
-    expect(report).toMatchObject({ showdown_runs: 1, native_runs: 1, showdown_rate_median: 36_000, native_rate_median: 90_000, effective_permille: 2500, showdown_cpu_ms_per_decision_milli: 100_000 });
+    expect(report).toMatchObject({ runs_showdown: 1, runs_native: 1, showdown_rate_median: 36_000, native_rate_median: 90_000, effective_permille: 2500, showdown_cpu_ms_per_decision_milli: 100_000 });
     // Showdown's CPU for the 200 routed and 100 estimated shadow decisions is 30,000 ms: 10,000 ms are left for the 800 native decisions, which Showdown prices at 80,000 ms.
     expect(report.same_pool).toEqual([{ native_games: 8, native_decisions: 800, routed_decisions: 200, shadow_decisions_estimate: 100, attributed_native_cpu_ms: 10_000, ratio_permille: 8000, reason: null }]);
     expect(report.same_pool_median_permille).toBe(8000);
@@ -48,7 +48,7 @@ describe("computeRatios", () => {
       run("showdown", "sd1", 100_000, 1000), run("showdown", "sd2", 200_000, 1000), run("showdown", "sd3", 50_000, 1000, null, { valid: false }),
       run("native-loop", "nat1", 40_000, 1000, play()),
     ]);
-    expect(report.showdown_runs).toBe(2);
+    expect(report.runs_showdown).toBe(2);
     expect(report.showdown_rate_median).toBe(27_000); // the mean of the two middle values, truncated: (36,000 + 18,000) / 2
     expect(report.notes).toContain("1 void run left out");
   });
