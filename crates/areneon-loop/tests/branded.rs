@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
 use areneon_loop::fake::{FakeEngine, FakePolicy};
+use areneon_loop::host::{Host, HostError, run_with_policy};
 use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver};
 use areneon_loop::sampler::Player;
@@ -269,4 +270,58 @@ fn a_wall_clock_line_is_not_part_of_a_channel() {
         panic!("not a channel refusal");
     };
     assert_eq!(error, SeatLogError::NotAProtocolLine { line: 1 });
+}
+
+fn play_host(lines: &[Vec<String>; 2]) -> Result<Vec<Vec<String>>, HostError> {
+    let cfg = Arc::new(Config {
+        policy_id: "policy:test".to_owned(),
+        sampling: SamplingMode::Argmax,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Branded(Regime::Closed),
+        observer: Arc::new(NullObserver),
+    });
+    let pool = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap(),
+    );
+    let lines = lines.clone();
+    let mut host = Host::new(pool, &cfg, entries(3), 3, move |n| Reporting {
+        inner: FakeEngine::new(n),
+        lines: lines.clone(),
+    })?;
+    let records = run_with_policy(&mut host, &mut FakePolicy)?;
+    Ok(records
+        .iter()
+        .flat_map(|r| r.channels.iter().cloned())
+        .collect())
+}
+
+#[test]
+fn the_host_records_validated_channels_and_a_leak_through_it_fails_the_attempt() {
+    let clean = committed();
+    let channels = play_host(&clean).unwrap();
+    assert_eq!(channels.len(), 6);
+    assert!(
+        channels
+            .chunks(2)
+            .all(|pair| pair[0] == clean[0] && pair[1] == clean[1])
+    );
+    let mut leaky = clean.clone();
+    leaky[0].push("|-damage|p2a: Leak|13/200".to_owned());
+    let error = play_host(&leaky).unwrap_err();
+    assert!(matches!(
+        error,
+        HostError::Attempt(AttemptError::Channel {
+            player: Player::P1,
+            ..
+        })
+    ));
+    let mut other_seat = clean;
+    other_seat.swap(0, 1);
+    assert!(matches!(
+        play_host(&other_seat).unwrap_err(),
+        HostError::Attempt(AttemptError::Channel { .. })
+    ));
 }

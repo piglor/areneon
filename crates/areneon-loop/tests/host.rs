@@ -54,7 +54,7 @@ fn config(sampling: SamplingMode) -> Arc<Config> {
         policy_id: "policy:test".to_owned(),
         sampling,
         buckets: DEFAULT_BUCKETS.to_vec(),
-        record: RecordMode::Full,
+        record: RecordMode::Null,
         observer: Arc::new(NullObserver),
     })
 }
@@ -73,7 +73,7 @@ fn bytes(records: &[NativeGameRecord]) -> Vec<String> {
 }
 
 fn host(plan: &[Arc<PlanEntry>], slots: usize, cfg: &Arc<Config>) -> Host<FakeEngine> {
-    Host::new(pool(3), cfg, plan.to_vec(), slots, FakeEngine::new)
+    Host::new(pool(3), cfg, plan.to_vec(), slots, FakeEngine::new).unwrap()
 }
 
 struct Failing;
@@ -201,6 +201,15 @@ fn calls_out_of_order_are_typed_errors_that_leave_the_half_wave_as_it_was() {
     assert_eq!(h.buffer(2).unwrap_err(), HostError::NoHalf(2));
     assert_eq!(h.answers(2).unwrap_err(), HostError::NoHalf(2));
     assert!(HostError::NoHalf(2).to_string().contains("no half-wave 2"));
+    assert!(HostError::Unbranded.to_string().contains("validated"));
+    assert!(
+        HostError::Buffer {
+            want: 5,
+            capacity: 2
+        }
+        .to_string()
+        .contains("2 values")
+    );
     assert!(
         state(1, "wait", "idle")
             .to_string()
@@ -256,4 +265,20 @@ fn the_export_list_is_the_documented_one() {
             "stats"
         ]
     );
+}
+
+#[test]
+fn a_host_cannot_be_built_to_record_unvalidated_channels() {
+    let full = Arc::new(Config {
+        policy_id: "policy:test".to_owned(),
+        sampling: SamplingMode::Argmax,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Full,
+        observer: Arc::new(NullObserver),
+    });
+    let refused = Host::new(pool(1), &full, plan(2), 2, FakeEngine::new).err();
+    assert_eq!(refused, Some(HostError::Unbranded));
+    // the other two modes are accepted: validated channels, or none at all
+    let null = config(SamplingMode::Argmax);
+    assert!(Host::new(pool(1), &null, plan(2), 2, FakeEngine::new).is_ok());
 }

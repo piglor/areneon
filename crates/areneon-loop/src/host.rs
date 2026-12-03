@@ -9,6 +9,11 @@
 //! whose channels are the players' own (the engine's channels go through [`crate::seat_log`] when the
 //! configuration says [`crate::wave::RecordMode::Branded`]).
 //!
+//! **Validated channels only.** [`Host::new`] refuses a configuration whose record mode is
+//! [`crate::wave::RecordMode::Full`] (the engine's channels recorded as they come): a host records
+//! [`crate::wave::RecordMode::Branded`] channels, which are validated when a game ends and fail the whole
+//! attempt if any line is not a player's own, or [`crate::wave::RecordMode::Null`], which records none.
+//!
 //! **Pinned answer buffers.** Each half-wave has one answer buffer, allocated once at its largest possible size
 //! and never reallocated, so its address is stable and the Python side can register it with the CUDA driver once
 //! (`cudaHostRegister`, ADR-032 section 3, gate G-0). The policy writes the row probabilities into it in place
@@ -23,7 +28,7 @@ use crate::plan::PlanEntry;
 use crate::policy::Policy;
 use crate::record::NativeGameRecord;
 use crate::sampler::Player;
-use crate::wave::{AttemptError, Config, Half, Handle, Stats, infer_half};
+use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half};
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
@@ -52,6 +57,10 @@ pub enum HostError {
     },
     /// There is no such half-wave (0 is A, 1 is B).
     NoHalf(usize),
+    /// The configuration would record channels that did not go through the `PlayerView` validator.
+    Unbranded,
+    /// The answer buffer cannot hold the parked rows' probabilities.
+    Buffer { want: usize, capacity: usize },
 }
 
 impl fmt::Display for HostError {
@@ -62,6 +71,10 @@ impl fmt::Display for HostError {
                 write!(f, "half {half}: {call} while {state}")
             }
             Self::NoHalf(half) => write!(f, "no half-wave {half}"),
+            Self::Unbranded => f.write_str("the host records only validated channels"),
+            Self::Buffer { want, capacity } => {
+                write!(f, "answer buffer of {capacity} values, {want} wanted")
+            }
         }
     }
 }
@@ -147,14 +160,19 @@ pub struct Host<E: Engine> {
 impl<E: Engine> Host<E> {
     /// A host for `plan` with `slots` games in flight at most (`G`), split into two half-waves; `make_engine(n)`
     /// builds an engine of `n` slots, once per half. Nothing runs until `advance`.
-    #[must_use]
+    ///
+    /// # Errors
+    /// [`HostError::Unbranded`] when the configuration records the engine's channels without validating them.
     pub fn new(
         pool: Arc<rayon::ThreadPool>,
         cfg: &Arc<Config>,
         plan: Vec<Arc<PlanEntry>>,
         slots: usize,
         make_engine: impl Fn(usize) -> E,
-    ) -> Self {
+    ) -> Result<Self, HostError> {
+        if matches!(cfg.record, RecordMode::Full) {
+            return Err(HostError::Unbranded);
+        }
         let total = slots.min(plan.len());
         let sizes = [total.div_ceil(2), total / 2];
         let widest = cfg
@@ -170,7 +188,7 @@ impl<E: Engine> Host<E> {
                 Phase::Idle(Half::new(make_engine(size), cfg.clone(), size))
             }
         };
-        Self {
+        Ok(Self {
             pool,
             plan,
             cursor: 0,
@@ -181,28 +199,37 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             stats: Stats::default(),
-        }
+        })
     }
 
-    fn check(half: usize) -> Result<(), HostError> {
-        if half < 2 {
-            Ok(())
-        } else {
-            Err(HostError::NoHalf(half))
-        }
+    fn phase(&self, half: usize) -> Result<&Phase<E>, HostError> {
+        self.halves.get(half).ok_or(HostError::NoHalf(half))
     }
 
     fn state(&self, half: usize, call: &'static str) -> HostError {
         HostError::State {
             half,
             call,
-            state: self.halves[half].name(),
+            state: self.halves.get(half).map_or("missing", Phase::name),
         }
     }
 
     /// Take the half-wave's phase, leaving `Failed` until the caller puts one back.
-    fn take(&mut self, half: usize) -> Phase<E> {
-        std::mem::replace(&mut self.halves[half], Phase::Failed)
+    fn take(&mut self, half: usize) -> Result<Phase<E>, HostError> {
+        let slot = self.halves.get_mut(half).ok_or(HostError::NoHalf(half))?;
+        Ok(std::mem::replace(slot, Phase::Failed))
+    }
+
+    fn put(&mut self, half: usize, phase: Phase<E>) {
+        if let Some(slot) = self.halves.get_mut(half) {
+            *slot = phase;
+        }
+    }
+
+    /// Put a phase back after a call that did not fit it, and say so.
+    fn refuse(&mut self, half: usize, phase: Phase<E>, call: &'static str) -> HostError {
+        self.put(half, phase);
+        self.state(half, call)
     }
 
     /// Refill the half-wave's free slots from the plan, in plan order, and submit its step to the pool. Returns
@@ -211,13 +238,9 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave is not idle.
     pub fn advance(&mut self, half: usize) -> Result<bool, HostError> {
-        Self::check(half)?;
-        let current = match self.take(half) {
+        let current = match self.take(half)? {
             Phase::Idle(current) => current,
-            other => {
-                self.halves[half] = other;
-                return Err(self.state(half, "advance"));
-            }
+            other => return Err(self.refuse(half, other, "advance")),
         };
         let mut starts = Vec::new();
         for slot in current.free_slots() {
@@ -229,26 +252,24 @@ impl<E: Engine> Host<E> {
         }
         if current.live() == 0 && starts.is_empty() {
             self.stats.merge(current.stats());
-            self.halves[half] = Phase::Retired;
+            self.put(half, Phase::Retired);
             return Ok(false);
         }
-        self.halves[half] = Phase::Advancing(current.advance(&self.pool, starts));
+        let handle = current.advance(&self.pool, starts);
+        self.put(half, Phase::Advancing(handle));
         Ok(true)
     }
 
     /// Block the calling thread (the extension releases the GIL around this) until the half-wave's submitted
-    /// job is done. The half-wave is then parked with rows to answer, or idle when none are waiting.
+    /// job is done. The half-wave is then parked with rows to answer, or idle when none are waiting. Games that
+    /// ended are validated and recorded here, so a channel that is not a player's own fails the attempt.
     ///
     /// # Errors
     /// Nothing was submitted, or the job failed: the attempt is over.
     pub fn wait(&mut self, half: usize) -> Result<Waited, HostError> {
-        Self::check(half)?;
-        let handle = match self.take(half) {
+        let handle = match self.take(half)? {
             Phase::Advancing(handle) | Phase::Applying(handle) => handle,
-            other => {
-                self.halves[half] = other;
-                return Err(self.state(half, "wait"));
-            }
+            other => return Err(self.refuse(half, other, "wait")),
         };
         let mut done = handle.wait()?;
         self.records.extend(done.take_finished());
@@ -257,11 +278,14 @@ impl<E: Engine> Host<E> {
             answer_len: done.answer_len(),
             live: done.live(),
         };
-        self.halves[half] = if waited.rows == 0 {
-            Phase::Idle(done)
-        } else {
-            Phase::Parked(done)
-        };
+        self.put(
+            half,
+            if waited.rows == 0 {
+                Phase::Idle(done)
+            } else {
+                Phase::Parked(done)
+            },
+        );
         Ok(waited)
     }
 
@@ -270,8 +294,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn rows(&self, half: usize) -> Result<Vec<RowInfo>, HostError> {
-        Self::check(half)?;
-        let Phase::Parked(parked) = &self.halves[half] else {
+        let Phase::Parked(parked) = self.phase(half)? else {
             return Err(self.state(half, "rows"));
         };
         let mut rows: Vec<RowInfo> = parked
@@ -293,23 +316,31 @@ impl<E: Engine> Host<E> {
         Ok(rows)
     }
 
+    /// The parked rows' answer length and the buffer's capacity, checked.
+    fn answer_len(&self, half: usize, call: &'static str) -> Result<usize, HostError> {
+        let Phase::Parked(parked) = self.phase(half)? else {
+            return Err(self.state(half, call));
+        };
+        let want = parked.answer_len();
+        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        if want > capacity {
+            return Err(HostError::Buffer { want, capacity });
+        }
+        Ok(want)
+    }
+
     /// The first `answer_len` values of the half-wave's pinned buffer, to be filled with the rows'
     /// probabilities in place.
     ///
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn answers(&mut self, half: usize) -> Result<&mut [f32], HostError> {
-        Self::check(half)?;
-        let len = match &self.halves[half] {
-            Phase::Parked(parked) => parked.answer_len(),
-            _ => return Err(self.state(half, "answers")),
-        };
-        self.buffers[half]
-            .get_mut(..len)
-            .ok_or(HostError::Attempt(AttemptError::BadAnswer {
-                want: len,
-                got: 0,
-            }))
+        let want = self.answer_len(half, "answers")?;
+        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        self.buffers
+            .get_mut(half)
+            .and_then(|b| b.get_mut(..want))
+            .ok_or(HostError::Buffer { want, capacity })
     }
 
     /// The address and capacity of the half-wave's buffer. The buffer is never reallocated.
@@ -317,8 +348,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// There is no such half-wave.
     pub fn buffer(&self, half: usize) -> Result<BufferHandle, HostError> {
-        Self::check(half)?;
-        let buffer = &self.buffers[half];
+        let buffer = self.buffers.get(half).ok_or(HostError::NoHalf(half))?;
         Ok(BufferHandle {
             address: buffer.as_ptr() as usize,
             capacity: buffer.len(),
@@ -331,17 +361,19 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn apply(&mut self, half: usize) -> Result<(), HostError> {
-        Self::check(half)?;
-        let parked = match self.take(half) {
-            Phase::Parked(parked) => parked,
-            other => {
-                self.halves[half] = other;
-                return Err(self.state(half, "apply"));
-            }
+        let want = self.answer_len(half, "apply")?;
+        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        let answers = self
+            .buffers
+            .get(half)
+            .and_then(|b| b.get(..want))
+            .map(<[f32]>::to_vec)
+            .ok_or(HostError::Buffer { want, capacity })?;
+        let Phase::Parked(parked) = self.take(half)? else {
+            return Err(self.state(half, "apply"));
         };
-        let len = parked.answer_len();
-        let answers = self.buffers[half][..len].to_vec();
-        self.halves[half] = Phase::Applying(parked.apply(&self.pool, answers));
+        let handle = parked.apply(&self.pool, answers);
+        self.put(half, Phase::Applying(handle));
         Ok(())
     }
 
@@ -356,8 +388,12 @@ impl<E: Engine> Host<E> {
         &self.stats
     }
 
-    fn all_retired(&self) -> bool {
-        self.halves.iter().all(|p| matches!(p, Phase::Retired))
+    fn is_retired(&self, half: usize) -> bool {
+        matches!(self.halves.get(half), Some(Phase::Retired))
+    }
+
+    fn is_idle(&self, half: usize) -> bool {
+        matches!(self.halves.get(half), Some(Phase::Idle(_)))
     }
 
     fn parked_answers(
@@ -365,7 +401,7 @@ impl<E: Engine> Host<E> {
         half: usize,
         policy: &mut dyn Policy,
     ) -> Result<Vec<f32>, HostError> {
-        let Phase::Parked(parked) = &self.halves[half] else {
+        let Some(Phase::Parked(parked)) = self.halves.get(half) else {
             return Err(self.state(half, "answers"));
         };
         Ok(infer_half(parked, policy, &mut self.stats)?)
@@ -382,16 +418,16 @@ pub fn run_with_policy<E: Engine>(
     policy: &mut dyn Policy,
 ) -> Result<Vec<NativeGameRecord>, HostError> {
     for half in 0..2 {
-        if matches!(host.halves[half], Phase::Idle(_)) {
+        if host.is_idle(half) {
             host.advance(half)?;
         }
     }
     let mut turn = 0;
     let mut records = Vec::new();
-    while !host.all_retired() {
+    while !(host.is_retired(0) && host.is_retired(1)) {
         let half = turn % 2;
         turn += 1;
-        if matches!(host.halves[half], Phase::Retired) {
+        if host.is_retired(half) {
             continue;
         }
         let waited = host.wait(half)?;
