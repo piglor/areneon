@@ -194,20 +194,17 @@ fn huge_swap(line: &str) -> bool {
 /// levels, an integer literal of more than 15 digits, or a fraction or an exponent (outside strings).
 fn body_outside_subset(body: &str) -> bool {
     let bytes = body.as_bytes();
-    for window in bytes.windows(6) {
-        if let [
-            b'\\',
-            b'u',
-            b'd' | b'D',
-            b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F',
-            h1,
-            h2,
-        ] = window
-        {
-            if h1.is_ascii_hexdigit() && h2.is_ascii_hexdigit() {
-                return true;
-            }
-        }
+    const HEX: &[u8] = b"0123456789abcdefABCDEF";
+    const HIGH: &[u8] = b"89abcdefABCDEF";
+    let surrogate = bytes.windows(6).any(|window| {
+        matches!(
+            window,
+            [b'\\', b'u', b'd' | b'D', third, fourth, fifth]
+                if HIGH.contains(third) && HEX.contains(fourth) && HEX.contains(fifth)
+        )
+    });
+    if surrogate {
+        return true;
     }
     let (mut in_string, mut escaped, mut depth, mut run) = (false, false, 0usize, 0usize);
     for &b in bytes {
