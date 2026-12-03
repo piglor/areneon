@@ -153,7 +153,7 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError`] when a value may not stand here, the nesting is too deep or the output is full.
     pub fn begin_object(&mut self) -> Result<(), WriteError> {
-        self.guard(|w| w.begin_object_inner())
+        self.guard(Self::begin_object_inner)
     }
 
     fn begin_object_inner(&mut self) -> Result<(), WriteError> {
@@ -165,7 +165,7 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::State`] when no object is open or a key has no value.
     pub fn end_object(&mut self) -> Result<(), WriteError> {
-        self.guard(|w| w.end_object_inner())
+        self.guard(Self::end_object_inner)
     }
 
     fn end_object_inner(&mut self) -> Result<(), WriteError> {
@@ -177,7 +177,7 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// As [`JsonWriter::begin_object`].
     pub fn begin_array(&mut self) -> Result<(), WriteError> {
-        self.guard(|w| w.begin_array_inner())
+        self.guard(Self::begin_array_inner)
     }
 
     fn begin_array_inner(&mut self) -> Result<(), WriteError> {
@@ -189,7 +189,7 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::State`] when no array is open.
     pub fn end_array(&mut self) -> Result<(), WriteError> {
-        self.guard(|w| w.end_array_inner())
+        self.guard(Self::end_array_inner)
     }
 
     fn end_array_inner(&mut self) -> Result<(), WriteError> {
@@ -300,7 +300,7 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// As [`JsonWriter::string`].
     pub fn null(&mut self) -> Result<(), WriteError> {
-        self.guard(|w| w.null_inner())
+        self.guard(Self::null_inner)
     }
 
     fn null_inner(&mut self) -> Result<(), WriteError> {
