@@ -485,7 +485,10 @@ fn a_file_that_is_not_what_the_cache_wrote_is_refused_with_fixed_words() {
         refuse(whole.trim_end().to_owned()),
         "the file does not end in a newline"
     );
-    assert_eq!(refuse(lines[0].clone()), "the file does not end in a newline");
+    assert_eq!(
+        refuse(lines[0].clone()),
+        "the file does not end in a newline"
+    );
     assert_eq!(
         refuse(whole.replace('\n', "\r\n")),
         "the file holds a carriage return"
@@ -1194,7 +1197,12 @@ fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is
         "the file has fewer entries than its head sidecar"
     );
     fs::remove_file(&side).unwrap();
-    assert!(matches!(reopen(&root), Err(LegalityError::Store("the head sidecar is missing or unreadable"))));
+    assert!(matches!(
+        reopen(&root),
+        Err(LegalityError::Store(
+            "the head sidecar is missing or unreadable"
+        ))
+    ));
     fs::write(&side, &good).unwrap();
     assert_eq!(reopen(&root).unwrap().len(), 3);
 
@@ -1234,15 +1242,35 @@ fn any_read_write_or_parse_failure_poisons_the_stream_client_but_a_refusal_does_
     assert_eq!(ask(&mut c, &[]), Ok(vec![]));
 
     // A write failure, a read failure and a closed stream poison too.
-    let mut w = StreamClient::new(Cursor::new(Vec::new()), FailingWriter, Limits::default(), 100);
-    assert!(matches!(w.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Io(_))));
-    assert_eq!(w.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    let mut w = StreamClient::new(
+        Cursor::new(Vec::new()),
+        FailingWriter,
+        Limits::default(),
+        100,
+    );
+    assert!(matches!(
+        w.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::Io(_))
+    ));
+    assert_eq!(
+        w.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
     let mut r = StreamClient::new(FailingReader, Vec::new(), Limits::default(), 100);
-    assert!(matches!(r.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Io(_))));
-    assert_eq!(r.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    assert!(matches!(
+        r.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::Io(_))
+    ));
+    assert_eq!(
+        r.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
     let mut closed = client(b"", 100);
     assert!(closed.resolve(FORMAT, COMMIT, &[]).is_err());
-    assert_eq!(closed.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    assert_eq!(
+        closed.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
 }
 
 #[test]
@@ -1250,19 +1278,44 @@ fn a_process_client_times_out_and_is_poisoned_so_a_late_answer_is_never_read_as_
     let cwd = scratch("timeout");
     let quick = std::time::Duration::from_millis(200);
     // Never answers.
-    let mut p = ProcessClient::spawn("sh", &["-c".to_owned(), "exec sleep 5".to_owned()], &cwd, Limits::default(), quick).unwrap();
+    let mut p = ProcessClient::spawn(
+        "sh",
+        &["-c".to_owned(), "exec sleep 5".to_owned()],
+        &cwd,
+        Limits::default(),
+        quick,
+    )
+    .unwrap();
     assert_eq!(
         p.resolve(FORMAT, COMMIT, &[]),
-        Err(LegalityError::Service("the service did not answer in time".to_owned()))
+        Err(LegalityError::Service(
+            "the service did not answer in time".to_owned()
+        ))
     );
-    assert_eq!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    assert_eq!(
+        p.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
     drop(p);
     // Answers too late: the late line must not be taken as the answer to a later request.
     let script = "read line; sleep 1; printf '%s\\n' '{\"outcomes\":[]}'; while read line; do printf '%s\\n' '{\"outcomes\":[]}'; done";
-    let mut p = ProcessClient::spawn("sh", &["-c".to_owned(), script.to_owned()], &cwd, Limits::default(), quick).unwrap();
-    assert!(matches!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Service(_))));
+    let mut p = ProcessClient::spawn(
+        "sh",
+        &["-c".to_owned(), script.to_owned()],
+        &cwd,
+        Limits::default(),
+        quick,
+    )
+    .unwrap();
+    assert!(matches!(
+        p.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::Service(_))
+    ));
     std::thread::sleep(std::time::Duration::from_millis(1200));
-    assert_eq!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    assert_eq!(
+        p.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
 }
 
 #[test]

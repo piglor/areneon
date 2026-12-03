@@ -101,7 +101,10 @@ fn lock(file: &File) -> Result<(), LegalityError> {
 
 /// Make a file creation, rename or truncation durable: fsync the directory that holds it.
 fn sync_dir(path: &Path) -> Result<(), LegalityError> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| io(&e))
@@ -131,21 +134,27 @@ fn check_sidecar(file: &Path, heads: &[[u8; 32]]) -> Result<(), LegalityError> {
     let object = value
         .as_object()
         .filter(|o| o.len() == 2)
-        .ok_or(LegalityError::Store("the head sidecar is exactly count and head"))?;
+        .ok_or(LegalityError::Store(
+            "the head sidecar is exactly count and head",
+        ))?;
     let count = object
         .get("count")
         .and_then(Value::as_u64)
         .and_then(|c| usize::try_from(c).ok())
-        .ok_or(LegalityError::Store("the head sidecar count is not a count"))?;
+        .ok_or(LegalityError::Store(
+            "the head sidecar count is not a count",
+        ))?;
     let head = object
         .get("head")
         .and_then(Value::as_str)
         .ok_or(LegalityError::Store("the head sidecar head is not text"))?;
-    let held = heads
-        .get(count)
-        .ok_or(LegalityError::Store("the file has fewer entries than its head sidecar"))?;
+    let held = heads.get(count).ok_or(LegalityError::Store(
+        "the file has fewer entries than its head sidecar",
+    ))?;
     if hex(held) != head {
-        return Err(LegalityError::Store("the head sidecar does not match the chain"));
+        return Err(LegalityError::Store(
+            "the head sidecar does not match the chain",
+        ));
     }
     Ok(())
 }
@@ -190,7 +199,13 @@ impl AppendLog {
             sync_dir(&path)?;
             let head = sha(want.as_bytes());
             write_sidecar(&path, 0, &head)?;
-            let log = Self { file, path, head, count: 0, poisoned: false };
+            let log = Self {
+                file,
+                path,
+                head,
+                count: 0,
+                poisoned: false,
+            };
             return Ok((log, BTreeMap::new()));
         }
         let bytes = fs::read(&path).map_err(|e| io(&e))?;
@@ -273,7 +288,8 @@ fn load(
     commit: &str,
     limits: &Limits,
 ) -> Result<Loaded, LegalityError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| LegalityError::Store("the file is not UTF-8"))?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| LegalityError::Store("the file is not UTF-8"))?;
     if text.contains('\r') {
         return Err(LegalityError::Store("the file holds a carriage return"));
     }
@@ -293,30 +309,35 @@ fn load(
     for line in lines {
         let value: Value =
             serde_json::from_str(line).map_err(|_| LegalityError::Store("a line is not JSON"))?;
-        let canonical = jcs::canonicalize(&value).map_err(|_| LegalityError::Store("a line is not canonical"))?;
+        let canonical = jcs::canonicalize(&value)
+            .map_err(|_| LegalityError::Store("a line is not canonical"))?;
         if canonical != line {
             return Err(LegalityError::Store("a line is not canonical"));
         }
         let object = value
             .as_object()
             .filter(|o| o.len() == 4)
-            .ok_or(LegalityError::Store("an entry is exactly h, key, outcome and set"))?;
+            .ok_or(LegalityError::Store(
+                "an entry is exactly h, key, outcome and set",
+            ))?;
         let part = |name: &str| {
-            object
-                .get(name)
-                .ok_or(LegalityError::Store("an entry is exactly h, key, outcome and set"))
+            object.get(name).ok_or(LegalityError::Store(
+                "an entry is exactly h, key, outcome and set",
+            ))
         };
         let key_text = part("key")?
             .as_str()
             .ok_or(LegalityError::Store("a key is text"))?;
-        let key = Key::from_hex(key_text).map_err(|_| LegalityError::Store("a key is not 64 hex digits"))?;
+        let key = Key::from_hex(key_text)
+            .map_err(|_| LegalityError::Store("a key is not 64 hex digits"))?;
         let set = part("set")?;
         if Key::of(format_id, commit, set)? != key {
             return Err(LegalityError::Store("a key is not its set's key"));
         }
         let outcome = Outcome::from_value(part("outcome")?, limits)?;
-        let body = jcs::canonicalize(&json!({"key": key_text, "outcome": part("outcome")?, "set": set}))
-            .map_err(|e| LegalityError::Key(e.to_string()))?;
+        let body =
+            jcs::canonicalize(&json!({"key": key_text, "outcome": part("outcome")?, "set": set}))
+                .map_err(|e| LegalityError::Key(e.to_string()))?;
         head = chain(&head, &body);
         if part("h")?.as_str() != Some(hex(&head).as_str()) {
             return Err(LegalityError::Store("the hash chain is broken"));
@@ -329,7 +350,11 @@ fn load(
         }
         heads.push(head);
     }
-    Ok(Loaded { head, entries, heads })
+    Ok(Loaded {
+        head,
+        entries,
+        heads,
+    })
 }
 
 /// Drop a torn tail: the bytes after the file's last newline (a write that stopped part way). Only when every complete line
@@ -427,11 +452,13 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let vocab = "ab".repeat(32);
-        let (mut log, _) = AppendLog::open(&root, "gen9ou", COMMIT, &vocab, &Limits::default()).unwrap();
+        let (mut log, _) =
+            AppendLog::open(&root, "gen9ou", COMMIT, &vocab, &Limits::default()).unwrap();
         let set = json!({"a": 1});
         let key = Key::of("gen9ou", COMMIT, &set).unwrap();
         // A directory where the temporary sidecar file goes: creating it fails.
-        let mut temporary = sidecar_path(&path_for(&root, "gen9ou", COMMIT, &vocab).unwrap()).into_os_string();
+        let mut temporary =
+            sidecar_path(&path_for(&root, "gen9ou", COMMIT, &vocab).unwrap()).into_os_string();
         temporary.push(".tmp");
         fs::create_dir(PathBuf::from(temporary)).unwrap();
         assert!(matches!(

@@ -80,7 +80,9 @@ impl fmt::Display for LegalityError {
             LegalityError::Store(why) => write!(f, "legality: store: {why}"),
             LegalityError::Io(why) => write!(f, "legality: io: {why}"),
             LegalityError::Poisoned => f.write_str("legality: store: an earlier write failed"),
-            LegalityError::Locked => f.write_str("legality: store: another writer holds this run root"),
+            LegalityError::Locked => {
+                f.write_str("legality: store: another writer holds this run root")
+            }
             LegalityError::ClientPoisoned => {
                 f.write_str("legality: service: an earlier failure ended this client")
             }

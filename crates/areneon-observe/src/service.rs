@@ -58,8 +58,10 @@ fn parse_response(line: &[u8], sets: &[Value], limits: &Limits) -> Result<Answer
             "the service answered another number of outcomes than sets".to_owned(),
         ));
     }
-    let outcomes: Result<Vec<Outcome>, LegalityError> =
-        list.iter().map(|v| Outcome::from_value(v, limits)).collect();
+    let outcomes: Result<Vec<Outcome>, LegalityError> = list
+        .iter()
+        .map(|v| Outcome::from_value(v, limits))
+        .collect();
     outcomes.map(Answer::Outcomes)
 }
 
@@ -69,20 +71,26 @@ fn io_error(error: &std::io::Error) -> LegalityError {
 
 /// Read one newline-terminated line of at most `max_line` bytes (the newline is not counted and not returned).
 fn read_bounded<R: BufRead>(reader: &mut R, max_line: usize) -> Result<Vec<u8>, LegalityError> {
-    let cap = u64::try_from(max_line).unwrap_or(u64::MAX).saturating_add(1);
+    let cap = u64::try_from(max_line)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
     let mut buffer = Vec::new();
     let read = reader
         .take(cap)
         .read_until(b'\n', &mut buffer)
         .map_err(|e| io_error(&e))?;
     if read == 0 {
-        return Err(LegalityError::Service("the service closed the stream".to_owned()));
+        return Err(LegalityError::Service(
+            "the service closed the stream".to_owned(),
+        ));
     }
     if buffer.last() != Some(&b'\n') {
         return if buffer.len() > max_line {
             Err(LegalityError::Capacity("response line"))
         } else {
-            Err(LegalityError::Service("the service closed the stream mid line".to_owned()))
+            Err(LegalityError::Service(
+                "the service closed the stream mid line".to_owned(),
+            ))
         };
     }
     buffer.pop();
@@ -222,10 +230,14 @@ impl ProcessClient {
         let line = match self.lines.recv_timeout(self.timeout) {
             Ok(line) => line?,
             Err(RecvTimeoutError::Timeout) => {
-                return Err(LegalityError::Service("the service did not answer in time".to_owned()));
+                return Err(LegalityError::Service(
+                    "the service did not answer in time".to_owned(),
+                ));
             }
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(LegalityError::Service("the service closed the stream".to_owned()));
+                return Err(LegalityError::Service(
+                    "the service closed the stream".to_owned(),
+                ));
             }
         };
         parse_response(&line, sets, &self.limits)
