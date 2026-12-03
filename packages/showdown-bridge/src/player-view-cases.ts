@@ -57,6 +57,15 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
   const firstRequest1 = p1.findIndex((l) => l.startsWith("|request|"));
   const request2 = p2.find((l) => l.startsWith("|request|")) as string;
   const mid = Math.floor(p1.length / 2);
+  const request = (name: string): Record<string, unknown> => (JSON.parse(readFileSync(join(GOLDEN_DIR, `${name}.request.json`), "utf8")) as { request: Record<string, unknown> }).request;
+  const previewRequest = request("preview") as { side: unknown };
+  const forceSwitchRequest = request("force-switch");
+  const turnRequest = request("turn");
+  /** A request line whose JSON text carries `raw` (a member the serialiser would not write) in place of its `maxChosenTeamSize`. */
+  const rawRequest = (base: Record<string, unknown>, raw: string): string => {
+    const { maxChosenTeamSize: _dropped, ...rest } = base;
+    return `|request|${JSON.stringify(rest).replace(/}$/, `,${raw}}`)}`;
+  };
   const closed: [string, unknown][] = [
     ["envelope-extra-key", { ...channel("p1", p1), extra: 1 }],
     ["envelope-wrong-version", { ...channel("p1", p1), schema_version: 2 }],
@@ -80,6 +89,22 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
     ["short-prefix", channel("p1", p1)],
     ["p2-short-prefix", channel("p2", p2)],
     ["p2-sees-p1-exact-hp", channel("p2", [...p2.slice(0, mid), "|-damage|p1a: Venusaur|120/165", ...p2.slice(mid)])],
+    ["envelope-version-one-minus-epsilon", { ...channel("p1", p1), schema_version: 0.9999999999999999 }],
+    ["request-integer-field-1e-17", channel("p1", [...p1.slice(0, firstRequest1), rawRequest(previewRequest, '"maxChosenTeamSize":1e-17'), ...p1.slice(firstRequest1)])],
+    ["request-with-rqid", channel("p1", [...p1.slice(0, firstRequest1), `|request|${JSON.stringify({ ...previewRequest, rqid: 7 })}`, ...p1.slice(firstRequest1)])],
+    ["request-wait", channel("p1", [...p1.slice(0, firstRequest1), `|request|${JSON.stringify({ wait: true, side: previewRequest.side })}`, ...p1.slice(firstRequest1)])],
+    ["request-force-switch", channel("p1", [...p1.slice(0, firstRequest1), `|request|${JSON.stringify(forceSwitchRequest)}`, ...p1.slice(firstRequest1)])],
+    ["request-move", channel("p1", [...p1.slice(0, firstRequest1), `|request|${JSON.stringify(turnRequest)}`, ...p1.slice(firstRequest1)])],
+    ["request-two-phases", channel("p1", [...p1.slice(0, firstRequest1), `|request|${JSON.stringify({ ...turnRequest, wait: true })}`, ...p1.slice(firstRequest1)])],
+    ["opponent-hp-then-unicode-space", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: Kommo-o|10/200\u2003x", ...p1.slice(mid)])],
+    ["opponent-hp-then-next-line-space", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: Kommo-o|10/200\u0085", ...p1.slice(mid)])],
+    ["opponent-hp-1000", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: Kommo-o|10/1000", ...p1.slice(mid)])],
+    ["opponent-hp-100-with-suffix", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: Kommo-o|10/100x", ...p1.slice(mid)])],
+    ["opponent-hp-100-then-space", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: Kommo-o|10/100 x", ...p1.slice(mid)])],
+    ["own-b-slot-exact-hp-allowed", channel("p1", [...p1.slice(0, mid), "|-damage|p1b: Gengar|50/165", ...p1.slice(mid)])],
+    ["p2-sees-p1-b-slot-exact-hp", channel("p2", [...p2.slice(0, mid), "|-damage|p1b: Gengar|50/165", ...p2.slice(mid)])],
+    ["non-ascii-nickname", channel("p1", [...p1.slice(0, mid), "|switch|p1a: Pok\u00e9mon \u65e5\u672c \ud83d\ude00|Gengar, L50|165/165", ...p1.slice(mid)])],
+    ["non-ascii-opponent-exact-hp", channel("p1", [...p1.slice(0, mid), "|-damage|p2a: \u00dcn\u00ef \ud83d\ude00|102/165", ...p1.slice(mid)])],
     ["chat-line-with-an-opponent-name-and-a-fraction-is-refused", channel("p1", [...p1.slice(0, mid), "|c|p2a: x|1/2 and 3/4", ...p1.slice(mid)])],
   ];
   const cases: PlayerViewCase[] = closed.map(([id, log]) => ({ id, regime: "closed", log, expected: verdict(log, "closed") }));
@@ -100,13 +125,23 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
   ];
   for (const [id, log, regime] of openCases) cases.push({ id, regime, log, expected: verdict(log, regime) });
 
-  // The omniscient logs of committed seeded battles: both sides' exact values, which no player channel holds.
+  // The omniscient logs of every committed random battle, as both seats would be handed them: both sides' exact values,
+  // which no player channel holds. The verdict depends on the lines up to the first refusal (V2 is closed-regime and
+  // finds nothing in these logs), so each case keeps the log up to 20 lines past it and the builder requires the verdict
+  // of the whole log to equal the kept prefix's.
   const engine = loadEngine();
-  for (const battle of loadRandomCorpus().slice(0, 4)) {
+  for (const battle of loadRandomCorpus()) {
     const { id, seed, actor_seeds, teams } = battle;
     const record = await playRandomBattle(engine, { id, seed, actor_seeds, teams });
-    const log = channel("p1", [...record.omniscient_log]);
-    cases.push({ id: `omniscient-${id}`, regime: "closed", log, expected: verdict(log, "closed") });
+    for (const player of ["p1", "p2"]) {
+      const full = [...record.omniscient_log];
+      const whole = verdict(channel(player, full), "closed");
+      const keep = whole.outcome === "refused" && whole.line !== null ? whole.line + 21 : full.length;
+      const log = channel(player, full.slice(0, keep));
+      const kept = verdict(log, "closed");
+      if (JSON.stringify(kept) !== JSON.stringify(whole)) throw new Error(`${id} ${player}: the kept prefix changes the verdict`);
+      cases.push({ id: `omniscient-${id}-${player}`, regime: "closed", log, expected: kept });
+    }
   }
   return cases;
 }
