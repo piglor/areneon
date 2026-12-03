@@ -2130,7 +2130,14 @@ mod tests {
             refused(&[switch, one, protect]).2,
             "history-facts: stall_unresolved at line 2"
         );
-        let ok = run(&[switch, one, protect, "|-singleturn|p1a: A|Protect", "|turn|2"]).unwrap();
+        let ok = run(&[
+            switch,
+            one,
+            protect,
+            "|-singleturn|p1a: A|Protect",
+            "|turn|2",
+        ])
+        .unwrap();
         assert!(ok.contains("\"stall_counter\":3"), "{ok}");
         // a second use the next turn is the second step of the counter
         let twice = run(&[
