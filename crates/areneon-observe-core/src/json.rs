@@ -72,7 +72,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     }
 
     /// Run `step`; the first error is kept and returned by every later call.
-    fn guard(&mut self, step: impl FnOnce(&mut Self) -> Result<(), WriteError>) -> Result<(), WriteError> {
+    fn guard(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         if let Some(error) = self.failed {
             return Err(error);
         }

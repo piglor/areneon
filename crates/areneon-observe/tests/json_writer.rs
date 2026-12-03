@@ -86,7 +86,10 @@ fn nesting_up_to_the_cap_is_written_and_one_more_is_refused() {
     let mut w = JsonWriter::new(&mut sink);
     let deeper = nested(areneon_observe_core::json::DEPTH + 1);
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&deeper, &mut w)));
-    assert!(refused.is_err(), "the writer must refuse a document deeper than the cap");
+    assert!(
+        refused.is_err(),
+        "the writer must refuse a document deeper than the cap"
+    );
 }
 
 #[test]
