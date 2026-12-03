@@ -1129,7 +1129,10 @@ fn a_torn_tail_is_refused_on_load_and_dropped_only_by_the_explicit_repair() {
     );
     tear(&file, b"x");
     let refused = store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default());
-    assert!(matches!(refused, Err(LegalityError::Store(_))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(LegalityError::Store(_))),
+        "{refused:?}"
+    );
     fs::write(&file, "no newline at all").unwrap();
     assert!(matches!(
         store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
