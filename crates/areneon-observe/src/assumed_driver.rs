@@ -6,7 +6,13 @@
 //! A reference refusal is a record; a capacity, a missing name or a source that cannot answer is an [`AssumedError`], the
 //! caller's fallback to the references, never a guess.
 
-#![allow(clippy::pedantic, clippy::result_large_err, clippy::too_many_arguments)]
+// `Value["key"]` of serde_json never panics (a missing key is `Null`), which is what the indexing lint cannot see.
+#![allow(
+    clippy::pedantic,
+    clippy::result_large_err,
+    clippy::too_many_arguments,
+    clippy::indexing_slicing
+)]
 
 use crate::cache::{LegalityCache, LegalityError, Source, Verdict};
 use crate::history_driver::Record;
