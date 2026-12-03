@@ -998,3 +998,36 @@ fn the_command_line_refuses_misuse_with_the_usage_line() {
     );
     assert_eq!(with_service(&s, "/nonexistent/service"), 1);
 }
+
+#[test]
+fn the_binary_runs_the_command_line_from_areneon_root() {
+    let dir = scratch("bin");
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_legality-cache"))
+            .args(args)
+            .env("ARENEON_ROOT", &dir)
+            .output()
+            .unwrap()
+    };
+    let none = run(&[]);
+    assert_eq!(none.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("usage:"));
+    let root = dir.to_str().unwrap();
+    let args = [
+        "verify",
+        "--root",
+        root,
+        "--format",
+        FORMAT,
+        "--commit",
+        COMMIT,
+        "--vocabulary-hash",
+        VOCAB,
+    ];
+    // The first verify creates an empty cache file, the second reads it back.
+    for _ in 0..2 {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("\"entries\":0"));
+    }
+}
