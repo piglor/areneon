@@ -1,20 +1,26 @@
 // The throughput harness's command line (`scripts/throughput-bench.ts`): measure an arm, check the machine, read records, compare runs.
 //
-//   run        measure an arm, once per repeat (the Showdown path at one or more numbers of game processes, or any command that leaves an ArmReport)
+//   run        measure an arm, once per repeat (the Showdown path at one or more numbers of game processes, the native loop play, both of them
+//              interleaved as the M-A comparison (`--arm ma`), or any command that leaves an ArmReport)
 //   guard      check the ADR-028 idle-machine conditions now
 //   verify     read records with the contract reader and print their hashes
 //   summarise  the median and range per arm over records or run directories
+//   ratios     the native loop play against the Showdown loop play: the effective ratio and the attributed same-admitted-pool ratio
 //
 // Exit codes: 0 done and every run valid, 1 a run is void or a record is refused, 2 usage, 3 the machine is not idle (nothing was started), 130 interrupted.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { readThroughputRecord, type ThroughputRecord, throughputRecordHash } from "@areneon/showdown-bridge";
 import { type ArmSpec, commandArm } from "./arms.ts";
 import { UsageError } from "./errors.ts";
 import { checkStart, GIB_KIB, type Mode, thresholdsFor } from "./guard.ts";
 import { ConditionsNotMet, type Deps, defaultRunOptions, type RunOptions, runArm } from "./runner.ts";
-import { poolOf, resolveIds, showdownArm } from "./showdown-arm.ts";
+import { readLoopPlay } from "./loop-play.ts";
+import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
+import { computeRatios, renderRatios } from "./ratios.ts";
+import { poolOf, resolveIds, type RunCommand, showdownArm } from "./showdown-arm.ts";
 import { defaultDeps } from "./system.ts";
 import { renderComparison } from "./summary.ts";
 
@@ -28,6 +34,8 @@ export interface CliIo {
   repoRoot: string;
   /** The machine; the real one by default. */
   deps?: (options: { repoRoot: string; busyPatterns: readonly string[] }) => Deps;
+  /** Runs the Python helpers that make the policy ids and the native standing; the real one spawns the process. A test seam. */
+  runCommand?: RunCommand;
 }
 
 const FLAGS = {
@@ -43,10 +51,15 @@ const FLAGS = {
   "worker-python": { type: "string" }, generation: { type: "string" }, "game-processes": { type: "string" }, "policy-workers": { type: "string" },
   "policy-id": { type: "string" }, "encoder-version": { type: "string" }, "ids-python": { type: "string" }, "node-heap-mb": { type: "string" },
   nice: { type: "string" }, node: { type: "string" }, "play-script": { type: "string" },
+  // the native loop arm
+  "backend-ledger": { type: "string" }, "native-threads": { type: "string" }, "native-writers": { type: "string" },
+  "ninjask-python": { type: "string" }, "ninjask-data": { type: "string" }, "ninjask-pythonpath": { type: "string" },
 } as const;
 type Values = ReturnType<typeof parseArgs<{ options: typeof FLAGS; allowPositionals: true; strict: true }>>["values"];
 
-const USAGE = "usage: throughput-bench.ts run|guard|verify|summarise [options] (see docs/architecture/throughput.md)";
+const defaultRun: RunCommand = (command, args, env) => execFileSync(command, [...args], { env: { ...process.env, ...env }, encoding: "utf8" });
+
+const USAGE = "usage: throughput-bench.ts run|guard|verify|summarise|ratios [options] (see docs/architecture/throughput.md)";
 
 function integer(name: string, text: string | undefined, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   if (text === undefined) return fallback;
@@ -95,7 +108,10 @@ function commandSetup(values: Values, positionals: readonly string[], runId: str
   return { runs: Array.from({ length: repeats }, (_, i) => ({ id: `${runId}-r${i + 1}`, arm: commandArm({ command, args, cwd: repoRoot, reportPath, description }) })) };
 }
 
-function showdownSetup(values: Values, runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => { policyId: string; encoderVersion: string }): Setup {
+type Ids = { policyId: string; encoderVersion: string };
+
+/** What the Showdown and the native loop arms share: the play script's inputs, read once. */
+function loopCommon(values: Values, repoRoot: string, makeIds: () => Ids) {
   const configPath = resolve(need(values, "config"));
   let configJson: { team_dataset?: { path: string; dataset_hash: string } };
   try {
@@ -103,7 +119,6 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
   } catch {
     throw new UsageError("cannot read the run config");
   }
-  const processes = (values["game-processes"] ?? "4").split(",").map((text) => integer("game-processes", text.trim(), 4, 1, 64));
   const nice = values.nice === undefined ? null : integer("nice", values.nice, 0, 0, 19);
   const nodeHeapMb = values["node-heap-mb"] === undefined ? null : integer("node-heap-mb", values["node-heap-mb"], 0, 64);
   const ids = values["policy-id"] !== undefined && values["encoder-version"] !== undefined ? { policyId: values["policy-id"], encoderVersion: values["encoder-version"] } : undefined;
@@ -126,7 +141,12 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
     poolHash: values["pool-hash"] ?? pool.poolHash,
     playScript: values["play-script"] ?? "packages/team-dataset/scripts/play-generation.ts",
   };
-  const resolved = ids ?? makeIds();
+  return { common, resolved: ids ?? makeIds() };
+}
+
+function showdownSetup(values: Values, runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids): Setup {
+  const processes = (values["game-processes"] ?? "4").split(",").map((text) => integer("game-processes", text.trim(), 4, 1, 64));
+  const { common, resolved } = loopCommon(values, repoRoot, makeIds);
   const runs: Setup["runs"] = [];
   for (let round = 1; round <= repeats; round++) {
     for (const gameProcesses of processes) {
@@ -137,11 +157,51 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
   return { runs };
 }
 
+/** The native loop arm, alone (`native-loop`) or interleaved with the matching Showdown loop arm on the same plan (`ma`): round r plays Showdown then native before round r + 1. */
+function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids, run: RunCommand): Setup {
+  const { common, resolved } = loopCommon(values, repoRoot, makeIds);
+  const python = need(values, "ids-python");
+  const threads = values["native-threads"] === undefined ? null : integer("native-threads", values["native-threads"], 1, 1, 256);
+  const writers = values["native-writers"] === undefined ? null : integer("native-writers", values["native-writers"], 2, 1, 64);
+  const ninjask = {
+    python: values["ninjask-python"] ?? process.env.ARENEON_NINJASK_PYTHON ?? "",
+    data: values["ninjask-data"] ?? process.env.ARENEON_NINJASK_DATA ?? "",
+    pythonpath: values["ninjask-pythonpath"] ?? process.env.ARENEON_NINJASK_PYTHONPATH ?? "",
+  };
+  if (ninjask.python === "" || ninjask.data === "" || ninjask.pythonpath === "") throw new UsageError("the native module is not named: give --ninjask-python, --ninjask-data and --ninjask-pythonpath (or ARENEON_NINJASK_PYTHON, _DATA and _PYTHONPATH)");
+  const statePath = join(outDir, "native-state.json");
+  try {
+    mkdirSync(outDir, { recursive: true });
+    prepareStanding({ python, repoRoot, config: common.config, engineData: common.engineData, ledger: resolve(need(values, "backend-ledger")), runDir: common.runDir, generation: common.generation, statePath, threads, writers }, run);
+  } catch (error) {
+    throw new UsageError(`cannot build the native standing: ${(error as Error).message.split("\n")[0]}`);
+  }
+  const gameProcesses = integer("game-processes", values["game-processes"], 1, 1, 64);
+  const runs: Setup["runs"] = [];
+  const native = (id: string) => {
+    const dir = join(outDir, id, "arm");
+    try {
+      return nativeLoopArm({ ...common, ...resolved, gameProcesses: 1, outDir: dir, statePath, summaryPath: join(dir, "native-summary.json"), ninjask, threads, writers });
+    } catch (error) {
+      throw new UsageError((error as Error).message);
+    }
+  };
+  for (let round = 1; round <= repeats; round++) {
+    if (kind === "ma") {
+      const id = `${runId}-sd-r${round}`;
+      runs.push({ id, arm: showdownArm({ ...common, ...resolved, gameProcesses, outDir: join(outDir, id, "arm") }) });
+    }
+    const id = `${runId}-nat-r${round}`;
+    runs.push({ id, arm: native(id) });
+  }
+  return { runs };
+}
+
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
 async function run(values: Values, positionals: readonly string[], io: CliIo): Promise<number> {
   const armKind = need(values, "arm");
-  if (armKind !== "showdown" && armKind !== "command") throw new UsageError("unknown arm: it is showdown or command");
+  if (armKind !== "showdown" && armKind !== "command" && armKind !== "native-loop" && armKind !== "ma") throw new UsageError("unknown arm: it is showdown, native-loop, ma or command");
   const outDir = resolve(need(values, "out"));
   const mode = modeOf(values);
   const repeats = integer("repeats", values.repeats, 1, 1, 1000);
@@ -158,50 +218,61 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
     startWindowMs: integer("start-window-ms", values["start-window-ms"], 5000, 1),
     abortOnMemory: values["no-abort"] !== true,
   };
-  const setup = armKind === "command"
-    ? commandSetup(values, positionals, runId, repeats, repoRoot)
-    : showdownSetup(values, runId, repeats, repoRoot, outDir, () => {
-        try {
-          return resolveIds({ python: need(values, "ids-python"), repoRoot, config: resolve(need(values, "config")), engineData: need(values, "engine-data"), preview: need(values, "preview"), battle: need(values, "battle") });
-        } catch (error) {
-          throw new UsageError(`cannot compute the policy ids: ${(error as Error).message.split("\n")[0]}`);
-        }
-      });
+  const runCommand = io.runCommand;
+  const makeIds = (): Ids => {
+    try {
+      return resolveIds({ python: need(values, "ids-python"), repoRoot, config: resolve(need(values, "config")), engineData: need(values, "engine-data"), preview: need(values, "preview"), battle: need(values, "battle") }, runCommand);
+    } catch (error) {
+      if (error instanceof UsageError) throw error;
+      throw new UsageError(`cannot compute the policy ids: ${(error as Error).message.split("\n")[0]}`);
+    }
+  };
+  const setup =
+    armKind === "command"
+      ? commandSetup(values, positionals, runId, repeats, repoRoot)
+      : armKind === "showdown"
+        ? showdownSetup(values, runId, repeats, repoRoot, outDir, makeIds)
+        : nativeSetup(values, armKind, runId, repeats, repoRoot, outDir, makeIds, runCommand ?? defaultRun);
   if (existsSync(outDir) && !statSync(outDir).isDirectory()) throw new UsageError("--out is not a directory");
   const deps = (io.deps ?? ((o) => defaultDeps(o.repoRoot, o.busyPatterns)))({ repoRoot, busyPatterns });
-  const records: ThroughputRecord[] = [];
-  let code = 0;
-  for (const { id, arm } of setup.runs) {
-    const runOptions = defaultRunOptions({ ...options, runId: id, outDir: join(outDir, id) });
-    let result: Awaited<ReturnType<typeof runArm>> | undefined;
-    for (let attempt = 1; result === undefined; attempt++) {
-      try {
-        result = await runArm(arm, runOptions, deps);
-      } catch (error) {
-        if (!(error instanceof ConditionsNotMet)) throw error;
-        io.err(`${id}: attempt ${attempt}: ${error.message}`);
-        if (attempt > (waitMinutes * 60_000) / RETRY_MS) {
-          io.out(renderComparison(records));
-          return 3;
+  try {
+    const records: ThroughputRecord[] = [];
+    let code = 0;
+    for (const { id, arm } of setup.runs) {
+      const runOptions = defaultRunOptions({ ...options, runId: id, outDir: join(outDir, id) });
+      let result: Awaited<ReturnType<typeof runArm>> | undefined;
+      for (let attempt = 1; result === undefined; attempt++) {
+        try {
+          result = await runArm(arm, runOptions, deps);
+        } catch (error) {
+          if (!(error instanceof ConditionsNotMet)) throw error;
+          io.err(`${id}: attempt ${attempt}: ${error.message}`);
+          if (attempt > (waitMinutes * 60_000) / RETRY_MS) {
+            io.out(renderComparison(records));
+            return 3;
+          }
+          await deps.sleep(RETRY_MS);
         }
-        await deps.sleep(RETRY_MS);
+      }
+      const { record } = result;
+      records.push(record);
+      if (!record.valid) code = 1;
+      if (armKind !== "command" && values["keep-arm-output"] !== true) rmSync(join(outDir, id, "arm"), { recursive: true, force: true });
+      const rate = record.rates.decisions_per_core_hour.toLocaleString("en-US");
+      io.out(`${id}: ${record.valid ? "VALID" : `VOID (${record.void_reasons.join(", ")})`}, ${rate} decisions per host-core-hour (${record.report.counts.decisions} decisions, ${seconds(record.cpu.total_ms)} host CPU, ${seconds(record.window.wall_ms)} wall); record ${join(outDir, id, "record.json")} sha256 ${result.hash}`);
+      if (result.collectError !== null) io.err(`${id}: the arm's report could not be read: ${result.collectError}`);
+      if (result.interrupted) {
+        io.err("interrupted: the runs after it were not started");
+        io.out(renderComparison(records));
+        return 130;
       }
     }
-    const { record } = result;
-    records.push(record);
-    if (!record.valid) code = 1;
-    if (armKind === "showdown" && values["keep-arm-output"] !== true) rmSync(join(outDir, id, "arm"), { recursive: true, force: true });
-    const rate = record.rates.decisions_per_core_hour.toLocaleString("en-US");
-    io.out(`${id}: ${record.valid ? "VALID" : `VOID (${record.void_reasons.join(", ")})`}, ${rate} decisions per host-core-hour (${record.report.counts.decisions} decisions, ${seconds(record.cpu.total_ms)} host CPU, ${seconds(record.window.wall_ms)} wall); record ${join(outDir, id, "record.json")} sha256 ${result.hash}`);
-    if (result.collectError !== null) io.err(`${id}: the arm's report could not be read: ${result.collectError}`);
-    if (result.interrupted) {
-      io.err("interrupted: the runs after it were not started");
-      io.out(renderComparison(records));
-      return 130;
-    }
+    io.out(renderComparison(records));
+    return code;
+  } finally {
+    // the standing of the native arms is as big as the ledger: it is the harness's scratch file, not a result
+    if (armKind === "native-loop" || armKind === "ma") rmSync(join(outDir, "native-state.json"), { force: true });
   }
-  io.out(renderComparison(records));
-  return code;
 }
 
 async function guard(values: Values, io: CliIo): Promise<number> {
@@ -254,6 +325,18 @@ function summarise(paths: readonly string[], io: CliIo): number {
   }
 }
 
+function ratios(paths: readonly string[], io: CliIo): number {
+  if (paths.length === 0) throw new UsageError("ratios takes record files or run directories");
+  try {
+    const runs = recordFiles(paths).map((file) => ({ record: readThroughputRecord(JSON.parse(readFileSync(file, "utf8")) as unknown), play: readLoopPlay(dirname(file)) }));
+    io.out(renderRatios(computeRatios(runs)));
+    return 0;
+  } catch (error) {
+    io.err((error as Error).message);
+    return 1;
+  }
+}
+
 export async function runThroughputCli(argv: readonly string[], io: CliIo): Promise<number> {
   try {
     const { values, positionals } = parseArgs({ args: [...argv], options: FLAGS, allowPositionals: true, strict: true });
@@ -267,6 +350,8 @@ export async function runThroughputCli(argv: readonly string[], io: CliIo): Prom
         return verify(rest, io);
       case "summarise":
         return summarise(rest, io);
+      case "ratios":
+        return ratios(rest, io);
       case undefined:
         throw new UsageError(USAGE);
       default:

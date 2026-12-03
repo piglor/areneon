@@ -1459,3 +1459,36 @@ ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp
 Each generation plays the games its routing admits on the native engine and the rest on Showdown under the routed id, shadow-checks a weighted sample against the pinned engine, and commits only an attempt whose shadow is clean (a difference revokes the entities involved, taints earlier generations that held them, and re-runs the generation as the next attempt). `RUN/backend-events.jsonl` is the hash-chained log of those events; `RUN/native/g<N>.json` holds each generation's summary (attempts, what each shadow saw, tensor audit, the ledger delta); the ledger in force is kept as a delta from the root ledger in each generation (`native-ledger-delta.json`) and in `RUN/native/ledger-delta.json` for a generation that did not commit, which is what a resume rebuilds the standing from.
 
 The end-to-end test is `packages/team-dataset/test/native-loop.python.test.ts` (skipped without the module, the ledger at `.tmp/native-ledger.jsonl` or `ARENEON_NATIVE_LEDGER`, and the Python environment; required under `ARENEON_REQUIRE_NINJASK=1`; about 10 minutes).
+
+### Measuring the native play phase against Showdown (M-A, #1539)
+
+`throughput-bench.ts run --arm ma` measures decisions per host-core-hour of ONE generation's play phase two ways on the same plan and pool: the native loop path exactly as the run above plays it (the `native-loop` arm: `play-generation.ts --native-state`, judge pending on the native engine, the full-tier ledger's routing with the routed games played on Showdown under the routed id, the shadow sample of `max(5%, 64)` replayed on Showdown with forced draws, a clean first attempt required) and the Showdown loop path (the `showdown` arm: the same script without `--native-state`), each with the CPU policy worker on both seats and features off. Load and learner phases are not part of either arm. The harness counts the CPU of EVERY process and thread of an arm's tree: game process (native play, routed games, shadow replays), the native engine's server and its threads, the policy workers.
+
+What to prepare (owner, once): the built module and the ledger as in the section above; a run config like the native run's (`team_dataset`, `generation.backends`, `generation.games` of at least 2,000, no `candidate_features` or `opponent_sheet` in `model.encoder.options`, no `generation.inference`; both arms read this one file, so their `run_config_hash` and plan are equal) and a run directory holding the generation-0 checkpoints:
+
+```bash
+.venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --generations 0 --backend-ledger .tmp/native-ledger.jsonl --node node --worker-python .venv/bin/python   # prints {"checkpoints": {"battle": B, "preview": P, ...}}
+```
+
+The window (idle machine, GPU idle, load average at most 1.0, no other run; `--mode idle` refuses to start otherwise, exit 3):
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts guard
+node packages/team-dataset/scripts/throughput-bench.ts run --arm ma --out .tmp/ma/out --run-id ma --repeats 3 --wait-idle-minutes 10 \
+  --config CONFIG.json --run-dir RUN --preview P --battle B --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
+  --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
+  --native-threads 1 --policy-workers 1
+node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/ma/out/ma-sd-r* .tmp/ma/out/ma-nat-r*
+```
+
+Rounds interleave (`ma-sd-r1`, `ma-nat-r1`, `ma-sd-r2`, ...). The native arm is one game process by construction (`--game-processes` is the Showdown arm's, default 1: keep it equal). Scale the native threads and writers with separate invocations into the same `--out` under other `--run-id`s (`--arm native-loop`, one invocation per `--native-threads` value 1, 2, 4, 6, 8; `--native-writers N`) and pass `ratios` the Showdown runs plus ONE thread setting at a time, since it takes medians over all the records it is given; `--arm native-loop` alone measures the native arm without the Showdown one. Per-GPU-hour does not apply (no GPU). `--mode non-idle --nice 19` is the labelled way to try it beside other work, never a gate value.
+
+Each arm leaves its harness `record.json` and a `loop-play.json` beside it (the engine and the decisions of every planned game, and the native arm's routing, shadow and attempt counts). A run is void, with the reason in the arm's report error, when the native generation needed a second attempt or its shadow check saw a difference (the divergence voids the run, ADR-028), as for any broken idle condition. `ratios` prints:
+
+- the **effective ratio**: native over Showdown decisions per host-core-hour on the full plan, routed games and shadow replays included (measured on both sides);
+- the **same-admitted-pool ratio**: only the games the native arm played natively against the same decisions on Showdown. The harness measures a process tree, not a game, so this one is ATTRIBUTED: the Showdown arm's CPU per decision prices the routed games and the estimated shadow decisions inside the native arm, and the remaining CPU is the native games'. It assumes Showdown costs the same per decision wherever it runs and is stated as such with the figure;
+- the routed share (ppm of the plan's games) and the shadow games and divergences per run.
+
+Native start-up and tear-down are inside both figures (a plan of 2,000 games is long enough). The `command` arm (`engine-arm.ts`, judge none, no routing) stays the "engine swap only" figure and is unchanged.

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type ArmReport, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { type ArmDescription, type ArmSpec, type CollectContext, defaultClassifier } from "./arms.ts";
+import { buildLoopPlay, writeLoopPlay } from "./loop-play.ts";
 
 export interface ShowdownArmOptions {
   /** The checkout the play script runs from (the working directory of the arm). */
@@ -122,11 +123,22 @@ export function showdownArm(options: ShowdownArmOptions): ArmSpec & { descriptio
     env: {},
     description,
     classify: classifyShowdown,
-    collect: (context: CollectContext) => Promise.resolve().then(() => collectShowdown(options, description, context)),
+    collect: (context: CollectContext) => Promise.resolve().then(() => collectLoop(options, description, context)),
   };
 }
 
-function collectShowdown(options: ShowdownArmOptions, description: ArmDescription, context: CollectContext): ArmReport {
+/** What a native play adds: the summary it was asked to write and the id its Showdown-routed games carry. */
+export interface NativeCollect {
+  summaryPath: string;
+  routedPolicyId: string;
+}
+
+/**
+ * The report of a loop play (`play-generation.ts`), Showdown or native, and, beside the record, the per-game split the ratios read
+ * (`loop-play.json`). A native play that did not commit its first attempt, or whose shadow check saw a difference, has no figure:
+ * ADR-028 voids it, and so does this (the sidecar is still written, so the evidence stays).
+ */
+export function collectLoop(options: ShowdownArmOptions, description: ArmDescription, context: CollectContext, native?: NativeCollect): ArmReport {
   const { summary, profile } = parsePlayOutput(readFileSync(context.stdoutPath, "utf8"));
   let text: string;
   try {
@@ -135,6 +147,29 @@ function collectShowdown(options: ShowdownArmOptions, description: ArmDescriptio
     throw new Error("the play left no league-run.json in its output directory");
   }
   const run = readLeagueRunRecord(JSON.parse(text) as unknown);
+  let nativeSummary: unknown = null;
+  if (native !== undefined) {
+    try {
+      nativeSummary = JSON.parse(readFileSync(native.summaryPath, "utf8")) as unknown;
+    } catch {
+      throw new Error("the native play left no readable summary at the path it was given");
+    }
+  }
+  const ids = native === undefined ? [options.policyId] : [options.policyId, native.routedPolicyId];
+  if (native === undefined) {
+    // The Showdown arm's sidecar is for the ratios: a play whose Episodes cannot be read still has its figure.
+    try {
+      writeLoopPlay(context.runDir, buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: null }));
+    } catch {
+      // no sidecar: `ratios` will say the run has none
+    }
+  } else {
+    writeLoopPlay(context.runDir, buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: nativeSummary }));
+    const s = nativeSummary as { aborted?: unknown; attempts?: unknown; native?: { divergences?: unknown } } | null;
+    if (s === null || s.aborted === true || !Array.isArray(s.attempts) || s.attempts.length !== 1) throw new Error("the native generation did not commit its first attempt: the run is void");
+    if (s.native?.divergences !== 0) throw new Error("the shadow check saw a difference: the run is void");
+    if (run.native === undefined) throw new Error("the native play's run record has no native counts");
+  }
   if (run.run_config_hash !== summary.run_config_hash) throw new Error("the play's run config hash differs between its summary line and its run record");
   if (run.pair_policy_id !== options.policyId) throw new Error("the play's pair policy id differs from the policy id the arm was given");
   const scripted = profile === undefined ? 0 : Math.max(0, profile.decisions - summary.examples);
@@ -163,7 +198,7 @@ function collectShowdown(options: ShowdownArmOptions, description: ArmDescriptio
     schema_version: 1,
     arm: description.arm,
     plan: { ...description.plan, plan_hash: run.plan_hash, config_hash: run.run_config_hash },
-    counts: { games: run.games, games_forfeited: run.forfeits, games_on_showdown: run.games, decisions: summary.examples, scripted_decisions: scripted },
+    counts: { games: run.games, games_forfeited: run.forfeits, games_on_showdown: run.native === undefined ? run.games : run.native.routed_games, decisions: summary.examples, scripted_decisions: scripted },
     phases,
     stages,
     gpu_used: false,
