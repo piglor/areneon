@@ -68,10 +68,10 @@ pub const STATS: usize = 8;
 /// table is 148 ids), so 100 x 10 = 1,000 ids is the most a game can introduce; 1,024 keeps that with margin
 /// (about 110 KB of reader state).
 pub const LABELS: usize = 1024;
-/// Side conditions per side (measured 2).
-pub const SIDE_CONDITIONS: usize = 8;
-/// Field conditions (measured 2).
-pub const FIELD_CONDITIONS: usize = 8;
+/// Side conditions per side (the engine table of #1592).
+pub const SIDE_CONDITIONS: usize = 23;
+/// Field conditions (the engine table of #1592).
+pub const FIELD_CONDITIONS: usize = 9;
 /// Flags per channel (measured 2).
 pub const FLAGS: usize = 16;
 /// Tags on one line.

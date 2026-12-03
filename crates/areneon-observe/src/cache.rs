@@ -335,8 +335,31 @@ impl LegalityCache {
         vocabulary_hash: &str,
         limits: Limits,
     ) -> Result<Self, LegalityError> {
+        Self::open_with_wait(
+            root,
+            format_id,
+            commit,
+            vocabulary_hash,
+            limits,
+            crate::store::LOCK_WAIT,
+        )
+    }
+
+    /// [`LegalityCache::open`] waiting at most `wait` for the run root's lock (zero: answer at once).
+    ///
+    /// # Errors
+    /// As [`LegalityCache::open`].
+    pub fn open_with_wait(
+        root: &Path,
+        format_id: &str,
+        commit: &str,
+        vocabulary_hash: &str,
+        limits: Limits,
+        wait: std::time::Duration,
+    ) -> Result<Self, LegalityError> {
         let mut cache = Self::in_memory(format_id, commit, limits)?;
-        let (log, loaded) = AppendLog::open(root, format_id, commit, vocabulary_hash, &limits)?;
+        let (log, loaded) =
+            AppendLog::open_with_wait(root, format_id, commit, vocabulary_hash, &limits, wait)?;
         cache.entries = loaded;
         cache.log = Some(log);
         Ok(cache)

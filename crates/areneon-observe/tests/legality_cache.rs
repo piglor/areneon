@@ -409,6 +409,22 @@ fn reopen(root: &Path) -> Result<LegalityCache, LegalityError> {
     LegalityCache::open(root, FORMAT, COMMIT, VOCAB, Limits::default())
 }
 
+/// No waiting for a lock: the answer at once.
+fn reopen_now(root: &Path) -> Result<LegalityCache, LegalityError> {
+    LegalityCache::open_with_wait(
+        root,
+        FORMAT,
+        COMMIT,
+        VOCAB,
+        Limits::default(),
+        std::time::Duration::ZERO,
+    )
+}
+
+fn repair_settled(root: &Path) -> Result<u64, LegalityError> {
+    store::repair(root, FORMAT, COMMIT, VOCAB, &Limits::default())
+}
+
 fn write_lines(file: &Path, lines: &[String]) {
     fs::write(file, format!("{}\n", lines.join("\n"))).unwrap();
 }
@@ -1054,9 +1070,16 @@ fn sidecar(root: &Path) -> PathBuf {
 fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
     let root = scratch("lock");
     let first = reopen(&root).unwrap();
-    assert!(matches!(reopen(&root), Err(LegalityError::Locked)));
+    assert!(matches!(reopen_now(&root), Err(LegalityError::Locked)));
     assert_eq!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        store::repair_with_wait(
+            &root,
+            FORMAT,
+            COMMIT,
+            VOCAB,
+            &Limits::default(),
+            std::time::Duration::ZERO
+        ),
         Err(LegalityError::Locked)
     );
     let (code, _, err) = run_cli(
@@ -1077,6 +1100,50 @@ fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
     assert!(err.contains("another writer holds this run root"));
     drop(first);
     assert!(reopen(&root).is_ok());
+}
+
+#[test]
+fn a_lock_released_within_the_bound_is_acquired_and_one_held_past_it_is_refused() {
+    let root = scratch("lock-wait");
+    let first = reopen(&root).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(first);
+    });
+    let started = std::time::Instant::now();
+    assert!(reopen(&root).is_ok());
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    release.join().unwrap();
+    // Held past the bound: Locked after the wait.
+    let held = reopen(&root).unwrap();
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        LegalityCache::open_with_wait(
+            &root,
+            FORMAT,
+            COMMIT,
+            VOCAB,
+            Limits::default(),
+            std::time::Duration::from_millis(100)
+        ),
+        Err(LegalityError::Locked)
+    ));
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    drop(held);
+}
+
+#[test]
+fn a_file_truncated_to_nothing_beside_a_sidecar_with_entries_is_refused_not_reset() {
+    let (root, file, _) = persisted("emptied");
+    let before = fs::read_to_string(sidecar(&root)).unwrap();
+    fs::write(&file, "").unwrap();
+    assert!(matches!(reopen(&root), Err(LegalityError::Store(_))));
+    assert!(matches!(
+        repair_settled(&root),
+        Err(LegalityError::Store(_))
+    ));
+    assert_eq!(fs::read_to_string(sidecar(&root)).unwrap(), before);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
 }
 
 fn tear(file: &Path, bytes: &[u8]) {
@@ -1149,31 +1216,110 @@ fn a_torn_tail_is_refused_on_load_and_dropped_only_by_the_explicit_repair() {
     ));
 }
 
+/// Three batches of one entry each: the file's lines (header and three entries) and the sidecar as it stood after each batch.
+fn three_batches(name: &str) -> (PathBuf, PathBuf, Vec<String>, Vec<String>) {
+    let root = scratch(name);
+    let mut sidecars = vec![];
+    let mut c = reopen(&root).unwrap();
+    for n in ["a", "b", "c"] {
+        c.fill(&[set(50, n)], &mut Fake::default()).unwrap();
+        sidecars.push(fs::read_to_string(sidecar(&root)).unwrap());
+    }
+    drop(c);
+    let file = file_of(&root);
+    let lines = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    (root, file, lines, sidecars)
+}
+
+fn sidecar_json(root: &Path) -> Value {
+    serde_json::from_str(fs::read_to_string(sidecar(root)).unwrap().trim()).unwrap()
+}
+
 #[test]
-fn a_file_with_fewer_lines_than_its_head_sidecar_is_refused() {
-    let (root, file, lines) = persisted("rollback");
-    // Rolled back to two entries: a valid chain prefix, but the sidecar counted three.
-    write_lines(&file, &lines[..3]);
+fn a_file_rolled_back_by_two_batches_beside_its_sidecar_is_refused_but_a_consistent_older_pair_is_not()
+ {
+    let (root, file, lines, sidecars) = three_batches("rollback");
+    // Sidecar after batch 3: count 3, base 2. The file lost two whole batches (one entry left): refused, repair too.
+    write_lines(&file, &lines[..2]);
     assert_eq!(
         reopen(&root).err(),
         Some(LegalityError::Store(
-            "the file has fewer entries than its head sidecar"
+            "the file has fewer entries than its head sidecar's batch start"
         ))
     );
-    // The repair does not undo it either.
     assert!(matches!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        repair_settled(&root),
         Err(LegalityError::Store(_))
     ));
+    // Losing exactly the last batch looks like a crash during it (documented): accepted, and the sidecar is brought up to date.
+    write_lines(&file, &lines[..3]);
+    assert_eq!(reopen(&root).unwrap().len(), 2);
+    assert_eq!(sidecar_json(&root)["count"], 2);
+    // The file AND the sidecar rolled back by two batches to a consistent older pair: undetectable, documented.
+    write_lines(&file, &lines[..2]);
+    fs::write(sidecar(&root), &sidecars[0]).unwrap();
+    assert_eq!(reopen(&root).unwrap().len(), 1);
+    // And a whole file with its own sidecar loads.
     write_lines(&file, &lines);
+    fs::write(sidecar(&root), &sidecars[2]).unwrap();
     assert_eq!(reopen(&root).unwrap().len(), 3);
 }
 
 #[test]
-fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is_not() {
+fn a_sidecar_older_than_the_data_is_refused_whatever_its_age() {
+    let (root, _, _, sidecars) = three_batches("older");
+    for old in &sidecars[..2] {
+        fs::write(sidecar(&root), old).unwrap();
+        assert_eq!(
+            reopen(&root).err(),
+            Some(LegalityError::Store(
+                "the file has more entries than its head sidecar"
+            ))
+        );
+    }
+    fs::write(sidecar(&root), &sidecars[2]).unwrap();
+    assert_eq!(reopen(&root).unwrap().len(), 3);
+}
+
+#[test]
+fn an_open_brings_a_sidecar_that_is_ahead_of_a_torn_batch_up_to_date() {
+    let (root, file, lines, _) = three_batches("refresh");
+    // A crash after the sidecar and part of the batch: the sidecar says 3, the file holds 2.
+    write_lines(&file, &lines[..3]);
+    let ahead = fs::read_to_string(sidecar(&root)).unwrap();
+    assert_eq!(sidecar_json(&root)["count"], 3);
+    let c = reopen(&root).unwrap();
+    assert_eq!(c.len(), 2);
+    // Brought up to date by the open itself, before any append.
+    let side = sidecar_json(&root);
+    assert_eq!(
+        (side["count"].clone(), side["base"].clone()),
+        (json!(2), json!(2))
+    );
+    drop(c);
+    // The same through the repair, with a torn tail on top.
+    write_lines(&file, &lines[..3]);
+    fs::write(sidecar(&root), ahead).unwrap();
+    tear(&file, b"x");
+    assert_eq!(repair_settled(&root), Ok(1));
+    assert_eq!(sidecar_json(&root)["count"], 2);
+}
+
+#[test]
+fn a_head_sidecar_that_is_missing_or_wrong_is_refused() {
     let (root, _, _) = persisted("sidecar");
     let side = sidecar(&root);
     let good = fs::read_to_string(&side).unwrap();
+    let parsed: Value = serde_json::from_str(good.trim()).unwrap();
+    let with = |key: &str, value: Value| {
+        let mut v = parsed.clone();
+        v[key] = value;
+        v.to_string()
+    };
     let words = |text: &str| {
         fs::write(&side, text).unwrap();
         match reopen(&root) {
@@ -1187,23 +1333,31 @@ fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is
     assert_eq!(words("not json"), "the head sidecar is not JSON");
     assert_eq!(
         words("{\"a\":1}"),
-        "the head sidecar is exactly count and head"
+        "the head sidecar is exactly base, base_head, count and head"
     );
     assert_eq!(
-        words("{\"count\":\"x\",\"head\":\"y\"}"),
-        "the head sidecar count is not a count"
+        words(&with("count", json!("x"))),
+        "a head sidecar count is not a count"
     );
     assert_eq!(
-        words("{\"count\":3,\"head\":1}"),
-        "the head sidecar head is not text"
+        words(&with("head", json!(1))),
+        "a head sidecar head is not text"
     );
     assert_eq!(
-        words("{\"count\":3,\"head\":\"00\"}"),
+        words(&with("head", json!("00"))),
         "the head sidecar does not match the chain"
     );
     assert_eq!(
-        words("{\"count\":99,\"head\":\"00\"}"),
-        "the file has fewer entries than its head sidecar"
+        words(&with("base_head", json!("00"))),
+        "the head sidecar does not match the chain"
+    );
+    assert_eq!(
+        words(&with("base", json!(99))),
+        "the head sidecar batch starts after its count"
+    );
+    assert_eq!(
+        words(&with("count", json!(2))),
+        "the file has more entries than its head sidecar"
     );
     fs::remove_file(&side).unwrap();
     assert!(matches!(
@@ -1214,20 +1368,61 @@ fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is
     ));
     fs::write(&side, &good).unwrap();
     assert_eq!(reopen(&root).unwrap().len(), 3);
+}
 
-    // A crash between the data and the sidecar write leaves the sidecar one batch behind: fine, and the next append catches up.
-    let behind = scratch("sidecar-behind");
-    let mut c = reopen(&behind).unwrap();
-    c.fill(&[set(50, "a")], &mut Fake::default()).unwrap();
-    let old = fs::read_to_string(sidecar(&behind)).unwrap();
-    c.fill(&[set(50, "b")], &mut Fake::default()).unwrap();
-    drop(c);
-    fs::write(sidecar(&behind), old).unwrap();
-    let mut c = reopen(&behind).unwrap();
-    assert_eq!(c.len(), 2);
-    c.fill(&[set(50, "c")], &mut Fake::default()).unwrap();
-    drop(c);
-    assert_eq!(reopen(&behind).unwrap().len(), 3);
+#[test]
+fn a_crash_after_the_header_and_before_the_first_sidecar_leaves_an_empty_store() {
+    let header_of = |root: &Path| {
+        let c = reopen(root).unwrap();
+        drop(c);
+        fs::read_to_string(file_of(root)).unwrap()
+    };
+    // Open: a header with no sidecar, and a torn header with none.
+    for (name, cut) in [("hdr-open-full", None), ("hdr-open-torn", Some(7))] {
+        let root = scratch(name);
+        let header = header_of(&root);
+        let bytes = match cut {
+            Some(n) => &header.as_bytes()[..n],
+            None => header.as_bytes(),
+        };
+        fs::write(file_of(&root), bytes).unwrap();
+        fs::remove_file(sidecar(&root)).unwrap();
+        let mut c = reopen(&root).unwrap();
+        assert_eq!(c.len(), 0);
+        c.fill(&[set(50, "a")], &mut Fake::default()).unwrap();
+        drop(c);
+        assert_eq!(reopen(&root).unwrap().len(), 1);
+        assert_eq!(
+            fs::read_to_string(file_of(&root)).unwrap().lines().next(),
+            header.lines().next()
+        );
+    }
+    // Repair: the same, reporting the bytes of a torn header it dropped.
+    for (name, cut) in [("hdr-repair-full", None), ("hdr-repair-torn", Some(7))] {
+        let root = scratch(name);
+        let header = header_of(&root);
+        let bytes = match cut {
+            Some(n) => &header.as_bytes()[..n],
+            None => header.as_bytes(),
+        };
+        fs::write(file_of(&root), bytes).unwrap();
+        fs::remove_file(sidecar(&root)).unwrap();
+        assert_eq!(repair_settled(&root), Ok(cut.unwrap_or(0) as u64));
+        assert_eq!(fs::read_to_string(file_of(&root)).unwrap(), header);
+        assert_eq!(reopen(&root).unwrap().len(), 0);
+    }
+    // An entry without a sidecar is never accepted.
+    let (root, _, _) = persisted("no-sidecar-entries");
+    fs::remove_file(sidecar(&root)).unwrap();
+    assert!(matches!(reopen(&root), Err(LegalityError::Store(_))));
+    assert!(matches!(
+        repair_settled(&root),
+        Err(LegalityError::Store(_))
+    ));
+    // A header for another pin with no sidecar is not an empty store of this one.
+    let other = scratch("hdr-other");
+    fs::write(file_of(&other), "{\"x\":1}\n").unwrap();
+    assert!(matches!(reopen(&other), Err(LegalityError::Store(_))));
 }
 
 // Poisoned clients and the read timeout.
@@ -1325,6 +1520,38 @@ fn a_process_client_times_out_and_is_poisoned_so_a_late_answer_is_never_read_as_
         p.resolve(FORMAT, COMMIT, &[]),
         Err(LegalityError::ClientPoisoned)
     );
+}
+
+#[test]
+fn a_write_to_a_child_that_never_reads_its_stdin_times_out_and_poisons_the_client() {
+    let cwd = scratch("write-timeout");
+    let quick = std::time::Duration::from_millis(300);
+    let mut p = ProcessClient::spawn(
+        "sh",
+        &["-c".to_owned(), "exec sleep 10".to_owned()],
+        &cwd,
+        Limits::default(),
+        quick,
+    )
+    .unwrap();
+    // Far more than a pipe holds (64 KiB), so the write itself blocks.
+    let sets: Vec<Value> = (0..4000)
+        .map(|n| set(50, &format!("filler-{n:0>200}")))
+        .collect();
+    let started = std::time::Instant::now();
+    assert_eq!(
+        p.resolve(FORMAT, COMMIT, &sets),
+        Err(LegalityError::Service(
+            "the service did not answer in time".to_owned()
+        ))
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        p.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::ClientPoisoned)
+    );
+    // Dropping it ends the blocked writer thread (the child is killed).
+    drop(p);
 }
 
 #[test]

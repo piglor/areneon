@@ -164,3 +164,21 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
         mismatches.len()
     );
 }
+
+/// The capacities of the public reader are the sizes of the pinned engine's condition tables (#1592).
+#[test]
+fn the_capacities_cover_the_engine_condition_tables() {
+    let text = std::fs::read_to_string(
+        root().join("ml/areneon_ml/reducer/data/field-conditions.gen9championsvgc2026regmc.json"),
+    )
+    .unwrap();
+    let table: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        table["side_conditions"].as_array().unwrap().len(),
+        areneon_observe_core::public::SIDE_CONDITIONS
+    );
+    assert_eq!(
+        table["pseudo_weathers"].as_array().unwrap().len(),
+        areneon_observe_core::public::FIELD_CONDITIONS
+    );
+}
