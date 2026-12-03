@@ -1,24 +1,32 @@
 //! `legality-cache`: prewarm and verify a run root's legality cache from the command line.
 //!
 //! ```text
-//! legality-cache prewarm --root DIR --sets FILE --vocabulary-hash HEX --service "PROGRAM ARG..."
-//!                                  ask the service about every set of FILE (from `legality-tool.ts prewarm-sets`) the
-//!                                  cache of DIR does not hold, in batches, and append the answers
+//! legality-cache prewarm --root DIR --sets FILE --vocabulary-hash HEX -- PROGRAM [ARG...]
+//!                                  ask the service (the program and its arguments, as given after `--`, never split)
+//!                                  about every set of FILE (from `legality-tool.ts prewarm-sets`) the cache of DIR does
+//!                                  not hold, in batches, and append the answers
 //! legality-cache verify --root DIR --format ID --commit HEX --vocabulary-hash HEX
 //!                                  load the cache file of DIR and check it by hash
+//! legality-cache repair --root DIR --format ID --commit HEX --vocabulary-hash HEX
+//!                                  drop a torn tail (bytes after the last newline) when everything before it verifies
 //! ```
 //!
-//! Both print one JSON line of counts. Exit codes: 0 fine, 1 refused, 2 usage.
+//! Each prints one JSON line (`repair`: `dropped_bytes`; the others counts). Exit codes: 0 fine, 1 refused, 2 usage.
 
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::cache::{LegalityCache, LegalityError, Limits};
 use crate::service::ProcessClient;
+use crate::store;
 
-const USAGE: &str = "usage: legality-cache prewarm --root DIR --sets FILE --vocabulary-hash HEX --service \"PROGRAM ARG...\" | verify --root DIR --format ID --commit HEX --vocabulary-hash HEX";
+const USAGE: &str = "usage: legality-cache prewarm --root DIR --sets FILE --vocabulary-hash HEX -- PROGRAM [ARG...] | verify|repair --root DIR --format ID --commit HEX --vocabulary-hash HEX";
+
+/// How long one service call may take.
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Sets asked about per service call.
 const BATCH: usize = 64;
@@ -55,8 +63,8 @@ fn counts_line(cache: &LegalityCache, extra: &Value) -> String {
     .to_string()
 }
 
-fn prewarm(values: &[String], cwd: &Path) -> Result<String, String> {
-    let [root, sets_path, vocabulary_hash, service] = values else {
+fn prewarm(values: &[String], service: &[String], cwd: &Path) -> Result<String, String> {
+    let [root, sets_path, vocabulary_hash] = values else {
         return Err("flags".to_owned());
     };
     let text =
@@ -77,9 +85,9 @@ fn prewarm(values: &[String], cwd: &Path) -> Result<String, String> {
         .as_str()
         .ok_or("showdown_commit is text")?;
     let sets = get("sets")?.as_array().ok_or("sets is a list")?;
-    let mut parts = service.split_whitespace();
-    let program = parts.next().ok_or("--service is empty")?;
-    let args: Vec<String> = parts.map(str::to_owned).collect();
+    let (program, args) = service
+        .split_first()
+        .ok_or("a service program is required after --")?;
     let mut cache = LegalityCache::open(
         Path::new(root),
         format_id,
@@ -89,8 +97,8 @@ fn prewarm(values: &[String], cwd: &Path) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     let held = cache.len();
-    let mut client =
-        ProcessClient::spawn(program, &args, cwd, Limits::default()).map_err(|e| e.to_string())?;
+    let mut client = ProcessClient::spawn(program, args, cwd, Limits::default(), SERVICE_TIMEOUT)
+        .map_err(|e| e.to_string())?;
     for chunk in sets.chunks(BATCH) {
         cache
             .fill(chunk, &mut client)
@@ -117,6 +125,21 @@ fn verify(values: &[String]) -> Result<String, String> {
     Ok(counts_line(&cache, &Value::Null))
 }
 
+fn repair(values: &[String]) -> Result<String, String> {
+    let [root, format_id, commit, vocabulary_hash] = values else {
+        return Err("flags".to_owned());
+    };
+    let dropped = store::repair(
+        Path::new(root),
+        format_id,
+        commit,
+        vocabulary_hash,
+        &Limits::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({"dropped_bytes": dropped}).to_string())
+}
+
 /// Run the command line `args` (without the program name) with `cwd` as the service's working directory.
 pub fn run(args: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some((command, rest)) = args.split_first() else {
@@ -124,11 +147,22 @@ pub fn run(args: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
         return 2;
     };
     let result = match command.as_str() {
-        "prewarm" => flag_values(
+        "prewarm" => {
+            let (flags, service) = match rest.iter().position(|a| a == "--") {
+                Some(at) => (
+                    rest.get(..at).unwrap_or(&[]),
+                    rest.get(at + 1..).unwrap_or(&[]),
+                ),
+                None => (rest, &[][..]),
+            };
+            flag_values(flags, &["--root", "--sets", "--vocabulary-hash"])
+                .and_then(|v| prewarm(&v, service, cwd))
+        }
+        "repair" => flag_values(
             rest,
-            &["--root", "--sets", "--vocabulary-hash", "--service"],
+            &["--root", "--format", "--commit", "--vocabulary-hash"],
         )
-        .and_then(|v| prewarm(&v, cwd)),
+        .and_then(|v| repair(&v)),
         "verify" => flag_values(
             rest,
             &["--root", "--format", "--commit", "--vocabulary-hash"],

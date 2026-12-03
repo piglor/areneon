@@ -64,6 +64,10 @@ pub enum LegalityError {
     Io(String),
     /// An earlier write failed: the file may hold a torn line, so nothing more is appended.
     Poisoned,
+    /// Another writer holds the run root's file.
+    Locked,
+    /// An earlier read, write or parse failure ended this service client; every later call fails.
+    ClientPoisoned,
 }
 
 impl fmt::Display for LegalityError {
@@ -76,6 +80,10 @@ impl fmt::Display for LegalityError {
             LegalityError::Store(why) => write!(f, "legality: store: {why}"),
             LegalityError::Io(why) => write!(f, "legality: io: {why}"),
             LegalityError::Poisoned => f.write_str("legality: store: an earlier write failed"),
+            LegalityError::Locked => f.write_str("legality: store: another writer holds this run root"),
+            LegalityError::ClientPoisoned => {
+                f.write_str("legality: service: an earlier failure ended this client")
+            }
         }
     }
 }
@@ -201,6 +209,13 @@ impl Outcome {
             paste,
             round_trip_ok,
         })
+    }
+
+    /// The outcome `buildAssumedSet` and `createSetLegality` accept: the validator took the set and its canonical paste imports
+    /// back unchanged. A legal verdict alone is not enough (a legal set whose round trip fails is refused there).
+    #[must_use]
+    pub fn usable(&self) -> bool {
+        self.verdict == Verdict::Legal && self.round_trip_ok
     }
 
     /// The JSON value (keys in any order: callers canonicalise).
@@ -347,6 +362,12 @@ impl LegalityCache {
     #[must_use]
     pub fn get(&self, key: &Key) -> Option<&Outcome> {
         self.entries.get(key)
+    }
+
+    /// Whether the cache holds a [`Outcome::usable`] outcome for the key (false for a refused set and for one it does not hold).
+    #[must_use]
+    pub fn is_usable(&self, key: &Key) -> bool {
+        self.entries.get(key).is_some_and(Outcome::usable)
     }
 
     /// The key of a set under this cache's format and pin.

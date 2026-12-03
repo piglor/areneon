@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 const FORMAT: &str = "gen9championsvgc2026regmc";
 const COMMIT: &str = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+const SECOND: std::time::Duration = std::time::Duration::from_secs(5);
 const VOCAB: &str = "abababababababababababababababababababababababababababababababab";
 
 fn scratch(name: &str) -> PathBuf {
@@ -484,7 +485,7 @@ fn a_file_that_is_not_what_the_cache_wrote_is_refused_with_fixed_words() {
         refuse(whole.trim_end().to_owned()),
         "the file does not end in a newline"
     );
-    assert_eq!(refuse(String::new()), "the file does not end in a newline");
+    assert_eq!(refuse(lines[0].clone()), "the file does not end in a newline");
     assert_eq!(
         refuse(whole.replace('\n', "\r\n")),
         "the file holds a carriage return"
@@ -790,6 +791,7 @@ fn a_process_client_speaks_to_a_child_and_a_dead_child_is_an_error() {
         &[script.to_string_lossy().into_owned()],
         &cwd,
         Limits::default(),
+        SECOND,
     )
     .unwrap();
     assert_eq!(p.resolve(FORMAT, COMMIT, &[]), Ok(vec![]));
@@ -800,6 +802,7 @@ fn a_process_client_speaks_to_a_child_and_a_dead_child_is_an_error() {
         &["-c".to_owned(), "exit 0".to_owned()],
         &cwd,
         Limits::default(),
+        SECOND,
     )
     .unwrap();
     assert!(dead.resolve(FORMAT, COMMIT, &[]).is_err());
@@ -808,7 +811,8 @@ fn a_process_client_speaks_to_a_child_and_a_dead_child_is_an_error() {
             "/nonexistent/legality-service",
             &[],
             &cwd,
-            Limits::default()
+            Limits::default(),
+            SECOND
         ),
         Err(LegalityError::Io(_))
     ));
@@ -826,6 +830,11 @@ fn errors_display_their_class() {
         (
             LegalityError::Poisoned,
             "legality: store: an earlier write failed",
+        ),
+        (LegalityError::Locked, "legality: store: another writer"),
+        (
+            LegalityError::ClientPoisoned,
+            "legality: service: an earlier failure",
         ),
     ] {
         assert!(error.to_string().starts_with(start), "{error}");
@@ -859,7 +868,7 @@ fn prewarm_asks_the_service_once_and_verify_reads_the_file_back() {
     let sets = dir.join("sets.json");
     let doc = json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": COMMIT, "sets": [set(50, "a")]});
     fs::write(&sets, doc.to_string()).unwrap();
-    let service = format!("sh {}", dir.join("svc.sh").display());
+    let service = dir.join("svc.sh").display().to_string();
     let args = [
         "prewarm",
         "--root",
@@ -868,7 +877,8 @@ fn prewarm_asks_the_service_once_and_verify_reads_the_file_back() {
         sets.to_str().unwrap(),
         "--vocabulary-hash",
         VOCAB,
-        "--service",
+        "--",
+        "sh",
         service.as_str(),
     ];
     let (code, out, err) = run_cli(&args, &dir);
@@ -950,53 +960,50 @@ fn the_command_line_refuses_misuse_with_the_usage_line() {
         assert!(err.contains("usage:"));
     }
     let s = sets.to_str().unwrap().to_owned();
-    let with_service = |sets_path: &str, service: &str| -> u8 {
-        run_cli(
-            &[
-                "prewarm",
-                "--root",
-                r,
-                "--sets",
-                sets_path,
-                "--vocabulary-hash",
-                VOCAB,
-                "--service",
-                service,
-            ],
-            &dir,
-        )
-        .0
+    let with_service = |sets_path: &str, service: &[&str]| -> u8 {
+        let mut args = vec![
+            "prewarm",
+            "--root",
+            r,
+            "--sets",
+            sets_path,
+            "--vocabulary-hash",
+            VOCAB,
+            "--",
+        ];
+        args.extend_from_slice(service);
+        run_cli(&args, &dir).0
     };
-    assert_eq!(with_service("/nonexistent/sets.json", "sh"), 2);
+    assert_eq!(with_service("/nonexistent/sets.json", &["sh"]), 2);
     fs::write(&sets, "not json").unwrap();
-    assert_eq!(with_service(&s, "sh"), 2);
+    assert_eq!(with_service(&s, &["sh"]), 2);
     write_sets(json!({"format_id": FORMAT}));
-    assert_eq!(with_service(&s, "sh"), 2);
+    assert_eq!(with_service(&s, &["sh"]), 2);
     write_sets(
         json!({"data_class": "synthetic", "format_id": 1, "showdown_commit": COMMIT, "sets": []}),
     );
-    assert_eq!(with_service(&s, "sh"), 2);
+    assert_eq!(with_service(&s, &["sh"]), 2);
     write_sets(
         json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": 1, "sets": []}),
     );
-    assert_eq!(with_service(&s, "sh"), 2);
+    assert_eq!(with_service(&s, &["sh"]), 2);
     write_sets(
         json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": COMMIT, "sets": 1}),
     );
-    assert_eq!(with_service(&s, "sh"), 2);
+    assert_eq!(with_service(&s, &["sh"]), 2);
     write_sets(
         json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": COMMIT, "sets": []}),
     );
-    assert_eq!(with_service(&s, " "), 2);
+    assert_eq!(with_service(&s, &[]), 2);
     // A malformed pin reaches the cache: a refusal (1). So does a service that cannot start (an Io refusal).
     write_sets(
         json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": "abc", "sets": []}),
     );
-    assert_eq!(with_service(&s, "sh"), 1);
+    assert_eq!(with_service(&s, &["sh"]), 1);
     write_sets(
         json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": COMMIT, "sets": [set(50, "a")]}),
     );
-    assert_eq!(with_service(&s, "/nonexistent/service"), 1);
+    assert_eq!(with_service(&s, &["/nonexistent/service"]), 1);
 }
 
 #[test]
@@ -1030,4 +1037,256 @@ fn the_binary_runs_the_command_line_from_areneon_root() {
         assert_eq!(out.status.code(), Some(0));
         assert!(String::from_utf8_lossy(&out.stdout).contains("\"entries\":0"));
     }
+}
+
+// Writers, torn tails, rollback.
+
+fn sidecar(root: &Path) -> PathBuf {
+    store::sidecar_path(&file_of(root))
+}
+
+#[test]
+fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
+    let root = scratch("lock");
+    let first = reopen(&root).unwrap();
+    assert!(matches!(reopen(&root), Err(LegalityError::Locked)));
+    assert_eq!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Err(LegalityError::Locked)
+    );
+    let (code, _, err) = run_cli(
+        &[
+            "verify",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            FORMAT,
+            "--commit",
+            COMMIT,
+            "--vocabulary-hash",
+            VOCAB,
+        ],
+        &root,
+    );
+    assert_eq!(code, 1);
+    assert!(err.contains("another writer holds this run root"));
+    drop(first);
+    assert!(reopen(&root).is_ok());
+}
+
+fn tear(file: &Path, bytes: &[u8]) {
+    let mut handle = fs::OpenOptions::new().append(true).open(file).unwrap();
+    handle.write_all(bytes).unwrap();
+}
+
+#[test]
+fn a_torn_tail_is_refused_on_load_and_dropped_only_by_the_explicit_repair() {
+    let (root, file, lines) = persisted("repair");
+    let torn = b"{\"h\":\"ab";
+    tear(&file, torn);
+    assert_eq!(
+        reopen(&root).err(),
+        Some(LegalityError::Store("the file does not end in a newline"))
+    );
+    // The failed load changed nothing; the repair reports the bytes it dropped and the file loads again.
+    assert_eq!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Ok(torn.len() as u64)
+    );
+    assert_eq!(reopen(&root).unwrap().len(), 3);
+    assert_eq!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Ok(0)
+    );
+    // Through the command line.
+    tear(&file, b"x");
+    let args = [
+        "repair",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        FORMAT,
+        "--commit",
+        COMMIT,
+        "--vocabulary-hash",
+        VOCAB,
+    ];
+    let (code, out, _) = run_cli(&args, &root);
+    assert_eq!(code, 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(out.trim()).unwrap()["dropped_bytes"],
+        1
+    );
+    // It never hides tampering: a changed complete line, or no complete line, or no file, is refused.
+    tear(&file, b"x");
+    write_lines(
+        &file,
+        &[lines[0].clone(), lines[1].replace("paste", "pasta")],
+    );
+    tear(&file, b"x");
+    assert!(matches!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Err(LegalityError::Store(_))
+    ));
+    fs::write(&file, "no newline at all").unwrap();
+    assert!(matches!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Err(LegalityError::Store(_))
+    ));
+    let empty = scratch("repair-none");
+    assert!(matches!(
+        store::repair(&empty, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Err(LegalityError::Io(_))
+    ));
+}
+
+#[test]
+fn a_file_with_fewer_lines_than_its_head_sidecar_is_refused() {
+    let (root, file, lines) = persisted("rollback");
+    // Rolled back to two entries: a valid chain prefix, but the sidecar counted three.
+    write_lines(&file, &lines[..3]);
+    assert_eq!(
+        reopen(&root).err(),
+        Some(LegalityError::Store(
+            "the file has fewer entries than its head sidecar"
+        ))
+    );
+    // The repair does not undo it either.
+    assert!(matches!(
+        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        Err(LegalityError::Store(_))
+    ));
+    write_lines(&file, &lines);
+    assert_eq!(reopen(&root).unwrap().len(), 3);
+}
+
+#[test]
+fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is_not() {
+    let (root, _, _) = persisted("sidecar");
+    let side = sidecar(&root);
+    let good = fs::read_to_string(&side).unwrap();
+    let words = |text: &str| {
+        fs::write(&side, text).unwrap();
+        match reopen(&root) {
+            Err(LegalityError::Store(words)) => words,
+            other => panic!("expected a store refusal, got {:?}", other.map(|c| c.len())),
+        }
+    };
+    assert_eq!(words("not json"), "the head sidecar is not JSON");
+    assert_eq!(
+        words("{\"a\":1}"),
+        "the head sidecar is exactly count and head"
+    );
+    assert_eq!(
+        words("{\"count\":\"x\",\"head\":\"y\"}"),
+        "the head sidecar count is not a count"
+    );
+    assert_eq!(
+        words("{\"count\":3,\"head\":1}"),
+        "the head sidecar head is not text"
+    );
+    assert_eq!(
+        words("{\"count\":3,\"head\":\"00\"}"),
+        "the head sidecar does not match the chain"
+    );
+    assert_eq!(
+        words("{\"count\":99,\"head\":\"00\"}"),
+        "the file has fewer entries than its head sidecar"
+    );
+    fs::remove_file(&side).unwrap();
+    assert!(matches!(reopen(&root), Err(LegalityError::Store("the head sidecar is missing or unreadable"))));
+    fs::write(&side, &good).unwrap();
+    assert_eq!(reopen(&root).unwrap().len(), 3);
+
+    // A crash between the data and the sidecar write leaves the sidecar one batch behind: fine, and the next append catches up.
+    let behind = scratch("sidecar-behind");
+    let mut c = reopen(&behind).unwrap();
+    c.fill(&[set(50, "a")], &mut Fake::default()).unwrap();
+    let old = fs::read_to_string(sidecar(&behind)).unwrap();
+    c.fill(&[set(50, "b")], &mut Fake::default()).unwrap();
+    drop(c);
+    fs::write(sidecar(&behind), old).unwrap();
+    let mut c = reopen(&behind).unwrap();
+    assert_eq!(c.len(), 2);
+    c.fill(&[set(50, "c")], &mut Fake::default()).unwrap();
+    drop(c);
+    assert_eq!(reopen(&behind).unwrap().len(), 3);
+}
+
+// Poisoned clients and the read timeout.
+
+#[test]
+fn any_read_write_or_parse_failure_poisons_the_stream_client_but_a_refusal_does_not() {
+    let sets = [set(50, "a")];
+    let queued = format!(
+        "not json\n{{\"outcomes\":[{}]}}\n",
+        outcome_of(&sets[0]).to_value()
+    );
+    let mut c = client(queued.as_bytes(), 1 << 20);
+    assert!(matches!(ask(&mut c, &sets), Err(LegalityError::Service(_))));
+    // The valid answer is queued, but the stream's position is lost: every later call fails.
+    assert_eq!(ask(&mut c, &sets), Err(LegalityError::ClientPoisoned));
+    assert_eq!(ask(&mut c, &[]), Err(LegalityError::ClientPoisoned));
+
+    // The service's own refusal is a clean answer: the client stays usable.
+    let mut c = client(b"{\"error\":\"x\"}\n{\"outcomes\":[]}\n", 1 << 20);
+    assert!(matches!(ask(&mut c, &[]), Err(LegalityError::Service(_))));
+    assert_eq!(ask(&mut c, &[]), Ok(vec![]));
+
+    // A write failure, a read failure and a closed stream poison too.
+    let mut w = StreamClient::new(Cursor::new(Vec::new()), FailingWriter, Limits::default(), 100);
+    assert!(matches!(w.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Io(_))));
+    assert_eq!(w.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    let mut r = StreamClient::new(FailingReader, Vec::new(), Limits::default(), 100);
+    assert!(matches!(r.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Io(_))));
+    assert_eq!(r.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    let mut closed = client(b"", 100);
+    assert!(closed.resolve(FORMAT, COMMIT, &[]).is_err());
+    assert_eq!(closed.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+}
+
+#[test]
+fn a_process_client_times_out_and_is_poisoned_so_a_late_answer_is_never_read_as_the_next() {
+    let cwd = scratch("timeout");
+    let quick = std::time::Duration::from_millis(200);
+    // Never answers.
+    let mut p = ProcessClient::spawn("sh", &["-c".to_owned(), "exec sleep 5".to_owned()], &cwd, Limits::default(), quick).unwrap();
+    assert_eq!(
+        p.resolve(FORMAT, COMMIT, &[]),
+        Err(LegalityError::Service("the service did not answer in time".to_owned()))
+    );
+    assert_eq!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+    drop(p);
+    // Answers too late: the late line must not be taken as the answer to a later request.
+    let script = "read line; sleep 1; printf '%s\\n' '{\"outcomes\":[]}'; while read line; do printf '%s\\n' '{\"outcomes\":[]}'; done";
+    let mut p = ProcessClient::spawn("sh", &["-c".to_owned(), script.to_owned()], &cwd, Limits::default(), quick).unwrap();
+    assert!(matches!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::Service(_))));
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert_eq!(p.resolve(FORMAT, COMMIT, &[]), Err(LegalityError::ClientPoisoned));
+}
+
+#[test]
+fn the_command_line_needs_a_program_after_the_double_dash() {
+    let dir = scratch("cli-dash");
+    let sets = dir.join("sets.json");
+    let doc = json!({"data_class": "synthetic", "format_id": FORMAT, "showdown_commit": COMMIT, "sets": []});
+    fs::write(&sets, doc.to_string()).unwrap();
+    let base = [
+        "prewarm",
+        "--root",
+        dir.to_str().unwrap(),
+        "--sets",
+        sets.to_str().unwrap(),
+        "--vocabulary-hash",
+        VOCAB,
+    ];
+    // No `--` at all, and a `--` with nothing after it.
+    assert_eq!(run_cli(&base, &dir).0, 2);
+    let mut with_dash = base.to_vec();
+    with_dash.push("--");
+    assert_eq!(run_cli(&with_dash, &dir).0, 2);
+    // The old whitespace-split form is no longer a flag.
+    let mut old = base.to_vec();
+    old.extend(["--service", "sh"]);
+    assert_eq!(run_cli(&old, &dir).0, 2);
 }
