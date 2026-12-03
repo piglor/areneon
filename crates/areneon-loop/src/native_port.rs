@@ -639,9 +639,11 @@ mod tests {
     /// A scripted probe: the answers of each query kind from closures, every call logged.
     type Log = Rc<RefCell<Vec<ProbeQuery>>>;
 
+    type Answer = Box<dyn FnMut(&ProbeQuery) -> Result<ProbeResult, ProbeFailure>>;
+
     struct Scripted {
         log: Log,
-        answer: Box<dyn FnMut(&ProbeQuery) -> Result<ProbeResult, ProbeFailure>>,
+        answer: Answer,
     }
 
     impl Probe for Scripted {
@@ -665,6 +667,7 @@ mod tests {
     }
 
     /// The answer a plain world gives: 200 hit points, the damage a function of the defender's paste, speed order own first.
+    #[allow(clippy::unnecessary_wraps)]
     fn plain(query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
         Ok(ProbeResult::Computed(match query {
             ProbeQuery::Stats { .. } => ProbeAnswer::Stats { hp: 200 },
@@ -703,9 +706,11 @@ mod tests {
     }
 
     /// An assumer over a table of (position, ruled-out count) to set; the calls are logged.
+    type Calls = Rc<RefCell<Vec<(usize, Vec<String>)>>>;
+
     struct Table {
         sets: Vec<Vec<Result<Assumed, AssumeFail>>>,
-        calls: Rc<RefCell<Vec<(usize, Vec<String>)>>>,
+        calls: Calls,
     }
 
     impl Assumer for Table {
