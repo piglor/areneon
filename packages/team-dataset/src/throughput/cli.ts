@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { readThroughputRecord, type ThroughputRecord, throughputRecordHash } from "@areneon/showdown-bridge";
 import { type ArmSpec, commandArm } from "./arms.ts";
 import { UsageError } from "./errors.ts";
-import { checkStart, GIB_KIB, type Mode, thresholdsFor } from "./guard.ts";
+import { checkStart, GIB_KIB, type Mode, ownLineage, thresholdsFor } from "./guard.ts";
 import { ConditionsNotMet, type Deps, defaultRunOptions, type RunOptions, runArm } from "./runner.ts";
 import { readLoopPlay } from "./loop-play.ts";
 import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
@@ -283,7 +283,7 @@ async function guard(values: Values, io: CliIo): Promise<number> {
   const busyPatterns = values["busy-pattern"] ?? [];
   const deps = (io.deps ?? ((o) => defaultDeps(o.repoRoot, o.busyPatterns)))({ repoRoot, busyPatterns });
   const sample = await deps.machine.sampleOverWindow(await deps.gpu.once(), integer("start-window-ms", values["start-window-ms"], 5000, 1), deps.sleep);
-  const failures = checkStart(sample, deps.machine.others(new Set([process.pid]), null), thresholds);
+  const failures = checkStart(sample, deps.machine.others(ownLineage(deps.proc), null), thresholds);
   io.out(`load average ${sample.load1_centi / 100}, MemAvailable ${(sample.mem_available_kib / GIB_KIB).toFixed(1)} GiB, swap in use ${sample.swap_used_kib} KiB, cpu busy ${sample.cpu_busy_ppm === null ? "n/a" : `${sample.cpu_busy_ppm / 10_000}%`}`);
   if (failures.length === 0) {
     io.out(`${mode}: every condition holds`);

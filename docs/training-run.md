@@ -1471,6 +1471,8 @@ What to prepare (owner, once): the checkout set up (`make setup`, so `.venv` and
   --generations 0 --backend-ledger .tmp/native-ledger.jsonl --node node --worker-python .venv/bin/python   # prints {"checkpoints": {"battle": B, "preview": P, ...}}
 ```
 
+The pool decides the routed share. The full-tier ledger 6a82a1ca was built from battles on the `fixtures-v1` pool (110 teams), so only entities of that pool are admitted: under `routing_format` 2 a 2,048-game plan on `fixtures-v1` plays about 89% natively, but the same plan on a generated dataset (`train-v1`: 19,565 teams, 239 entities not admitted, 13.8% of its teams fully admitted) plays about 1.5% natively (30 of 2,048). The campaign report's 1,000,000 ppm under format 2 is measured on the pool the ledger was built from, so it says nothing about another pool. Run the M-A on `fixtures-v1`, or after a campaign on the pool (see #1539). Check the share before a window without playing: `fixtures`-style offline routing is `routePlan` over `planGeneration` and the pool's teams.
+
 The window (idle machine, GPU idle, load average at most 1.0, no other run; `--mode idle` refuses to start otherwise, exit 3):
 
 ```bash
