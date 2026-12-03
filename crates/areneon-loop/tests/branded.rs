@@ -107,7 +107,7 @@ fn a_secret_the_validator_knows_is_refused_at_its_line() {
             let error = seat.push(&planted).unwrap_err();
             let refusal = match error {
                 SeatLogError::Refused(refusal) => refusal,
-                other => panic!("{planted}: {other:?}"),
+                other @ SeatLogError::NotAProtocolLine { .. } => panic!("{planted}: {other:?}"),
             };
             assert_eq!((refusal.rule, refusal.line), (rule, Some(base.len())));
         }
