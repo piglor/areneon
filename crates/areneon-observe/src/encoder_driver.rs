@@ -501,7 +501,7 @@ impl Buffers {
 /// The reference's `EncoderSession` over the native reducer and encoder.
 pub struct Session<'a> {
     encoder: &'a Encoder<'a>,
-    reducer: Option<Reducer<'a>>,
+    reducer: Option<Box<Reducer<'a>>>,
     player: String,
     team: Vec<Value>,
     fed: Vec<String>,

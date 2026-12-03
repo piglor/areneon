@@ -737,7 +737,7 @@ pub fn make_reducer<'v>(
     seat: &str,
     team: &[Value],
     vocab: &'v Vocab<'v>,
-) -> Result<Reducer<'v>, Record> {
+) -> Result<Box<Reducer<'v>>, Record> {
     let storage: Vec<Vec<&str>> = team
         .iter()
         .map(|set| {
@@ -764,7 +764,9 @@ pub fn make_reducer<'v>(
             nature: set.get("nature").and_then(Value::as_str),
         })
         .collect();
-    Reducer::new(seat, &sets, vocab).map_err(|fail| fail_record(0, &fail, None))
+    Reducer::new(seat, &sets, vocab)
+        .map(Box::new)
+        .map_err(|fail| fail_record(0, &fail, None))
 }
 
 /// One line of the channel at `index` fed to `reducer`: the subset checks of the Python reference, then the reducer.
@@ -793,14 +795,52 @@ pub fn feed_line(
 /// The records the reference driver gives for `seat`'s `lines` and own `team`.
 #[must_use]
 pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) -> Vec<Record> {
-    let mut reducer = match make_reducer(seat, team, vocab) {
+    let storage: Vec<Vec<&str>> = team
+        .iter()
+        .map(|set| {
+            set.get("moves")
+                .and_then(Value::as_array)
+                .map(|m| m.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default()
+        })
+        .collect();
+    let sets: Vec<TeamSet<'_>> = team
+        .iter()
+        .zip(&storage)
+        .map(|(set, moves)| TeamSet {
+            species: set.get("species").and_then(Value::as_str),
+            name: set.get("name").and_then(Value::as_str),
+            item: set.get("item").and_then(Value::as_str),
+            ability: set.get("ability").and_then(Value::as_str),
+            moves: set
+                .get("moves")
+                .and_then(Value::as_array)
+                .map(|_| moves.as_slice()),
+            level: set.get("level").and_then(Value::as_i64),
+            gender: set.get("gender").and_then(Value::as_str),
+            nature: set.get("nature").and_then(Value::as_str),
+        })
+        .collect();
+    let mut reducer = match Reducer::new(seat, &sets, vocab) {
         Ok(reducer) => reducer,
-        Err(record) => return vec![record],
+        Err(fail) => return vec![fail_record(0, &fail, None)],
     };
     let mut out = Vec::new();
     for (index, raw) in lines.iter().enumerate() {
-        if let Err(record) = feed_line(&mut reducer, seat, index, raw) {
-            out.push(record);
+        if let Some(why) = line_outside_subset(raw) {
+            out.push(refused(index, "Unsupported", why));
+            return out;
+        }
+        let result = if let Some(body) = raw.strip_prefix("|request|") {
+            feed_request(&mut reducer, seat, raw, body)
+        } else if raw == "|request" {
+            out.push(refused(index, "Unsupported", BODY_MESSAGE));
+            return out;
+        } else {
+            reducer.feed(raw)
+        };
+        if let Err(fail) = result {
+            out.push(fail_record(index, &fail, Some(raw)));
             return out;
         }
         if raw.starts_with("|request|") {
