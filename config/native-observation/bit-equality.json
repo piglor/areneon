@@ -1111,7 +1111,7 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "7f21e97d606150297b28240fc4d9641ce84ae528",
+    "areneon-observe": "d7edd56d12b40b4cb4822ab319d1168634f1fe6c",
     "areneon-observe-core": "68793ccba94850e22c077fd7ffeb7749dc6fa561"
   },
   "encoder_versions": {
