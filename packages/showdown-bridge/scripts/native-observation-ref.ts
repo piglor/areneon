@@ -9,8 +9,9 @@
 // (`buildAssumedSet` for each opposing active at each request) and `rows` (the feature builders `probe-damage/1` and
 // `/2` at each move request). A stream ends at its first refusal, as a reader stops. This file decides nothing.
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { interpretChannel, HistoryFactsError, HistoryFactsReader, ownChannel, ownHistoryChannel, WorldFactsError, WorldFactsReader, type PublicMon, type PublicState } from "@areneon/public-state";
+import { interpretChannel, INTERPRETER_PATH, HistoryFactsError, HistoryFactsReader, ownChannel, ownHistoryChannel, WorldFactsError, WorldFactsReader, type PublicDex, type PublicMon, type PublicRun, type PublicState } from "@areneon/public-state";
 import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { goldenWorldFactsData } from "../src/world-facts-data.ts";
 
@@ -47,11 +48,18 @@ export function readBattle(job: Job): Battle {
 }
 type Record_<T> = { [key: string]: T | undefined };
 
-/** The public view: the interpreter's whole frame and its flags at each `|request|` line (after the line) and at the end. */
-export function* publicRecords(seat: string, lines: readonly string[]): Generator<Record> {
-  const run = interpretChannel(seat, lines);
+/** The raw interpreter (`interpreter.cjs`), which adds nothing to a dex: the committed volatile-copy table is the wrapper's. */
+const rawInterpreter = (): { interpretChannel(player: string, lines: readonly string[], dex?: PublicDex, omniscient?: boolean): PublicRun } => createRequire(import.meta.url)(INTERPRETER_PATH);
+
+/**
+ * The public view: the interpreter's whole frame and its flags at each `|request|` line (after the line) and at the end.
+ * `options` (hand-written cases only): a `dex` over the committed one, `raw` for the interpreter without the wrapper, and
+ * `everyLine` for a record after each line (the captions and flags of the lines the harness's record points do not reach).
+ */
+export function* publicRecords(seat: string, lines: readonly string[], options: { dex?: PublicDex; raw?: boolean; everyLine?: boolean } = {}): Generator<Record> {
+  const run = options.raw === true ? rawInterpreter().interpretChannel(seat, lines, options.dex, false) : interpretChannel(seat, lines, options.dex);
   const at = (frame: number, upTo: number): Record => record(upTo, { frame: run.frames[frame], flags: run.flags.filter((f) => f.index < frame) });
-  for (const [index, line] of lines.entries()) if (line.startsWith(REQUEST)) yield at(index + 1, index);
+  for (const [index, line] of lines.entries()) if (options.everyLine === true || line.startsWith(REQUEST)) yield at(index + 1, index);
   yield at(lines.length, lines.length);
 }
 

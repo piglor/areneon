@@ -1,0 +1,40 @@
+{
+ "volatile_copy": {
+  "not_copied": [
+   "attract",
+   "choicelock",
+   "commanded",
+   "commanding",
+   "counter",
+   "defensecurl",
+   "destinybond",
+   "disable",
+   "dynamax",
+   "encore",
+   "flashfire",
+   "foresight",
+   "glaiverush",
+   "gmaxchistrike",
+   "imprison",
+   "lockon",
+   "minimize",
+   "miracleeye",
+   "mirrorcoat",
+   "nightmare",
+   "protosynthesis",
+   "quarkdrive",
+   "saltcure",
+   "smackdown",
+   "spotlight",
+   "stockpile",
+   "syrupbomb",
+   "torment",
+   "trapped",
+   "trapper",
+   "yawn"
+  ],
+  "shed_tail_copies": [
+   "substitute"
+  ]
+ }
+}
