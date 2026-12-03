@@ -2120,20 +2120,22 @@ mod tests {
     #[test]
     fn a_stalling_move_with_no_outcome_is_refused() {
         let switch = "|switch|p1a: A|x";
+        let one = "|turn|1";
         let protect = "|move|p1a: A|Protect|p1a: A";
         assert_eq!(
-            refused(&[switch, protect, "|turn|2"]).2,
-            "history-facts: stall_unresolved at line 2"
+            refused(&[switch, one, protect, "|turn|2"]).2,
+            "history-facts: stall_unresolved at line 3"
         );
         assert_eq!(
-            refused(&[switch, protect]).2,
-            "history-facts: stall_unresolved at line 1"
+            refused(&[switch, one, protect]).2,
+            "history-facts: stall_unresolved at line 2"
         );
-        let ok = run(&[switch, protect, "|-singleturn|p1a: A|Protect", "|turn|2"]).unwrap();
+        let ok = run(&[switch, one, protect, "|-singleturn|p1a: A|Protect", "|turn|2"]).unwrap();
         assert!(ok.contains("\"stall_counter\":3"), "{ok}");
         // a second use the next turn is the second step of the counter
         let twice = run(&[
             switch,
+            one,
             protect,
             "|-singleturn|p1a: A|Protect",
             "|turn|2",
@@ -2145,6 +2147,7 @@ mod tests {
         // a failed use ends the chain
         let failed = run(&[
             switch,
+            one,
             protect,
             "|-singleturn|p1a: A|Protect",
             "|turn|2",
