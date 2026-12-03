@@ -2366,12 +2366,14 @@ mod tests {
             "|turn|1",
             "|move|p1a: A|Quick Guard|p1a: A"
         ];
-        for _ in 0..(GUARDS + 4) {
-            lines.push("|-singleturn|p1a: A|Quick Guard");
-        }
-        for _ in 0..(GUARDS + 4) {
-            lines.push("|-singleturn|p2a: B|Quick Guard");
-        }
+        lines.extend(core::iter::repeat_n(
+            "|-singleturn|p1a: A|Quick Guard",
+            GUARDS + 4,
+        ));
+        lines.extend(core::iter::repeat_n(
+            "|-singleturn|p2a: B|Quick Guard",
+            GUARDS + 4,
+        ));
         assert!(run(&lines).is_ok());
     }
 }
