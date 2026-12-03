@@ -28,6 +28,7 @@ pub mod refusal;
 pub mod session;
 pub mod stub;
 pub mod view;
+pub mod world;
 
 pub use error::CoreError;
 pub use player_view::{PlayerView, ValidatedRequest, ValidatorToken};

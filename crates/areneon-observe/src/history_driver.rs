@@ -264,6 +264,7 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Valu
 pub struct RustDriver {
     root: std::path::PathBuf,
     data: OwnedData,
+    world: crate::world_driver::OwnedWorldData,
 }
 
 /// Where the gate's engine data lives, relative to the repository root.
@@ -278,9 +279,14 @@ impl RustDriver {
         let text = std::fs::read_to_string(root.join(DATA_FILE))
             .map_err(|e| format!("{DATA_FILE}: {e}"))?;
         let value = serde_json::from_str(&text).map_err(|e| format!("{DATA_FILE}: {e}"))?;
+        let world_text = std::fs::read_to_string(root.join(crate::world_driver::WORLD_DATA_FILE))
+            .map_err(|e| format!("{}: {e}", crate::world_driver::WORLD_DATA_FILE))?;
+        let world_value =
+            serde_json::from_str(&world_text).map_err(|e| format!("world data: {e}"))?;
         Ok(RustDriver {
             root: root.to_path_buf(),
             data: OwnedData::new(value)?,
+            world: crate::world_driver::OwnedWorldData::new(world_value)?,
         })
     }
 }
@@ -315,15 +321,20 @@ impl crate::harness::Driver for RustDriver {
 
     fn run(&self, job: &crate::harness::Job) -> Result<String, crate::harness::HarnessError> {
         use areneon_observe_core::View;
-        if job.view != View::HistoryFacts {
+        if job.view != View::HistoryFacts && job.view != View::WorldFacts {
             return crate::harness::StubDriver.run(job);
         }
         let driver = |why: String| crate::harness::HarnessError::Driver(why);
         let lines = channel_lines(&self.root.join(&job.file), &job.seat).map_err(driver)?;
-        let records = self
-            .data
-            .with(|data| records(&job.seat, &lines, data))
-            .map_err(driver)?;
+        let records = if job.view == View::WorldFacts {
+            self.world
+                .with(|data| crate::world_driver::records(&job.seat, &lines, data))
+                .map_err(driver)?
+        } else {
+            self.data
+                .with(|data| records(&job.seat, &lines, data))
+                .map_err(driver)?
+        };
         let mut out = String::new();
         for record in records {
             out.push_str(&record.to_string());
