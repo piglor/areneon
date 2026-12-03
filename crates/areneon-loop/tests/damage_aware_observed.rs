@@ -152,7 +152,6 @@ struct Played {
     asked: Vec<Vec<String>>,
     channel_lens: Vec<usize>,
     lines: Vec<String>,
-    probe_keys: Vec<Vec<String>>,
     injected: usize,
 }
 
@@ -213,7 +212,6 @@ fn play(
         asked: Vec::new(),
         channel_lens: Vec::new(),
         lines: channel.lines().to_vec(),
-        probe_keys: Vec::new(),
         injected: 0,
     };
     for record in list(&game["decisions"]) {
@@ -260,7 +258,7 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
         let mut scored = 0;
         for game in list(&fixture["games"]) {
             let at = format!("{}/{}", text(&game["corpus"]), text(&game["battle"]));
-            let played = play(&fixture, &tables, game, &game["team"], None)
+            let played = play(&fixture, tables, game, &game["team"], None)
                 .unwrap_or_else(|e| panic!("{at}: {e}"));
             for (i, record) in list(&game["decisions"]).iter().enumerate() {
                 decisions += 1;
@@ -314,8 +312,8 @@ fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
         let tables = SeatTables::shared(&root()).expect("the seat tables");
         let mut compared = 0;
         for (first, second) in pairs(&fixture) {
-            let one = play(&fixture, &tables, first, &first["team"], None).expect("game one");
-            let two = play(&fixture, &tables, second, &second["team"], None).expect("game two");
+            let one = play(&fixture, tables, first, &first["team"], None).expect("game one");
+            let two = play(&fixture, tables, second, &second["team"], None).expect("game two");
             for at in 0..one.chosen.len() {
                 for to in 0..two.chosen.len() {
                     if shared_prefix(&one, at, &two, to) {
@@ -342,7 +340,7 @@ fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
         let mut differs = 0;
         let mut injected = 0;
         for (game, _) in pairs(&fixture) {
-            let honest = play(&fixture, &tables, game, &game["team"], None).expect("honest");
+            let honest = play(&fixture, tables, game, &game["team"], None).expect("honest");
             // the leaked pastes are queries the record never met: the probe answers them "unsupported", so the game goes on
             // and only the queries differ
             let leaked = play(
@@ -372,7 +370,7 @@ fn a_seat_needs_no_big_stack() {
             let fixture = load();
             let tables = SeatTables::shared(&root()).expect("the seat tables");
             let game = &list(&fixture["games"])[0];
-            let played = play(&fixture, &tables, game, &game["team"], None).expect("a game");
+            let played = play(&fixture, tables, game, &game["team"], None).expect("a game");
             assert_eq!(played.chosen.len(), list(&game["decisions"]).len());
         })
         .expect("a thread")
