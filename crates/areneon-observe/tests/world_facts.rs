@@ -21,6 +21,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const CASES_DIR: &str = "fixtures/native-observation/world-facts/cases";
+/// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
+const HAND_WRITTEN_CASES: usize = 38;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -114,8 +116,25 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
             targets.push((format!("{CASES_DIR}/{name}"), seat.to_owned()));
         }
     }
-    assert!(
-        targets.len() - jobs.len() >= 10,
+    // Both directions: every case file has its two seats in the fixtures and every case entry of the fixtures has
+    // its file, so a stale entry or a case nobody generated fails; the count is exact.
+    let mut case_keys: Vec<String> = targets[jobs.len()..]
+        .iter()
+        .map(|(file, seat)| format!("{file}|{seat}"))
+        .collect();
+    case_keys.sort();
+    let wanted_cases: Vec<String> = want
+        .keys()
+        .filter(|k| k.contains("/cases/"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        case_keys, wanted_cases,
+        "the case files are the case entries of the gate fixtures"
+    );
+    assert_eq!(
+        targets.len() - jobs.len(),
+        2 * HAND_WRITTEN_CASES,
         "the hand-written cases are in the gate"
     );
     for (file, seat) in &targets {

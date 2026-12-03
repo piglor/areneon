@@ -1,0 +1,57 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p1a: Alpha|Protect|p1a: Alpha",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|move|p1a: Alpha|Protect|p1a: Alpha",
+    "|move|p1b: Beta|Tackle|p2a: Gamma",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|2",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|-singleturn|p1a: Alpha|Quick Guard",
+    "|move|p1b: Beta|Quick Guard|p1b: Beta",
+    "|upkeep",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|3",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p1a: Alpha|Protect|p1a: Alpha",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|move|p1a: Alpha|Protect|p1a: Alpha",
+    "|move|p1b: Beta|Tackle|p2a: Gamma",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|2",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|-singleturn|p1a: Alpha|Quick Guard",
+    "|move|p1b: Beta|Quick Guard|p1b: Beta",
+    "|upkeep",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|turn|3",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

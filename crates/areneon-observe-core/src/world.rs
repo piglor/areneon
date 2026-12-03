@@ -644,7 +644,13 @@ impl<'a> WorldReader<'a> {
             let second = line.arg(1).unwrap_or("");
             let shown = to_id(second.strip_prefix("move: ").unwrap_or(second))?;
             if let Some(side) = side {
-                if listed(self.data.ally_side_moves, shown.as_str()) {
+                // The reference's `Set` of `side:move`: a repeated guard is one.
+                let known = self
+                    .guards
+                    .as_slice()
+                    .iter()
+                    .any(|g| g.side == side && g.id == shown);
+                if listed(self.data.ally_side_moves, shown.as_str()) && !known {
                     self.guards.push(Field::Moves, Guard { side, id: shown })?;
                 }
             }
@@ -863,7 +869,10 @@ impl<'a> WorldReader<'a> {
                 .find(|l| l.kind == kind)
                 .and_then(|l| l.partners)
                 .unwrap_or_default();
-            partners.push(Field::Volatiles, partner)?;
+            // `-activate|trapped` repeats on every refused switch: the same partner is one partner.
+            if !partners.as_slice().contains(&partner) {
+                partners.push(Field::Volatiles, partner)?;
+            }
             set_lock(&mut o.locks, kind, Some(partners))?;
         }
         Ok(())
@@ -1107,25 +1116,28 @@ impl<'a> WorldReader<'a> {
             return Err(malformed());
         }
         let side = self.ident_checked(text)?.side;
-        let began = self.began(line)?;
-        let Some(state) = self.sides.get_mut(side) else {
+        let known = self.sides.get_mut(side).and_then(|state| {
+            state
+                .conditions
+                .as_mut_slice()
+                .iter_mut()
+                .find(|c| c.id == id)
+        });
+        if let Some(known) = known {
+            known.layers += 1;
             return Ok(());
-        };
-        match state
-            .conditions
-            .as_mut_slice()
-            .iter_mut()
-            .find(|c| c.id == id)
-        {
-            Some(known) => known.layers += 1,
-            None => state.conditions.push(
+        }
+        // The source is read only for a condition that is new, as the reference does.
+        let began = self.began(line)?;
+        if let Some(state) = self.sides.get_mut(side) {
+            state.conditions.push(
                 Field::SideConditions,
                 Condition {
                     id,
                     began,
                     layers: 1,
                 },
-            )?,
+            )?;
         }
         Ok(())
     }
@@ -1465,22 +1477,216 @@ fn set_lock(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 mod tests {
     extern crate std;
     use super::*;
+    use std::format;
+    use std::string::String;
+    use std::vec::Vec;
+
+    const DATA: WorldData<'static> = WorldData {
+        stall_moves: &["protect"],
+        terrains: &["grassyterrain"],
+        swap_side_conditions: &["spikes"],
+        toxic_stage_max: 15,
+        action_source_ids: &[],
+        partial_trap_moves: &["firespin"],
+        ally_side_moves: &["quickguard", "wideguard"],
+    };
+
+    fn lines(list: &[&str]) -> Vec<String> {
+        list.iter().map(|l| String::from(*l)).collect()
+    }
+
+    /// The facts JSON after `list`, or the reader's refusal.
+    fn facts(data: &WorldData<'_>, list: &[String]) -> Result<String, Refusal> {
+        let mut reader = WorldReader::new(0, data).unwrap();
+        for line in list {
+            reader.feed(line);
+        }
+        let mut out = String::new();
+        let result = {
+            let mut writer = JsonWriter::new(&mut out);
+            reader
+                .write_facts(&mut writer)
+                .and_then(|()| writer.finish().map_err(FactsError::Write))
+        };
+        match result {
+            Ok(()) => Ok(out),
+            Err(FactsError::Refused(refusal)) => Err(refusal),
+            Err(FactsError::Write(error)) => panic!("writer: {error:?}"),
+        }
+    }
+
+    /// The reader refuses with a `CapacityOverflow` at line `at`.
+    fn overflows(data: &WorldData<'_>, list: &[String], at: usize) {
+        let refusal = facts(data, list).unwrap_err();
+        assert_eq!(refusal.class, "CapacityOverflow", "{refusal}");
+        assert_eq!(refusal.line, at, "{refusal}");
+    }
 
     #[test]
     fn a_seat_beyond_p2_is_refused() {
-        let data = WorldData {
-            stall_moves: &[],
-            terrains: &[],
-            swap_side_conditions: &[],
-            toxic_stage_max: 15,
-            action_source_ids: &[],
-            partial_trap_moves: &[],
-            ally_side_moves: &[],
+        assert!(matches!(WorldReader::new(2, &DATA), Err(SeatError)));
+        assert!(WorldReader::new(1, &DATA).is_ok());
+    }
+
+    #[test]
+    fn nine_tags_on_one_line_overflow() {
+        let tagged = "|-weather|Rain|[a]1|[b]2|[c]3|[d]4|[e]5|[f]6|[g]7|[h]8|[i]9";
+        let mut list = lines(&["|switch|p1a: A|x"]);
+        list.push(String::from(tagged));
+        overflow_at(&list, 1);
+    }
+
+    fn overflow_at(list: &[String], at: usize) {
+        overflows(&DATA, list, at);
+    }
+
+    #[test]
+    fn a_nickname_beyond_the_capacity_overflows() {
+        let list = [format!("|switch|p1a: {}|x", "n".repeat(65))];
+        overflow_at(&list, 0);
+    }
+
+    #[test]
+    fn a_status_text_beyond_the_capacity_overflows() {
+        let list = [format!("|-status|p1a: A|{}", "s".repeat(17))];
+        overflow_at(&list, 0);
+    }
+
+    #[test]
+    fn seventeen_turns_of_faints_overflow() {
+        let mut list = lines(&["|switch|p1a: A|x"]);
+        for turn in 1..=17 {
+            list.push(format!("|turn|{turn}"));
+            list.push(String::from("|faint|p1a: A"));
+            list.push(String::from("|switch|p1a: A|x"));
+        }
+        overflow_at(&list, 50);
+    }
+
+    #[test]
+    fn sixty_five_distinct_moves_overflow_the_use_table() {
+        let mut list = lines(&["|switch|p1a: A|x"]);
+        for k in 0..65 {
+            list.push(format!("|move|p1a: A|m{k}|p2a: B"));
+        }
+        overflow_at(&list, 65);
+    }
+
+    #[test]
+    fn seventeen_volatiles_overflow() {
+        let mut list = lines(&["|switch|p1a: A|x"]);
+        for k in 0..17 {
+            list.push(format!("|-start|p1a: A|x{k}"));
+        }
+        overflow_at(&list, 17);
+    }
+
+    #[test]
+    fn thirty_three_statuses_overflow_the_roster() {
+        let mut list = Vec::new();
+        for k in 0..33 {
+            list.push(format!("|-status|p1a: N{k}|brn"));
+        }
+        overflow_at(&list, 32);
+    }
+
+    #[test]
+    fn ten_pseudo_weathers_overflow() {
+        let mut list = Vec::new();
+        for k in 0..10 {
+            list.push(format!("|-fieldstart|f{k}"));
+        }
+        overflow_at(&list, 9);
+    }
+
+    #[test]
+    fn twenty_four_side_conditions_overflow() {
+        let mut list = Vec::new();
+        for k in 0..24 {
+            list.push(format!("|-sidestart|p1: A|s{k}"));
+        }
+        overflow_at(&list, 23);
+    }
+
+    #[test]
+    fn a_swap_into_a_full_side_overflows_either_way() {
+        for (full, other) in [("p1", "p2"), ("p2", "p1")] {
+            let mut list = Vec::new();
+            for k in 0..23 {
+                list.push(format!("|-sidestart|{full}: A|c{k}"));
+            }
+            list.push(format!("|-sidestart|{other}: A|spikes"));
+            list.push(String::from("|-swapsideconditions"));
+            overflow_at(&list, 24);
+        }
+    }
+
+    #[test]
+    fn a_swappable_id_beyond_the_capacity_overflows() {
+        let long = WorldData {
+            swap_side_conditions: &["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+            ..DATA
         };
-        assert!(matches!(WorldReader::new(2, &data), Err(SeatError)));
-        assert!(WorldReader::new(1, &data).is_ok());
+        overflows(&long, &lines(&["|-swapsideconditions"]), 0);
+    }
+
+    #[test]
+    fn nine_different_trappers_overflow_the_partners() {
+        let mut list = lines(&["|switch|p1a: H|x"]);
+        for k in 0..9 {
+            list.push(format!("|switch|p2a: T{k}|x"));
+            list.push(format!("|move|p2a: T{k}|splash|p1a: H"));
+            list.push(String::from("|-activate|p1a: H|trapped"));
+        }
+        overflow_at(&list, 27);
+    }
+
+    #[test]
+    fn a_repeated_trap_by_one_partner_is_one_partner() {
+        let mut list = lines(&[
+            "|switch|p1a: H|x",
+            "|switch|p2a: T|x",
+            "|move|p2a: T|splash|p1a: H",
+        ]);
+        for _ in 0..12 {
+            list.push(String::from("|-activate|p1a: H|trapped"));
+        }
+        list.push(String::from("|request|{}"));
+        let out = facts(&DATA, &list).unwrap();
+        assert!(out.contains("\"locks\":[\"trapped\"]"), "{out}");
+        assert!(out.contains("\"locks\":[\"trapper\"]"), "{out}");
+    }
+
+    #[test]
+    fn a_repeated_guard_is_one_guard() {
+        let mut list = Vec::new();
+        for _ in 0..12 {
+            list.push(String::from("|-singleturn|p1a: H|move: Quick Guard"));
+        }
+        facts(&DATA, &list).unwrap();
+    }
+
+    #[test]
+    fn nine_different_guards_overflow() {
+        let many = WorldData {
+            ally_side_moves: &["g0", "g1", "g2", "g3", "g4"],
+            ..DATA
+        };
+        let mut list = Vec::new();
+        for side in ["p1a", "p2a"] {
+            for id in 0..5 {
+                list.push(format!("|-singleturn|{side}: H|move: g{id}"));
+            }
+        }
+        overflows(&many, &list, 8);
     }
 }

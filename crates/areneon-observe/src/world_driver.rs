@@ -96,7 +96,7 @@ impl OwnedWorldData {
     }
 }
 
-fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
+fn refusal_record(index: usize, class: &str, message: &str, line: Option<usize>) -> Record {
     let value =
         json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
     Record {
@@ -108,6 +108,15 @@ fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Reco
 /// The records the reference driver gives for `seat`'s `lines`.
 #[must_use]
 pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record> {
+    // `ownChannel`: a seat other than p1 or p2 is refused first, at line 0 with no line of its own.
+    let player = match seat {
+        "p1" => 0,
+        "p2" => 1,
+        _ => 2,
+    };
+    let Ok(mut reader) = WorldReader::new(player, data) else {
+        return vec![refusal_record(0, "WorldFactsError", "world-facts: bad_player", None)];
+    };
     // `ownChannel`: every line starts with `|` and none is a `|split` marker.
     for (index, line) in lines.iter().enumerate() {
         let code = if !line.starts_with('|') {
@@ -119,12 +128,9 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record
         };
         if let Some(code) = code {
             let message = format!("world-facts: {code} at line {index}");
-            return vec![refusal_record(index, "WorldFactsError", &message, index)];
+            return vec![refusal_record(index, "WorldFactsError", &message, Some(index))];
         }
     }
-    let Ok(mut reader) = WorldReader::new(usize::from(seat == "p2"), data) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if line.starts_with("|request|") {
@@ -147,13 +153,13 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record
                         index,
                         refusal.class,
                         refusal.message(),
-                        refusal.line,
+                        Some(refusal.line),
                     ));
                     return out;
                 }
                 Err(FactsError::Write(error)) => {
                     let message = format!("world-facts writer: {error:?}");
-                    out.push(refusal_record(index, "WriterError", &message, index));
+                    out.push(refusal_record(index, "WriterError", &message, Some(index)));
                     return out;
                 }
             }
@@ -182,6 +188,16 @@ mod tests {
             .iter()
             .map(Record::value)
             .collect()
+    }
+
+    #[test]
+    fn a_seat_other_than_p1_or_p2_is_refused_at_line_zero_with_no_line() {
+        let got = run("p3", &["no bar", "|split|p1"]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["index"], 0);
+        assert_eq!(got[0]["refusal"]["class"], "WorldFactsError");
+        assert_eq!(got[0]["refusal"]["message"], "world-facts: bad_player");
+        assert!(got[0]["refusal"]["line"].is_null());
     }
 
     #[test]

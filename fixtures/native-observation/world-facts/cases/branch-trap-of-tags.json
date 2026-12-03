@@ -1,0 +1,59 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p2a: Gamma|Wrap|p1a: Alpha",
+    "|-activate|p1a: Alpha|move: Wrap|[of] p2a: Gamma",
+    "|-activate|p1b: Beta|trapped|[of] p2b: Delta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-activate|p1a: Alpha|trapped",
+    "|-activate|p1a: Alpha|Fire Spin|[of] p2a: Gamma",
+    "|-weather|RainDance|[from] ability: Drizzle|[of] garbage",
+    "|-fieldstart|move: Trick Room|[of] p2a: Gamma",
+    "|-sidestart|p1: Alpha|move: Tailwind|[of] p2b: Delta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-end|p1a: Alpha|Wrap|[partiallytrapped]",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|move|p2a: Gamma|Wrap|p1a: Alpha",
+    "|-activate|p1a: Alpha|move: Wrap|[of] p2a: Gamma",
+    "|-activate|p1b: Beta|trapped|[of] p2b: Delta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-activate|p1a: Alpha|trapped",
+    "|-activate|p1a: Alpha|Fire Spin|[of] p2a: Gamma",
+    "|-weather|RainDance|[from] ability: Drizzle|[of] garbage",
+    "|-fieldstart|move: Trick Room|[of] p2a: Gamma",
+    "|-sidestart|p1: Alpha|move: Tailwind|[of] p2b: Delta",
+    "|request|{\"active\":[{\"moves\":[]}]}",
+    "|-end|p1a: Alpha|Wrap|[partiallytrapped]",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}
