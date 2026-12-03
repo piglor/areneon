@@ -1,6 +1,7 @@
 // Record the TS `damage-aware@v3` actor's decisions on committed corpora as the native port's regression set (ADR-032 L4b, #1588).
 //
-//   node packages/showdown-bridge/scripts/damage-aware-regression.ts [--per-corpus 12] [--max-turns 30] [--max-decisions N] [--out FILE]
+//   node packages/showdown-bridge/scripts/damage-aware-regression.ts [--per-corpus 12] [--max-turns 30] [--max-decisions N] [--out FILE] [--branches]
+// `--branches` records the fault-injected games instead (`recordBranches`: probe refusals, failed assumed sets, flagged lines, a mirror match).
 //
 // For each battle of each corpus (random-play, unavailable, search-fidelity) the actor plays one seat (alternating) against
 // `random-legal`, `pending-first` or itself. Every decision is recorded as the scorer was given it and as the probe answered it
@@ -9,7 +10,7 @@
 // only: it is drawn from committed corpora, so it is not admission evidence (ADR-030 rule 7). SHOWDOWN_DIR points at a built checkout.
 import { writeFileSync } from "node:fs";
 import { loadDamageAwareConfig } from "../src/damage-aware-config.ts";
-import { recordRegression } from "../src/damage-aware-regression.ts";
+import { recordBranches, recordRegression } from "../src/damage-aware-regression.ts";
 import { loadEngine } from "../src/engine.ts";
 import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../src/golden.ts";
 import { loadMechanicsConfig } from "../src/mechanics-config.ts";
@@ -26,7 +27,8 @@ const out = process.argv.indexOf("--out") >= 0 ? process.argv[process.argv.index
 
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const vocabulary = goldenTeamVocabulary();
-const result = await recordRegression({
+const record = process.argv.includes("--branches") ? recordBranches : recordRegression;
+const result = await record({
   engine,
   vocabulary,
   config: loadDamageAwareConfig("v3", vocabulary),

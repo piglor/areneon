@@ -16,6 +16,7 @@ pub mod engine;
 pub mod fake;
 pub mod host;
 pub mod json;
+pub mod native_port;
 pub mod plan;
 pub mod policy;
 pub mod policy_id;
