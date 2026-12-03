@@ -211,15 +211,15 @@ fn check_bounds(schema: &Map<String, Value>, value: &Value) -> Result<(), Schema
     let Some(number) = value.as_f64() else {
         return Ok(());
     };
-    if let Some(min) = schema.get("minimum") {
-        if number < min.as_f64().ok_or(SchemaFault::Unsupported)? {
-            return Err(SchemaFault::Invalid);
-        }
+    if let Some(min) = schema.get("minimum")
+        && number < min.as_f64().ok_or(SchemaFault::Unsupported)?
+    {
+        return Err(SchemaFault::Invalid);
     }
-    if let Some(max) = schema.get("maximum") {
-        if number > max.as_f64().ok_or(SchemaFault::Unsupported)? {
-            return Err(SchemaFault::Invalid);
-        }
+    if let Some(max) = schema.get("maximum")
+        && number > max.as_f64().ok_or(SchemaFault::Unsupported)?
+    {
+        return Err(SchemaFault::Invalid);
     }
     Ok(())
 }
@@ -272,13 +272,16 @@ fn check(root: &Value, schema: &Value, value: &Value) -> Result<(), SchemaFault>
 }
 
 /// JSON equality as Ajv's `const` and `enum` take it: numbers by value, so `1` and `1.0` are one.
-fn same_json(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            x == y
-                || matches!((x.as_f64(), y.as_f64()), (Some(p), Some(q)) if (p - q).abs() < f64::EPSILON)
+fn same_json(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(one), Value::Number(other)) => {
+            one == other
+                || matches!(
+                    (one.as_f64(), other.as_f64()),
+                    (Some(first), Some(second)) if (first - second).abs() < f64::EPSILON
+                )
         }
-        _ => a == b,
+        _ => left == right,
     }
 }
 
