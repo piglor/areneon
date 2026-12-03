@@ -1,0 +1,284 @@
+//! The play host (ADR-032 step L3): the exported calls drive the same loop as `wave::run_split`, in the order
+//! the Python host uses, with a pinned answer buffer per half-wave and typed state errors.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::Arc;
+
+use areneon_loop::fake::{FakeEngine, FakePolicy};
+use areneon_loop::host::{EXPORTS, Host, HostError, run_with_policy};
+use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
+use areneon_loop::policy::{
+    DEFAULT_BUCKETS, NullObserver, NullPolicy, Policy, PolicyError, Replay,
+};
+use areneon_loop::record::NativeGameRecord;
+use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, run_split};
+
+fn entry(index: u32, seats: [SeatKind; 2]) -> Arc<PlanEntry> {
+    Arc::new(PlanEntry {
+        index,
+        seed: format!(
+            "sodium,{:032x}",
+            u128::from(index) * 0x9E37_79B9_7F4A_7C15 + 1
+        ),
+        attempt: 0,
+        ledger_hash: format!("ledger-{index}"),
+        team_indices: [index as usize % 5, (index as usize + 2) % 5],
+        team_hashes: [format!("t{}", index % 5), format!("t{}", (index + 2) % 5)],
+        seats,
+    })
+}
+
+fn plan(n: u32) -> Vec<Arc<PlanEntry>> {
+    let scripted = SeatKind::Scripted(Scripted::ActorRule);
+    (0..n)
+        .map(|i| {
+            entry(
+                i,
+                match i % 4 {
+                    1 => [SeatKind::Policy, scripted],
+                    3 => [scripted, SeatKind::Policy],
+                    _ => [SeatKind::Policy, SeatKind::Policy],
+                },
+            )
+        })
+        .collect()
+}
+
+fn config(sampling: SamplingMode) -> Arc<Config> {
+    Arc::new(Config {
+        policy_id: "policy:test".to_owned(),
+        sampling,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Null,
+        observer: Arc::new(NullObserver),
+    })
+}
+
+fn pool(threads: usize) -> Arc<rayon::ThreadPool> {
+    Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap(),
+    )
+}
+
+fn bytes(records: &[NativeGameRecord]) -> Vec<String> {
+    records.iter().map(|r| r.to_json().jcs()).collect()
+}
+
+fn host(plan: &[Arc<PlanEntry>], slots: usize, cfg: &Arc<Config>) -> Host<FakeEngine> {
+    Host::new(pool(3), cfg, plan.to_vec(), slots, FakeEngine::new).unwrap()
+}
+
+struct Failing;
+
+impl Policy for Failing {
+    fn infer(&mut self, _: &Replay<'_>, _: &mut [f32]) -> Result<(), PolicyError> {
+        Err(PolicyError("boom".into()))
+    }
+}
+
+#[test]
+fn the_host_plays_the_same_records_as_the_wave_loop() {
+    for mode in [
+        SamplingMode::Argmax,
+        SamplingMode::Sample {
+            truncation_min_ppm: None,
+        },
+    ] {
+        let cfg = config(mode);
+        let plan = plan(23);
+        let (a, b) = (pool(2), pool(2));
+        let reference =
+            run_split([&*a, &*b], &cfg, &plan, 9, FakeEngine::new, &mut FakePolicy).unwrap();
+        for slots in [1, 2, 5, 9, 64] {
+            let mut h = host(&plan, slots, &cfg);
+            let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
+            assert_eq!(
+                bytes(&records),
+                bytes(&reference.records),
+                "slots {slots} {mode:?}"
+            );
+            assert_eq!(h.stats().games_finished, plan.len() as u64, "slots {slots}");
+            assert!(h.stats().policy_decisions > 0);
+            assert!(!h.stats().replays.is_empty());
+        }
+    }
+}
+
+#[test]
+fn an_empty_plan_retires_at_once_and_a_single_game_leaves_one_half_empty() {
+    let cfg = config(SamplingMode::Argmax);
+    let mut h = host(&[], 4, &cfg);
+    assert!(run_with_policy(&mut h, &mut NullPolicy).unwrap().is_empty());
+    let one = plan(1);
+    let mut h = host(&one, 4, &cfg);
+    assert_eq!(run_with_policy(&mut h, &mut NullPolicy).unwrap().len(), 1);
+}
+
+#[test]
+fn the_exported_calls_drive_a_game_by_hand_with_a_pinned_buffer() {
+    let cfg = config(SamplingMode::Argmax);
+    let plan = plan(6);
+    let mut h = host(&plan, 4, &cfg);
+    let pinned = [h.buffer(0).unwrap(), h.buffer(1).unwrap()];
+    assert!(pinned[0].capacity >= 2 * 384 * 2);
+    assert_ne!(pinned[0].address, pinned[1].address);
+    let mut records = Vec::new();
+    let mut parked_rounds = 0;
+    let mut retired = [!h.advance(0).unwrap(), !h.advance(1).unwrap()];
+    let mut turn = 0;
+    // A uniform answer per row is what `NullPolicy` writes: the loop must end with every game recorded.
+    while retired != [true, true] {
+        let half = turn % 2;
+        turn += 1;
+        if retired[half] {
+            continue;
+        }
+        let waited = h.wait(half).unwrap();
+        records.extend(h.take_records());
+        if waited.rows == 0 {
+            retired[half] = !h.advance(half).unwrap();
+            continue;
+        }
+        let rows = h.rows(half).unwrap();
+        assert_eq!(rows.len(), waited.rows);
+        assert_eq!(
+            rows.iter().map(|r| r.candidates).sum::<usize>(),
+            waited.answer_len
+        );
+        let buffer = h.answers(half).unwrap();
+        assert_eq!(buffer.len(), waited.answer_len);
+        for row in &rows {
+            #[allow(clippy::cast_precision_loss)]
+            let each = 1.0 / row.candidates as f32;
+            buffer[row.offset..row.offset + row.candidates].fill(each);
+        }
+        h.apply(half).unwrap();
+        parked_rounds += 1;
+        assert_eq!(
+            h.buffer(half).unwrap(),
+            pinned[half],
+            "the buffer never moves"
+        );
+        assert!(turn <= 10_000, "the host stopped making progress");
+    }
+    assert!(parked_rounds > 0);
+    records.sort_by_key(|r| r.plan_index);
+    let mut again = host(&plan, 4, &cfg);
+    let reference = run_with_policy(&mut again, &mut NullPolicy).unwrap();
+    assert_eq!(bytes(&records), bytes(&reference));
+}
+
+#[test]
+fn calls_out_of_order_are_typed_errors_that_leave_the_half_wave_as_it_was() {
+    let cfg = config(SamplingMode::Argmax);
+    let plan = plan(4);
+    let mut h = host(&plan, 4, &cfg);
+    let state = |half, call, state| HostError::State { half, call, state };
+    assert_eq!(h.wait(0).unwrap_err(), state(0, "wait", "idle"));
+    assert_eq!(h.rows(0).unwrap_err(), state(0, "rows", "idle"));
+    assert_eq!(h.answers(0).unwrap_err(), state(0, "answers", "idle"));
+    assert_eq!(h.apply(0).unwrap_err(), state(0, "apply", "idle"));
+    assert!(h.advance(0).unwrap());
+    assert_eq!(h.advance(0).unwrap_err(), state(0, "advance", "advancing"));
+    assert_eq!(h.apply(0).unwrap_err(), state(0, "apply", "advancing"));
+    // the failed calls did not disturb the submitted job
+    let waited = h.wait(0).unwrap();
+    assert!(waited.rows > 0);
+    assert_eq!(h.advance(0).unwrap_err(), state(0, "advance", "parked"));
+    assert_eq!(h.wait(0).unwrap_err(), state(0, "wait", "parked"));
+    assert_eq!(h.rows(2).unwrap_err(), HostError::NoHalf(2));
+    assert_eq!(h.wait(7).unwrap_err(), HostError::NoHalf(7));
+    assert_eq!(h.advance(2).unwrap_err(), HostError::NoHalf(2));
+    assert_eq!(h.apply(2).unwrap_err(), HostError::NoHalf(2));
+    assert_eq!(h.buffer(2).unwrap_err(), HostError::NoHalf(2));
+    assert_eq!(h.answers(2).unwrap_err(), HostError::NoHalf(2));
+    assert!(HostError::NoHalf(2).to_string().contains("no half-wave 2"));
+    assert!(HostError::Unbranded.to_string().contains("validated"));
+    assert!(
+        HostError::Buffer {
+            want: 5,
+            capacity: 2
+        }
+        .to_string()
+        .contains("2 values")
+    );
+    assert!(
+        state(1, "wait", "idle")
+            .to_string()
+            .contains("wait while idle")
+    );
+    assert!(
+        HostError::Attempt(AttemptError::Stalled)
+            .to_string()
+            .contains("no decision")
+    );
+}
+
+#[test]
+fn a_retired_half_wave_refuses_calls_and_a_failed_job_ends_the_attempt() {
+    let cfg = config(SamplingMode::Argmax);
+    // one game: half 1 has no slots and is retired from the start
+    let mut h = host(&plan(1), 4, &cfg);
+    assert_eq!(
+        h.advance(1).unwrap_err(),
+        HostError::State {
+            half: 1,
+            call: "advance",
+            state: "retired"
+        }
+    );
+    // a policy that fails: the error is the attempt's, and the parked half-wave stays as it was
+    let mut failed = host(&plan(4), 4, &cfg);
+    let error = run_with_policy(&mut failed, &mut Failing).unwrap_err();
+    assert!(matches!(error, HostError::Attempt(AttemptError::Policy(_))));
+    assert_eq!(
+        failed.wait(0).unwrap_err(),
+        HostError::State {
+            half: 0,
+            call: "wait",
+            state: "parked"
+        }
+    );
+}
+
+#[test]
+fn the_export_list_is_the_documented_one() {
+    assert_eq!(
+        EXPORTS,
+        [
+            "new",
+            "advance",
+            "wait",
+            "rows",
+            "answers",
+            "buffer",
+            "apply",
+            "take_records",
+            "stats"
+        ]
+    );
+}
+
+#[test]
+fn a_host_cannot_be_built_to_record_unvalidated_channels() {
+    let full = Arc::new(Config {
+        policy_id: "policy:test".to_owned(),
+        sampling: SamplingMode::Argmax,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Full,
+        observer: Arc::new(NullObserver),
+    });
+    let refused = Host::new(pool(1), &full, plan(2), 2, FakeEngine::new).err();
+    assert_eq!(refused, Some(HostError::Unbranded));
+    // the other two modes are accepted: validated channels, or none at all
+    let null = config(SamplingMode::Argmax);
+    assert!(Host::new(pool(1), &null, plan(2), 2, FakeEngine::new).is_ok());
+}

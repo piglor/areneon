@@ -6,6 +6,8 @@ version = 4
 name = "areneon-loop"
 version = "0.0.0"
 dependencies = [
+ "areneon-observe",
+ "areneon-observe-core",
  "rayon",
  "serde_json",
  "sha2",
