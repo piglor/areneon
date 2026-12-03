@@ -6,16 +6,20 @@
 //! half-waves, the policy-row buffer by role and candidate bucket ([`policy`]), refill in plan order
 //! ([`plan`]), inline scripted seats, `[Unavailable choice]` refusals, the asynchronous advance, wait and
 //! apply, and the `NativeGameRecord` ([`record`]). The engine is a port ([`engine`]); [`fake`] is the
-//! exact test double. The crate has no CUDA, torch or network dependency and decides nothing about
-//! mechanics or legality.
+//! exact test double. L3 adds the per-seat channel ([`seat_log`]: a seat's stream is recorded only through
+//! the `PlayerView` validator) and the play host ([`host`]: the calls the Python extension exports, with a
+//! pinned answer buffer per half-wave). The crate has no CUDA, torch or network dependency and decides
+//! nothing about mechanics or legality.
 
 pub mod damage_aware;
 pub mod engine;
 pub mod fake;
+pub mod host;
 pub mod json;
 pub mod plan;
 pub mod policy;
 pub mod policy_id;
 pub mod record;
 pub mod sampler;
+pub mod seat_log;
 pub mod wave;

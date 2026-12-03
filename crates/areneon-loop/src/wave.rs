@@ -22,6 +22,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
 
+use areneon_observe::player_view::Regime;
 use rayon::prelude::*;
 
 use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
@@ -30,6 +31,7 @@ use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for
 use crate::policy_id::Bucket;
 use crate::record::{ChoiceRecord, DecisionRecord, NativeGameRecord};
 use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
+use crate::seat_log::{self, SeatLogError};
 
 /// Argmax or a draw, as the policy id says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +44,11 @@ pub enum SamplingMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordMode {
     Full,
+    /// The channels the engine reports go through the `PlayerView` validator ([`seat_log`]) before they are
+    /// recorded, and the record's request hashes are the validator's. A channel that carries a secret half, an
+    /// opponent's exact hit points, the other seat's request or a line outside the player stream fails the
+    /// attempt. The regime is the format's (`team_sheets` of the rules snapshot).
+    Branded(Regime),
     /// Measurement only (gate G-a): no channels or request hashes, so the record cannot become an Episode.
     Null,
 }
@@ -83,6 +90,11 @@ pub enum AttemptError {
         want: usize,
         got: usize,
     },
+    /// A seat's channel is not a player's own view.
+    Channel {
+        player: Player,
+        error: SeatLogError,
+    },
 }
 
 impl fmt::Display for AttemptError {
@@ -99,6 +111,7 @@ impl fmt::Display for AttemptError {
             Self::ShortReply { call, want, got } => {
                 write!(f, "engine {call} answered {got} items for {want}")
             }
+            Self::Channel { player, error } => write!(f, "{} channel: {error}", player.wire()),
         }
     }
 }
@@ -156,7 +169,8 @@ pub struct Stats {
 }
 
 impl Stats {
-    fn merge(&mut self, other: &Self) {
+    /// Add another half's counts.
+    pub fn merge(&mut self, other: &Self) {
         self.games_started += other.games_started;
         self.games_finished += other.games_finished;
         self.policy_decisions += other.policy_decisions;
@@ -571,6 +585,18 @@ impl<E: Engine> Half<E> {
                     let p2 = self.engine.channel(slot, Player::P2)?;
                     ([p1.lines, p2.lines], [p1.request_hashes, p2.request_hashes])
                 }
+                RecordMode::Branded(regime) => {
+                    let mut lines = [Vec::new(), Vec::new()];
+                    let mut hashes = [Vec::new(), Vec::new()];
+                    for player in Player::BOTH {
+                        let raw = self.engine.channel(slot, player)?;
+                        let seat = seat_log::admit(player, regime, &raw)
+                            .map_err(|error| AttemptError::Channel { player, error })?;
+                        hashes[player.index()] = seat.request_hashes();
+                        lines[player.index()] = seat.lines().to_vec();
+                    }
+                    (lines, hashes)
+                }
                 RecordMode::Null => ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]),
             };
             let entry = &game.entry;
@@ -610,7 +636,7 @@ enum Phase<E: Engine> {
     Retired,
 }
 
-fn infer_half<E: Engine>(
+pub(crate) fn infer_half<E: Engine>(
     half: &Half<E>,
     policy: &mut dyn Policy,
     stats: &mut Stats,
