@@ -312,6 +312,7 @@
  "packages/showdown-bridge/test/situational-move-use.test.ts": 13,
  "packages/showdown-bridge/test/speed-check.test.ts": 1,
  "packages/showdown-bridge/test/speed-pairs.test.ts": 1,
+ "packages/showdown-bridge/test/native-history-gate.test.ts": 1,
  "packages/showdown-bridge/test/player-view-cases.test.ts": 1,
  "packages/showdown-bridge/test/field-conditions.test.ts": 1,
  "packages/showdown-bridge/test/stall-moves.test.ts": 1,

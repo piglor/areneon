@@ -38,7 +38,7 @@ interface Battle {
   team: unknown[];
 }
 
-function readBattle(job: Job): Battle {
+export function readBattle(job: Job): Battle {
   const document = JSON.parse(readFileSync(join(job.root, job.file), "utf8")) as { channels: Record_<{ lines: string[] }>; teams: Record_<unknown[]> };
   const channel = document.channels[job.seat];
   const team = document.teams[job.seat];
