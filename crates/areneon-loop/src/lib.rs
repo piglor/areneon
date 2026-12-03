@@ -9,6 +9,7 @@
 //! exact test double. The crate has no CUDA, torch or network dependency and decides nothing about
 //! mechanics or legality.
 
+pub mod damage_aware;
 pub mod engine;
 pub mod fake;
 pub mod json;
