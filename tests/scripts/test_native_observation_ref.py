@@ -32,8 +32,8 @@ def battle(corpus: str) -> str:
 
 
 def test_the_reducer_view_is_the_state_after_each_request_and_at_the_end() -> None:
-    code, records = run(job("reducer", "illusion", battle("illusion"), "p1"))
-    document = json.loads((FORMAT / "illusion" / "battle.json").read_text(encoding="utf-8"))
+    code, records = run(job("reducer", "baton-pass", battle("baton-pass"), "p1"))
+    document = json.loads((FORMAT / "baton-pass" / "battle.json").read_text(encoding="utf-8"))
     lines = document["channels"]["p1"]["lines"]
     requests = [i for i, line in enumerate(lines) if line.startswith("|request|")]
     assert code == 0

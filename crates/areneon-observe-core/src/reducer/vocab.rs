@@ -216,7 +216,7 @@ mod tests {
     const WEATHERS: [&str; 1] = ["sunnyday"];
     const TERRAINS: [&str; 1] = ["grassyterrain"];
     const TYPES: [&str; 2] = ["fire", "water"];
-    const CONDITIONS: [&str; 3] = ["stockpile", "taunt", "protosynthesis"];
+    const CONDITIONS: [&str; 3] = ["protosynthesis", "stockpile", "taunt"];
     const NOT_COPIED: [&str; 2] = ["stockpile", "taunt"];
     const SHED: [&str; 1] = ["substitute"];
 
