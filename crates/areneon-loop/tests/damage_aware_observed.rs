@@ -1,0 +1,321 @@
+//! The native `damage-aware@v3` seat with its REAL view, assumer and reader against the TypeScript actor (ADR-032 L4b-2b, #1588).
+//!
+//! `fixtures/loop/damage-aware-v3/games.json` (`packages/showdown-bridge/test/support/damage-aware-games-cli.ts`) holds seeded battles
+//! played by the TypeScript `damage-aware@v3` actor: each seat's validated channel, its own team, every request's legal set, the
+//! actor's choice and counts, the validator's verdict of every set the actor asked about and every probe answer. Here the native
+//! seat reads the same channel through the observation reader, builds the foes through the assumed-set machine over the legality
+//! cache and asks the probe; choices and counts must equal the TypeScript actor's at every request. The probe answers are the
+//! recorded ones (the pinned probe is not run here), so what is under test is the reading of the channel and the building of
+//! the queries: a query that differs by one byte finds no answer.
+//!
+//! Invariance: two battles of a pair differ only in the opponent's unrevealed fields; at every request whose channel prefix is
+//! equal the native seat asks the same queries and makes the same choice. The negative control feeds the assumer one real
+//! opponent item and requires the queries to change.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use areneon_loop::native_port::{
+    AssumeFail, Assumed, Assumer, Probe, ProbeFailure, ProbeQuery, ProbeResult,
+};
+use areneon_loop::observed::{DamageAwareSeat, Legality, SeatTables};
+use areneon_loop::seat_log::SeatChannel;
+use areneon_loop::wire::{probe_result, query_key};
+use areneon_observe::cache::{Key, LegalityCache, LegalityError, Limits, Outcome, Source, Verdict};
+use areneon_observe::player_view::Regime;
+use areneon_observe_core::player_view::Seat;
+use serde_json::Value;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load() -> Value {
+    let path = root().join("fixtures/loop/damage-aware-v3/games.json");
+    serde_json::from_slice(&fs::read(path).expect("the games fixture")).expect("valid JSON")
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().expect("a string").to_string()
+}
+
+fn list(value: &Value) -> &Vec<Value> {
+    value.as_array().expect("an array")
+}
+
+fn uint(value: &Value) -> u64 {
+    value.as_u64().expect("an unsigned integer")
+}
+
+/// Answers each query with its recorded answer and remembers what was asked, in order.
+struct Recorded<'f> {
+    answers: &'f serde_json::Map<String, Value>,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Probe for &Recorded<'_> {
+    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
+        let key = query_key(query).expect("a canonical query");
+        self.asked.borrow_mut().push(key.clone());
+        match self.answers.get(&key) {
+            Some(answer) => probe_result(answer),
+            None => Err(ProbeFailure::Defect(
+                "the recorded actor never asked this query".to_string(),
+            )),
+        }
+    }
+}
+
+/// Answers the validator's verdicts from the recorded ones.
+struct Verdicts<'f> {
+    format: String,
+    outcomes: &'f serde_json::Map<String, Value>,
+}
+
+impl Source for Verdicts<'_> {
+    fn resolve(
+        &mut self,
+        format_id: &str,
+        commit: &str,
+        sets: &[Value],
+    ) -> Result<Vec<Outcome>, LegalityError> {
+        sets.iter()
+            .map(|set| {
+                let key = Key::of(format_id, commit, set)?.hex();
+                let recorded = self.outcomes.get(&key).ok_or_else(|| {
+                    LegalityError::Service(format!("no recorded verdict for {}", self.format))
+                })?;
+                Ok(Outcome {
+                    verdict: if recorded["verdict"] == "legal" {
+                        Verdict::Legal
+                    } else {
+                        Verdict::Refused
+                    },
+                    problems: list(&recorded["problems"]).iter().map(text).collect(),
+                    paste: recorded["paste"].as_str().map(ToString::to_string),
+                    round_trip_ok: recorded["round_trip_ok"].as_bool().expect("round trip"),
+                })
+            })
+            .collect()
+    }
+}
+
+/// An assumer that reads the real opponent: every assumed paste gets the real item of the opponent's first set that holds one.
+struct Leaking<A> {
+    inner: A,
+    items: Vec<String>,
+}
+
+fn items_of(opponent: &Value) -> Vec<String> {
+    list(opponent)
+        .iter()
+        .filter_map(|set| set["item"].as_str())
+        .filter(|item| !item.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+impl<A: Assumer> Assumer for Leaking<A> {
+    fn assume(&mut self, roster: usize, ruled_out: &[String]) -> Result<Assumed, AssumeFail> {
+        let mut assumed = self.inner.assume(roster, ruled_out)?;
+        if let Some(item) = self.items.get(roster) {
+            let (head, rest) = assumed
+                .paste
+                .split_once('\n')
+                .unwrap_or((&assumed.paste, ""));
+            let name = head.split(" @ ").next().unwrap_or(head).trim_end();
+            assumed.paste = format!("{name} @ {item}  \n{rest}");
+        }
+        Ok(assumed)
+    }
+}
+
+struct Played {
+    chosen: Vec<String>,
+    counts: Vec<Value>,
+    asked: Vec<Vec<String>>,
+    channel_lens: Vec<usize>,
+    lines: Vec<String>,
+}
+
+fn counts_json(counts: &areneon_loop::damage_aware::Counts) -> Value {
+    serde_json::json!({
+        "decisions": counts.decisions,
+        "preview_decisions": counts.preview_decisions,
+        "scored_decisions": counts.scored_decisions,
+        "queries": counts.queries,
+        "probe_runs": counts.probe_runs,
+        "unsupported_queries": counts.unsupported_queries,
+        "reader_fallbacks": counts.reader_fallbacks,
+        "assumed_set_fallbacks": counts.assumed_set_fallbacks,
+        "epsilon_plays": counts.epsilon_plays,
+        "probe_refusals": counts.probe_refusals,
+    })
+}
+
+/// Play one recorded game with the native seat. `team` is the own team; `leak` hands the assumer's output the real opponent's items.
+fn play(
+    fixture: &Value,
+    tables: &SeatTables,
+    game: &Value,
+    team: &Value,
+    leak: Option<&Value>,
+) -> Result<Played, String> {
+    let seat = if game["seat"] == "p1" {
+        Seat::P1
+    } else {
+        Seat::P2
+    };
+    let mut channel = SeatChannel::open(seat, Regime::Closed);
+    for line in list(&game["channel"]) {
+        channel
+            .push(line.as_str().expect("a line"))
+            .map_err(|e| e.to_string())?;
+    }
+    let recorded = Recorded {
+        answers: fixture["probe"].as_object().expect("probe answers"),
+        asked: RefCell::new(Vec::new()),
+    };
+    let mut source = Verdicts {
+        format: text(&fixture["format_id"]),
+        outcomes: fixture["legality"].as_object().expect("verdicts"),
+    };
+    let mut cache = LegalityCache::in_memory(
+        &text(&fixture["format_id"]),
+        &text(&fixture["engine_commit"]),
+        Limits::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut native = DamageAwareSeat::new(tables, seat, list(team).clone(), &recorded)
+        .map_err(|e| e.to_string())?;
+    let mut out = Played {
+        chosen: Vec::new(),
+        counts: Vec::new(),
+        asked: Vec::new(),
+        channel_lens: Vec::new(),
+        lines: channel.lines().to_vec(),
+    };
+    for record in list(&game["decisions"]) {
+        let choices: Vec<String> = list(&record["choices"]).iter().map(text).collect();
+        let pending: Vec<String> = list(&record["pending"]).iter().map(text).collect();
+        let upto = usize::try_from(uint(&record["channel_len"])).expect("a length");
+        let before = recorded.asked.borrow().len();
+        let chosen = match leak {
+            None => native
+                .decide(&channel, upto, &choices, &pending, &mut cache, &mut source)
+                .map_err(|e| e.to_string())?,
+            Some(opponent) => {
+                let observation = native.observe(&channel, upto).map_err(|e| e.to_string())?;
+                let legality = RefCell::new(Legality {
+                    cache: &mut cache,
+                    source: &mut source,
+                });
+                native
+                    .decide_with(&observation, &choices, &pending, &legality, |assumer| {
+                        Box::new(Leaking {
+                            inner: assumer,
+                            items: items_of(opponent),
+                        })
+                    })
+                    .map_err(|e| e.to_string())?
+            }
+        };
+        out.chosen.push(chosen);
+        out.counts.push(counts_json(native.counts()));
+        out.asked.push(recorded.asked.borrow()[before..].to_vec());
+        out.channel_lens.push(upto);
+    }
+    Ok(out)
+}
+
+#[test]
+fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
+    let fixture = load();
+    let tables = SeatTables::load(&root()).expect("the seat tables");
+    let mut decisions = 0;
+    let mut scored = 0;
+    for game in list(&fixture["games"]) {
+        let at = format!("{}/{}", text(&game["corpus"]), text(&game["battle"]));
+        let played = play(&fixture, &tables, game, &game["team"], None)
+            .unwrap_or_else(|e| panic!("{at}: {e}"));
+        for (i, record) in list(&game["decisions"]).iter().enumerate() {
+            decisions += 1;
+            let seq = uint(&record["request_seq"]);
+            assert_eq!(
+                played.chosen[i],
+                text(&record["choice"]),
+                "{at} request {seq}"
+            );
+            assert_eq!(played.counts[i], record["counts"], "{at} request {seq}");
+        }
+        scored += uint(&game["counts"]["scored_decisions"]);
+    }
+    assert!(
+        decisions >= 150 && scored >= 100,
+        "{decisions} decisions, {scored} scored"
+    );
+}
+
+fn shared_prefix(a: &Played, i: usize, b: &Played, j: usize) -> bool {
+    let (x, y) = (a.channel_lens[i], b.channel_lens[j]);
+    x == y && a.lines[..x] == b.lines[..y]
+}
+
+fn pairs(fixture: &Value) -> Vec<(&Value, &Value)> {
+    let games = list(&fixture["games"]);
+    let mut out = Vec::new();
+    for (i, a) in games.iter().enumerate() {
+        if a["pair"].is_null() {
+            continue;
+        }
+        for b in &games[i + 1..] {
+            if a["pair"] == b["pair"] && a["seat"] == b["seat"] {
+                out.push((a, b));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
+    let fixture = load();
+    let tables = SeatTables::load(&root()).expect("the seat tables");
+    let mut compared = 0;
+    for (a, b) in pairs(&fixture) {
+        let pa = play(&fixture, &tables, a, &a["team"], None).expect("game a");
+        let pb = play(&fixture, &tables, b, &b["team"], None).expect("game b");
+        for i in 0..pa.chosen.len() {
+            for j in 0..pb.chosen.len() {
+                if shared_prefix(&pa, i, &pb, j) {
+                    compared += 1;
+                    assert_eq!(pa.chosen[i], pb.chosen[j]);
+                    assert_eq!(pa.asked[i], pb.asked[j]);
+                    assert_eq!(pa.counts[i], pb.counts[j]);
+                }
+            }
+        }
+    }
+    assert!(
+        compared >= 3,
+        "only {compared} equal-channel requests compared"
+    );
+}
+
+#[test]
+fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
+    let fixture = load();
+    let tables = SeatTables::load(&root()).expect("the seat tables");
+    let mut differs = false;
+    for (a, _) in pairs(&fixture) {
+        let honest = play(&fixture, &tables, a, &a["team"], None).expect("honest");
+        // the leak builds sets the recorded verdicts never saw, so the game cannot be followed: that is the difference
+        match play(&fixture, &tables, a, &a["team"], Some(&a["opponent_team"])) {
+            Ok(leaked) => differs |= leaked.asked != honest.asked,
+            Err(_) => differs = true,
+        }
+    }
+    assert!(differs, "a leaking assumer was not noticed");
+}
