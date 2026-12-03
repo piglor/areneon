@@ -12,9 +12,10 @@
 //! equal the native seat asks the same queries and makes the same choice. The negative control feeds the assumer one real
 //! opponent item and requires the queries to change.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use areneon_loop::native_port::{
     AssumeFail, Assumed, Assumer, Probe, ProbeFailure, ProbeQuery, ProbeResult,
@@ -61,6 +62,8 @@ fn uint(value: &Value) -> u64 {
 /// Answers each query with its recorded answer and remembers what was asked, in order.
 struct Recorded<'f> {
     answers: &'f serde_json::Map<String, Value>,
+    /// Answers a query the record never met with "unsupported" (the negative control's leaked pastes are such queries).
+    permissive: bool,
     asked: RefCell<Vec<String>>,
 }
 
@@ -70,6 +73,7 @@ impl Probe for &Recorded<'_> {
         self.asked.borrow_mut().push(key.clone());
         match self.answers.get(&key) {
             Some(answer) => probe_result(answer),
+            None if self.permissive => Ok(ProbeResult::Unsupported),
             None => Err(ProbeFailure::Defect(
                 "the recorded actor never asked this query".to_string(),
             )),
@@ -79,7 +83,6 @@ impl Probe for &Recorded<'_> {
 
 /// Answers the validator's verdicts from the recorded ones.
 struct Verdicts<'f> {
-    format: String,
     outcomes: &'f serde_json::Map<String, Value>,
 }
 
@@ -94,7 +97,7 @@ impl Source for Verdicts<'_> {
             .map(|set| {
                 let key = Key::of(format_id, commit, set)?.hex();
                 let recorded = self.outcomes.get(&key).ok_or_else(|| {
-                    LegalityError::Service(format!("no recorded verdict for {}", self.format))
+                    LegalityError::Service(format!("no recorded verdict for set {key}"))
                 })?;
                 Ok(Outcome {
                     verdict: if recorded["verdict"] == "legal" {
@@ -115,6 +118,7 @@ impl Source for Verdicts<'_> {
 struct Leaking<A> {
     inner: A,
     items: Vec<String>,
+    injected: Rc<Cell<usize>>,
 }
 
 fn items_of(opponent: &Value) -> Vec<String> {
@@ -129,7 +133,8 @@ fn items_of(opponent: &Value) -> Vec<String> {
 impl<A: Assumer> Assumer for Leaking<A> {
     fn assume(&mut self, roster: usize, ruled_out: &[String]) -> Result<Assumed, AssumeFail> {
         let mut assumed = self.inner.assume(roster, ruled_out)?;
-        if let Some(item) = self.items.get(roster) {
+        if let Some(item) = self.items.get(roster % self.items.len().max(1)) {
+            self.injected.set(self.injected.get() + 1);
             let (head, rest) = assumed
                 .paste
                 .split_once('\n')
@@ -147,6 +152,8 @@ struct Played {
     asked: Vec<Vec<String>>,
     channel_lens: Vec<usize>,
     lines: Vec<String>,
+    probe_keys: Vec<Vec<String>>,
+    injected: usize,
 }
 
 fn counts_json(counts: &areneon_loop::damage_aware::Counts) -> Value {
@@ -172,6 +179,7 @@ fn play(
     team: &Value,
     leak: Option<&Value>,
 ) -> Result<Played, String> {
+    let injected = Rc::new(Cell::new(0));
     let seat = if game["seat"] == "p1" {
         Seat::P1
     } else {
@@ -185,10 +193,10 @@ fn play(
     }
     let recorded = Recorded {
         answers: fixture["probe"].as_object().expect("probe answers"),
+        permissive: leak.is_some(),
         asked: RefCell::new(Vec::new()),
     };
     let mut source = Verdicts {
-        format: text(&fixture["format_id"]),
         outcomes: fixture["legality"].as_object().expect("verdicts"),
     };
     let mut cache = LegalityCache::in_memory(
@@ -205,6 +213,8 @@ fn play(
         asked: Vec::new(),
         channel_lens: Vec::new(),
         lines: channel.lines().to_vec(),
+        probe_keys: Vec::new(),
+        injected: 0,
     };
     for record in list(&game["decisions"]) {
         let choices: Vec<String> = list(&record["choices"]).iter().map(text).collect();
@@ -226,6 +236,7 @@ fn play(
                         Box::new(Leaking {
                             inner: assumer,
                             items: items_of(opponent),
+                            injected: Rc::clone(&injected),
                         })
                     })
                     .map_err(|e| e.to_string())?
@@ -236,6 +247,7 @@ fn play(
         out.asked.push(recorded.asked.borrow()[before..].to_vec());
         out.channel_lens.push(upto);
     }
+    out.injected = injected.get();
     Ok(out)
 }
 
@@ -243,7 +255,7 @@ fn play(
 fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
     on_a_worker(|| {
         let fixture = load();
-        let tables = SeatTables::load(&root()).expect("the seat tables");
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
         let mut decisions = 0;
         let mut scored = 0;
         for game in list(&fixture["games"]) {
@@ -259,11 +271,16 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
                     "{at} request {seq}"
                 );
                 assert_eq!(played.counts[i], record["counts"], "{at} request {seq}");
+                let keys: Vec<String> = list(&record["probe_keys"]).iter().map(text).collect();
+                assert_eq!(
+                    played.asked[i], keys,
+                    "{at} request {seq}: the probe queries asked"
+                );
             }
             scored += uint(&game["counts"]["scored_decisions"]);
         }
         assert!(
-            decisions >= 150 && scored >= 100,
+            decisions == 180 && scored == 145,
             "{decisions} decisions, {scored} scored"
         );
     });
@@ -294,7 +311,7 @@ fn pairs(fixture: &Value) -> Vec<(&Value, &Value)> {
 fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
     on_a_worker(|| {
         let fixture = load();
-        let tables = SeatTables::load(&root()).expect("the seat tables");
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
         let mut compared = 0;
         for (first, second) in pairs(&fixture) {
             let one = play(&fixture, &tables, first, &first["team"], None).expect("game one");
@@ -321,22 +338,44 @@ fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
 fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
     on_a_worker(|| {
         let fixture = load();
-        let tables = SeatTables::load(&root()).expect("the seat tables");
-        let mut differs = false;
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
+        let mut differs = 0;
+        let mut injected = 0;
         for (game, _) in pairs(&fixture) {
             let honest = play(&fixture, &tables, game, &game["team"], None).expect("honest");
-            // the leak builds sets the recorded verdicts never saw, so the game cannot be followed: that is the difference
-            match play(
+            // the leaked pastes are queries the record never met: the probe answers them "unsupported", so the game goes on
+            // and only the queries differ
+            let leaked = play(
                 &fixture,
                 &tables,
                 game,
                 &game["team"],
                 Some(&game["opponent_team"]),
-            ) {
-                Ok(leaked) => differs |= leaked.asked != honest.asked,
-                Err(_) => differs = true,
+            )
+            .expect("a leaking game is played to its end");
+            injected += leaked.injected;
+            if leaked.asked != honest.asked {
+                differs += 1;
             }
         }
-        assert!(differs, "a leaking assumer was not noticed");
+        assert!(injected > 0, "no real item was injected");
+        assert!(differs > 0, "a leaking assumer was not noticed");
     });
+}
+
+#[test]
+fn a_seat_needs_no_big_stack() {
+    // the default stack of a worker thread is 2 MB: a whole game, reader and machine included, is played on one
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(|| {
+            let fixture = load();
+            let tables = SeatTables::shared(&root()).expect("the seat tables");
+            let game = &list(&fixture["games"])[0];
+            let played = play(&fixture, &tables, game, &game["team"], None).expect("a game");
+            assert_eq!(played.chosen.len(), list(&game["decisions"]).len());
+        })
+        .expect("a thread")
+        .join()
+        .expect("no stack overflow, no failure");
 }

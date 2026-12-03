@@ -39,6 +39,8 @@ export interface GameDecision {
   choices: string[];
   pending: string[];
   choice: string;
+  /** The probe queries this decision ran (memo hits are not asked), in order: the native seat must ask exactly these. */
+  probe_keys: string[];
   counts: Record<string, number>;
 }
 
@@ -126,6 +128,7 @@ async function playOne(setup: Setup, into: { legality: Map<string, PokemonSet>; 
   const asked = recording(engine, seen);
   const probe = (context: Parameters<typeof probeMechanics>[0], query: Parameters<typeof probeMechanics>[1]): ReturnType<typeof probeMechanics> => {
     const key = jcs(query.query as unknown as Json);
+    ran.push(key);
     try {
       const outcome = probeMechanics({ ...context, engine }, query);
       into.probe.set(key, slimReply(outcome.result as never));
@@ -137,6 +140,7 @@ async function playOne(setup: Setup, into: { legality: Map<string, PokemonSet>; 
       throw error;
     }
   };
+  const ran: string[] = [];
   const inner = damageAwareActor({ engine: asked, vocabulary, config: setup.config, mechanics: setup.mechanics, snapshot, data_class: "synthetic", probe });
   const decisions: GameDecision[] = [];
   let last: ActorContext | undefined;
@@ -146,7 +150,7 @@ async function playOne(setup: Setup, into: { legality: Map<string, PokemonSet>; 
     const at = context as ActorContext;
     last = at;
     team = structuredClone(at.team as PokemonSet[]);
-    decisions.push({ request_seq: request.request_seq, phase: request.phase, channel_len: at.channel.length, choices: request.phase === "preview" ? (request.legal?.choices ?? []).slice(0, 1) : [...(request.legal?.choices ?? [])], pending: [...(request.legal?.pending ?? [])], choice, counts: { ...inner.report().counts } });
+    decisions.push({ request_seq: request.request_seq, phase: request.phase, channel_len: at.channel.length, choices: request.phase === "preview" ? (request.legal?.choices ?? []).slice(0, 1) : [...(request.legal?.choices ?? [])], pending: [...(request.legal?.pending ?? [])], choice, probe_keys: ran.splice(0), counts: { ...inner.report().counts } });
     // the own actives the actor reads (`ownSlot`): the team's set with the request's item, found by the shown name; the cache will be asked its paste
     const body = request.request as { side?: { pokemon?: { ident?: string; item?: string }[] }; active?: unknown[] };
     const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as unknown as { items: { get(id: string): { name: string } }; species: { get(name: string): { baseSpecies: string } } };

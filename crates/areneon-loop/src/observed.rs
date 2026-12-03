@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use areneon_observe::assumed_driver::AssumedTables;
 use areneon_observe::cache::{LegalityCache, Source, Verdict};
@@ -176,12 +177,45 @@ pub struct SeatTables {
     epsilon_ppm: u64,
 }
 
+/// The tables of this process: loaded once (the reader's reviewed data is leaked for the life of the process, so a second load would
+/// leak it again).
+static SHARED: OnceLock<SeatTables> = OnceLock::new();
+
+/// The stack a build thread has: the public reader and the assumed-set machine are large fixed-capacity values that are built before
+/// they can be boxed, and a caller's thread (a worker of the loop) may have the default 2 MB.
+const BUILD_STACK: usize = 32 << 20;
+
+/// Run `build` on a thread with a stack of its own and give its result back.
+fn on_big_stack<R: Send>(build: impl FnOnce() -> R + Send) -> Result<R, String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(BUILD_STACK)
+            .spawn_scoped(scope, build)
+            .map_err(|e| format!("a build thread could not start: {e}"))?
+            .join()
+            .map_err(|_| "a build thread panicked".to_owned())
+    })
+}
+
 impl SeatTables {
-    /// Read the tables under the repository `root`.
+    /// The tables of this process, read under the repository `root` on the first call; later calls return the same tables whatever
+    /// `root` they are given (a process has one repository).
+    ///
+    /// # Errors
+    /// The first call: a file is missing or not of the shape the tables have.
+    pub fn shared(root: &Path) -> Result<&'static Self, ObservedError> {
+        if let Some(tables) = SHARED.get() {
+            return Ok(tables);
+        }
+        let loaded = Self::load(root)?;
+        Ok(SHARED.get_or_init(|| loaded))
+    }
+
+    /// Read the tables under the repository `root`. Leaks the reader's reviewed data: use [`SeatTables::shared`].
     ///
     /// # Errors
     /// A file is missing or not of the shape the tables have.
-    pub fn load(root: &Path) -> Result<Self, ObservedError> {
+    fn load(root: &Path) -> Result<Self, ObservedError> {
         let engine = read_json(root, ENGINE_DATA_FILE)?;
         let copy = read_json(root, VOLATILE_COPY_FILE)?;
         let names = read_json(root, DATA_FILE)?;
@@ -373,10 +407,13 @@ impl SeatReader {
             Seat::P1 => 0,
             Seat::P2 => 1,
         };
-        let reader = PublicReader::new(player, tables.public)
+        let data = tables.public;
+        // built on a stack of its own and boxed there: no caller needs a big stack
+        let reader = on_big_stack(|| PublicReader::new(player, data).map(Box::new))
+            .map_err(ObservedError::Reader)?
             .map_err(|_| ObservedError::Reader("the reader takes no such seat".to_owned()))?;
         Ok(Self {
-            reader: Box::new(reader),
+            reader,
             seat: seat.name(),
             fed: 0,
             request: None,
@@ -783,8 +820,9 @@ impl Assumer for ObservedAssumer<'_, '_> {
             ));
         };
         self.tables.assumed.with(|data| {
-            // the machine's fixed-capacity tables are large: on the heap, so a worker thread's small stack is enough
-            let mut machine = Box::new(Machine::new(data, mon));
+            // the machine's fixed-capacity tables are large: built on a stack of its own and kept on the heap
+            let mut machine =
+                on_big_stack(|| Box::new(Machine::new(data, mon))).map_err(machine_defect)?;
             let mut ask = machine.resume(Answer::Start).map_err(machine_defect)?;
             let mut declared = 0;
             loop {
@@ -994,6 +1032,7 @@ impl<A: Assumer + ?Sized> Assumer for Box<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_port::{ProbeFailure, ProbeQuery, ProbeResult};
 
     #[test]
     fn ids_drop_everything_but_letters_and_digits() {
@@ -1054,8 +1093,8 @@ mod tests {
             .expect("the body passed");
     }
 
-    fn tables() -> SeatTables {
-        SeatTables::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("tables")
+    fn tables() -> &'static SeatTables {
+        SeatTables::shared(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("tables")
     }
 
     struct Refusing;
@@ -1302,6 +1341,28 @@ mod tests {
         });
         let mut assumer = ObservedAssumer::new(&tables, &observation, &legality);
         assert!(matches!(assumer.assume(0, &[]), Err(AssumeFail::Defect(_))));
+    }
+
+    struct NoProbe;
+
+    impl Probe for NoProbe {
+        fn ask(&mut self, _: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
+            Ok(ProbeResult::Unsupported)
+        }
+    }
+
+    #[test]
+    fn a_seat_is_built_on_the_default_worker_stack() {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(|| {
+                let seat =
+                    DamageAwareSeat::new(tables(), Seat::P2, Vec::new(), NoProbe).expect("a seat");
+                assert_eq!(seat.counts().decisions, 0);
+            })
+            .expect("a thread")
+            .join()
+            .expect("no stack overflow");
     }
 
     #[test]
