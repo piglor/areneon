@@ -43,6 +43,8 @@ const TYPELESS: &str = "???";
 const FLING_SOURCE: &str = "move: Fling";
 /// Roster indices a request may list.
 const LISTED: usize = 16;
+/// Move ids of one position a request may list (the history reader keeps 16 of them).
+const REQUEST_MOVES: usize = 32;
 
 /// The own team's set as the driver read it: a key the document lacks is `None`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,7 +107,7 @@ pub struct Reducer<'a> {
 /// The move ids a position's request listed, `None` when it listed none.
 fn pick<'s, 'x>(
     present: [bool; 3],
-    lists: &'s [FixedVec<&'x str, 16>; 3],
+    lists: &'s [FixedVec<&'x str, REQUEST_MOVES>; 3],
     index: usize,
 ) -> Option<&'s [&'x str]> {
     if present.get(index).copied().unwrap_or(false) {
@@ -606,7 +608,7 @@ impl<'a> Reducer<'a> {
         Parsed::parse(raw)?;
         let moves = input.as_ref().ok();
         if let Some(history) = self.history.as_mut() {
-            let mut lists: [FixedVec<&str, 16>; 3] =
+            let mut lists: [FixedVec<&str, REQUEST_MOVES>; 3] =
                 [FixedVec::new(), FixedVec::new(), FixedVec::new()];
             let mut present = [false; 3];
             if let Some(body) = moves {
@@ -2066,7 +2068,7 @@ mod tests {
     }
 
     const HISTORY: HistoryData<'static> = HistoryData {
-        stall_moves: &[],
+        stall_moves: &["protect"],
         ally_side_moves: &[],
         stall_counter: StallCounter {
             start: 1,
@@ -2260,7 +2262,7 @@ mod tests {
             ));
             // an own team of a name longer than a nickname
             let mut set = team(1);
-            let name: &'static str = Box::leak("n".repeat(60).into_boxed_str());
+            let name: &'static str = Box::leak("n".repeat(70).into_boxed_str());
             set[0].name = Some(name);
             assert!(matches!(
                 Reducer::new("p1", &set, Box::leak(Box::new(v))),
@@ -2367,7 +2369,7 @@ mod tests {
     fn the_history_overflows_through_the_request_and_the_state_says_so() {
         big(|| {
             let v = vocab(true, true);
-            let move_ids = numbered("m", 17);
+            let move_ids = numbered("m", 33);
             let rows = |count: usize| -> Vec<ReqMove<'_>> {
                 move_ids
                     .iter()
@@ -2382,8 +2384,8 @@ mod tests {
                     .collect()
             };
             let entries = [entry(&[], &[])];
-            // more ids than the request buffer of the history holds (16)
-            let many = rows(17);
+            // more ids than the request buffer holds (32)
+            let many = rows(33);
             let active = [ReqActive::Entry {
                 extra: &[],
                 moves: &many,
@@ -2394,8 +2396,8 @@ mod tests {
                 reducer.feed_request("|request|{}", Ok(&request_for(&entries, &active))),
                 Err(Fail::Cap(Field::Moves))
             ));
-            // nine ids fit the buffer and overflow the history reader, which keeps the failure for the state
-            let nine = rows(9);
+            // seventeen ids fit the buffer and overflow the history reader (16), which keeps the failure for the state
+            let nine = rows(17);
             let active = [ReqActive::Entry {
                 extra: &[],
                 moves: &nine,
