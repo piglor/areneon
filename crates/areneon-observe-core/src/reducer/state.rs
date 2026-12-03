@@ -30,8 +30,9 @@ pub const SIDE_CONDITIONS: usize = 23;
 /// Field conditions held at once.
 pub const FIELD_CONDITIONS: usize = 9;
 
-/// Pokemon of an engine-sent team sheet kept per side (a sheet lists a team: the roster's capacity).
-pub const SHEET: usize = ROSTER;
+/// Pokemon of an engine-sent team sheet kept per side: the reference's own bound (`sheet.py` `MAX_POKEMON`, 24), not the
+/// roster's capacity (a sheet is checked against the preview, never merged into the roster).
+pub const SHEET: usize = super::sheet::MAX_POKEMON;
 
 /// An id-keyed number (`dict[str, int]`).
 pub type Counter = (Id, i64);

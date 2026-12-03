@@ -13,8 +13,8 @@ use super::vocab::Vocab;
 const FIELDS: usize = 12;
 /// The highest level.
 const MAX_LEVEL: i64 = 100;
-/// A sanity bound on the list, not a team size rule.
-const MAX_POKEMON: usize = 24;
+/// A sanity bound on the list, not a team size rule (`sheet.py` `MAX_POKEMON`; a test holds the two equal).
+pub const MAX_POKEMON: usize = 24;
 /// The longest nature name.
 const NATURE_LETTERS: usize = 16;
 
@@ -342,13 +342,19 @@ mod tests {
     #[test]
     fn the_capacities_refuse_and_never_truncate() {
         let one = BASE.join("|");
+        // a sheet holds as many Pokemon as the reference accepts (24), beyond the roster's twelve
         let thirteen = vec![one.clone(); 13].join("]");
-        assert!(matches!(
-            parse_sheet(&thirteen, &vocab()),
-            Err(Fail::Cap(Field::Roster))
-        ));
-        let twelve = vec![one; 12].join("]");
-        assert_eq!(parse_sheet(&twelve, &vocab()).unwrap().len(), 12);
+        assert_eq!(parse_sheet(&thirteen, &vocab()).unwrap().len(), 13);
+        let full = vec![one.clone(); MAX_POKEMON].join("]");
+        assert_eq!(parse_sheet(&full, &vocab()).unwrap().len(), MAX_POKEMON);
+        let over = vec![one; MAX_POKEMON + 1].join("]");
+        assert_eq!(
+            refused(&over),
+            (
+                Class::Malformed,
+                "a sheet lists between one and 24 Pokemon".to_owned()
+            )
+        );
         let nine = entry(4, &["m01"; 9].join(","));
         assert!(matches!(
             parse_sheet(&nine, &vocab()),

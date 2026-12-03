@@ -125,6 +125,9 @@ impl From<WriteError> for StateError {
     }
 }
 
+/// The active positions the disguise bookkeeping tracks (`_SLOTS` of the reference: `abc` for triples).
+const POSITIONS: usize = 3;
+
 /// What `_details` reads.
 struct Details {
     species: Id,
@@ -143,8 +146,8 @@ pub struct Reducer<'a> {
     sides: [Side; 2],
     history: Option<HistoryReader<'a>>,
     preview_own: u32,
-    shown: [[Option<Name>; 3]; 2],
-    disguise: [[Option<Disguise>; 3]; 2],
+    shown: [[Option<Name>; POSITIONS]; 2],
+    disguise: [[Option<Disguise>; POSITIONS]; 2],
     pairs: FixedVec<Pair, PAIRS>,
     next_pair: u32,
     team: FixedVec<TeamRef, ROSTER>,
@@ -295,8 +298,8 @@ impl<'a> Reducer<'a> {
             sides: [own, opponent],
             history,
             preview_own: 0,
-            shown: [[None; 3]; 2],
-            disguise: [[None; 3]; 2],
+            shown: [[None; POSITIONS]; 2],
+            disguise: [[None; POSITIONS]; 2],
             pairs: FixedVec::new(),
             next_pair: 0,
             team: refs,
@@ -1699,7 +1702,7 @@ impl<'a> Reducer<'a> {
     fn end_pair(&mut self, pair: Pair) -> Res {
         let s = pair.side;
         self.pairs.remove_where(|held| held.id == pair.id);
-        for letter in 0..3 {
+        for letter in 0..POSITIONS {
             let named = self
                 .disguise_at(s, letter)
                 .is_some_and(|d| d.index == pair.owner || d.index == pair.phantom);

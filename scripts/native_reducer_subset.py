@@ -22,6 +22,10 @@ the Python side of that contract, and the Rust driver
 * a request shape on which the reference raises an exception that is not a ``ReducerError`` (a
   missing
   key, a value of another type) is refused up front (``request_shape_refused``);
+* a capacity the Rust state holds fixed and the reference does not bound is refused at the line that
+  first exceeds it, with the record Rust emits (``CapacityOverflow`` naming the field): more than
+  ``ROSTER_CAPACITY`` roster entries of a side, more than ``MOVES_CAPACITY`` moves in one sheet
+  entry (a test holds both equal to ``crates/areneon-observe-core/src/capacity.rs``);
 * a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take,
   a request that lists fewer Pokemon than the position a twin is shown in) is a crash refusal.
 
@@ -37,6 +41,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from areneon_ml.reducer import ReducerError, Vocabulary
+from areneon_ml.reducer import sheet as _sheet
 from areneon_ml.reducer.reducer import ChannelReducer
 
 NONASCII_MESSAGE = "reducer: a character outside the supported subset"
@@ -44,6 +49,12 @@ DIGITS_MESSAGE = "reducer: a number of more than 15 digits is outside the suppor
 BODY_MESSAGE = "reducer: request JSON outside the supported subset"
 SHAPE_MESSAGE = "reducer: request shape the reference cannot take"
 CRASH_MESSAGE = "reducer: a line the reference cannot take"
+
+# The Rust capacities the reference does not have (``capacity.rs`` ``ROSTER`` and ``MOVES``).
+ROSTER_CAPACITY = 12
+MOVES_CAPACITY = 8
+MOVES_FIELD = 4  # the moves of a packed sheet entry
+OVERFLOW_MESSAGE = "reducer: capacity {} exceeded"
 
 PRINTABLE_LOW, PRINTABLE_HIGH = 0x20, 0x7E
 MAX_DEPTH = 128
@@ -236,6 +247,48 @@ def _own_side(value: Any, seat: str) -> dict[str, Any] | None:
     return side if _phase_named(value) else None
 
 
+class CapacityOverflow(Exception):
+    """A Rust fixed capacity the reference does not have; ``field`` is Rust's ``Field::name``."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+_reference_pokemon = _sheet._pokemon
+
+
+def _capped_pokemon(fields: list[str], vocab: Vocabulary, raw: str) -> _sheet.SheetMon:
+    """``sheet._pokemon``, refusing an entry of more than ``MOVES_CAPACITY`` moves as Rust does.
+
+    Rust resolves the moves in order and fails when the move after the last one it can keep is
+    pushed, so the reference reads the entry cut to one move past the capacity (every earlier
+    refusal, the empty-move check aside, is then the same) and the overflow comes if it passes.
+    """
+    moves = fields[MOVES_FIELD] if len(fields) > MOVES_FIELD else ""
+    names = moves.split(",")
+    if len(names) > MOVES_CAPACITY and "" not in names:
+        cut = list(fields)
+        cut[MOVES_FIELD] = ",".join(names[: MOVES_CAPACITY + 1])
+        _reference_pokemon(cut, vocab, raw)
+        raise CapacityOverflow("moves")
+    return _reference_pokemon(fields, vocab, raw)
+
+
+_sheet._pokemon = _capped_pokemon
+
+
+def _overflow(index: int, field: str) -> dict[str, Any]:
+    return {
+        "index": index,
+        "refusal": {
+            "class": "CapacityOverflow",
+            "message": OVERFLOW_MESSAGE.format(field),
+            "line": index,
+        },
+    }
+
+
 def _unsupported(index: int, message: str) -> dict[str, Any]:
     return {"index": index, "refusal": {"class": "Unsupported", "message": message, "line": index}}
 
@@ -286,8 +339,17 @@ def reducer_records(
         except ReducerError as error:
             yield _refusal(index, error, index)
             return
+        except CapacityOverflow as overflow:
+            yield _overflow(index, overflow.field)
+            return
         except Exception:
             yield _unsupported(index, CRASH_MESSAGE)
+            return
+        if (
+            len(reducer.state.own.roster) > ROSTER_CAPACITY
+            or len(reducer.state.opponent.roster) > ROSTER_CAPACITY
+        ):
+            yield _overflow(index, "roster")
             return
         if raw.startswith("|request|"):
             yield {"index": index, "value": reducer.state.to_dict()}
