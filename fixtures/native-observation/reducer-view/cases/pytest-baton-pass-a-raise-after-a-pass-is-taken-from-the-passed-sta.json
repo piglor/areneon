@@ -1,0 +1,312 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles",
+    "|player|p1|p1||",
+    "|player|p2|p2||",
+    "|gen|9",
+    "|tier|[Gen 9 Champions] VGC 2026 Reg M-C",
+    "|rule|Species Clause: Limit one of each Pok\u00e9mon",
+    "|rule|Item Clause: Limit 1 of each item",
+    "|clearpoke",
+    "|poke|p1|Venusaur, L50, F|",
+    "|poke|p1|Charizard, L50, M|",
+    "|poke|p1|Blastoise, L50, M|",
+    "|poke|p1|Leafeon, L50, M|",
+    "|poke|p1|Gliscor, L50, F|",
+    "|poke|p1|Hawlucha, L50, M|",
+    "|poke|p2|Venusaur, L50, M|",
+    "|poke|p2|Charizard, L50, F|",
+    "|poke|p2|Blastoise, L50, M|",
+    "|poke|p2|Leafeon, L50, M|",
+    "|poke|p2|Gliscor, L50, M|",
+    "|poke|p2|Hawlucha, L50, F|",
+    "|teampreview|4",
+    "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+    "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Venusaur\",\"details\":\"Venusaur, L50, F\",\"condition\":\"159/159\",\"active\":true,\"stats\":{\"atk\":102,\"def\":103,\"spa\":120,\"spd\":120,\"spe\":104},\"moves\":[\"gigadrain\",\"sludgebomb\",\"protect\",\"sleeppowder\"],\"baseAbility\":\"overgrow\",\"item\":\"leftovers\",\"pokeball\":\"pokeball\",\"ability\":\"overgrow\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Charizard\",\"details\":\"Charizard, L50, M\",\"condition\":\"157/157\",\"active\":true,\"stats\":{\"atk\":104,\"def\":98,\"spa\":129,\"spd\":105,\"spe\":124},\"moves\":[\"flamethrower\",\"airslash\",\"protect\",\"heatwave\"],\"baseAbility\":\"blaze\",\"item\":\"charcoal\",\"pokeball\":\"pokeball\",\"ability\":\"blaze\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":false,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":false,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|teamsize|p1|4",
+    "|teamsize|p2|4",
+    "|start",
+    "|uhtmlchange|otsrequest|",
+    "|switch|p1a: Gliscor|Gliscor, L50, F|154/154",
+    "|switch|p1b: Leafeon|Leafeon, L50, M|144/144",
+    "|switch|p2a: Charizard|Charizard, L50, F|100/100",
+    "|switch|p2b: Venusaur|Venusaur, L50, M|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":12,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Leaf Blade\",\"id\":\"leafblade\",\"pp\":16,\"maxpp\":16,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":true,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":false,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|move|p1a: Gliscor|Protect|p1a: Gliscor",
+    "|-singleturn|p1a: Gliscor|Protect",
+    "|move|p2a: Charizard|Air Slash|p1b: Leafeon|[miss]",
+    "|-miss|p2a: Charizard|p1b: Leafeon",
+    "|move|p1b: Leafeon|Leaf Blade|p2b: Venusaur",
+    "|-resisted|p2b: Venusaur|2",
+    "|-damage|p2b: Venusaur|89/100",
+    "|move|p2b: Venusaur|Sleep Powder|p2a: Charizard",
+    "|-status|p2a: Charizard|slp|[from] move: Sleep Powder",
+    "|",
+    "|-heal|p2b: Venusaur|94/100|[from] item: Leftovers",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":7,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":12,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Leaf Blade\",\"id\":\"leafblade\",\"pp\":15,\"maxpp\":16,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":true,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":false,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|switch|p2a: Leafeon|Leafeon, L50, M|100/100",
+    "|switch|p1b: Hawlucha|Hawlucha, L50, M|157/157",
+    "|switch|p2b: Blastoise|Blastoise, L50, M|100/100",
+    "|move|p1a: Gliscor|Swords Dance|p1a: Gliscor",
+    "|-boost|p1a: Gliscor|atk|2",
+    "|",
+    "|upkeep",
+    "|turn|3",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":7,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":12,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Close Combat\",\"id\":\"closecombat\",\"pp\":8,\"maxpp\":8,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":true,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|switch|p2a: Venusaur|Venusaur, L50, M|94/100",
+    "|move|p1b: Hawlucha|Protect|p1b: Hawlucha",
+    "|-singleturn|p1b: Hawlucha|Protect",
+    "|move|p1a: Gliscor|Protect|p1a: Gliscor",
+    "|-singleturn|p1a: Gliscor|Protect",
+    "|move|p2b: Blastoise|Fake Out|p1a: Gliscor",
+    "|-activate|p1a: Gliscor|move: Protect",
+    "|",
+    "|-heal|p2a: Venusaur|100/100|[from] item: Leftovers",
+    "|upkeep",
+    "|turn|4",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":6,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":12,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":7,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Close Combat\",\"id\":\"closecombat\",\"pp\":8,\"maxpp\":8,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":true,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|move|p2b: Blastoise|Protect|p2b: Blastoise",
+    "|-singleturn|p2b: Blastoise|Protect",
+    "|move|p1b: Hawlucha|Close Combat|p2a: Venusaur",
+    "|-resisted|p2a: Venusaur|1",
+    "|-damage|p2a: Venusaur|72/100",
+    "|-unboost|p1b: Hawlucha|def|1",
+    "|-unboost|p1b: Hawlucha|spd|1",
+    "|move|p1a: Gliscor|Earthquake|p2b: Blastoise|[spread] p2a",
+    "|-activate|p2b: Blastoise|move: Protect",
+    "|-immune|p1b: Hawlucha",
+    "|-damage|p2a: Venusaur|10/100",
+    "|move|p2a: Venusaur|Sleep Powder|p1b: Hawlucha|[miss]",
+    "|-miss|p2a: Venusaur|p1b: Hawlucha",
+    "|",
+    "|-heal|p2a: Venusaur|15/100|[from] item: Leftovers",
+    "|upkeep",
+    "|turn|5",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":6,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":11,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":7,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Close Combat\",\"id\":\"closecombat\",\"pp\":7,\"maxpp\":8,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":true,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|switch|p2b: Charizard|Charizard, L50, F|100/100 slp",
+    "|move|p1b: Hawlucha|Protect|p1b: Hawlucha",
+    "|-singleturn|p1b: Hawlucha|Protect",
+    "|move|p1a: Gliscor|Swords Dance|p1a: Gliscor",
+    "|-boost|p1a: Gliscor|atk|2",
+    "|move|p2a: Venusaur|Sludge Bomb|p2b: Charizard",
+    "|-damage|p2b: Charizard|57/100 slp",
+    "|",
+    "|-heal|p2a: Venusaur|21/100|[from] item: Leftovers",
+    "|upkeep",
+    "|turn|6",
+    "|request|{\"active\":[{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":6,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Earthquake\",\"id\":\"earthquake\",\"pp\":11,\"maxpp\":12,\"target\":\"allAdjacent\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Swords Dance\",\"id\":\"swordsdance\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Baton Pass\",\"id\":\"batonpass\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":6,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Close Combat\",\"id\":\"closecombat\",\"pp\":7,\"maxpp\":8,\"target\":\"normal\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":true,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":false,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false}]}}",
+    "|",
+    "|switch|p1b: Blastoise|Blastoise, L50, M|158/158",
+    "|cant|p2b: Charizard|slp",
+    "|move|p1a: Gliscor|Baton Pass|p1a: Gliscor",
+    "|request|{\"forceSwitch\":[true,false],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gliscor\",\"details\":\"Gliscor, L50, F\",\"condition\":\"154/154\",\"active\":true,\"stats\":{\"atk\":115,\"def\":145,\"spa\":65,\"spd\":95,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"earthquake\"],\"baseAbility\":\"hypercutter\",\"item\":\"focussash\",\"pokeball\":\"pokeball\",\"ability\":\"hypercutter\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Blastoise\",\"details\":\"Blastoise, L50, M\",\"condition\":\"158/158\",\"active\":true,\"stats\":{\"atk\":103,\"def\":120,\"spa\":105,\"spd\":125,\"spe\":102},\"moves\":[\"surf\",\"icebeam\",\"protect\",\"fakeout\"],\"baseAbility\":\"torrent\",\"item\":\"mysticwater\",\"pokeball\":\"pokeball\",\"ability\":\"torrent\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Hawlucha\",\"details\":\"Hawlucha, L50, M\",\"condition\":\"157/157\",\"active\":false,\"stats\":{\"atk\":112,\"def\":95,\"spa\":94,\"spd\":83,\"spe\":142},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"closecombat\"],\"baseAbility\":\"limber\",\"item\":\"lumberry\",\"pokeball\":\"pokeball\",\"ability\":\"limber\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Leafeon\",\"details\":\"Leafeon, L50, M\",\"condition\":\"144/144\",\"active\":false,\"stats\":{\"atk\":130,\"def\":150,\"spa\":80,\"spd\":85,\"spe\":119},\"moves\":[\"swordsdance\",\"batonpass\",\"protect\",\"leafblade\"],\"baseAbility\":\"leafguard\",\"item\":\"sitrusberry\",\"pokeball\":\"pokeball\",\"ability\":\"leafguard\",\"commanding\":false,\"reviving\":false}]},\"noCancel\":true}",
+    "|",
+    "|switch|p1a: Leafeon|Leafeon, L50, M|144/144|[from] Baton Pass",
+    "|-boost|p1a: Leafeon|atk|2",
+    "|-boost|p1a: Leafeon|atk|1"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [
+   {
+    "name": "",
+    "species": "Venusaur",
+    "item": "Leftovers",
+    "ability": "Overgrow",
+    "moves": [
+     "Giga Drain",
+     "Sludge Bomb",
+     "Protect",
+     "Sleep Powder"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Charizard",
+    "item": "Charcoal",
+    "ability": "Blaze",
+    "moves": [
+     "Flamethrower",
+     "Air Slash",
+     "Protect",
+     "Heat Wave"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Blastoise",
+    "item": "Mystic Water",
+    "ability": "Torrent",
+    "moves": [
+     "Surf",
+     "Ice Beam",
+     "Protect",
+     "Fake Out"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Leafeon",
+    "item": "Sitrus Berry",
+    "ability": "Leaf Guard",
+    "moves": [
+     "Swords Dance",
+     "Baton Pass",
+     "Protect",
+     "Leaf Blade"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Gliscor",
+    "item": "Focus Sash",
+    "ability": "Hyper Cutter",
+    "moves": [
+     "Swords Dance",
+     "Baton Pass",
+     "Protect",
+     "Earthquake"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   },
+   {
+    "name": "",
+    "species": "Hawlucha",
+    "item": "Lum Berry",
+    "ability": "Limber",
+    "moves": [
+     "Swords Dance",
+     "Baton Pass",
+     "Protect",
+     "Close Combat"
+    ],
+    "nature": "Serious",
+    "gender": "",
+    "evs": {
+     "hp": 4,
+     "atk": 0,
+     "def": 0,
+     "spa": 0,
+     "spd": 0,
+     "spe": 4
+    },
+    "ivs": {
+     "hp": 31,
+     "atk": 31,
+     "def": 31,
+     "spa": 31,
+     "spd": 31,
+     "spe": 31
+    },
+    "level": 50
+   }
+  ]
+ }
+}

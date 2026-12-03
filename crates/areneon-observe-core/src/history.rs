@@ -597,6 +597,7 @@ pub struct HistoryReader<'a> {
     last_cant: Option<u32>,
     pending: Option<Pending>,
     failure: Option<Refusal>,
+    failed: Option<Fail>,
     next_uid: u32,
 }
 
@@ -643,6 +644,7 @@ impl<'a> HistoryReader<'a> {
             last_cant: None,
             pending: None,
             failure: None,
+            failed: None,
             next_uid: 0,
         })
     }
@@ -667,6 +669,7 @@ impl<'a> HistoryReader<'a> {
         }
         let result = Parsed::parse(raw).and_then(|line| self.line(&line));
         if let Err(fail) = result {
+            self.failed = Some(fail);
             self.failure = Some(refusal(fail, index));
         }
     }
@@ -686,6 +689,7 @@ impl<'a> HistoryReader<'a> {
             for id in *ids {
                 let mut one = Id::new();
                 if one.write_str(id).is_err() || set.push(Field::Moves, one).is_err() {
+                    self.failed = Some(Fail::Cap(Field::Moves));
                     self.failure = Some(refusal(Fail::Cap(Field::Moves), index));
                     return;
                 }
@@ -1629,6 +1633,20 @@ impl<'a> HistoryReader<'a> {
     }
 
     // ---- the facts ----
+
+    /// What `facts()` says of a refusal: `Ok(Some(code))` (a refusal, or an unresolved stall), `Ok(None)` when
+    /// there are facts, `Err(field)` when a fixed capacity was exceeded (no facts exist to write).
+    ///
+    /// # Errors
+    /// The capacity that overflowed.
+    pub fn refused_code(&self) -> Result<Option<&'static str>, Field> {
+        match self.failed {
+            Some(Fail::Code(code)) => Ok(Some(code.name())),
+            Some(Fail::Cap(field)) => Err(field),
+            None if self.pending.is_some() => Ok(Some(Code::StallUnresolved.name())),
+            None => Ok(None),
+        }
+    }
 
     /// The facts after the lines fed so far, as the reference's JSON document.
     ///

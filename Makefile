@@ -87,7 +87,7 @@ rust:
 # planted difference in every comparison, then the release identity file's staleness check. Needs `make setup` (uv, node,
 # the built Showdown). CI runs the sweeps with it from #1591; A0 only wires the seam.
 native-observation-harness:
-	cargo test --locked -p areneon-observe --test self_run -- --ignored
+	cargo test --locked -p areneon-observe --test self_run --test legality_gate -- --ignored
 	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
 
 # Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
