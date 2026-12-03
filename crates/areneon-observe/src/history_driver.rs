@@ -15,6 +15,11 @@ pub struct OwnedData {
     value: Value,
 }
 
+/// Borrow every string of a list.
+fn refs(list: &[String]) -> Vec<&str> {
+    list.iter().map(String::as_str).collect()
+}
+
 /// The reference's `toId`.
 fn to_id(text: &str) -> String {
     text.chars()
@@ -112,7 +117,6 @@ impl OwnedData {
                     .ok_or("data: slot condition without residual_turns")?,
             );
         }
-        let refs = |list: &[String]| -> Vec<&str> { list.iter().map(String::as_str).collect() };
         let move_refs: Vec<Vec<&str>> = cond_moves.iter().map(|m| refs(m)).collect();
         let slot_conditions: Vec<SlotCondition<'_>> = cond_ids
             .iter()
