@@ -184,7 +184,7 @@ impl<E: Engine> Host<E> {
         }
     }
 
-    fn check(&self, half: usize) -> Result<(), HostError> {
+    fn check(half: usize) -> Result<(), HostError> {
         if half < 2 {
             Ok(())
         } else {
@@ -211,7 +211,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave is not idle.
     pub fn advance(&mut self, half: usize) -> Result<bool, HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let current = match self.take(half) {
             Phase::Idle(current) => current,
             other => {
@@ -242,7 +242,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// Nothing was submitted, or the job failed: the attempt is over.
     pub fn wait(&mut self, half: usize) -> Result<Waited, HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let handle = match self.take(half) {
             Phase::Advancing(handle) | Phase::Applying(handle) => handle,
             other => {
@@ -270,7 +270,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn rows(&self, half: usize) -> Result<Vec<RowInfo>, HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let Phase::Parked(parked) = &self.halves[half] else {
             return Err(self.state(half, "rows"));
         };
@@ -299,7 +299,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn answers(&mut self, half: usize) -> Result<&mut [f32], HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let len = match &self.halves[half] {
             Phase::Parked(parked) => parked.answer_len(),
             _ => return Err(self.state(half, "answers")),
@@ -317,7 +317,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// There is no such half-wave.
     pub fn buffer(&self, half: usize) -> Result<BufferHandle, HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let buffer = &self.buffers[half];
         Ok(BufferHandle {
             address: buffer.as_ptr() as usize,
@@ -331,7 +331,7 @@ impl<E: Engine> Host<E> {
     /// # Errors
     /// The half-wave has no parked rows.
     pub fn apply(&mut self, half: usize) -> Result<(), HostError> {
-        self.check(half)?;
+        Self::check(half)?;
         let parked = match self.take(half) {
             Phase::Parked(parked) => parked,
             other => {
