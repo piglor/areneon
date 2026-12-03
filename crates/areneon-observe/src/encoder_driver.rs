@@ -847,10 +847,13 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
     let mut out = Vec::new();
     for decision in decisions {
         let shown = decision.get(side).ok_or("a decision has no such form")?;
-        let stream = shown
-            .get("stream")
-            .and_then(Value::as_str)
-            .ok_or("no stream")?;
+        let stream = usize::try_from(
+            shown
+                .get("stream")
+                .and_then(Value::as_u64)
+                .ok_or("no stream")?,
+        )
+        .map_err(|_| "a stream index is too large")?;
         let length = usize::try_from(
             shown
                 .get("length")
