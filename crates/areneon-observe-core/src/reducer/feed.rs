@@ -2032,13 +2032,16 @@ fn put_derived(mon: &mut Mon, base: Id, suffix: Id) -> Res {
 mod tests {
     extern crate std;
 
+    use std::borrow::ToOwned;
     use std::boxed::Box;
     use std::format;
     use std::string::{String, ToString};
+    use std::vec;
     use std::vec::Vec;
 
     use super::*;
     use crate::history::{HistoryData, StallCounter};
+    use crate::reducer::request::ReqMove;
 
     fn leak(mut list: Vec<&'static str>) -> &'static [&'static str] {
         list.sort_unstable();
@@ -2256,8 +2259,7 @@ mod tests {
             Err(Fail::Cap(Field::Roster))
         ));
         let mut set = team(1);
-        let moves: &'static [&'static str] = Box::leak(Box::new(numbered("m", 9))).as_slice();
-        let moves: &'static [&'static str] = Box::leak(moves.to_vec().into_boxed_slice());
+        let moves: &'static [&'static str] = Box::leak(numbered("m", 9).into_boxed_slice());
         set[0].moves = Some(moves);
         assert!(matches!(
             Reducer::new("p1", &set, Box::leak(Box::new(v))),
