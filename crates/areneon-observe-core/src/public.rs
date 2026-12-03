@@ -742,7 +742,10 @@ fn hp_parts(text: &str) -> Option<(&str, Option<&str>, Option<char>)> {
 
 fn parse_hp(text: &str, own: bool) -> Res<Hp> {
     let (number, status_text) = match text.find(' ') {
-        Some(at) => (text.get(..at).unwrap_or(""), text.get(at + 1..).unwrap_or("")),
+        Some(at) => (
+            text.get(..at).unwrap_or(""),
+            text.get(at + 1..).unwrap_or(""),
+        ),
         None => (text, ""),
     };
     let Some((num_text, den_text, class)) = hp_parts(number) else {
@@ -750,11 +753,7 @@ fn parse_hp(text: &str, own: bool) -> Res<Hp> {
     };
     let num = digits(num_text)?.unwrap_or(0);
     let Some(den_text) = den_text else {
-        need!(
-            status_text == "fnt" && num == 0,
-            "'{}' is not an HP",
-            text
-        );
+        need!(status_text == "fnt" && num == 0, "'{}' is not an HP", text);
         return Ok(Hp {
             num: 0,
             den: None,
@@ -1066,11 +1065,7 @@ impl<'a> PublicReader<'a> {
     }
 
     fn set_disguise(&mut self, side: usize, letter: usize, value: Option<Disguise>) {
-        if let Some(slot) = self
-            .disguise
-            .get_mut(side)
-            .and_then(|s| s.get_mut(letter))
-        {
+        if let Some(slot) = self.disguise.get_mut(side).and_then(|s| s.get_mut(letter)) {
             *slot = value;
         }
     }
@@ -1099,7 +1094,10 @@ impl<'a> PublicReader<'a> {
         let (side, letter, name) = self.parse_r(text, kind)?;
         if let Some(letter) = letter {
             if let Slot::Held(index) = self.slot(side, letter) {
-                if self.shown_name(side, letter).is_some_and(|n| n.as_str() == name) {
+                if self
+                    .shown_name(side, letter)
+                    .is_some_and(|n| n.as_str() == name)
+                {
                     return Ok((side, index));
                 }
             }
@@ -1117,12 +1115,7 @@ impl<'a> PublicReader<'a> {
         let id = to_id(name)?;
         if !id.is_empty() && name != id.as_str() {
             let label = put::<TEXT_BYTES>(name, Field::Text)?;
-            if let Some(found) = self
-                .labels
-                .as_mut_slice()
-                .iter_mut()
-                .find(|l| l.id == id)
-            {
+            if let Some(found) = self.labels.as_mut_slice().iter_mut().find(|l| l.id == id) {
                 found.name = label;
             } else {
                 self.labels
@@ -1167,7 +1160,12 @@ impl<'a> PublicReader<'a> {
                 return fail!("unknown details field '{}'", part);
             }
         }
-        let base = match self.data.species.iter().find(|(id, _)| *id == species.as_str()) {
+        let base = match self
+            .data
+            .species
+            .iter()
+            .find(|(id, _)| *id == species.as_str())
+        {
             Some((_, base)) => put::<ID_BYTES>(base, Field::Id)?,
             None => species,
         };
@@ -1493,11 +1491,7 @@ impl PublicReader<'_> {
     fn on_win(&mut self, line: &Parsed<'_>) -> Res {
         line.arity(1, Some(1))?;
         let name = line.arg(0);
-        let is = |side: &SideState| {
-            side.username
-                .as_ref()
-                .is_some_and(|u| u.as_str() == name)
-        };
+        let is = |side: &SideState| side.username.as_ref().is_some_and(|u| u.as_str() == name);
         let winner = if is(self.side(0)?) {
             Winner::Own
         } else if is(self.side(1)?) {
@@ -1594,7 +1588,11 @@ impl PublicReader<'_> {
             set_hp(m, entry.condition, true)?;
             m.item = item;
             m.item_known = true;
-            m.ability = if ability.is_empty() { None } else { Some(ability) };
+            m.ability = if ability.is_empty() {
+                None
+            } else {
+                Some(ability)
+            };
             m.stats = Some(stats);
             m.moves_own = Some(moves);
             listed
@@ -1602,7 +1600,13 @@ impl PublicReader<'_> {
                 .map_err(|_| Fail::Cap(Field::Roster))?;
         }
         if !preview {
-            for (i, m) in self.side_mut(0)?.roster.as_mut_slice().iter_mut().enumerate() {
+            for (i, m) in self
+                .side_mut(0)?
+                .roster
+                .as_mut_slice()
+                .iter_mut()
+                .enumerate()
+            {
                 m.brought = Some(listed.as_slice().contains(&i));
             }
         }
@@ -1822,7 +1826,11 @@ impl PublicReader<'_> {
             self.mon_mut(side, p)?.switch_out();
         }
         self.set_slot(side, letter, Slot::Held(idx));
-        self.set_shown(side, letter, Some(put::<NAME_BYTES>(name, Field::Nickname)?));
+        self.set_shown(
+            side,
+            letter,
+            Some(put::<NAME_BYTES>(name, Field::Nickname)?),
+        );
         let m = self.mon_mut(side, idx)?;
         m.switch_out();
         if let Some(p) = passed {
@@ -2000,11 +2008,7 @@ impl PublicReader<'_> {
             "-unboost" => current - amount,
             _ => amount,
         };
-        need!(
-            value.abs() <= MAX_BOOST,
-            "boost {} is outside -6..6",
-            value
-        );
+        need!(value.abs() <= MAX_BOOST, "boost {} is outside -6..6", value);
         if let Some(slot) = self.mon_mut(at.0, at.1)?.boosts.get_mut(si) {
             *slot = value;
         }
@@ -2124,7 +2128,9 @@ impl PublicReader<'_> {
             return fail!("'{}' is not a volatile id", text);
         };
         let id = to_id(name)?;
-        self.mon_mut(at.0, at.1)?.volatiles.remove_where(|v| *v == id);
+        self.mon_mut(at.0, at.1)?
+            .volatiles
+            .remove_where(|v| *v == id);
         Ok(())
     }
 
@@ -2143,7 +2149,8 @@ impl PublicReader<'_> {
                 self.mon_mut(at.0, at.1)?.item_received = true;
             } else if let Some(of) = line.tag("of") {
                 let frisker = self.find(of, line.kind)?;
-                self.mon_mut(frisker.0, frisker.1)?.ability = Some(put::<ID_BYTES>("frisk", Field::Id)?);
+                self.mon_mut(frisker.0, frisker.1)?.ability =
+                    Some(put::<ID_BYTES>("frisk", Field::Id)?);
             }
         }
         Ok(())
@@ -2294,7 +2301,11 @@ fn write_caption(out: &mut Caption, p: &Parsed<'_>) -> Result<bool, fmt::Error> 
             }
         }
         "-damage" | "-heal" => {
-            let verb = if p.kind == "-damage" { "lost" } else { "regained" };
+            let verb = if p.kind == "-damage" {
+                "lost"
+            } else {
+                "regained"
+            };
             write!(out, "{} {verb} HP", who(a0))?;
             if let Some(from) = p.tag("from").filter(|f| !f.is_empty()) {
                 write!(out, " ({})", words(from))?;
@@ -2756,7 +2767,10 @@ mod tests {
 
     #[test]
     fn a_number_of_sixteen_digits_is_refused() {
-        assert_eq!(overflow(&lines(&["|turn|1234567890123456"])), Some(Field::Number));
+        assert_eq!(
+            overflow(&lines(&["|turn|1234567890123456"])),
+            Some(Field::Number)
+        );
         assert_eq!(overflow(&lines(&["|turn|123456789012345"])), None);
     }
 
@@ -2772,7 +2786,10 @@ mod tests {
     fn text_fields_that_do_not_fit_are_refused() {
         let long = "t".repeat(TEXT_BYTES + 1);
         assert_eq!(overflow(&[format!("|tier|{long}")]), Some(Field::Text));
-        assert_eq!(overflow(&[format!("|player|p2|{long}|1|")]), Some(Field::Text));
+        assert_eq!(
+            overflow(&[format!("|player|p2|{long}|1|")]),
+            Some(Field::Text)
+        );
     }
 
     #[test]
@@ -2809,21 +2826,33 @@ mod tests {
     fn more_conditions_than_capacity_are_refused() {
         let field = repeated(FIELD_CONDITIONS + 1, |i| format!("|-fieldstart|move: F{i}"));
         assert_eq!(overflow(&field), Some(Field::FieldConditions));
-        let side = repeated(SIDE_CONDITIONS + 1, |i| format!("|-sidestart|p1: A|move: S{i}"));
+        let side = repeated(SIDE_CONDITIONS + 1, |i| {
+            format!("|-sidestart|p1: A|move: S{i}")
+        });
         assert_eq!(overflow(&side), Some(Field::SideConditions));
     }
 
     #[test]
     fn more_volatiles_than_capacity_are_refused() {
-        let mut all = lines(&["|poke|p2|Eevee, L50|", "|switch|p2a: Echo|Eevee, L50|100/100"]);
-        all.extend(repeated(VOLATILES + 1, |i| format!("|-start|p2a: Echo|v{i}")));
+        let mut all = lines(&[
+            "|poke|p2|Eevee, L50|",
+            "|switch|p2a: Echo|Eevee, L50|100/100",
+        ]);
+        all.extend(repeated(VOLATILES + 1, |i| {
+            format!("|-start|p2a: Echo|v{i}")
+        }));
         assert_eq!(overflow(&all), Some(Field::Volatiles));
     }
 
     #[test]
     fn more_revealed_moves_than_capacity_are_refused() {
-        let mut all = lines(&["|poke|p2|Eevee, L50|", "|switch|p2a: Echo|Eevee, L50|100/100"]);
-        all.extend(repeated(MOVES_REVEALED + 1, |i| format!("|move|p2a: Echo|M{i}|p1a: X")));
+        let mut all = lines(&[
+            "|poke|p2|Eevee, L50|",
+            "|switch|p2a: Echo|Eevee, L50|100/100",
+        ]);
+        all.extend(repeated(MOVES_REVEALED + 1, |i| {
+            format!("|move|p2a: Echo|M{i}|p1a: X")
+        }));
         assert_eq!(overflow(&all), Some(Field::Moves));
     }
 

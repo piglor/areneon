@@ -54,7 +54,7 @@ export function buildPublicGate(): { data: unknown; expected: Expected } {
     for (const seat of ["p1", "p2"]) {
       const lines = doc.channels[seat]?.lines;
       if (lines === undefined) throw new Error(`${file}: no channel for seat ${seat}`);
-      expected[`${file}|${seat}`] = [...publicRecords(seat, lines, { dex: doc.dex, raw: doc.raw, everyLine: doc.every_line })].map((r) => [r.index, digest(r)]);
+      expected[`${file}|${seat}`] = [...publicRecords(seat, lines, { ...(doc.dex !== undefined && { dex: doc.dex }), ...(doc.raw !== undefined && { raw: doc.raw }), ...(doc.every_line !== undefined && { everyLine: doc.every_line }) })].map((r) => [r.index, digest(r)]);
     }
   }
   return { data: { volatile_copy: onlyVolatileCopy() }, expected };

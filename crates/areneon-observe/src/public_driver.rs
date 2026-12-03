@@ -84,7 +84,11 @@ impl OwnedPublicData {
     /// The case's `dex` is malformed.
     pub fn for_case(&self, case: &Value) -> Result<Self, String> {
         let raw = case.get("raw").and_then(Value::as_bool).unwrap_or(false);
-        let mut data = if raw { OwnedPublicData::default() } else { self.clone() };
+        let mut data = if raw {
+            OwnedPublicData::default()
+        } else {
+            self.clone()
+        };
         if let Some(dex) = case.get("dex") {
             let own = OwnedPublicData::new(dex)?;
             data.species = own.species;
@@ -298,7 +302,8 @@ pub fn with_request<R>(
 }
 
 fn refusal_record(index: usize, class: &str, message: &str) -> Record {
-    let value = json!({"index": index, "refusal": {"class": class, "message": message, "line": index}});
+    let value =
+        json!({"index": index, "refusal": {"class": class, "message": message, "line": index}});
     Record {
         index,
         jcs: crate::jcs::canonicalize(&value).unwrap_or_default(),
@@ -394,7 +399,11 @@ pub fn records(
 ///
 /// # Errors
 /// The file is unreadable, has no such channel or its `dex` is malformed.
-pub fn file_records(path: &Path, seat: &str, base: &OwnedPublicData) -> Result<Vec<Record>, String> {
+pub fn file_records(
+    path: &Path,
+    seat: &str,
+    base: &OwnedPublicData,
+) -> Result<Vec<Record>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
