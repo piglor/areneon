@@ -13,7 +13,6 @@
 //! opponent item and requires the queries to change.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -258,21 +257,21 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
     );
 }
 
-fn shared_prefix(a: &Played, i: usize, b: &Played, j: usize) -> bool {
-    let (x, y) = (a.channel_lens[i], b.channel_lens[j]);
-    x == y && a.lines[..x] == b.lines[..y]
+fn shared_prefix(one: &Played, at: usize, two: &Played, to: usize) -> bool {
+    let (len, other) = (one.channel_lens[at], two.channel_lens[to]);
+    len == other && one.lines[..len] == two.lines[..other]
 }
 
 fn pairs(fixture: &Value) -> Vec<(&Value, &Value)> {
     let games = list(&fixture["games"]);
     let mut out = Vec::new();
-    for (i, a) in games.iter().enumerate() {
-        if a["pair"].is_null() {
+    for (at, first) in games.iter().enumerate() {
+        if first["pair"].is_null() {
             continue;
         }
-        for b in &games[i + 1..] {
-            if a["pair"] == b["pair"] && a["seat"] == b["seat"] {
-                out.push((a, b));
+        for second in &games[at + 1..] {
+            if first["pair"] == second["pair"] && first["seat"] == second["seat"] {
+                out.push((first, second));
             }
         }
     }
@@ -284,16 +283,16 @@ fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
     let fixture = load();
     let tables = SeatTables::load(&root()).expect("the seat tables");
     let mut compared = 0;
-    for (a, b) in pairs(&fixture) {
-        let pa = play(&fixture, &tables, a, &a["team"], None).expect("game a");
-        let pb = play(&fixture, &tables, b, &b["team"], None).expect("game b");
-        for i in 0..pa.chosen.len() {
-            for j in 0..pb.chosen.len() {
-                if shared_prefix(&pa, i, &pb, j) {
+    for (first, second) in pairs(&fixture) {
+        let one = play(&fixture, &tables, first, &first["team"], None).expect("game one");
+        let two = play(&fixture, &tables, second, &second["team"], None).expect("game two");
+        for at in 0..one.chosen.len() {
+            for to in 0..two.chosen.len() {
+                if shared_prefix(&one, at, &two, to) {
                     compared += 1;
-                    assert_eq!(pa.chosen[i], pb.chosen[j]);
-                    assert_eq!(pa.asked[i], pb.asked[j]);
-                    assert_eq!(pa.counts[i], pb.counts[j]);
+                    assert_eq!(one.chosen[at], two.chosen[to]);
+                    assert_eq!(one.asked[at], two.asked[to]);
+                    assert_eq!(one.counts[at], two.counts[to]);
                 }
             }
         }
@@ -309,10 +308,16 @@ fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
     let fixture = load();
     let tables = SeatTables::load(&root()).expect("the seat tables");
     let mut differs = false;
-    for (a, _) in pairs(&fixture) {
-        let honest = play(&fixture, &tables, a, &a["team"], None).expect("honest");
+    for (game, _) in pairs(&fixture) {
+        let honest = play(&fixture, &tables, game, &game["team"], None).expect("honest");
         // the leak builds sets the recorded verdicts never saw, so the game cannot be followed: that is the difference
-        match play(&fixture, &tables, a, &a["team"], Some(&a["opponent_team"])) {
+        match play(
+            &fixture,
+            &tables,
+            game,
+            &game["team"],
+            Some(&game["opponent_team"]),
+        ) {
             Ok(leaked) => differs |= leaked.asked != honest.asked,
             Err(_) => differs = true,
         }
