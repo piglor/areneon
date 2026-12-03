@@ -1041,6 +1041,255 @@ mod tests {
         assert_eq!(phase("{\"wait\":0,\"active\":[]}"), Phase::Move);
     }
 
+    use areneon_observe::cache::{LegalityError, Limits, Outcome};
+    use serde_json::json;
+
+    fn tables() -> SeatTables {
+        SeatTables::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("tables")
+    }
+
+    struct Refusing;
+
+    impl Source for Refusing {
+        fn resolve(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &[Value],
+        ) -> Result<Vec<Outcome>, LegalityError> {
+            Err(LegalityError::Service("no".to_string()))
+        }
+    }
+
+    fn observation(state: Value, request: Value) -> Observation {
+        Observation {
+            state,
+            request,
+            foes: Vec::new(),
+            flagged: false,
+        }
+    }
+
+    fn with_view<R>(
+        tables: &SeatTables,
+        observation: &Observation,
+        team: &[Value],
+        body: impl FnOnce(&mut ObservedView<'_, '_>) -> R,
+    ) -> R {
+        let mut cache = LegalityCache::in_memory(
+            "gen9championsvgc2026regmc",
+            "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+            Limits::default(),
+        )
+        .expect("cache");
+        let mut source = Refusing;
+        let legality = RefCell::new(Legality {
+            cache: &mut cache,
+            source: &mut source,
+        });
+        let mut view = ObservedView::new(tables, observation, team, &legality);
+        body(&mut view)
+    }
+
+    #[test]
+    fn tables_of_a_missing_root_are_a_data_error() {
+        assert!(matches!(
+            SeatTables::load(Path::new("/nonexistent-root")),
+            Err(ObservedError::Data(_))
+        ));
+    }
+
+    #[test]
+    fn tables_answer_the_records_values() {
+        let tables = tables();
+        assert_eq!(tables.scoring().ko_weight_ppm, 1_000_000);
+        assert_eq!(tables.epsilon_ppm(), 0);
+        assert!(matches!(
+            tables.rounding(),
+            HpRounding::Floor | HpRounding::Ceil | HpRounding::Nearest
+        ));
+        assert!(tables.assumed().with(|_| true));
+        assert_eq!(tables.item_name("nosuchitem"), "nosuchitem");
+        assert!(tables.damaging("flamethrower") && !tables.status_move("flamethrower"));
+        assert!(tables.status_move("protect") && !tables.damaging("protect"));
+        assert!(!tables.damaging("nosuchmove") && !tables.status_move("nosuchmove"));
+        assert_eq!(tables.base_species_name("Nosuchmon"), "Nosuchmon");
+    }
+
+    #[test]
+    fn a_seat_reads_one_channel_forward_and_only_to_a_request() {
+        let tables = tables();
+        let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+        let mut channel = SeatChannel::open(Seat::P1, areneon_observe::player_view::Regime::Closed);
+        channel.push("|player|p1|Ann|1|").expect("a line");
+        assert!(matches!(
+            reader.observe(&tables, &channel, 1),
+            Err(ObservedError::Reader(_))
+        ));
+        assert!(matches!(
+            reader.observe(&tables, &channel, 9),
+            Err(ObservedError::Reader(_))
+        ));
+        let _ = reader.fed();
+        assert!(matches!(
+            reader.observe(&tables, &channel, 0),
+            Err(ObservedError::Reader(_))
+        ));
+    }
+
+    #[test]
+    fn lines_that_name_a_prototype_member_are_refused_before_reading() {
+        let tables = tables();
+        let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+        assert!(
+            reader
+                .feed_line(&tables, "|player|p1|constructor|1|")
+                .is_err()
+        );
+        assert!(reader.feed_line(&tables, "|request|{\"side\":1}").is_err());
+    }
+
+    #[test]
+    fn requests_of_the_wrong_shape_are_defects_and_conditions_are_read_as_the_request_has_them() {
+        let tables = tables();
+        assert!(active_moves(&tables, &json!({})).is_err());
+        assert!(active_moves(&tables, &json!({"active": [{}]})).is_err());
+        assert!(active_moves(&tables, &json!({"active": [{"moves": [{}]}]})).is_err());
+        let moves = active_moves(
+            &tables,
+            &json!({"active": [{"moves": [{"id": "protect"}, {"id": "flamethrower", "target": "normal"}]}]}),
+        )
+        .expect("moves");
+        assert_eq!(moves[0][0].target, None);
+        assert!(!moves[0][0].damaging && moves[0][1].damaging);
+        for value in [
+            json!(null),
+            json!(false),
+            json!(0),
+            json!(""),
+            json!(2),
+            json!("x"),
+            json!([]),
+        ] {
+            let wait = json!({"wait": value, "active": []});
+            assert!(matches!(phase_of(&wait), Phase::Other | Phase::Move));
+        }
+    }
+
+    #[test]
+    fn an_own_pokemon_the_request_or_team_cannot_name_is_a_defect() {
+        let tables = tables();
+        let state = json!({"own": {"roster": []}, "opponent": {"roster": [], "slots": {}}});
+        let team = [json!({"name": "Ann", "species": "Pikachu"})];
+        let bad = |request: Value| {
+            let observation = observation(state.clone(), request);
+            with_view(&tables, &observation, &team, |view| view.own().is_err())
+        };
+        assert!(bad(json!({})));
+        assert!(bad(json!({"active": [{}], "side": {"pokemon": []}})));
+        assert!(bad(json!({"active": [{}], "side": {"pokemon": [1]}})));
+        assert!(bad(
+            json!({"active": [{}], "side": {"pokemon": [{"ident": 1}]}})
+        ));
+        assert!(bad(
+            json!({"active": [{}], "side": {"pokemon": [{"ident": "p1: Zed"}]}})
+        ));
+        // named, but the reader shows no such Pokemon
+        assert!(bad(
+            json!({"active": [{}], "side": {"pokemon": [{"ident": "p1: Ann", "condition": "1/1", "item": ""}]}})
+        ));
+        let shown = json!({"own": {"roster": [{"name": "Ann", "boosts": {}}]}, "opponent": {"roster": [], "slots": {}}});
+        for pokemon in [
+            json!({"ident": "p1: Ann", "item": ""}),
+            json!({"ident": "p1: Ann", "condition": "bad", "item": ""}),
+            json!({"ident": "p1: Ann", "condition": "1/1"}),
+            json!({"ident": "p1: Ann", "condition": "1/1", "item": ""}),
+        ] {
+            let observation = observation(
+                shown.clone(),
+                json!({"active": [{}], "side": {"pokemon": [pokemon]}}),
+            );
+            assert!(with_view(&tables, &observation, &team, |view| view
+                .own()
+                .is_err()));
+        }
+    }
+
+    #[test]
+    fn the_foes_and_the_field_are_read_from_the_state() {
+        let tables = tables();
+        let state = json!({
+            "own": {"conditions": {"reflect": 1}},
+            "opponent": {
+                "conditions": {"tailwind": 1, "auroraveil": 1, "lightscreen": 1},
+                "slots": {"b": 1, "a": 0, "c": 7},
+                "roster": [
+                    {"fainted": true, "boosts": {"atk": -1}},
+                    {"status": "par", "ability": "levitate", "boosts": {}}
+                ]
+            },
+            "weather": "raindance",
+            "field_conditions": ["trickroom", "electricterrain"]
+        });
+        let observation = observation(state, json!({}));
+        with_view(&tables, &observation, &[], |view| {
+            let foes = view.foe_slots();
+            assert_eq!(foes.len(), 3);
+            assert!(
+                foes[0]
+                    .as_ref()
+                    .is_some_and(|f| f.fainted && f.boosts[0] == -1 && !f.ability_known)
+            );
+            assert!(
+                foes[1]
+                    .as_ref()
+                    .is_some_and(|f| f.status.as_deref() == Some("par") && f.ability_known)
+            );
+            assert!(foes[2].is_none());
+            let own = view.field(true);
+            assert_eq!(own.weather.as_deref(), Some("raindance"));
+            assert_eq!(own.terrain.as_deref(), Some("electricterrain"));
+            assert!(own.trick_room);
+            assert_eq!(
+                own.sides,
+                [[false, false, true, false], [true, true, false, true]]
+            );
+            assert_eq!(
+                view.field(false).sides,
+                [[true, true, false, true], [false, false, true, false]]
+            );
+        });
+        let calm = observation_of_nothing();
+        with_view(&tables, &calm, &[], |view| {
+            assert!(view.foe_slots().is_empty());
+            let field = view.field(true);
+            assert!(field.weather.is_none() && field.terrain.is_none() && !field.trick_room);
+        });
+    }
+
+    fn observation_of_nothing() -> Observation {
+        observation(json!({"own": {}, "opponent": {}}), json!({}))
+    }
+
+    #[test]
+    fn a_foe_that_is_not_an_active_of_the_request_has_no_assumed_set() {
+        let tables = tables();
+        let observation = observation_of_nothing();
+        let mut cache = LegalityCache::in_memory(
+            "gen9championsvgc2026regmc",
+            "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+            Limits::default(),
+        )
+        .expect("cache");
+        let mut source = Refusing;
+        let legality = RefCell::new(Legality {
+            cache: &mut cache,
+            source: &mut source,
+        });
+        let mut assumer = ObservedAssumer::new(&tables, &observation, &legality);
+        assert!(matches!(assumer.assume(0, &[]), Err(AssumeFail::Defect(_))));
+    }
+
     #[test]
     fn errors_say_what_they_are() {
         assert!(
