@@ -12,7 +12,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
 import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
-import { armPool } from "../src/native-engine-arm-cli.ts";
+import { DATASETS_DIR } from "../src/fixtures.ts";
+import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -189,10 +190,35 @@ describe("usage", () => {
     [["shard", "--fork-commit", COMMIT, "--battles", "3", "--out", "x", "--shard", "0/1"], "--native-python"],
     [["ledger", "--fork-commit", COMMIT, "--battles", "3", "--out", "x"], "ledger needs --shards and --report"],
     [["shard", "--nope"], "Unknown option"],
+    [["shard", "--fork-commit", COMMIT, "--battles", "3", "--out", "x", "--pool", "bogus"], "--pool is"],
+    [["shard", "--fork-commit", COMMIT, "--battles", "3", "--out", "x", "--pool", "dataset:"], "--pool is"],
+    [["shard", "--fork-commit", COMMIT, "--battles", "3", "--out", "x", "--pool", "fixtures", "--dataset", "y"], "not both"],
   ])("refuses %j", async (args, message) => {
     await expect(runCampaign(args, ROOT)).rejects.toThrow(CampaignUsageError);
     await expect(runCampaign(args, ROOT)).rejects.toThrow(message);
   }, 120_000);
+});
+
+describe("the campaign's team pool (#1607)", () => {
+  const fixtures = join(DATASETS_DIR(FORMAT), "fixtures-v1");
+  it("reads --pool as the committed fixtures or a verified dataset directory, and refuses anything else", () => {
+    expect(parsePoolSpec(undefined)).toEqual({ kind: "fixtures" });
+    expect(parsePoolSpec("fixtures")).toEqual({ kind: "fixtures" });
+    expect(parsePoolSpec("dataset:/a/b")).toEqual({ kind: "dataset", dir: "/a/b" });
+    for (const bad of ["", "bogus", "dataset:", "Dataset:/a", "fixtures:/a"]) expect(() => parsePoolSpec(bad)).toThrow(PoolSpecError);
+  });
+  it("a dataset pool is the loop's own pool (datasetTeamPool: dev and training, never validation), named in the report by its hashes", async () => {
+    const d = tmp();
+    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+    const seams = { native: stand as never, regression_limit: 1 };
+    const common = ["--fork-commit", COMMIT, "--max-turns", "30", "--pool", `dataset:${fixtures}`];
+    await runCampaign(["shard", ...common, "--shard", "0/1", "--battles", "2", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
+    // The same pool as the default, so the corpus is the same: the shard's lines name the pool by its hash.
+    expect(readShard(join(d, "s.jsonl")).every((b) => b.source.pool_hash === poolHash(pool))).toBe(true);
+    const report = (await runCampaign(["ledger", ...common, "--shards", join(d, "s.jsonl"), "--battles", "2", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)) as { pool: { kind: string; pool_hash: string; dataset_hash: string; teams: number } };
+    expect(report.pool).toEqual({ kind: "dataset", pool_hash: poolHash(pool), dataset_hash: expect.stringMatching(/^[0-9a-f]{64}$/), teams: pool.hashes.length });
+    expect(JSON.parse(readFileSync(join(d, "r.json"), "utf8")).pool).toEqual(report.pool);
+  }, 600_000);
 });
 
 (HAVE_NATIVE ? describe : describe.skip)("the real command on the native backend", () => {

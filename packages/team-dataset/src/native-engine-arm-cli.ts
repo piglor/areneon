@@ -44,6 +44,20 @@ export function armPool(engine: Engine, dataset?: string): GenerationTeamPool {
 /** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
 export const NATIVE_THREADS_DEFAULT = OPTIONS["native-threads"].default;
 
+/** Which team pool a campaign draws its battles from (#1607): the committed fixtures, or a verified dataset directory (dev and training splits only). */
+export type PoolSpec = { kind: "fixtures" } | { kind: "dataset"; dir: string };
+
+export class PoolSpecError extends Error {
+  override name = "PoolSpecError";
+}
+
+/** `--pool fixtures` (the default) or `--pool dataset:<dir>`; anything else is refused. */
+export function parsePoolSpec(spec: string | undefined): PoolSpec {
+  if (spec === undefined || spec === "fixtures") return { kind: "fixtures" };
+  if (spec.startsWith("dataset:") && spec.length > "dataset:".length) return { kind: "dataset", dir: spec.slice("dataset:".length) };
+  throw new PoolSpecError("--pool is fixtures or dataset:<directory of a verified dataset>");
+}
+
 export class ArmUsageError extends Error {
   override name = "ArmUsageError";
 }

@@ -1,6 +1,6 @@
 // The commands of the native campaign (`scripts/native-campaign.ts`; docs/architecture/native-battle.md):
 //
-//   shard  --fork-commit SHA --shard K/S --battles N --out SHARD.jsonl [--max-turns 100] [--dataset DIR] [--native-python PY --native-data DIR --native-module DIR]
+//   shard  --fork-commit SHA --shard K/S --battles N --out SHARD.jsonl [--max-turns 100] [--pool fixtures|dataset:DIR] (--dataset DIR is dataset:DIR) [--native-python PY --native-data DIR --native-module DIR]
 //          battles K, K+S, ... below N of the fresh corpus: each recorded on the unmodified pinned engine, replayed on the native backend
 //          natural-seed and forced-draw, compared at every step; one compact line per battle, each naming the corpus it was drawn from
 //          (fork commit, pool, format, turn cap). Resumable: lines already in --out are kept if they are of this corpus and shard
@@ -22,7 +22,8 @@ import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@arene
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
-import { armPool } from "./native-engine-arm-cli.ts";
+import { verifiedDatasetHash } from "./dataset-hash.ts";
+import { armPool, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
@@ -38,6 +39,8 @@ const OPTIONS = {
   report: { type: "string" },
   "max-turns": { type: "string", default: "100" },
   dataset: { type: "string" },
+  // The team pool the battles are drawn from (#1607): `fixtures` (default) or `dataset:<dir>` (a verified dataset's dev and training splits, never validation).
+  pool: { type: "string" },
   regression: { type: "boolean" },
   "fork-dir": { type: "string" },
   "native-python": { type: "string" },
@@ -196,7 +199,15 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (values.out === undefined) throw new CampaignUsageError("--out is required");
   const maxTurns = count("max-turns", values["max-turns"], 1);
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
-  const pool = armPool(engine, values.dataset);
+  if (values.pool !== undefined && values.dataset !== undefined) throw new CampaignUsageError("--pool or --dataset, not both (--dataset DIR is --pool dataset:DIR)");
+  let poolSpec: ReturnType<typeof parsePoolSpec>;
+  try {
+    poolSpec = parsePoolSpec(values.pool ?? (values.dataset === undefined ? undefined : `dataset:${values.dataset}`));
+  } catch (error) {
+    if (error instanceof PoolSpecError) throw new CampaignUsageError(error.message);
+    throw error;
+  }
+  const pool = armPool(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
@@ -246,6 +257,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     tier: ledger.tier,
     audits: ledger.audits,
     fresh: { ...(battleCorpusSummary(corpus) as object), entities: undefined },
+    // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here.
+    pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, ...(poolSpec.kind === "dataset" ? { dataset_hash: verifiedDatasetHash(engine, poolSpec.dir, FORMAT) } : {}), teams: pool.hashes.length },
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },
