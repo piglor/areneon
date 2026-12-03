@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use areneon_observe::corpus::{self, Kind};
 use areneon_observe::player_view::{
-    PlayerStream, Refusal, Regime, Rule, ValidatedChannel, envelope,
+    PlayerStream, Refusal, Regime, Rule, SeatStream, ValidatedChannel, envelope,
 };
 use areneon_observe_core::player_view::Seat;
 use serde_json::Value;
@@ -237,6 +237,47 @@ fn a_stream_is_poisoned_by_its_first_refusal() {
     // Later lines, even clean ones, are refused with the same refusal.
     assert_eq!(stream.feed("|turn|2").unwrap_err(), first);
     assert_eq!(stream.feed("|split|p1").unwrap_err(), first);
+}
+
+#[test]
+fn a_seat_stream_keeps_what_it_accepts_and_agrees_with_the_batch_form() {
+    let mut seen = 0;
+    for file in corpus::list(&root()).unwrap() {
+        if file.kind != Kind::Channels || seen >= 6 {
+            continue;
+        }
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(root().join(&file.path)).unwrap()).unwrap();
+        for (player, seat) in [("p1", Seat::P1), ("p2", Seat::P2)] {
+            let log = &doc["channels"][player];
+            let batch = ValidatedChannel::validate(log, Regime::Closed).unwrap();
+            let mut owned = SeatStream::new(seat, Regime::Closed);
+            let mut requests = 0;
+            for line in log["lines"].as_array().unwrap() {
+                if owned.push(line.as_str().unwrap()).unwrap().is_some() {
+                    requests += 1;
+                }
+            }
+            assert_eq!(owned.seat(), seat);
+            assert_eq!(owned.requests(), batch.requests());
+            assert_eq!(owned.requests().len(), requests);
+            assert_eq!(owned.view().lines(), batch.view().lines());
+            assert_eq!(owned.lines().len(), batch.view().lines().len());
+            assert_eq!(owned.view().seat(), seat);
+            seen += 1;
+        }
+    }
+    assert!(seen >= 6);
+}
+
+#[test]
+fn a_seat_stream_does_not_keep_a_refused_line() {
+    let mut owned = SeatStream::new(Seat::P1, Regime::Closed);
+    owned.push("|turn|1").unwrap();
+    let refusal = owned.push("|split|p1").unwrap_err();
+    assert_eq!((refusal.rule, refusal.line), (Rule::V3, Some(1)));
+    assert_eq!(owned.push("|turn|2").unwrap_err(), refusal);
+    assert_eq!(owned.lines(), ["|turn|1"]);
 }
 
 /// Files that name a brand constructor outside the two files that may: whitespace is removed first, so `Foo ::\n new (`

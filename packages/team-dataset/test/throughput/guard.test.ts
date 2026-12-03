@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BUSY_PATTERNS, checkRun, checkStart, findOtherRuns, GIB_KIB, isBusyCommand, MachineSampler, NOT_ENFORCED, thresholdsFor, type Sample } from "../../src/throughput/guard.ts";
+import { BUSY_PATTERNS, checkRun, checkStart, findOtherRuns, GIB_KIB, isBusyCommand, MachineSampler, NOT_ENFORCED, ownLineage, thresholdsFor, type Sample } from "../../src/throughput/guard.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 
 const sample = (extra: Partial<Sample> = {}): Sample => ({
@@ -163,6 +163,13 @@ describe("over a fake /proc", () => {
     expect(findOtherRuns(proc, BUSY_PATTERNS, { exclude: new Set([100, 200, 300]), group: 777 })).toEqual([]);
     // Before an arm exists there is no group: the arm's look-alike counts as another run.
     expect(findOtherRuns(proc, BUSY_PATTERNS, { exclude: new Set([100, 200, 300]), group: null })).toEqual(["node play-generation.ts"]);
+  });
+
+  it("takes the harness and every ancestor as its own lineage, and a genuinely concurrent run is still found", () => {
+    const proc = new Proc(root);
+    expect([...ownLineage(proc, 200)].sort((a, b) => a - b)).toEqual([1, 100, 200]);
+    const exclude = ownLineage(proc, 200);
+    expect(findOtherRuns(proc, BUSY_PATTERNS, { exclude, group: null })).toEqual(["node packages/team-dataset/scripts/play-generation.ts", "node play-generation.ts"]);
   });
 
   it("samples load, memory and swap, and the CPU busy share between two samples", () => {
