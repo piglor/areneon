@@ -7,7 +7,7 @@
 // this file equal to a fresh reference run.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PokemonSet } from "../src/engine.ts";
+import type { Engine, PokemonSet } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { legalityKey, legalityOutcome, type LegalityOutcome } from "../src/legality-service.ts";
 import { corpusLookups, toolContext, type ToolContext } from "./legality-tool.ts";
@@ -40,6 +40,13 @@ export function handSets(): [string, PokemonSet][] {
   ];
 }
 
+/**
+ * An engine whose validator takes every set and whose paste does not import back: no real set of the pinned engine is legal with
+ * a failing round trip, so this outcome (`verdict: legal`, `round_trip_ok: false`, which `buildAssumedSet` refuses) comes from here.
+ * The entries made with it are named `stand-in-*`: the real service is not expected to agree with them.
+ */
+export const STAND_IN_ENGINE = { sim: { TeamValidator: { get: () => ({ validateSet: () => null }) }, Teams: { export: () => "stand-in paste", import: () => null } } } as unknown as Engine;
+
 export function buildLegalityGate(context: ToolContext): { format_id: string; showdown_commit: string; entries: GateEntry[] } {
   const { engine } = context;
   const make = (name: string, set: PokemonSet): GateEntry => ({ name, id: legalityKey(GOLDEN_FORMAT, engine.commit, set), set, outcome: legalityOutcome(engine, GOLDEN_FORMAT, set) });
@@ -54,6 +61,8 @@ export function buildLegalityGate(context: ToolContext): { format_id: string; sh
     entries.push(entry);
   }
   for (const [name, set] of handSets()) entries.push(make(name, set));
+  const standIn: PokemonSet = { ...(handSets()[0] as [string, PokemonSet])[1], name: "stand-in" };
+  entries.push({ name: "stand-in-legal-round-trip-fails", id: legalityKey(GOLDEN_FORMAT, engine.commit, standIn), set: standIn, outcome: legalityOutcome(STAND_IN_ENGINE, GOLDEN_FORMAT, standIn) });
   return { format_id: GOLDEN_FORMAT, showdown_commit: engine.commit, entries };
 }
 

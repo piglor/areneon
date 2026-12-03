@@ -22,9 +22,9 @@ use areneon_observe::service::ProcessClient;
 use serde_json::Value;
 
 /// The entries of the committed gate: a new entry is an edit to this count and to the fixture.
-const ENTRIES: usize = 223;
+const ENTRIES: usize = 224;
 /// The hand-written sets of `native-legality-gate.ts`: a new one is an edit to this list and to the script.
-const HAND_WRITTEN: [&str; 7] = [
+const HAND_WRITTEN: [&str; 8] = [
     "legal-plain",
     "legal-item-and-nickname",
     "refused-unknown-ability",
@@ -32,6 +32,7 @@ const HAND_WRITTEN: [&str; 7] = [
     "refused-level-and-move",
     "refused-species",
     "legal-gendered",
+    "stand-in-legal-round-trip-fails",
 ];
 
 fn root() -> PathBuf {
@@ -131,6 +132,41 @@ fn the_gate_is_the_committed_size_and_covers_the_hand_written_cases() {
 }
 
 #[test]
+fn usable_is_legal_with_a_passing_round_trip_and_the_cache_answers_it() {
+    let g = gate();
+    let mut usable = 0;
+    let mut legal_unusable = Vec::new();
+    for e in &g.entries {
+        let outcome = Outcome::from_value(&e.outcome_json, &limits()).unwrap();
+        assert_eq!(
+            outcome.usable(),
+            outcome.verdict == Verdict::Legal && e.outcome_json["round_trip_ok"] == true,
+            "{}",
+            e.name
+        );
+        if outcome.usable() {
+            usable += 1;
+        } else if outcome.verdict == Verdict::Legal {
+            legal_unusable.push(e.name.clone());
+        }
+    }
+    // The one legal outcome that is not usable is the stand-in's: the branch no real set reaches.
+    assert_eq!(legal_unusable, ["stand-in-legal-round-trip-fails"]);
+    assert!(usable > 100);
+    let sets: Vec<Value> = g.entries.iter().map(|e| e.set.clone()).collect();
+    let mut source = Recorded { gate: &g, calls: 0 };
+    let mut cache = LegalityCache::in_memory(&g.format_id, &g.commit, limits()).unwrap();
+    cache.resolve_batch(&sets, &mut source).unwrap();
+    let answers = g
+        .entries
+        .iter()
+        .filter(|e| cache.is_usable(&Key::from_hex(&e.id).unwrap()))
+        .count();
+    assert_eq!(answers, usable);
+    assert!(!cache.is_usable(&Key::from_hex(&"00".repeat(32)).unwrap()));
+}
+
+#[test]
 fn every_key_and_every_outcome_is_the_references() {
     let g = gate();
     for e in &g.entries {
@@ -199,10 +235,20 @@ fn a_cold_a_warm_a_batched_and_a_reloaded_cache_all_give_the_references_answers(
 #[test]
 #[ignore = "needs node and the built engine: make native-observation-harness"]
 fn the_real_service_answers_what_the_reference_recorded() {
-    let g = gate();
+    // The `stand-in-*` entries come from a stand-in engine (no real set is legal with a failing round trip): the real service
+    // is not expected to agree with them.
+    let mut g = gate();
+    g.entries.retain(|e| !e.name.starts_with("stand-in-"));
     let sets: Vec<Value> = g.entries.iter().map(|e| e.set.clone()).collect();
     let script = "packages/showdown-bridge/scripts/legality-service.ts".to_owned();
-    let mut service = ProcessClient::spawn("node", &[script], &root(), limits()).unwrap();
+    let mut service = ProcessClient::spawn(
+        "node",
+        &[script],
+        &root(),
+        limits(),
+        std::time::Duration::from_mins(2),
+    )
+    .unwrap();
     let mut cache = LegalityCache::in_memory(&g.format_id, &g.commit, limits()).unwrap();
     let got = cache.resolve_batch(&sets, &mut service).unwrap();
     for (e, outcome) in g.entries.iter().zip(&got) {
