@@ -43,7 +43,8 @@ export class AssumedNamesError extends Error {
   override name = "AssumedNamesError";
 }
 
-const byId = (a: IdName, b: IdName): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** Ids are unique in every table, so no two compare equal. */
+const byId = (a: IdName, b: IdName): number => (a.id < b.id ? -1 : 1);
 
 /** The names of the ids a set can name, from the pinned engine's data for the vocabulary's format. */
 export function exportAssumedSetNames(engine: Engine, vocabulary: TeamVocabulary): AssumedSetNames {

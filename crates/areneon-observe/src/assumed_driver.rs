@@ -23,7 +23,7 @@ use areneon_observe_core::assumed::{
 };
 use areneon_observe_core::json::{JsonWriter, WriteError};
 use areneon_observe_core::line::Line;
-use areneon_observe_core::public::{POSITIONS, PublicReader};
+use areneon_observe_core::public::{POSITIONS, PublicData, PublicReader};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -467,45 +467,72 @@ pub fn records(
         "p2" => 1,
         _ => return Err(AssumedError::Reader("unsupported player".to_owned())),
     };
-    let mut out = Vec::new();
+    // The reader is large (fixed capacities): it lives in one frame of its own, created in place as the public driver does, never
+    // moved through closures or a `Result` adapter, which would put several copies on the stack.
     public.with(|pd| {
         tables.with(|data| {
-            let mut reader = PublicReader::new(player, pd)
-                .map_err(|_| AssumedError::Reader("unsupported player".to_owned()))?;
-            for (index, line) in lines.iter().enumerate() {
-                if let Some(why) = refused_before_reading(line, proto_names) {
-                    return Err(AssumedError::Reader(why.to_owned()));
-                }
-                let fed = if Line::new(line).kind() == Some("request") {
-                    let body = Line::new(line).rest().unwrap_or("");
-                    with_request(seat, body, |input| reader.feed(line, Some(&input)))
-                        .map_err(|_| AssumedError::Reader(SHAPE_MESSAGE.to_owned()))?
-                } else {
-                    reader.feed(line, None)
-                };
-                if let Err(CoreError::Overflow(field)) = fed {
-                    return Err(AssumedError::Reader(format!(
-                        "capacity {} at line {index}",
-                        field.name()
-                    )));
-                }
-                if !line.starts_with("|request|") {
-                    continue;
-                }
-                let mut actives = Vec::new();
-                for (n, letter) in ('a'..='c').enumerate().take(POSITIONS) {
-                    if let Some(mon) = reader.opponent_active(n).filter(|m| !m.fainted) {
-                        actives.push((letter, mon));
-                    }
-                }
-                let value = entries(data, &actives, index, cache, source, oracle)?;
-                out.push(Record {
-                    index,
-                    jcs: format!("{{\"index\":{index},\"value\":{value}}}"),
-                });
-            }
-            Ok(())
+            channel(
+                seat,
+                player,
+                lines,
+                pd,
+                data,
+                proto_names,
+                cache,
+                source,
+                oracle,
+            )
         })
-    })?;
+    })
+}
+
+#[inline(never)]
+fn channel(
+    seat: &str,
+    player: usize,
+    lines: &[String],
+    pd: &PublicData<'_>,
+    data: &Data<'_>,
+    proto_names: &[String],
+    cache: &mut LegalityCache,
+    source: &mut dyn Source,
+    oracle: &mut dyn Oracle,
+) -> Result<Vec<Record>, AssumedError> {
+    let Ok(mut reader) = PublicReader::new(player, pd) else {
+        return Err(AssumedError::Reader("unsupported player".to_owned()));
+    };
+    let mut out = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(why) = refused_before_reading(line, proto_names) {
+            return Err(AssumedError::Reader(why.to_owned()));
+        }
+        let fed = if Line::new(line).kind() == Some("request") {
+            let body = Line::new(line).rest().unwrap_or("");
+            with_request(seat, body, |input| reader.feed(line, Some(&input)))
+                .map_err(|_| AssumedError::Reader(SHAPE_MESSAGE.to_owned()))?
+        } else {
+            reader.feed(line, None)
+        };
+        if let Err(CoreError::Overflow(field)) = fed {
+            return Err(AssumedError::Reader(format!(
+                "capacity {} at line {index}",
+                field.name()
+            )));
+        }
+        if !line.starts_with("|request|") {
+            continue;
+        }
+        let mut actives = Vec::new();
+        for (n, letter) in ('a'..='c').enumerate().take(POSITIONS) {
+            if let Some(mon) = reader.opponent_active(n).filter(|m| !m.fainted) {
+                actives.push((letter, mon));
+            }
+        }
+        let value = entries(data, &actives, index, cache, source, oracle)?;
+        out.push(Record {
+            index,
+            jcs: format!("{{\"index\":{index},\"value\":{value}}}"),
+        });
+    }
     Ok(out)
 }
