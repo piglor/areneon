@@ -18,6 +18,7 @@
 pub mod cli;
 pub mod corpus;
 pub mod harness;
+pub mod history_driver;
 pub mod identity;
 pub mod jcs;
 pub mod player_view;

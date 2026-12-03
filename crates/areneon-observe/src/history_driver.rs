@@ -1,0 +1,313 @@
+//! The Rust twin of the history-facts reference (ADR-033 step A2b): the records the TypeScript driver writes
+//! (`{"index", "value"}` before each `|request|` line, or the reader's refusal, the stream ending at the first one),
+//! made by the core's [`HistoryReader`]. The `|request|` JSON is parsed here (the core has no JSON parser) and only the
+//! move ids of each position reach the reader, as `#request` in the reference reads them.
+
+use areneon_observe_core::json::JsonWriter;
+use areneon_observe_core::history::{
+    FactsError, HistoryData, HistoryReader, SlotCondition, StallCounter,
+};
+use serde_json::{Value, json};
+
+/// The reviewed engine data of the reference (`data.json` of the gate fixtures), owned.
+#[derive(Debug, Clone)]
+pub struct OwnedData {
+    value: Value,
+}
+
+/// The reference's `toId`.
+fn to_id(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .collect()
+}
+
+impl OwnedData {
+    /// Read the data from its JSON document.
+    ///
+    /// # Errors
+    /// A field is missing or not of the shape the reference's `HistoryFactsData` has.
+    pub fn new(value: Value) -> Result<Self, String> {
+        let data = OwnedData { value };
+        data.strings("stall_moves")?;
+        data.with(|_| ())?;
+        Ok(data)
+    }
+
+    fn strings(&self, key: &str) -> Result<Vec<String>, String> {
+        let list = self
+            .value
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("data: {key} is not a list"))?;
+        list.iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("data: {key} holds a non-string"))
+            })
+            .collect()
+    }
+
+    fn number(&self, path: &[&str]) -> Result<i64, String> {
+        let mut at = &self.value;
+        for key in path {
+            at = at.get(key).ok_or_else(|| format!("data: no {key}"))?;
+        }
+        at.as_i64().ok_or_else(|| format!("data: {path:?} is not an integer"))
+    }
+
+    /// Run `f` with the borrowed form of the data.
+    ///
+    /// # Errors
+    /// The data is malformed.
+    pub fn with<R>(&self, f: impl FnOnce(&HistoryData<'_>) -> R) -> Result<R, String> {
+        let ids = |key: &str| -> Result<Vec<String>, String> {
+            Ok(self.strings(key)?.iter().map(|s| to_id(s)).collect())
+        };
+        let stall_moves = self.strings("stall_moves")?;
+        let ally = self.strings("ally_side_moves")?;
+        let action = ids("action_sources")?;
+        let external = ids("external_action_sources")?;
+        let eat = self.strings("eat_tags")?;
+        let steal = self.strings("steal_eat_tags")?;
+        let gem = self.strings("gem_tags")?;
+        let direct = self.strings("direct_end_items")?;
+        let berries = self.strings("eaten_berries")?;
+        let restorers = ids("last_item_restorers")?;
+        let takers = ids("last_item_takers")?;
+        let item_use = ids("item_use_sources")?;
+        let null_cant = self.strings("null_cant_reasons")?;
+        let breakers = self.strings("protect_breaker_moves")?;
+        let not_copied = self.strings("volatile_not_copied")?;
+        let shed = self.strings("shed_tail_copies")?;
+        let conditions = self
+            .value
+            .get("slot_conditions")
+            .and_then(Value::as_array)
+            .ok_or("data: slot_conditions is not a list")?;
+        let mut cond_ids = Vec::new();
+        let mut cond_moves = Vec::new();
+        let mut cond_turns = Vec::new();
+        for c in conditions {
+            cond_ids.push(
+                c.get("id")
+                    .and_then(Value::as_str)
+                    .ok_or("data: slot condition without id")?
+                    .to_owned(),
+            );
+            let moves: Vec<String> = c
+                .get("moves")
+                .and_then(Value::as_array)
+                .ok_or("data: slot condition without moves")?
+                .iter()
+                .filter_map(|m| m.as_str().map(str::to_owned))
+                .collect();
+            cond_moves.push(moves);
+            cond_turns.push(
+                c.get("residual_turns")
+                    .and_then(Value::as_i64)
+                    .ok_or("data: slot condition without residual_turns")?,
+            );
+        }
+        let refs = |list: &[String]| -> Vec<&str> { list.iter().map(String::as_str).collect() };
+        let move_refs: Vec<Vec<&str>> = cond_moves.iter().map(|m| refs(m)).collect();
+        let slot_conditions: Vec<SlotCondition<'_>> = cond_ids
+            .iter()
+            .zip(&move_refs)
+            .zip(&cond_turns)
+            .map(|((id, moves), turns)| SlotCondition {
+                id,
+                moves,
+                residual_turns: *turns,
+            })
+            .collect();
+        let data = HistoryData {
+            stall_moves: &refs(&stall_moves),
+            ally_side_moves: &refs(&ally),
+            stall_counter: StallCounter {
+                start: self.number(&["stall_counter", "start"])?,
+                factor: self.number(&["stall_counter", "factor"])?,
+                max: self.number(&["stall_counter", "max"])?,
+            },
+            action_source_ids: &refs(&action),
+            external_action_source_ids: &refs(&external),
+            eat_tags: &refs(&eat),
+            steal_eat_tags: &refs(&steal),
+            gem_tags: &refs(&gem),
+            direct_end_items: &refs(&direct),
+            eaten_berries: &refs(&berries),
+            last_item_restorer_ids: &refs(&restorers),
+            last_item_taker_ids: &refs(&takers),
+            item_use_source_ids: &refs(&item_use),
+            slot_conditions: &slot_conditions,
+            null_cant_reasons: &refs(&null_cant),
+            protect_breaker_moves: &refs(&breakers),
+            volatile_not_copied: &refs(&not_copied),
+            shed_tail_copies: &refs(&shed),
+        };
+        Ok(f(&data))
+    }
+}
+
+/// The move ids (with a PP count) each of the first three positions of an own request lists; `None` for a position
+/// the request does not list, and all `None` for a body that is not JSON or has no `active` array.
+fn request_moves(body: &str) -> [Option<Vec<String>>; 3] {
+    let mut out: [Option<Vec<String>>; 3] = [None, None, None];
+    let Ok(parsed) = serde_json::from_str::<Value>(body) else {
+        return out;
+    };
+    let Some(active) = parsed.get("active").and_then(Value::as_array) else {
+        return out;
+    };
+    for (slot, entry) in out.iter_mut().zip(active) {
+        let Some(moves) = entry.get("moves").and_then(Value::as_array) else {
+            continue;
+        };
+        *slot = Some(
+            moves
+                .iter()
+                .filter_map(|m| {
+                    let id = m.get("id").and_then(Value::as_str)?;
+                    (m.get("maxpp").is_some_and(Value::is_number) && !id.is_empty())
+                        .then(|| id.to_owned())
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Value {
+    json!({"index": index, "refusal": {"class": class, "message": message, "line": line}})
+}
+
+/// The records the reference driver gives for `seat`'s `lines`.
+#[must_use]
+pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Value> {
+    // `ownHistoryChannel`: every line starts with `|` and none is a `|split` marker.
+    for (index, line) in lines.iter().enumerate() {
+        let code = if !line.starts_with('|') {
+            Some("malformed_line")
+        } else if line == "|split" || line.starts_with("|split|") {
+            Some("secret_marker")
+        } else {
+            None
+        };
+        if let Some(code) = code {
+            let message = format!("history-facts: {code} at line {index}");
+            return vec![refusal_record(index, "HistoryFactsError", &message, index)];
+        }
+    }
+    let player = usize::from(seat == "p2");
+    let mut reader = HistoryReader::new(player, data);
+    let mut out = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(body) = line.strip_prefix("|request|") {
+            let mut text = String::new();
+            let result = {
+                let mut writer = JsonWriter::new(&mut text);
+                reader
+                    .write_facts(&mut writer)
+                    .and_then(|()| writer.finish().map_err(FactsError::Write))
+            };
+            match result {
+                Ok(()) => {
+                    let value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                    out.push(json!({"index": index, "value": value}));
+                }
+                Err(FactsError::Refused(refusal)) => {
+                    out.push(refusal_record(index, refusal.class, refusal.message(), refusal.line));
+                    return out;
+                }
+                Err(FactsError::Write(error)) => {
+                    let message = format!("history-facts writer: {error:?}");
+                    out.push(refusal_record(index, "WriterError", &message, index));
+                    return out;
+                }
+            }
+            let moves = request_moves(body);
+            let refs: Vec<Option<Vec<&str>>> = moves
+                .iter()
+                .map(|m| m.as_ref().map(|ids| ids.iter().map(String::as_str).collect()))
+                .collect();
+            let slices = [
+                refs.first().and_then(|m| m.as_deref()),
+                refs.get(1).and_then(|m| m.as_deref()),
+                refs.get(2).and_then(|m| m.as_deref()),
+            ];
+            reader.feed_request(slices);
+        } else {
+            reader.feed(line);
+        }
+    }
+    out
+}
+
+/// The Rust slot of the harness: the ported views answer, the others are still the stub.
+pub struct RustDriver {
+    root: std::path::PathBuf,
+    data: OwnedData,
+}
+
+/// Where the gate's engine data lives, relative to the repository root.
+pub const DATA_FILE: &str = "fixtures/native-observation/history-facts/data.json";
+
+impl RustDriver {
+    /// A driver over the repository at `root`.
+    ///
+    /// # Errors
+    /// The data file cannot be read or is malformed.
+    pub fn load(root: &std::path::Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(root.join(DATA_FILE)).map_err(|e| format!("{DATA_FILE}: {e}"))?;
+        let value = serde_json::from_str(&text).map_err(|e| format!("{DATA_FILE}: {e}"))?;
+        Ok(RustDriver {
+            root: root.to_path_buf(),
+            data: OwnedData::new(value)?,
+        })
+    }
+}
+
+/// The lines of `seat`'s channel in a battle corpus file.
+///
+/// # Errors
+/// The file is unreadable or has no such channel.
+pub fn channel_lines(path: &std::path::Path, seat: &str) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    value
+        .get("channels")
+        .and_then(|c| c.get(seat))
+        .and_then(|c| c.get("lines"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{}: no channel for seat {seat}", path.display()))?
+        .iter()
+        .map(|l| l.as_str().map(str::to_owned).ok_or_else(|| "a line is not a string".to_owned()))
+        .collect()
+}
+
+impl crate::harness::Driver for RustDriver {
+    fn name(&self) -> String {
+        "rust".to_owned()
+    }
+
+    fn run(&self, job: &crate::harness::Job) -> Result<String, crate::harness::HarnessError> {
+        use areneon_observe_core::View;
+        if job.view != View::HistoryFacts {
+            return crate::harness::StubDriver.run(job);
+        }
+        let driver = |why: String| crate::harness::HarnessError::Driver(why);
+        let lines = channel_lines(&self.root.join(&job.file), &job.seat).map_err(driver)?;
+        let records = self
+            .data
+            .with(|data| records(&job.seat, &lines, data))
+            .map_err(driver)?;
+        let mut out = String::new();
+        for record in records {
+            out.push_str(&record.to_string());
+            out.push('\n');
+        }
+        Ok(out)
+    }
+}
