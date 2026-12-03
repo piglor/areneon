@@ -167,9 +167,7 @@ fn the_exported_calls_drive_a_game_by_hand_with_a_pinned_buffer() {
             pinned[half],
             "the buffer never moves"
         );
-        if turn > 10_000 {
-            panic!("the host stopped making progress");
-        }
+        assert!(turn <= 10_000, "the host stopped making progress");
     }
     assert!(parked_rounds > 0);
     records.sort_by_key(|r| r.plan_index);
