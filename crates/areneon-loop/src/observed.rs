@@ -1044,6 +1044,16 @@ mod tests {
     use areneon_observe::cache::{LegalityError, Limits, Outcome};
     use serde_json::json;
 
+    /// The public reader's tables are large fixed-capacity values: run on a stack of its own.
+    fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(body)
+            .expect("a worker thread")
+            .join()
+            .expect("the body passed");
+    }
+
     fn tables() -> SeatTables {
         SeatTables::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("tables")
     }
@@ -1118,35 +1128,40 @@ mod tests {
 
     #[test]
     fn a_seat_reads_one_channel_forward_and_only_to_a_request() {
-        let tables = tables();
-        let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
-        let mut channel = SeatChannel::open(Seat::P1, areneon_observe::player_view::Regime::Closed);
-        channel.push("|player|p1|Ann|1|").expect("a line");
-        assert!(matches!(
-            reader.observe(&tables, &channel, 1),
-            Err(ObservedError::Reader(_))
-        ));
-        assert!(matches!(
-            reader.observe(&tables, &channel, 9),
-            Err(ObservedError::Reader(_))
-        ));
-        let _ = reader.fed();
-        assert!(matches!(
-            reader.observe(&tables, &channel, 0),
-            Err(ObservedError::Reader(_))
-        ));
+        on_a_worker(|| {
+            let tables = tables();
+            let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+            let mut channel =
+                SeatChannel::open(Seat::P1, areneon_observe::player_view::Regime::Closed);
+            channel.push("|player|p1|Ann|1|").expect("a line");
+            assert!(matches!(
+                reader.observe(&tables, &channel, 1),
+                Err(ObservedError::Reader(_))
+            ));
+            assert!(matches!(
+                reader.observe(&tables, &channel, 9),
+                Err(ObservedError::Reader(_))
+            ));
+            let _ = reader.fed();
+            assert!(matches!(
+                reader.observe(&tables, &channel, 0),
+                Err(ObservedError::Reader(_))
+            ));
+        });
     }
 
     #[test]
     fn lines_that_name_a_prototype_member_are_refused_before_reading() {
-        let tables = tables();
-        let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
-        assert!(
-            reader
-                .feed_line(&tables, "|player|p1|constructor|1|")
-                .is_err()
-        );
-        assert!(reader.feed_line(&tables, "|request|{\"side\":1}").is_err());
+        on_a_worker(|| {
+            let tables = tables();
+            let mut reader = SeatReader::new(&tables, Seat::P1).expect("reader");
+            assert!(
+                reader
+                    .feed_line(&tables, "|player|p1|constructor|1|")
+                    .is_err()
+            );
+            assert!(reader.feed_line(&tables, "|request|{\"side\":1}").is_err());
+        });
     }
 
     #[test]
