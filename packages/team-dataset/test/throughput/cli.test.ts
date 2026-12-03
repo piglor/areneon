@@ -32,6 +32,17 @@ describe("guard", () => {
     expect(run.out).toContain("idle");
   });
 
+  it("leaves out its own process and every ancestor (the wrapper shell) when it looks for other runs", async () => {
+    const seen: ReadonlySet<number>[] = [];
+    const base = fakeDeps();
+    const deps = { ...base, sleep: () => Promise.resolve(), machine: { ...base.machine, others: (exclude: ReadonlySet<number>) => (seen.push(exclude), []) } };
+    const code = await runThroughputCli(["guard"], { out: () => undefined, err: () => undefined, repoRoot: REPO, deps: () => deps });
+    expect(code).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.has(process.pid)).toBe(true);
+    expect(seen[0]?.has(process.ppid)).toBe(true);
+  });
+
   it("lists every broken condition and exits 3 on a busy one", async () => {
     const run = await cli(["guard"], { samples: () => ({ load1_centi: 500, mem_available_kib: GIB_KIB }), others: () => ["pytest tests"] });
     expect(run.code).toBe(3);
