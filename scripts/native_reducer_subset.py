@@ -26,7 +26,12 @@ the Python side of that contract, and the Rust driver
   first exceeds it, with the record Rust emits (``CapacityOverflow`` naming the field): more than
   ``ROSTER_CAPACITY`` roster entries of a side (an own team included), more than
   ``MOVES_CAPACITY`` moves in one sheet entry or one own set (a test holds both equal to
-  ``crates/areneon-observe-core/src/capacity.rs``);
+  ``crates/areneon-observe-core/src/capacity.rs``), and more than ``PAIRS_CAPACITY`` Illusion
+  pairs at once (``feed.rs``; an opponent can hold six and the own side more, so a hand-written
+  channel reaches it). A roster entry or pair is refused where the reference adds it (the roster
+  and the pair table are bounded containers that raise there), not after the line returns, as
+  Rust refuses at the push: a later reference error on the same line (a bad hit-point field) never
+  replaces it;
 * a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take,
   a request that lists fewer Pokemon than the position a twin is shown in) is a crash refusal.
 
@@ -54,6 +59,7 @@ CRASH_MESSAGE = "reducer: a line the reference cannot take"
 # The Rust capacities the reference does not have (``capacity.rs`` ``ROSTER`` and ``MOVES``).
 ROSTER_CAPACITY = 12
 MOVES_CAPACITY = 8
+PAIRS_CAPACITY = 6  # Illusion pairs held at once, both sides together (``feed.rs`` ``PAIRS``)
 MOVES_FIELD = 4  # the moves of a packed sheet entry
 OVERFLOW_MESSAGE = "reducer: capacity {} exceeded"
 
@@ -279,6 +285,33 @@ def _capped_pokemon(fields: list[str], vocab: Vocabulary, raw: str) -> _sheet.Sh
 _sheet._pokemon = _capped_pokemon
 
 
+class _BoundedRoster(list[Any]):
+    """A roster that refuses the entry past ``ROSTER_CAPACITY`` where it is appended."""
+
+    def append(self, item: Any) -> None:
+        if len(self) >= ROSTER_CAPACITY:
+            raise CapacityOverflow("roster")
+        super().append(item)
+
+
+class _BoundedPairs(dict[Any, Any]):
+    """The Illusion pair table, refusing a pair past ``PAIRS_CAPACITY`` where it is added."""
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        if key not in self and len(self) >= PAIRS_CAPACITY:
+            raise CapacityOverflow("roster")
+        super().__setitem__(key, value)
+
+
+def _bound(reducer: ChannelReducer) -> None:
+    """Put the bounded containers back (a handler may have rebuilt them) before a line is fed."""
+    for side in (reducer.state.own, reducer.state.opponent):
+        if not isinstance(side.roster, _BoundedRoster):
+            side.roster = _BoundedRoster(side.roster)
+    if not isinstance(reducer._pairs, _BoundedPairs):
+        reducer._pairs = _BoundedPairs(reducer._pairs)
+
+
 def _overflow(index: int, field: str) -> dict[str, Any]:
     return {
         "index": index,
@@ -371,6 +404,7 @@ def reducer_records(
         if why is not None:
             yield _unsupported(index, why)
             return
+        _bound(reducer)
         try:
             reducer.feed(raw)
         except ReducerError as error:
@@ -381,12 +415,6 @@ def reducer_records(
             return
         except Exception:
             yield _unsupported(index, CRASH_MESSAGE)
-            return
-        if (
-            len(reducer.state.own.roster) > ROSTER_CAPACITY
-            or len(reducer.state.opponent.roster) > ROSTER_CAPACITY
-        ):
-            yield _overflow(index, "roster")
             return
         if raw.startswith("|request|"):
             yield {"index": index, "value": reducer.state.to_dict()}

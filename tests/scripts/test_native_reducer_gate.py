@@ -14,6 +14,7 @@ from scripts.native_reducer_subset import (
     DIGITS_MESSAGE,
     MOVES_CAPACITY,
     NONASCII_MESSAGE,
+    PAIRS_CAPACITY,
     ROSTER_CAPACITY,
     SHAPE_MESSAGE,
     body_outside_subset,
@@ -71,6 +72,8 @@ def test_the_capacities_the_wrapper_refuses_at_are_the_rust_capacities() -> None
     capacity = "crates/areneon-observe-core/src/capacity.rs"
     assert _rust_constant(capacity, "ROSTER") == ROSTER_CAPACITY
     assert _rust_constant(capacity, "MOVES") == MOVES_CAPACITY
+    feed = "crates/areneon-observe-core/src/reducer/feed.rs"
+    assert _rust_constant(feed, "PAIRS") == PAIRS_CAPACITY
     # The sheet's capacity is the reference's own bound (Rust: ``SHEET`` is ``sheet::MAX_POKEMON``).
     sheet_rs = "crates/areneon-observe-core/src/reducer/sheet.rs"
     assert _rust_constant(sheet_rs, "MAX_POKEMON") == sheet.MAX_POKEMON
@@ -87,6 +90,14 @@ def test_the_overflow_records_are_the_ones_rust_emits() -> None:
         ("a-thirteenth-opponent-roster-entry", "roster"),
         ("an-own-set-of-9-moves", "moves"),
         ("an-own-team-of-13-pokemon", "roster"),
+        # Rust refuses at the push; a later reference error on the same line must not replace it.
+        ("a-phantom-past-12-opponent-roster-entries", "roster"),
+        ("a-phantom-past-12-opponent-roster-entries-then-a-bad-hit-point-field", "roster"),
+        ("a-dead-entry-past-12-opponent-roster-entries", "roster"),
+        ("a-dead-entry-past-12-opponent-roster-entries-then-a-bad-hit-point-field", "roster"),
+        ("a-bound-entry-past-12-opponent-roster-entries-then-a-bad-hit-point-field", "roster"),
+        ("six-illusion-pairs-of-the-opponent-and-an-own-one-are-seven", "roster"),
+        ("six-illusion-pairs-of-the-opponent-and-an-own-one-then-a-bad-hit-point-field", "roster"),
     ):
         document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
         refusal = gate._records(document, "p1", vocab)[-1]["refusal"]
@@ -97,6 +108,7 @@ def test_the_overflow_records_are_the_ones_rust_emits() -> None:
         "a-twelfth-opponent-roster-entry",
         "an-own-set-of-8-moves",
         "an-own-team-of-12-pokemon",
+        "five-illusion-pairs-of-the-opponent-and-an-own-one-are-six",
     ):
         document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
         assert "refusal" not in gate._records(document, "p1", vocab)[-1]
