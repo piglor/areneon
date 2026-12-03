@@ -1,0 +1,63 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|-enditem|p1a: Alpha|Sitrus Berry|[eat]",
+    "|-item|p1a: Alpha|Sitrus Berry|[from] move: Recycle",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-enditem|p2a: Gamma|Oran Berry|[eat]",
+    "|-item|p2a: Gamma|Oran Berry|[from] ability: Harvest",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-enditem|p1b: Beta|Lum Berry|[eat]",
+    "|-item|p2b: Delta|Lum Berry|[from] ability: Pickup",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1b: Beta|Leftovers|[from] ability: Pickup",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1b: Beta|Leftovers|[from] move: Trick",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1a: Alpha|Leftovers",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|-enditem|p1a: Alpha|Sitrus Berry|[eat]",
+    "|-item|p1a: Alpha|Sitrus Berry|[from] move: Recycle",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-enditem|p2a: Gamma|Oran Berry|[eat]",
+    "|-item|p2a: Gamma|Oran Berry|[from] ability: Harvest",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-enditem|p1b: Beta|Lum Berry|[eat]",
+    "|-item|p2b: Delta|Lum Berry|[from] ability: Pickup",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1b: Beta|Leftovers|[from] ability: Pickup",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1b: Beta|Leftovers|[from] move: Trick",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|-item|p1a: Alpha|Leftovers",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

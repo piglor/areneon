@@ -186,13 +186,33 @@ fn request_moves(body: &str) -> [Option<Vec<String>>; 3] {
     out
 }
 
-fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Value {
-    json!({"index": index, "refusal": {"class": class, "message": message, "line": line}})
+/// One record of the stream: its line index and its JCS bytes. A value record's bytes are the core writer's own output
+/// wrapped as `{"index":N,"value":...}`, so the gate digests what the writer wrote and not a serde round trip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub index: usize,
+    pub jcs: String,
+}
+
+impl Record {
+    /// The record as a parsed value.
+    #[must_use]
+    pub fn value(&self) -> Value {
+        serde_json::from_str(&self.jcs).unwrap_or(Value::Null)
+    }
+}
+
+fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
+    let value = json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
+    Record {
+        index,
+        jcs: crate::jcs::canonicalize(&value).unwrap_or_default(),
+    }
 }
 
 /// The records the reference driver gives for `seat`'s `lines`.
 #[must_use]
-pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Value> {
+pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Record> {
     // `ownHistoryChannel`: every line starts with `|` and none is a `|split` marker.
     for (index, line) in lines.iter().enumerate() {
         let code = if !line.starts_with('|') {
@@ -208,7 +228,9 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Valu
         }
     }
     let player = usize::from(seat == "p2");
-    let mut reader = HistoryReader::new(player, data);
+    let Ok(mut reader) = HistoryReader::new(player, data) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if let Some(body) = line.strip_prefix("|request|") {
@@ -221,8 +243,10 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Valu
             };
             match result {
                 Ok(()) => {
-                    let value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
-                    out.push(json!({"index": index, "value": value}));
+                    out.push(Record {
+                        index,
+                        jcs: format!("{{\"index\":{index},\"value\":{text}}}"),
+                    });
                 }
                 Err(FactsError::Refused(refusal)) => {
                     out.push(refusal_record(
@@ -326,7 +350,7 @@ impl crate::harness::Driver for RustDriver {
             .map_err(driver)?;
         let mut out = String::new();
         for record in records {
-            out.push_str(&record.to_string());
+            out.push_str(&record.jcs);
             out.push('\n');
         }
         Ok(out)
@@ -354,7 +378,12 @@ mod tests {
     }
 
     fn run(seat: &str, list: &[&str]) -> Vec<Value> {
-        data().with(|d| records(seat, &lines(list), d)).unwrap()
+        data()
+            .with(|d| records(seat, &lines(list), d))
+            .unwrap()
+            .iter()
+            .map(Record::value)
+            .collect()
     }
 
     fn scratch(name: &str) -> PathBuf {

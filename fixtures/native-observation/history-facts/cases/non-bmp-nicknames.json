@@ -1,0 +1,49 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: 😀|Pikachu, L50|100/100",
+    "|switch|p1b: ～|Raichu, L50|100/100",
+    "|switch|p2a: 😀😀\"q\\\\|Eevee, L50|100/100",
+    "|switch|p2b: café ☃|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: 😀|Protect|p1a: 😀",
+    "|-singleturn|p1a: 😀|Protect",
+    "|move|p1b: ～|Tackle|p2b: café ☃",
+    "|-damage|p2b: café ☃|50/100",
+    "|-enditem|p1b: ～|Sitrus Berry|[eat]",
+    "|-start|p2a: 😀😀\"q\\\\|Yawn",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: 😀|Pikachu, L50|100/100",
+    "|switch|p1b: ～|Raichu, L50|100/100",
+    "|switch|p2a: 😀😀\"q\\\\|Eevee, L50|100/100",
+    "|switch|p2b: café ☃|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: 😀|Protect|p1a: 😀",
+    "|-singleturn|p1a: 😀|Protect",
+    "|move|p1b: ～|Tackle|p2b: café ☃",
+    "|-damage|p2b: café ☃|50/100",
+    "|-enditem|p1b: ～|Sitrus Berry|[eat]",
+    "|-start|p2a: 😀😀\"q\\\\|Yawn",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

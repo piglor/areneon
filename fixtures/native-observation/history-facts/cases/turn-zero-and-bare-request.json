@@ -1,0 +1,51 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|0",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|request",
+    "|turn|0",
+    "|request|",
+    "|request|not json",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|0",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|request",
+    "|turn|0",
+    "|request|",
+    "|request|not json",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|upkeep",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}
