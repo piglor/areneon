@@ -1,7 +1,8 @@
 //! A streaming JCS writer for the state trees of the views (ADR-033 sections 3 and 7): objects, arrays, strings,
 //! integers and booleans written straight to a [`fmt::Write`], in the bytes RFC 8785 gives. The caller writes object
-//! keys in ascending order (ASCII keys, so UTF-16 order is byte order) and the writer refuses a key out of order, a
-//! value without its key and a non-ASCII key: a view cannot emit non-canonical JSON.
+//! keys in ascending UTF-16 code-unit order (what JCS sorts by; nicknames may be non-ASCII) and the writer refuses a key
+//! out of order, a value without its key and a key longer than [`KEY_BYTES`]: a view cannot emit non-canonical JSON.
+//! The first error poisons the writer: every later call and `finish` return it, so no failure is half applied.
 
 use core::fmt::{self, Write};
 
@@ -10,7 +11,7 @@ use crate::fixed::FixedStr;
 /// The deepest nesting a state tree may have.
 pub const DEPTH: usize = 12;
 /// The longest object key.
-pub const KEY_BYTES: usize = 48;
+pub const KEY_BYTES: usize = 160;
 /// The largest integer a JCS number holds exactly (`Number.MAX_SAFE_INTEGER`).
 pub const MAX_SAFE: i64 = 9_007_199_254_740_991;
 
@@ -19,7 +20,7 @@ pub const MAX_SAFE: i64 = 9_007_199_254_740_991;
 pub enum WriteError {
     /// The output refused the text (it was full).
     Output,
-    /// A key that is not ASCII, is too long, or does not sort after the previous key of its object.
+    /// A key that is too long, or does not sort after the previous key of its object (UTF-16 order).
     Key,
     /// A value where a key was due, a key where a value was due, or a closer that does not match.
     State,
@@ -33,6 +34,11 @@ impl From<fmt::Error> for WriteError {
     fn from(_: fmt::Error) -> Self {
         WriteError::Output
     }
+}
+
+/// Whether `a` sorts before `b` by UTF-16 code units, which is how RFC 8785 orders keys.
+fn utf16_less(a: &str, b: &str) -> bool {
+    a.encode_utf16().lt(b.encode_utf16())
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,6 +56,7 @@ pub struct JsonWriter<'w, W: Write> {
     stack: [Frame; DEPTH],
     depth: usize,
     done: bool,
+    failed: Option<WriteError>,
 }
 
 impl<'w, W: Write> JsonWriter<'w, W> {
@@ -60,7 +67,20 @@ impl<'w, W: Write> JsonWriter<'w, W> {
             stack: [Frame::default(); DEPTH],
             depth: 0,
             done: false,
+            failed: None,
         }
+    }
+
+    /// Run `step`; the first error is kept and returned by every later call.
+    fn guard(&mut self, step: impl FnOnce(&mut Self) -> Result<(), WriteError>) -> Result<(), WriteError> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
+        let result = step(self);
+        if let Err(error) = result {
+            self.failed = Some(error);
+        }
+        result
     }
 
     fn top(&mut self) -> Option<&mut Frame> {
@@ -100,6 +120,9 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     }
 
     fn open(&mut self, object: bool, bracket: char) -> Result<(), WriteError> {
+        if self.depth >= DEPTH {
+            return Err(WriteError::Depth);
+        }
         self.before_value()?;
         let frame = self.stack.get_mut(self.depth).ok_or(WriteError::Depth)?;
         *frame = Frame {
@@ -127,6 +150,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError`] when a value may not stand here, the nesting is too deep or the output is full.
     pub fn begin_object(&mut self) -> Result<(), WriteError> {
+        self.guard(|w| w.begin_object_inner())
+    }
+
+    fn begin_object_inner(&mut self) -> Result<(), WriteError> {
         self.open(true, '{')
     }
 
@@ -135,6 +162,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::State`] when no object is open or a key has no value.
     pub fn end_object(&mut self) -> Result<(), WriteError> {
+        self.guard(|w| w.end_object_inner())
+    }
+
+    fn end_object_inner(&mut self) -> Result<(), WriteError> {
         self.close(true, '}')
     }
 
@@ -143,6 +174,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// As [`JsonWriter::begin_object`].
     pub fn begin_array(&mut self) -> Result<(), WriteError> {
+        self.guard(|w| w.begin_array_inner())
+    }
+
+    fn begin_array_inner(&mut self) -> Result<(), WriteError> {
         self.open(false, '[')
     }
 
@@ -151,35 +186,42 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::State`] when no array is open.
     pub fn end_array(&mut self) -> Result<(), WriteError> {
+        self.guard(|w| w.end_array_inner())
+    }
+
+    fn end_array_inner(&mut self) -> Result<(), WriteError> {
         self.close(false, ']')
     }
 
     /// Write an object key; keys must ascend.
     ///
     /// # Errors
-    /// [`WriteError::Key`] for a non-ASCII, too long or out-of-order key, [`WriteError::State`] outside an object or
+    /// [`WriteError::Key`] for a too long or out-of-order (UTF-16) key, [`WriteError::State`] outside an object or
     /// after another key.
     pub fn key(&mut self, key: &str) -> Result<(), WriteError> {
+        self.guard(|w| w.key_inner(key))
+    }
+
+    fn key_inner(&mut self, key: &str) -> Result<(), WriteError> {
         let frame = self.top().ok_or(WriteError::State)?;
         if !frame.object || frame.key_pending {
             return Err(WriteError::State);
         }
-        if !key.is_ascii() {
+        if frame.count > 0 && !utf16_less(frame.last_key.as_str(), key) {
             return Err(WriteError::Key);
         }
-        if frame.count > 0 && frame.last_key.as_str() >= key {
-            return Err(WriteError::Key);
-        }
-        frame.last_key.clear();
-        frame.last_key.write_str(key).map_err(|_| WriteError::Key)?;
+        let mut next = FixedStr::<KEY_BYTES>::new();
+        next.write_str(key).map_err(|_| WriteError::Key)?;
         let comma = frame.count > 0;
-        frame.count += 1;
-        frame.key_pending = true;
         if comma {
             self.out.write_char(',')?;
         }
         self.string_body(key)?;
         self.out.write_char(':')?;
+        let frame = self.top().ok_or(WriteError::State)?;
+        frame.last_key = next;
+        frame.count += 1;
+        frame.key_pending = true;
         Ok(())
     }
 
@@ -207,6 +249,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError`] when a value may not stand here or the output is full.
     pub fn string(&mut self, text: &str) -> Result<(), WriteError> {
+        self.guard(|w| w.string_inner(text))
+    }
+
+    fn string_inner(&mut self, text: &str) -> Result<(), WriteError> {
         self.before_value()?;
         self.string_body(text)?;
         self.after_value();
@@ -218,6 +264,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::Number`] outside ±(2^53 - 1), otherwise as [`JsonWriter::string`].
     pub fn integer(&mut self, value: i64) -> Result<(), WriteError> {
+        self.guard(|w| w.integer_inner(value))
+    }
+
+    fn integer_inner(&mut self, value: i64) -> Result<(), WriteError> {
         if !(-MAX_SAFE..=MAX_SAFE).contains(&value) {
             return Err(WriteError::Number);
         }
@@ -232,6 +282,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// As [`JsonWriter::string`].
     pub fn boolean(&mut self, value: bool) -> Result<(), WriteError> {
+        self.guard(|w| w.boolean_inner(value))
+    }
+
+    fn boolean_inner(&mut self, value: bool) -> Result<(), WriteError> {
         self.before_value()?;
         self.out.write_str(if value { "true" } else { "false" })?;
         self.after_value();
@@ -243,6 +297,10 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// As [`JsonWriter::string`].
     pub fn null(&mut self) -> Result<(), WriteError> {
+        self.guard(|w| w.null_inner())
+    }
+
+    fn null_inner(&mut self) -> Result<(), WriteError> {
         self.before_value()?;
         self.out.write_str("null")?;
         self.after_value();
@@ -254,6 +312,9 @@ impl<'w, W: Write> JsonWriter<'w, W> {
     /// # Errors
     /// [`WriteError::State`] when nothing was written or a container is still open.
     pub const fn finish(&self) -> Result<(), WriteError> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
         if self.done && self.depth == 0 {
             Ok(())
         } else {
@@ -332,13 +393,24 @@ mod tests {
             w.key("a")
         });
         assert_eq!(same, Err(WriteError::Key));
-        assert_eq!(
-            render(|w| {
-                w.begin_object()?;
-                w.key("\u{e9}")
-            }),
-            Err(WriteError::Key)
-        );
+        // Non-ASCII keys (nicknames) are fine, ordered by UTF-16 code units: the astral pair D83D DE00 sorts before U+E000.
+        let astral = render(|w| {
+            w.begin_object()?;
+            w.key("\u{1f600}")?;
+            w.null()?;
+            w.key("\u{e000}")?;
+            w.null()?;
+            w.end_object()
+        })
+        .unwrap();
+        assert_eq!(astral.as_str(), "{\"\u{1f600}\":null,\"\u{e000}\":null}");
+        let backwards = render(|w| {
+            w.begin_object()?;
+            w.key("\u{e000}")?;
+            w.null()?;
+            w.key("\u{1f600}")
+        });
+        assert_eq!(backwards, Err(WriteError::Key));
         let long = "k".repeat(KEY_BYTES + 1);
         assert_eq!(
             render(|w| {
@@ -407,6 +479,40 @@ mod tests {
         );
         assert_eq!(render(|w| w.begin_array()), Err(WriteError::State));
         assert_eq!(render(|_| Ok(())), Err(WriteError::State));
+    }
+
+    #[test]
+    fn the_first_error_poisons_the_writer() {
+        let mut out = FixedStr::<64>::new();
+        let mut w = JsonWriter::new(&mut out);
+        w.begin_object().unwrap();
+        w.key("b").unwrap();
+        w.null().unwrap();
+        assert_eq!(w.key("a"), Err(WriteError::Key));
+        // Every later call, and finish, return that error, whatever they would have done alone.
+        assert_eq!(w.key("c"), Err(WriteError::Key));
+        assert_eq!(w.end_object(), Err(WriteError::Key));
+        assert_eq!(w.null(), Err(WriteError::Key));
+        assert_eq!(w.finish(), Err(WriteError::Key));
+        // A refused key leaves no half-written state: nothing of it reached the output.
+        assert_eq!(out.as_str(), r#"{"b":null"#);
+    }
+
+    #[test]
+    fn a_too_deep_open_writes_nothing_and_a_full_output_poisons() {
+        let mut out = FixedStr::<64>::new();
+        let mut w = JsonWriter::new(&mut out);
+        for _ in 0..DEPTH {
+            w.begin_array().unwrap();
+        }
+        assert_eq!(w.begin_array(), Err(WriteError::Depth));
+        assert_eq!(w.integer(1), Err(WriteError::Depth));
+        assert_eq!(out.len(), DEPTH);
+        let mut tiny = FixedStr::<6>::new();
+        let mut w = JsonWriter::new(&mut tiny);
+        w.begin_object().unwrap();
+        assert_eq!(w.key("abcdef"), Err(WriteError::Output));
+        assert_eq!(w.end_object(), Err(WriteError::Output));
     }
 
     #[test]

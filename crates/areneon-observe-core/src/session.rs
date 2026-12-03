@@ -53,7 +53,8 @@ impl<R: Reader> Session<R> {
         }
     }
 
-    /// Feed the next line. After a refusal every feed returns that refusal and the reader is left as it was.
+    /// Feed the next line. After a refusal every feed returns that refusal and the reader is not fed again; the refusing line may have left
+    /// the reader partly updated, so its state after a refusal is not meaningful.
     ///
     /// # Errors
     /// The reader's [`Refusal`] (the first one, kept).
