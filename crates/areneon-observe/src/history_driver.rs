@@ -332,3 +332,133 @@ impl crate::harness::Driver for RustDriver {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::{Driver, HarnessError, Job};
+    use areneon_observe_core::View;
+    use std::path::{Path, PathBuf};
+
+    fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn data() -> OwnedData {
+        let text = std::fs::read_to_string(root().join(DATA_FILE)).unwrap();
+        OwnedData::new(serde_json::from_str(&text).unwrap()).unwrap()
+    }
+
+    fn lines(list: &[&str]) -> Vec<String> {
+        list.iter().map(|l| (*l).to_owned()).collect()
+    }
+
+    fn run(seat: &str, list: &[&str]) -> Vec<Value> {
+        data().with(|d| records(seat, &lines(list), d)).unwrap()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("areneon-history-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_channel_check_refuses_a_line_without_a_bar_or_a_split_marker() {
+        let got = run("p1", &["|turn|1", "no bar", "|request|{}"]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["index"], 1);
+        assert_eq!(got[0]["refusal"]["message"], "history-facts: malformed_line at line 1");
+        let got = run("p2", &["|split|p1", "|turn|1"]);
+        assert_eq!(got[0]["refusal"]["message"], "history-facts: secret_marker at line 0");
+        let got = run("p2", &["|turn|1", "|split"]);
+        assert_eq!(got[0]["refusal"]["line"], 1);
+    }
+
+    #[test]
+    fn records_are_the_facts_before_each_request_point_and_stop_at_a_refusal() {
+        let got = run(
+            "p1",
+            &["|switch|p1a: A|x", "|request|{\"active\":[{\"moves\":[{\"id\":\"tackle\",\"maxpp\":1}]}]}", "|request", "|turn|x", "|request|"],
+        );
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0]["index"], 1);
+        assert_eq!(got[0]["value"]["own"]["active"]["a"]["name"], "A");
+        assert_eq!(got[1]["index"], 4);
+        assert_eq!(got[1]["refusal"]["class"], "HistoryFactsError");
+        assert_eq!(got[1]["refusal"]["line"], 3);
+        // an unresolved stall is refused where the request stands
+        let got = run("p1", &["|switch|p1a: A|x", "|move|p1a: A|Protect|p1a: A", "|request|{}"]);
+        assert_eq!(got[0]["refusal"]["message"], "history-facts: stall_unresolved at line 1");
+    }
+
+    #[test]
+    fn request_moves_reads_the_first_three_positions_like_the_reference() {
+        assert_eq!(request_moves("not json"), [None, None, None]);
+        assert_eq!(request_moves("null"), [None, None, None]);
+        assert_eq!(request_moves("{\"active\":5}"), [None, None, None]);
+        let got = request_moves(
+            "{\"active\":[{\"moves\":[{\"id\":\"a\",\"maxpp\":5},{\"id\":\"b\"},{\"id\":\"\",\"maxpp\":1},null,{\"maxpp\":1}]},null,{\"moves\":5},{\"moves\":[]}]}",
+        );
+        assert_eq!(got, [Some(vec!["a".to_owned()]), None, None]);
+    }
+
+    #[test]
+    fn the_data_is_checked_for_shape() {
+        let good: Value = serde_json::from_str(&std::fs::read_to_string(root().join(DATA_FILE)).unwrap()).unwrap();
+        assert!(OwnedData::new(good.clone()).is_ok());
+        for key in ["stall_moves", "ally_side_moves", "slot_conditions", "eaten_berries"] {
+            let mut broken = good.clone();
+            broken.as_object_mut().unwrap().remove(key);
+            assert!(OwnedData::new(broken).is_err(), "{key}");
+        }
+        let mut broken = good.clone();
+        broken["stall_moves"] = serde_json::json!([1]);
+        assert!(OwnedData::new(broken).is_err());
+        let mut broken = good.clone();
+        broken["stall_counter"] = serde_json::json!({"start": "x"});
+        assert!(OwnedData::new(broken).is_err());
+        for edit in [
+            serde_json::json!([{"moves": [], "residual_turns": 1}]),
+            serde_json::json!([{"id": "x", "residual_turns": 1}]),
+            serde_json::json!([{"id": "x", "moves": []}]),
+        ] {
+            let mut broken = good.clone();
+            broken["slot_conditions"] = edit;
+            assert!(OwnedData::new(broken).is_err());
+        }
+    }
+
+    #[test]
+    fn the_driver_answers_history_jobs_and_leaves_the_other_views_to_the_stub() {
+        let dir = scratch("driver");
+        std::fs::create_dir_all(dir.join("fixtures/native-observation/history-facts")).unwrap();
+        std::fs::copy(root().join(DATA_FILE), dir.join(DATA_FILE)).unwrap();
+        let battle = serde_json::json!({"channels": {"p1": {"lines": ["|switch|p1a: A|x", "|request|{}"]}}});
+        std::fs::write(dir.join("battle.json"), battle.to_string()).unwrap();
+        let driver = RustDriver::load(&dir).unwrap();
+        assert_eq!(driver.name(), "rust");
+        let job = |view, seat: &str| Job {
+            view,
+            corpus: "x".to_owned(),
+            file: "battle.json".to_owned(),
+            seat: seat.to_owned(),
+        };
+        let out = driver.run(&job(View::HistoryFacts, "p1")).unwrap();
+        assert_eq!(out.lines().count(), 1);
+        assert!(out.starts_with("{\"index\":1,\"value\":"), "{out}");
+        assert!(matches!(driver.run(&job(View::Reducer, "p1")), Err(HarnessError::NotPorted(View::Reducer))));
+        assert!(matches!(driver.run(&job(View::HistoryFacts, "p2")), Err(HarnessError::Driver(_))));
+        assert!(channel_lines(&dir.join("missing.json"), "p1").is_err());
+        std::fs::write(dir.join("bad.json"), "{").unwrap();
+        assert!(channel_lines(&dir.join("bad.json"), "p1").is_err());
+        std::fs::write(dir.join("num.json"), "{\"channels\":{\"p1\":{\"lines\":[1]}}}").unwrap();
+        assert!(channel_lines(&dir.join("num.json"), "p1").is_err());
+        assert!(RustDriver::load(Path::new("/nowhere")).is_err());
+        std::fs::write(dir.join(DATA_FILE), "{").unwrap();
+        assert!(RustDriver::load(&dir).is_err());
+        std::fs::write(dir.join(DATA_FILE), "{}").unwrap();
+        assert!(RustDriver::load(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
