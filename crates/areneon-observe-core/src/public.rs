@@ -2787,7 +2787,10 @@ mod tests {
     fn a_nickname_that_does_not_fit_is_refused() {
         let long = "N".repeat(NAME_BYTES + 1);
         assert_eq!(
-            overflow(&[format!("|switch|p2a: {long}|Eevee, L50|100/100")]),
+            overflow(&[
+                String::from("|gametype|doubles"),
+                format!("|switch|p2a: {long}|Eevee, L50|100/100")
+            ]),
             Some(Field::Nickname)
         );
     }
@@ -2796,7 +2799,10 @@ mod tests {
     fn an_id_that_does_not_fit_is_refused() {
         let long = "a".repeat(ID_BYTES + 1);
         assert_eq!(
-            overflow(&[format!("|switch|p2a: Echo|{long}, L50|100/100")]),
+            overflow(&[
+                String::from("|gametype|doubles"),
+                format!("|switch|p2a: Echo|{long}, L50|100/100")
+            ]),
             Some(Field::Id)
         );
     }
@@ -2842,7 +2848,7 @@ mod tests {
             "|switch|p2a: Echo|Eevee, L50|100/100",
         ]);
         all.extend(repeated(MOVES_REVEALED + 1, |i| {
-            format!("|move|p2a: Echo|M{i}|p1a: X")
+            format!("|move|p2a: Echo|M{i}")
         }));
         assert_eq!(overflow(&all), Some(Field::Moves));
     }
