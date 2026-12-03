@@ -1956,7 +1956,11 @@ mod tests {
 
     fn refused(lines: &[&str]) -> (&'static str, usize, std::string::String) {
         let refusal = run(lines).unwrap_err();
-        (refusal.class, refusal.line, std::string::String::from(refusal.message()))
+        (
+            refusal.class,
+            refusal.line,
+            std::string::String::from(refusal.message()),
+        )
     }
 
     #[test]
