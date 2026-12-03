@@ -49,6 +49,7 @@ Throughput harness (decisions per host-core-hour of an arm; exact host CPU of th
 ```bash
 node packages/team-dataset/scripts/throughput-bench.ts run --arm showdown --out OUT --config RUN_CONFIG.json --run-dir RUN --preview ID --battle ID --engine-data E --worker-python W --ids-python PY --game-processes 4,6 --repeats 3 [--mode non-idle --min-mem-gib 10 --nice 19]   # the play-generation.ts path exactly as the loop runs it, interleaved rounds
 node packages/team-dataset/scripts/throughput-bench.ts run --arm command --out OUT --arm-id ID --arm-label TEXT --arm-report FILE -- COMMAND ARGS...   # any other arm: it writes an ArmReport
+node packages/team-dataset/scripts/throughput-bench.ts run --arm ma --out OUT --config RUN_CONFIG.json --run-dir RUN --preview ID --battle ID --engine-data E --worker-python W --ids-python PY --backend-ledger LEDGER --ninjask-python PY312 --ninjask-data D --ninjask-pythonpath P --repeats 3   # M-A (#1539): native loop play (judge pending, full-tier routing, shadow sample) interleaved with the Showdown loop play on one plan; then `ratios OUT/*-sd-r* OUT/*-nat-r*` (docs/training-run.md)
 node packages/team-dataset/scripts/throughput-bench.ts guard | verify RECORD... | summarise RECORD_OR_DIR...   # idle check now; contract reader; median and range per arm
 python -m areneon_ml.loop.play_ids --config C --engine-data E --preview P --battle B   # the policy id and encoder version a direct play-generation.ts run needs
 ```
