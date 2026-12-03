@@ -29,7 +29,8 @@ use crate::public::{ID_BYTES, MOVES_REVEALED, NAME_BYTES};
 
 /// The most moves a set holds (the reader keeps at most this many revealed moves).
 pub const MOVES: usize = MOVES_REVEALED;
-/// The most abilities ruled out for one Pokemon (the roster's longest ability list is 3 at this pin).
+/// The most abilities ruled out for one Pokemon: at least the roster's longest ability list (3 at this pin; a test ties it to the
+/// golden vocabulary).
 pub const RULED_OUT: usize = 8;
 /// The longest canonical paste of one set.
 pub const PASTE_BYTES: usize = 2048;
@@ -1104,6 +1105,27 @@ mod tests {
         assert_eq!(machine.write_result("", &mut w), Err(WriteError::State));
         drive(&mut machine, &[]).unwrap();
         assert_eq!(machine.resume(Answer::Start), Err(Fail::Sequence));
+    }
+
+    #[test]
+    fn the_ruled_out_capacity_covers_the_roster_s_longest_ability_list() {
+        // RULED_OUT bounds the abilities one Pokemon can have ruled out; a status rules out at most all but one of a roster
+        // entry's abilities, so the longest list of the golden vocabulary must fit (a pin bump that lengthens one fails here).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/showdown/gen9championsvgc2026regmc/team-vocabulary.json");
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let longest = value["roster"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["abilities"].as_array().unwrap().len())
+            .max()
+            .unwrap();
+        assert!(
+            longest >= 1 && longest <= RULED_OUT,
+            "{longest} > {RULED_OUT}"
+        );
     }
 
     #[test]

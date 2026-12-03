@@ -65,7 +65,7 @@ side refuses `assumed: an item outside the exported names`, and the gate's refer
 every channel corpus, both seats, and 21 hand-written cases that reach blocked declared rounds, a Mega with a stone,
 known and lost items, a forme outside the roster, unplaceable moves and two actives in the same cycles), the
 Rust test `tests/assumed_sets.rs` (both-direction key checks, an exact case count, cold, warm and per-channel caches
-equal, no more and no fewer legality answers than recorded). Not here: the production declared oracle (the probe through
+equal, no more and no fewer legality answers than recorded). Reference branches the real engine and reader cannot reach, so only the core unit tests cover them: every ability of an entry blocked (`NoAbility` after rounds), an empty ability or move pool (`NoAbility`, `NoMove`), a hit-point denominator other than 100 (the reader flags it and keeps 100, `ShownDenominator`) and a legal set whose paste does not round-trip (`NotCanonical`). Not here: the production declared oracle (the probe through
 the service) and the encoder rows that read the sets (L4b).
 
 ## Release identity (ADR-033 section 7)

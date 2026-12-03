@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/assumed-sets";
 /// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 21;
+const HAND_WRITTEN_CASES: usize = 22;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -134,6 +134,11 @@ fn env() -> Env {
     }
 }
 
+thread_local! {
+    /// The distinct declared-answer keys the oracle has been asked for (the gate checks none is left unused).
+    static USED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
 fn run(
     env: &Env,
     file: &str,
@@ -144,6 +149,7 @@ fn run(
     let lines = channel_lines(&root().join(file), seat).unwrap();
     let mut oracle = |q: &Declared<'_>| -> Result<bool, String> {
         let key = format!("{file}|{seat}|{}|{}|{}", q.index, q.slot, q.round);
+        USED.with(|used| used.borrow_mut().insert(key.clone()));
         env.answers
             .declared
             .get(&key)
@@ -258,6 +264,13 @@ fn the_rust_machine_equals_the_reference_on_every_channel_and_asks_exactly_what_
     // The distinct sets asked are exactly the recorded legality answers: no more, no fewer (both directions).
     assert_eq!(cache.len(), env.answers.legality.len());
     assert_eq!(source.sets, env.answers.legality.len());
+    // The same for the declared answers: every recorded verdict was asked for, and nothing else was.
+    let used: Vec<String> = USED.with(|used| used.borrow().iter().cloned().collect());
+    let recorded: Vec<String> = env.answers.declared.keys().cloned().collect();
+    assert_eq!(
+        used, recorded,
+        "the declared questions are the recorded verdicts"
+    );
 }
 
 #[test]
