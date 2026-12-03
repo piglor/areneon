@@ -57,7 +57,8 @@ pub enum Phase {
 pub struct ValidatorToken(());
 
 impl ValidatorToken {
-    /// Issue a token. Only the std validator calls this; a source test enforces it.
+    /// Issue a token. Only the std validator calls this; a workspace source test refuses any other mention.
+    #[doc(hidden)]
     #[must_use]
     pub const fn issue() -> Self {
         ValidatorToken(())
@@ -75,6 +76,7 @@ pub struct ValidatedRequest {
 
 impl ValidatedRequest {
     /// A request the std validator decoded and checked against the engine-mirror schema.
+    #[doc(hidden)]
     #[must_use]
     pub const fn new(
         _token: &ValidatorToken,
@@ -117,6 +119,7 @@ pub struct PlayerView<'a, L: AsRef<str>> {
 
 impl<'a, L: AsRef<str>> PlayerView<'a, L> {
     /// A view over lines the std validator accepted.
+    #[doc(hidden)]
     #[must_use]
     pub const fn new(_token: &ValidatorToken, seat: Seat, lines: &'a [L]) -> Self {
         PlayerView { seat, lines }

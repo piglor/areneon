@@ -121,12 +121,14 @@ enum SchemaFault {
     Unsupported,
 }
 
+/// Ajv's `integer`: a number with no fractional part (`Number.isInteger`).
+#[allow(clippy::float_cmp)]
 fn is_integer(value: &Value) -> bool {
     value.is_i64()
         || value.is_u64()
         || value
             .as_f64()
-            .is_some_and(|f| f.is_finite() && f.fract().abs() < f64::EPSILON)
+            .is_some_and(|f| f.is_finite() && f.fract() == 0.0)
 }
 
 fn has_type(name: &str, value: &Value) -> Result<bool, SchemaFault> {
@@ -272,14 +274,12 @@ fn check(root: &Value, schema: &Value, value: &Value) -> Result<(), SchemaFault>
 }
 
 /// JSON equality as Ajv's `const` and `enum` take it: numbers by value, so `1` and `1.0` are one.
+#[allow(clippy::float_cmp)]
 fn same_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(one), Value::Number(other)) => {
             one == other
-                || matches!(
-                    (one.as_f64(), other.as_f64()),
-                    (Some(first), Some(second)) if (first - second).abs() < f64::EPSILON
-                )
+                || matches!((one.as_f64(), other.as_f64()), (Some(first), Some(second)) if first == second)
         }
         _ => left == right,
     }
@@ -523,6 +523,7 @@ pub struct PlayerStream {
     started: bool,
     request_seen: bool,
     sheets: [bool; 2],
+    poisoned: Option<Refusal>,
 }
 
 impl PlayerStream {
@@ -537,6 +538,7 @@ impl PlayerStream {
             started: false,
             request_seen: false,
             sheets: [false; 2],
+            poisoned: None,
         }
     }
 
@@ -564,8 +566,19 @@ impl PlayerStream {
     /// Check the next line.
     ///
     /// # Errors
-    /// A [`Refusal`] naming the line. After a refusal the stream must not be fed again.
+    /// A [`Refusal`] naming the line. After a refusal every later feed returns that same refusal.
     pub fn feed(&mut self, line: &str) -> Result<Option<ValidatedRequest>, Refusal> {
+        if let Some(refusal) = &self.poisoned {
+            return Err(refusal.clone());
+        }
+        let result = self.check_line(line);
+        if let Err(refusal) = &result {
+            self.poisoned = Some(refusal.clone());
+        }
+        result
+    }
+
+    fn check_line(&mut self, line: &str) -> Result<Option<ValidatedRequest>, Refusal> {
         let index = self.line;
         self.line += 1;
         if is_sheet(line) {
@@ -676,6 +689,39 @@ mod tests {
             verdict(&json!({"items": {"pattern": "x"}}), &json!([1])),
             Err(SchemaFault::Unsupported)
         );
+    }
+
+    #[test]
+    fn integers_and_consts_are_exact_like_ajv() {
+        let integer = json!({"type": "integer"});
+        for ok in [json!(3), json!(3.0), json!(-0.0), json!(1e300)] {
+            assert_eq!(verdict(&integer, &ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            json!(1e-17),
+            json!(0.5),
+            json!(1.000_000_000_000_000_2),
+            json!("1"),
+        ] {
+            assert_eq!(verdict(&integer, &bad), Err(SchemaFault::Invalid), "{bad}");
+        }
+        let zero = json!({"const": 0});
+        assert_eq!(verdict(&zero, &json!(0.0)), Ok(()));
+        assert_eq!(verdict(&zero, &json!(1e-17)), Err(SchemaFault::Invalid));
+        let one = json!({"const": 1});
+        assert_eq!(
+            verdict(&one, &json!(0.999_999_999_999_999_9)),
+            Err(SchemaFault::Invalid)
+        );
+        assert_eq!(verdict(&one, &json!(1.0)), Ok(()));
+    }
+
+    #[test]
+    fn a_stream_stays_refused_after_its_first_refusal() {
+        let mut stream = PlayerStream::new(Seat::P1, Regime::Closed);
+        let first = stream.feed("|showteam|p1|x").unwrap_err();
+        assert_eq!(first.rule, Rule::V2);
+        assert_eq!(stream.feed("|turn|1").unwrap_err(), first);
     }
 
     #[test]
