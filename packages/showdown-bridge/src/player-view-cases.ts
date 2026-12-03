@@ -5,6 +5,7 @@
 // which a Rust validator cannot reproduce word for word, so they are not stored. A test regenerates the cases and
 // requires them equal to `fixtures/native-observation/player-view/cases.json`.
 
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GOLDEN_DIR } from "./golden.ts";
@@ -49,6 +50,11 @@ function prefix(lines: string[]): string[] {
   const requests = lines.flatMap((line, index) => (line.startsWith("|request|") ? [index] : []));
   return lines.slice(0, (requests[1] as number) + 1);
 }
+
+/** A defect of the builder: the kept prefix of an omniscient log must give the whole log's verdict. */
+const expectSame = (kept: unknown, whole: unknown, what: string): void => {
+  assert.deepStrictEqual(kept, whole, `${what}: the kept prefix changes the verdict`);
+};
 
 export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
   const golden = (player: string): string[] => (JSON.parse(readFileSync(join(GOLDEN_DIR, "channels", `${player}.json`), "utf8")) as { channel: { lines: string[] } }).channel.lines;
@@ -136,10 +142,10 @@ export async function buildPlayerViewCases(): Promise<PlayerViewCase[]> {
     for (const player of ["p1", "p2"]) {
       const full = [...record.omniscient_log];
       const whole = verdict(channel(player, full), "closed");
-      const keep = whole.outcome === "refused" && whole.line !== null ? whole.line + 21 : full.length;
-      const log = channel(player, full.slice(0, keep));
+      // An omniscient log always holds a secret line (the opponent's exact values), so it is always refused.
+      const log = channel(player, full.slice(0, (whole as { line: number }).line + 21));
       const kept = verdict(log, "closed");
-      if (JSON.stringify(kept) !== JSON.stringify(whole)) throw new Error(`${id} ${player}: the kept prefix changes the verdict`);
+      expectSame(kept, whole, `${id} ${player}`);
       cases.push({ id: `omniscient-${id}-${player}`, regime: "closed", log, expected: kept });
     }
   }
