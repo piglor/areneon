@@ -352,7 +352,7 @@ mod tests {
             refused(&over),
             (
                 Class::Malformed,
-                "a sheet lists between one and 24 Pokemon".to_owned()
+                "a sheet lists between one and 24 Pokemon".into()
             )
         );
         let nine = entry(4, &["m01"; 9].join(","));
