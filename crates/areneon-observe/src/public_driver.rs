@@ -427,3 +427,172 @@ pub fn file_records(
         .unwrap_or(false);
     Ok(data.with(|d| records(seat, &lines, d, every_line)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> OwnedPublicData {
+        OwnedPublicData::new(&json!({
+            "volatile_copy": {"not_copied": ["a"], "shed_tail_copies": ["b"]},
+            "terrains": ["grassyterrain"],
+            "species": {"eevee": {"base": "eevee"}}
+        }))
+        .unwrap()
+    }
+
+    fn request(seat: &str, extra: &Value) -> String {
+        let mut body = json!({"side": {"id": seat, "pokemon": [
+            {"ident": format!("{seat}: A"), "details": "Pikachu, L50", "condition": "100/100",
+             "active": true, "moves": ["tackle"], "stats": {"atk": 1}}]}});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        body.to_string()
+    }
+
+    fn parse(body: &str) -> Result<&'static str, String> {
+        with_request("p1", body, |input| match input {
+            RequestInput::NotJson => "not-json",
+            RequestInput::NoSide => "no-side",
+            RequestInput::OtherPlayer => "other",
+            RequestInput::NoPhase => "no-phase",
+            RequestInput::Parsed(_) => "parsed",
+        })
+    }
+
+    #[test]
+    fn the_data_readers_refuse_malformed_documents() {
+        assert!(OwnedPublicData::new(&json!({"terrains": 1})).is_err());
+        assert!(OwnedPublicData::new(&json!({"terrains": [1]})).is_err());
+        assert!(OwnedPublicData::new(&json!({"species": 1})).is_err());
+        assert!(OwnedPublicData::new(&json!({"species": {"x": {}}})).is_err());
+        assert!(OwnedPublicData::new(&json!({"volatile_copy": {}})).is_err());
+        assert!(OwnedPublicData::new(&json!({"volatile_copy": {"not_copied": []}})).is_err());
+        assert!(OwnedPublicData::new(&json!({})).unwrap().copy.is_none());
+        assert!(OwnedPublicData::new(&json!({"volatile_copy": null})).unwrap().copy.is_none());
+    }
+
+    #[test]
+    fn a_case_may_carry_its_own_dex_or_read_the_raw_interpreter() {
+        let base = data();
+        let plain = base.for_case(&json!({})).unwrap();
+        assert!(plain.copy.is_some() && plain.species.len() == 1);
+        let raw = base.for_case(&json!({"raw": true})).unwrap();
+        assert!(raw.copy.is_none() && raw.species.is_empty());
+        let own = base
+            .for_case(&json!({"dex": {"species": {"a": {"base": "b"}}, "terrains": ["t"],
+                "volatile_copy": {"not_copied": [], "shed_tail_copies": []}}}))
+            .unwrap();
+        assert_eq!(own.terrains, ["t"]);
+        let kept = base.for_case(&json!({"dex": {}})).unwrap();
+        assert!(kept.copy.is_some() && kept.species.is_empty());
+        assert!(base.for_case(&json!({"dex": {"terrains": 1}})).is_err());
+        raw.with(|d| assert!(d.volatile_copy.is_none()));
+        plain.with(|d| assert!(d.volatile_copy.is_some()));
+    }
+
+    #[test]
+    fn a_request_is_read_as_the_reference_reads_it() {
+        assert_eq!(parse("{"), Ok("not-json"));
+        assert_eq!(parse("{}"), Ok("no-side"));
+        assert_eq!(parse("{\"side\":\"x\"}"), Ok("no-side"));
+        assert_eq!(parse(&request("p2", &json!({"wait": true}))), Ok("other"));
+        assert_eq!(parse(&request("p1", &json!({}))), Ok("no-phase"));
+        for extra in [
+            json!({"wait": true}),
+            json!({"teamPreview": true}),
+            json!({"forceSwitch": [true]}),
+            json!({"active": [{"moves": [{"id": "tackle", "pp": 3, "move": "Tackle"}, {"id": "x"}], "canMegaEvoX": true}]}),
+        ] {
+            assert_eq!(parse(&request("p1", &extra)), Ok("parsed"), "{extra}");
+        }
+    }
+
+    #[test]
+    fn a_shape_the_reference_crashes_on_is_unsupported() {
+        for body in [
+            json!({"side": {"id": "p1", "pokemon": [1]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": 3}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"details": 1, "condition": "1/1"}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"ident": 1, "details": "a", "condition": "1/1"}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"details": "a", "condition": "1/1", "item": 1}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"details": "a", "condition": "1/1", "stats": {"a": 1.5}}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"details": "a", "condition": "1/1", "stats": 1}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": [{"details": "a", "condition": "1/1", "moves": [1]}]}, "wait": true}),
+            json!({"side": {"id": "p1", "pokemon": []}, "active": 5}),
+            json!({"side": {"id": "p1", "pokemon": []}, "active": [1]}),
+            json!({"side": {"id": "p1", "pokemon": []}, "active": [{"moves": [1]}]}),
+            json!({"side": {"id": "p1", "pokemon": []}, "active": [{"moves": [{"pp": 1.5}]}]}),
+            json!({"side": {"id": "p1", "pokemon": []}, "active": [{"moves": [{"id": 1}]}]}),
+        ] {
+            assert!(parse(&body.to_string()).is_err(), "{body}");
+        }
+        // Falsy values stand for absent ones, as in the reference.
+        let ok = json!({"side": {"id": "p1", "pokemon": [{"ident": "p1: A", "details": "a", "condition": "1/1",
+            "ability": "", "baseAbility": "x", "item": 0, "moves": null, "stats": 0}]}, "active": [{"moves": [{"move": 4}]}]});
+        assert_eq!(parse(&ok.to_string()), Ok("parsed"));
+    }
+
+    #[test]
+    fn truthiness_follows_javascript() {
+        assert!(!truthy(None) && !truthy(Some(&json!(null))) && !truthy(Some(&json!(0))));
+        assert!(!truthy(Some(&json!(""))) && !truthy(Some(&json!(false))));
+        assert!(truthy(Some(&json!([]))) && truthy(Some(&json!(1))) && truthy(Some(&json!("x"))));
+        assert!(truthy(Some(&json!(true))));
+    }
+
+    fn lines(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| String::from(*s)).collect()
+    }
+
+    #[test]
+    fn records_refuse_what_they_cannot_take() {
+        let data = data();
+        data.with(|d| {
+            assert_eq!(records("p3", &[], d, false).len(), 1);
+            let bad = lines(&["|request|{\"side\":{\"id\":\"p1\",\"pokemon\":[1]},\"wait\":true}"]);
+            let out = records("p1", &bad, d, false);
+            assert_eq!(out.len(), 1);
+            assert!(out[0].jcs.contains("Unsupported"));
+            let flags = vec!["hello".to_owned(); 17];
+            let out = records("p1", &flags, d, true);
+            assert!(out.last().unwrap().jcs.contains("CapacityOverflow"), "{}", out.len());
+            let ok = lines(&["|turn|1", "|request|{\"side\":{\"id\":\"p1\",\"pokemon\":[]},\"wait\":true}"]);
+            assert_eq!(records("p1", &ok, d, false).len(), 2);
+            assert_eq!(records("p1", &ok, d, true).len(), 3);
+            assert_eq!(records("p2", &[], d, false).len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_record_that_does_not_fit_is_a_capacity_refusal_never_a_truncation() {
+        let data = data();
+        data.with(|d| {
+            let long = format!("|tier|{}", "t".repeat(500));
+            let out = records("p1", &[long], d, true);
+            assert!(out[0].jcs.contains("CapacityOverflow"));
+        });
+    }
+
+    #[test]
+    fn file_records_report_an_unreadable_file() {
+        let base = data();
+        assert!(file_records(Path::new("/nonexistent/x.json"), "p1", &base).is_err());
+        let dir = std::env::temp_dir().join(format!("public-driver-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, "{").unwrap();
+        assert!(file_records(&bad, "p1", &base).is_err());
+        let none = dir.join("none.json");
+        std::fs::write(&none, "{\"channels\":{}}").unwrap();
+        assert!(file_records(&none, "p1", &base).is_err());
+        let nonstring = dir.join("nonstring.json");
+        std::fs::write(&nonstring, "{\"channels\":{\"p1\":{\"lines\":[1]}}}").unwrap();
+        assert!(file_records(&nonstring, "p1", &base).is_err());
+        let good = dir.join("good.json");
+        std::fs::write(&good, "{\"channels\":{\"p1\":{\"lines\":[\"|turn|1\"]}},\"every_line\":true,\"dex\":{}}").unwrap();
+        assert_eq!(file_records(&good, "p1", &base).unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
