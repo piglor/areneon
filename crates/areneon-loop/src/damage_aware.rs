@@ -367,11 +367,11 @@ enum Aim {
 /// The engine's `MoveTarget` names by what the scorer does with them; any other name fails closed.
 fn aim_of(target: Option<&str>) -> Result<Aim, Defect> {
     match target {
-        None => Ok(Aim::None),
         Some("normal" | "any" | "adjacentFoe") => Ok(Aim::Single),
         Some("randomNormal") => Ok(Aim::Random),
         Some("allAdjacentFoes" | "allAdjacent") => Ok(Aim::Every),
-        Some(
+        None
+        | Some(
             "self" | "adjacentAlly" | "adjacentAllyOrSelf" | "allySide" | "allyTeam" | "allies"
             | "foeSide" | "all" | "scripted",
         ) => Ok(Aim::None),
@@ -429,8 +429,8 @@ fn actor_rule(decision: &Decision<'_>) -> Chosen {
 /// One step of Mulberry32 (`random-legal.ts`): the next state and a uniform 32-bit output.
 fn mulberry32(state: u32) -> (u32, u32) {
     let next = state.wrapping_add(0x6D2B_79F5);
-    let mut t = (next ^ (next >> 15)).wrapping_mul(next | 1);
-    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+    let mut t = (next ^ (next >> 15)).wrapping_mul(next | 0x1);
+    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 0x3D));
     (next, t ^ (t >> 14))
 }
 
