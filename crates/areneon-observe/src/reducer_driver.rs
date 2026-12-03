@@ -729,9 +729,15 @@ fn build(value: &Value, seat: &str) -> Result<Built, Fail> {
     })
 }
 
-/// The records the reference driver gives for `seat`'s `lines` and own `team`.
-#[must_use]
-pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) -> Vec<Record> {
+/// A reducer for `seat` and the own `team` (the sets of a battle file), or the refusal of its construction.
+///
+/// # Errors
+/// The record of the reference's refusal of the construction, at index 0 and line 0.
+pub fn make_reducer<'v>(
+    seat: &str,
+    team: &[Value],
+    vocab: &'v Vocab<'v>,
+) -> Result<Reducer<'v>, Record> {
     let storage: Vec<Vec<&str>> = team
         .iter()
         .map(|set| {
@@ -758,26 +764,43 @@ pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) 
             nature: set.get("nature").and_then(Value::as_str),
         })
         .collect();
-    let mut reducer = match Reducer::new(seat, &sets, vocab) {
+    Reducer::new(seat, &sets, vocab).map_err(|fail| fail_record(0, &fail, None))
+}
+
+/// One line of the channel at `index` fed to `reducer`: the subset checks of the Python reference, then the reducer.
+///
+/// # Errors
+/// The record of the refusal, at `index` and naming it as the line.
+pub fn feed_line(
+    reducer: &mut Reducer<'_>,
+    seat: &str,
+    index: usize,
+    raw: &str,
+) -> Result<(), Record> {
+    if let Some(why) = line_outside_subset(raw) {
+        return Err(refused(index, "Unsupported", why));
+    }
+    let result = if let Some(body) = raw.strip_prefix("|request|") {
+        feed_request(reducer, seat, raw, body)
+    } else if raw == "|request" {
+        return Err(refused(index, "Unsupported", BODY_MESSAGE));
+    } else {
+        reducer.feed(raw)
+    };
+    result.map_err(|fail| fail_record(index, &fail, Some(raw)))
+}
+
+/// The records the reference driver gives for `seat`'s `lines` and own `team`.
+#[must_use]
+pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) -> Vec<Record> {
+    let mut reducer = match make_reducer(seat, team, vocab) {
         Ok(reducer) => reducer,
-        Err(fail) => return vec![fail_record(0, &fail, None)],
+        Err(record) => return vec![record],
     };
     let mut out = Vec::new();
     for (index, raw) in lines.iter().enumerate() {
-        if let Some(why) = line_outside_subset(raw) {
-            out.push(refused(index, "Unsupported", why));
-            return out;
-        }
-        let result = if let Some(body) = raw.strip_prefix("|request|") {
-            feed_request(&mut reducer, seat, raw, body)
-        } else if raw == "|request" {
-            out.push(refused(index, "Unsupported", BODY_MESSAGE));
-            return out;
-        } else {
-            reducer.feed(raw)
-        };
-        if let Err(fail) = result {
-            out.push(fail_record(index, &fail, Some(raw)));
+        if let Err(record) = feed_line(&mut reducer, seat, index, raw) {
+            out.push(record);
             return out;
         }
         if raw.starts_with("|request|") {
@@ -944,6 +967,14 @@ impl ReducerData {
         Ok(ReducerData {
             vocab: OwnedVocab::new(&engine, history)?,
         })
+    }
+
+    /// Run `f` with the borrowed vocabulary the reducer reads.
+    ///
+    /// # Errors
+    /// The history data is malformed.
+    pub fn with_vocab<R>(&self, f: impl FnOnce(&Vocab<'_>) -> R) -> Result<R, String> {
+        self.vocab.with(f)
     }
 
     /// The records for one channel of a battle file.

@@ -23,6 +23,9 @@ pub enum Field {
     Pp,
     Tags,
     Number,
+    Candidates,
+    Actives,
+    Buffer,
 }
 
 impl Field {
@@ -48,6 +51,9 @@ impl Field {
             Field::Pp => "pp",
             Field::Tags => "tags",
             Field::Number => "number",
+            Field::Candidates => "candidates",
+            Field::Actives => "actives",
+            Field::Buffer => "buffer",
         }
     }
 }
@@ -105,6 +111,9 @@ mod tests {
             Field::Pp,
             Field::Tags,
             Field::Number,
+            Field::Candidates,
+            Field::Actives,
+            Field::Buffer,
         ]
         .map(Field::name);
         assert_eq!(
@@ -127,7 +136,10 @@ mod tests {
                 "stats",
                 "pp",
                 "tags",
-                "number"
+                "number",
+                "candidates",
+                "actives",
+                "buffer"
             ]
         );
     }
