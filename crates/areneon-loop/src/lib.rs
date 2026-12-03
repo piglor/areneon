@@ -13,6 +13,7 @@ pub mod damage_aware;
 pub mod engine;
 pub mod fake;
 pub mod json;
+pub mod native_port;
 pub mod plan;
 pub mod policy;
 pub mod policy_id;
