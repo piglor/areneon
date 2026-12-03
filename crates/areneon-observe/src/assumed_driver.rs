@@ -108,6 +108,10 @@ pub struct AssumedTables {
     stat_points: [i64; 6],
 }
 
+fn named(t: &Table) -> Vec<Named<'_>> {
+    t.iter().map(|(id, name)| Named { id, name }).collect()
+}
+
 fn text(value: &Value, what: &str) -> Result<String, AssumedError> {
     value
         .as_str()
@@ -251,9 +255,6 @@ impl AssumedTables {
                 moves,
             })
             .collect();
-        let named = |t: &Table| -> Vec<Named<'_>> {
-            t.iter().map(|(id, name)| Named { id, name }).collect()
-        };
         let (species, abilities, moves, items, natures) = (
             named(&self.species),
             named(&self.abilities),
