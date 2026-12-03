@@ -9,14 +9,14 @@ import { computeRatios, renderRatios, type Run } from "../../src/throughput/rati
 const SAMPLE = JSON.parse(readFileSync(new URL("../../../../fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", import.meta.url), "utf8")) as ThroughputRecord;
 
 /** A valid record of the sample with the numbers the ratios read; the arm id is the one the ratios key on. */
-const run = (arm: string, id: string, cpuMs: number, decisions: number, play: LoopPlay | null = null, extra: { valid?: boolean; commit?: string } = {}): Run => ({
+const run = (arm: string, id: string, cpuMs: number, decisions: number, play: LoopPlay | null = null, extra: { valid?: boolean; commit?: string; workerMs?: number; params?: number } = {}): Run => ({
   record: {
     ...SAMPLE,
     run_id: id,
     valid: extra.valid ?? true,
     code: { ...SAMPLE.code, commit: extra.commit ?? SAMPLE.code.commit },
-    report: { ...SAMPLE.report, arm: { ...SAMPLE.report.arm, id: arm }, counts: { ...SAMPLE.report.counts, decisions } },
-    cpu: { ...SAMPLE.cpu, total_ms: cpuMs },
+    report: { ...SAMPLE.report, arm: { ...SAMPLE.report.arm, id: arm, parameters: [{ name: "policy_workers", value: extra.params ?? 1 }, { name: "game_processes", value: 1 }] }, counts: { ...SAMPLE.report.counts, decisions } },
+    cpu: { ...SAMPLE.cpu, total_ms: cpuMs, by_role: [{ role: "game_process", processes: 1, cpu_ms: cpuMs - (extra.workerMs ?? 0), peak_rss_bytes: 1 }, ...(extra.workerMs === undefined ? [] : [{ role: "policy_worker", processes: 1, cpu_ms: extra.workerMs, peak_rss_bytes: 1 }])] },
     rates: { ...SAMPLE.rates, decisions_per_core_hour: Math.floor((decisions * 3_600_000) / cpuMs) },
   },
   play,
@@ -76,10 +76,32 @@ describe("renderRatios", () => {
   it("states both ratios, the routed share, the shadow result and the attribution's one assumption", () => {
     const text = renderRatios(computeRatios([run("showdown", "sd1", 100_000, 1000), run("native-loop", "nat1", 40_000, 1000, play())]));
     expect(text).toContain("2.50x (90,000 against 36,000)");
-    expect(text).toContain("| same admitted pool, attributed (see below), median over native runs | 8.00x |");
+    expect(text).toContain("| same admitted pool, ATTRIBUTED upward-biased estimate (see below), median over native runs | 8.00x |");
     expect(text).toContain("Routed to Showdown, share of the plan's games (ppm): 200,000.");
     expect(text).toContain("Shadow replays (games, divergences) per native run: 1/0.");
     expect(text).toContain("same CPU per decision wherever it runs");
+    expect(text).toContain("ONLY measured number");
     expect(renderRatios(computeRatios([]))).toContain("n/a");
+  });
+});
+
+describe("the attribution's prices and the refusals", () => {
+  it("prices shadow-replay decisions at Showdown's CPU per decision without the policy worker, routed ones at the full price", () => {
+    // Showdown: 100,000 ms for 1000 decisions, 40,000 of it the policy worker: 100 ms per decision, 60 ms without the worker.
+    const report = computeRatios([run("showdown", "sd1", 100_000, 1000, null, { workerMs: 40_000 }), run("native-loop", "nat1", 40_000, 1000, play())]);
+    // 200 routed x 100 ms + 100 shadow x 60 ms = 26,000 ms; 14,000 ms are left for the 800 native decisions, which Showdown prices at 80,000 ms.
+    expect(report.same_pool[0]).toMatchObject({ attributed_native_cpu_ms: 14_000, ratio_permille: 5714 });
+  });
+
+  it("refuses a native run whose sidecar disagrees with its record on the decisions", () => {
+    const wrong = { ...play(), decisions: 999 };
+    const report = computeRatios([run("showdown", "sd1", 100_000, 1000), run("native-loop", "nat1", 40_000, 1000, wrong)]);
+    expect(report.same_pool).toEqual([]);
+    expect(report.notes.join("\n")).toContain("nat1: REFUSED");
+  });
+
+  it("says when the arms differ in policy workers", () => {
+    const report = computeRatios([run("showdown", "sd1", 100_000, 1000), run("native-loop", "nat1", 40_000, 1000, play(), { params: 2 })]);
+    expect(report.notes).toContain("NOT COMPARABLE: the arms differ in policy_workers");
   });
 });

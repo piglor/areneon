@@ -55,11 +55,11 @@ describe("run --arm ma", () => {
     expect(run.code).toBe(0);
     expect(readdirSync(out).sort()).toEqual(["ma-nat-r1", "ma-nat-r2", "ma-sd-r1", "ma-sd-r2"]); // the standing file is removed at the end
     const order = run.out.split("\n").filter((line) => /^ma-(sd|nat)-r\d: VALID/.test(line)).map((line) => line.split(":")[0]);
-    expect(order).toEqual(["ma-sd-r1", "ma-nat-r1", "ma-sd-r2", "ma-nat-r2"]);
+    expect(order).toEqual(["ma-sd-r1", "ma-nat-r1", "ma-nat-r2", "ma-sd-r2"]); // the order alternates per round
     const nat = readThroughputRecord(JSON.parse(readFileSync(join(out, "ma-nat-r1", "record.json"), "utf8")) as unknown);
     expect(nat.report.arm.id).toBe("native-loop");
     expect(nat.report.arm.parameters).toContainEqual({ name: "native_threads", value: 4 });
-    expect(nat.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 2000 });
+    expect(nat.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 122 });
     expect(nat.cpu.by_role.map((r) => r.role)).toContain("native_server"); // the engine's child process is in the tree's CPU
     const sd = readThroughputRecord(JSON.parse(readFileSync(join(out, "ma-sd-r1", "record.json"), "utf8")) as unknown);
     expect(sd.report.arm.id).toBe("showdown");
@@ -77,6 +77,21 @@ describe("run --arm ma", () => {
     expect(ratios.out).toContain("Native loop play against Showdown loop play");
     expect(ratios.out).toContain("Routed to Showdown, share of the plan's games (ppm): 166,666, 166,666.");
     expect(ratios.out).toContain("Shadow replays (games, divergences) per native run: 2/0, 2/0.");
+  });
+
+  it("records a native run whose shadow check saw a difference as void, and still writes the sidecar", async () => {
+    const { out, base } = project();
+    process.env.FAKE_DIVERGENCES = "1";
+    try {
+      const run = await cli(base("native-loop"));
+      expect(run.code).toBe(1);
+      expect(run.out).toContain("ma-nat-r1: VOID");
+    } finally {
+      delete process.env.FAKE_DIVERGENCES;
+    }
+    const record = readThroughputRecord(JSON.parse(readFileSync(join(out, "ma-nat-r1", "record.json"), "utf8")) as unknown);
+    expect(record.valid).toBe(false);
+    expect(readLoopPlay(join(out, "ma-nat-r1"))?.native?.divergences).toBe(1);
   });
 
   it("measures the native loop alone with `--arm native-loop`", async () => {
@@ -108,6 +123,7 @@ describe("run --arm ma", () => {
     expect(await bad(["--native-threads", "0"])).toContain("--native-threads");
     expect(await bad(["--native-writers", "x"])).toContain("--native-writers");
     expect(await bad(["--game-processes", "4,6"])).toContain("--game-processes");
+    expect(await bad(["--game-processes", "2"])).toContain("--game-processes must be 1");
     expect(await bad([], ["--ninjask-python"])).toContain("native module is not named");
     expect(await bad([], [], "fails")).toContain("cannot build the native standing: the ledger is not the one the config names");
   });

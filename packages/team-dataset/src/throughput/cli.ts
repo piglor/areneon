@@ -177,6 +177,7 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, 
     throw new UsageError(`cannot build the native standing: ${(error as Error).message.split("\n")[0]}`);
   }
   const gameProcesses = integer("game-processes", values["game-processes"], 1, 1, 64);
+  if (gameProcesses !== 1) throw new UsageError("--game-processes must be 1: a native generation is played by one game process, and the Showdown arm must match it");
   const runs: Setup["runs"] = [];
   const native = (id: string) => {
     const dir = join(outDir, id, "arm");
@@ -187,12 +188,12 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, 
     }
   };
   for (let round = 1; round <= repeats; round++) {
-    if (kind === "ma") {
-      const id = `${runId}-sd-r${round}`;
-      runs.push({ id, arm: showdownArm({ ...common, ...resolved, gameProcesses, outDir: join(outDir, id, "arm") }) });
-    }
-    const id = `${runId}-nat-r${round}`;
-    runs.push({ id, arm: native(id) });
+    const nat = { id: `${runId}-nat-r${round}`, arm: native(`${runId}-nat-r${round}`) };
+    const sdId = `${runId}-sd-r${round}`;
+    const sd = { id: sdId, arm: showdownArm({ ...common, ...resolved, gameProcesses, outDir: join(outDir, sdId, "arm") }) };
+    // alternate the order per round (Showdown first in round 1, native first in round 2, ...) so a drift of the machine does not favour one arm
+    if (kind === "ma") runs.push(...(round % 2 === 1 ? [sd, nat] : [nat, sd]));
+    else runs.push(nat);
   }
   return { runs };
 }

@@ -93,6 +93,15 @@ describe("nativeLoopArm: the report", () => {
   });
 });
 
+describe("nativeLoopArm: the decisions", () => {
+  it("is void when the Episodes (routed-id ones included) do not add up to the training set's decisions", async () => {
+    const dir = tempDir();
+    const context = finished(dir, clean);
+    writeFileSync(join(dir, "arm.out"), `${JSON.stringify({ generation: 1, run_config_hash: JSON.parse(readFileSync(join(dir, "arm", "league-run.json"), "utf8")).run_config_hash, training_set_hash: "d".repeat(64), examples: 7 })}\n`);
+    await expect(nativeLoopArm(options(dir)).collect({ ...context, exitCode: 0, wallMs: 1 })).rejects.toThrow("disagree on the number of decisions");
+  });
+});
+
 describe("prepareStanding", () => {
   const request = { python: "/venv/bin/python", repoRoot: "/repo", config: "/c.json", engineData: "/e.json", ledger: "/l.jsonl", runDir: "/run", generation: 2, statePath: "/s.json", threads: 6, writers: null };
 
@@ -131,7 +140,7 @@ describe("the accounting of the arm's whole tree", () => {
     expect(Object.keys(roles).sort()).toEqual(["native_server", "node"]); // the stand-in is not named play-generation.ts, so the harness calls it by its program
     expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(150);
     expect(record.cpu.total_ms).toBeGreaterThanOrEqual(300); // the game process's 150 ms and the server's 200 ms
-    expect(record.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 2000 });
+    expect(record.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 122 });
     const sidecar = readLoopPlay(outDir);
     expect(sidecar?.per_game.reduce((n, g) => n + g.decisions, 0)).toBe(122);
   });

@@ -158,13 +158,18 @@ export function collectLoop(options: ShowdownArmOptions, description: ArmDescrip
   const ids = native === undefined ? [options.policyId] : [options.policyId, native.routedPolicyId];
   if (native === undefined) {
     // The Showdown arm's sidecar is for the ratios: a play whose Episodes cannot be read still has its figure.
+    let built: ReturnType<typeof buildLoopPlay> | null = null;
     try {
-      writeLoopPlay(context.runDir, buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: null }));
+      built = buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: null });
+      writeLoopPlay(context.runDir, built);
     } catch {
       // no sidecar: `ratios` will say the run has none
     }
+    if (built !== null && built.decisions !== summary.examples) throw new Error("loop-play.json and the play's training set disagree on the number of decisions");
   } else {
-    writeLoopPlay(context.runDir, buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: nativeSummary }));
+    const built = buildLoopPlay({ arm: description.arm.id, outDir: options.outDir, ownIds: ids, summary: nativeSummary });
+    writeLoopPlay(context.runDir, built);
+    if (built.decisions !== summary.examples) throw new Error("loop-play.json (routed-id Episodes included) and the play's training set disagree on the number of decisions: the run is void");
     const s = nativeSummary as { aborted?: unknown; attempts?: unknown; native?: { divergences?: unknown } } | null;
     if (s === null || s.aborted === true || !Array.isArray(s.attempts) || s.attempts.length !== 1) throw new Error("the native generation did not commit its first attempt: the run is void");
     if (s.native?.divergences !== 0) throw new Error("the shadow check saw a difference: the run is void");

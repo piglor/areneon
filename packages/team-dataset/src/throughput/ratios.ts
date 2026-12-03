@@ -62,11 +62,26 @@ export function computeRatios(runs: readonly Run[]): RatioReport {
   }
   // Showdown's measured CPU per decision (thousandths of a ms), the price of a decision outside the native engine.
   const perDecision = medianInt(showdown.filter((run) => run.record.report.counts.decisions > 0).map((run) => Math.floor((run.record.cpu.total_ms * 1000) / run.record.report.counts.decisions)));
+  // The shadow replays re-play recorded choices on Showdown: no policy worker runs for them, so they are priced without that role's CPU.
+  const perDecisionNoWorker = medianInt(
+    showdown.filter((run) => run.record.report.counts.decisions > 0).map((run) => {
+      const worker = run.record.cpu.by_role.filter((r) => r.role === "policy_worker").reduce((n, r) => n + r.cpu_ms, 0);
+      return Math.floor(((run.record.cpu.total_ms - worker) * 1000) / run.record.report.counts.decisions);
+    }),
+  );
   const same_pool: SamePool[] = [];
   const routed_share_ppm: number[] = [];
   const shadow: RatioReport["shadow"] = [];
+  const param = (r: Run, name: string): string => String(r.record.report.arm.parameters.find((p) => p.name === name)?.value ?? "none");
+  for (const name of ["policy_workers", "game_processes"]) {
+    if (identity([...showdown, ...native], (r) => param(r, name)).length > 1) notes.push(`NOT COMPARABLE: the arms differ in ${name}`);
+  }
   for (const run of native) {
     const play = run.play;
+    if (play !== null && play.decisions !== run.record.report.counts.decisions) {
+      notes.push(`${run.record.run_id}: REFUSED: loop-play.json holds ${play.decisions} decisions and the record ${run.record.report.counts.decisions}`);
+      continue;
+    }
     if (play === null || play.native === null) {
       notes.push(`${run.record.run_id}: no ${"loop-play.json"} beside the record: no same-pool figure`);
       continue;
@@ -77,11 +92,11 @@ export function computeRatios(runs: readonly Run[]): RatioReport {
     const routedDecisions = play.per_game.filter((g) => g.engine !== "native").reduce((n, g) => n + g.decisions, 0);
     const shadowEstimate = play.native.native_games === 0 ? 0 : Math.round((play.native.shadow_games * nativeDecisions) / play.native.native_games);
     const empty = { native_games: play.native.native_games, native_decisions: nativeDecisions, routed_decisions: routedDecisions, shadow_decisions_estimate: shadowEstimate };
-    if (perDecision === null || nativeDecisions === 0) {
+    if (perDecision === null || perDecisionNoWorker === null || nativeDecisions === 0) {
       same_pool.push({ ...empty, ratio_permille: null, reason: perDecision === null ? "no valid Showdown run" : "the arm played no decision natively", attributed_native_cpu_ms: 0 });
       continue;
     }
-    const attributed = run.record.cpu.total_ms - Math.round(((routedDecisions + shadowEstimate) * perDecision) / 1000);
+    const attributed = run.record.cpu.total_ms - Math.round((routedDecisions * perDecision + shadowEstimate * perDecisionNoWorker) / 1000);
     if (attributed <= 0) {
       same_pool.push({ ...empty, ratio_permille: null, reason: "the CPU attributed to the routed games and shadow replays exceeds the arm's", attributed_native_cpu_ms: attributed });
       continue;
@@ -112,12 +127,12 @@ export function renderRatios(report: RatioReport): string {
   lines.push(`Valid runs: Showdown ${report.runs_showdown}, native ${report.runs_native}.`, "");
   lines.push("| ratio | value |", "| --- | --- |");
   lines.push(`| effective, full plan (routed games and shadow replays included), decisions per host-core-hour, medians | ${x(report.effective_permille)} (${num(report.native_rate_median)} against ${num(report.showdown_rate_median)}) |`);
-  lines.push(`| same admitted pool, attributed (see below), median over native runs | ${x(report.same_pool_median_permille)} |`);
+  lines.push(`| same admitted pool, ATTRIBUTED upward-biased estimate (see below), median over native runs | ${x(report.same_pool_median_permille)} |`);
   lines.push("", "## Native runs", "", "| run | native games | native decisions | routed decisions | shadow decisions (est.) | attributed native CPU ms | same-pool ratio |", "| --- | --- | --- | --- | --- | --- | --- |");
   report.same_pool.forEach((s, i) => lines.push(`| ${i + 1} | ${s.native_games} | ${num(s.native_decisions)} | ${num(s.routed_decisions)} | ${num(s.shadow_decisions_estimate)} | ${num(s.attributed_native_cpu_ms)} | ${s.ratio_permille === null ? `n/a (${s.reason})` : x(s.ratio_permille)} |`));
   lines.push("", `Routed to Showdown, share of the plan's games (ppm): ${report.routed_share_ppm.map(num).join(", ") || "n/a"}.`);
   lines.push(`Shadow replays (games, divergences) per native run: ${report.shadow.map((s) => `${s.games}/${s.divergences}`).join(", ") || "n/a"}. A divergence voids a run, so none appears in a valid one.`);
-  lines.push("", "The effective ratio is measured: both arms' host CPU is the whole process tree's. The same-pool ratio is attributed: the harness measures a process tree, not a game, so the Showdown arm's CPU per decision" + (report.showdown_cpu_ms_per_decision_milli === null ? "" : ` (${(report.showdown_cpu_ms_per_decision_milli / 1000).toFixed(3)} ms)`) + " prices the routed games and the shadow replays inside the native arm, and the rest of its CPU is taken as the native games'. It assumes Showdown costs the same CPU per decision wherever it runs.");
+  lines.push("", "The effective ratio is the ONLY measured number: both arms' host CPU is the whole process tree's. The same-pool ratio is an attributed, upward-biased estimate: the harness measures a process tree, not a game, so Showdown's CPU per decision" + (report.showdown_cpu_ms_per_decision_milli === null ? "" : ` (${(report.showdown_cpu_ms_per_decision_milli / 1000).toFixed(3)} ms)`) + " prices what the native arm spent on Showdown and the rest of its CPU is taken as the native games'. Routed decisions are priced at Showdown's full CPU per decision; shadow-replay decisions at its CPU per decision without the policy-worker role (a replay asks no policy). The number of shadow decisions is ESTIMATED as the shadow games times the native games' mean length (loop-play.json does not name the shadowed games). It assumes Showdown costs the same CPU per decision wherever it runs.");
   if (report.notes.length > 0) lines.push("", ...report.notes.map((n) => `Note: ${n}.`));
   return `${lines.join("\n")}\n`;
 }
