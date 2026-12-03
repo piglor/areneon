@@ -2193,91 +2193,91 @@ mod tests {
     #[test]
     fn a_full_list_refuses_and_never_truncates_in_every_list_of_the_state() {
         big(|| {
-        let v = vocab(true, false);
-        // volatiles (16)
-        let input = lines((1..=17).map(|n| format!("|-start|p2a: O|v{n:02}")));
-        assert_cap(&v, &input, Field::Volatiles);
-        assert!(fails(&v, &input[..16]).is_none());
-        // derived suffixes (4 conditions), each start also a volatile
-        let input = lines(
-            ["da1", "db1", "dc1", "dd1", "de1"]
-                .iter()
-                .map(|id| format!("|-start|p2a: O|{id}")),
-        );
-        assert_cap(&v, &input, Field::Derived);
-        // revealed moves (8)
-        let input = lines((1..=9).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
-        assert_cap(&v, &input, Field::Moves);
-        // types of a type change (4)
-        let input = lines(["|-start|p2a: O|typechange|fire/grass/ice/rock/water".to_owned()]);
-        assert_cap(&v, &input, Field::Volatiles);
-        // side conditions (16) and their start turns
-        let input = lines((1..=17).map(|n| format!("|-sidestart|p1: Al|move: m{n:02}")));
-        assert_cap(&v, &input, Field::SideConditions);
-        // field conditions (8)
-        let input = lines((1..=9).map(|n| format!("|-fieldstart|move: m{n:02}")));
-        assert_cap(&v, &input, Field::FieldConditions);
-        // the side-condition stalling moves of a turn (8 per game)
-        let input = lines((1..=9).map(|n| format!("|-singleturn|p1a: P0|move: qg{n:02}")));
-        assert_cap(&v, &input, Field::Flags);
-        // opponent roster (12)
-        let mut reducer = start(&v);
-        let mut got = None;
-        for _ in 0..12 {
-            if let Err(fail) = reducer.feed("|poke|p2|b, L50") {
-                got = Some(fail);
+            let v = vocab(true, false);
+            // volatiles (16)
+            let input = lines((1..=17).map(|n| format!("|-start|p2a: O|v{n:02}")));
+            assert_cap(&v, &input, Field::Volatiles);
+            assert!(fails(&v, &input[..16]).is_none());
+            // derived suffixes (4 conditions), each start also a volatile
+            let input = lines(
+                ["da1", "db1", "dc1", "dd1", "de1"]
+                    .iter()
+                    .map(|id| format!("|-start|p2a: O|{id}")),
+            );
+            assert_cap(&v, &input, Field::Derived);
+            // revealed moves (8)
+            let input = lines((1..=9).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
+            assert_cap(&v, &input, Field::Moves);
+            // types of a type change (4)
+            let input = lines(["|-start|p2a: O|typechange|fire/grass/ice/rock/water".to_owned()]);
+            assert_cap(&v, &input, Field::Volatiles);
+            // side conditions (16) and their start turns
+            let input = lines((1..=17).map(|n| format!("|-sidestart|p1: Al|move: m{n:02}")));
+            assert_cap(&v, &input, Field::SideConditions);
+            // field conditions (8)
+            let input = lines((1..=9).map(|n| format!("|-fieldstart|move: m{n:02}")));
+            assert_cap(&v, &input, Field::FieldConditions);
+            // the side-condition stalling moves of a turn (8 per game)
+            let input = lines((1..=9).map(|n| format!("|-singleturn|p1a: P0|move: qg{n:02}")));
+            assert_cap(&v, &input, Field::Flags);
+            // opponent roster (12)
+            let mut reducer = start(&v);
+            let mut got = None;
+            for _ in 0..12 {
+                if let Err(fail) = reducer.feed("|poke|p2|b, L50") {
+                    got = Some(fail);
+                }
             }
-        }
-        assert!(matches!(got, Some(Fail::Cap(Field::Roster))));
+            assert!(matches!(got, Some(Fail::Cap(Field::Roster))));
         });
     }
 
     #[test]
     fn a_text_or_a_name_too_long_for_its_slot_refuses_as_an_overflow() {
         big(|| {
-        let v = vocab(true, false);
-        let long = "x".repeat(200);
-        for line in [
-            format!("|player|p1|{long}"),
-            format!("|tier|{long}"),
-            format!("|switch|p2b: {long}|b, L50|100/100"),
-        ] {
-            let (at, got) = fails(&v, &[line]).map_or((9, None), |(a, f)| (a, Some(f)));
-            assert_eq!(at, 0);
-            assert!(matches!(got, Some(Fail::Cap(_))), "{got:?}");
-        }
-        // an id longer than any the engine has
-        let line = format!("|switch|p2b: Q|{}, L50|100/100", "z".repeat(41));
-        assert!(matches!(
-            fails(&v, &[line]),
-            Some((0, Fail::Cap(Field::Id)))
-        ));
-        // a message longer than a refusal holds
-        let line = format!("|-fieldstart|{}", " ".repeat(600));
-        assert!(matches!(
-            fails(&v, &[line]),
-            Some((0, Fail::Cap(Field::Text)))
-        ));
-        // an own team of a name longer than a nickname
-        let mut set = team(1);
-        let name: &'static str = Box::leak("n".repeat(60).into_boxed_str());
-        set[0].name = Some(name);
-        assert!(matches!(
-            Reducer::new("p1", &set, Box::leak(Box::new(v))),
-            Err(Fail::Cap(Field::Nickname))
-        ));
-        // more own Pokemon than the roster holds, and more moves than a set holds
-        assert!(matches!(
-            Reducer::new("p1", &team(13), Box::leak(Box::new(v))),
-            Err(Fail::Cap(Field::Roster))
-        ));
-        let mut set = team(1);
-        let moves: &'static [&'static str] = Box::leak(numbered("m", 9).into_boxed_slice());
-        set[0].moves = Some(moves);
-        assert!(matches!(
-            Reducer::new("p1", &set, Box::leak(Box::new(v))),
-            Err(Fail::Cap(Field::Moves))
-        ));
+            let v = vocab(true, false);
+            let long = "x".repeat(200);
+            for line in [
+                format!("|player|p1|{long}"),
+                format!("|tier|{long}"),
+                format!("|switch|p2b: {long}|b, L50|100/100"),
+            ] {
+                let (at, got) = fails(&v, &[line]).map_or((9, None), |(a, f)| (a, Some(f)));
+                assert_eq!(at, 0);
+                assert!(matches!(got, Some(Fail::Cap(_))), "{got:?}");
+            }
+            // an id longer than any the engine has
+            let line = format!("|switch|p2b: Q|{}, L50|100/100", "z".repeat(41));
+            assert!(matches!(
+                fails(&v, &[line]),
+                Some((0, Fail::Cap(Field::Id)))
+            ));
+            // a message longer than a refusal holds
+            let line = format!("|-fieldstart|{}", " ".repeat(600));
+            assert!(matches!(
+                fails(&v, &[line]),
+                Some((0, Fail::Cap(Field::Text)))
+            ));
+            // an own team of a name longer than a nickname
+            let mut set = team(1);
+            let name: &'static str = Box::leak("n".repeat(60).into_boxed_str());
+            set[0].name = Some(name);
+            assert!(matches!(
+                Reducer::new("p1", &set, Box::leak(Box::new(v))),
+                Err(Fail::Cap(Field::Nickname))
+            ));
+            // more own Pokemon than the roster holds, and more moves than a set holds
+            assert!(matches!(
+                Reducer::new("p1", &team(13), Box::leak(Box::new(v))),
+                Err(Fail::Cap(Field::Roster))
+            ));
+            let mut set = team(1);
+            let moves: &'static [&'static str] = Box::leak(numbered("m", 9).into_boxed_slice());
+            set[0].moves = Some(moves);
+            assert!(matches!(
+                Reducer::new("p1", &set, Box::leak(Box::new(v))),
+                Err(Fail::Cap(Field::Moves))
+            ));
         });
     }
 
@@ -2309,251 +2309,251 @@ mod tests {
     #[test]
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
         big(|| {
-        let v = vocab(true, false);
-        let move_ids = numbered("m", 17);
-        let rows: Vec<ReqMove<'_>> = move_ids
-            .iter()
-            .map(|id| ReqMove {
-                object: true,
+            let v = vocab(true, false);
+            let move_ids = numbered("m", 17);
+            let rows: Vec<ReqMove<'_>> = move_ids
+                .iter()
+                .map(|id| ReqMove {
+                    object: true,
+                    extra: &[],
+                    id: Some(id),
+                    pp: Some(5),
+                    maxpp_numeric: true,
+                })
+                .collect();
+            let run = |input: &RequestInput<'_>| {
+                let mut reducer = start(&v);
+                reducer.feed_request("|request|{}", Ok(input))
+            };
+            // move PP of one Pokemon (16)
+            let entries = [entry(&[], &[])];
+            let active = [ReqActive::Entry {
                 extra: &[],
-                id: Some(id),
-                pp: Some(5),
-                maxpp_numeric: true,
-            })
-            .collect();
-        let run = |input: &RequestInput<'_>| {
-            let mut reducer = start(&v);
-            reducer.feed_request("|request|{}", Ok(input))
-        };
-        // move PP of one Pokemon (16)
-        let entries = [entry(&[], &[])];
-        let active = [ReqActive::Entry {
-            extra: &[],
-            moves: &rows,
-            mega: false,
-        }];
-        assert!(matches!(
-            run(&request_for(&entries, &active)),
-            Err(Fail::Cap(Field::Pp))
-        ));
-        let ok = [ReqActive::Entry {
-            extra: &[],
-            moves: &rows[..16],
-            mega: true,
-        }];
-        assert!(run(&request_for(&entries, &ok)).is_ok());
-        // the stats and the moves an entry lists
-        let stats: Vec<(&str, i64)> = move_ids.iter().take(9).map(|k| (*k, 1)).collect();
-        let entries = [entry(&stats, &[])];
-        assert!(matches!(
-            run(&request_for(&entries, &[])),
-            Err(Fail::Cap(Field::Stats))
-        ));
-        let entries = [entry(&[], &move_ids[..9])];
-        assert!(matches!(
-            run(&request_for(&entries, &[])),
-            Err(Fail::Cap(Field::Moves))
-        ));
-        // more entries than any request lists
-        let entries: Vec<ReqMon<'_>> = (0..17).map(|_| entry(&[], &[])).collect();
-        assert!(matches!(
-            run(&request_for(&entries, &[])),
-            Err(Fail::Cap(Field::Roster))
-        ));
+                moves: &rows,
+                mega: false,
+            }];
+            assert!(matches!(
+                run(&request_for(&entries, &active)),
+                Err(Fail::Cap(Field::Pp))
+            ));
+            let ok = [ReqActive::Entry {
+                extra: &[],
+                moves: &rows[..16],
+                mega: true,
+            }];
+            assert!(run(&request_for(&entries, &ok)).is_ok());
+            // the stats and the moves an entry lists
+            let stats: Vec<(&str, i64)> = move_ids.iter().take(9).map(|k| (*k, 1)).collect();
+            let entries = [entry(&stats, &[])];
+            assert!(matches!(
+                run(&request_for(&entries, &[])),
+                Err(Fail::Cap(Field::Stats))
+            ));
+            let entries = [entry(&[], &move_ids[..9])];
+            assert!(matches!(
+                run(&request_for(&entries, &[])),
+                Err(Fail::Cap(Field::Moves))
+            ));
+            // more entries than any request lists
+            let entries: Vec<ReqMon<'_>> = (0..17).map(|_| entry(&[], &[])).collect();
+            assert!(matches!(
+                run(&request_for(&entries, &[])),
+                Err(Fail::Cap(Field::Roster))
+            ));
         });
     }
 
     #[test]
     fn the_history_overflows_through_the_request_and_the_state_says_so() {
         big(|| {
-        let v = vocab(true, true);
-        let move_ids = numbered("m", 17);
-        let rows = |count: usize| -> Vec<ReqMove<'_>> {
-            move_ids
-                .iter()
-                .take(count)
-                .map(|id| ReqMove {
-                    object: true,
-                    extra: &[],
-                    id: Some(id),
-                    pp: None,
-                    maxpp_numeric: true,
-                })
-                .collect()
-        };
-        let entries = [entry(&[], &[])];
-        // more ids than the request buffer of the history holds (16)
-        let many = rows(17);
-        let active = [ReqActive::Entry {
-            extra: &[],
-            moves: &many,
-            mega: false,
-        }];
-        let mut reducer = start(&v);
-        assert!(matches!(
-            reducer.feed_request("|request|{}", Ok(&request_for(&entries, &active))),
-            Err(Fail::Cap(Field::Moves))
-        ));
-        // nine ids fit the buffer and overflow the history reader, which keeps the failure for the state
-        let nine = rows(9);
-        let active = [ReqActive::Entry {
-            extra: &[],
-            moves: &nine,
-            mega: false,
-        }];
-        let mut reducer = start(&v);
-        reducer
-            .feed_request("|request|{}", Ok(&request_for(&entries, &active)))
-            .unwrap();
-        let mut text = String::new();
-        let mut writer = JsonWriter::new(&mut text);
-        assert_eq!(
-            reducer.write_state(&mut writer),
-            Err(StateError::Cap(Field::Moves))
-        );
+            let v = vocab(true, true);
+            let move_ids = numbered("m", 17);
+            let rows = |count: usize| -> Vec<ReqMove<'_>> {
+                move_ids
+                    .iter()
+                    .take(count)
+                    .map(|id| ReqMove {
+                        object: true,
+                        extra: &[],
+                        id: Some(id),
+                        pp: None,
+                        maxpp_numeric: true,
+                    })
+                    .collect()
+            };
+            let entries = [entry(&[], &[])];
+            // more ids than the request buffer of the history holds (16)
+            let many = rows(17);
+            let active = [ReqActive::Entry {
+                extra: &[],
+                moves: &many,
+                mega: false,
+            }];
+            let mut reducer = start(&v);
+            assert!(matches!(
+                reducer.feed_request("|request|{}", Ok(&request_for(&entries, &active))),
+                Err(Fail::Cap(Field::Moves))
+            ));
+            // nine ids fit the buffer and overflow the history reader, which keeps the failure for the state
+            let nine = rows(9);
+            let active = [ReqActive::Entry {
+                extra: &[],
+                moves: &nine,
+                mega: false,
+            }];
+            let mut reducer = start(&v);
+            reducer
+                .feed_request("|request|{}", Ok(&request_for(&entries, &active)))
+                .unwrap();
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            assert_eq!(
+                reducer.write_state(&mut writer),
+                Err(StateError::Cap(Field::Moves))
+            );
         });
     }
 
     #[test]
     fn the_state_names_the_history_it_has_or_leaves_the_key_out() {
         big(|| {
-        let with = start(&vocab(true, true));
-        let mut text = String::new();
-        let mut writer = JsonWriter::new(&mut text);
-        with.write_state(&mut writer).unwrap();
-        writer.finish().unwrap();
-        assert!(text.contains("\"history\":{"), "{text}");
-        let without = start(&vocab(true, false));
-        let mut text = String::new();
-        let mut writer = JsonWriter::new(&mut text);
-        without.write_state(&mut writer).unwrap();
-        writer.finish().unwrap();
-        assert!(!text.contains("history"), "{text}");
-        // a refusal of the history is the state's `refused` code
-        let mut stalled = start(&vocab(true, true));
-        stalled.feed("|move|p2a: O|protect|p2a: O").unwrap();
-        let mut text = String::new();
-        let mut writer = JsonWriter::new(&mut text);
-        stalled.write_state(&mut writer).unwrap();
-        writer.finish().unwrap();
-        assert!(
-            text.contains("\"history\":{\"refused\":\"stall_unresolved\"}"),
-            "{text}"
-        );
+            let with = start(&vocab(true, true));
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            with.write_state(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert!(text.contains("\"history\":{"), "{text}");
+            let without = start(&vocab(true, false));
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            without.write_state(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert!(!text.contains("history"), "{text}");
+            // a refusal of the history is the state's `refused` code
+            let mut stalled = start(&vocab(true, true));
+            stalled.feed("|move|p2a: O|protect|p2a: O").unwrap();
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            stalled.write_state(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert!(
+                text.contains("\"history\":{\"refused\":\"stall_unresolved\"}"),
+                "{text}"
+            );
         });
     }
 
     #[test]
     fn a_construction_refuses_in_the_reference_order() {
         big(|| {
-        let v: &'static Vocab<'static> = Box::leak(Box::new(vocab(true, false)));
-        let refuse_of = |result: Res<Reducer<'static>>| match result {
-            Err(Fail::Refuse(class, message)) => (class, message.as_str().to_owned()),
-            other => panic!("{other:?}"),
-        };
-        let (class, message) = refuse_of(Reducer::new("p3", &team(1), v));
-        assert_eq!(
-            (class, message.as_str()),
-            (Class::Malformed, "unsupported player 'p3'")
-        );
-        for (key, edit) in [
-            (
-                "species",
-                (|s: &mut TeamSet<'static>| s.species = None) as fn(&mut _),
-            ),
-            ("name", |s| s.name = None),
-            ("item", |s| s.item = None),
-            ("ability", |s| s.ability = None),
-            ("moves", |s| s.moves = None),
-            ("level", |s| s.level = None),
-            ("gender", |s| s.gender = None),
-        ] {
-            let mut set = team(1);
-            edit(&mut set[0]);
+            let v: &'static Vocab<'static> = Box::leak(Box::new(vocab(true, false)));
+            let refuse_of = |result: Res<Reducer<'static>>| match result {
+                Err(Fail::Refuse(class, message)) => (class, message.as_str().to_owned()),
+                other => panic!("{other:?}"),
+            };
+            let (class, message) = refuse_of(Reducer::new("p3", &team(1), v));
+            assert_eq!(
+                (class, message.as_str()),
+                (Class::Malformed, "unsupported player 'p3'")
+            );
+            for (key, edit) in [
+                (
+                    "species",
+                    (|s: &mut TeamSet<'static>| s.species = None) as fn(&mut _),
+                ),
+                ("name", |s| s.name = None),
+                ("item", |s| s.item = None),
+                ("ability", |s| s.ability = None),
+                ("moves", |s| s.moves = None),
+                ("level", |s| s.level = None),
+                ("gender", |s| s.gender = None),
+            ] {
+                let mut set = team(1);
+                edit(&mut set[0]);
+                let (_, message) = refuse_of(Reducer::new("p1", &set, v));
+                assert_eq!(message, format!("own team set lacks '{key}'"));
+            }
+            let mut set = team(2);
+            set[1].name = set[0].name;
             let (_, message) = refuse_of(Reducer::new("p1", &set, v));
-            assert_eq!(message, format!("own team set lacks '{key}'"));
-        }
-        let mut set = team(2);
-        set[1].name = set[0].name;
-        let (_, message) = refuse_of(Reducer::new("p1", &set, v));
-        assert!(message.starts_with("own team has two Pokemon"));
-        let mut set = team(1);
-        set[0].species = Some("nobody");
-        let (class, _) = refuse_of(Reducer::new("p1", &set, v));
-        assert_eq!(class, Class::Vocabulary);
-        // an empty nickname is the species, an empty item is none, an empty gender is none
-        let mut set = team(1);
-        set[0].name = Some("");
-        set[0].item = Some("");
-        set[0].gender = Some("");
-        let reducer = Reducer::new("p1", &set, v).unwrap();
-        let mut text = String::new();
-        let mut writer = JsonWriter::new(&mut text);
-        reducer.write_state(&mut writer).unwrap();
-        writer.finish().unwrap();
-        assert!(text.contains("\"name\":\"a\""), "{text}");
+            assert!(message.starts_with("own team has two Pokemon"));
+            let mut set = team(1);
+            set[0].species = Some("nobody");
+            let (class, _) = refuse_of(Reducer::new("p1", &set, v));
+            assert_eq!(class, Class::Vocabulary);
+            // an empty nickname is the species, an empty item is none, an empty gender is none
+            let mut set = team(1);
+            set[0].name = Some("");
+            set[0].item = Some("");
+            set[0].gender = Some("");
+            let reducer = Reducer::new("p1", &set, v).unwrap();
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            reducer.write_state(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert!(text.contains("\"name\":\"a\""), "{text}");
         });
     }
 
     #[test]
     fn the_machinery_this_slice_leaves_out_is_an_explicit_refusal() {
         big(|| {
-        let v = vocab(true, false);
-        for line in ["|replace|p2a: O|b, L50", "|showteam|p2|x", "|faint|p2a: O"] {
-            let got = fails(&v, &[line.to_owned()]);
-            if line == "|faint|p2a: O" {
-                assert!(got.is_none());
-            } else {
-                assert!(
-                    matches!(got, Some((0, Fail::Unsupported(DEFERRED)))),
-                    "{line}"
-                );
+            let v = vocab(true, false);
+            for line in ["|replace|p2a: O|b, L50", "|showteam|p2|x", "|faint|p2a: O"] {
+                let got = fails(&v, &[line.to_owned()]);
+                if line == "|faint|p2a: O" {
+                    assert!(got.is_none());
+                } else {
+                    assert!(
+                        matches!(got, Some((0, Fail::Unsupported(DEFERRED)))),
+                        "{line}"
+                    );
+                }
             }
-        }
-        // a fainted opponent shown again, and a Pokemon shown in a second position
-        let got = fails(
-            &v,
-            &[
-                "|faint|p2a: O".to_owned(),
-                "|switch|p2a: O|b, L50|100/100".to_owned(),
-            ],
-        );
-        assert!(matches!(got, Some((1, Fail::Unsupported(DEFERRED)))));
-        let got = fails(&v, &["|switch|p1b: P0|a, L50, F|100/100".to_owned()]);
-        assert!(matches!(got, Some((0, Fail::Unsupported(DEFERRED)))));
-        // a request line goes through its own entry point; a swap to a position `chr` cannot take crashes
-        let got = fails(&v, &["|request|{}".to_owned()]);
-        assert!(matches!(got, Some((0, Fail::Unsupported(REQUEST_PATH)))));
-        let got = fails(&v, &["|swap|p1a: P0|99999999".to_owned()]);
-        assert!(matches!(got, Some((0, Fail::Unsupported(CRASH)))));
-        // an own Pokemon whose disguise a request settles
-        let mut reducer = start(&v);
-        let mut input = entry(&[], &[]);
-        input.ability = Some("illusion");
-        input.ident = "p1: P1";
-        let entries = [input];
-        let got = reducer.feed_request("|request|{}", Ok(&request_for(&entries, &[])));
-        assert!(matches!(got, Err(Fail::Unsupported(DEFERRED))), "{got:?}");
+            // a fainted opponent shown again, and a Pokemon shown in a second position
+            let got = fails(
+                &v,
+                &[
+                    "|faint|p2a: O".to_owned(),
+                    "|switch|p2a: O|b, L50|100/100".to_owned(),
+                ],
+            );
+            assert!(matches!(got, Some((1, Fail::Unsupported(DEFERRED)))));
+            let got = fails(&v, &["|switch|p1b: P0|a, L50, F|100/100".to_owned()]);
+            assert!(matches!(got, Some((0, Fail::Unsupported(DEFERRED)))));
+            // a request line goes through its own entry point; a swap to a position `chr` cannot take crashes
+            let got = fails(&v, &["|request|{}".to_owned()]);
+            assert!(matches!(got, Some((0, Fail::Unsupported(REQUEST_PATH)))));
+            let got = fails(&v, &["|swap|p1a: P0|99999999".to_owned()]);
+            assert!(matches!(got, Some((0, Fail::Unsupported(CRASH)))));
+            // an own Pokemon whose disguise a request settles
+            let mut reducer = start(&v);
+            let mut input = entry(&[], &[]);
+            input.ability = Some("illusion");
+            input.ident = "p1: P1";
+            let entries = [input];
+            let got = reducer.feed_request("|request|{}", Ok(&request_for(&entries, &[])));
+            assert!(matches!(got, Err(Fail::Unsupported(DEFERRED))), "{got:?}");
         });
     }
 
     #[test]
     fn the_stall_table_and_the_condition_table_are_checked_when_a_line_needs_them() {
         big(|| {
-        let mut v = vocab(true, false);
-        v.stall_moves = None;
-        let (class, message) = refused(&v, &["|move|p2a: O|tackle|p1a: P0"]);
-        assert_eq!(class, Class::Vocabulary);
-        assert!(message.starts_with("no stall-moves table"));
-        let mut v = vocab(true, false);
-        v.not_copied = None;
-        let (class, _) = refused(&v, &["|switch|p2a: Q|b, L50|100/100|[from] Baton Pass"]);
-        let _ = class;
-        let v1 = vocab(false, false);
-        assert!(fails(&v1, &["|-start|p2a: O|anythinggoes".to_owned()]).is_none());
-        let (class, message) = refused(&vocab(true, false), &["|-start|p2a: O|nonsense"]);
-        assert_eq!(class, Class::Vocabulary);
-        assert_eq!(message, "unknown volatile 'nonsense'");
+            let mut v = vocab(true, false);
+            v.stall_moves = None;
+            let (class, message) = refused(&v, &["|move|p2a: O|tackle|p1a: P0"]);
+            assert_eq!(class, Class::Vocabulary);
+            assert!(message.starts_with("no stall-moves table"));
+            let mut v = vocab(true, false);
+            v.not_copied = None;
+            let (class, _) = refused(&v, &["|switch|p2a: Q|b, L50|100/100|[from] Baton Pass"]);
+            let _ = class;
+            let v1 = vocab(false, false);
+            assert!(fails(&v1, &["|-start|p2a: O|anythinggoes".to_owned()]).is_none());
+            let (class, message) = refused(&vocab(true, false), &["|-start|p2a: O|nonsense"]);
+            assert_eq!(class, Class::Vocabulary);
+            assert_eq!(message, "unknown volatile 'nonsense'");
         });
     }
 }
