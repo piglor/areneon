@@ -9,6 +9,8 @@
 //! `branches.json` (the same script with `--branches`) records games with faults injected through the actor's own seams, so
 //! the branches the honest corpora never reach are replayed too: refused probe answers, a foe build that fails (a refused
 //! `stats` query, a set that cannot be built), flagged lines and a speed-order tie group.
+//! The tie group is a TypeScript-parity case, not a real probe tie: the honest probe never gave one, so the recorder's probe
+//! seam merges a speed order's groups.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -438,6 +440,7 @@ fn the_fault_injected_games_are_reproduced_too() {
             "the branch record never reaches {wanted}: {seen:?}"
         );
     }
+    // a TypeScript-parity case: the recorded tie groups come from the recorder's probe seam, not from the probe
     assert!(
         tie_groups > 0,
         "the branch record holds no speed-order tie group"
