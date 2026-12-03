@@ -74,6 +74,33 @@ impl<T: Copy + Default, const N: usize> FixedVec<T, N> {
         self.items.get(..self.len).unwrap_or(&[])
     }
 
+    /// The items, mutable.
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        self.items.get_mut(..self.len).unwrap_or(&mut [])
+    }
+
+    /// The item at `index`, mutable.
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.as_mut_slice().get_mut(index)
+    }
+
+    /// Remove every item `gone` is true for, keeping the order of the rest.
+    pub fn remove_where(&mut self, gone: impl Fn(&T) -> bool) {
+        let mut kept = 0;
+        for read in 0..self.len {
+            let Some(item) = self.items.get(read).copied() else {
+                break;
+            };
+            if !gone(&item) {
+                if let Some(slot) = self.items.get_mut(kept) {
+                    *slot = item;
+                }
+                kept += 1;
+            }
+        }
+        self.len = kept;
+    }
+
     /// The item at `index`.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&T> {
@@ -179,6 +206,22 @@ mod tests {
         assert_eq!(v.pop(), None);
         v.push(Field::Moves, 9).unwrap();
         v.clear();
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    fn items_can_be_changed_and_removed_in_place() {
+        let mut v: FixedVec<u8, 4> = FixedVec::new();
+        for n in [1, 2, 3, 4] {
+            v.push(Field::Moves, n).unwrap();
+        }
+        *v.get_mut(1).unwrap() = 9;
+        assert_eq!(v.get_mut(4), None);
+        v.as_mut_slice().swap(0, 3);
+        assert_eq!(v.as_slice(), &[4, 9, 3, 1]);
+        v.remove_where(|n| *n > 3);
+        assert_eq!(v.as_slice(), &[3, 1]);
+        v.remove_where(|_| true);
         assert!(v.is_empty());
     }
 

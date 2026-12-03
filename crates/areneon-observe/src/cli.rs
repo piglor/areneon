@@ -17,7 +17,8 @@ use std::path::Path;
 use areneon_observe_core::View;
 
 use crate::corpus;
-use crate::harness::{self, Driver, StubDriver};
+use crate::harness::{self, Driver};
+use crate::history_driver::RustDriver;
 use crate::identity::{self, Declared, RealGit};
 use crate::references;
 
@@ -171,7 +172,13 @@ fn self_run(
         let jobs = corpus::jobs(&files, &[*view], flags.per_corpus);
         let left = reference(root, *view);
         let report = if flags.rust {
-            harness::run_all(left.as_ref(), &StubDriver, &jobs)
+            match RustDriver::load(root) {
+                Ok(rust) => harness::run_all(left.as_ref(), &rust, &jobs),
+                Err(why) => {
+                    let _ = writeln!(err, "{why}");
+                    return 2;
+                }
+            }
         } else {
             let right = reference(root, *view);
             harness::run_all(left.as_ref(), right.as_ref(), &jobs)

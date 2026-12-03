@@ -20,6 +20,7 @@
 pub mod capacity;
 pub mod error;
 pub mod fixed;
+pub mod history;
 pub mod json;
 pub mod line;
 pub mod player_view;
