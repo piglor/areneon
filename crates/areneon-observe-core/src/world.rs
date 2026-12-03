@@ -27,8 +27,8 @@ use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
 pub use crate::history::SeatError;
 use crate::history::{
-    BOUNDARY, Fail, Id, Name, called_tag, effect_id, ident, js_integer, js_number, key_letter, listed, names_position,
-    sort_by, tag, to_id,
+    BOUNDARY, Fail, Id, Name, called_tag, effect_id, ident, js_integer, js_number, key_letter,
+    listed, names_position, sort_by, tag, to_id,
 };
 use crate::json::{JsonWriter, WriteError};
 use crate::refusal::Refusal;
@@ -151,7 +151,9 @@ struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     fn parse(raw: &'a str) -> Res<Self> {
         let body = raw.strip_prefix('|').ok_or_else(malformed)?;
-        let (kind, rest) = body.split_once('|').map_or((body, None), |(k, r)| (k, Some(r)));
+        let (kind, rest) = body
+            .split_once('|')
+            .map_or((body, None), |(k, r)| (k, Some(r)));
         let mut parsed = Parsed {
             kind,
             args: [None; 4],
@@ -378,7 +380,8 @@ impl From<WriteError> for FactsError {
 
 fn name_of(text: &str) -> Res<Name> {
     let mut name = Name::new();
-    name.write_str(text).map_err(|_| Bad::Cap(Field::Nickname))?;
+    name.write_str(text)
+        .map_err(|_| Bad::Cap(Field::Nickname))?;
     Ok(name)
 }
 
@@ -492,7 +495,8 @@ impl<'a> WorldReader<'a> {
     fn occupant_at(&self, text: Option<&str>) -> Res<(usize, usize)> {
         let found = self.ident_checked(text)?;
         let letter = found.letter.ok_or_else(unattributable)?;
-        self.occupant(found.side, letter).ok_or_else(unattributable)?;
+        self.occupant(found.side, letter)
+            .ok_or_else(unattributable)?;
         Ok((found.side, letter))
     }
 
@@ -603,7 +607,8 @@ impl<'a> WorldReader<'a> {
     fn swap_side_conditions(&mut self) -> Res {
         for id in self.data.swap_side_conditions {
             let mut key = Id::new();
-            key.write_str(id).map_err(|_| Bad::Cap(Field::SideConditions))?;
+            key.write_str(id)
+                .map_err(|_| Bad::Cap(Field::SideConditions))?;
             let one = self.find_condition(0, &key);
             let two = self.find_condition(1, &key);
             for side in 0..2 {
@@ -684,7 +689,11 @@ impl<'a> WorldReader<'a> {
     fn stall_succeeded(&mut self, side: usize, letter: usize) {
         let turn = self.turn;
         if let Some(o) = self.occupant_mut(side, letter) {
-            o.stall_count = if o.stall_turn >= turn - 1 { o.stall_count + 1 } else { 1 };
+            o.stall_count = if o.stall_turn >= turn - 1 {
+                o.stall_count + 1
+            } else {
+                1
+            };
             o.stall_turn = turn;
         }
     }
@@ -752,7 +761,12 @@ impl<'a> WorldReader<'a> {
         let turn = self.turn;
         if let Some(state) = self.sides.get_mut(reference.side) {
             state.total_fainted += 1;
-            match state.faints.as_mut_slice().iter_mut().find(|f| f.turn == turn) {
+            match state
+                .faints
+                .as_mut_slice()
+                .iter_mut()
+                .find(|f| f.turn == turn)
+            {
                 Some(f) => f.count += 1,
                 None => state.faints.push(Field::Roster, Faint { turn, count: 1 })?,
             }
@@ -769,7 +783,10 @@ impl<'a> WorldReader<'a> {
         if mv.is_empty() {
             return Err(malformed());
         }
-        let name = self.occupant(side, letter).map(|o| o.name).unwrap_or_default();
+        let name = self
+            .occupant(side, letter)
+            .map(|o| o.name)
+            .unwrap_or_default();
         self.mover = Some(Source { side, name });
         let from = line.tag("from");
         let turn = self.turn;
@@ -801,14 +818,7 @@ impl<'a> WorldReader<'a> {
                 .find(|u| u.name == name && u.mv == mv)
             {
                 Some(u) => u.count += 1,
-                None => state.uses.push(
-                    Field::Moves,
-                    Use {
-                        name,
-                        mv,
-                        count: 1,
-                    },
-                )?,
+                None => state.uses.push(Field::Moves, Use { name, mv, count: 1 })?,
             }
         }
         if listed(self.data.stall_moves, mv.as_str()) {
@@ -1023,7 +1033,10 @@ impl<'a> WorldReader<'a> {
                 let Some(status) = found.and_then(|at| self.mons.get(at)) else {
                     continue;
                 };
-                if status.status.as_str() == "tox" && status.since < self.blank && status.tick_at < self.blank {
+                if status.status.as_str() == "tox"
+                    && status.since < self.blank
+                    && status.tick_at < self.blank
+                {
                     return Err(Bad::Code(Code::ToxicTickUnobserved));
                 }
             }
@@ -1098,7 +1111,12 @@ impl<'a> WorldReader<'a> {
         let Some(state) = self.sides.get_mut(side) else {
             return Ok(());
         };
-        match state.conditions.as_mut_slice().iter_mut().find(|c| c.id == id) {
+        match state
+            .conditions
+            .as_mut_slice()
+            .iter_mut()
+            .find(|c| c.id == id)
+        {
             Some(known) => known.layers += 1,
             None => state.conditions.push(
                 Field::SideConditions,
@@ -1125,7 +1143,10 @@ impl<'a> WorldReader<'a> {
         }
         if self.pending.is_some() {
             let at = usize::try_from(self.index()).unwrap_or(0);
-            return Err(FactsError::Refused(refusal(Bad::Code(Code::StallUnresolved), at)));
+            return Err(FactsError::Refused(refusal(
+                Bad::Code(Code::StallUnresolved),
+                at,
+            )));
         }
         let opposing = 1 - self.player;
         w.begin_object()?;
@@ -1141,7 +1162,9 @@ impl<'a> WorldReader<'a> {
             id(a).encode_utf16().cmp(id(b).encode_utf16())
         });
         for at in order.iter().take(n) {
-            let Some(f) = self.pseudo.get(*at) else { continue };
+            let Some(f) = self.pseudo.get(*at) else {
+                continue;
+            };
             w.key(f.id.as_str())?;
             w.begin_object()?;
             w.key("after_residual")?;
@@ -1169,7 +1192,11 @@ impl<'a> WorldReader<'a> {
         Ok(())
     }
 
-    fn write_field<W: Write>(&self, w: &mut JsonWriter<'_, W>, field: Option<&Field_>) -> Result<(), FactsError> {
+    fn write_field<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
+        field: Option<&Field_>,
+    ) -> Result<(), FactsError> {
         let Some(f) = field else {
             w.null()?;
             return Ok(());
@@ -1187,7 +1214,11 @@ impl<'a> WorldReader<'a> {
         Ok(())
     }
 
-    fn write_source<W: Write>(&self, w: &mut JsonWriter<'_, W>, source: Option<&Source>) -> Result<(), FactsError> {
+    fn write_source<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
+        source: Option<&Source>,
+    ) -> Result<(), FactsError> {
         let Some(s) = source else {
             w.null()?;
             return Ok(());
@@ -1196,12 +1227,20 @@ impl<'a> WorldReader<'a> {
         w.key("name")?;
         w.string(s.name.as_str())?;
         w.key("side")?;
-        w.string(if s.side == self.player { "own" } else { "opponent" })?;
+        w.string(if s.side == self.player {
+            "own"
+        } else {
+            "opponent"
+        })?;
         w.end_object()?;
         Ok(())
     }
 
-    fn write_side<W: Write>(&self, w: &mut JsonWriter<'_, W>, side: usize) -> Result<(), FactsError> {
+    fn write_side<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
+        side: usize,
+    ) -> Result<(), FactsError> {
         let Some(state) = self.sides.get(side) else {
             return Err(FactsError::Write(WriteError::State));
         };
@@ -1235,7 +1274,9 @@ impl<'a> WorldReader<'a> {
             id(a).encode_utf16().cmp(id(b).encode_utf16())
         });
         for at in order.iter().take(n) {
-            let Some(c) = state.conditions.get(*at) else { continue };
+            let Some(c) = state.conditions.get(*at) else {
+                continue;
+            };
             w.key(c.id.as_str())?;
             w.begin_object()?;
             w.key("after_residual")?;
@@ -1249,7 +1290,13 @@ impl<'a> WorldReader<'a> {
             w.end_object()?;
         }
         w.end_object()?;
-        let fainted = |turn: i64| state.faints.as_slice().iter().any(|f| f.turn == turn && f.count > 0);
+        let fainted = |turn: i64| {
+            state
+                .faints
+                .as_slice()
+                .iter()
+                .any(|f| f.turn == turn && f.count > 0)
+        };
         w.key("fainted_last_turn")?;
         w.boolean(fainted(self.turn - 1))?;
         w.key("fainted_this_turn")?;
@@ -1260,7 +1307,12 @@ impl<'a> WorldReader<'a> {
         let mut names = [0_usize; USES];
         let mut count = 0;
         for (k, u) in state.uses.as_slice().iter().enumerate() {
-            let seen = state.uses.as_slice().iter().take(k).any(|p| p.name == u.name);
+            let seen = state
+                .uses
+                .as_slice()
+                .iter()
+                .take(k)
+                .any(|p| p.name == u.name);
             if !seen {
                 if let Some(cell) = names.get_mut(count) {
                     *cell = k;
@@ -1273,7 +1325,9 @@ impl<'a> WorldReader<'a> {
             name(a).encode_utf16().cmp(name(b).encode_utf16())
         });
         for first in names.iter().take(count) {
-            let Some(head) = state.uses.get(*first) else { continue };
+            let Some(head) = state.uses.get(*first) else {
+                continue;
+            };
             w.key(head.name.as_str())?;
             w.begin_object()?;
             let mut moves = [0_usize; USES];
@@ -1291,7 +1345,9 @@ impl<'a> WorldReader<'a> {
                 id(a).encode_utf16().cmp(id(b).encode_utf16())
             });
             for at in moves.iter().take(m) {
-                let Some(u) = state.uses.get(*at) else { continue };
+                let Some(u) = state.uses.get(*at) else {
+                    continue;
+                };
                 w.key(u.mv.as_str())?;
                 w.integer(u.count)?;
             }
@@ -1304,7 +1360,9 @@ impl<'a> WorldReader<'a> {
         Ok(())
     }
 
-    fn write_occupant<W: Write>(&self, w: &mut JsonWriter<'_, W>, side: usize, o: &Occupant) -> Result<(), FactsError> {
+    fn write_occupant<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
         w.begin_object()?;
         w.key("active_turns")?;
         w.integer(self.turn - o.switch_turn)?;
@@ -1344,7 +1402,11 @@ impl<'a> WorldReader<'a> {
         w.key("name")?;
         w.string(o.name.as_str())?;
         w.key("protect_streak")?;
-        w.integer(if o.stall_turn >= self.turn - 1 { o.stall_count } else { 0 })?;
+        w.integer(if o.stall_turn >= self.turn - 1 {
+            o.stall_count
+        } else {
+            0
+        })?;
         w.key("toxic_ticks")?;
         let status = self
             .mon_index(side, o.name.as_str())
@@ -1366,7 +1428,9 @@ impl<'a> WorldReader<'a> {
             id(a).encode_utf16().cmp(id(b).encode_utf16())
         });
         for at in order.iter().take(n) {
-            let Some(v) = o.volatiles.get(*at) else { continue };
+            let Some(v) = o.volatiles.get(*at) else {
+                continue;
+            };
             w.key(v.id.as_str())?;
             w.begin_object()?;
             w.key("after_residual")?;
@@ -1384,7 +1448,11 @@ impl<'a> WorldReader<'a> {
 }
 
 /// Set (or replace) the lock of `kind`.
-fn set_lock(locks: &mut FixedVec<Lock, 5>, kind: LockKind, partners: Option<FixedVec<u32, PARTNERS>>) -> Res {
+fn set_lock(
+    locks: &mut FixedVec<Lock, 5>,
+    kind: LockKind,
+    partners: Option<FixedVec<u32, PARTNERS>>,
+) -> Res {
     let entry = Lock { kind, partners };
     match locks.as_mut_slice().iter_mut().find(|l| l.kind == kind) {
         Some(slot) => *slot = entry,

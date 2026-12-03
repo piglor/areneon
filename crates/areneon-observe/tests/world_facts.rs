@@ -88,7 +88,10 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
         .filter(|k| !k.contains("/cases/"))
         .cloned()
         .collect();
-    assert_eq!(keys, wanted, "the jobs of the harness are the jobs of the gate fixtures");
+    assert_eq!(
+        keys, wanted,
+        "the jobs of the harness are the jobs of the gate fixtures"
+    );
     assert!(jobs.iter().all(|j| {
         files
             .iter()
@@ -107,7 +110,10 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
             targets.push((format!("{CASES_DIR}/{name}"), seat.to_owned()));
         }
     }
-    assert!(targets.len() - jobs.len() >= 10, "the hand-written cases are in the gate");
+    assert!(
+        targets.len() - jobs.len() >= 10,
+        "the hand-written cases are in the gate"
+    );
     for (file, seat) in &targets {
         let lines = channel_lines(&root().join(file), seat).unwrap();
         let got = data

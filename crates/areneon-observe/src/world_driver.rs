@@ -4,8 +4,8 @@
 
 #![allow(clippy::result_large_err)]
 
-use areneon_observe_core::json::JsonWriter;
 use crate::history_driver::Record;
+use areneon_observe_core::json::JsonWriter;
 use areneon_observe_core::world::{FactsError, WorldData, WorldReader};
 use serde_json::{Value, json};
 
@@ -97,7 +97,8 @@ impl OwnedWorldData {
 }
 
 fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
-    let value = json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
+    let value =
+        json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
     Record {
         index,
         jcs: crate::jcs::canonicalize(&value).unwrap_or_default(),
@@ -186,9 +187,15 @@ mod tests {
     #[test]
     fn the_channel_check_refuses_a_line_without_a_bar_or_a_split_marker() {
         let got = run("p1", &["|turn|1", "no bar"]);
-        assert_eq!(got[0]["refusal"]["message"], "world-facts: malformed_line at line 1");
+        assert_eq!(
+            got[0]["refusal"]["message"],
+            "world-facts: malformed_line at line 1"
+        );
         let got = run("p2", &["|split|p1"]);
-        assert_eq!(got[0]["refusal"]["message"], "world-facts: secret_marker at line 0");
+        assert_eq!(
+            got[0]["refusal"]["message"],
+            "world-facts: secret_marker at line 0"
+        );
     }
 
     #[test]
@@ -209,9 +216,22 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0]["value"]["own"]["active"]["a"]["last_move"], "tackle");
         assert_eq!(got[0]["value"]["world_facts_format"], "world-facts/5");
-        assert_eq!(got[1]["refusal"]["message"], "world-facts: illusion_replace at line 5");
-        let got = run("p1", &["|switch|p1a: A|x", "|move|p1a: A|Protect|p1a: A", "|request|{}"]);
-        assert_eq!(got[0]["refusal"]["message"], "world-facts: stall_unresolved at line 1");
+        assert_eq!(
+            got[1]["refusal"]["message"],
+            "world-facts: illusion_replace at line 5"
+        );
+        let got = run(
+            "p1",
+            &[
+                "|switch|p1a: A|x",
+                "|move|p1a: A|Protect|p1a: A",
+                "|request|{}",
+            ],
+        );
+        assert_eq!(
+            got[0]["refusal"]["message"],
+            "world-facts: stall_unresolved at line 1"
+        );
     }
 
     #[test]
