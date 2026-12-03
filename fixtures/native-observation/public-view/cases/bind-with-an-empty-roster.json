@@ -1,0 +1,26 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles",
+    "|switch|p2a: Echo|Eevee, L50|100/100",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|-damage|p2a: Echo|50/100",
+    "|poke|p2|Eevee, L50|",
+    "|switch|p2b: Echo|Eevee, L50|100/100"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|gametype|doubles",
+    "|switch|p1a: Echo|Eevee, L50|100/100",
+    "|switch|p2a: Alpha|Pikachu, L50|100/100",
+    "|-damage|p1a: Echo|50/100",
+    "|poke|p1|Eevee, L50|",
+    "|switch|p1b: Echo|Eevee, L50|100/100"
+   ]
+  }
+ }
+}

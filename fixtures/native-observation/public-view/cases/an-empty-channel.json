@@ -1,0 +1,12 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": []
+  },
+  "p2": {
+   "lines": []
+  }
+ }
+}

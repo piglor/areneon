@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 
 const CASES_DIR: &str = "fixtures/native-observation/public-view/cases";
 /// The hand-written channel files of the gate: a new case is an edit to this count and to the fixtures.
-const HAND_WRITTEN_CASES: usize = 84;
+const HAND_WRITTEN_CASES: usize = 171;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -1,4 +1,18 @@
 {
+ "object_prototype_names": [
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "__proto__",
+  "constructor",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "toString",
+  "valueOf"
+ ],
  "volatile_copy": {
   "not_copied": [
    "attract",

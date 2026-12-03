@@ -11,7 +11,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { onlyVolatileCopy, type PublicDex } from "@areneon/public-state";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import { publicRecords, readBattle } from "./native-observation-ref.ts";
+import { OBJECT_PROTOTYPE_NAMES, publicRecords, readBattle } from "./native-observation-ref.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 export const GATE_DIR = join(ROOT, "fixtures", "native-observation", "public-view");
@@ -57,7 +57,7 @@ export function buildPublicGate(): { data: unknown; expected: Expected } {
       expected[`${file}|${seat}`] = [...publicRecords(seat, lines, { ...(doc.dex !== undefined && { dex: doc.dex }), ...(doc.raw !== undefined && { raw: doc.raw }), ...(doc.every_line !== undefined && { everyLine: doc.every_line }) })].map((r) => [r.index, digest(r)]);
     }
   }
-  return { data: { volatile_copy: onlyVolatileCopy() }, expected };
+  return { data: { object_prototype_names: OBJECT_PROTOTYPE_NAMES, volatile_copy: onlyVolatileCopy() }, expected };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

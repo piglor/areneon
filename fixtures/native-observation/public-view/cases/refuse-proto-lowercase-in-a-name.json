@@ -1,0 +1,66 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|Mine|1|",
+    "|player|p2|Theirs|2|",
+    "|teamsize|p1|4",
+    "|teamsize|p2|4",
+    "|gametype|doubles",
+    "|tier|[Gen 9] VGC 2026",
+    "|gen|9",
+    "|clearpoke",
+    "|poke|p1|Pikachu, L50|",
+    "|poke|p1|Raichu, L50|",
+    "|poke|p1|Pichu, L50|",
+    "|poke|p1|Pikachu, L50|",
+    "|poke|p2|Eevee, L50|",
+    "|poke|p2|Ditto, L50|",
+    "|poke|p2|Mew, L50|",
+    "|poke|p2|Snorlax, L50|",
+    "|request|{\"side\":{\"name\":\"Mine\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Alpha\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\",\"protect\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Beta\",\"details\":\"Raichu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Gamma\",\"details\":\"Pichu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Delta\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"}]},\"teamPreview\":true,\"maxTeamSize\":4}",
+    "|teampreview",
+    "|start",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Echo|Eevee, L50|100/100",
+    "|switch|p2b: Foxtrot|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"side\":{\"name\":\"Mine\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Alpha\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\",\"protect\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Beta\",\"details\":\"Raichu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Gamma\",\"details\":\"Pichu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p1: Delta\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"}]},\"active\":[{\"moves\":[{\"move\":\"Tackle\",\"id\":\"tackle\",\"pp\":35,\"maxpp\":35,\"target\":\"normal\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":10,\"maxpp\":10,\"target\":\"self\",\"disabled\":false}],\"canMegaEvo\":true},{\"moves\":[{\"move\":\"Quick Attack\",\"id\":\"quickattack\",\"pp\":30,\"maxpp\":30,\"target\":\"normal\",\"disabled\":false}]}]}",
+    "|-start|p1a: Alpha|Constructor"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p2|Mine|1|",
+    "|player|p1|Theirs|2|",
+    "|teamsize|p2|4",
+    "|teamsize|p1|4",
+    "|gametype|doubles",
+    "|tier|[Gen 9] VGC 2026",
+    "|gen|9",
+    "|clearpoke",
+    "|poke|p2|Pikachu, L50|",
+    "|poke|p2|Raichu, L50|",
+    "|poke|p2|Pichu, L50|",
+    "|poke|p2|Pikachu, L50|",
+    "|poke|p1|Eevee, L50|",
+    "|poke|p1|Ditto, L50|",
+    "|poke|p1|Mew, L50|",
+    "|poke|p1|Snorlax, L50|",
+    "|request|{\"side\":{\"name\":\"Mine\",\"id\":\"p2\",\"pokemon\":[{\"ident\":\"p2: Alpha\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\",\"protect\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Beta\",\"details\":\"Raichu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Gamma\",\"details\":\"Pichu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Delta\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"}]},\"teamPreview\":true,\"maxTeamSize\":4}",
+    "|teampreview",
+    "|start",
+    "|switch|p2a: Alpha|Pikachu, L50|100/100",
+    "|switch|p2b: Beta|Raichu, L50|100/100",
+    "|switch|p1a: Echo|Eevee, L50|100/100",
+    "|switch|p1b: Foxtrot|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"side\":{\"name\":\"Mine\",\"id\":\"p2\",\"pokemon\":[{\"ident\":\"p2: Alpha\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\",\"protect\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Beta\",\"details\":\"Raichu, L50\",\"condition\":\"100/100\",\"active\":true,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Gamma\",\"details\":\"Pichu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"},{\"ident\":\"p2: Delta\",\"details\":\"Pikachu, L50\",\"condition\":\"100/100\",\"active\":false,\"stats\":{\"atk\":10,\"def\":11,\"spa\":12,\"spd\":13,\"spe\":14},\"moves\":[\"tackle\"],\"baseAbility\":\"static\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"static\"}]},\"active\":[{\"moves\":[{\"move\":\"Tackle\",\"id\":\"tackle\",\"pp\":35,\"maxpp\":35,\"target\":\"normal\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":10,\"maxpp\":10,\"target\":\"self\",\"disabled\":false}],\"canMegaEvo\":true},{\"moves\":[{\"move\":\"Quick Attack\",\"id\":\"quickattack\",\"pp\":30,\"maxpp\":30,\"target\":\"normal\",\"disabled\":false}]}]}",
+    "|-start|p2a: Alpha|Constructor"
+   ]
+  }
+ }
+}

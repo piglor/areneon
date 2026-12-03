@@ -60,8 +60,13 @@ pub const MOVES_OWN: usize = 8;
 pub const PP: usize = 16;
 /// Stat entries per Pokemon (measured 5).
 pub const STATS: usize = 8;
-/// Display labels (measured 36).
-pub const LABELS: usize = 96;
+/// Display labels: one per distinct id whose printed name is not the id (a move, ability, item or condition named
+/// by a line). The corpora hold at most 36. A bound from the game, not from the corpora: a game runs at most 100
+/// turns (`max_turns` of the committed run configs), and a turn names at most about ten ids it has not named before
+/// (up to six actions and the moves, abilities and items they call or reveal; the pinned engine's whole condition
+/// table is 148 ids), so 100 x 10 = 1,000 ids is the most a game can introduce; 1,024 keeps that with margin
+/// (about 110 KB of reader state).
+pub const LABELS: usize = 1024;
 /// Side conditions per side (measured 2).
 pub const SIDE_CONDITIONS: usize = 8;
 /// Field conditions (measured 2).
@@ -2855,6 +2860,84 @@ mod tests {
             format!("|move|p2a: Echo|M{i}")
         }));
         assert_eq!(overflow(&all), Some(Field::Moves));
+    }
+
+    fn caption_overflow(line: &str) -> Option<Field> {
+        let mut reader = PublicReader::new(0, &DATA).unwrap();
+        reader.feed(line, None).unwrap();
+        let mut out = String::new();
+        let mut w = JsonWriter::new(&mut out);
+        match reader.write_record(&mut w, |_| Some(line)) {
+            Err(RecordError::Overflow(field)) => Some(field),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_caption_that_does_not_fit_is_refused() {
+        let fits = format!("|-message|{}", "m".repeat(CAPTION_BYTES));
+        assert_eq!(caption_overflow(&fits), None);
+        let long = format!("|-message|{}", "m".repeat(CAPTION_BYTES + 1));
+        assert_eq!(caption_overflow(&long), Some(Field::Caption));
+    }
+
+    fn entry<'a>(
+        ident: &'a str,
+        stats: &'a [(&'a str, i64)],
+        moves: &'a [&'a str],
+    ) -> RequestEntry<'a> {
+        RequestEntry {
+            ident,
+            details: "Pikachu, L50",
+            condition: "100/100",
+            item: None,
+            ability: "static",
+            active: true,
+            stats,
+            moves,
+        }
+    }
+
+    fn request_overflow(entries: &[RequestEntry<'_>], actives: &[RequestActive<'_>]) -> Option<Field> {
+        let mut reader = PublicReader::new(0, &DATA).unwrap();
+        let body = RequestBody {
+            kind: ReqKind::Move,
+            entries,
+            actives,
+        };
+        match reader.feed("|request|{}", Some(&RequestInput::Parsed(body))) {
+            Err(CoreError::Overflow(field)) => Some(field),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_request_that_does_not_fit_is_refused() {
+        let nine = [("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1), ("f", 1), ("g", 1), ("h", 1), ("i", 1)];
+        assert_eq!(request_overflow(&[entry("p1: A", &nine[..STATS], &[])], &[]), None);
+        assert_eq!(request_overflow(&[entry("p1: A", &nine, &[])], &[]), Some(Field::Stats));
+        let key = "k".repeat(STAT_KEY_BYTES + 1);
+        let long_key = [(key.as_str(), 1)];
+        assert_eq!(request_overflow(&[entry("p1: A", &long_key, &[])], &[]), Some(Field::Stats));
+        let moves = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"];
+        assert_eq!(request_overflow(&[entry("p1: A", &[], &moves[..MOVES_OWN])], &[]), None);
+        assert_eq!(request_overflow(&[entry("p1: A", &[], &moves)], &[]), Some(Field::Moves));
+        let ident = format!("p1: {}", "N".repeat(NAME_BYTES + 1));
+        assert_eq!(request_overflow(&[entry(&ident, &[], &[])], &[]), Some(Field::Nickname));
+    }
+
+    #[test]
+    fn more_pp_entries_than_capacity_are_refused() {
+        let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
+        let moves: Vec<ActiveMove<'_>> = ids
+            .iter()
+            .map(|id| ActiveMove { id, pp: Some(5), name: None })
+            .collect();
+        let fits = [RequestActive { moves: &moves[..PP], can_mega: false }];
+        let over = [RequestActive { moves: &moves, can_mega: false }];
+        let own = [entry("p1: A", &[], &[])];
+        assert_eq!(request_overflow(&own, &fits), None);
+        assert_eq!(request_overflow(&own, &over), Some(Field::Pp));
     }
 
     #[test]
