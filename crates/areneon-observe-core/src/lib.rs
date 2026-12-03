@@ -17,6 +17,7 @@
     )
 )]
 
+pub mod assumed;
 pub mod capacity;
 pub mod error;
 pub mod fixed;

@@ -45,6 +45,29 @@ difference in every comparison. `bit-equality self-run --rust` compares a refere
 nothing is ported: a run with no equal comparison never passes. The CI sweeps are #1591 and the capacity export #1592;
 the seams are `Driver` (a Rust port is one more driver) and `corpus::jobs`.
 
+## Assumed sets (step A4, the round machine; #1597)
+
+`areneon-observe-core::assumed` ports `buildAssumedSet` and `assumedForG` (`damage-aware-assumed-set.ts`,
+`damage-aware-view.ts`; both unchanged) as a state machine. It reads one opposing active from the public view
+(`PublicReader::opponent_active`, `MonFacts`) and the vocabulary, the exported names and the reviewed record (`Data`), and
+asks typed questions: `Ask::Legality` (the pre-validation set, written by `write_pre`) and `Ask::Declared` (the
+declared-status probe query, `write_declared`). It never decides legality or whether a status is blocked; the std shell
+answers through the `LegalityCache` (one batch per cycle, the machines of every active together) and a declared oracle (the
+mechanics probe; the gate replays the reference's recorded verdicts). A public status with no revealed ability and a
+blocked verdict rules the set's ability out and asks again; the ruled-out list holds `RULED_OUT` (8) names, a ninth is
+`Fail::Overflow(Abilities)`, and every other capacity refuses the same way. A reference refusal (`AssumedSetError`) is a
+result, not an error. `Machine::resume` can be parked for any number of cycles: the answer never depends on when it comes.
+
+The one place the languages differ: an item the exported names (`fixtures/showdown/<format>/assumed-set-names.json`,
+`export-assumed-set-names.ts`, byte-checked by a test) lack. The reference's dex would give the id back; the native
+side refuses `assumed: an item outside the exported names`, and the gate's reference writes the same refusal. Gate:
+`fixtures/native-observation/assumed-sets/` (`native-assumed-gate.ts`; digests of every record over raw writer bytes for
+every channel corpus, both seats, and 22 hand-written cases that reach blocked declared rounds, a Mega with a stone,
+known and lost items, a forme outside the roster, unplaceable moves and two actives in the same cycles), the
+Rust test `tests/assumed_sets.rs` (both-direction key checks, an exact case count, cold, warm and per-channel caches
+equal, no more and no fewer legality answers than recorded). Reference branches the real engine and reader cannot reach, so only the core unit tests cover them: every ability of an entry blocked (`NoAbility` after rounds), an empty ability or move pool (`NoAbility`, `NoMove`), a hit-point denominator other than 100 (the reader flags it and keeps 100, `ShownDenominator`) and a legal set whose paste does not round-trip (`NotCanonical`). Not here: the production declared oracle (the probe through
+the service) and the encoder rows that read the sets (L4b).
+
 ## Release identity (ADR-033 section 7)
 
 `config/native-observation/bit-equality.json` lists every corpus file with its SHA-256, the feature sets, the harness

@@ -1,0 +1,73 @@
+{
+ "data_class": "synthetic",
+ "teams": {
+  "p1": [],
+  "p2": []
+ },
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles",
+    "|player|p1|p1||",
+    "|player|p2|p2||",
+    "|gen|9",
+    "|clearpoke",
+    "|poke|p1|Venusaur, L50, M|",
+    "|poke|p1|Charizard, L50, M|",
+    "|poke|p1|Blastoise, L50, M|",
+    "|poke|p1|Pikachu, L50, M|",
+    "|poke|p1|Snorlax, L50, M|",
+    "|poke|p1|Gengar, L50, M|",
+    "|poke|p2|Venusaur, L50, M|",
+    "|poke|p2|Charizard, L50, M|",
+    "|poke|p2|Blastoise, L50, M|",
+    "|poke|p2|Pikachu, L50, M|",
+    "|poke|p2|Snorlax, L50, M|",
+    "|poke|p2|Liepard, L50, M|",
+    "|teampreview|4",
+    "|teamsize|p1|4",
+    "|teamsize|p2|4",
+    "|start",
+    "|switch|p1a: Alpha|Venusaur, L50, M|100/100",
+    "|switch|p2a: Beta|Liepard, L50, M|100/100",
+    "|turn|1",
+    "|-boost|p2a: Beta|atk|2",
+    "|-unboost|p2a: Beta|spe|1",
+    "|-status|p2a: Beta|par",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|gametype|doubles",
+    "|player|p2|p2||",
+    "|player|p1|p1||",
+    "|gen|9",
+    "|clearpoke",
+    "|poke|p2|Venusaur, L50, M|",
+    "|poke|p2|Charizard, L50, M|",
+    "|poke|p2|Blastoise, L50, M|",
+    "|poke|p2|Pikachu, L50, M|",
+    "|poke|p2|Snorlax, L50, M|",
+    "|poke|p2|Gengar, L50, M|",
+    "|poke|p1|Venusaur, L50, M|",
+    "|poke|p1|Charizard, L50, M|",
+    "|poke|p1|Blastoise, L50, M|",
+    "|poke|p1|Pikachu, L50, M|",
+    "|poke|p1|Snorlax, L50, M|",
+    "|poke|p1|Liepard, L50, M|",
+    "|teampreview|4",
+    "|teamsize|p2|4",
+    "|teamsize|p1|4",
+    "|start",
+    "|switch|p2a: Alpha|Venusaur, L50, M|100/100",
+    "|switch|p1a: Beta|Liepard, L50, M|100/100",
+    "|turn|1",
+    "|-boost|p1a: Beta|atk|2",
+    "|-unboost|p1a: Beta|spe|1",
+    "|-status|p1a: Beta|par",
+    "|request|{\"active\":[{\"moves\":[]}]}"
+   ]
+  }
+ }
+}
