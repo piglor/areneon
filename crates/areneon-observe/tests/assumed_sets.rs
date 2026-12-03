@@ -281,7 +281,7 @@ fn the_rust_machine_equals_the_reference_on_every_channel_and_asks_exactly_what_
 fn a_cold_a_warm_and_a_per_channel_cache_give_the_same_records_and_a_warm_one_asks_nothing() {
     let env = env();
     let (targets, _) = targets();
-    let picked: Vec<&(String, String)> = targets.iter().step_by(37).take(30).collect();
+    let picked: Vec<&(String, String)> = targets.iter().step_by(17).take(30).collect();
     assert!(picked.len() >= 20);
     let mut shared = cache(&env);
     let mut source = Recorded {
