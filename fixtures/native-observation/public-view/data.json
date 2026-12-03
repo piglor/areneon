@@ -1,0 +1,54 @@
+{
+ "object_prototype_names": [
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "__proto__",
+  "constructor",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "toString",
+  "valueOf"
+ ],
+ "volatile_copy": {
+  "not_copied": [
+   "attract",
+   "choicelock",
+   "commanded",
+   "commanding",
+   "counter",
+   "defensecurl",
+   "destinybond",
+   "disable",
+   "dynamax",
+   "encore",
+   "flashfire",
+   "foresight",
+   "glaiverush",
+   "gmaxchistrike",
+   "imprison",
+   "lockon",
+   "minimize",
+   "miracleeye",
+   "mirrorcoat",
+   "nightmare",
+   "protosynthesis",
+   "quarkdrive",
+   "saltcure",
+   "smackdown",
+   "spotlight",
+   "stockpile",
+   "syrupbomb",
+   "torment",
+   "trapped",
+   "trapper",
+   "yawn"
+  ],
+  "shed_tail_copies": [
+   "substitute"
+  ]
+ }
+}

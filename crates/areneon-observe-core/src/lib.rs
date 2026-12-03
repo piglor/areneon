@@ -24,6 +24,7 @@ pub mod history;
 pub mod json;
 pub mod line;
 pub mod player_view;
+pub mod public;
 pub mod refusal;
 pub mod session;
 pub mod stub;

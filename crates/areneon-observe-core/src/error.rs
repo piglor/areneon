@@ -13,6 +13,16 @@ pub enum Field {
     Derived,
     Nickname,
     Lines,
+    Id,
+    Text,
+    Labels,
+    Flags,
+    Reason,
+    Caption,
+    Stats,
+    Pp,
+    Tags,
+    Number,
 }
 
 impl Field {
@@ -28,6 +38,16 @@ impl Field {
             Field::Derived => "derived",
             Field::Nickname => "nickname",
             Field::Lines => "lines",
+            Field::Id => "id",
+            Field::Text => "text",
+            Field::Labels => "labels",
+            Field::Flags => "flags",
+            Field::Reason => "reason",
+            Field::Caption => "caption",
+            Field::Stats => "stats",
+            Field::Pp => "pp",
+            Field::Tags => "tags",
+            Field::Number => "number",
         }
     }
 }
@@ -75,6 +95,16 @@ mod tests {
             Field::Derived,
             Field::Nickname,
             Field::Lines,
+            Field::Id,
+            Field::Text,
+            Field::Labels,
+            Field::Flags,
+            Field::Reason,
+            Field::Caption,
+            Field::Stats,
+            Field::Pp,
+            Field::Tags,
+            Field::Number,
         ]
         .map(Field::name);
         assert_eq!(
@@ -87,7 +117,17 @@ mod tests {
                 "field_conditions",
                 "derived",
                 "nickname",
-                "lines"
+                "lines",
+                "id",
+                "text",
+                "labels",
+                "flags",
+                "reason",
+                "caption",
+                "stats",
+                "pp",
+                "tags",
+                "number"
             ]
         );
     }

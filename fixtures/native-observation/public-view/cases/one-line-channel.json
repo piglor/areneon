@@ -1,0 +1,16 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": [
+    "|turn|1"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|turn|1"
+   ]
+  }
+ }
+}

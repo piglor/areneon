@@ -1,0 +1,24 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|singles",
+    "|poke|p2|Eevee, L50|",
+    "|switch|p2a: Echo|Eevee, L50|100/100",
+    "|switch|p2a: Fox|Ditto, L50|100/100",
+    "|switch|p2a: Gus|Mew, L50|100/100"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|gametype|singles",
+    "|poke|p1|Eevee, L50|",
+    "|switch|p1a: Echo|Eevee, L50|100/100",
+    "|switch|p1a: Fox|Ditto, L50|100/100",
+    "|switch|p1a: Gus|Mew, L50|100/100"
+   ]
+  }
+ }
+}

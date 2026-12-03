@@ -1,0 +1,20 @@
+{
+ "data_class": "synthetic",
+ "every_line": true,
+ "channels": {
+  "p1": {
+   "lines": [
+    "|switch|p2a: Echo|Eevee, L50|100/100",
+    "|turn|1",
+    "|-damage|p2a: Echo|50/100"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|switch|p1a: Echo|Eevee, L50|100/100",
+    "|turn|1",
+    "|-damage|p1a: Echo|50/100"
+   ]
+  }
+ }
+}
