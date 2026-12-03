@@ -783,7 +783,8 @@ impl Assumer for ObservedAssumer<'_, '_> {
             ));
         };
         self.tables.assumed.with(|data| {
-            let mut machine = Machine::new(data, mon);
+            // the machine's fixed-capacity tables are large: on the heap, so a worker thread's small stack is enough
+            let mut machine = Box::new(Machine::new(data, mon));
             let mut ask = machine.resume(Answer::Start).map_err(machine_defect)?;
             let mut declared = 0;
             loop {

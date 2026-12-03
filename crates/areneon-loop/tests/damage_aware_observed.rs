@@ -27,6 +27,16 @@ use areneon_observe::player_view::Regime;
 use areneon_observe_core::player_view::Seat;
 use serde_json::Value;
 
+/// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
+fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(body)
+        .expect("a worker thread")
+        .join()
+        .expect("the test body passed");
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -167,7 +177,7 @@ fn play(
     } else {
         Seat::P2
     };
-    let mut channel = SeatChannel::open(seat, Regime::Closed);
+    let mut channel = Box::new(SeatChannel::open(seat, Regime::Closed));
     for line in list(&game["channel"]) {
         channel
             .push(line.as_str().expect("a line"))
@@ -231,30 +241,32 @@ fn play(
 
 #[test]
 fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
-    let fixture = load();
-    let tables = SeatTables::load(&root()).expect("the seat tables");
-    let mut decisions = 0;
-    let mut scored = 0;
-    for game in list(&fixture["games"]) {
-        let at = format!("{}/{}", text(&game["corpus"]), text(&game["battle"]));
-        let played = play(&fixture, &tables, game, &game["team"], None)
-            .unwrap_or_else(|e| panic!("{at}: {e}"));
-        for (i, record) in list(&game["decisions"]).iter().enumerate() {
-            decisions += 1;
-            let seq = uint(&record["request_seq"]);
-            assert_eq!(
-                played.chosen[i],
-                text(&record["choice"]),
-                "{at} request {seq}"
-            );
-            assert_eq!(played.counts[i], record["counts"], "{at} request {seq}");
+    on_a_worker(|| {
+        let fixture = load();
+        let tables = SeatTables::load(&root()).expect("the seat tables");
+        let mut decisions = 0;
+        let mut scored = 0;
+        for game in list(&fixture["games"]) {
+            let at = format!("{}/{}", text(&game["corpus"]), text(&game["battle"]));
+            let played = play(&fixture, &tables, game, &game["team"], None)
+                .unwrap_or_else(|e| panic!("{at}: {e}"));
+            for (i, record) in list(&game["decisions"]).iter().enumerate() {
+                decisions += 1;
+                let seq = uint(&record["request_seq"]);
+                assert_eq!(
+                    played.chosen[i],
+                    text(&record["choice"]),
+                    "{at} request {seq}"
+                );
+                assert_eq!(played.counts[i], record["counts"], "{at} request {seq}");
+            }
+            scored += uint(&game["counts"]["scored_decisions"]);
         }
-        scored += uint(&game["counts"]["scored_decisions"]);
-    }
-    assert!(
-        decisions >= 150 && scored >= 100,
-        "{decisions} decisions, {scored} scored"
-    );
+        assert!(
+            decisions >= 150 && scored >= 100,
+            "{decisions} decisions, {scored} scored"
+        );
+    });
 }
 
 fn shared_prefix(one: &Played, at: usize, two: &Played, to: usize) -> bool {
@@ -280,47 +292,51 @@ fn pairs(fixture: &Value) -> Vec<(&Value, &Value)> {
 
 #[test]
 fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
-    let fixture = load();
-    let tables = SeatTables::load(&root()).expect("the seat tables");
-    let mut compared = 0;
-    for (first, second) in pairs(&fixture) {
-        let one = play(&fixture, &tables, first, &first["team"], None).expect("game one");
-        let two = play(&fixture, &tables, second, &second["team"], None).expect("game two");
-        for at in 0..one.chosen.len() {
-            for to in 0..two.chosen.len() {
-                if shared_prefix(&one, at, &two, to) {
-                    compared += 1;
-                    assert_eq!(one.chosen[at], two.chosen[to]);
-                    assert_eq!(one.asked[at], two.asked[to]);
-                    assert_eq!(one.counts[at], two.counts[to]);
+    on_a_worker(|| {
+        let fixture = load();
+        let tables = SeatTables::load(&root()).expect("the seat tables");
+        let mut compared = 0;
+        for (first, second) in pairs(&fixture) {
+            let one = play(&fixture, &tables, first, &first["team"], None).expect("game one");
+            let two = play(&fixture, &tables, second, &second["team"], None).expect("game two");
+            for at in 0..one.chosen.len() {
+                for to in 0..two.chosen.len() {
+                    if shared_prefix(&one, at, &two, to) {
+                        compared += 1;
+                        assert_eq!(one.chosen[at], two.chosen[to]);
+                        assert_eq!(one.asked[at], two.asked[to]);
+                        assert_eq!(one.counts[at], two.counts[to]);
+                    }
                 }
             }
         }
-    }
-    assert!(
-        compared >= 3,
-        "only {compared} equal-channel requests compared"
-    );
+        assert!(
+            compared >= 3,
+            "only {compared} equal-channel requests compared"
+        );
+    });
 }
 
 #[test]
 fn an_assumer_that_reads_the_real_opponent_asks_other_questions() {
-    let fixture = load();
-    let tables = SeatTables::load(&root()).expect("the seat tables");
-    let mut differs = false;
-    for (game, _) in pairs(&fixture) {
-        let honest = play(&fixture, &tables, game, &game["team"], None).expect("honest");
-        // the leak builds sets the recorded verdicts never saw, so the game cannot be followed: that is the difference
-        match play(
-            &fixture,
-            &tables,
-            game,
-            &game["team"],
-            Some(&game["opponent_team"]),
-        ) {
-            Ok(leaked) => differs |= leaked.asked != honest.asked,
-            Err(_) => differs = true,
+    on_a_worker(|| {
+        let fixture = load();
+        let tables = SeatTables::load(&root()).expect("the seat tables");
+        let mut differs = false;
+        for (game, _) in pairs(&fixture) {
+            let honest = play(&fixture, &tables, game, &game["team"], None).expect("honest");
+            // the leak builds sets the recorded verdicts never saw, so the game cannot be followed: that is the difference
+            match play(
+                &fixture,
+                &tables,
+                game,
+                &game["team"],
+                Some(&game["opponent_team"]),
+            ) {
+                Ok(leaked) => differs |= leaked.asked != honest.asked,
+                Err(_) => differs = true,
+            }
         }
-    }
-    assert!(differs, "a leaking assumer was not noticed");
+        assert!(differs, "a leaking assumer was not noticed");
+    });
 }
