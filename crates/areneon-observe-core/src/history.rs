@@ -1977,7 +1977,10 @@ mod tests {
         ] {
             assert_eq!(js_number(text), want, "{text:?}");
         }
-        for text in ["-", "1e", "0x", "0xg", "abc", "1_0", ".", "e5", "1.2.3", "--1", "0x-1", "infinity", "1e+"] {
+        for text in [
+            "-", "1e", "0x", "0xg", "abc", "1_0", ".", "e5", "1.2.3", "--1", "0x-1", "infinity",
+            "1e+",
+        ] {
             assert_eq!(js_number(text), None, "{text:?}");
         }
         assert_eq!(js_integer(3.0), Some(3));
@@ -1993,15 +1996,34 @@ mod tests {
         assert_eq!(tag("[of]p1a: A"), Some(("of", "p1a: A")));
         assert_eq!(tag("[spread] p1a,p2a"), Some(("spread", "p1a,p2a")));
         assert_eq!(tag("[from]"), Some(("from", "")));
-        for bad in ["from", "[]", "[1x]", "[from", "[from] a\nb", "[from]\r", "[from] a\u{2028}"] {
-            let text = bad.replace("\\n", "\n").replace("\\r", "\r").replace("\\u{2028}", "\u{2028}");
+        for bad in [
+            "from",
+            "[]",
+            "[1x]",
+            "[from",
+            "[from] a\nb",
+            "[from]\r",
+            "[from] a\u{2028}",
+        ] {
+            let text = bad
+                .replace("\\n", "\n")
+                .replace("\\r", "\r")
+                .replace("\\u{2028}", "\u{2028}");
             assert_eq!(tag(&text), None, "{bad:?}");
         }
         let id = ident("p2b: Mr. Mime").unwrap();
         assert_eq!((id.side, id.letter, id.name), (1, Some(1), "Mr. Mime"));
         let id = ident("p1: Name").unwrap();
         assert_eq!((id.side, id.letter), (0, None));
-        for bad in ["p3a: X", "p1d: X", "p1a:X", "p1a: ", "x1a: X", "p1a: a\nb", ""] {
+        for bad in [
+            "p3a: X",
+            "p1d: X",
+            "p1a:X",
+            "p1a: ",
+            "x1a: X",
+            "p1a: a\nb",
+            "",
+        ] {
             let text = bad.replace("\\n", "\n");
             assert!(ident(&text).is_none(), "{bad:?}");
         }
@@ -2011,28 +2033,82 @@ mod tests {
         assert_eq!(effect_id("move: Fire Spin").unwrap().as_str(), "firespin");
         assert_eq!(effect_id("Fire Spin").unwrap().as_str(), "firespin");
         assert_eq!(effect_id(": x").unwrap().as_str(), "x");
-        assert_eq!(effect_id("ability: Mold Breaker").unwrap().as_str(), "moldbreaker");
+        assert_eq!(
+            effect_id("ability: Mold Breaker").unwrap().as_str(),
+            "moldbreaker"
+        );
         assert_eq!(effect_id("typechange").unwrap().as_str(), "typechange");
-        assert_eq!(to_id("Mr. Mime-Galar \u{130}").unwrap().as_str(), "mrmimegalari");
-        assert!(called_tag("ability: X") && called_tag("item: X") && called_tag("move: X") && !called_tag("lockedmove"));
+        assert_eq!(
+            to_id("Mr. Mime-Galar \u{130}").unwrap().as_str(),
+            "mrmimegalari"
+        );
+        assert!(
+            called_tag("ability: X")
+                && called_tag("item: X")
+                && called_tag("move: X")
+                && !called_tag("lockedmove")
+        );
     }
 
     #[test]
     fn the_first_refusal_stops_the_reader_and_names_its_line() {
-        assert_eq!(refused(&["|turn|1", "|turn|x"]), ("HistoryFactsError", 1, "history-facts: malformed_line at line 1".to_owned()));
-        assert_eq!(refused(&["no bar"]).2, "history-facts: malformed_line at line 0");
+        assert_eq!(
+            refused(&["|turn|1", "|turn|x"]),
+            (
+                "HistoryFactsError",
+                1,
+                "history-facts: malformed_line at line 1".to_owned()
+            )
+        );
+        assert_eq!(
+            refused(&["no bar"]).2,
+            "history-facts: malformed_line at line 0"
+        );
         assert_eq!(refused(&["|turn|1", "|turn|0"]).1, 1);
-        assert_eq!(refused(&["|move|p1a: A|Tackle"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|faint|p1a: A"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|switch|p1: A|x"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|swap|p1a: A|1"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|replace|p1a: A"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|switch|p1a: A|x", "|-start|p1a: A|"]).2, "history-facts: malformed_line at line 1");
-        assert_eq!(refused(&["|switch|p1a: A|x", "|move|p1a: A|"]).2, "history-facts: malformed_line at line 1");
-        assert_eq!(refused(&["|-enditem|nobody|X"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|-item|nobody|X|[from] move: Recycle"]).2, "history-facts: unattributable_line at line 0");
-        assert_eq!(refused(&["|switch|p1a: A|x", "|-transform|p1a: A|p2a: B"]).2, "history-facts: unattributable_line at line 1");
-        assert_eq!(refused(&["|-end|nobody|x"]).2, "history-facts: unattributable_line at line 0");
+        assert_eq!(
+            refused(&["|move|p1a: A|Tackle"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|faint|p1a: A"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|switch|p1: A|x"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|swap|p1a: A|1"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|replace|p1a: A"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|switch|p1a: A|x", "|-start|p1a: A|"]).2,
+            "history-facts: malformed_line at line 1"
+        );
+        assert_eq!(
+            refused(&["|switch|p1a: A|x", "|move|p1a: A|"]).2,
+            "history-facts: malformed_line at line 1"
+        );
+        assert_eq!(
+            refused(&["|-enditem|nobody|X"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|-item|nobody|X|[from] move: Recycle"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
+        assert_eq!(
+            refused(&["|switch|p1a: A|x", "|-transform|p1a: A|p2a: B"]).2,
+            "history-facts: unattributable_line at line 1"
+        );
+        assert_eq!(
+            refused(&["|-end|nobody|x"]).2,
+            "history-facts: unattributable_line at line 0"
+        );
         // later lines never change the first refusal
         assert_eq!(refused(&["|turn|x", "|turn|1", "|move|p1a: A|Tackle"]).1, 0);
     }
@@ -2041,15 +2117,38 @@ mod tests {
     fn a_stalling_move_with_no_outcome_is_refused() {
         let switch = "|switch|p1a: A|x";
         let protect = "|move|p1a: A|Protect|p1a: A";
-        assert_eq!(refused(&[switch, protect, "|turn|2"]).2, "history-facts: stall_unresolved at line 2");
-        assert_eq!(refused(&[switch, protect]).2, "history-facts: stall_unresolved at line 1");
+        assert_eq!(
+            refused(&[switch, protect, "|turn|2"]).2,
+            "history-facts: stall_unresolved at line 2"
+        );
+        assert_eq!(
+            refused(&[switch, protect]).2,
+            "history-facts: stall_unresolved at line 1"
+        );
         let ok = run(&[switch, protect, "|-singleturn|p1a: A|Protect", "|turn|2"]).unwrap();
         assert!(ok.contains("\"stall_counter\":3"), "{ok}");
         // a second use the next turn is the second step of the counter
-        let twice = run(&[switch, protect, "|-singleturn|p1a: A|Protect", "|turn|2", protect, "|-singleturn|p1a: A|Protect"]).unwrap();
+        let twice = run(&[
+            switch,
+            protect,
+            "|-singleturn|p1a: A|Protect",
+            "|turn|2",
+            protect,
+            "|-singleturn|p1a: A|Protect",
+        ])
+        .unwrap();
         assert!(twice.contains("\"stall_counter\":9"), "{twice}");
         // a failed use ends the chain
-        let failed = run(&[switch, protect, "|-singleturn|p1a: A|Protect", "|turn|2", protect, "|-fail|p1a: A", "|turn|3"]).unwrap();
+        let failed = run(&[
+            switch,
+            protect,
+            "|-singleturn|p1a: A|Protect",
+            "|turn|2",
+            protect,
+            "|-fail|p1a: A",
+            "|turn|3",
+        ])
+        .unwrap();
         assert!(failed.contains("\"stall_counter\":null"), "{failed}");
     }
 
@@ -2057,7 +2156,13 @@ mod tests {
     fn a_side_condition_stall_move_succeeds_silently_when_its_guard_is_up() {
         let both = ["|switch|p1a: A|x", "|switch|p1b: B|x"];
         let quick = "|move|p1a: A|Quick Guard|p1a: A";
-        let lines = [both[0], both[1], quick, "|-singleturn|p1b: B|move: Quick Guard", "|turn|2"];
+        let lines = [
+            both[0],
+            both[1],
+            quick,
+            "|-singleturn|p1b: B|move: Quick Guard",
+            "|turn|2",
+        ];
         assert!(run(&lines).is_ok());
     }
 
@@ -2082,13 +2187,27 @@ mod tests {
         let facts = run(&lines).unwrap();
         assert!(facts.contains("\"times_attacked\":1"), "{facts}");
         assert!(facts.contains("\"attackers_this_turn\":[]"), "{facts}");
-        assert!(facts.contains("\"volatile_started\":{\"confusion\":{\"after_residual\":false,\"started_turn\":1}}"), "{facts}");
-        assert!(facts.contains("\"stats_raised_this_turn\":false"), "{facts}");
+        assert!(
+            facts.contains(
+                "\"volatile_started\":{\"confusion\":{\"after_residual\":false,\"started_turn\":1}}"
+            ),
+            "{facts}"
+        );
+        assert!(
+            facts.contains("\"stats_raised_this_turn\":false"),
+            "{facts}"
+        );
         assert!(facts.contains("\"field_last_move\":\"growl\""), "{facts}");
         // a turn rollover keeps turn 1's marks only at turn 1
         let at_one = run(&lines[..13]).unwrap();
-        assert!(at_one.contains("\"stats_raised_this_turn\":true"), "{at_one}");
-        assert!(at_one.contains("\"attackers_this_turn\":[\"opponent:a\"]"), "{at_one}");
+        assert!(
+            at_one.contains("\"stats_raised_this_turn\":true"),
+            "{at_one}"
+        );
+        assert!(
+            at_one.contains("\"attackers_this_turn\":[\"opponent:a\"]"),
+            "{at_one}"
+        );
     }
 
     #[test]
@@ -2149,7 +2268,9 @@ mod tests {
         }
         let refs: std::vec::Vec<&str> = lines.iter().map(std::string::String::as_str).collect();
         assert_eq!(refused(&refs).0, "CapacityOverflow");
-        let many: std::vec::Vec<std::string::String> = (0..=VOLATILES).map(|i| std::format!("|-start|p1a: P0|vol{i}")).collect();
+        let many: std::vec::Vec<std::string::String> = (0..=VOLATILES)
+            .map(|i| std::format!("|-start|p1a: P0|vol{i}"))
+            .collect();
         let mut with_switch: std::vec::Vec<&str> = std::vec!["|switch|p1a: P0|x"];
         with_switch.extend(many.iter().map(std::string::String::as_str));
         assert_eq!(refused(&with_switch).0, "CapacityOverflow");
@@ -2163,7 +2284,11 @@ mod tests {
             reader.feed(line);
         }
         reader.feed_request([Some(&["tackle", "tackle", "protect"][..]), None, None]);
-        for line in ["|move|p1a: A|Tackle|p2a: B", "|move|p1a: A|Surf|p2a: B", "|move|p2a: B|Tackle|p1a: A"] {
+        for line in [
+            "|move|p1a: A|Tackle|p2a: B",
+            "|move|p1a: A|Surf|p2a: B",
+            "|move|p2a: B|Tackle|p1a: A",
+        ] {
             reader.feed(line);
         }
         assert_eq!(reader.fed(), 7);
@@ -2173,13 +2298,16 @@ mod tests {
         assert!(out.contains("\"moves_used\":[\"tackle\"]"), "{out}");
         assert!(out.contains("\"moves_used\":null"), "{out}");
         // too many move ids for a position is a capacity refusal, a later feed is ignored
-        let many: std::vec::Vec<std::string::String> = (0..=MOVES).map(|i| std::format!("m{i}")).collect();
+        let many: std::vec::Vec<std::string::String> =
+            (0..=MOVES).map(|i| std::format!("m{i}")).collect();
         let refs: std::vec::Vec<&str> = many.iter().map(std::string::String::as_str).collect();
         reader.feed_request([Some(&refs[..]), None, None]);
         reader.feed_request([None, None, None]);
         let mut again = std::string::String::new();
         let mut writer = JsonWriter::new(&mut again);
-        assert!(matches!(reader.write_facts(&mut writer), Err(FactsError::Refused(r)) if r.class == "CapacityOverflow"));
+        assert!(
+            matches!(reader.write_facts(&mut writer), Err(FactsError::Refused(r)) if r.class == "CapacityOverflow")
+        );
     }
 
     #[test]
@@ -2188,6 +2316,9 @@ mod tests {
         let reader = HistoryReader::new(0, &data);
         let mut tiny = crate::fixed::FixedStr::<8>::new();
         let mut writer = JsonWriter::new(&mut tiny);
-        assert_eq!(reader.write_facts(&mut writer), Err(FactsError::Write(WriteError::Output)));
+        assert_eq!(
+            reader.write_facts(&mut writer),
+            Err(FactsError::Write(WriteError::Output))
+        );
     }
 }
