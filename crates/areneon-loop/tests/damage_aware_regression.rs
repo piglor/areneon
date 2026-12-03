@@ -5,6 +5,10 @@
 //! the request's moves, the foes), every probe answer in the order it was asked, the choice and the nine counts after it.
 //! The port replays the answers and must reproduce every choice and every count, and ask exactly the queries the TypeScript
 //! actor asked. A regression set drawn from committed corpora: it is not admission evidence (ADR-030 rule 7).
+//!
+//! `branches.json` (the same script with `--branches`) records games with faults injected through the actor's own seams, so
+//! the branches the honest corpora never reach are replayed too: refused probe answers, a foe build that fails (a refused
+//! `stats` query, a set that cannot be built), flagged lines and a speed-order tie group.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -213,10 +217,15 @@ fn phase_of(name: &str) -> Phase {
     }
 }
 
-fn load() -> Value {
+fn load_file(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/loop/damage-aware-v3/regression.json");
+        .join("../../fixtures/loop/damage-aware-v3")
+        .join(name);
     serde_json::from_slice(&fs::read(path).expect("the regression fixture")).expect("valid JSON")
+}
+
+fn load() -> Value {
+    load_file("regression.json")
 }
 
 /// Replay every game; `scoring` is the record's weights (a changed one is the negative control).
@@ -364,5 +373,73 @@ fn a_changed_weight_is_caught_by_the_record() {
     assert!(
         !mismatches.is_empty(),
         "other weights reproduced the actor on every decision"
+    );
+}
+
+#[test]
+fn the_fault_injected_games_are_reproduced_too() {
+    let fixture = load_file("branches.json");
+    assert_eq!(fixture["policy_id"], "damage-aware@v3");
+    let (decisions, scored, mismatches) = replay(&fixture, SCORING);
+    assert!(
+        mismatches.is_empty(),
+        "{} differences, first: {:?}",
+        mismatches.len(),
+        mismatches.first()
+    );
+    assert_eq!(decisions as u64, uint(&fixture["decisions"]));
+    assert!(scored >= 150, "{scored} scored decisions");
+    // the branches this record exists for are all in it, with the counts they move
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut tie_groups = 0;
+    for game in list(&fixture["games"]) {
+        let finals = counts_of(&game["counts"]);
+        for (name, moved) in [
+            ("reader_fallbacks", finals.reader_fallbacks),
+            ("assumed_set_fallbacks", finals.assumed_set_fallbacks),
+            ("probe_refusals", finals.probe_refusals),
+        ] {
+            *seen.entry(name.to_string()).or_default() += usize::try_from(moved).expect("a count");
+        }
+        for record in list(&game["decisions"]) {
+            if record["flagged"].as_bool() == Some(true) {
+                *seen.entry("flagged".to_string()).or_default() += 1;
+            }
+            if let Some(fail) = record["foes"]["fail"].as_str() {
+                *seen.entry(format!("foes:{fail}")).or_default() += 1;
+            }
+            for ask in list(&record["asks"]) {
+                let kind = text(&ask["reply"]["k"]);
+                if kind == "refused" {
+                    *seen.entry("refused".to_string()).or_default() += 1;
+                }
+                if text(&ask["key"]).starts_with("s:")
+                    && kind == "computed"
+                    && list(&ask["reply"]["answer"]["groups"])
+                        .iter()
+                        .any(|group| list(group).len() > 1)
+                {
+                    tie_groups += 1;
+                }
+            }
+        }
+    }
+    for wanted in [
+        "reader_fallbacks",
+        "assumed_set_fallbacks",
+        "probe_refusals",
+        "flagged",
+        "foes:assumed_set",
+        "foes:probe_refusal",
+        "refused",
+    ] {
+        assert!(
+            seen.get(wanted).copied().unwrap_or(0) > 0,
+            "the branch record never reaches {wanted}: {seen:?}"
+        );
+    }
+    assert!(
+        tie_groups > 0,
+        "the branch record holds no speed-order tie group"
     );
 }

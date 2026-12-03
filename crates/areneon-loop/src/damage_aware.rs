@@ -1021,6 +1021,29 @@ mod tests {
         assert_eq!(below(3, 0), (1_831_565_813, 2));
         // a rejected draw (n = 3e9: values at or above 2^32 - 2^32 % n are redrawn)
         assert_eq!(below(3_000_000_000, 2), (3_663_131_628, 1_395_857_638));
+        // sequences from the TypeScript `randomBelow` for the seats' seeds used by the epsilon test (12345 and 7)
+        let mut state = 12345;
+        for (n, next, value) in [
+            (1_000_000, 1_831_578_158, 900_869),
+            (1_000_000, 3_663_143_971, 490_944),
+            (3, 1_199_742_488, 1),
+            (8, 3_031_308_301, 0),
+            (1_000_000, 567_906_818, 978_186),
+        ] {
+            assert_eq!(below(n, state), (next, value));
+            state = next;
+        }
+        state = 7;
+        for (n, next, value) in [
+            (1_000_000, 1_831_565_820, 271_532),
+            (1_000_000, 3_663_131_633, 108_690),
+            (3, 1_199_730_150, 2),
+            (8, 3_031_295_963, 6),
+            (1_000_000, 567_894_480, 590_375),
+        ] {
+            assert_eq!(below(n, state), (next, value));
+            state = next;
+        }
     }
 
     /// A port with one scripted answer per kind.

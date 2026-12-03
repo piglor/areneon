@@ -96,3 +96,31 @@ Scaling at 19 threads against one thread (reported): 0.17x loop-indexed, 0.18x t
 12 and 19 threads against 186k to 191k for the baseline. Battle requests can list more than 384 candidates (450 seen; 2 of
 7,005 battle rows on random play, 15% in the 129 to 384 bucket), which the default buckets refuse as an attempt failure;
 widening them moves the pinned policy-id vector and is a separate change.
+
+## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
+
+Not admitted: games with a `damage-aware@v3` seat stay routed to Showdown (`scripted_actor`, counted) until the admission
+below has run; the routing flip is the data entry `native_actors` of `route-plan.ts`.
+
+- **L4b-1 (`damage_aware`)**: the scorer, reproducing `damage-aware-actor.ts` and `-view.ts` decision for decision behind the
+  `Port` trait (own slots, foes, `damage` and `speed_order` queries): choice parser, value function, target rules, turn-order
+  discount, tie order, fallbacks, the epsilon stream and the ten counts. Held to the TypeScript actor by recorded decisions:
+  `fixtures/loop/damage-aware-v3/regression.json` (the committed corpora, 26 games) and `branches.json` (the same actor with faults
+  injected through its own seams: refused probe answers, a refused `stats` query, an assumed set that cannot be built, flagged
+  lines, a speed-order tie group; `scripts/damage-aware-regression.ts [--branches]`). `damage-aware-regression.test.ts` replays every
+  game of both records from the TypeScript actor and requires the committed bytes; `tests/damage_aware_regression.rs` replays them
+  through the scorer. A regression set only: drawn from committed corpora, it is not admission evidence (ADR-030 rule 7).
+- **L4b-2a (`native_port`)**: what `damageView` does between the scorer and the probe, over three seams. `View` reads a request
+  (own actives as combatants, the opposing positions' public facts, the declared field); `Assumer` builds an assumed set from public
+  facts with abilities ruled out; `Probe` answers `stats`, `damage` and `speed_order` queries. `Session` is one game's state:
+  the memo by query (equal queries are equal hashes, so a repeated query is asked once and `probe_runs` counts probes actually
+  run), the remembered refusal and speed-order limit of `askLimitedG`, the maximum hit points by paste. `NativePort` adds the choice
+  location numbering (location L is position L - 1 of the sorted letters, empty and fainted positions included), the record's hit-point
+  rounding, `assumedForG`'s status rule and the counts that building the foes adds. `Routed` is the probe the loop uses: the admitted
+  native probe, and the pinned TypeScript probe for every query the ledger does not admit or the native layer abstains on, counted
+  by entity (never a guess). Tests: hand-worked queries, counts and refusals through the real scorer, and the port-level invariance
+  test (equal player views give equal choices and counts whatever the opponent holds unrevealed, with a negative control).
+- **Not yet (L4b-2b)**: the real `View` over the observe-core public reader, the real `Assumer` (the round machine over the
+  legality cache) and the `NativeProbe` over the fork's declared layer need the loop to hold a native channel per seat (L3);
+  the 200,000-decision fresh-corpus admission (`freshSeed`, the TypeScript actor recorded and the native one compared on every
+  decision, zero differences and equal counts); the ADR-031 shadow hook; the routing flip.
