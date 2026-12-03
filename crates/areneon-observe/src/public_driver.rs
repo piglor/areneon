@@ -169,7 +169,7 @@ fn names_a_prototype_member(line: &str, names: &[String]) -> bool {
         .any(|t| {
             names.iter().any(|n| n == t) || {
                 let lower = t.to_ascii_lowercase();
-                names.iter().any(|n| *n == lower)
+                names.contains(&lower)
             }
         })
 }
@@ -194,15 +194,11 @@ fn huge_swap(line: &str) -> bool {
 /// levels, an integer literal of more than 15 digits, or a fraction or an exponent (outside strings).
 fn body_outside_subset(body: &str) -> bool {
     let bytes = body.as_bytes();
-    for w in bytes.windows(6) {
-        if w[0] == b'\\'
-            && w[1] == b'u'
-            && matches!(w[2], b'd' | b'D')
-            && matches!(w[3], b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
-            && w[4].is_ascii_hexdigit()
-            && w[5].is_ascii_hexdigit()
-        {
-            return true;
+    for window in bytes.windows(6) {
+        if let [b'\\', b'u', b'd' | b'D', b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F', h1, h2] = window {
+            if h1.is_ascii_hexdigit() && h2.is_ascii_hexdigit() {
+                return true;
+            }
         }
     }
     let (mut in_string, mut escaped, mut depth, mut run) = (false, false, 0usize, 0usize);
