@@ -24,8 +24,9 @@ the Python side of that contract, and the Rust driver
   key, a value of another type) is refused up front (``request_shape_refused``);
 * a capacity the Rust state holds fixed and the reference does not bound is refused at the line that
   first exceeds it, with the record Rust emits (``CapacityOverflow`` naming the field): more than
-  ``ROSTER_CAPACITY`` roster entries of a side, more than ``MOVES_CAPACITY`` moves in one sheet
-  entry (a test holds both equal to ``crates/areneon-observe-core/src/capacity.rs``);
+  ``ROSTER_CAPACITY`` roster entries of a side (an own team included), more than
+  ``MOVES_CAPACITY`` moves in one sheet entry or one own set (a test holds both equal to
+  ``crates/areneon-observe-core/src/capacity.rs``);
 * a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take,
   a request that lists fewer Pokemon than the position a twin is shown in) is a crash refusal.
 
@@ -289,6 +290,36 @@ def _overflow(index: int, field: str) -> dict[str, Any]:
     }
 
 
+def _construction_refusal(
+    player: str, team: list[dict[str, Any]], vocab: Vocabulary
+) -> dict[str, Any] | None:
+    """The refusal Rust gives while it builds the own roster, or None.
+
+    Rust builds each set in order, keeping at most ``MOVES_CAPACITY`` moves and ``ROSTER_CAPACITY``
+    sets: the move after the last it can keep is resolved before the overflow, and the set after the
+    last it can keep is built before it. Each set is read alone, cut to one move past the capacity,
+    so every refusal before the overflow is the reference's own.
+    """
+    moves_of = [s.get("moves") if isinstance(s, dict) else None for s in team]
+    if len(team) <= ROSTER_CAPACITY and not any(
+        isinstance(m, list) and len(m) > MOVES_CAPACITY for m in moves_of
+    ):
+        return None
+    for at, given in enumerate(team[: ROSTER_CAPACITY + 1]):
+        moves = moves_of[at]
+        long = isinstance(moves, list) and len(moves) > MOVES_CAPACITY
+        cut = {**given, "moves": moves[: MOVES_CAPACITY + 1]} if long else given
+        try:
+            ChannelReducer(player, [cut], vocab)
+        except ReducerError as error:
+            return _refusal(0, error, 0)
+        if long:
+            return _overflow(0, "moves")
+        if at == ROSTER_CAPACITY:
+            return _overflow(0, "roster")
+    return None
+
+
 def _unsupported(index: int, message: str) -> dict[str, Any]:
     return {"index": index, "refusal": {"class": "Unsupported", "message": message, "line": index}}
 
@@ -324,10 +355,14 @@ def reducer_records(
     A line outside the subset, or one the reference crashes on, is an ``Unsupported`` refusal at
     that line. A refused construction is a refusal at index 0.
     """
-    try:
-        reducer = ChannelReducer(player, team, vocab)
-    except ReducerError as error:
-        yield _refusal(0, error, 0)
+    early = _construction_refusal(player, team, vocab)
+    if early is None:
+        try:
+            reducer = ChannelReducer(player, team, vocab)
+        except ReducerError as error:
+            early = _refusal(0, error, 0)
+    if early is not None:
+        yield early
         return
     for index, raw in enumerate(lines):
         why = _outside(raw, player)

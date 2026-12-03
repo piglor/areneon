@@ -29,6 +29,7 @@ pub fn parse_sheet(packed: &str, vocab: &Vocab<'_>) -> Res<FixedVec<SheetMon, SH
     let mut out: FixedVec<SheetMon, SHEET> = FixedVec::new();
     for entry in packed.split(']') {
         let mon = pokemon(entry, vocab)?;
+        // Unreachable: the list was bounded by `MAX_POKEMON`, which is `SHEET`'s capacity.
         out.push(Field::Roster, mon)
             .map_err(|_| super::text::Fail::Cap(Field::Roster))?;
     }

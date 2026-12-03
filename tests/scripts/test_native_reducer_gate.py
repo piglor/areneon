@@ -85,11 +85,18 @@ def test_the_overflow_records_are_the_ones_rust_emits() -> None:
         ("sheet-entry-of-9-moves", "moves"),
         ("sheet-entry-of-9-moves-after-a-good-entry", "moves"),
         ("a-thirteenth-opponent-roster-entry", "roster"),
+        ("an-own-set-of-9-moves", "moves"),
+        ("an-own-team-of-13-pokemon", "roster"),
     ):
         document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
         refusal = gate._records(document, "p1", vocab)[-1]["refusal"]
         assert refusal["class"] == "CapacityOverflow"
         assert refusal["message"] == f"reducer: capacity {field} exceeded"
-    for name in ("sheet-entry-of-8-moves", "a-twelfth-opponent-roster-entry"):
+    for name in (
+        "sheet-entry-of-8-moves",
+        "a-twelfth-opponent-roster-entry",
+        "an-own-set-of-8-moves",
+        "an-own-team-of-12-pokemon",
+    ):
         document = json.loads((cases / f"{name}.json").read_text(encoding="utf-8"))
         assert "refusal" not in gate._records(document, "p1", vocab)[-1]

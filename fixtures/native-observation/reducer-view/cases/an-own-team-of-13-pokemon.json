@@ -1,0 +1,209 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|gametype|doubles"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [
+   {
+    "name": "n00",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n01",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n02",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n03",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n04",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n05",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n06",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n07",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n08",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n09",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n10",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n11",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   },
+   {
+    "name": "n12",
+    "species": "Altaria",
+    "item": "Altarianite",
+    "ability": "Natural Cure",
+    "moves": [
+     "Substitute",
+     "Feather Dance",
+     "Hyper Beam",
+     "Fire Spin"
+    ],
+    "nature": "Serious",
+    "gender": "F",
+    "level": 50
+   }
+  ]
+ }
+}
