@@ -1111,8 +1111,8 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "5932c678e918b5b8bf096f5680ccd7ca6704c3ba",
-    "areneon-observe-core": "ec66a1f2c7698461591326a7e3ba222a132d2937"
+    "areneon-observe": "d199cd762e464cf37906214919dc7da9325634d0",
+    "areneon-observe-core": "671c49927f75d76308b08b2a1f20661df637e32c"
   },
   "encoder_versions": {
     "harness-default": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
