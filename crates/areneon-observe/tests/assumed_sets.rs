@@ -280,9 +280,11 @@ fn the_rust_machine_equals_the_reference_on_every_channel_and_asks_exactly_what_
 #[test]
 fn a_cold_a_warm_and_a_per_channel_cache_give_the_same_records_and_a_warm_one_asks_nothing() {
     let env = env();
-    let (targets, _) = targets();
-    let picked: Vec<&(String, String)> = targets.iter().step_by(17).take(30).collect();
-    assert!(picked.len() >= 20);
+    let (targets, corpus_jobs) = targets();
+    // A stride over the corpus plays, then every hand case: the blocked and declared rounds live there.
+    let (corpus, hand) = targets.split_at(corpus_jobs);
+    let picked: Vec<&(String, String)> = corpus.iter().step_by(17).chain(hand.iter()).collect();
+    assert!(picked.len() >= 20 + 2 * HAND_WRITTEN_CASES);
     let mut shared = cache(&env);
     let mut source = Recorded {
         answers: &env.answers,
