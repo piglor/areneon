@@ -1178,7 +1178,13 @@ impl<'a> Reducer<'a> {
         if kind != ReqKind::Preview {
             self.settle_own(input.entries)?;
         }
-        if self.side(0)?.roster.as_slice().iter().any(|mon| mon.phantom) {
+        if self
+            .side(0)?
+            .roster
+            .as_slice()
+            .iter()
+            .any(|mon| mon.phantom)
+        {
             return refuse(
                 Class::Illusion,
                 format_args!("an own Pokemon the request cannot tell from its twin"),
@@ -1616,11 +1622,7 @@ impl<'a> Reducer<'a> {
     }
 
     fn set_disguise(&mut self, s: usize, letter: usize, disguise: Option<Disguise>) {
-        if let Some(slot) = self
-            .disguise
-            .get_mut(s)
-            .and_then(|row| row.get_mut(letter))
-        {
+        if let Some(slot) = self.disguise.get_mut(s).and_then(|row| row.get_mut(letter)) {
             *slot = disguise;
         }
     }
@@ -1993,7 +1995,9 @@ impl<'a> Reducer<'a> {
                 && shown.level == given.level
                 && (given.gender.is_empty()
                     || shown.gender.as_ref().map(FixedStr::as_str) == wanted)
-                && given.nature.is_none_or(|nature| shown.nature == Some(nature));
+                && given
+                    .nature
+                    .is_none_or(|nature| shown.nature == Some(nature));
         }
         if same {
             Ok(())
@@ -3221,7 +3225,10 @@ mod tests {
             assert_eq!(opponent.len(), 2);
             assert_eq!(opponent[1].name.as_ref().map(Name::as_str), Some("Zorua"));
             assert_eq!(opponent[1].hp_num, Some(30));
-            assert_eq!(opponent[1].ability.as_ref().map(Id::as_str), Some("illusion"));
+            assert_eq!(
+                opponent[1].ability.as_ref().map(Id::as_str),
+                Some("illusion")
+            );
             assert_eq!(opponent[1].active_slot, Some(1));
             assert!(opponent[0].name.is_none() && opponent[0].hp_num.is_none());
             assert_eq!(reducer.sides[1].slot(1), Some(1));
@@ -3270,9 +3277,7 @@ mod tests {
         big(|| {
             let v = vocab(true, false);
             let mut reducer = start(&v);
-            reducer
-                .feed("|switch|p1b: P0|a, L50, F|100/100")
-                .unwrap();
+            reducer.feed("|switch|p1b: P0|a, L50, F|100/100").unwrap();
             let own = roster_of(&reducer, 0);
             assert_eq!(own.len(), 3);
             assert!(own[2].phantom && own[2].active_slot == Some(1));
@@ -3305,7 +3310,10 @@ mod tests {
             let opponent = roster_of(&reducer, 1);
             assert_eq!(opponent.len(), 3);
             assert!(opponent[1].phantom && !opponent[2].phantom);
-            assert_eq!((reducer.pairs.len(), reducer.sides[1].slot(1)), (1, Some(1)));
+            assert_eq!(
+                (reducer.pairs.len(), reducer.sides[1].slot(1)),
+                (1, Some(1))
+            );
             reducer.feed("|clearpoke").unwrap();
             assert_eq!(reducer.pairs.len(), 0);
         });
@@ -3373,10 +3381,20 @@ mod tests {
             set[0].gender = Some("F");
             set[0].nature = Some("Adamant");
             let adamant = SHEET.replace("m02|||", "m02|Adamant||");
-            raw(&v, &set).feed(&format!("|showteam|p1|{adamant}")).unwrap();
+            raw(&v, &set)
+                .feed(&format!("|showteam|p1|{adamant}"))
+                .unwrap();
             let jolly = SHEET.replace("m02|||", "m02|Jolly||");
-            assert!(raw(&v, &set).feed(&format!("|showteam|p1|{jolly}")).is_err());
-            assert!(raw(&v, &set).feed(&format!("|showteam|p1|{SHEET}")).is_err());
+            assert!(
+                raw(&v, &set)
+                    .feed(&format!("|showteam|p1|{jolly}"))
+                    .is_err()
+            );
+            assert!(
+                raw(&v, &set)
+                    .feed(&format!("|showteam|p1|{SHEET}"))
+                    .is_err()
+            );
             // the opponent's sheet is the preview's, when there is one
             let mut reducer = raw(&v, &team(2));
             reducer.feed("|showteam|p2|zzz").unwrap_err();
@@ -3405,10 +3423,7 @@ mod tests {
                 "showteam needs at least 2 fields"
             );
             open.feed("|start").unwrap();
-            assert_eq!(
-                refusal_of(&mut open, &two).1,
-                "a team sheet after |start"
-            );
+            assert_eq!(refusal_of(&mut open, &two).1, "a team sheet after |start");
         });
     }
 
