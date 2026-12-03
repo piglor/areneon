@@ -77,6 +77,13 @@ export const BUSY_PATTERNS: readonly string[] = [
   "pytest",
 ];
 
+/** The pids of this process and its ancestors (the wrapper shells that launched it): the harness's own look-alikes, never "another run". */
+export function ownLineage(proc: Proc, self: number = process.pid): Set<number> {
+  const found = new Set<number>();
+  for (let pid: number | undefined = self; pid !== undefined && pid > 0 && !found.has(pid); pid = proc.stat(pid)?.ppid) found.add(pid);
+  return found;
+}
+
 export const isBusyCommand = (cmdline: readonly string[], patterns: readonly string[]): boolean => {
   const text = cmdline.join(" ");
   return text.length > 0 && patterns.some((pattern) => text.includes(pattern));

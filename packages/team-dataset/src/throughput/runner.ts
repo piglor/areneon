@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { type ArmReport, jcs, ratesOf, readThroughputRecord, type ThroughputRecord, throughputRecordHash, voidReasonsOf } from "@areneon/showdown-bridge";
 import { type ArmSpec, emptyReport } from "./arms.ts";
 import { UsageError } from "./errors.ts";
-import { checkRun, checkStart, type GpuReading, type Mode, type Sample, type StartFailure, thresholdsFor, type Thresholds } from "./guard.ts";
+import { checkRun, checkStart, ownLineage, type GpuReading, type Mode, type Sample, type StartFailure, thresholdsFor, type Thresholds } from "./guard.ts";
 import { type GpuMonitor, survivorsOf, TreeWatcher } from "./monitor.ts";
 import { type Proc, ticksToMs } from "./procfs.ts";
 import { renderRunSummary } from "./summary.ts";
@@ -101,18 +101,11 @@ export interface RunResult {
   interrupted: boolean;
 }
 
-/** The pids of this process and its ancestors: the harness's own look-alikes, never "another run". */
-function ancestors(proc: Proc): Set<number> {
-  const found = new Set<number>();
-  for (let pid: number | undefined = process.pid; pid !== undefined && pid > 0 && !found.has(pid); pid = proc.stat(pid)?.ppid) found.add(pid);
-  return found;
-}
-
 const shellQuote = (word: string): string => (/^[\w./:=@%+-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
 export async function runArm(spec: ArmSpec, options: RunOptions, deps: Deps): Promise<RunResult> {
   if (existsSync(options.outDir)) throw new UsageError(`the run directory already exists: ${options.outDir}`);
-  const exclude = ancestors(deps.proc);
+  const exclude = ownLineage(deps.proc);
   // Helpers that spawn and reap a process (git, nvidia-smi) run before the arm starts or after its CPU is read.
   const code = deps.code();
   const machineInfo = deps.machineInfo();
