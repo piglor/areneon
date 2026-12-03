@@ -470,7 +470,12 @@ mod tests {
         assert!(OwnedPublicData::new(&json!({"volatile_copy": {}})).is_err());
         assert!(OwnedPublicData::new(&json!({"volatile_copy": {"not_copied": []}})).is_err());
         assert!(OwnedPublicData::new(&json!({})).unwrap().copy.is_none());
-        assert!(OwnedPublicData::new(&json!({"volatile_copy": null})).unwrap().copy.is_none());
+        assert!(
+            OwnedPublicData::new(&json!({"volatile_copy": null}))
+                .unwrap()
+                .copy
+                .is_none()
+        );
     }
 
     #[test]
@@ -481,8 +486,10 @@ mod tests {
         let raw = base.for_case(&json!({"raw": true})).unwrap();
         assert!(raw.copy.is_none() && raw.species.is_empty());
         let own = base
-            .for_case(&json!({"dex": {"species": {"a": {"base": "b"}}, "terrains": ["t"],
-                "volatile_copy": {"not_copied": [], "shed_tail_copies": []}}}))
+            .for_case(
+                &json!({"dex": {"species": {"a": {"base": "b"}}, "terrains": ["t"],
+                "volatile_copy": {"not_copied": [], "shed_tail_copies": []}}}),
+            )
             .unwrap();
         assert_eq!(own.terrains, ["t"]);
         let kept = base.for_case(&json!({"dex": {}})).unwrap();
@@ -557,8 +564,15 @@ mod tests {
             assert!(out[0].jcs.contains("Unsupported"));
             let flags = vec!["hello".to_owned(); 17];
             let out = records("p1", &flags, d, true);
-            assert!(out.last().unwrap().jcs.contains("CapacityOverflow"), "{}", out.len());
-            let ok = lines(&["|turn|1", "|request|{\"side\":{\"id\":\"p1\",\"pokemon\":[]},\"wait\":true}"]);
+            assert!(
+                out.last().unwrap().jcs.contains("CapacityOverflow"),
+                "{}",
+                out.len()
+            );
+            let ok = lines(&[
+                "|turn|1",
+                "|request|{\"side\":{\"id\":\"p1\",\"pokemon\":[]},\"wait\":true}",
+            ]);
             assert_eq!(records("p1", &ok, d, false).len(), 2);
             assert_eq!(records("p1", &ok, d, true).len(), 3);
             assert_eq!(records("p2", &[], d, false).len(), 1);
@@ -591,7 +605,11 @@ mod tests {
         std::fs::write(&nonstring, "{\"channels\":{\"p1\":{\"lines\":[1]}}}").unwrap();
         assert!(file_records(&nonstring, "p1", &base).is_err());
         let good = dir.join("good.json");
-        std::fs::write(&good, "{\"channels\":{\"p1\":{\"lines\":[\"|turn|1\"]}},\"every_line\":true,\"dex\":{}}").unwrap();
+        std::fs::write(
+            &good,
+            "{\"channels\":{\"p1\":{\"lines\":[\"|turn|1\"]}},\"every_line\":true,\"dex\":{}}",
+        )
+        .unwrap();
         assert_eq!(file_records(&good, "p1", &base).unwrap().len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
