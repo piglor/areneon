@@ -1,0 +1,77 @@
+{
+ "data_class": "synthetic",
+ "channels": {
+  "p1": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: Alpha|Swords Dance|p1a: Alpha",
+    "|-boost|p1a: Alpha|atk|2",
+    "|move|p1b: Beta|Swords Dance|p1b: Beta|[from] ability: Dancer",
+    "|-boost|p1b: Beta|atk|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: Alpha|Round|p2a: Gamma",
+    "|-damage|p2a: Gamma|50/100",
+    "|move|p1b: Beta|Round|p2a: Gamma|[from] move: Round",
+    "|-damage|p2a: Gamma|20/100",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p2a: Gamma|Protect|p2a: Gamma",
+    "|-singleturn|p2a: Gamma|Protect",
+    "|move|p2a: Gamma|Protect|p2a: Gamma|[from] move: Instruct",
+    "|move|p2b: Delta|Tackle|p1a: Alpha",
+    "|-damage|p1a: Alpha|60/100",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p2b: Delta|Tackle|p1a: Alpha|[from] move: Instruct",
+    "|-damage|p1a: Alpha|10/100",
+    "|move|p1a: Alpha|Protect|p1a: Alpha|[from] move: Instruct",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  },
+  "p2": {
+   "lines": [
+    "|player|p1|a|1|",
+    "|switch|p1a: Alpha|Pikachu, L50|100/100",
+    "|switch|p1b: Beta|Raichu, L50|100/100",
+    "|switch|p2a: Gamma|Eevee, L50|100/100",
+    "|switch|p2b: Delta|Ditto, L50|100/100",
+    "|turn|1",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: Alpha|Swords Dance|p1a: Alpha",
+    "|-boost|p1a: Alpha|atk|2",
+    "|move|p1b: Beta|Swords Dance|p1b: Beta|[from] ability: Dancer",
+    "|-boost|p1b: Beta|atk|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p1a: Alpha|Round|p2a: Gamma",
+    "|-damage|p2a: Gamma|50/100",
+    "|move|p1b: Beta|Round|p2a: Gamma|[from] move: Round",
+    "|-damage|p2a: Gamma|20/100",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p2a: Gamma|Protect|p2a: Gamma",
+    "|-singleturn|p2a: Gamma|Protect",
+    "|move|p2a: Gamma|Protect|p2a: Gamma|[from] move: Instruct",
+    "|move|p2b: Delta|Tackle|p1a: Alpha",
+    "|-damage|p1a: Alpha|60/100",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|move|p2b: Delta|Tackle|p1a: Alpha|[from] move: Instruct",
+    "|-damage|p1a: Alpha|10/100",
+    "|move|p1a: Alpha|Protect|p1a: Alpha|[from] move: Instruct",
+    "|-singleturn|p1a: Alpha|Protect",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}",
+    "|turn|2",
+    "|request|{\"active\":[{\"moves\":[{\"id\":\"protect\",\"maxpp\":16},{\"id\":\"feint\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]},{\"moves\":[{\"id\":\"quickguard\",\"maxpp\":16},{\"id\":\"swordsdance\",\"maxpp\":32},{\"id\":\"round\",\"maxpp\":24}]}]}"
+   ]
+  }
+ },
+ "teams": {
+  "p1": [],
+  "p2": []
+ }
+}

@@ -13,12 +13,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use areneon_observe::corpus::{self, Kind};
-use areneon_observe::history_driver::channel_lines;
+use areneon_observe::history_driver::{Record, channel_lines};
 use areneon_observe::jcs::canonicalize;
 use areneon_observe::world_driver::{self, OwnedWorldData};
 use areneon_observe_core::View;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+const CASES_DIR: &str = "fixtures/native-observation/world-facts/cases";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -49,9 +51,26 @@ fn expected() -> BTreeMap<String, Vec<(i64, String)>> {
         .collect()
 }
 
-fn digest(record: &Value) -> String {
-    let bytes = canonicalize(record).unwrap();
-    corpus::hex(&Sha256::digest(bytes.as_bytes()))
+/// The digest of a record's JCS bytes as the core writer wrote them; the bytes must already be canonical.
+fn digest(record: &Record) -> String {
+    let parsed: Value = serde_json::from_str(&record.jcs).unwrap();
+    assert_eq!(
+        canonicalize(&parsed).unwrap(),
+        record.jcs,
+        "the writer's bytes are not canonical"
+    );
+    corpus::hex(&Sha256::digest(record.jcs.as_bytes()))
+}
+
+fn cases() -> Vec<String> {
+    let dir = root().join(CASES_DIR);
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
@@ -64,7 +83,11 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
         .map(|j| format!("{}|{}", j.file, j.seat))
         .collect();
     keys.sort();
-    let wanted: Vec<String> = want.keys().cloned().collect();
+    let wanted: Vec<String> = want
+        .keys()
+        .filter(|k| !k.contains("/cases/"))
+        .cloned()
+        .collect();
     assert_eq!(keys, wanted, "the jobs of the harness are the jobs of the gate fixtures");
     assert!(jobs.iter().all(|j| {
         files
@@ -75,12 +98,22 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
     let data = OwnedWorldData::new(serde_json::from_str(&text).unwrap()).unwrap();
     let mut records = 0;
     let mut mismatches = Vec::new();
-    for job in &jobs {
-        let lines = channel_lines(&root().join(&job.file), &job.seat).unwrap();
+    let mut targets: Vec<(String, String)> = jobs
+        .iter()
+        .map(|j| (j.file.clone(), j.seat.clone()))
+        .collect();
+    for name in cases() {
+        for seat in ["p1", "p2"] {
+            targets.push((format!("{CASES_DIR}/{name}"), seat.to_owned()));
+        }
+    }
+    assert!(targets.len() - jobs.len() >= 10, "the hand-written cases are in the gate");
+    for (file, seat) in &targets {
+        let lines = channel_lines(&root().join(file), seat).unwrap();
         let got = data
-            .with(|d| world_driver::records(&job.seat, &lines, d))
+            .with(|d| world_driver::records(seat, &lines, d))
             .unwrap();
-        let key = format!("{}|{}", job.file, job.seat);
+        let key = format!("{file}|{seat}");
         let reference = &want[&key];
         if got.len() != reference.len() {
             mismatches.push(format!(
@@ -91,8 +124,8 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
         }
         for (rust, (index, hash)) in got.iter().zip(reference) {
             records += 1;
-            if rust["index"].as_i64() != Some(*index) || digest(rust) != *hash {
-                let shown: String = rust.to_string().chars().take(3000).collect();
+            if i64::try_from(rust.index).ok() != Some(*index) || digest(rust) != *hash {
+                let shown: String = rust.jcs.chars().take(3000).collect();
                 mismatches.push(format!("{key} record at line {index}: {shown}"));
                 break;
             }

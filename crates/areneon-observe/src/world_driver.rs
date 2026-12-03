@@ -5,6 +5,7 @@
 #![allow(clippy::result_large_err)]
 
 use areneon_observe_core::json::JsonWriter;
+use crate::history_driver::Record;
 use areneon_observe_core::world::{FactsError, WorldData, WorldReader};
 use serde_json::{Value, json};
 
@@ -95,13 +96,17 @@ impl OwnedWorldData {
     }
 }
 
-fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Value {
-    json!({"index": index, "refusal": {"class": class, "message": message, "line": line}})
+fn refusal_record(index: usize, class: &str, message: &str, line: usize) -> Record {
+    let value = json!({"index": index, "refusal": {"class": class, "message": message, "line": line}});
+    Record {
+        index,
+        jcs: crate::jcs::canonicalize(&value).unwrap_or_default(),
+    }
 }
 
 /// The records the reference driver gives for `seat`'s `lines`.
 #[must_use]
-pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Value> {
+pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Record> {
     // `ownChannel`: every line starts with `|` and none is a `|split` marker.
     for (index, line) in lines.iter().enumerate() {
         let code = if !line.starts_with('|') {
@@ -116,7 +121,9 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Value>
             return vec![refusal_record(index, "WorldFactsError", &message, index)];
         }
     }
-    let mut reader = WorldReader::new(usize::from(seat == "p2"), data);
+    let Ok(mut reader) = WorldReader::new(usize::from(seat == "p2"), data) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if line.starts_with("|request|") {
@@ -129,8 +136,10 @@ pub fn records(seat: &str, lines: &[String], data: &WorldData<'_>) -> Vec<Value>
             };
             match result {
                 Ok(()) => {
-                    let value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
-                    out.push(json!({"index": index, "value": value}));
+                    out.push(Record {
+                        index,
+                        jcs: format!("{{\"index\":{index},\"value\":{text}}}"),
+                    });
                 }
                 Err(FactsError::Refused(refusal)) => {
                     out.push(refusal_record(
@@ -166,7 +175,12 @@ mod tests {
 
     fn run(seat: &str, list: &[&str]) -> Vec<Value> {
         let lines: Vec<String> = list.iter().map(|l| (*l).to_owned()).collect();
-        data().with(|d| records(seat, &lines, d)).unwrap()
+        data()
+            .with(|d| records(seat, &lines, d))
+            .unwrap()
+            .iter()
+            .map(Record::value)
+            .collect()
     }
 
     #[test]

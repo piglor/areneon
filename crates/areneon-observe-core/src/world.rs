@@ -25,6 +25,7 @@ use core::fmt::Write;
 
 use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
+pub use crate::history::SeatError;
 use crate::history::{
     BOUNDARY, Fail, Id, Name, called_tag, effect_id, ident, js_integer, js_number, key_letter, listed, names_position,
     sort_by, tag, to_id,
@@ -383,9 +384,14 @@ fn name_of(text: &str) -> Res<Name> {
 
 impl<'a> WorldReader<'a> {
     /// A reader for `player` (`0` is p1, `1` is p2).
-    #[must_use]
-    pub fn new(player: usize, data: &'a WorldData<'a>) -> Self {
-        WorldReader {
+    ///
+    /// # Errors
+    /// [`SeatError`] for any other seat.
+    pub fn new(player: usize, data: &'a WorldData<'a>) -> Result<Self, SeatError> {
+        if player > 1 {
+            return Err(SeatError);
+        }
+        Ok(WorldReader {
             player,
             data,
             guards: FixedVec::new(),
@@ -402,7 +408,7 @@ impl<'a> WorldReader<'a> {
             pending: None,
             failure: None,
             next_uid: 0,
-        }
+        })
     }
 
     fn index(&self) -> i64 {
@@ -1385,4 +1391,25 @@ fn set_lock(locks: &mut FixedVec<Lock, 5>, kind: LockKind, partners: Option<Fixe
         None => locks.push(Field::Volatiles, entry)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+
+    #[test]
+    fn a_seat_beyond_p2_is_refused() {
+        let data = WorldData {
+            stall_moves: &[],
+            terrains: &[],
+            swap_side_conditions: &[],
+            toxic_stage_max: 15,
+            action_source_ids: &[],
+            partial_trap_moves: &[],
+            ally_side_moves: &[],
+        };
+        assert!(matches!(WorldReader::new(2, &data), Err(SeatError)));
+        assert!(WorldReader::new(1, &data).is_ok());
+    }
 }

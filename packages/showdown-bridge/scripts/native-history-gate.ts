@@ -30,6 +30,15 @@ export function buildHistoryGate(): { data: unknown; expected: Expected } {
       }
     }
   }
+  // Hand-written channels that reach the reference's branches the corpora never do (both seats read the same lines).
+  const casesDir = join(GATE_DIR, "cases");
+  for (const name of readdirSync(casesDir).filter((n) => n.endsWith(".json")).sort()) {
+    const file = `fixtures/native-observation/history-facts/cases/${name}`;
+    for (const seat of ["p1", "p2"]) {
+      const { lines } = readBattle({ view: "history-facts", root: join(import.meta.dirname, "..", "..", ".."), corpus: "cases", file, seat });
+      expected[`${file}|${seat}`] = [...historyRecords(seat, lines)].map((r) => [r.index, createHash("sha256").update(jcs(r as unknown as Json)).digest("hex")]);
+    }
+  }
   return { data: JSON.parse(JSON.stringify(goldenHistoryFactsData())), expected };
 }
 

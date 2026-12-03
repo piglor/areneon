@@ -609,6 +609,10 @@ pub enum FactsError {
     Write(WriteError),
 }
 
+/// A seat other than p1 (`0`) or p2 (`1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeatError;
+
 impl From<WriteError> for FactsError {
     fn from(error: WriteError) -> Self {
         FactsError::Write(error)
@@ -617,9 +621,14 @@ impl From<WriteError> for FactsError {
 
 impl<'a> HistoryReader<'a> {
     /// A reader for `player` (`0` is p1, `1` is p2).
-    #[must_use]
-    pub fn new(player: usize, data: &'a HistoryData<'a>) -> Self {
-        HistoryReader {
+    ///
+    /// # Errors
+    /// [`SeatError`] for any other seat.
+    pub fn new(player: usize, data: &'a HistoryData<'a>) -> Result<Self, SeatError> {
+        if player > 1 {
+            return Err(SeatError);
+        }
+        Ok(HistoryReader {
             player,
             data,
             sides: [SideState::new(), SideState::new()],
@@ -635,7 +644,7 @@ impl<'a> HistoryReader<'a> {
             pending: None,
             failure: None,
             next_uid: 0,
-        }
+        })
     }
 
     /// The index of the line fed last (the reference's `#index`; -1 before any).
@@ -929,7 +938,14 @@ impl<'a> HistoryReader<'a> {
             )?;
             if let Some(side) = side {
                 if listed(self.data.ally_side_moves, shown.as_str()) {
-                    self.guards.push(Field::Moves, Guard { side, id: shown })?;
+                    let known = self
+                        .guards
+                        .as_slice()
+                        .iter()
+                        .any(|g| g.side == side && g.id == shown);
+                    if !known {
+                        self.guards.push(Field::Moves, Guard { side, id: shown })?;
+                    }
                 }
             }
         }
@@ -1941,7 +1957,7 @@ mod tests {
     /// The facts after `lines` for p1 (as a JSON text), or the refusal.
     fn run(lines: &[&str]) -> Result<std::string::String, Refusal> {
         let data = data();
-        let mut reader = HistoryReader::new(0, &data);
+        let mut reader = HistoryReader::new(0, &data).unwrap();
         for line in lines {
             reader.feed(line);
         }
@@ -2293,7 +2309,7 @@ mod tests {
     #[test]
     fn request_moves_mark_used_moves_of_the_own_side_only() {
         let data = data();
-        let mut reader = HistoryReader::new(0, &data);
+        let mut reader = HistoryReader::new(0, &data).unwrap();
         for line in ["|switch|p1a: A|x", "|switch|p2a: B|y", "|turn|1"] {
             reader.feed(line);
         }
@@ -2327,12 +2343,35 @@ mod tests {
     #[test]
     fn the_writer_refuses_a_full_output() {
         let data = data();
-        let reader = HistoryReader::new(0, &data);
+        let reader = HistoryReader::new(0, &data).unwrap();
         let mut tiny = crate::fixed::FixedStr::<8>::new();
         let mut writer = JsonWriter::new(&mut tiny);
         assert_eq!(
             reader.write_facts(&mut writer),
             Err(FactsError::Write(WriteError::Output))
         );
+    }
+    #[test]
+    fn a_seat_beyond_p2_is_refused() {
+        let data = data();
+        assert!(matches!(HistoryReader::new(2, &data), Err(SeatError)));
+        assert!(HistoryReader::new(1, &data).is_ok());
+    }
+
+    #[test]
+    fn repeated_side_guard_lines_count_once_like_the_references_set() {
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Quick Guard|p1a: A"
+        ];
+        for _ in 0..(GUARDS + 4) {
+            lines.push("|-singleturn|p1a: A|Quick Guard");
+        }
+        for _ in 0..(GUARDS + 4) {
+            lines.push("|-singleturn|p2a: B|Quick Guard");
+        }
+        assert!(run(&lines).is_ok());
     }
 }
