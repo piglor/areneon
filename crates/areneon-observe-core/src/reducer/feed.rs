@@ -2232,7 +2232,10 @@ mod tests {
         }
         // an id longer than any the engine has
         let line = format!("|switch|p2b: Q|{}, L50|100/100", "z".repeat(41));
-        assert!(matches!(fails(&v, &[line]), Some((0, Fail::Cap(Field::Id)))));
+        assert!(matches!(
+            fails(&v, &[line]),
+            Some((0, Fail::Cap(Field::Id)))
+        ));
         // a message longer than a refusal holds
         let line = format!("|-fieldstart|{}", " ".repeat(600));
         assert!(matches!(
@@ -2253,8 +2256,7 @@ mod tests {
             Err(Fail::Cap(Field::Roster))
         ));
         let mut set = team(1);
-        let moves: &'static [&'static str] = Box::leak(Box::new(numbered("m", 9)))
-            .as_slice();
+        let moves: &'static [&'static str] = Box::leak(Box::new(numbered("m", 9))).as_slice();
         let moves: &'static [&'static str] = Box::leak(moves.to_vec().into_boxed_slice());
         set[0].moves = Some(moves);
         assert!(matches!(
@@ -2427,9 +2429,15 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let (class, message) = refuse_of(Reducer::new("p3", &team(1), v));
-        assert_eq!((class, message.as_str()), (Class::Malformed, "unsupported player 'p3'"));
+        assert_eq!(
+            (class, message.as_str()),
+            (Class::Malformed, "unsupported player 'p3'")
+        );
         for (key, edit) in [
-            ("species", (|s: &mut TeamSet<'static>| s.species = None) as fn(&mut _)),
+            (
+                "species",
+                (|s: &mut TeamSet<'static>| s.species = None) as fn(&mut _),
+            ),
             ("name", |s| s.name = None),
             ("item", |s| s.item = None),
             ("ability", |s| s.ability = None),
@@ -2466,16 +2474,15 @@ mod tests {
     #[test]
     fn the_machinery_this_slice_leaves_out_is_an_explicit_refusal() {
         let v = vocab(true, false);
-        for line in [
-            "|replace|p2a: O|b, L50",
-            "|showteam|p2|x",
-            "|faint|p2a: O",
-        ] {
+        for line in ["|replace|p2a: O|b, L50", "|showteam|p2|x", "|faint|p2a: O"] {
             let got = fails(&v, &[line.to_owned()]);
             if line == "|faint|p2a: O" {
                 assert!(got.is_none());
             } else {
-                assert!(matches!(got, Some((0, Fail::Unsupported(DEFERRED)))), "{line}");
+                assert!(
+                    matches!(got, Some((0, Fail::Unsupported(DEFERRED)))),
+                    "{line}"
+                );
             }
         }
         // a fainted opponent shown again, and a Pokemon shown in a second position
@@ -2513,12 +2520,7 @@ mod tests {
         assert!(message.starts_with("no stall-moves table"));
         let mut v = vocab(true, false);
         v.not_copied = None;
-        let (class, _) = refused(
-            &v,
-            &[
-                "|switch|p2a: Q|b, L50|100/100|[from] Baton Pass",
-            ],
-        );
+        let (class, _) = refused(&v, &["|switch|p2a: Q|b, L50|100/100|[from] Baton Pass"]);
         let _ = class;
         let v1 = vocab(false, false);
         assert!(fails(&v1, &["|-start|p2a: O|anythinggoes".to_owned()]).is_none());
