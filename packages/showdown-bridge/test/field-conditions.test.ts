@@ -69,6 +69,46 @@ describe("the side-condition and pseudo-weather export of the pinned engine", ()
     }
   });
 
+  describe("the cross-checks of the condition table", () => {
+    const withCopy = (doctor: (copy: (path: string, edit?: (text: string) => string) => void) => void): (() => unknown) => {
+      return () => {
+        const dir = mkdtempSync(join(tmpdir(), "field-conditions-"));
+        try {
+          const copy = (path: string, edit: (text: string) => string = (t) => t): void => {
+            mkdirSync(dirname(join(dir, path)), { recursive: true });
+            writeFileSync(join(dir, path), edit(readFileSync(join(DEFAULT_SHOWDOWN_DIR, path), "utf8")));
+          };
+          const sources = ["sim/side.ts", "sim/field.ts", "sim/battle.ts", "sim/battle-actions.ts"];
+          for (const name of ["moves", "abilities", "items", "conditions"]) sources.push(`data/${name}.ts`, `data/mods/champions/${name}.ts`);
+          for (const path of sources) copy(path);
+          doctor(copy);
+          return exportFieldConditions(engine, GOLDEN_FORMAT, dir);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      };
+    };
+
+    it("is clean on an undoctored copy (the control of the two refusals below)", () => {
+      expect((withCopy(() => undefined)() as { side_conditions: string[] }).side_conditions).toEqual(committed.side_conditions);
+    });
+
+    it("refuses a started id that no condition of the format's mod defines", () => {
+      const run = withCopy((copy) => copy("data/moves.ts", (t) => `${t}\nconst planted = () => side.addSideCondition('nosuchsidecondition');\n`));
+      expect(run).toThrow(/started ids with no condition in the format's mod: nosuchsidecondition/);
+      const pseudo = withCopy((copy) => copy("data/moves.ts", (t) => `${t}\nconst planted = () => this.field.addPseudoWeather('nosuchfieldcondition');\n`));
+      expect(pseudo).toThrow(/nosuchfieldcondition/);
+    });
+
+    it("refuses a condition with a start handler that no start was found for", () => {
+      // The only start of G-Max Cannonade is a literal in the move's own code: take it out and the condition is unmatched.
+      const run = withCopy((copy) => copy("data/moves.ts", (t) => t.replace("side.addSideCondition('gmaxcannonade');", "")));
+      expect(run).toThrow(/no start was found for: gmaxcannonade/);
+      const field = withCopy((copy) => copy("data/moves.ts", (t) => t.replace("this.field.addPseudoWeather('echoedvoice');", "")));
+      expect(field).toThrow(/no start was found for: echoedvoice/);
+    });
+  });
+
   it("refuses a format the engine does not have", () => {
     expect(() => exportFieldConditions(engine, "gen9nosuchformat")).toThrow(/unknown format/);
   });
