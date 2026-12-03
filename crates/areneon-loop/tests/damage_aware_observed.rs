@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use areneon_loop::native_port::{
-    AssumeFail, Assumed, Assumer, Probe, ProbeFailure, ProbeQuery, ProbeResult,
+    AssumeFail, Assumed, Assumer, Probe, ProbeAnswer, ProbeFailure, ProbeQuery, ProbeResult,
 };
 use areneon_loop::observed::{DamageAwareSeat, Legality, SeatTables};
 use areneon_loop::seat_log::SeatChannel;
@@ -73,7 +73,10 @@ impl Probe for &Recorded<'_> {
         self.asked.borrow_mut().push(key.clone());
         match self.answers.get(&key) {
             Some(answer) => probe_result(answer),
-            None if self.permissive => Ok(ProbeResult::Unsupported),
+            None if self.permissive => Ok(match query {
+                ProbeQuery::Stats { .. } => ProbeResult::Computed(ProbeAnswer::Stats { hp: 200 }),
+                _ => ProbeResult::Unsupported,
+            }),
             None => Err(ProbeFailure::Defect(
                 "the recorded actor never asked this query".to_string(),
             )),
