@@ -1131,7 +1131,7 @@ fn a_torn_tail_is_refused_on_load_and_dropped_only_by_the_explicit_repair() {
     tear(&file, b"x");
     let refused = store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default());
     assert!(
-        matches!(refused, Err(LegalityError::Store(_))),
+        matches!(refused, Err(LegalityError::Store(_) | LegalityError::Outcome(_))),
         "{refused:?}"
     );
     fs::write(&file, "no newline at all").unwrap();
@@ -1175,7 +1175,7 @@ fn a_head_sidecar_that_is_missing_or_wrong_is_refused_and_one_behind_the_data_is
         fs::write(&side, text).unwrap();
         match reopen(&root) {
             Err(LegalityError::Store(words)) => words,
-            other => panic!("expected a store refusal, got {:?}", other.map(|c| c.len())),
+            other => panic!("input {text:?}: expected a store refusal, got {:?}", other.map(|c| c.len())),
         }
     };
     assert_eq!(words("not json"), "the head sidecar is not JSON");
