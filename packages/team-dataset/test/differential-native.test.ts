@@ -14,12 +14,12 @@ import { fileURLToPath } from "node:url";
 import { type Backend, freshSeed, MIN_FRESH_ITEMS, readBackendAdmission, compareBatch, newTally, addBatch } from "@areneon/differential";
 import { loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { COMMITTED_CORPORA, remembering } from "../src/differential-mechanics.ts";
+import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS, remembering } from "../src/differential-mechanics.ts";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
-import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, speedSweep } from "../src/differential-native.ts";
+import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const PROBE = process.env.ARENEON_NINJASK_PROBE;
@@ -59,6 +59,38 @@ describe(`1. regression: the native backend equals the probe on every query it a
     // Measured: 99.5% on the committed random corpus; this floor catches a layer that stopped answering.
     expect(answered * 100).toBeGreaterThan(queries * 90);
   }, 600_000);
+});
+
+describe(`1b. regression: the native backend equals the probe on the queries the probe-outcome/1 builder issues, move_outcome included${BUILT ? "" : NOT_BUILT}`, () => {
+  withBinary("on the first battle of each committed corpus: zero differences, abstentions counted and routed", () => {
+    let outcomes = 0;
+    for (const corpus of COMMITTED_CORPORA) {
+      const run = nativeRegression(harness(), corpus, 1, DIFFERENTIAL_FEATURE_SETS[1]);
+      expect(run.tally.differences, corpus.id).toEqual([]);
+      expect(run.tally.count_mismatches, corpus.id).toBe(0);
+      const total = Object.values(run.queries).reduce((a, b) => a + b, 0);
+      const done = Object.values(run.answered).reduce((a, b) => a + b, 0);
+      expect(done).toBe(run.tally.items);
+      expect(done + [...run.abstained.values()].reduce((a, b) => a + b, 0)).toBe(total);
+      outcomes += run.answered.move_outcome ?? 0;
+    }
+    // The layer answers move_outcome queries natively (the rest abstain and go to the probe).
+    expect(outcomes).toBeGreaterThan(0);
+  }, 900_000);
+});
+
+describe(`1c. the native rows path: rows_digest equal to the reference builder at every decision${BUILT ? "" : NOT_BUILT}`, () => {
+  withBinary("probe-damage/2 and probe-outcome/1 on the first battle of each committed corpus: no decision differs", () => {
+    for (const featureSet of DIFFERENTIAL_FEATURE_SETS) {
+      for (const corpus of COMMITTED_CORPORA) {
+        const run = rowsEquality(harness(), corpus, featureSet, 1);
+        expect(run.differing, `${featureSet} ${corpus.id}`).toEqual([]);
+        expect(run.rows_digest).toBe(run.native_digest);
+        expect(run.decisions).toBeGreaterThan(0);
+        expect(run.routed.native).toBeGreaterThan(0);
+      }
+    }
+  }, 1_800_000);
 });
 
 describe(`2. the sweeps: fully equal or abstained${BUILT ? "" : NOT_BUILT}`, () => {
@@ -185,7 +217,7 @@ describe("5. the ledger and the isolation of the native backend", () => {
   });
 
   const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const NAMES = ["nativeProbeBackend", "NativeProbeProcess", "nativeCase", "NativeAbstain", "nativeAbstained"];
+  const NAMES = ["nativeBatchRunnerOf", "nativeProbeBackend", "NativeProbeProcess", "nativeCase", "NativeAbstain", "nativeAbstained"];
   /** Whether a source reaches the native backend: a module specifier of one of its modules or of the composition root, or one of its names off the bridge's index. */
   const reaches = (source: string): boolean => {
     if (/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["'][^"']*(native-probe-|differential-native)[^"']*["']/.test(source)) return true;
