@@ -37,13 +37,15 @@ import { sheetRegimeOf } from "./team-sheet-binding.ts";
 import { type AssumedSet, AssumedSetError, buildWorldAssumedSet, WorldMismatchError } from "./damage-aware-assumed-set.ts";
 import type { AnyDamageAwareConfig } from "./damage-aware-config.ts";
 import { BELIEF_DEFECTS, type BeliefWorldsPort, refusalCode, type WorldLike, worldsStream } from "./damage-aware-worlds.ts";
+import type { DamageAwareTrace, TraceAsk, TraceDecision, TraceDelta, TraceFoes, TraceMove, TraceReply } from "./damage-aware-trace.ts";
 import { type DamageAwareIdentity, damageAwareIdentity, damageAwareIdentityHash, damageAwarePolicyId } from "./damage-aware-identity.ts";
-import { actsBefore, canKnockOut, damageValue, discounted, PPM, type SpeedOrderAnswer } from "./damage-aware-score.ts";
-import { array, DamageAwareError, damageView, type Foe, foesHit, isRandomFoe, object, type OwnSlot, type ProbeMemo, ProbeRefusal, ReaderGap, text } from "./damage-aware-view.ts";
+import { actsBefore, canKnockOut, type DamageAnswer, damageValue, discounted, PPM, type SpeedOrderAnswer } from "./damage-aware-score.ts";
+import { array, DamageAwareError, damageView, type Fighter, type Foe, foesHit, isRandomFoe, object, type OwnSlot, type ProbeMemo, ProbeRefusal, ReaderGap, text } from "./damage-aware-view.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { resolveFormat } from "./formats.ts";
 import { type MechanicsConfig } from "./mechanics-config.ts";
 import { type MechanicsContext, type ProbeOutcome, probeMechanics } from "./mechanics-probe.ts";
+import type { MechanicsResult } from "./mechanics-result.ts";
 import { type ParsedMechanicsQuery } from "./mechanics-query.ts";
 import { randomBelow, type RandomLegalState, randomLegal } from "./random-legal.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
@@ -182,6 +184,8 @@ export interface DamageAwareOptions {
   outcome?: OutcomeSetup;
   /** Test seam (v1 only): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
   assume?: (mon: PublicMon) => AssumedSet;
+  /** A recording seam for the native port's regression set (ADR-032 L4b); absent in every real run, it changes nothing. */
+  trace?: DamageAwareTrace;
 }
 
 /** A v2 request is answered by the `actor-rule` candidate; the cause is already in the belief counts. Never leaves the actor. */
@@ -264,11 +268,30 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   // The feature reading shares the actor's probe memo and counts (a memo keyed by query hash changes no answer), so a query is asked once.
   const probeMemo: ProbeMemo = new Map();
   const featureMemo: FeatureMemo = { results: probeMemo, counts };
+  // The decision being traced (only when `options.trace` is set).
+  let current: { asks: TraceAsk[]; active: TraceMove[][] | null; foes: TraceFoes | null } | null = null;
   const view = damageView({ engine, vocabulary, config, v1, mechanics, snapshot, data_class, probe, counts, memo: probeMemo, engine_targets: v1?.target_convention === "engine", ...(scaling ? { history: (sides: Parameters<HistoryDeclarer>[0]) => {
         if (currentHistory === null) throw new DamageAwareError("a success-scaled query was asked before the request's history was declared");
         return currentHistory(sides);
       } } : {}), ...(options.assume === undefined ? {} : { assume: options.assume }) });
-  const { dex, query, damageOf, combatant, field, ownSlots, assumedFor, statusBlocked, foesOf } = view;
+  const { dex, query, combatant, field, ownSlots, assumedFor, statusBlocked, foesOf } = view;
+
+  /** `view.damageOf`, recording the probe's whole answer when the actor is traced. */
+  const damageOf = (key: string, attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): DamageAnswer | null => {
+    if (current === null) return view.damageOf(attacker, defender, move, state, attackerIsOwn);
+    const before = counts.probe_runs;
+    let result: MechanicsResult | null;
+    try {
+      result = view.damageResult(attacker, defender, move, state, attackerIsOwn);
+    } catch (error) {
+      if (error instanceof ProbeRefusal) current.asks.push({ key, reply: { k: "refused" }, ran: counts.probe_runs > before });
+      throw error;
+    }
+    const answer = result?.kind === "computed" && result.answer.kind === "damage" ? result.answer : null;
+    const reply: TraceReply = answer !== null ? { k: "computed", answer } : result?.kind === "unsupported" ? { k: "unsupported" } : { k: "limit" };
+    current.asks.push({ key, reply, ran: counts.probe_runs > before });
+    return answer;
+  };
 
   /**
    * The score of every legal choice of one request, in the legal set's order, against the foes `foesNow`
@@ -277,6 +300,15 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   function scoreChoices(request: RequestRecord, state: PublicState, own: readonly OwnSlot[], foesNow: () => Foe[], extra?: (slot: number, part: SlotPart) => number, success?: (slot: number, part: Extract<SlotPart, { kind: "move" }>) => PartSuccess, failure?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => number, failing?: (slot: number, part: Extract<SlotPart, { kind: "move" }>, read: PartSuccess) => boolean): Scored[] {
     const body = object(request.request, "request");
     const active = array(body.active, "active");
+    if (current !== null) {
+      current.active = active.map((entry) =>
+        array(object(entry, "an active entry").moves, "moves").map((move): TraceMove => {
+          const slotMove = object(move, "a move of the request");
+          const data = dex.moves.get(text(slotMove.id, "a move id"));
+          return { id: text(slotMove.id, "a move id"), target: typeof slotMove.target === "string" ? slotMove.target : null, damaging: data.exists && data.category !== "Status" };
+        }),
+      );
+    }
     const scores = new Map<string, number>();
     const threats = new Map<string, string | null>();
 
@@ -289,7 +321,7 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
       let found: string | null = null;
       for (const move of foe.assumed.revealed_moves) {
         if (found !== null || dex.moves.get(move).category === "Status") continue;
-        const answer = damageOf(foe.fighter, mine, move, state, false);
+        const answer = damageOf(`d:f${foe.loc}>o${slot}:${move}`, foe.fighter, mine, move, state, false);
         if (answer !== null && canKnockOut(answer)) found = move;
       }
       threats.set(key, found);
@@ -298,21 +330,30 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
 
     const against = (slot: number, move: string, mega: boolean, foe: Foe): number => {
       const mine = own[slot] as OwnSlot;
-      const answer = damageOf({ ...mine.fighter, mega: mine.fighter.mega || mega }, foe.fighter, move, state, true);
+      const answer = damageOf(`d:o${slot}:${mega ? 1 : 0}>f${foe.loc}:${move}`, { ...mine.fighter, mega: mine.fighter.mega || mega }, foe.fighter, move, state, true);
       if (answer === null) return 0;
       const value = damageValue(answer, config.scoring);
       const threat = value === 0 ? null : threatOf(slot, foe);
       if (threat === null) return value;
       // The foe can knock the actor out with a revealed move: discount the action if the foe acts first.
-      const order = query({
-        kind: "speed_order",
-        sides: [[combatant(mine.fighter)], [combatant(foe.fighter)]],
-        actions: [
-          { side: 0, position: 0, move, mega },
-          { side: 1, position: 0, move: threat, mega: false },
-        ],
-        state: field(state, true),
-      });
+      const before = counts.probe_runs;
+      const orderKey = `s:o${slot}:${mega ? 1 : 0}:${move}|f${foe.loc}:${threat}`;
+      let order: MechanicsResult | null;
+      try {
+        order = query({
+          kind: "speed_order",
+          sides: [[combatant(mine.fighter)], [combatant(foe.fighter)]],
+          actions: [
+            { side: 0, position: 0, move, mega },
+            { side: 1, position: 0, move: threat, mega: false },
+          ],
+          state: field(state, true),
+        });
+      } catch (error) {
+        if (error instanceof ProbeRefusal) current?.asks.push({ key: orderKey, reply: { k: "refused" }, ran: counts.probe_runs > before });
+        throw error;
+      }
+      current?.asks.push({ key: orderKey, reply: order === null ? { k: "limit" } : order.kind === "computed" ? { k: "computed", answer: order.answer } : { k: "unsupported" }, ran: counts.probe_runs > before });
       if (order?.kind !== "computed" || order.answer.kind !== "speed_order") return value;
       return actsBefore(order.answer as SpeedOrderAnswer, 1, 0) ? discounted(value, config.scoring.turn_order_discount_ppm) : value;
     };
@@ -394,7 +435,22 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   /** v1: score one request's candidates on the record's assumed sets. Throws `AssumedSetError` for the caller's fallback. */
   function score(request: RequestRecord, state: PublicState, team: readonly Readonly<PokemonSet>[], context: ActorContext): string {
     let foes: Foe[] | null = null;
-    const foesNow = (): Foe[] => (foes ??= foesOf(state, (mon) => assumedFor(mon, state)));
+    const foesNow = (): Foe[] => {
+      if (foes !== null) return foes;
+      if (current === null) return (foes = foesOf(state, (mon) => assumedFor(mon, state)));
+      // traced: what building the foes added to the counters, and why it failed if it did
+      const before: TraceDelta = { queries: counts.queries, probe_runs: counts.probe_runs, unsupported_queries: counts.unsupported_queries };
+      const delta = (): TraceDelta => ({ queries: counts.queries - before.queries, probe_runs: counts.probe_runs - before.probe_runs, unsupported_queries: counts.unsupported_queries - before.unsupported_queries });
+      try {
+        foes = foesOf(state, (mon) => assumedFor(mon, state));
+      } catch (error) {
+        const fail = error instanceof AssumedSetError ? "assumed_set" : error instanceof ProbeRefusal ? "probe_refusal" : error instanceof ReaderGap ? "reader_gap" : null;
+        if (fail !== null) current.foes = { ok: false, fail, delta: delta() };
+        throw error;
+      }
+      current.foes = { ok: true, delta: delta(), foes: foes.map((foe) => ({ loc: foe.loc, revealed: foe.assumed.revealed_moves.map((id) => ({ id, status: dex.moves.get(id).category === "Status" })) })) };
+      return foes;
+    };
     if (scaling) {
       const { extra, success, failure, failing } = successPart(request, team, context, state, foesNow, situational as SituationalWeights);
       return bestScored(request, scoreChoices(request, state, ownSlots(request.request, state, team), foesNow, extra, success, failure, failing));
@@ -616,6 +672,40 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   }
 
   function decide(request: RequestRecord, context?: ActorContext): string {
+    const trace = options.trace;
+    if (trace === undefined) return decideNow(request, context);
+    current = { asks: [], active: null, foes: null };
+    const epsilonBefore = counts.epsilon_plays;
+    const flaggedBefore = flagList.length;
+    const readerBefore = counts.reader_fallbacks;
+    try {
+      const choice = decideNow(request, context);
+      const legal = request.legal as NonNullable<RequestRecord["legal"]>;
+      const flagged = flagList.length > flaggedBefore;
+      const scored = request.phase === "move" && legal.choices.length >= 2 && !flagged && counts.epsilon_plays === epsilonBefore;
+      const record: TraceDecision = {
+        request_seq: request.request_seq,
+        phase: request.phase,
+        choices: [...legal.choices],
+        pending: [...legal.pending],
+        flagged,
+        scored,
+        // an own Pokemon the reader does not show (`ReaderGap`) ends scoring before any move is read
+        own_gap: scored && current.active === null && counts.reader_fallbacks > readerBefore,
+        active: current.active,
+        foes: current.foes,
+        asks: current.asks,
+        choice,
+        counts: storedCounts(counts),
+      };
+      trace.decision(record);
+      return choice;
+    } finally {
+      current = null;
+    }
+  }
+
+  function decideNow(request: RequestRecord, context?: ActorContext): string {
     const legal = request.legal;
     if (legal === undefined) throw new NoCandidateError(`${request.player}: request ${request.request_seq} has no legal choice set`);
     if (context === undefined || context.team === undefined) throw new DamageAwareError("the damage-aware baseline needs the ActorContext with the player's own team");
