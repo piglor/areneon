@@ -12,6 +12,7 @@ from areneon_ml.model.encoder import EncodingError
 from areneon_ml.reducer import Vocabulary
 
 from scripts import native_observation_ref as ref
+from scripts.native_reducer_subset import reducer_records
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = ROOT / "fixtures" / "showdown" / ref.FORMAT
@@ -48,7 +49,7 @@ def test_a_refusal_is_a_record_that_ends_the_stream() -> None:
     )
     document = json.loads((FORMAT / "illusion" / "battle.json").read_text(encoding="utf-8"))
     lines = [*document["channels"]["p1"]["lines"][:30], "|nonsense|x", "|turn|9"]
-    records = list(ref.reducer_records("p1", lines, document["teams"]["p1"], vocab))
+    records = list(reducer_records("p1", lines, document["teams"]["p1"], vocab))
     assert records[-1]["index"] == 30
     refusal = records[-1]["refusal"]
     assert refusal["class"] == "UnknownLineError"
