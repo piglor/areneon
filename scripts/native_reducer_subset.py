@@ -1,5 +1,5 @@
 """The subset of channels the native reducer reads (ADR-033 step A2e), as the Python reference
-states it.
+states it. The Illusion machinery and the engine's ``|showteam|`` sheet are inside it (A2e-2).
 
 The Rust reducer (``crates/areneon-observe-core/src/reducer/``) is bit-equal with
 ``ChannelReducer`` on
@@ -22,13 +22,13 @@ the Python side of that contract, and the Rust driver
 * a request shape on which the reference raises an exception that is not a ``ReducerError`` (a
   missing
   key, a value of another type) is refused up front (``request_shape_refused``);
-* the Illusion machinery (``|replace|``, the settle of a disguise, a Pokemon shown in a second
-  position) and the engine's ``|showteam|`` are not ported in A2e-1: the line that would enter
-  them is
-  deferred;
-* a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take)
-  is a
-  crash refusal.
+* a capacity the Rust state holds fixed and the reference does not bound is refused at the line that
+  first exceeds it, with the record Rust emits (``CapacityOverflow`` naming the field): more than
+  ``ROSTER_CAPACITY`` roster entries of a side (an own team included), more than
+  ``MOVES_CAPACITY`` moves in one sheet entry or one own set (a test holds both equal to
+  ``crates/areneon-observe-core/src/capacity.rs``);
+* a line the reference crashes on in any other way (the ``|swap|`` position ``chr`` cannot take,
+  a request that lists fewer Pokemon than the position a twin is shown in) is a crash refusal.
 
 A team the reference cannot construct from refuses at index 0 with line 0 (a construction has no
 line).
@@ -42,6 +42,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from areneon_ml.reducer import ReducerError, Vocabulary
+from areneon_ml.reducer import sheet as _sheet
 from areneon_ml.reducer.reducer import ChannelReducer
 
 NONASCII_MESSAGE = "reducer: a character outside the supported subset"
@@ -49,7 +50,12 @@ DIGITS_MESSAGE = "reducer: a number of more than 15 digits is outside the suppor
 BODY_MESSAGE = "reducer: request JSON outside the supported subset"
 SHAPE_MESSAGE = "reducer: request shape the reference cannot take"
 CRASH_MESSAGE = "reducer: a line the reference cannot take"
-DEFERRED_MESSAGE = "reducer: the Illusion and team-sheet machinery is outside this slice"
+
+# The Rust capacities the reference does not have (``capacity.rs`` ``ROSTER`` and ``MOVES``).
+ROSTER_CAPACITY = 12
+MOVES_CAPACITY = 8
+MOVES_FIELD = 4  # the moves of a packed sheet entry
+OVERFLOW_MESSAGE = "reducer: capacity {} exceeded"
 
 PRINTABLE_LOW, PRINTABLE_HIGH = 0x20, 0x7E
 MAX_DEPTH = 128
@@ -72,10 +78,6 @@ ACTIVE_KEYS = frozenset(
 )  # fmt: skip
 MOVE_KEYS = frozenset({"move", "id", "pp", "maxpp", "target", "disabled", "disabledSource"})
 _DIGITS = re.compile(r"[0-9]{16}")
-
-
-class _Deferred(Exception):
-    """A line that would enter machinery A2e-1 does not port."""
 
 
 def char_ok(char: str) -> bool:
@@ -246,25 +248,78 @@ def _own_side(value: Any, seat: str) -> dict[str, Any] | None:
     return side if _phase_named(value) else None
 
 
-class _SubsetReducer(ChannelReducer):
-    """The reference reducer, with the machinery A2e-1 does not port raising ``_Deferred`` where
-    it starts."""
+class CapacityOverflow(Exception):
+    """A Rust fixed capacity the reference does not have; ``field`` is Rust's ``Field::name``."""
 
-    def _showteam(self, line: Any) -> None:
-        raise _Deferred
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
 
-    def _replace(self, line: Any) -> None:
-        raise _Deferred
 
-    def _settle(self, *args: Any) -> None:
-        raise _Deferred
+_reference_pokemon = _sheet._pokemon
 
-    def _bind(self, side: Any, name: str, details: Any, line: Any) -> Any:
-        mon = super()._bind(side, name, details, line)
-        letter = self._ref(line.args[0], line)[1]
-        if (mon.fainted and not mon.own) or mon.active_slot not in (None, letter):
-            raise _Deferred
-        return mon
+
+def _capped_pokemon(fields: list[str], vocab: Vocabulary, raw: str) -> _sheet.SheetMon:
+    """``sheet._pokemon``, refusing an entry of more than ``MOVES_CAPACITY`` moves as Rust does.
+
+    Rust resolves the moves in order and fails when the move after the last one it can keep is
+    pushed, so the reference reads the entry cut to one move past the capacity (every earlier
+    refusal, the empty-move check aside, is then the same) and the overflow comes if it passes.
+    """
+    moves = fields[MOVES_FIELD] if len(fields) > MOVES_FIELD else ""
+    names = moves.split(",")
+    if len(names) > MOVES_CAPACITY and "" not in names:
+        cut = list(fields)
+        cut[MOVES_FIELD] = ",".join(names[: MOVES_CAPACITY + 1])
+        _reference_pokemon(cut, vocab, raw)
+        raise CapacityOverflow("moves")
+    return _reference_pokemon(fields, vocab, raw)
+
+
+_sheet._pokemon = _capped_pokemon
+
+
+def _overflow(index: int, field: str) -> dict[str, Any]:
+    return {
+        "index": index,
+        "refusal": {
+            "class": "CapacityOverflow",
+            "message": OVERFLOW_MESSAGE.format(field),
+            "line": index,
+        },
+    }
+
+
+def _construction_refusal(
+    player: str, team: list[dict[str, Any]], vocab: Vocabulary
+) -> dict[str, Any] | None:
+    """The refusal Rust gives while it builds the own roster, or None.
+
+    Rust builds each set in order, keeping at most ``MOVES_CAPACITY`` moves and ``ROSTER_CAPACITY``
+    sets: the move after the last it can keep is resolved before the overflow, and the set after the
+    last it can keep is built before it. Each set is read alone, cut to one move past the capacity,
+    so every refusal before the overflow is the reference's own.
+    """
+    moves_of = [s.get("moves") if isinstance(s, dict) else None for s in team]
+    if len(team) <= ROSTER_CAPACITY and not any(
+        isinstance(m, list) and len(m) > MOVES_CAPACITY for m in moves_of
+    ):
+        return None
+    for at, given in enumerate(team[: ROSTER_CAPACITY + 1]):
+        moves = moves_of[at]
+        long = isinstance(moves, list) and len(moves) > MOVES_CAPACITY
+        cut = given
+        if isinstance(moves, list) and long:
+            cut = {**given, "moves": moves[: MOVES_CAPACITY + 1]}
+        try:
+            ChannelReducer(player, [cut], vocab)
+        except ReducerError as error:
+            return _refusal(0, error, 0)
+        if long:
+            return _overflow(0, "moves")
+        if at == ROSTER_CAPACITY:
+            return _overflow(0, "roster")
+    return None
 
 
 def _unsupported(index: int, message: str) -> dict[str, Any]:
@@ -299,14 +354,17 @@ def reducer_records(
 ) -> Iterator[dict[str, Any]]:
     """The state after every ``|request|`` line and at the end; a refusal ends the stream.
 
-    A line outside the subset, one that enters deferred machinery, or one the reference crashes
-    on, is an
-    ``Unsupported`` refusal at that line. A refused construction is a refusal at index 0.
+    A line outside the subset, or one the reference crashes on, is an ``Unsupported`` refusal at
+    that line. A refused construction is a refusal at index 0.
     """
-    try:
-        reducer = _SubsetReducer(player, team, vocab)
-    except ReducerError as error:
-        yield _refusal(0, error, 0)
+    early = _construction_refusal(player, team, vocab)
+    if early is None:
+        try:
+            reducer = ChannelReducer(player, team, vocab)
+        except ReducerError as error:
+            early = _refusal(0, error, 0)
+    if early is not None:
+        yield early
         return
     for index, raw in enumerate(lines):
         why = _outside(raw, player)
@@ -318,11 +376,17 @@ def reducer_records(
         except ReducerError as error:
             yield _refusal(index, error, index)
             return
-        except _Deferred:
-            yield _unsupported(index, DEFERRED_MESSAGE)
+        except CapacityOverflow as overflow:
+            yield _overflow(index, overflow.field)
             return
         except Exception:
             yield _unsupported(index, CRASH_MESSAGE)
+            return
+        if (
+            len(reducer.state.own.roster) > ROSTER_CAPACITY
+            or len(reducer.state.opponent.roster) > ROSTER_CAPACITY
+        ):
+            yield _overflow(index, "roster")
             return
         if raw.startswith("|request|"):
             yield {"index": index, "value": reducer.state.to_dict()}
