@@ -124,7 +124,11 @@ enum SchemaFault {
 /// Ajv's `integer`: a number with no fractional part (`Number.isInteger`).
 #[allow(clippy::float_cmp)]
 fn is_integer(value: &Value) -> bool {
-    value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|f| f.is_finite() && f.fract() == 0.0)
+    value.is_i64()
+        || value.is_u64()
+        || value
+            .as_f64()
+            .is_some_and(|f| f.is_finite() && f.fract() == 0.0)
 }
 
 fn has_type(name: &str, value: &Value) -> Result<bool, SchemaFault> {
@@ -274,7 +278,8 @@ fn check(root: &Value, schema: &Value, value: &Value) -> Result<(), SchemaFault>
 fn same_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(one), Value::Number(other)) => {
-            one == other || matches!((one.as_f64(), other.as_f64()), (Some(first), Some(second)) if first == second)
+            one == other
+                || matches!((one.as_f64(), other.as_f64()), (Some(first), Some(second)) if first == second)
         }
         _ => left == right,
     }
@@ -692,14 +697,22 @@ mod tests {
         for ok in [json!(3), json!(3.0), json!(-0.0), json!(1e300)] {
             assert_eq!(verdict(&integer, &ok), Ok(()), "{ok}");
         }
-        for bad in [json!(1e-17), json!(0.5), json!(1.000_000_000_000_000_2), json!("1")] {
+        for bad in [
+            json!(1e-17),
+            json!(0.5),
+            json!(1.000_000_000_000_000_2),
+            json!("1"),
+        ] {
             assert_eq!(verdict(&integer, &bad), Err(SchemaFault::Invalid), "{bad}");
         }
         let zero = json!({"const": 0});
         assert_eq!(verdict(&zero, &json!(0.0)), Ok(()));
         assert_eq!(verdict(&zero, &json!(1e-17)), Err(SchemaFault::Invalid));
         let one = json!({"const": 1});
-        assert_eq!(verdict(&one, &json!(0.999_999_999_999_999_9)), Err(SchemaFault::Invalid));
+        assert_eq!(
+            verdict(&one, &json!(0.999_999_999_999_999_9)),
+            Err(SchemaFault::Invalid)
+        );
         assert_eq!(verdict(&one, &json!(1.0)), Ok(()));
     }
 
