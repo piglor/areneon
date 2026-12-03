@@ -7,8 +7,12 @@
 //! chain hash, every key from its stored set, and refuses a changed, dropped, reordered or duplicated line, a non-canonical
 //! line, a header for another pin, format or vocabulary, and a file that does not end in a newline (a torn write).
 //!
-//! Writers: the open log holds an exclusive advisory lock (`flock`) on the file for its lifetime; a second writer fails at once
-//! with [`LegalityError::Locked`].
+//! Writers: the open log holds an exclusive advisory lock (`flock`) on the file for its lifetime; a second writer fails with
+//! [`LegalityError::Locked`]. An `flock` belongs to the open file description, which a child forked by ANOTHER thread of the
+//! same process shares until it execs (std opens files `O_CLOEXEC`), so an open can see a transient `Locked` while the process
+//! spawns children. [`AppendLog::open`] and [`repair`] therefore retry, on `Locked` only, for [`LOCK_WAIT`] (about 1 s, backoff
+//! from 5 ms doubling) before they return it; [`AppendLog::open_with_wait`] and [`repair_with_wait`] take the bound (zero: the
+//! answer at once).
 //!
 //! Rollback: beside the file, `<file>.head` holds `{base, base_head, count, head}`: `count` entries and the chain hash after
 //! them, and the batch boundary the same write started from (`base` entries, chain hash `base_head`). The sidecar is written
@@ -18,20 +22,27 @@
 //! `base` and `count - 1` entries, the chain hash at `base` is `base_head` and the file is the prefix of a batch that was in
 //! progress (torn). A load refuses a file with MORE entries than `count` (an older sidecar), with fewer than `base` (it lost
 //! at least the whole last completed batch beside its sidecar), a chain hash that differs at `base` or, when complete, at
-//! `count`, and a missing sidecar. A load (and [`repair`]) that finds a torn batch brings the sidecar up to date (`base` =
+//! `count`, and a missing sidecar (an empty file beside a sidecar is a file that lost its data, not a new store). A load (and [`repair`]) that finds a torn batch brings the sidecar up to date (`base` =
 //! `count` = the entries held) before it returns. **Residual risk:** losing the file AND its sidecar together to a consistent
 //! older pair (restoring both from an older backup) is not seen; so is losing exactly the last batch of the file while the
 //! sidecar stays (it looks like a crash during that batch). The chain only proves the file is a prefix of what some writer
-//! wrote. A file that holds only its header (or a torn header) and has no sidecar is a crash before the first sidecar write:
+//! wrote. In the torn branch only the chain at `base` is checked against the sidecar: the entries between `base` and
+//! `count - 1` are never compared with `head`, so a torn batch's tail is accepted on chain validity alone (a valid replacement
+//! of the in-progress batch's entries, or a cut anywhere between `base` and `count - 1`, is not detected) and the sidecar is
+//! then rewritten to what the file holds. A file that holds only its header (or a torn header) and has no sidecar is a crash before the first sidecar write:
 //! it is an empty new store, and the header and sidecar are made again; any entry without a sidecar is refused.
 //!
 //! Torn tail: a normal load refuses a file that does not end in a newline. [`repair`] is the explicit, separate operation that
-//! drops the bytes after the last newline, only when everything before them verifies, and reports how many it dropped.
+//! drops the bytes after the last newline, only when everything before them verifies, and reports how many it dropped. Its
+//! sidecar refresh (when a torn batch is found) happens BEFORE the truncation, deliberately: a crash between the two leaves a
+//! partial line under a sidecar that is already consistent with the complete lines, which the next repair truncates; the other
+//! order could leave a truncated file under a sidecar that still claims more.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -104,6 +115,28 @@ fn lock(file: &File) -> Result<(), LegalityError> {
         Ok(()) => Ok(()),
         Err(TryLockError::WouldBlock) => Err(LegalityError::Locked),
         Err(TryLockError::Error(error)) => Err(io(&error)),
+    }
+}
+
+/// How long an open or a repair waits for a lock that another holder (or a forked child's copy of it) releases.
+pub const LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// Take the lock, retrying on [`LegalityError::Locked`] only, with exponential backoff from 5 ms, for at most `wait`.
+fn lock_within(file: &File, wait: Duration) -> Result<(), LegalityError> {
+    let start = Instant::now();
+    let mut delay = Duration::from_millis(5);
+    loop {
+        match lock(file) {
+            Err(LegalityError::Locked) => {
+                let left = wait.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(LegalityError::Locked);
+                }
+                std::thread::sleep(delay.min(left));
+                delay = delay.saturating_mul(2);
+            }
+            other => return other,
+        }
     }
 }
 
@@ -260,6 +293,21 @@ impl AppendLog {
         vocabulary_hash: &str,
         limits: &Limits,
     ) -> Result<(Self, BTreeMap<Key, Outcome>), LegalityError> {
+        Self::open_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
+    }
+
+    /// [`AppendLog::open`] waiting at most `wait` for the lock (zero: no wait).
+    ///
+    /// # Errors
+    /// As [`AppendLog::open`].
+    pub fn open_with_wait(
+        root: &Path,
+        format_id: &str,
+        commit: &str,
+        vocabulary_hash: &str,
+        limits: &Limits,
+        wait: Duration,
+    ) -> Result<(Self, BTreeMap<Key, Outcome>), LegalityError> {
         let path = path_for(root, format_id, commit, vocabulary_hash)?;
         let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
             .map_err(|e| LegalityError::Key(e.to_string()))?;
@@ -268,9 +316,10 @@ impl AppendLog {
             .create(true)
             .open(&path)
             .map_err(|e| io(&e))?;
-        lock(&file)?;
+        lock_within(&file, wait)?;
         let bytes = fs::read(&path).map_err(|e| io(&e))?;
-        if bytes.is_empty() || is_bare_header(&bytes, &want, &path) {
+        // `is_bare_header` covers an empty file, and only when no sidecar exists: an empty file beside a sidecar lost its data.
+        if is_bare_header(&bytes, &want, &path) {
             // A new file (or one a crash left empty or with only a header, before its sidecar).
             let head = start_store(&mut file, &path, &want)?;
             let log = Self {
@@ -445,6 +494,21 @@ pub fn repair(
     vocabulary_hash: &str,
     limits: &Limits,
 ) -> Result<u64, LegalityError> {
+    repair_with_wait(root, format_id, commit, vocabulary_hash, limits, LOCK_WAIT)
+}
+
+/// [`repair`] waiting at most `wait` for the lock (zero: no wait).
+///
+/// # Errors
+/// As [`repair`].
+pub fn repair_with_wait(
+    root: &Path,
+    format_id: &str,
+    commit: &str,
+    vocabulary_hash: &str,
+    limits: &Limits,
+    wait: Duration,
+) -> Result<u64, LegalityError> {
     let path = path_for(root, format_id, commit, vocabulary_hash)?;
     let want = jcs::canonicalize(&header(format_id, commit, vocabulary_hash))
         .map_err(|e| LegalityError::Key(e.to_string()))?;
@@ -453,7 +517,7 @@ pub fn repair(
         .write(true)
         .open(&path)
         .map_err(|e| io(&e))?;
-    lock(&file)?;
+    lock_within(&file, wait)?;
     let bytes = fs::read(&path).map_err(|e| io(&e))?;
     if is_bare_header(&bytes, &want, &path) {
         // Nothing but a (torn) header and no sidecar: an empty store, made again.

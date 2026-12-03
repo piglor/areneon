@@ -405,27 +405,24 @@ fn persisted(name: &str) -> (PathBuf, PathBuf, Vec<String>) {
     (root, file, lines)
 }
 
-fn reopen_now(root: &Path) -> Result<LegalityCache, LegalityError> {
+fn reopen(root: &Path) -> Result<LegalityCache, LegalityError> {
     LegalityCache::open(root, FORMAT, COMMIT, VOCAB, Limits::default())
 }
 
-/// A lock is per open file description and a child forked by a parallel test holds a copy until it execs: wait that out.
-fn settled<T>(mut call: impl FnMut() -> Result<T, LegalityError>) -> Result<T, LegalityError> {
-    for _ in 0..100 {
-        match call() {
-            Err(LegalityError::Locked) => std::thread::sleep(std::time::Duration::from_millis(20)),
-            other => return other,
-        }
-    }
-    call()
-}
-
-fn reopen(root: &Path) -> Result<LegalityCache, LegalityError> {
-    settled(|| reopen_now(root))
+/// No waiting for a lock: the answer at once.
+fn reopen_now(root: &Path) -> Result<LegalityCache, LegalityError> {
+    LegalityCache::open_with_wait(
+        root,
+        FORMAT,
+        COMMIT,
+        VOCAB,
+        Limits::default(),
+        std::time::Duration::ZERO,
+    )
 }
 
 fn repair_settled(root: &Path) -> Result<u64, LegalityError> {
-    settled(|| store::repair(root, FORMAT, COMMIT, VOCAB, &Limits::default()))
+    store::repair(root, FORMAT, COMMIT, VOCAB, &Limits::default())
 }
 
 fn write_lines(file: &Path, lines: &[String]) {
@@ -1075,7 +1072,14 @@ fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
     let first = reopen(&root).unwrap();
     assert!(matches!(reopen_now(&root), Err(LegalityError::Locked)));
     assert_eq!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        store::repair_with_wait(
+            &root,
+            FORMAT,
+            COMMIT,
+            VOCAB,
+            &Limits::default(),
+            std::time::Duration::ZERO
+        ),
         Err(LegalityError::Locked)
     );
     let (code, _, err) = run_cli(
@@ -1096,6 +1100,50 @@ fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
     assert!(err.contains("another writer holds this run root"));
     drop(first);
     assert!(reopen(&root).is_ok());
+}
+
+#[test]
+fn a_lock_released_within_the_bound_is_acquired_and_one_held_past_it_is_refused() {
+    let root = scratch("lock-wait");
+    let first = reopen(&root).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(first);
+    });
+    let started = std::time::Instant::now();
+    assert!(reopen(&root).is_ok());
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    release.join().unwrap();
+    // Held past the bound: Locked after the wait.
+    let held = reopen(&root).unwrap();
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        LegalityCache::open_with_wait(
+            &root,
+            FORMAT,
+            COMMIT,
+            VOCAB,
+            Limits::default(),
+            std::time::Duration::from_millis(100)
+        ),
+        Err(LegalityError::Locked)
+    ));
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    drop(held);
+}
+
+#[test]
+fn a_file_truncated_to_nothing_beside_a_sidecar_with_entries_is_refused_not_reset() {
+    let (root, file, _) = persisted("emptied");
+    let before = fs::read_to_string(sidecar(&root)).unwrap();
+    fs::write(&file, "").unwrap();
+    assert!(matches!(reopen(&root), Err(LegalityError::Store(_))));
+    assert!(matches!(
+        repair_settled(&root),
+        Err(LegalityError::Store(_))
+    ));
+    assert_eq!(fs::read_to_string(sidecar(&root)).unwrap(), before);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
 }
 
 fn tear(file: &Path, bytes: &[u8]) {
