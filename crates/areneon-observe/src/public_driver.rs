@@ -195,7 +195,15 @@ fn huge_swap(line: &str) -> bool {
 fn body_outside_subset(body: &str) -> bool {
     let bytes = body.as_bytes();
     for window in bytes.windows(6) {
-        if let [b'\\', b'u', b'd' | b'D', b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F', h1, h2] = window {
+        if let [
+            b'\\',
+            b'u',
+            b'd' | b'D',
+            b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F',
+            h1,
+            h2,
+        ] = window
+        {
             if h1.is_ascii_hexdigit() && h2.is_ascii_hexdigit() {
                 return true;
             }
