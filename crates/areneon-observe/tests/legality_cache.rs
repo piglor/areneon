@@ -405,8 +405,27 @@ fn persisted(name: &str) -> (PathBuf, PathBuf, Vec<String>) {
     (root, file, lines)
 }
 
-fn reopen(root: &Path) -> Result<LegalityCache, LegalityError> {
+fn reopen_now(root: &Path) -> Result<LegalityCache, LegalityError> {
     LegalityCache::open(root, FORMAT, COMMIT, VOCAB, Limits::default())
+}
+
+/// A lock is per open file description and a child forked by a parallel test holds a copy until it execs: wait that out.
+fn settled<T>(mut call: impl FnMut() -> Result<T, LegalityError>) -> Result<T, LegalityError> {
+    for _ in 0..100 {
+        match call() {
+            Err(LegalityError::Locked) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            other => return other,
+        }
+    }
+    call()
+}
+
+fn reopen(root: &Path) -> Result<LegalityCache, LegalityError> {
+    settled(|| reopen_now(root))
+}
+
+fn repair_settled(root: &Path) -> Result<u64, LegalityError> {
+    settled(|| store::repair(root, FORMAT, COMMIT, VOCAB, &Limits::default()))
 }
 
 fn write_lines(file: &Path, lines: &[String]) {
@@ -1054,7 +1073,7 @@ fn sidecar(root: &Path) -> PathBuf {
 fn a_second_writer_on_a_run_root_fails_fast_and_the_lock_goes_with_the_first() {
     let root = scratch("lock");
     let first = reopen(&root).unwrap();
-    assert!(matches!(reopen(&root), Err(LegalityError::Locked)));
+    assert!(matches!(reopen_now(&root), Err(LegalityError::Locked)));
     assert_eq!(
         store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
         Err(LegalityError::Locked)
@@ -1185,7 +1204,7 @@ fn a_file_rolled_back_by_two_batches_beside_its_sidecar_is_refused_but_a_consist
         ))
     );
     assert!(matches!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        repair_settled(&root),
         Err(LegalityError::Store(_))
     ));
     // Losing exactly the last batch looks like a crash during it (documented): accepted, and the sidecar is brought up to date.
@@ -1238,10 +1257,7 @@ fn an_open_brings_a_sidecar_that_is_ahead_of_a_torn_batch_up_to_date() {
     write_lines(&file, &lines[..3]);
     fs::write(sidecar(&root), ahead).unwrap();
     tear(&file, b"x");
-    assert_eq!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
-        Ok(1)
-    );
+    assert_eq!(repair_settled(&root), Ok(1));
     assert_eq!(sidecar_json(&root)["count"], 2);
 }
 
@@ -1343,10 +1359,7 @@ fn a_crash_after_the_header_and_before_the_first_sidecar_leaves_an_empty_store()
         };
         fs::write(file_of(&root), bytes).unwrap();
         fs::remove_file(sidecar(&root)).unwrap();
-        assert_eq!(
-            store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
-            Ok(cut.unwrap_or(0) as u64)
-        );
+        assert_eq!(repair_settled(&root), Ok(cut.unwrap_or(0) as u64));
         assert_eq!(fs::read_to_string(file_of(&root)).unwrap(), header);
         assert_eq!(reopen(&root).unwrap().len(), 0);
     }
@@ -1355,7 +1368,7 @@ fn a_crash_after_the_header_and_before_the_first_sidecar_leaves_an_empty_store()
     fs::remove_file(sidecar(&root)).unwrap();
     assert!(matches!(reopen(&root), Err(LegalityError::Store(_))));
     assert!(matches!(
-        store::repair(&root, FORMAT, COMMIT, VOCAB, &Limits::default()),
+        repair_settled(&root),
         Err(LegalityError::Store(_))
     ));
     // A header for another pin with no sidecar is not an empty store of this one.
