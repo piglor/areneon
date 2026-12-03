@@ -107,7 +107,8 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   discount, tie order, fallbacks, the epsilon stream and the ten counts. Held to the TypeScript actor by recorded decisions:
   `fixtures/loop/damage-aware-v3/regression.json` (the committed corpora, 26 games) and `branches.json` (the same actor with faults
   injected through its own seams: refused probe answers, a refused `stats` query, an assumed set that cannot be built, flagged
-  lines, a speed-order tie group; `scripts/damage-aware-regression.ts [--branches]`). `damage-aware-regression.test.ts` replays every
+  lines, a speed-order tie group; `scripts/damage-aware-regression.ts [--branches]`). The tie group is a TypeScript-parity case, not a
+  real probe tie: the honest probe never gave one, so the recorder's probe seam merges a speed order's groups. `damage-aware-regression.test.ts` replays every
   game of both records from the TypeScript actor and requires the committed bytes; `tests/damage_aware_regression.rs` replays them
   through the scorer. A regression set only: drawn from committed corpora, it is not admission evidence (ADR-030 rule 7).
 - **L4b-2a (`native_port`)**: what `damageView` does between the scorer and the probe, over three seams. `View` reads a request
@@ -118,8 +119,11 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   location numbering (location L is position L - 1 of the sorted letters, empty and fainted positions included), the record's hit-point
   rounding, `assumedForG`'s status rule and the counts that building the foes adds. `Routed` is the probe the loop uses: the admitted
   native probe, and the pinned TypeScript probe for every query the ledger does not admit or the native layer abstains on, counted
-  by entity (never a guess). Tests: hand-worked queries, counts and refusals through the real scorer, and the port-level invariance
-  test (equal player views give equal choices and counts whatever the opponent holds unrevealed, with a negative control).
+  by entity (never a guess). The assumer gets the opponent roster index, as `assumedOf` does, and must fail when the ruled-out
+  abilities are exhausted (the port also refuses a repeated ability). `NativePort` and `Session` are checked by hand-worked unit
+  tests through the real scorer until the real `View` and `Assumer` of L4b-2b exist; the port-level invariance test shows the
+  port forwards only what the view gives it (equal views give equal queries, choices and counts; a view that leaks a hidden fact
+  changes them), which is not yet a test over the real reader.
 - **Not yet (L4b-2b)**: the real `View` over the observe-core public reader, the real `Assumer` (the round machine over the
   legality cache) and the `NativeProbe` over the fork's declared layer need the loop to hold a native channel per seat (L3);
   the 200,000-decision fresh-corpus admission (`freshSeed`, the TypeScript actor recorded and the native one compared on every

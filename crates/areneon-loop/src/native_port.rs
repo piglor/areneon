@@ -314,6 +314,9 @@ impl<P: Probe> Session<P> {
 /// An opposing position's public facts (the reader's `PublicMon` fields the view reads).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoeMon {
+    /// The Pokemon's index in the reader's opponent roster, which `assumedOf` takes in the TypeScript view (`index` of
+    /// `state.opponent.slots[letter]`): the port hands it to the [`Assumer`], not the position's index among the sorted letters.
+    pub roster: usize,
     pub fainted: bool,
     pub status: Option<String>,
     pub boosts: [i64; 5],
@@ -353,10 +356,13 @@ pub enum AssumeFail {
     Defect(Defect),
 }
 
-/// Builds the assumed set of the opposing Pokemon at a position, from public facts only.
+/// Builds the assumed set of an opposing Pokemon, from public facts only.
 pub trait Assumer {
-    /// `ruled_out` are the abilities a public status contradicted, in the order they were ruled out.
-    fn assume(&mut self, position: usize, ruled_out: &[String]) -> Result<Assumed, AssumeFail>;
+    /// `roster` is the Pokemon's roster index (`FoeMon::roster`). `ruled_out` are the abilities a public status contradicted, in the
+    /// order they were ruled out. An implementation MUST fail with [`AssumeFail::NoSet`] when `ruled_out` exhausts the abilities the
+    /// species can hold, as `buildAssumedSet` throws; the port also refuses a set whose ability was already ruled out, so an
+    /// implementation that repeats one cannot loop the request forever.
+    fn assume(&mut self, roster: usize, ruled_out: &[String]) -> Result<Assumed, AssumeFail>;
 }
 
 fn fail_of(fail: AssumeFail) -> Fail {
@@ -456,14 +462,19 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
         )
     }
 
-    /// The assumed set of the Pokemon at `position`, consistent with its public status (`assumedForG`).
-    fn assumed_for(&mut self, position: usize, mon: &FoeMon) -> Result<Assumed, Fail> {
+    /// The assumed set of the Pokemon `mon`, consistent with its public status (`assumedForG`).
+    fn assumed_for(&mut self, mon: &FoeMon) -> Result<Assumed, Fail> {
+        let position = mon.roster;
         let mut set = self.assumer.assume(position, &[]).map_err(fail_of)?;
         if mon.status.is_none() || mon.ability_known {
             return Ok(set);
         }
         let mut ruled_out: Vec<String> = Vec::new();
         while self.status_blocked(&set, mon) {
+            if ruled_out.contains(&set.ability) {
+                // the assumer repeated an ability it was told is ruled out: no set is left
+                return Err(Fail::AssumedSet);
+            }
             ruled_out.push(set.ability.clone());
             set = self.assumer.assume(position, &ruled_out).map_err(fail_of)?;
         }
@@ -473,12 +484,12 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
     fn build_foes(&mut self) -> Result<Vec<Foe>, Fail> {
         let slots = self.view.foe_slots();
         let mut out = Vec::new();
-        for (loc, (position, slot)) in (1_i64..).zip(slots.iter().enumerate()) {
+        for (loc, slot) in (1_i64..).zip(slots.iter()) {
             let Some(mon) = slot else { continue };
             if mon.fainted {
                 continue;
             }
-            let assumed = self.assumed_for(position, mon)?;
+            let assumed = self.assumed_for(mon)?;
             let Some(percent) = assumed.shown_hp_percent.filter(|percent| *percent != 0) else {
                 continue;
             };
@@ -605,7 +616,12 @@ mod tests {
     }
 
     fn mon(status: Option<&str>, ability_known: bool) -> FoeMon {
+        mon_at(0, status, ability_known)
+    }
+
+    fn mon_at(roster: usize, status: Option<&str>, ability_known: bool) -> FoeMon {
         FoeMon {
+            roster,
             fainted: false,
             status: status.map(ToString::to_string),
             boosts: [0, 1, 0, 0, 0],
@@ -839,7 +855,7 @@ mod tests {
         ]);
         let calls = Rc::clone(&assumer.calls);
         let mut port = NativePort::new(
-            view(vec![Some(fainted), None, Some(mon(None, false))]),
+            view(vec![Some(fainted), None, Some(mon_at(2, None, false))]),
             assumer,
             &mut session,
             HpRounding::Floor,
@@ -862,7 +878,10 @@ mod tests {
             vec![Ok(set("zero", "a", Some(0)))],
         ]);
         let mut port = NativePort::new(
-            view(vec![Some(mon(None, false)), Some(mon(None, false))]),
+            view(vec![
+                Some(mon_at(0, None, false)),
+                Some(mon_at(1, None, false)),
+            ]),
             assumer,
             &mut session,
             HpRounding::Floor,
@@ -1259,36 +1278,120 @@ mod tests {
         }
     }
 
-    /// What only the opponent knows: the nature of each of its two actives.
-    #[derive(Clone)]
-    struct World {
-        hidden: [&'static str; 2],
-    }
-
-    /// An assumer that reads public facts only: the set it builds is the same whatever the opponent holds unrevealed.
-    struct PublicOnly;
-
-    impl Assumer for PublicOnly {
-        fn assume(&mut self, position: usize, _ruled: &[String]) -> Result<Assumed, AssumeFail> {
-            Ok(set(&format!("foe{position}-hardy"), "a", Some(100)))
-        }
-    }
-
-    /// The negative control: an assumer handed the real team through the back door.
-    struct Peeking(World);
-
-    impl Assumer for Peeking {
-        fn assume(&mut self, position: usize, _ruled: &[String]) -> Result<Assumed, AssumeFail> {
-            let nature = self.0.hidden.get(position).copied().unwrap_or("hardy");
-            Ok(set(&format!("foe{position}-{nature}"), "a", Some(100)))
-        }
-    }
-
-    fn play(assumer: impl Assumer) -> (String, crate::damage_aware::Counts) {
+    #[test]
+    fn the_assumer_gets_the_roster_index_not_the_position() {
+        // positions 0 and 1 hold roster entries 4 and 2: the table is keyed by roster index, the locations by position
         let (mut session, _) = scripted(plain);
+        let mut sets: Vec<Vec<Result<Assumed, AssumeFail>>> = vec![vec![]; 5];
+        sets[4] = vec![Ok(set("roster4", "a", Some(100)))];
+        sets[2] = vec![Ok(set("roster2", "a", Some(100)))];
+        let assumer = table(sets);
+        let calls = Rc::clone(&assumer.calls);
         let mut port = NativePort::new(
-            view(vec![Some(mon(None, false)), Some(mon(None, false))]),
+            view(vec![
+                Some(mon_at(4, None, false)),
+                Some(mon_at(2, None, false)),
+            ]),
             assumer,
+            &mut session,
+            HpRounding::Floor,
+        );
+        let foes = port.foes().0.unwrap();
+        assert_eq!(foes.iter().map(|f| f.loc).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(port.foes[0].1.paste, "roster4");
+        assert_eq!(port.foes[1].1.paste, "roster2");
+        assert_eq!(
+            calls.borrow().iter().map(|c| c.0).collect::<Vec<_>>(),
+            vec![4, 2]
+        );
+    }
+
+    /// An assumer that ignores the ruled-out list and always returns the same ability.
+    struct Stubborn;
+
+    impl Assumer for Stubborn {
+        fn assume(&mut self, _roster: usize, _ruled: &[String]) -> Result<Assumed, AssumeFail> {
+            Ok(set("same", "limber", Some(50)))
+        }
+    }
+
+    #[test]
+    fn an_assumer_that_repeats_a_ruled_out_ability_cannot_loop_the_request() {
+        let (mut session, _) = scripted(|query| match query {
+            ProbeQuery::Damage { .. } => Err(ProbeFailure::Refused(Refusal::Status)),
+            other => plain(other),
+        });
+        let mut port = NativePort::new(
+            view(vec![Some(mon(Some("par"), false))]),
+            Stubborn,
+            &mut session,
+            HpRounding::Floor,
+        );
+        assert_eq!(port.foes().0.unwrap_err(), Fail::AssumedSet);
+    }
+
+    /// What only the opponent knows: a stage each of the two actives holds that the player has not been shown.
+    #[derive(Clone, Copy)]
+    struct World {
+        hidden_boost: [i64; 2],
+    }
+
+    /// The view of a world. `leak` is the negative control: it lets the hidden fact into the facts the port reads.
+    struct WorldView {
+        world: World,
+        leak: bool,
+    }
+
+    impl View for WorldView {
+        fn own(&mut self) -> Result<Vec<Fighter>, Fail> {
+            Ok(vec![fighter("own0")])
+        }
+        fn foe_slots(&mut self) -> Vec<Option<FoeMon>> {
+            (0..2)
+                .map(|n| {
+                    let hidden = self.world.hidden_boost.get(n).copied().unwrap_or(0);
+                    Some(FoeMon {
+                        boosts: [if self.leak { hidden } else { 0 }, 0, 0, 0, 0],
+                        ..mon_at(n, None, false)
+                    })
+                })
+                .collect()
+        }
+        fn field(&self, _attacker_is_own: bool) -> Field {
+            field()
+        }
+    }
+
+    /// Builds sets from the roster index alone: public facts.
+    struct ByRoster;
+
+    impl Assumer for ByRoster {
+        fn assume(&mut self, roster: usize, _ruled: &[String]) -> Result<Assumed, AssumeFail> {
+            Ok(set(&format!("foe{roster}-hardy"), "a", Some(100)))
+        }
+    }
+
+    /// A probe that makes a foe's stage matter: the damage a defender takes grows with its attack stage.
+    #[allow(clippy::unnecessary_wraps)]
+    fn by_boost(query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
+        match query {
+            ProbeQuery::Damage { defender, .. } => {
+                let roll = 20 + 70 * defender.boosts[0];
+                Ok(ProbeResult::Computed(ProbeAnswer::Damage(damage_answer(
+                    roll,
+                    defender.hp.unwrap_or(200),
+                ))))
+            }
+            other => plain(other),
+        }
+    }
+
+    /// The choice, the counts and every query the probe was asked, in order.
+    fn play(world: World, leak: bool) -> (String, crate::damage_aware::Counts, Vec<ProbeQuery>) {
+        let (mut session, log) = scripted(by_boost);
+        let mut port = NativePort::new(
+            WorldView { world, leak },
+            ByRoster,
             &mut session,
             HpRounding::Floor,
         );
@@ -1304,7 +1407,9 @@ mod tests {
         };
         let mut actor = Actor::new(SCORING, 0, None).unwrap();
         let chosen = actor.decide(&decision, &mut port).unwrap();
-        (chosen, *actor.counts())
+        let counts = *actor.counts();
+        let asked = log.borrow().clone();
+        (chosen, counts, asked)
     }
 
     #[test]
@@ -1312,28 +1417,35 @@ mod tests {
         // hand-worked: both foes take 20 of 200 (100,000 ppm), so the first candidate wins (the legal set's order); the asks are
         // two maximum-hit-point queries (one per assumed paste), two damage queries and the two threat checks of the foes' revealed
         // move (no knock-out, so no speed order), each a distinct query run once
-        let (chosen, counts) = play(PublicOnly);
+        let (chosen, counts, asked) = play(
+            World {
+                hidden_boost: [0, 0],
+            },
+            false,
+        );
         assert_eq!(chosen, "move 1 1");
         assert_eq!(counts.scored_decisions, 1);
         assert_eq!(counts.queries, 6);
         assert_eq!(counts.probe_runs, 6);
         assert_eq!(counts.unsupported_queries, 0);
+        assert_eq!(asked.len(), 6);
     }
 
     #[test]
-    fn equal_player_views_give_equal_choices_whatever_the_opponent_holds_unrevealed() {
-        // two worlds that differ only in what the opponent holds unrevealed: the strong nature sits on another active
+    fn equal_player_views_give_equal_asks_and_choices_whatever_the_opponent_holds_unrevealed() {
+        // two worlds that differ only in what the opponent holds unrevealed (a stage on one active or the other)
         let a = World {
-            hidden: ["adamant", "hardy"],
+            hidden_boost: [1, 0],
         };
         let b = World {
-            hidden: ["hardy", "adamant"],
+            hidden_boost: [0, 1],
         };
-        // the port, the view and the assumer are built from the player's view: the same choice and the same counts
-        assert_eq!(play(PublicOnly), play(PublicOnly));
-        // negative control: an assumer that reads the hidden fact plays differently in the two worlds
-        let (chose_a, _) = play(Peeking(a));
-        let (chose_b, _) = play(Peeking(b));
+        // the view the port reads is built from public facts: the same queries in the same order, the same choice and counts
+        assert_eq!(play(a, false), play(b, false));
+        // negative control: the same port, handed the hidden fact through the view, asks other queries and chooses otherwise
+        let (chose_a, _, asked_a) = play(a, true);
+        let (chose_b, _, asked_b) = play(b, true);
+        assert_ne!(asked_a, asked_b);
         assert_eq!(chose_a, "move 1 1");
         assert_eq!(chose_b, "move 1 2");
     }
