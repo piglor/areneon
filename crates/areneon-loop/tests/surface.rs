@@ -140,8 +140,13 @@ fn exported(text: &str) -> Vec<(String, String)> {
     let code = code(text);
     let mut out = Vec::new();
     let mut rest = code.as_str();
-    while let Some(at) = rest.find("\n    pub fn ") {
-        rest = &rest[at + "\n    pub fn ".len()..];
+    while let Some(at) = rest.find("\n    pub ") {
+        rest = &rest[at + "\n    pub ".len()..];
+        rest = rest.strip_prefix("const ").unwrap_or(rest);
+        let Some(after) = rest.strip_prefix("fn ") else {
+            continue;
+        };
+        rest = after;
         let name: String = rest
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
@@ -216,7 +221,7 @@ fn the_surface_scan_flags_an_extra_export_a_leaking_name_and_a_leaking_type() {
         assert!(!surface_violations(&doctored).is_empty(), "{plant}");
     }
     // a method taken out of the file is a different surface too
-    let without = text.replace("    pub fn stats(", "    fn stats(");
+    let without = text.replace("    pub const fn stats(", "    const fn stats(");
     assert!(!surface_violations(&without).is_empty());
 }
 
