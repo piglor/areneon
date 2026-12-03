@@ -3,10 +3,10 @@
 //! made by the core's [`HistoryReader`]. The `|request|` JSON is parsed here (the core has no JSON parser) and only the
 //! move ids of each position reach the reader, as `#request` in the reference reads them.
 
-use areneon_observe_core::json::JsonWriter;
 use areneon_observe_core::history::{
     FactsError, HistoryData, HistoryReader, SlotCondition, StallCounter,
 };
+use areneon_observe_core::json::JsonWriter;
 use serde_json::{Value, json};
 
 /// The reviewed engine data of the reference (`data.json` of the gate fixtures), owned.
@@ -55,7 +55,8 @@ impl OwnedData {
         for key in path {
             at = at.get(key).ok_or_else(|| format!("data: no {key}"))?;
         }
-        at.as_i64().ok_or_else(|| format!("data: {path:?} is not an integer"))
+        at.as_i64()
+            .ok_or_else(|| format!("data: {path:?} is not an integer"))
     }
 
     /// Run `f` with the borrowed form of the data.
@@ -218,7 +219,12 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Valu
                     out.push(json!({"index": index, "value": value}));
                 }
                 Err(FactsError::Refused(refusal)) => {
-                    out.push(refusal_record(index, refusal.class, refusal.message(), refusal.line));
+                    out.push(refusal_record(
+                        index,
+                        refusal.class,
+                        refusal.message(),
+                        refusal.line,
+                    ));
                     return out;
                 }
                 Err(FactsError::Write(error)) => {
@@ -230,7 +236,10 @@ pub fn records(seat: &str, lines: &[String], data: &HistoryData<'_>) -> Vec<Valu
             let moves = request_moves(body);
             let refs: Vec<Option<Vec<&str>>> = moves
                 .iter()
-                .map(|m| m.as_ref().map(|ids| ids.iter().map(String::as_str).collect()))
+                .map(|m| {
+                    m.as_ref()
+                        .map(|ids| ids.iter().map(String::as_str).collect())
+                })
                 .collect();
             let slices = [
                 refs.first().and_then(|m| m.as_deref()),
@@ -260,7 +269,8 @@ impl RustDriver {
     /// # Errors
     /// The data file cannot be read or is malformed.
     pub fn load(root: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(root.join(DATA_FILE)).map_err(|e| format!("{DATA_FILE}: {e}"))?;
+        let text = std::fs::read_to_string(root.join(DATA_FILE))
+            .map_err(|e| format!("{DATA_FILE}: {e}"))?;
         let value = serde_json::from_str(&text).map_err(|e| format!("{DATA_FILE}: {e}"))?;
         Ok(RustDriver {
             root: root.to_path_buf(),
@@ -275,7 +285,8 @@ impl RustDriver {
 /// The file is unreadable or has no such channel.
 pub fn channel_lines(path: &std::path::Path, seat: &str) -> Result<Vec<String>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     value
         .get("channels")
         .and_then(|c| c.get(seat))
@@ -283,7 +294,11 @@ pub fn channel_lines(path: &std::path::Path, seat: &str) -> Result<Vec<String>, 
         .and_then(Value::as_array)
         .ok_or_else(|| format!("{}: no channel for seat {seat}", path.display()))?
         .iter()
-        .map(|l| l.as_str().map(str::to_owned).ok_or_else(|| "a line is not a string".to_owned()))
+        .map(|l| {
+            l.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "a line is not a string".to_owned())
+        })
         .collect()
 }
 

@@ -22,11 +22,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn expected() -> BTreeMap<String, Vec<(i64, String)>> {
-    let text = std::fs::read_to_string(root().join("fixtures/native-observation/history-facts/expected.json")).unwrap();
+    let text = std::fs::read_to_string(
+        root().join("fixtures/native-observation/history-facts/expected.json"),
+    )
+    .unwrap();
     let value: Value = serde_json::from_str(&text).unwrap();
     value["records"]
         .as_object()
@@ -59,21 +65,37 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
     let want = expected();
     let files = corpus::list(&root()).unwrap();
     let jobs = corpus::jobs(&files, &[View::HistoryFacts], None);
-    let mut keys: Vec<String> = jobs.iter().map(|j| format!("{}|{}", j.file, j.seat)).collect();
+    let mut keys: Vec<String> = jobs
+        .iter()
+        .map(|j| format!("{}|{}", j.file, j.seat))
+        .collect();
     keys.sort();
     let wanted: Vec<String> = want.keys().cloned().collect();
-    assert_eq!(keys, wanted, "the jobs of the harness are the jobs of the gate fixtures");
-    assert!(jobs.iter().all(|j| files.iter().any(|f| f.path == j.file && f.kind == Kind::Channels)));
+    assert_eq!(
+        keys, wanted,
+        "the jobs of the harness are the jobs of the gate fixtures"
+    );
+    assert!(jobs.iter().all(|j| {
+        files
+            .iter()
+            .any(|f| f.path == j.file && f.kind == Kind::Channels)
+    }));
     let data = data();
     let mut records = 0;
     let mut mismatches = Vec::new();
     for job in &jobs {
         let lines = channel_lines(&root().join(&job.file), &job.seat).unwrap();
-        let got = data.with(|d| history_driver::records(&job.seat, &lines, d)).unwrap();
+        let got = data
+            .with(|d| history_driver::records(&job.seat, &lines, d))
+            .unwrap();
         let key = format!("{}|{}", job.file, job.seat);
         let reference = &want[&key];
         if got.len() != reference.len() {
-            mismatches.push(format!("{key}: {} records, the reference has {}", got.len(), reference.len()));
+            mismatches.push(format!(
+                "{key}: {} records, the reference has {}",
+                got.len(),
+                reference.len()
+            ));
         }
         for (rust, (index, hash)) in got.iter().zip(reference) {
             records += 1;
@@ -86,5 +108,9 @@ fn the_rust_reader_equals_the_reference_on_every_channel() {
     }
     assert!(records > 9000, "{records} records compared");
     let shown: Vec<&String> = mismatches.iter().take(3).collect();
-    assert!(mismatches.is_empty(), "{} mismatches, first: {shown:#?}", mismatches.len());
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches, first: {shown:#?}",
+        mismatches.len()
+    );
 }

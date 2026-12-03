@@ -159,20 +159,14 @@ fn refusal(fail: Fail, index: usize) -> Refusal {
 const fn js_space(c: char) -> bool {
     matches!(
         c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
     )
 }
 
@@ -252,7 +246,8 @@ fn to_id(text: &str) -> Res<Id> {
     for c in text.chars() {
         for lower in c.to_lowercase() {
             if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
-                out.write_char(lower).map_err(|_| Fail::Cap(Field::Derived))?;
+                out.write_char(lower)
+                    .map_err(|_| Fail::Cap(Field::Derived))?;
             }
         }
     }
@@ -320,7 +315,9 @@ fn ident(text: &str) -> Option<Ident<'_>> {
     let after = chars.as_str();
     let (letter, after) = match after.chars().next() {
         Some(c @ 'a'..='c') => (
-            Some(usize::from(u8::try_from(c).unwrap_or(b'a').saturating_sub(b'a'))),
+            Some(usize::from(
+                u8::try_from(c).unwrap_or(b'a').saturating_sub(b'a'),
+            )),
             after.get(1..)?,
         ),
         _ => (None, after),
@@ -336,12 +333,19 @@ fn ident(text: &str) -> Option<Ident<'_>> {
 fn names_position(text: &str, side: usize, letter: Option<usize>) -> bool {
     let Some(letter) = letter else { return false };
     let mut expect = FixedStr::<6>::new();
-    let ok = write!(expect, "p{}{}:", side + 1, char::from(b'a' + u8::try_from(letter).unwrap_or(0))).is_ok();
+    let ok = write!(
+        expect,
+        "p{}{}:",
+        side + 1,
+        char::from(b'a' + u8::try_from(letter).unwrap_or(0))
+    )
+    .is_ok();
     ok && text.starts_with(expect.as_str())
 }
 
 const BOUNDARY: [&str; 12] = [
-    "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "", "replace", "swap", "win", "tie",
+    "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "", "replace", "swap", "win",
+    "tie",
 ];
 const ACTION_END: [&str; 11] = [
     "move", "cant", "switch", "drag", "turn", "upkeep", "", "replace", "swap", "win", "tie",
@@ -391,7 +395,9 @@ struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     fn parse(raw: &'a str) -> Res<Self> {
         let body = raw.strip_prefix('|').ok_or_else(malformed)?;
-        let (kind, rest) = body.split_once('|').map_or((body, None), |(k, r)| (k, Some(r)));
+        let (kind, rest) = body
+            .split_once('|')
+            .map_or((body, None), |(k, r)| (k, Some(r)));
         let mut parsed = Parsed {
             kind,
             args: [None; 4],
@@ -850,7 +856,10 @@ impl<'a> HistoryReader<'a> {
 
     fn effect(&mut self, line: &Parsed<'_>) {
         let zero = (line.kind == "-boost" || line.kind == "-unboost")
-            && line.arg(2).map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN)) == 0.0;
+            && line
+                .arg(2)
+                .map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN))
+                == 0.0;
         let own_line = self.self_line(line.arg(0));
         if let Some(action) = self.action.as_mut() {
             if !zero && action.self_target && own_line {
@@ -902,7 +911,12 @@ impl<'a> HistoryReader<'a> {
     fn resolve_stall(&mut self, line: &Parsed<'_>) -> Res {
         if line.kind == "-singleturn" {
             let side = line.arg(0).and_then(ident).map(|i| i.side);
-            let shown = to_id(line.arg(1).unwrap_or("").strip_prefix("move: ").unwrap_or(line.arg(1).unwrap_or("")))?;
+            let shown = to_id(
+                line.arg(1)
+                    .unwrap_or("")
+                    .strip_prefix("move: ")
+                    .unwrap_or(line.arg(1).unwrap_or("")),
+            )?;
             if let Some(side) = side {
                 if listed(self.data.ally_side_moves, shown.as_str()) {
                     self.guards.push(Field::Moves, Guard { side, id: shown })?;
@@ -949,7 +963,11 @@ impl<'a> HistoryReader<'a> {
     fn stall_succeeded(&mut self, side: usize, letter: usize) {
         let turn = self.turn;
         if let Some(o) = self.occupant_mut(side, letter) {
-            o.stall_count = if o.stall_turn >= turn - 1 { o.stall_count + 1 } else { 1 };
+            o.stall_count = if o.stall_turn >= turn - 1 {
+                o.stall_count + 1
+            } else {
+                1
+            };
             o.stall_turn = turn;
         }
     }
@@ -997,7 +1015,12 @@ impl<'a> HistoryReader<'a> {
             .sides
             .get(make.side)
             .and_then(|s| s.slots.get(make.letter))
-            .and_then(|slots| slots.as_slice().iter().position(|s| s.condition == make.condition));
+            .and_then(|slots| {
+                slots
+                    .as_slice()
+                    .iter()
+                    .position(|s| s.condition == make.condition)
+            });
         let expired = match known {
             None => true,
             Some(at) => {
@@ -1037,7 +1060,8 @@ impl<'a> HistoryReader<'a> {
         let uid = self.next_uid;
         self.next_uid += 1;
         let mut name = Name::new();
-        name.write_str(reference.name).map_err(|_| Fail::Cap(Field::Nickname))?;
+        name.write_str(reference.name)
+            .map_err(|_| Fail::Cap(Field::Nickname))?;
         let mut occupant = Occupant {
             uid,
             name,
@@ -1153,7 +1177,8 @@ impl<'a> HistoryReader<'a> {
             .map(|o| o.name)
             .ok_or_else(unattributable)?;
         let mut name = Name::new();
-        name.write_str(reference.name).map_err(|_| Fail::Cap(Field::Nickname))?;
+        name.write_str(reference.name)
+            .map_err(|_| Fail::Cap(Field::Nickname))?;
         if let Some(shown) = self.roster_mut(reference.side, old.as_str()) {
             shown.unknown = true;
         }
@@ -1220,7 +1245,8 @@ impl<'a> HistoryReader<'a> {
                 Some(l) => Some(l),
                 None => {
                     let mut name = Name::new();
-                    name.write_str(t.name).map_err(|_| Fail::Cap(Field::Nickname))?;
+                    name.write_str(t.name)
+                        .map_err(|_| Fail::Cap(Field::Nickname))?;
                     self.last_letter
                         .as_slice()
                         .iter()
@@ -1235,7 +1261,9 @@ impl<'a> HistoryReader<'a> {
             .slot_conditions
             .iter()
             .position(|c| listed(c.moves, mv.as_str()));
-        if let (Some(condition), false, Some(t), Some(letter)) = (creating, called, target, slot_letter) {
+        if let (Some(condition), false, Some(t), Some(letter)) =
+            (creating, called, target, slot_letter)
+        {
             slot = Some(SlotMake {
                 side: t.side,
                 letter,
@@ -1340,7 +1368,10 @@ impl<'a> HistoryReader<'a> {
         };
         let target_uid = self.occupant(side, letter).map_or(0, |o| o.uid);
         let from = line.tag("from");
-        let own = self.action.as_ref().is_some_and(|a| a.occupant == target_uid);
+        let own = self
+            .action
+            .as_ref()
+            .is_some_and(|a| a.occupant == target_uid);
         let direct = from == Some("recoil") || (from.is_none() && own);
         if from == Some("confusion") {
             if let Some(o) = self.occupant_mut(side, letter) {
@@ -1582,7 +1613,10 @@ impl<'a> HistoryReader<'a> {
         }
         if self.pending.is_some() {
             let at = usize::try_from(self.index()).unwrap_or(0);
-            return Err(FactsError::Refused(refusal(Fail::Code(Code::StallUnresolved), at)));
+            return Err(FactsError::Refused(refusal(
+                Fail::Code(Code::StallUnresolved),
+                at,
+            )));
         }
         let opposing = 1 - self.player;
         w.begin_object()?;
@@ -1603,7 +1637,11 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
-    fn write_side<W: Write>(&self, w: &mut JsonWriter<'_, W>, side: usize) -> Result<(), FactsError> {
+    fn write_side<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
+        side: usize,
+    ) -> Result<(), FactsError> {
         let Some(state) = self.sides.get(side) else {
             return Err(FactsError::Write(WriteError::State));
         };
@@ -1688,7 +1726,9 @@ impl<'a> HistoryReader<'a> {
             name(a).encode_utf16().cmp(name(b).encode_utf16())
         });
         for at in order.iter().take(n) {
-            let Some(entry) = state.roster.get(*at) else { continue };
+            let Some(entry) = state.roster.get(*at) else {
+                continue;
+            };
             w.key(entry.name.as_str())?;
             w.begin_object()?;
             w.key("ate_berry")?;
@@ -1712,7 +1752,12 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
-    fn write_occupant<W: Write>(&self, w: &mut JsonWriter<'_, W>, o: &Occupant, own: bool) -> Result<(), FactsError> {
+    fn write_occupant<W: Write>(
+        &self,
+        w: &mut JsonWriter<'_, W>,
+        o: &Occupant,
+        own: bool,
+    ) -> Result<(), FactsError> {
         w.begin_object()?;
         if o.unknown {
             w.key("name")?;
@@ -1799,7 +1844,9 @@ impl<'a> HistoryReader<'a> {
             id(a).encode_utf16().cmp(id(b).encode_utf16())
         });
         for at in order.iter().take(n) {
-            let Some(v) = o.volatiles.get(*at) else { continue };
+            let Some(v) = o.volatiles.get(*at) else {
+                continue;
+            };
             w.key(v.id.as_str())?;
             w.begin_object()?;
             w.key("after_residual")?;
