@@ -45,20 +45,26 @@ impl<R: BufRead, W: Write> StreamClient<R, W> {
     }
 
     fn read_line(&mut self) -> Result<Vec<u8>, LegalityError> {
-        let cap = u64::try_from(self.max_line).unwrap_or(u64::MAX).saturating_add(1);
+        let cap = u64::try_from(self.max_line)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
         let mut buffer = Vec::new();
         let read = (&mut self.reader)
             .take(cap)
             .read_until(b'\n', &mut buffer)
             .map_err(|e| LegalityError::Io(e.kind().to_string()))?;
         if read == 0 {
-            return Err(LegalityError::Service("the service closed the stream".to_owned()));
+            return Err(LegalityError::Service(
+                "the service closed the stream".to_owned(),
+            ));
         }
         if buffer.last() != Some(&b'\n') {
             return if buffer.len() > self.max_line {
                 Err(LegalityError::Capacity("response line"))
             } else {
-                Err(LegalityError::Service("the service closed the stream mid line".to_owned()))
+                Err(LegalityError::Service(
+                    "the service closed the stream mid line".to_owned(),
+                ))
             };
         }
         buffer.pop();
@@ -73,8 +79,10 @@ impl<R: BufRead, W: Write> Source for StreamClient<R, W> {
         commit: &str,
         sets: &[Value],
     ) -> Result<Vec<Outcome>, LegalityError> {
-        let request = jcs::canonicalize(&json!({"format_id": format_id, "showdown_commit": commit, "sets": sets}))
-            .map_err(|e| LegalityError::Key(e.to_string()))?;
+        let request = jcs::canonicalize(
+            &json!({"format_id": format_id, "showdown_commit": commit, "sets": sets}),
+        )
+        .map_err(|e| LegalityError::Key(e.to_string()))?;
         self.writer
             .write_all(request.as_bytes())
             .and_then(|()| self.writer.write_all(b"\n"))
@@ -83,24 +91,31 @@ impl<R: BufRead, W: Write> Source for StreamClient<R, W> {
         let line = self.read_line()?;
         let value: Value = serde_json::from_slice(&line)
             .map_err(|_| LegalityError::Service("the response is not JSON".to_owned()))?;
-        let object = value
-            .as_object()
-            .filter(|o| o.len() == 1)
-            .ok_or_else(|| LegalityError::Service("the response is exactly one of outcomes and error".to_owned()))?;
+        let object = value.as_object().filter(|o| o.len() == 1).ok_or_else(|| {
+            LegalityError::Service("the response is exactly one of outcomes and error".to_owned())
+        })?;
         if let Some(words) = object.get("error") {
             let words: String = words.as_str().unwrap_or("").chars().take(200).collect();
-            return Err(LegalityError::Service(format!("the service refused the batch: {words}")));
+            return Err(LegalityError::Service(format!(
+                "the service refused the batch: {words}"
+            )));
         }
         let list = object
             .get("outcomes")
             .and_then(Value::as_array)
-            .ok_or_else(|| LegalityError::Service("the response is exactly one of outcomes and error".to_owned()))?;
+            .ok_or_else(|| {
+                LegalityError::Service(
+                    "the response is exactly one of outcomes and error".to_owned(),
+                )
+            })?;
         if list.len() != sets.len() {
             return Err(LegalityError::Service(
                 "the service answered another number of outcomes than sets".to_owned(),
             ));
         }
-        list.iter().map(|v| Outcome::from_value(v, &self.limits)).collect()
+        list.iter()
+            .map(|v| Outcome::from_value(v, &self.limits))
+            .collect()
     }
 }
 
@@ -115,7 +130,12 @@ impl ProcessClient {
     ///
     /// # Errors
     /// [`LegalityError::Io`] when the process cannot start.
-    pub fn spawn(program: &str, args: &[String], cwd: &Path, limits: Limits) -> Result<Self, LegalityError> {
+    pub fn spawn(
+        program: &str,
+        args: &[String],
+        cwd: &Path,
+        limits: Limits,
+    ) -> Result<Self, LegalityError> {
         let mut child = Command::new(program)
             .args(args)
             .current_dir(cwd)

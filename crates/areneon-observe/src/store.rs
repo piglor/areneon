@@ -98,10 +98,14 @@ impl AppendLog {
                 .create_new(true)
                 .open(&path)
                 .map_err(|e| io(&e))?;
-            file.write_all(format!("{want}\n").as_bytes()).map_err(|e| io(&e))?;
+            file.write_all(format!("{want}\n").as_bytes())
+                .map_err(|e| io(&e))?;
             file.sync_all().map_err(|e| io(&e))?;
             let log = Self {
-                file: OpenOptions::new().append(true).open(&path).map_err(|e| io(&e))?,
+                file: OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| io(&e))?,
                 head: sha(want.as_bytes()),
                 poisoned: false,
             };
@@ -109,7 +113,10 @@ impl AppendLog {
         }
         let bytes = fs::read(&path).map_err(|e| io(&e))?;
         let (head, entries) = load(&bytes, &want, format_id, commit, limits)?;
-        let file = OpenOptions::new().append(true).open(&path).map_err(|e| io(&e))?;
+        let file = OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .map_err(|e| io(&e))?;
         Ok((
             Self {
                 file,
@@ -171,7 +178,8 @@ fn load(
     commit: &str,
     limits: &Limits,
 ) -> Result<([u8; 32], BTreeMap<Key, Outcome>), LegalityError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| LegalityError::Store("the file is not UTF-8"))?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| LegalityError::Store("the file is not UTF-8"))?;
     if text.contains('\r') {
         return Err(LegalityError::Store("the file holds a carriage return"));
     }
@@ -190,26 +198,35 @@ fn load(
     for line in lines {
         let value: Value =
             serde_json::from_str(line).map_err(|_| LegalityError::Store("a line is not JSON"))?;
-        let canonical = jcs::canonicalize(&value).map_err(|_| LegalityError::Store("a line is not canonical"))?;
+        let canonical = jcs::canonicalize(&value)
+            .map_err(|_| LegalityError::Store("a line is not canonical"))?;
         if canonical != line {
             return Err(LegalityError::Store("a line is not canonical"));
         }
         let object = value
             .as_object()
             .filter(|o| o.len() == 4)
-            .ok_or(LegalityError::Store("an entry is exactly h, key, outcome and set"))?;
-        let part = |name: &str| object.get(name).ok_or(LegalityError::Store("an entry is exactly h, key, outcome and set"));
+            .ok_or(LegalityError::Store(
+                "an entry is exactly h, key, outcome and set",
+            ))?;
+        let part = |name: &str| {
+            object.get(name).ok_or(LegalityError::Store(
+                "an entry is exactly h, key, outcome and set",
+            ))
+        };
         let key_text = part("key")?
             .as_str()
             .ok_or(LegalityError::Store("a key is text"))?;
-        let key = Key::from_hex(key_text).map_err(|_| LegalityError::Store("a key is not 64 hex digits"))?;
+        let key = Key::from_hex(key_text)
+            .map_err(|_| LegalityError::Store("a key is not 64 hex digits"))?;
         let set = part("set")?;
         if Key::of(format_id, commit, set)? != key {
             return Err(LegalityError::Store("a key is not its set's key"));
         }
         let outcome = Outcome::from_value(part("outcome")?, limits)?;
-        let body = jcs::canonicalize(&json!({"key": key_text, "outcome": part("outcome")?, "set": set}))
-            .map_err(|e| LegalityError::Key(e.to_string()))?;
+        let body =
+            jcs::canonicalize(&json!({"key": key_text, "outcome": part("outcome")?, "set": set}))
+                .map_err(|e| LegalityError::Key(e.to_string()))?;
         head = chain(&head, &body);
         if part("h")?.as_str() != Some(hex(&head).as_str()) {
             return Err(LegalityError::Store("the hash chain is broken"));
@@ -246,7 +263,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let vocab = "ab".repeat(32);
-        let (mut log, entries) = AppendLog::open(&root, "gen9ou", COMMIT, &vocab, &Limits::default()).unwrap();
+        let (mut log, entries) =
+            AppendLog::open(&root, "gen9ou", COMMIT, &vocab, &Limits::default()).unwrap();
         assert!(entries.is_empty());
         let set = json!({"a": 1});
         let key = Key::of("gen9ou", COMMIT, &set).unwrap();
@@ -259,7 +277,13 @@ mod tests {
         // A handle that cannot write: the append fails with an I/O error and nothing more is appended after it.
         let path = path_for(&root, "gen9ou", COMMIT, &vocab).unwrap();
         log.file = File::open(&path).unwrap();
-        assert!(matches!(log.append("gen9ou", COMMIT, &[(key, &set, &out)]), Err(LegalityError::Io(_))));
-        assert_eq!(log.append("gen9ou", COMMIT, &[(key, &set, &out)]), Err(LegalityError::Poisoned));
+        assert!(matches!(
+            log.append("gen9ou", COMMIT, &[(key, &set, &out)]),
+            Err(LegalityError::Io(_))
+        ));
+        assert_eq!(
+            log.append("gen9ou", COMMIT, &[(key, &set, &out)]),
+            Err(LegalityError::Poisoned)
+        );
     }
 }

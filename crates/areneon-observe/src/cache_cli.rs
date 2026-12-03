@@ -59,35 +59,61 @@ fn prewarm(values: &[String], cwd: &Path) -> Result<String, String> {
     let [root, sets_path, vocabulary_hash, service] = values else {
         return Err("flags".to_owned());
     };
-    let text = std::fs::read_to_string(sets_path).map_err(|e| format!("{sets_path}: {}", e.kind()))?;
-    let file: Value = serde_json::from_str(&text).map_err(|_| "the sets file is not JSON".to_owned())?;
+    let text =
+        std::fs::read_to_string(sets_path).map_err(|e| format!("{sets_path}: {}", e.kind()))?;
+    let file: Value =
+        serde_json::from_str(&text).map_err(|_| "the sets file is not JSON".to_owned())?;
     let object = file
         .as_object()
         .filter(|o| o.len() == 4)
         .ok_or("the sets file is exactly data_class, format_id, showdown_commit and sets")?;
-    let get = |name: &str| object.get(name).ok_or("the sets file is exactly data_class, format_id, showdown_commit and sets");
+    let get = |name: &str| {
+        object
+            .get(name)
+            .ok_or("the sets file is exactly data_class, format_id, showdown_commit and sets")
+    };
     let format_id = get("format_id")?.as_str().ok_or("format_id is text")?;
-    let commit = get("showdown_commit")?.as_str().ok_or("showdown_commit is text")?;
+    let commit = get("showdown_commit")?
+        .as_str()
+        .ok_or("showdown_commit is text")?;
     let sets = get("sets")?.as_array().ok_or("sets is a list")?;
     let mut parts = service.split_whitespace();
     let program = parts.next().ok_or("--service is empty")?;
     let args: Vec<String> = parts.map(str::to_owned).collect();
-    let mut cache = LegalityCache::open(Path::new(root), format_id, commit, vocabulary_hash, Limits::default())
-        .map_err(|e| e.to_string())?;
+    let mut cache = LegalityCache::open(
+        Path::new(root),
+        format_id,
+        commit,
+        vocabulary_hash,
+        Limits::default(),
+    )
+    .map_err(|e| e.to_string())?;
     let held = cache.len();
-    let mut client = ProcessClient::spawn(program, &args, cwd, Limits::default()).map_err(|e| e.to_string())?;
+    let mut client =
+        ProcessClient::spawn(program, &args, cwd, Limits::default()).map_err(|e| e.to_string())?;
     for chunk in sets.chunks(BATCH) {
-        cache.fill(chunk, &mut client).map_err(|e: LegalityError| e.to_string())?;
+        cache
+            .fill(chunk, &mut client)
+            .map_err(|e: LegalityError| e.to_string())?;
     }
-    Ok(counts_line(&cache, &json!({"held_before": held, "sets": sets.len()})))
+    Ok(counts_line(
+        &cache,
+        &json!({"held_before": held, "sets": sets.len()}),
+    ))
 }
 
 fn verify(values: &[String]) -> Result<String, String> {
     let [root, format_id, commit, vocabulary_hash] = values else {
         return Err("flags".to_owned());
     };
-    let cache = LegalityCache::open(Path::new(root), format_id, commit, vocabulary_hash, Limits::default())
-        .map_err(|e| e.to_string())?;
+    let cache = LegalityCache::open(
+        Path::new(root),
+        format_id,
+        commit,
+        vocabulary_hash,
+        Limits::default(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(counts_line(&cache, &Value::Null))
 }
 
@@ -98,8 +124,16 @@ pub fn run(args: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
         return 2;
     };
     let result = match command.as_str() {
-        "prewarm" => flag_values(rest, &["--root", "--sets", "--vocabulary-hash", "--service"]).and_then(|v| prewarm(&v, cwd)),
-        "verify" => flag_values(rest, &["--root", "--format", "--commit", "--vocabulary-hash"]).and_then(|v| verify(&v)),
+        "prewarm" => flag_values(
+            rest,
+            &["--root", "--sets", "--vocabulary-hash", "--service"],
+        )
+        .and_then(|v| prewarm(&v, cwd)),
+        "verify" => flag_values(
+            rest,
+            &["--root", "--format", "--commit", "--vocabulary-hash"],
+        )
+        .and_then(|v| verify(&v)),
         other => Err(format!("unknown command {other}")),
     };
     match result {
@@ -110,7 +144,11 @@ pub fn run(args: &[String], cwd: &Path, out: &mut dyn Write, err: &mut dyn Write
         Err(message) => {
             let _ = writeln!(err, "{message}\n{USAGE}");
             // A usage mistake is 2; a refusal of the cache or the service is 1.
-            if message.starts_with("legality:") { 1 } else { 2 }
+            if message.starts_with("legality:") {
+                1
+            } else {
+                2
+            }
         }
     }
 }

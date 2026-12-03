@@ -35,7 +35,10 @@ const HAND_WRITTEN: [&str; 7] = [
 ];
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 struct Entry {
@@ -52,7 +55,8 @@ struct Gate {
 }
 
 fn gate() -> Gate {
-    let text = fs::read_to_string(root().join("fixtures/native-observation/legality/gate.json")).unwrap();
+    let text =
+        fs::read_to_string(root().join("fixtures/native-observation/legality/gate.json")).unwrap();
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["data_class"], "synthetic");
     let entries = value["entries"]
@@ -89,7 +93,9 @@ impl Source for Recorded<'_> {
                     .entries
                     .iter()
                     .find(|e| &e.set == set)
-                    .ok_or_else(|| LegalityError::Service("a set the reference never saw".to_owned()))?;
+                    .ok_or_else(|| {
+                        LegalityError::Service("a set the reference never saw".to_owned())
+                    })?;
                 Outcome::from_value(&entry.outcome_json, &Limits::default())
             })
             .collect()
@@ -104,11 +110,24 @@ fn limits() -> Limits {
 fn the_gate_is_the_committed_size_and_covers_the_hand_written_cases() {
     let g = gate();
     assert_eq!(g.entries.len(), ENTRIES);
-    let hand: Vec<&str> = g.entries.iter().filter(|e| e.name != "corpus").map(|e| e.name.as_str()).collect();
+    let hand: Vec<&str> = g
+        .entries
+        .iter()
+        .filter(|e| e.name != "corpus")
+        .map(|e| e.name.as_str())
+        .collect();
     assert_eq!(hand, HAND_WRITTEN);
-    let refused = g.entries.iter().filter(|e| e.outcome_json["verdict"] == "refused").count();
+    let refused = g
+        .entries
+        .iter()
+        .filter(|e| e.outcome_json["verdict"] == "refused")
+        .count();
     assert!((5..g.entries.len()).contains(&refused));
-    assert!(g.entries.iter().any(|e| e.outcome_json["problems"].as_array().unwrap().len() > 1));
+    assert!(
+        g.entries
+            .iter()
+            .any(|e| e.outcome_json["problems"].as_array().unwrap().len() > 1)
+    );
 }
 
 #[test]
@@ -119,8 +138,16 @@ fn every_key_and_every_outcome_is_the_references() {
         assert_eq!(key.hex(), e.id, "{}", e.name);
         // The outcome reads strictly and writes the reference's canonical bytes back.
         let outcome = Outcome::from_value(&e.outcome_json, &limits()).unwrap();
-        assert_eq!(canonicalize(&outcome.to_value()).unwrap(), canonicalize(&e.outcome_json).unwrap(), "{}", e.name);
-        assert_eq!(outcome.verdict == Verdict::Legal, e.outcome_json["verdict"] == "legal");
+        assert_eq!(
+            canonicalize(&outcome.to_value()).unwrap(),
+            canonicalize(&e.outcome_json).unwrap(),
+            "{}",
+            e.name
+        );
+        assert_eq!(
+            outcome.verdict == Verdict::Legal,
+            e.outcome_json["verdict"] == "legal"
+        );
     }
 }
 
@@ -128,7 +155,11 @@ fn every_key_and_every_outcome_is_the_references() {
 fn a_cold_a_warm_a_batched_and_a_reloaded_cache_all_give_the_references_answers() {
     let g = gate();
     let sets: Vec<Value> = g.entries.iter().map(|e| e.set.clone()).collect();
-    let want: Vec<Outcome> = g.entries.iter().map(|e| Outcome::from_value(&e.outcome_json, &limits()).unwrap()).collect();
+    let want: Vec<Outcome> = g
+        .entries
+        .iter()
+        .map(|e| Outcome::from_value(&e.outcome_json, &limits()).unwrap())
+        .collect();
 
     let mut source = Recorded { gate: &g, calls: 0 };
     let mut cold = LegalityCache::in_memory(&g.format_id, &g.commit, limits()).unwrap();
@@ -153,11 +184,13 @@ fn a_cold_a_warm_a_batched_and_a_reloaded_cache_all_give_the_references_answers(
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let vocabulary_hash = "ab".repeat(32);
-    let mut disk = LegalityCache::open(&dir, &g.format_id, &g.commit, &vocabulary_hash, limits()).unwrap();
+    let mut disk =
+        LegalityCache::open(&dir, &g.format_id, &g.commit, &vocabulary_hash, limits()).unwrap();
     assert_eq!(disk.resolve_batch(&sets, &mut source).unwrap(), want);
     drop(disk);
     let calls = source.calls;
-    let mut reloaded = LegalityCache::open(&dir, &g.format_id, &g.commit, &vocabulary_hash, limits()).unwrap();
+    let mut reloaded =
+        LegalityCache::open(&dir, &g.format_id, &g.commit, &vocabulary_hash, limits()).unwrap();
     assert_eq!(reloaded.len(), g.entries.len());
     assert_eq!(reloaded.resolve_batch(&sets, &mut source).unwrap(), want);
     assert_eq!(source.calls, calls);
@@ -173,10 +206,20 @@ fn the_real_service_answers_what_the_reference_recorded() {
     let mut cache = LegalityCache::in_memory(&g.format_id, &g.commit, limits()).unwrap();
     let got = cache.resolve_batch(&sets, &mut service).unwrap();
     for (e, outcome) in g.entries.iter().zip(&got) {
-        assert_eq!(canonicalize(&outcome.to_value()).unwrap(), canonicalize(&e.outcome_json).unwrap(), "{}", e.name);
+        assert_eq!(
+            canonicalize(&outcome.to_value()).unwrap(),
+            canonicalize(&e.outcome_json).unwrap(),
+            "{}",
+            e.name
+        );
     }
     // A pin the service is not on is refused as a whole, with the service's fixed words.
     let wrong = "0".repeat(40);
     let refused = service.resolve(&g.format_id, &wrong, &sets[..1]);
-    assert_eq!(refused, Err(LegalityError::Service("the service refused the batch: the pin is not the service's pin".to_owned())));
+    assert_eq!(
+        refused,
+        Err(LegalityError::Service(
+            "the service refused the batch: the pin is not the service's pin".to_owned()
+        ))
+    );
 }

@@ -103,7 +103,11 @@ impl Key {
     /// [`LegalityError::Key`] for any other text.
     pub fn from_hex(text: &str) -> Result<Self, LegalityError> {
         let bad = || LegalityError::Key("a key is 64 lower-case hex digits".to_owned());
-        if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        if text.len() != 64
+            || !text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
             return Err(bad());
         }
         let mut out = [0_u8; 32];
@@ -152,7 +156,11 @@ impl Outcome {
         let object = value
             .as_object()
             .ok_or(LegalityError::Outcome("an outcome is an object"))?;
-        let field = |name: &str| object.get(name).ok_or(LegalityError::Outcome(OUTCOME_SHAPE));
+        let field = |name: &str| {
+            object
+                .get(name)
+                .ok_or(LegalityError::Outcome(OUTCOME_SHAPE))
+        };
         let verdict = match field("verdict")?.as_str() {
             Some("legal") => Verdict::Legal,
             Some("refused") => Verdict::Refused,
@@ -183,7 +191,9 @@ impl Outcome {
             Verdict::Refused => !problems.is_empty() && paste.is_none() && !round_trip_ok,
         };
         if !consistent {
-            return Err(LegalityError::Outcome("the verdict contradicts the other fields"));
+            return Err(LegalityError::Outcome(
+                "the verdict contradicts the other fields",
+            ));
         }
         Ok(Self {
             verdict,
@@ -272,7 +282,8 @@ fn check_identity(format_id: &str, commit: &str) -> Result<(), LegalityError> {
         Ok(())
     } else {
         Err(LegalityError::Key(
-            "a format id is lower-case letters and digits and a pin 40 lower-case hex digits".to_owned(),
+            "a format id is lower-case letters and digits and a pin 40 lower-case hex digits"
+                .to_owned(),
         ))
     }
 }
@@ -380,7 +391,11 @@ impl LegalityCache {
         self.fill_pairs(&todo, source)
     }
 
-    fn fill_pairs(&mut self, todo: &[(Key, &Value)], source: &mut dyn Source) -> Result<(), LegalityError> {
+    fn fill_pairs(
+        &mut self,
+        todo: &[(Key, &Value)],
+        source: &mut dyn Source,
+    ) -> Result<(), LegalityError> {
         if todo.is_empty() {
             return Ok(());
         }
