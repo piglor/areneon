@@ -505,6 +505,9 @@ mod tests {
         let dir = scratch("driver");
         std::fs::create_dir_all(dir.join("fixtures/native-observation/history-facts")).unwrap();
         std::fs::copy(root().join(DATA_FILE), dir.join(DATA_FILE)).unwrap();
+        let world_file = crate::world_driver::WORLD_DATA_FILE;
+        std::fs::create_dir_all(dir.join(world_file).parent().unwrap()).unwrap();
+        std::fs::copy(root().join(world_file), dir.join(world_file)).unwrap();
         let battle =
             serde_json::json!({"channels": {"p1": {"lines": ["|switch|p1a: A|x", "|request|{}"]}}});
         std::fs::write(dir.join("battle.json"), battle.to_string()).unwrap();
@@ -519,6 +522,8 @@ mod tests {
         let out = driver.run(&job(View::HistoryFacts, "p1")).unwrap();
         assert_eq!(out.lines().count(), 1);
         assert!(out.starts_with("{\"index\":1,\"value\":"), "{out}");
+        let world = driver.run(&job(View::WorldFacts, "p1")).unwrap();
+        assert!(world.starts_with("{\"index\":"), "{world}");
         assert!(matches!(
             driver.run(&job(View::Reducer, "p1")),
             Err(HarnessError::NotPorted(View::Reducer))
