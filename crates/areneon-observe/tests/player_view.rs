@@ -120,7 +120,11 @@ fn the_gate_fails_against_a_deliberately_wrong_validator() {
         Err(r) if r.rule == Rule::V3 => Ok(Vec::new()),
         other => other,
     };
-    assert!(mismatches(&blind).iter().any(|m| m.contains("accepted, TS refused")));
+    assert!(
+        mismatches(&blind)
+            .iter()
+            .any(|m| m.contains("accepted, TS refused"))
+    );
     // A validator that reports the wrong line.
     let shifted = |log: &Value, regime: Regime| {
         real(log, regime).map_err(|mut r| {
@@ -148,10 +152,18 @@ fn the_gate_fails_against_a_deliberately_wrong_validator() {
             r
         })
     };
-    assert!(mismatches(&reworded).iter().any(|m| m.ends_with(": message")));
+    assert!(
+        mismatches(&reworded)
+            .iter()
+            .any(|m| m.ends_with(": message"))
+    );
     // A validator that hashes nothing.
     let hashless = |log: &Value, regime: Regime| real(log, regime).map(|_| Vec::new());
-    assert!(mismatches(&hashless).iter().any(|m| m.ends_with("request hashes")));
+    assert!(
+        mismatches(&hashless)
+            .iter()
+            .any(|m| m.ends_with("request hashes"))
+    );
 }
 
 #[test]
@@ -275,13 +287,18 @@ fn only_the_validator_mints_brands() {
     // file or other module constructs a token, a validated request or a view.
     let mut named: Vec<String> = files
         .iter()
-        .filter(|(p, t)| p.contains("/src/") && p.ends_with("player_view.rs") && t.contains("ValidatorToken"))
+        .filter(|(p, t)| {
+            p.contains("/src/") && p.ends_with("player_view.rs") && t.contains("ValidatorToken")
+        })
         .map(|(p, _)| p.rsplit("crates/").next().unwrap().to_owned())
         .collect();
     named.sort();
     assert_eq!(
         named,
-        ["areneon-observe-core/src/player_view.rs", "areneon-observe/src/player_view.rs"]
+        [
+            "areneon-observe-core/src/player_view.rs",
+            "areneon-observe/src/player_view.rs"
+        ]
     );
     // The gate test itself spells the names in its scanner: it is the one other file, so it is scanned apart.
     let others: Vec<(String, String)> = files
@@ -305,5 +322,11 @@ fn the_scan_flags_a_planted_mint() {
         assert_eq!(offenders(&plant(text)).len(), 1, "{text}");
     }
     assert!(offenders(&plant("let view = other::new();")).is_empty());
-    assert!(offenders(&[("crates/areneon-observe/src/player_view.rs".to_owned(), "ValidatorToken::issue()".to_owned())]).is_empty());
+    assert!(
+        offenders(&[(
+            "crates/areneon-observe/src/player_view.rs".to_owned(),
+            "ValidatorToken::issue()".to_owned()
+        )])
+        .is_empty()
+    );
 }
