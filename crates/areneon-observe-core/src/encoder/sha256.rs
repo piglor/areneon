@@ -166,6 +166,18 @@ mod tests {
     }
 
     #[test]
+    fn the_constant_derivation_runs_at_run_time_too() {
+        assert_eq!(round_constants(), K);
+        assert_eq!(isqrt(2u128 << 64) & 0xffff_ffff, u128::from(H0));
+        assert_eq!(icbrt(27), 3);
+        assert_eq!(icbrt(26), 2);
+        assert_eq!(isqrt(15), 3);
+        assert_eq!(isqrt(16), 4);
+        assert_eq!(at(&[1, 2], 1), 2);
+        assert_eq!(at(&[1, 2], 2), 0);
+    }
+
+    #[test]
     fn the_digest_of_abc_is_the_standards_test_vector() {
         assert_eq!(first4("abc"), Some(0xba78_16bf));
         assert_eq!(first4(""), Some(0xe3b0_c442));
