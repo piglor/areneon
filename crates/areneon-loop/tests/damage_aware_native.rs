@@ -60,8 +60,11 @@ fn records() -> Vec<Value> {
         .collect()
 }
 
+/// The mechanics config's KO blockers: item ids and ability ids.
+type Blockers = (Vec<String>, Vec<String>);
+
 /// The probe process, or `None` where there is none (a skip) and none is required.
-fn process() -> Option<(ProcessSpec, (Vec<String>, Vec<String>))> {
+fn process() -> Option<(ProcessSpec, Blockers)> {
     let (bin, data) = (
         std::env::var("ARENEON_NINJASK_PROBE"),
         std::env::var("ARENEON_NINJASK_DATA"),
@@ -145,7 +148,7 @@ fn the_native_probe_answers_every_query_it_models_as_the_pinned_probe_did() {
 /// Plays every game with `Routed(native, recorded, ledger)` and returns (decisions, native answers, left to the pinned probe).
 fn routed_run(
     spec: &ProcessSpec,
-    blockers: &(Vec<String>, Vec<String>),
+    blockers: &Blockers,
     ledger: &LedgerAdmission,
 ) -> (usize, u64, u64) {
     let tables = SeatTables::shared(&root()).expect("the seat tables");
