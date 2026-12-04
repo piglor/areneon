@@ -11,7 +11,7 @@
 //!
 //! The probe process comes from `ARENEON_NINJASK_PROBE` (the binary) and `ARENEON_NINJASK_DATA` (the directory `make ninjask`
 //! writes); without them the tests skip, and with `ARENEON_REQUIRE_NINJASK=1` (the `ninjask` CI job) they fail instead.
-//! `ARENEON_NINJASK_COMMIT` names the fork commit whose ledger admits the content (the gitlink); without it every query is admitted.
+//! `ARENEON_NINJASK_COMMIT` and `ARENEON_SHOWDOWN_COMMIT` name the fork commit (the gitlink) and the pinned engine the committed ledger is verified against; the tests route by that ledger (required with `ARENEON_REQUIRE_NINJASK=1`).
 
 #![allow(clippy::pedantic)]
 
