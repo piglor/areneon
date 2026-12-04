@@ -124,7 +124,19 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   tests through the real scorer until the real `View` and `Assumer` of L4b-2b exist; the port-level invariance test shows the
   port forwards only what the view gives it (equal views give equal queries, choices and counts; a view that leaks a hidden fact
   changes them), which is not yet a test over the real reader.
-- **Not yet (L4b-2b)**: the real `View` over the observe-core public reader, the real `Assumer` (the round machine over the
-  legality cache) and the `NativeProbe` over the fork's declared layer need the loop to hold a native channel per seat (L3);
-  the 200,000-decision fresh-corpus admission (`freshSeed`, the TypeScript actor recorded and the native one compared on every
-  decision, zero differences and equal counts); the ADR-031 shadow hook; the routing flip.
+- **L4b-2b-i (`observed`, `wire`)**: the real `View` and `Assumer`. `SeatReader` feeds one seat's validated `SeatChannel` to the
+  observe-core public reader and reads its state through the JSON writer the bit-equality gate holds equal to the TypeScript
+  reader (a serialisation per decision; typed accessors would be a performance step, not a correctness one). `ObservedView` reads
+  the own actives from the seat's own request and team (the pastes come from the legality cache), the opposing positions' public
+  facts and the declared field; `ObservedAssumer` drives the assumed-set round machine over the legality cache, answering the
+  public-status question once per ability the port ruled out. `wire` is the probe query's JSON and canonical key and the outcome
+  reader a transport answers through (`Transport`, `WireProbe`). `tests/damage_aware_observed.rs` replays
+  `fixtures/loop/damage-aware-v3/games.json` (seeded battles played by the TypeScript actor, with each seat's channel, team, legal
+  sets, verdicts and probe answers; `damage-aware-games.test.ts` holds it equal to a fresh recording): choices and the nine
+  counts equal the TypeScript actor's at every request, and a query that differs by a byte finds no recorded answer. The
+  invariance test compares two battles of a pair whose opponents differ only in unrevealed fields (equal asks, choices and counts at
+  equal channel prefixes); its negative control gives the assumer a real opponent item and the queries change. A regression set
+  from committed corpora, not admission evidence.
+- **Not yet (L4b-2b-ii)**: the `NativeProbe` over the fork's declared layer (the vendored probe is not populated in this checkout)
+  and the process transports; the 200,000-decision fresh-corpus admission script (`freshSeed`, the TypeScript actor recorded and
+  the native one compared on every decision, zero differences and equal counts); the ADR-031 shadow hook; the routing flip.
