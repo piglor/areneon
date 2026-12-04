@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actorRule, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { NativeRunError, nativeGenerationRunner, nowSeconds } from "../src/native-run.ts";
 
@@ -27,17 +28,17 @@ afterEach(() => {
   vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-const context = (config: typeof withBackend, out: string) => ({
+const context = (config: typeof withBackend, out: string) => { const pool = trainingTeamPool(engine, config.generation.excluded_abilities); return ({
   engine,
   config,
   generation: 1,
   policy_id: `policy:${"c".repeat(64)}`,
   routed_policy_id: `policy:${"d".repeat(64)}`,
   client,
-  pool: trainingTeamPool(engine, config.generation.excluded_abilities),
+  pool,
   out,
-  state: { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }]), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 },
-});
+  state: { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }], poolHash(pool)), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 },
+}); };
 
 describe("the native generation runner", () => {
   it("refuses a config with no native backend and a missing module", async () => {

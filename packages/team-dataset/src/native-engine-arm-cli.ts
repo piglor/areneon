@@ -10,10 +10,9 @@ import { freshSeed } from "@areneon/differential";
 import { DEFAULT_NATIVE_THREADS, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { type Engine, type GenerationTeamPool, loadEngine, readTrainingRunConfig } from "@areneon/showdown-bridge";
-import { verifiedDatasetHash } from "./dataset-hash.ts";
 import { poolHash } from "./differential-battle.ts";
 import { DATASETS_DIR } from "./fixtures.ts";
-import { datasetTeamPool } from "./loop-pool.ts";
+import { readPoolDetail } from "./loop-pool.ts";
 import { type EngineArmKind, engineArmReport, type GameResult, plannedGame, playOnBackend, playShowdownGame } from "./native-engine-arm.ts";
 import tiny from "../../../fixtures/contracts/v1/training-run-config/valid/tiny.json" with { type: "json" };
 
@@ -35,14 +34,36 @@ const OPTIONS = {
   "native-threads": { type: "string", default: String(DEFAULT_NATIVE_THREADS) },
 } as const;
 
-/** The loop's own pool over a verified dataset (default the committed fixtures: dev and training splits, never validation). */
-export function armPool(engine: Engine, dataset?: string): GenerationTeamPool {
+/**
+ * The loop's own pool over a verified dataset (default the committed fixtures: dev and training splits, never validation), with the hash
+ * of the dataset it read (one `readDataset`), and how many of its teams the config's `excluded_abilities` (tiny.json's, e.g. Illusion) keep out.
+ */
+export function armPoolDetail(engine: Engine, dataset?: string): { pool: GenerationTeamPool; dataset_hash: string; excluded_teams: number; excluded_abilities: string[] } {
   const source = dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
-  return datasetTeamPool(engine, readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) } }));
+  // The hash in the config is never read: `readPoolDetail` computes it from the dataset it verified.
+  const config = readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: "0".repeat(64) } });
+  const detail = readPoolDetail(engine, config, source);
+  return { pool: detail.pool, dataset_hash: detail.dataset_hash, excluded_teams: detail.records_before - detail.pool.hashes.length, excluded_abilities: [...config.generation.excluded_abilities].sort() };
 }
+
+export const armPool = (engine: Engine, dataset?: string): GenerationTeamPool => armPoolDetail(engine, dataset).pool;
 
 /** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
 export const NATIVE_THREADS_DEFAULT = OPTIONS["native-threads"].default;
+
+/** Which team pool a campaign draws its battles from (#1607): the committed fixtures, or a verified dataset directory (dev and training splits only). */
+export type PoolSpec = { kind: "fixtures" } | { kind: "dataset"; dir: string };
+
+export class PoolSpecError extends Error {
+  override name = "PoolSpecError";
+}
+
+/** `--pool fixtures` (the default) or `--pool dataset:<dir>`; anything else is refused. */
+export function parsePoolSpec(spec: string | undefined): PoolSpec {
+  if (spec === undefined || spec === "fixtures") return { kind: "fixtures" };
+  if (spec.startsWith("dataset:") && spec.length > "dataset:".length) return { kind: "dataset", dir: spec.slice("dataset:".length) };
+  throw new PoolSpecError("--pool is fixtures or dataset:<directory of a verified dataset>");
+}
 
 export class ArmUsageError extends Error {
   override name = "ArmUsageError";
