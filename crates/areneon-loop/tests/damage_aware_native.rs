@@ -179,7 +179,7 @@ impl<P: Probe> Probe for Recording<P> {
 
 /// The committed ledger's header with one fresh corpus, and an entity line per id the recorded queries name, each admitted by its
 /// counts (30 fresh exercising items, all equal; co-exercised with every kind 9 times), no listed pair: a ledger that admits the
-/// recorded content, to show what routing does when the ledger admits (the committed ledger admits 3 of the 1,336 non-Mega queries).
+/// recorded content, to show what routing does when the ledger admits (the committed ledger admits 714 of the 1,336 non-Mega queries since #1614, 3 before).
 fn admitting_ledger(real: &Path) -> String {
     let text = fs::read_to_string(real).expect("the ledger");
     let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
@@ -236,9 +236,9 @@ fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
             return;
         };
         let (decisions, native, unadmitted) = routed_run(&spec, &blockers, &ledger);
-        // The committed ledger admits 3 of the 1,336 non-Mega recorded queries (every entity of a query must be admitted and
-        // co-exercised with its kind, and no listed pair among them: the ledger is strict), so almost every query is routed to
-        // the pinned probe and the choices still equal the TypeScript actor's.
+        // The committed ledger admits 714 of the 1,336 non-Mega recorded queries (every entity of a query must be admitted and
+        // co-exercised with its kind, and no listed pair among them: the ledger is strict; a query's entities are what its answer
+        // can depend on, #1614), so the rest are routed to the pinned probe and the choices still equal the TypeScript actor's.
         eprintln!(
             "routed seat, committed ledger: {decisions} decisions equal, {native} native answers, {unadmitted} routed to the pinned probe by the ledger"
         );

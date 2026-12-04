@@ -718,21 +718,30 @@ impl LedgerAdmission {
         let mut out = Vec::new();
         // a declared Mega Evolution of the own action (a speed order's) is declared state the ledger's entities do not name
         let own_mega = matches!(query, ProbeQuery::Speed { own_mega: true, .. });
+        // The entities are what the answer can depend on (#1614, `mechanics-level.ts`): the other moves of a set are not entities,
+        // because the probe runs only the declared move (damage) or reads the actions' speed and priority (speed order), and a
+        // stats answer reads the species forme alone.
         let mut mon = |paste: &str, fighter: Option<&Fighter>| -> Option<()> {
             if fighter.is_some_and(|f| f.mega) || own_mega {
                 return None;
             }
             let set = wire_set(paste).ok()?;
             out.push(format!("species:{}", to_id(set["species"].as_str()?)));
+            // the set must still be one the wire reads in full, as the probe's envelope validates every move
+            set["moves"]
+                .as_array()?
+                .iter()
+                .all(|name| name.as_str().is_some())
+                .then_some(())?;
+            let Some(fighter) = fighter else {
+                return Some(());
+            };
             out.push(format!("ability:{}", to_id(set["ability"].as_str()?)));
             let item = to_id(set["item"].as_str()?);
             if !item.is_empty() {
                 out.push(format!("item:{item}"));
             }
-            for name in set["moves"].as_array()? {
-                out.push(format!("move:{}", to_id(name.as_str()?)));
-            }
-            if let Some(status) = fighter.and_then(|f| f.status.as_deref()) {
+            if let Some(status) = fighter.status.as_deref() {
                 out.push(format!("status:{status}"));
             }
             Some(())
@@ -973,7 +982,6 @@ mod tests {
             "ability:corrosion",
             "item:glimmoranite",
             "move:toxic",
-            "move:earthpower",
             "status:par",
             "weather:raindance",
             "field:trickroom",
@@ -983,6 +991,10 @@ mod tests {
         ] {
             assert!(entities.contains(&id.to_string()), "{id}");
         }
+        // the unused moves of both sets are not entities: the answer cannot read them
+        for id in ["move:earthpower", "move:facade"] {
+            assert!(!entities.contains(&id.to_string()), "{id}");
+        }
         assert!(entities.windows(2).all(|w| w[0] < w[1]), "sorted, unique");
         // a declared Mega Evolution names a forme the loop has no table for
         assert_eq!(LedgerAdmission::entities(&damage(true, None)), None);
@@ -990,8 +1002,8 @@ mod tests {
             set: PASTE.to_string(),
         };
         let entities = LedgerAdmission::entities(&stats).unwrap();
-        assert!(entities.contains(&"kind:stats".to_string()));
-        assert!(!entities.iter().any(|e| e.starts_with("weather:")));
+        // stats: the kind and the species forme alone
+        assert_eq!(entities, ["kind:stats", "species:glimmora"]);
         let speed = ProbeQuery::Speed {
             own: fighter(PASTE, false, None),
             foe: fighter("Hatterene\nAbility: Healer\n", false, None),
@@ -1070,10 +1082,10 @@ mod tests {
         lines.push(entity("ability:corrosion", true, 30, 9));
         lines.push(entity("item:glimmoranite", true, 30, 9));
         lines.push(entity("move:toxic", true, 30, 9));
-        // co-exercised with the kind only four times: not admitted with it
-        lines.push(entity("move:earthpower", true, 30, 4));
+        // co-exercised with the kind only four times: admitted, but not with `kind:stats`
+        lines.push(entity("species:hatterene", true, 30, 4));
         lines.push(
-            json!({"pair": {"a": "ability:corrosion", "b": "move:toxic", "admitted": pair_ok}}),
+            json!({"pair": {"a": "kind:stats", "b": "species:glimmora", "admitted": pair_ok}}),
         );
         lines
     }
@@ -1149,19 +1161,27 @@ mod tests {
         let commit = "a".repeat(40);
         fs::write(&path, ledger_text(&commit, true)).unwrap();
         let ledger = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
+        // Since #1614 a stats query's entities are `kind:stats` and its species forme alone (the abilities, item and moves of the set are
+        // not read by the six stats), so the router's rule on the same ledger is: `kind:stats` admitted, `species:glimmora` admitted and
+        // co-exercised with the kind nine times, no listed unadmitted pair: admitted, whatever the set's other moves are.
         let stats = ProbeQuery::Stats {
             set: PASTE.to_string(),
         };
-        // earthpower was co-exercised with the kind only four times: not admitted with it
-        assert!(!ledger.admitted(&stats));
+        assert!(ledger.admitted(&stats));
         let without = "Glimmora (F) @ Glimmoranite\nAbility: Corrosion\n- Toxic\n";
         let stats = ProbeQuery::Stats {
             set: without.to_string(),
         };
         assert!(ledger.admitted(&stats));
+        // a species co-exercised with the kind only four times is admitted as an entity but not with `kind:stats`: refused
+        let rare = ProbeQuery::Stats {
+            set: "Hatterene\nAbility: Healer\n- Facade\n".to_string(),
+        };
+        assert!(!ledger.admitted(&rare));
+        assert!(!ledger.routes(&["kind:stats".to_string(), "species:hatterene".to_string()]));
         // an entity the ledger does not list, a query of a kind the ledger lacks, a Mega Evolution
         let unlisted = ProbeQuery::Stats {
-            set: "Hatterene\nAbility: Healer\n- Facade\n".to_string(),
+            set: "Rotom\nAbility: Levitate\n- Facade\n".to_string(),
         };
         assert!(!ledger.admitted(&unlisted));
         assert!(!ledger.routes(&["kind:stats".to_string(), "kind:damage".to_string()]));
@@ -1184,7 +1204,10 @@ mod tests {
     }
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
-    /// query the ledger admits (by the TypeScript router's rule, recomputed in Python: 3 of the 1,794) is admitted here, with no process.
+    /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. Since #1614 a query's entities are
+    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 714 of the 1,336 recorded
+    /// queries without a declared Mega Evolution (3 before), and `admission-entities.json` (held by the TypeScript test over the real
+    /// `queryFacts`) names the entities of each one: this side reproduces them all.
     #[test]
     fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1204,16 +1227,34 @@ mod tests {
             &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/games.json")).unwrap(),
         )
         .unwrap();
+        let expected: Value = serde_json::from_str(
+            &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/admission-entities.json"))
+                .unwrap(),
+        )
+        .unwrap();
         let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);
         for key in games["probe"].as_object().unwrap().keys() {
+            let hash = Sha256::digest(key.as_bytes())
+                .iter()
+                .fold(String::new(), |mut out, b| {
+                    out.push_str(&format!("{b:02x}"));
+                    out
+                });
             let query = crate::wire::query_from_value(&serde_json::from_str(key).unwrap())
                 .expect("a recorded query");
             queries += 1;
             // every recorded query without a declared Mega Evolution has nameable entities, in the ledger's alphabet
+            // the entities are the very ones the TypeScript rule names (null for a declared Mega Evolution)
+            let names = LedgerAdmission::entities(&query);
+            assert_eq!(
+                serde_json::to_value(&names).unwrap(),
+                expected["entities"][&hash],
+                "{key}"
+            );
             if key.contains("\"mega\":true") {
                 declared_mega += 1;
-                assert_eq!(LedgerAdmission::entities(&query), None);
-            } else if LedgerAdmission::entities(&query).is_some() {
+                assert_eq!(names, None);
+            } else if names.is_some() {
                 named += 1;
             }
             if ledger.admitted(&query) {
@@ -1223,8 +1264,12 @@ mod tests {
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 3,
-            "the router's rule admits 3 of the recorded queries"
+            admitted, 714,
+            "the router's rule admits 714 of the recorded queries"
+        );
+        assert_eq!(
+            expected["admitted_by_committed_ledger"], 714,
+            "the fixture names the same count"
         );
     }
 
