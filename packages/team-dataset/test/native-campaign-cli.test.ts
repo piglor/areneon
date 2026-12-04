@@ -2,7 +2,7 @@
 // from shards held to the corpus, the code checks (fork HEAD, build record, judged backends), the usage errors, and the real command
 // against the built module where it is given.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
 import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
-import { DATASETS_DIR } from "../src/fixtures.ts";
+import { verifiedDatasetHash } from "../src/dataset-hash.ts";
+import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -201,23 +202,75 @@ describe("usage", () => {
 
 describe("the campaign's team pool (#1607)", () => {
   const fixtures = join(DATASETS_DIR(FORMAT), "fixtures-v1");
+  // A second, distinct dataset: the committed fixture's sizes and pilot under other keys.
+  const scratch = mkdtempSync(join(tmpdir(), "campaign-pool-"));
+  const inputs = loadFixtureInputs(engine, FORMAT);
+  const SECOND = join(scratch, "second");
+  writeFixtures(SECOND, regenerate(inputs, { ...readFixtureRun(fixtures), dataset_id: "pool-v1", generation_key: "11".repeat(32), assignment_key: "22".repeat(32) }, recordedPilot(inputs, fixtures)));
+  const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+  const seams = { native: stand as never, regression_limit: 1 };
+  const base = ["--fork-commit", COMMIT, "--max-turns", "30"];
+  type Report = { pool: { kind: string; pool_hash: string; dataset_hash: string; teams: number; excluded_teams: number; excluded_abilities: string[] } };
+  const ledgerOf = async (d: string, extra: string[]): Promise<Report> => {
+    await runCampaign(["shard", ...base, ...extra, "--shard", "0/1", "--battles", "2", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
+    return (await runCampaign(["ledger", ...base, ...extra, "--shards", join(d, "s.jsonl"), "--battles", "2", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)) as Report;
+  };
+
   it("reads --pool as the committed fixtures or a verified dataset directory, and refuses anything else", () => {
     expect(parsePoolSpec(undefined)).toEqual({ kind: "fixtures" });
     expect(parsePoolSpec("fixtures")).toEqual({ kind: "fixtures" });
     expect(parsePoolSpec("dataset:/a/b")).toEqual({ kind: "dataset", dir: "/a/b" });
     for (const bad of ["", "bogus", "dataset:", "Dataset:/a", "fixtures:/a"]) expect(() => parsePoolSpec(bad)).toThrow(PoolSpecError);
   });
-  it("a dataset pool is the loop's own pool (datasetTeamPool: dev and training, never validation), named in the report by its hashes", async () => {
-    const d = tmp();
-    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
-    const seams = { native: stand as never, regression_limit: 1 };
-    const common = ["--fork-commit", COMMIT, "--max-turns", "30", "--pool", `dataset:${fixtures}`];
-    await runCampaign(["shard", ...common, "--shard", "0/1", "--battles", "2", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
-    // The same pool as the default, so the corpus is the same: the shard's lines name the pool by its hash.
-    expect(readShard(join(d, "s.jsonl")).every((b) => b.source.pool_hash === poolHash(pool))).toBe(true);
-    const report = (await runCampaign(["ledger", ...common, "--shards", join(d, "s.jsonl"), "--battles", "2", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)) as { pool: { kind: string; pool_hash: string; dataset_hash: string; teams: number } };
-    expect(report.pool).toEqual({ kind: "dataset", pool_hash: poolHash(pool), dataset_hash: expect.stringMatching(/^[0-9a-f]{64}$/), teams: pool.hashes.length });
-    expect(JSON.parse(readFileSync(join(d, "r.json"), "utf8")).pool).toEqual(report.pool);
+
+  it("--pool dataset:DIR draws from that dataset: its shard lines, pool_hash and dataset_hash differ from the default pool's, and the report names them", async () => {
+    const d1 = tmp();
+    const d2 = tmp();
+    const def = await ledgerOf(d1, []);
+    const second = await ledgerOf(d2, ["--pool", `dataset:${SECOND}`]);
+    expect(def.pool.kind).toBe("fixtures");
+    expect(second.pool.kind).toBe("dataset");
+    expect(second.pool.dataset_hash).toBe(verifiedDatasetHash(engine, SECOND, FORMAT));
+    expect(second.pool.dataset_hash).not.toBe(def.pool.dataset_hash);
+    expect(second.pool.pool_hash).not.toBe(def.pool.pool_hash);
+    expect(def.pool.pool_hash).toBe(poolHash(pool));
+    const lines1 = readShard(join(d1, "s.jsonl"));
+    const lines2 = readShard(join(d2, "s.jsonl"));
+    expect(lines1.every((b) => b.source.pool_hash === def.pool.pool_hash)).toBe(true);
+    expect(lines2.every((b) => b.source.pool_hash === second.pool.pool_hash)).toBe(true);
+    // The teams of the same battle indices come from the other pool.
+    expect(lines2.map((b) => b.team_hashes)).not.toEqual(lines1.map((b) => b.team_hashes));
+    // --dataset is the same as --pool dataset:, and the report on disk is the returned one.
+    const d3 = tmp();
+    expect((await ledgerOf(d3, ["--dataset", SECOND])).pool).toEqual(second.pool);
+    expect(JSON.parse(readFileSync(join(d2, "r.json"), "utf8")).pool).toEqual(second.pool);
+    // The configured excluded abilities keep teams out of the corpus, and the report says how many and which.
+    expect(second.pool.excluded_abilities).toEqual(expect.arrayContaining(["Illusion"]));
+    expect(second.pool.teams + second.pool.excluded_teams).toBeGreaterThan(0);
+    // A shard of the default pool is not resumed under the other pool.
+    await expect(runCampaign(["shard", ...base, "--pool", `dataset:${SECOND}`, "--shard", "0/1", "--battles", "2", "--out", join(d1, "s.jsonl")], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+  }, 600_000);
+
+  it("refuses an evaluation-only dataset and a dataset whose records or manifest were doctored", async () => {
+    const out = join(tmp(), "s.jsonl");
+    const run = (dir: string) => runCampaign(["shard", ...base, "--pool", `dataset:${dir}`, "--shard", "0/1", "--battles", "1", "--out", out], ROOT, undefined, seams);
+    // Evaluation-only: the manifest says so.
+    const evalOnly = join(scratch, "eval-only");
+    cpSync(SECOND, evalOnly, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(evalOnly, "manifest.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(evalOnly, "manifest.json"), JSON.stringify({ ...manifest, evaluation_only: { d_team: 1, near_references: 0 } }));
+    await expect(run(evalOnly)).rejects.toThrow(/evaluation-only|manifest/);
+    // A record swapped for another team's: the dataset's own checks refuse it.
+    const doctored = join(scratch, "doctored");
+    cpSync(SECOND, doctored, { recursive: true });
+    const file = existsSync(join(doctored, "records.training.jsonl")) ? "records.training.jsonl" : "teams-dev.jsonl";
+    const lines = readFileSync(join(doctored, file), "utf8").split("\n").filter((l) => l !== "");
+    const first = JSON.parse(lines[0] as string) as { paste: string };
+    first.paste = first.paste.replace(/EVs: .*\n/, "EVs: 1 HP\n");
+    writeFileSync(join(doctored, file), `${[JSON.stringify(first), ...lines.slice(1)].join("\n")}\n`);
+    await expect(run(doctored)).rejects.toThrow();
+    // A directory that is no dataset.
+    await expect(run(join(scratch, "nothing"))).rejects.toThrow();
   }, 600_000);
 });
 

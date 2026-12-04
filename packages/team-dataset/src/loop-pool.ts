@@ -50,6 +50,19 @@ export function datasetPoolDetail(engine: Engine, config: PoolRequest): DatasetP
   if (named === undefined) throw new GenerationError("the run config names no team dataset");
   const dataset = readDataset(named.path, loadFixtureInputs(engine, config.format_id, named.path));
   if (datasetHash(dataset) !== named.dataset_hash) throw new GenerationError("the dataset's hash is not the one the run config names");
+  return poolOf(engine, config, dataset, named.dataset_hash);
+}
+
+/**
+ * The pool of a dataset directory the caller does not yet know the hash of (a campaign names its pool by directory): one `readDataset`
+ * and the hash it computes, returned with the pool. The refusals are `datasetPoolDetail`'s (evaluation-only, validation, forged records).
+ */
+export function readPoolDetail(engine: Engine, config: PoolRequest, path: string): DatasetPoolDetail {
+  const dataset = readDataset(path, loadFixtureInputs(engine, config.format_id, path));
+  return poolOf(engine, config, dataset, datasetHash(dataset));
+}
+
+function poolOf(engine: Engine, config: PoolRequest, dataset: ReturnType<typeof readDataset>, hash: string): DatasetPoolDetail {
   if (dataset.manifest.evaluation_only !== undefined) throw new GenerationError("the dataset is evaluation-only (ADR-020 section 7) and cannot supply a training pool");
   const pool = trainingPool([dataset], engine);
   const format = resolveFormat(engine, config.format_id);
@@ -69,7 +82,7 @@ export function datasetPoolDetail(engine: Engine, config: PoolRequest): DatasetP
   const hashes = [...byHash.keys()].sort();
   if (hashes.length === 0) throw new GenerationError("the team pool is empty after the excluded abilities");
   const result = { teams: hashes.map((hash) => byHash.get(hash) as PokemonSet[]), hashes, known_synthetic: syntheticTeamHashes(hashes) };
-  return { pool: result, dataset_hash: named.dataset_hash, records_before: pool.records.length, records: origin };
+  return { pool: result, dataset_hash: hash, records_before: pool.records.length, records: origin };
 }
 
 /** The pool a run config's `team_dataset` names, sorted by team hash so an index names the same team everywhere. */

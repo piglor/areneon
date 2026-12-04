@@ -20,8 +20,8 @@ interface Group {
 }
 
 /** A provisional battle-step ledger whose fresh corpus holds the groups, topped up to 200,000 items with an unexercised filler. */
-export function ledgerOf(groups: Group[]): BackendAdmission {
-  const spec = { id: freshCorpusId(BACKEND), kind: "fresh" as const, seed: freshSeed(BACKEND), pool: "9".repeat(64), battles: 20_000 };
+export function ledgerOf(groups: Group[], poolHash = "9".repeat(64)): BackendAdmission {
+  const spec = { id: freshCorpusId(BACKEND), kind: "fresh" as const, seed: freshSeed(BACKEND), pool: poolHash, battles: 20_000 };
   const tally = newTally(spec);
   const total = groups.reduce((n, g) => n + g.count, 0);
   const all = [...groups, { count: 200_000 - total, entities: ["filler:x"], exercised: [] as string[] }];

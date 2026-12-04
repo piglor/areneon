@@ -22,8 +22,7 @@ import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@arene
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
-import { verifiedDatasetHash } from "./dataset-hash.ts";
-import { armPool, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
+import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
@@ -207,7 +206,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if (error instanceof PoolSpecError) throw new CampaignUsageError(error.message);
     throw error;
   }
-  const pool = armPool(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
+  const { pool, dataset_hash, excluded_teams, excluded_abilities } = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
@@ -257,8 +256,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     tier: ledger.tier,
     audits: ledger.audits,
     fresh: { ...(battleCorpusSummary(corpus) as object), entities: undefined },
-    // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here.
-    pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, ...(poolSpec.kind === "dataset" ? { dataset_hash: verifiedDatasetHash(engine, poolSpec.dir, FORMAT) } : {}), teams: pool.hashes.length },
+    // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here. `dataset_hash` is report metadata (what was read); `pool_hash` is what the admission binds.
+    pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities },
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },

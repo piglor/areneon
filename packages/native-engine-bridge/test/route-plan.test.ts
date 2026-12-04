@@ -103,6 +103,17 @@ describe("routePlan", () => {
     expect(out.routes[0]).toEqual({ game: 0, route: "native" });
   });
 
+  it("refuses a routing_format 1 plan whose pool is not the pool the ledger's fresh corpus was drawn from (format 2 stays allowed)", () => {
+    const FRESH_POOL = "9".repeat(64); // shadow-support's fresh corpus
+    const games = [game(0, [0, 1])];
+    expect(routePlan({ games, standing: newStanding(ledger), teams: POOL, forms: FORMS, pool_hash: FRESH_POOL }).routes[0]?.route).toBe("native");
+    expect(() => routePlan({ games, standing: newStanding(ledger), teams: POOL, forms: FORMS, pool_hash: "8".repeat(64) })).toThrow("another pool");
+    const two = newStanding(ledger, "native", { routing_format: 2, tier: ledger.tier as NonNullable<BackendAdmission["tier"]>, experiment_arm: true });
+    expect(routePlan({ games, standing: two, teams: POOL, forms: FORMS, pool_hash: "8".repeat(64) }).routes[0]?.route).toBe("native");
+    // No pool hash given: nothing is checked (the callers that know the pool pass it).
+    expect(routePlan({ games, standing: newStanding(ledger), teams: POOL, forms: FORMS }).routes[0]?.route).toBe("native");
+  });
+
   it("refuses a pool set whose gender the trace contract does not hold", () => {
     const odd = KNOWN.map((set, i) => (i === 0 ? { ...set, gender: "X" } : set));
     expect(() => routePlan({ games: [game(0, [0, 3])], standing: newStanding(ledger), teams: [...POOL, odd], forms: FORMS })).toThrow("gender");
