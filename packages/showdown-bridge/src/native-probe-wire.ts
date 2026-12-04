@@ -10,7 +10,10 @@
 import type { PokemonSet } from "./engine.ts";
 import type { ResolvedHistory } from "./mechanics-history.ts";
 import type { MechanicsQuery } from "./mechanics-query.ts";
+import { hasHistory } from "./query-history.ts";
 import type { Outcome } from "./mechanics-result.ts";
+
+export { hasHistory };
 
 /** A set as the native layer registers it: engine names, Stat Points in the engine's stat order (HP, Atk, Def, SpA, SpD, Spe). */
 export interface WireSet {
@@ -49,16 +52,6 @@ export type WireQuery =
       history?: ResolvedHistory;
     };
 type WithOutcomeSet = WithSet<Extract<Kind, { kind: "move_outcome" }>["sides"][number][number]>;
-
-/** Whether a query carries a history block (any fact the declared history declares), which the native layer does not implement. */
-export function hasHistory(query: Kind): boolean {
-  if (query.kind === "stats") return false;
-  if (query.history !== undefined) return true;
-  if (query.kind === "damage") return query.attacker.history !== undefined || query.defender.history !== undefined;
-  if (query.kind === "speed_order") return query.sides.some((side) => side.some((c) => c.history !== undefined));
-  // A `move_outcome` query's history is sent resolved (`wireQuery`'s `history`): the layer abstains on the facts it does not declare.
-  return false;
-}
 
 /** The query in wire form. `ids` are the registered ids of the declared sets in the contract's position order; `history` is the resolved history of a `move_outcome` query (null for none). */
 export function wireQuery(query: Kind, ids: readonly number[], history: ResolvedHistory | null = null): WireQuery | null {

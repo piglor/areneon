@@ -3,9 +3,27 @@
 // each query's own sets with the pinned engine (`importPaste`) and hands over a `MechanicsDescriptor` of engine ids, so no list
 // of game content is written in this package.
 //
-// Entities of a query (ADR-028 section 5, ADR-030 rule 2): the query kind; for every Pokemon of the query its species forme,
-// ability, item, the moves of its set, its declared status and the volatiles its history declares; the moves the query's
-// actions use; the declared weather, terrain, Trick Room, side conditions and pending slot conditions.
+// Entities of a query (ADR-028 section 5, ADR-030 rule 2; narrowed by #1614): exactly the entities its answer can depend on.
+// - `stats`: the query kind and the set's species forme. The six stats are the engine's `storedStats` of that forme with the set's
+//   nature and Stat Points (numeric inputs, not entities); no ability, item or move enters them.
+// - `damage` and `speed_order`: the query kind; for every Pokemon its species forme, ability, item, declared status and the
+//   volatiles its history declares; the moves the actions use; the declared weather, terrain, Trick Room, side conditions and
+//   pending slot conditions. The OTHER moves of a set are not entities. The probe starts the scenario from the set but runs only
+//   the declared move through the engine's own move step (damage) or reads action speed and priority (speed_order), so no
+//   unused move is read (in a history-free query). The engine effects that read a user's other moves are all moves themselves, and a move is an entity
+//   only when it is used: Last Resort (its `onTry` needs every other move to have been used; in a HISTORY-FREE scenario none has, so
+//   it fails whatever the other moves are; declared history changes that, see below), and the call moves Sleep Talk, Assist, Copycat and the like (a status move, never a
+//   computed damage answer; the ledger admits a call move with the kind only on its own evidence, which it lacks for damage).
+//   Abilities that look at moves at switch-in (Anticipation, Forewarn) only print a message. The scenario start validates the
+//   whole set (every move) before anything runs: that is the shared envelope (set check), identical in both backends, never an
+//   engine answer. A `move_outcome` keeps every set move as an entity (the engine's move step may call them).
+// - HISTORY (review of #562): a query that declares any history (on either side or on any combatant: `moves_used`, `last_move`, a
+//   volatile, a transform, ...) keeps EVERY set move of every combatant as an entity, because declared history is applied to the
+//   set's move slots. `moves_used` marks slots used and requires each used move to be in the set, which Last Resort's `onTry` reads
+//   (it fails unless every OTHER slot is used, so [lastresort, tackle, protect] and the same set plus surf give different answers
+//   with `moves_used` declared). `last_move` with an Encore or Disable volatile reads the last move's slot and its PP; Transform
+//   and Imposter copy the foe's slots. So the earlier claim that no scenario marks moves used holds only for a history-free
+//   query, which is the only kind this narrowing applies to.
 //
 // Exercising (ADR-026 slice F's rule: present AND read by the answer), from the ORACLE's outcome:
 // - always the query kind;
@@ -50,6 +68,8 @@ export interface MechanicsDescriptor {
   side_conditions: string[];
   /** Pending slot conditions the history declares. */
   slot_conditions: string[];
+  /** Whether the query declares any history, on either side, on any combatant or at the query level (the bridge reads it from the query). */
+  history: boolean;
 }
 
 const ID = /^[a-z0-9_]+$/;
@@ -74,11 +94,15 @@ const fieldOf = (d: MechanicsDescriptor): string[] => [
   ...d.side_conditions.map((s) => id("side", s)),
 ];
 
-/** Every entity of a query. */
+/** Every entity of a query: what its answer can depend on (the rule above). */
 export function mechanicsEntities(d: MechanicsDescriptor): string[] {
+  if (d.kind === "stats") return sorted([id("kind", d.kind), ...d.mons.map((mon) => id("species", mon.species))]);
+  // A move outcome may call the set's other moves, and declared history is applied to the set's move slots; a history-free damage or
+  // speed order query never reads an unused move.
+  const setMoves = (mon: MonFacts): string[] => (d.kind === "move_outcome" || d.history ? mon.moves.map((m) => id("move", m)) : []);
   return sorted([
     id("kind", d.kind),
-    ...d.mons.flatMap((mon) => [...monCore(mon), ...mon.moves.map((m) => id("move", m)), ...mon.volatiles.map((v) => id("volatile", v))]),
+    ...d.mons.flatMap((mon) => [...monCore(mon), ...setMoves(mon), ...mon.volatiles.map((v) => id("volatile", v))]),
     ...d.used_moves.map((m) => id("move", m)),
     ...fieldOf(d),
     ...d.slot_conditions.map((s) => id("slot", s)),

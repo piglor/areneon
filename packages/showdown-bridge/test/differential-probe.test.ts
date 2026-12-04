@@ -59,6 +59,15 @@ describe("queryFacts", () => {
     expect(d.used_moves).toEqual([query.query.kind === "damage" ? query.query.move : ""]);
     expect(d).toMatchObject({ weather: "raindance", side_conditions: ["reflect"] });
   });
+  it("flags any declared history, at the query level, on either side or on a combatant, and none otherwise", () => {
+    expect(facts.describe(sample("stats")).history).toBe(false);
+    const plain = sample("damage");
+    expect(facts.describe(plain).history).toBe(false);
+    const used = { kind: "known", value: ["tackle"] };
+    expect(facts.describe(edit(plain, (q) => (q.query.attacker.history = { moves_used: used }))).history).toBe(true);
+    expect(facts.describe(edit(plain, (q) => (q.query.defender.history = { last_move: { kind: "known", value: "tackle" } }))).history).toBe(true);
+    expect(facts.describe(edit(plain, (q) => (q.query.history = { turn: 1 }))).history).toBe(true);
+  });
   it("names an evolved Mega by the forme its stone makes, and a set with no item by null", () => {
     const d = facts.describe(megaCase());
     expect(d.mons[0]).toMatchObject({ species: "gengarmega", item: "gengarite", ability: "cursedbody" });

@@ -13,12 +13,13 @@ const damage: MechanicsDescriptor = {
   trick_room: true,
   side_conditions: ["reflect"],
   slot_conditions: ["wish"],
+  history: false,
 };
 const computed = (kind: string) => ({ ok: true as const, result: { kind: "computed", answer: { kind } } as unknown as MechanicsResult });
 const of = (kind: string) => ({ ok: true as const, result: { kind } as unknown as MechanicsResult });
 
 describe("mechanicsEntities", () => {
-  it("names every species forme, ability, item, set move, status, volatile, used move, field and side and slot condition", () => {
+  it("names every species forme, ability, item, status, volatile, used move, field and side and slot condition, and no unused set move", () => {
     expect(mechanicsEntities(damage)).toEqual([
       "ability:garchompability",
       "ability:rotomwashability",
@@ -26,7 +27,6 @@ describe("mechanicsEntities", () => {
       "item:choiceband",
       "kind:damage",
       "move:earthquake",
-      "move:protect",
       "side:reflect",
       "slot:wish",
       "species:garchomp",
@@ -39,6 +39,42 @@ describe("mechanicsEntities", () => {
   });
   it("refuses an id that is not an engine id", () => {
     expect(() => mechanicsEntities({ ...damage, used_moves: ["Earthquake"] })).toThrow(EntityError);
+  });
+});
+
+describe("a query's entities are what its answer can depend on (#1614)", () => {
+  const withMoves = (kind: MechanicsDescriptor["kind"]): MechanicsDescriptor => ({ ...damage, kind, mons: [mon("a", { moves: ["tackle", "protect"] }), mon("b", { moves: ["surf", "toxic"] })], used_moves: ["tackle"], weather: null, trick_room: false, side_conditions: [], slot_conditions: [] });
+  it("does not count an unused move of a damage or speed order query", () => {
+    for (const kind of ["damage", "speed_order"] as const) {
+      const entities = mechanicsEntities(withMoves(kind));
+      expect(entities).toContain("move:tackle");
+      for (const unused of ["move:protect", "move:surf", "move:toxic"]) expect(entities).not.toContain(unused);
+    }
+  });
+  it("is a superset of what the oracle's computed answer reads, so exercised never exceeds present", () => {
+    for (const kind of ["damage", "speed_order", "stats", "move_outcome"] as const) {
+      const d = kind === "stats" ? { ...withMoves(kind), mons: [mon("a")], used_moves: [] } : withMoves(kind);
+      const entities = new Set(mechanicsEntities(d));
+      for (const e of mechanicsExercised(d, computed(kind))) expect(entities.has(e)).toBe(true);
+    }
+  });
+  it("names the kind and the species alone for stats", () => {
+    expect(mechanicsEntities({ ...damage, kind: "stats", mons: [mon("garchomp", { item: "choiceband", moves: ["earthquake"], status: "brn" })], used_moves: [] })).toEqual(["kind:stats", "species:garchomp"]);
+  });
+  it("keeps every set move for a move outcome, which may call them", () => {
+    expect(mechanicsEntities(withMoves("move_outcome"))).toEqual(expect.arrayContaining(["move:protect", "move:surf", "move:toxic", "move:tackle"]));
+  });
+});
+
+describe("declared history keeps every set move (review of #562)", () => {
+  const sets = (history: boolean, extra: string): MechanicsDescriptor => ({ ...damage, history, mons: [mon("a", { moves: ["lastresort", "tackle", "protect", extra] }), mon("b")], used_moves: ["lastresort"], weather: null, trick_room: false, side_conditions: [], slot_conditions: [] });
+  it("gives two sets that differ only in an unused move different entities when history is declared", () => {
+    expect(mechanicsEntities(sets(true, "surf"))).not.toEqual(mechanicsEntities(sets(true, "toxic")));
+    expect(mechanicsEntities(sets(true, "surf"))).toEqual(expect.arrayContaining(["move:tackle", "move:protect", "move:surf"]));
+    for (const kind of ["damage", "speed_order"] as const) expect(mechanicsEntities({ ...sets(true, "surf"), kind })).toContain("move:protect");
+  });
+  it("still narrows a history-free query", () => {
+    expect(mechanicsEntities(sets(false, "surf"))).toEqual(mechanicsEntities(sets(false, "toxic")));
   });
 });
 
