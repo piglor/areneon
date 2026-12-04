@@ -1,17 +1,17 @@
 // The native damage-aware seat's admission corpus and verdict (ADR-032 step L4b-2b-ii, ADR-031 `admission/1`, #1588). Never part of a
 // training run. Two modes:
 //
-//   node packages/team-dataset/scripts/native-seat-admission.ts record --backend-commit SHA --shard K/S --decisions N --out SHARD.json
+//   node packages/team-dataset/scripts/differential-native-seat.ts record --backend-commit SHA --shard K/S --decisions N --out SHARD.json
 //       one shard of the fresh corpus: battles K, K+S, ... of the backend version's fresh draw, played by the TypeScript damage-aware@v3
 //       actor, until the shard holds N decisions; the shard holds every probe answer and legality outcome the actor met.
-//   node packages/team-dataset/scripts/native-seat-admission.ts verify --backend-commit SHA --probe-commit SHA --showdown-commit SHA --ledger LEDGER.jsonl --record RECORD.json
+//   node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit SHA --probe-commit SHA --showdown-commit SHA --ledger LEDGER.jsonl --record RECORD.json
 //       read the Rust example's record (`native_seat_admission`): hash, backend version, fresh draw, verdict; exit 1 unless admitted.
 import { readFileSync, writeFileSync } from "node:fs";
 import { jcs, type Json, loadEngine, loadRulesSnapshot, goldenTeamVocabulary } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
-import { ADMISSION_FLOOR, readSeatAdmission, recordFreshShard, seatDifferences } from "../src/native-seat-admission.ts";
+import { ADMISSION_FLOOR, readSeatAdmission, recordFreshShard, seatDifferences } from "../src/differential-native-seat.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const args = process.argv.slice(2);
@@ -39,6 +39,6 @@ if (args[0] === "record") {
   console.log(`decisions ${r.decisions} (floor ${ADMISSION_FLOOR}), differences ${seatDifferences(r)}, admitted ${r.admitted}`);
   process.exit(r.admitted ? 0 : 1);
 } else {
-  console.error("usage: native-seat-admission.ts record|verify ...");
+  console.error("usage: differential-native-seat.ts record|verify ...");
   process.exit(2);
 }

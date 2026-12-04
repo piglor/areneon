@@ -1,7 +1,7 @@
 // The admission of the native `damage-aware@v3` seat (ADR-032 step L4b-2b-ii, ADR-031 `admission/1`, ADR-030 rule 7; #1588): the fresh
 // corpus it is held to, and the reader of its record.
 //
-// The seat is the Rust port in `crates/areneon-loop` (`native_probe`, `observed`, `damage_aware`); the oracle is the TypeScript
+// The seat is the Rust port in the Rust seat crate (its `native_probe`, `observed` and `damage_aware` modules); the oracle is the TypeScript
 // `damage-aware@v3` actor over the pinned probe. The fresh corpus is a function of the backend version alone (`freshSeed`, purpose
 // `differential-fresh/1`): the seeded battles of the generator pool whose decisions the TypeScript actor plays and records
 // (`recordFreshShard`), and the Rust example `native_seat_admission` replays them through the native seat and writes the record this

@@ -49,6 +49,70 @@ fn state(field: &Field) -> Value {
     })
 }
 
+fn fighter_of(value: &Value) -> Option<Fighter> {
+    let boost = |name: &str| value["boosts"][name].as_i64();
+    Some(Fighter {
+        paste: value["set"].as_str()?.to_string(),
+        hp: value["hp"].as_i64(),
+        status: value["status"].as_str().map(str::to_string),
+        boosts: [
+            boost("atk")?,
+            boost("def")?,
+            boost("spa")?,
+            boost("spd")?,
+            boost("spe")?,
+        ],
+        mega: value["mega"].as_bool()?,
+    })
+}
+
+fn field_of(value: &Value) -> Option<Field> {
+    let side = |value: &Value| -> Option<[bool; 4]> {
+        Some([
+            value["aurora_veil"].as_bool()?,
+            value["light_screen"].as_bool()?,
+            value["reflect"].as_bool()?,
+            value["tailwind"].as_bool()?,
+        ])
+    };
+    let sides = value["sides"].as_array()?;
+    Some(Field {
+        weather: value["weather"].as_str().map(str::to_string),
+        terrain: value["terrain"].as_str().map(str::to_string),
+        trick_room: value["trick_room"].as_bool()?,
+        sides: [side(sides.first()?)?, side(sides.get(1)?)?],
+    })
+}
+
+/// The inverse of [`query_value`]: the query a `MechanicsQuery.query` object states, `None` for any other shape (a history block, a
+/// kind the baseline never asks).
+#[must_use]
+pub fn query_from_value(value: &Value) -> Option<ProbeQuery> {
+    match value["kind"].as_str()? {
+        "stats" => Some(ProbeQuery::Stats {
+            set: value["set"].as_str()?.to_string(),
+        }),
+        "damage" => Some(ProbeQuery::Damage {
+            attacker: fighter_of(&value["attacker"])?,
+            defender: fighter_of(&value["defender"])?,
+            mv: value["move"].as_str()?.to_string(),
+            field: field_of(&value["state"])?,
+        }),
+        "speed_order" => {
+            let (sides, actions) = (value["sides"].as_array()?, value["actions"].as_array()?);
+            Some(ProbeQuery::Speed {
+                own: fighter_of(sides.first()?.as_array()?.first()?)?,
+                foe: fighter_of(sides.get(1)?.as_array()?.first()?)?,
+                own_move: actions.first()?["move"].as_str()?.to_string(),
+                own_mega: actions.first()?["mega"].as_bool()?,
+                foe_move: actions.get(1)?["move"].as_str()?.to_string(),
+                field: field_of(&value["state"])?,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The `query` object of the mechanics query the TypeScript actor builds for `query` (no history block: the baseline declares none).
 #[must_use]
 pub fn query_value(query: &ProbeQuery) -> Value {
@@ -309,6 +373,69 @@ mod tests {
             trick_room: true,
             sides: [[true, false, false, true], [false, true, true, false]],
         }
+    }
+
+    #[test]
+    fn a_query_object_reads_back_to_its_query() {
+        let queries = [
+            ProbeQuery::Stats {
+                set: "A".to_string(),
+            },
+            ProbeQuery::Damage {
+                attacker: fighter("A"),
+                defender: Fighter {
+                    hp: None,
+                    status: None,
+                    mega: false,
+                    ..fighter("B")
+                },
+                mv: "hex".to_string(),
+                field: field(),
+            },
+            ProbeQuery::Speed {
+                own: fighter("A"),
+                foe: fighter("B"),
+                own_move: "aquatail".to_string(),
+                own_mega: true,
+                foe_move: "facade".to_string(),
+                field: field(),
+            },
+        ];
+        for query in queries {
+            assert_eq!(query_from_value(&query_value(&query)), Some(query));
+        }
+        // another kind, a missing field, a short side list
+        assert_eq!(query_from_value(&json!({"kind": "move_outcome"})), None);
+        assert_eq!(query_from_value(&json!({})), None);
+        let ProbeQuery::Damage { .. } = query_from_value(&query_value(&ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("B"),
+            mv: "m".to_string(),
+            field: field(),
+        }))
+        .unwrap() else {
+            unreachable!()
+        };
+        let mut damaged = query_value(&ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("B"),
+            mv: "m".to_string(),
+            field: field(),
+        });
+        damaged["state"]["sides"] = json!([{}]);
+        assert_eq!(query_from_value(&damaged), None);
+        damaged["attacker"]["boosts"] = json!({});
+        assert_eq!(query_from_value(&damaged), None);
+        let mut speed = query_value(&ProbeQuery::Speed {
+            own: fighter("A"),
+            foe: fighter("B"),
+            own_move: "m".to_string(),
+            own_mega: false,
+            foe_move: "n".to_string(),
+            field: field(),
+        });
+        speed["sides"] = json!([[]]);
+        assert_eq!(query_from_value(&speed), None);
     }
 
     #[test]

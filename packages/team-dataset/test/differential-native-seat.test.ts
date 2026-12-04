@@ -6,7 +6,7 @@ import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { sha256Jcs, type Json } from "@areneon/differential";
-import { ADMISSION_FLOOR, freshSpec, recordFreshShard, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/native-seat-admission.ts";
+import { ADMISSION_FLOOR, freshSpec, recordFreshShard, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
 
 const BACKEND = "a".repeat(40);
 const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url), "utf8");

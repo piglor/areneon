@@ -998,7 +998,7 @@ mod tests {
             foe,
             own_move,
             foe_move,
-            field,
+            field: declared,
             ..
         } = speed.clone()
         else {
@@ -1010,7 +1010,7 @@ mod tests {
             own_move,
             own_mega: true,
             foe_move,
-            field,
+            field: declared,
         };
         assert_eq!(LedgerAdmission::entities(&mega), None);
         assert!(entities.contains(&"kind:speed_order".to_string()));
@@ -1167,6 +1167,51 @@ mod tests {
         assert!(LedgerAdmission::read(&path, &commit, ENGINE).is_err());
         assert!(LedgerAdmission::read(&dir.join("missing"), &commit, ENGINE).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
+    /// query the ledger admits (by the TypeScript router's rule, recomputed in Python: 3 of the 1,794) is admitted here, with no process.
+    #[test]
+    fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path =
+            root.join("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl");
+        let header: Value =
+            serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())
+                .unwrap();
+        let header = &header["header"];
+        let ledger = LedgerAdmission::read(
+            &path,
+            header["backend"]["backend_commit"].as_str().unwrap(),
+            header["showdown_commit"].as_str().unwrap(),
+        )
+        .expect("the committed ledger reads under its own commits");
+        let games: Value = serde_json::from_str(
+            &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/games.json")).unwrap(),
+        )
+        .unwrap();
+        let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);
+        for key in games["probe"].as_object().unwrap().keys() {
+            let query = crate::wire::query_from_value(&serde_json::from_str(key).unwrap())
+                .expect("a recorded query");
+            queries += 1;
+            // every recorded query without a declared Mega Evolution has nameable entities, in the ledger's alphabet
+            if key.contains("\"mega\":true") {
+                declared_mega += 1;
+                assert_eq!(LedgerAdmission::entities(&query), None);
+            } else if LedgerAdmission::entities(&query).is_some() {
+                named += 1;
+            }
+            if ledger.admitted(&query) {
+                admitted += 1;
+            }
+        }
+        assert_eq!((queries, named + declared_mega), (1794, 1794));
+        assert!(declared_mega > 0);
+        assert_eq!(
+            admitted, 3,
+            "the router's rule admits 3 of the recorded queries"
+        );
     }
 
     #[test]

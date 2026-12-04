@@ -1,7 +1,7 @@
 //! The native `damage-aware@v3` seat with the REAL native probe against the TypeScript actor (ADR-032 L4b-2b-ii, #1588).
 //!
 //! The games record (`fixtures/loop/damage-aware-v3/games.json`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
-//! list of fresh records from `packages/team-dataset/scripts/native-seat-admission.ts record`) holds seeded battles played by the
+//! list of fresh records from `packages/team-dataset/scripts/differential-native-seat.ts record`) holds seeded battles played by the
 //! TypeScript actor with the pinned probe. Here the same decisions are made by the native seat whose probe is `Routed`: the fork's
 //! `ninjask-probe` process where the ledger admits a query and it models it, the recorded answers of the pinned probe for the rest.
 //!
@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use areneon_loop::native_port::Routed;
+use areneon_loop::native_port::{Probe, ProbeFailure, ProbeQuery, ProbeResult, Routed};
 use areneon_loop::native_probe::{
     LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
 };
@@ -165,6 +165,64 @@ fn routed_run(
     (decisions, native, unadmitted)
 }
 
+/// Every query a recorded game asks, in order (the seat plays on the recorded probe alone).
+struct Recording<P>(P, std::rc::Rc<std::cell::RefCell<Vec<ProbeQuery>>>);
+impl<P: Probe> Probe for Recording<P> {
+    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
+        self.1.borrow_mut().push(query.clone());
+        self.0.ask(query)
+    }
+}
+
+/// The committed ledger's header with one fresh corpus, and an entity line per id the recorded queries name, each admitted by its
+/// counts (30 fresh exercising items, all equal; co-exercised with every kind 9 times), no listed pair: a ledger that admits the
+/// recorded content, to show what routing does when the ledger admits (the committed ledger admits 3 of the 1,336 non-Mega queries).
+fn admitting_ledger(real: &Path) -> String {
+    let text = fs::read_to_string(real).expect("the ledger");
+    let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let fresh = header["header"]["corpora"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "fresh")
+        .unwrap()["id"]
+        .clone();
+    let mut ids = std::collections::BTreeSet::new();
+    for record in records() {
+        for game in games(&record) {
+            let queries = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let tables = SeatTables::shared(&root()).expect("the seat tables");
+            let probe = Recording(
+                WireProbe::new(RecordedTransport::new(&record).unwrap()),
+                queries.clone(),
+            );
+            play_game(&record, tables, game, probe).expect("a game");
+            for query in queries.borrow().iter() {
+                ids.extend(LedgerAdmission::entities(query).into_iter().flatten());
+            }
+        }
+    }
+    let mut out = vec![header.to_string()];
+    for id in ids {
+        let kinds: Vec<Value> = if id.starts_with("kind:") {
+            Vec::new()
+        } else {
+            ["kind:damage", "kind:speed_order", "kind:stats"]
+                .iter()
+                .map(|k| serde_json::json!({"kind": k, "co_exercised": 9, "co_equal": 9}))
+                .collect()
+        };
+        out.push(
+            serde_json::json!({"entity": {
+                "id": id, "admitted": true, "kinds": kinds,
+                "counts": [{"corpus": fresh, "present": 30, "exercised": 30, "equal": 30, "differing": 0}],
+            }})
+            .to_string(),
+        );
+    }
+    out.join("\n") + "\n"
+}
+
 #[test]
 fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
     let Some((spec, blockers)) = process() else {
@@ -175,10 +233,12 @@ fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
             return;
         };
         let (decisions, native, unadmitted) = routed_run(&spec, &blockers, &ledger);
+        // The committed ledger admits 3 of the 1,336 non-Mega recorded queries (every entity of a query must be admitted and
+        // co-exercised with its kind, and no listed pair among them: the ledger is strict), so almost every query is routed to
+        // the pinned probe and the choices still equal the TypeScript actor's.
         eprintln!(
-            "routed seat: {decisions} decisions equal, {native} native answers, {unadmitted} routed to the pinned probe by the ledger"
+            "routed seat, committed ledger: {decisions} decisions equal, {native} native answers, {unadmitted} routed to the pinned probe by the ledger"
         );
-        assert!(native > 0, "no query was answered natively");
         assert!(
             unadmitted > 0,
             "the ledger admitted every query: an over-admitting ledger would look like this"
@@ -187,23 +247,32 @@ fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
 }
 
 #[test]
-fn a_ledger_without_a_query_kind_routes_that_kind_to_the_pinned_probe() {
+fn a_ledger_that_admits_the_content_sends_it_native_and_one_without_a_kind_does_not() {
     let Some((spec, blockers)) = process() else {
         return;
     };
     on_a_worker(move || {
         let path = ledger_path();
-        let Some(real) = ledger(&path) else {
+        if ledger(&path).is_none() {
             return;
+        }
+        let (commit, engine) = (
+            std::env::var("ARENEON_NINJASK_COMMIT").unwrap(),
+            std::env::var("ARENEON_SHOWDOWN_COMMIT").unwrap(),
+        );
+        let text = admitting_ledger(&path);
+        let dir = std::env::temp_dir().join(format!("areneon-admitting-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let read = |name: &str, text: &str| {
+            let file = dir.join(name);
+            fs::write(&file, text).expect("a ledger");
+            LedgerAdmission::read(&file, &commit, &engine).expect("a verifying ledger")
         };
-        // plant an unadmitted entity: the real ledger without its `kind:damage` entity admits no damage query
-        let text = fs::read_to_string(&path).expect("the ledger");
+        let admitting = read("admitting.jsonl", &text);
+        // plant an unadmitted entity: the same ledger without its `kind:damage` entity admits no damage query
         let planted: String = text
             .lines()
-            .filter(|l| {
-                !l.starts_with("{\"entity\":{\"admitted\":true,\"counts\":")
-                    || !l.contains("\"id\":\"kind:damage\"")
-            })
+            .filter(|l| !l.contains("\"id\":\"kind:damage\""))
             .map(|l| format!("{l}\n"))
             .collect();
         assert_ne!(
@@ -211,18 +280,21 @@ fn a_ledger_without_a_query_kind_routes_that_kind_to_the_pinned_probe() {
             text.len(),
             "the kind:damage entity line was not found"
         );
-        let dir = std::env::temp_dir().join(format!("areneon-planted-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("a directory");
-        let file = dir.join("ledger.jsonl");
-        fs::write(&file, planted).expect("the planted ledger");
-        let planted = ledger(&file).expect("a planted ledger");
-        let (_, native_real, unadmitted_real) = routed_run(&spec, &blockers, &real);
-        let (_, native, unadmitted) = routed_run(&spec, &blockers, &planted);
-        assert!(
-            unadmitted > unadmitted_real,
-            "{unadmitted} against {unadmitted_real}"
+        let planted = read("planted.jsonl", &planted);
+        let (_, native, unadmitted) = routed_run(&spec, &blockers, &admitting);
+        let (_, native_planted, unadmitted_planted) = routed_run(&spec, &blockers, &planted);
+        eprintln!(
+            "admitting ledger: {native} native, {unadmitted} unadmitted; without kind:damage: {native_planted} native, {unadmitted_planted} unadmitted"
         );
-        assert!(native < native_real, "{native} against {native_real}");
+        assert!(
+            native > 0,
+            "no query was answered natively under a ledger that admits them"
+        );
+        assert!(
+            unadmitted_planted > unadmitted,
+            "{unadmitted_planted} against {unadmitted}"
+        );
+        assert!(native_planted < native, "{native_planted} against {native}");
         let _ = fs::remove_dir_all(&dir);
     });
 }
@@ -262,6 +334,7 @@ fn the_shadow_hook_finds_no_difference_and_changes_no_choice() {
                 unadmitted += primary.get().counts().unadmitted;
             }
         }
-        assert!(sampled > 0 && native > 0 && unadmitted > 0);
+        eprintln!("shadow: {sampled} sampled, {native} native, {unadmitted} routed by the ledger");
+        assert!(sampled > 0 && unadmitted > 0);
     });
 }

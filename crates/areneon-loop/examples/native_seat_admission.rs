@@ -8,7 +8,7 @@
 //!   [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
 //! ```
 //!
-//! The games are fresh records from `packages/team-dataset/scripts/native-seat-admission.ts record`: seeded battles of the
+//! The games are fresh records from `packages/team-dataset/scripts/differential-native-seat.ts record`: seeded battles of the
 //! backend version's fresh draw (`freshSeed`, `differential-fresh/1`) played by the TypeScript `damage-aware@v3` actor, with every
 //! probe answer it met. Two passes over every game:
 //!

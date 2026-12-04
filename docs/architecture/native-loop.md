@@ -147,7 +147,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
   decisions (the `differential-shadow/1` key over `{game, request_seq, seed}`) is also decided with every query answered by the
   pinned probe; differences are counted and never change a choice. The admission is
-  `examples/native_seat_admission.rs` over fresh shards from `packages/team-dataset/scripts/native-seat-admission.ts record`
+  `examples/native_seat_admission.rs` over fresh shards from `packages/team-dataset/scripts/differential-native-seat.ts record`
   (`freshSeed`, `differential-fresh/1`, the TypeScript actor recorded): a shadowed routed pass and a per-query pass, one
   `{record, record_hash}` line, admitted only with zero differences, at least 200,000 decisions and evidence that the native probe took
   part: queries compared, answered natively and decisions shadowed all above zero, at least 50% of the queries it was asked answered

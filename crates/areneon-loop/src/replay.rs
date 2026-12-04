@@ -1,7 +1,7 @@
 //! Replay of recorded `damage-aware@v3` games through the native seat (ADR-032 step L4b-2b-ii, #1588).
 //!
 //! A games record (`fixtures/loop/damage-aware-v3/games.json`, written by `packages/showdown-bridge/test/support/damage-aware-games.ts`,
-//! or a fresh one from `packages/team-dataset/scripts/native-seat-admission.ts`) holds seeded battles played by the TypeScript
+//! or a fresh one from `packages/team-dataset/scripts/differential-native-seat.ts`) holds seeded battles played by the TypeScript
 //! actor: each seat's channel, own team, every request's legal set, the actor's choice and counts and the probe queries each decision
 //! ran, plus the validator's verdict of every set the actor asked about and every probe answer it met. [`play_game`] feeds the
 //! channel to the native seat, answers the validator from the record and the probe from whatever the caller gives, and
