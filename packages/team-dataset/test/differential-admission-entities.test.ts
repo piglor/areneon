@@ -71,13 +71,14 @@ describe("declared history keeps every set move as an entity (review of #562)", 
   const facts = queryFacts(engine);
   const damage = Object.keys(games.probe).map((k) => JSON.parse(k) as { kind: string; move: string; attacker: { set: string; history?: unknown }; defender: unknown; state: unknown }).find((q) => q.kind === "damage" && !JSON.stringify(q).includes('"mega":true')) as { kind: string; move: string; attacker: { set: string; history?: unknown }; defender: unknown; state: unknown };
   // the same query with its attacker's last unused move swapped for another one
-  const swapped = (history: unknown, replacement: string) => {
-    const q = structuredClone(damage);
+  const swapped = (history: unknown, replacement: string, turn?: number) => {
+    const q: typeof damage & { history?: { turn: number } } = structuredClone(damage);
     const lines = q.attacker.set.split("\n");
     const at = lines.map((l, i) => (l.startsWith("- ") && l.slice(2).toLowerCase().replace(/[^a-z0-9]/g, "") !== q.move ? i : -1)).filter((i) => i >= 0).pop() as number;
     lines[at] = `- ${replacement}`;
     q.attacker.set = lines.join("\n");
     if (history !== undefined) q.attacker.history = history;
+    if (turn !== undefined) q.history = { turn };
     return mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query: q })));
   };
   const known = <T>(value: T) => ({ kind: "known", value });
@@ -90,6 +91,7 @@ describe("declared history keeps every set move as an entity (review of #562)", 
   });
   it("tells them apart with last_move and an Encore volatile (Encore reads the last move's slot)", () => {
     const h = { last_move: known(damage.move), volatiles: known([{ id: "encore", started_turn: 1, after_residual: false }]) };
-    expect(swapped(h, "Swords Dance")).not.toEqual(swapped(h, "Surf"));
+    // a dated volatile needs the battle's turn
+    expect(swapped(h, "Swords Dance", 3)).not.toEqual(swapped(h, "Surf", 3));
   });
 });

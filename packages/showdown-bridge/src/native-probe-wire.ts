@@ -6,7 +6,8 @@
 // A query that holds something the native layer does not implement (a `history` block) is never sent: it is an abstention
 // of the backend (`native-probe-backend.ts`), and the pinned probe answers it.
 import type { PokemonSet } from "./engine.ts";
-import { hasHistory, type MechanicsQuery } from "./mechanics-query.ts";
+import type { MechanicsQuery } from "./mechanics-query.ts";
+import { hasHistory } from "./query-history.ts";
 import type { Outcome } from "./mechanics-result.ts";
 
 export { hasHistory };

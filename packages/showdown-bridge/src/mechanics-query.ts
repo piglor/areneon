@@ -74,15 +74,3 @@ export function declaredSets(query: MechanicsQuery): string[] {
   if (kind.kind === "damage") return [kind.attacker.set, kind.defender.set];
   return kind.sides.flatMap((side) => side.map((combatant) => combatant.set));
 }
-
-type Kind = MechanicsQuery["query"];
-
-/** Whether a query carries a history block (any fact the declared history declares), which the native layer does not implement. */
-export function hasHistory(query: Kind): boolean {
-  if (query.kind === "stats") return false;
-  if (query.history !== undefined) return true;
-  if (query.kind === "damage") return query.attacker.history !== undefined || query.defender.history !== undefined;
-  if (query.kind === "speed_order") return query.sides.some((side) => side.some((c) => c.history !== undefined));
-  // A kind the layer never answers (`move_outcome`) is no history block: the caller abstains on its kind.
-  return false;
-}
