@@ -250,9 +250,23 @@ impl ProbeProcess {
         let (done, waiting) = mpsc::channel::<()>();
         let (guarded, doomed, start) = (outp.clone(), Arc::clone(&child), spec.start);
         let guard = thread::spawn(move || {
-            if waiting.recv_timeout(start).is_err() {
+            if waiting.recv_timeout(start) == Err(mpsc::RecvTimeoutError::Timeout) {
                 kill(&doomed);
-                let _ = OpenOptions::new().write(true).open(&guarded);
+                // The parent may be blocked opening the output pipe for reading, which returns only when a writer opens it. A
+                // non-blocking write open succeeds exactly when a reader is waiting (and fails at once otherwise), so retry it
+                // until the parent has moved on; it never blocks itself.
+                while waiting.recv_timeout(Duration::from_millis(20))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    if OpenOptions::new()
+                        .write(true)
+                        .custom_flags(O_NONBLOCK)
+                        .open(&guarded)
+                        .is_ok()
+                    {
+                        break;
+                    }
+                }
             }
         });
         let opened = Self::open_pipes(&inp, &outp, &child, spec.start);
@@ -1464,23 +1478,34 @@ while True:
 
     #[test]
     fn a_child_that_never_connects_is_killed_at_the_start_deadline() {
-        // `sh -c 'sleep 30' x --dex ...` stays alive and never opens a pipe
-        let spec = ProcessSpec {
-            bin: PathBuf::from("sh"),
-            prefix: vec!["-c".to_string(), "sleep 30".to_string(), "x".to_string()],
-            dex: PathBuf::from("dex.json"),
-            timeout: Duration::from_secs(1),
-            start: Duration::from_millis(300),
-        };
-        let began = Instant::now();
-        let failed = ProbeProcess::start(&spec).unwrap_err();
-        assert!(began.elapsed() < Duration::from_secs(20), "{failed}");
-        let mut probe = NativeProbeProcess::new(spec, (Vec::new(), Vec::new()));
-        let stats = ProbeQuery::Stats {
-            set: PASTE.to_string(),
-        };
+        // `sh -c 'sleep 30' x --dex ...` stays alive and never opens a pipe. The body runs on a thread with a hard bound, so a
+        // regression (a blocked FIFO open that no deadline interrupts) fails in seconds instead of hanging the job.
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            let spec = ProcessSpec {
+                bin: PathBuf::from("sh"),
+                prefix: vec!["-c".to_string(), "sleep 30".to_string(), "x".to_string()],
+                dex: PathBuf::from("dex.json"),
+                timeout: Duration::from_secs(1),
+                start: Duration::from_millis(300),
+            };
+            let began = Instant::now();
+            let failed = ProbeProcess::start(&spec).is_err();
+            let took = began.elapsed();
+            let mut probe = NativeProbeProcess::new(spec, (Vec::new(), Vec::new()));
+            let stats = ProbeQuery::Stats {
+                set: PASTE.to_string(),
+            };
+            let answer = probe.ask(&stats);
+            let _ = done.send((failed, took, answer));
+        });
+        let (failed, took, answer) = finished
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a child that never connects was not abandoned at the start deadline");
+        assert!(failed);
+        assert!(took < Duration::from_secs(10), "{took:?}");
         assert_eq!(
-            probe.ask(&stats),
+            answer,
             Err(NativeFailure::Abstain("native:process".to_string()))
         );
     }
