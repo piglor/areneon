@@ -12,6 +12,7 @@ import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding, type Standing } from "@areneon/native-engine-bridge";
 import { actorRule, GOLDEN_FORMAT, readFormTable, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
@@ -31,7 +32,7 @@ let ledger: BackendAdmission;
 beforeAll(() => {
   pool = trainingTeamPool(engine, config.generation.excluded_abilities);
   dir = mkdtempSync(join(tmpdir(), "areneon-native-generation-"));
-  ledger = ledgerOf([{ count: 60, entities: TEAM }, { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] }, { count: 25, entities: ["ability:p"] }, { count: 25, entities: ["ability:q"] }]);
+  ledger = ledgerOf([{ count: 60, entities: TEAM }, { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] }, { count: 25, entities: ["ability:p"] }, { count: 25, entities: ["ability:q"] }], poolHash(pool));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

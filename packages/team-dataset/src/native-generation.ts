@@ -35,6 +35,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json } from "@areneon/showdown-bridge";
+import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
 
 export type AuditMode = "full" | "sampled" | "off";
@@ -119,7 +120,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const route =
     input.route ??
     ((entries, standing) => {
-      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms });
+      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool) });
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });
 
