@@ -1,0 +1,414 @@
+//! The probe's wire form (ADR-032 step L4b-2b, #1588): a [`ProbeQuery`] as the `MechanicsQuery.query` object the pinned
+//! TypeScript probe and the native probe's declared layer read, and the answer back as a [`ProbeResult`] or a failure.
+//!
+//! The TypeScript actor keys its probe answers by the canonical JSON of that object, so [`query_key`] is the one string both
+//! sides can compare: the recorded games of `fixtures/loop/damage-aware-v3/games.json` answer by it, and a real transport sends
+//! the object itself. [`WireProbe`] is the [`Probe`] over any [`Transport`]: it sends the query, reads the outcome (or the refusal
+//! or limit the pinned probe raised) and maps it, deciding nothing itself. The process transports (the native probe's pipes, the
+//! pinned probe's service) are implementations of [`Transport`] in the host that owns the processes.
+
+#![allow(clippy::pedantic)]
+
+use std::fmt;
+
+use areneon_observe::jcs::{JcsError, canonicalize};
+use serde_json::{Value, json};
+
+use crate::damage_aware::{CritChance, DamageAnswer, SpeedOrder};
+use crate::native_port::{
+    Field, Fighter, Probe, ProbeAnswer, ProbeFailure, ProbeQuery, ProbeResult, Refusal,
+};
+
+fn combatant(fighter: &Fighter) -> Value {
+    let [atk, def, spa, spd, spe] = fighter.boosts;
+    json!({
+        "set": fighter.paste,
+        "boosts": {"atk": atk, "def": def, "spa": spa, "spd": spd, "spe": spe},
+        "status": fighter.status,
+        "hp": fighter.hp,
+        "mega": fighter.mega,
+    })
+}
+
+fn state(field: &Field) -> Value {
+    let side = |flags: &[bool; 4]| {
+        json!({
+            "aurora_veil": flags[0],
+            "light_screen": flags[1],
+            "reflect": flags[2],
+            "tailwind": flags[3],
+        })
+    };
+    json!({
+        "weather": field.weather,
+        "terrain": field.terrain,
+        "trick_room": field.trick_room,
+        "sides": [side(&field.sides[0]), side(&field.sides[1])],
+    })
+}
+
+/// The `query` object of the mechanics query the TypeScript actor builds for `query` (no history block: the baseline declares none).
+#[must_use]
+pub fn query_value(query: &ProbeQuery) -> Value {
+    match query {
+        ProbeQuery::Stats { set } => json!({"kind": "stats", "set": set}),
+        ProbeQuery::Damage {
+            attacker,
+            defender,
+            mv,
+            field,
+        } => json!({
+            "kind": "damage",
+            "attacker": combatant(attacker),
+            "defender": combatant(defender),
+            "move": mv,
+            "state": state(field),
+        }),
+        ProbeQuery::Speed {
+            own,
+            foe,
+            own_move,
+            own_mega,
+            foe_move,
+            field,
+        } => json!({
+            "kind": "speed_order",
+            "sides": [[combatant(own)], [combatant(foe)]],
+            "actions": [
+                {"side": 0, "position": 0, "move": own_move, "mega": own_mega},
+                {"side": 1, "position": 0, "move": foe_move, "mega": false},
+            ],
+            "state": state(field),
+        }),
+    }
+}
+
+/// The canonical JSON (RFC 8785) of [`query_value`]: the key the recorded answers and the TypeScript memo agree on.
+///
+/// # Errors
+/// [`JcsError`] when a value cannot be canonicalised.
+pub fn query_key(query: &ProbeQuery) -> Result<String, JcsError> {
+    canonicalize(&query_value(query))
+}
+
+fn defect<T>(message: &str) -> Result<T, ProbeFailure> {
+    Err(ProbeFailure::Defect(message.to_string()))
+}
+
+fn int(value: &Value) -> Result<i64, ProbeFailure> {
+    value
+        .as_i64()
+        .ok_or_else(|| ProbeFailure::Defect("a probe answer holds a non-integer".to_string()))
+}
+
+fn ints(value: &Value) -> Result<Vec<i64>, ProbeFailure> {
+    value
+        .as_array()
+        .ok_or_else(|| ProbeFailure::Defect("a probe answer holds a non-list".to_string()))?
+        .iter()
+        .map(int)
+        .collect()
+}
+
+fn damage(answer: &Value) -> Result<DamageAnswer, ProbeFailure> {
+    let chance = &answer["crit_chance"];
+    let crit_chance = match chance["kind"].as_str() {
+        Some("never") => CritChance::Never,
+        Some("always") => CritChance::Always,
+        Some(_) => CritChance::Fraction {
+            numerator: int(&chance["numerator"])?,
+            denominator: int(&chance["denominator"])?,
+        },
+        None => return defect("a damage answer has no crit chance"),
+    };
+    Ok(DamageAnswer {
+        no_crit: ints(&answer["no_crit"])?,
+        crit: ints(&answer["crit"])?,
+        crit_chance,
+        hp_current: int(&answer["hp_current"])?,
+    })
+}
+
+fn speed(answer: &Value) -> Result<SpeedOrder, ProbeFailure> {
+    let groups = answer["groups"]
+        .as_array()
+        .ok_or_else(|| ProbeFailure::Defect("a speed order has no groups".to_string()))?;
+    let mut out = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut actions = Vec::new();
+        for action in ints(group)? {
+            actions.push(usize::try_from(action).map_err(|_| {
+                ProbeFailure::Defect("a speed order names a negative action".to_string())
+            })?);
+        }
+        out.push(actions);
+    }
+    Ok(SpeedOrder { groups: out })
+}
+
+/// The probe's answer to one query, as the wire carries it: `computed` (with the answer's `kind`), `unsupported`, or what the pinned
+/// probe raised instead of answering: `limit` (a speed order it cannot queue) and `refused` (a declared state the engine does not take;
+/// `status` is true when it is the declared status). Anything else is a defect of the transport.
+///
+/// # Errors
+/// The [`ProbeFailure`] a refusal or a limit is, and a defect for an answer of a shape the port does not know.
+pub fn probe_result(outcome: &Value) -> Result<ProbeResult, ProbeFailure> {
+    match outcome["kind"].as_str() {
+        Some("unsupported") => Ok(ProbeResult::Unsupported),
+        Some("limit") => Err(ProbeFailure::Unqueueable),
+        Some("refused") => Err(ProbeFailure::Refused(
+            if outcome["status"].as_bool() == Some(true) {
+                Refusal::Status
+            } else {
+                Refusal::Other
+            },
+        )),
+        Some("computed") => {
+            let answer = &outcome["answer"];
+            Ok(ProbeResult::Computed(match answer["kind"].as_str() {
+                Some("stats") => ProbeAnswer::Stats {
+                    hp: int(&answer["stats"]["hp"])?,
+                },
+                Some("damage") => ProbeAnswer::Damage(damage(answer)?),
+                Some("speed_order") => ProbeAnswer::Speed(speed(answer)?),
+                _ => return defect("a probe answer of a kind the port does not know"),
+            }))
+        }
+        _ => defect("a probe outcome of a kind the port does not know"),
+    }
+}
+
+/// Why a transport could not answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransportError(pub String);
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "probe transport: {}", self.0)
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+/// One round trip to a probe: the query object in, the outcome out.
+pub trait Transport {
+    /// # Errors
+    /// The transport cannot answer: the run stops, nothing is guessed.
+    fn call(&mut self, query: &Value) -> Result<Value, TransportError>;
+}
+
+/// The [`Probe`] over a [`Transport`].
+#[derive(Debug)]
+pub struct WireProbe<T> {
+    transport: T,
+}
+
+impl<T: Transport> WireProbe<T> {
+    #[must_use]
+    pub const fn new(transport: T) -> Self {
+        Self { transport }
+    }
+
+    /// The transport, for its own counts.
+    #[must_use]
+    pub const fn transport(&self) -> &T {
+        &self.transport
+    }
+}
+
+impl<T: Transport> Probe for WireProbe<T> {
+    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
+        let outcome = self
+            .transport
+            .call(&query_value(query))
+            .map_err(|error| ProbeFailure::Defect(error.to_string()))?;
+        probe_result(&outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fighter(paste: &str) -> Fighter {
+        Fighter {
+            paste: paste.to_string(),
+            hp: Some(50),
+            status: Some("par".to_string()),
+            boosts: [1, 0, -1, 0, 2],
+            mega: true,
+        }
+    }
+
+    fn field() -> Field {
+        Field {
+            weather: Some("raindance".to_string()),
+            terrain: None,
+            trick_room: true,
+            sides: [[true, false, false, true], [false, true, true, false]],
+        }
+    }
+
+    #[test]
+    fn a_damage_query_is_the_mechanics_query_object() {
+        let query = ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: Fighter {
+                hp: None,
+                status: None,
+                mega: false,
+                ..fighter("D")
+            },
+            mv: "tackle".to_string(),
+            field: field(),
+        };
+        let key = query_key(&query).unwrap();
+        assert_eq!(
+            key,
+            concat!(
+                "{\"attacker\":{\"boosts\":{\"atk\":1,\"def\":0,\"spa\":-1,\"spd\":0,\"spe\":2},\"hp\":50,\"mega\":true,\"set\":\"A\",\"status\":\"par\"},",
+                "\"defender\":{\"boosts\":{\"atk\":1,\"def\":0,\"spa\":-1,\"spd\":0,\"spe\":2},\"hp\":null,\"mega\":false,\"set\":\"D\",\"status\":null},",
+                "\"kind\":\"damage\",\"move\":\"tackle\",",
+                "\"state\":{\"sides\":[{\"aurora_veil\":true,\"light_screen\":false,\"reflect\":false,\"tailwind\":true},",
+                "{\"aurora_veil\":false,\"light_screen\":true,\"reflect\":true,\"tailwind\":false}],",
+                "\"terrain\":null,\"trick_room\":true,\"weather\":\"raindance\"}}"
+            )
+        );
+    }
+
+    #[test]
+    fn stats_and_speed_queries_have_their_own_shapes() {
+        let stats = query_value(&ProbeQuery::Stats {
+            set: "S".to_string(),
+        });
+        assert_eq!(stats, json!({"kind": "stats", "set": "S"}));
+        let speed = query_value(&ProbeQuery::Speed {
+            own: fighter("O"),
+            foe: fighter("F"),
+            own_move: "protect".to_string(),
+            own_mega: true,
+            foe_move: "tackle".to_string(),
+            field: field(),
+        });
+        assert_eq!(speed["kind"], "speed_order");
+        assert_eq!(speed["sides"][0][0]["set"], "O");
+        assert_eq!(speed["sides"][1][0]["set"], "F");
+        assert_eq!(
+            speed["actions"],
+            json!([
+                {"side": 0, "position": 0, "move": "protect", "mega": true},
+                {"side": 1, "position": 0, "move": "tackle", "mega": false},
+            ])
+        );
+    }
+
+    #[test]
+    fn outcomes_map_to_results_and_failures() {
+        let stats = probe_result(
+            &json!({"kind": "computed", "answer": {"kind": "stats", "stats": {"hp": 176}}}),
+        );
+        assert_eq!(
+            stats,
+            Ok(ProbeResult::Computed(ProbeAnswer::Stats { hp: 176 }))
+        );
+        let rolls: Vec<i64> = vec![10; 16];
+        for (chance, expected) in [
+            (json!({"kind": "never"}), CritChance::Never),
+            (json!({"kind": "always"}), CritChance::Always),
+            (
+                json!({"kind": "chance", "numerator": 1, "denominator": 24}),
+                CritChance::Fraction {
+                    numerator: 1,
+                    denominator: 24,
+                },
+            ),
+        ] {
+            let damage = probe_result(&json!({"kind": "computed", "answer": {
+                "kind": "damage", "no_crit": rolls, "crit": rolls, "crit_chance": chance, "hp_current": 100}}));
+            assert_eq!(
+                damage,
+                Ok(ProbeResult::Computed(ProbeAnswer::Damage(DamageAnswer {
+                    no_crit: rolls.clone(),
+                    crit: rolls.clone(),
+                    crit_chance: expected,
+                    hp_current: 100,
+                })))
+            );
+        }
+        let order = probe_result(
+            &json!({"kind": "computed", "answer": {"kind": "speed_order", "groups": [[1], [0]]}}),
+        );
+        assert_eq!(
+            order,
+            Ok(ProbeResult::Computed(ProbeAnswer::Speed(SpeedOrder {
+                groups: vec![vec![1], vec![0]]
+            })))
+        );
+        assert_eq!(
+            probe_result(&json!({"kind": "unsupported"})),
+            Ok(ProbeResult::Unsupported)
+        );
+        assert_eq!(
+            probe_result(&json!({"kind": "limit"})),
+            Err(ProbeFailure::Unqueueable)
+        );
+        assert_eq!(
+            probe_result(&json!({"kind": "refused", "status": true})),
+            Err(ProbeFailure::Refused(Refusal::Status))
+        );
+        assert_eq!(
+            probe_result(&json!({"kind": "refused", "status": false})),
+            Err(ProbeFailure::Refused(Refusal::Other))
+        );
+    }
+
+    #[test]
+    fn a_shape_the_port_does_not_know_is_a_defect() {
+        for bad in [
+            json!({"kind": "weird"}),
+            json!({}),
+            json!({"kind": "computed", "answer": {"kind": "weird"}}),
+            json!({"kind": "computed", "answer": {"kind": "stats", "stats": {}}}),
+            json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": [1], "crit": [1], "hp_current": 1}}),
+            json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": "x", "crit": [1],
+                "crit_chance": {"kind": "never"}, "hp_current": 1}}),
+            json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": [1.5], "crit": [1],
+                "crit_chance": {"kind": "never"}, "hp_current": 1}}),
+            json!({"kind": "computed", "answer": {"kind": "speed_order", "groups": [[-1]]}}),
+            json!({"kind": "computed", "answer": {"kind": "speed_order"}}),
+        ] {
+            assert!(
+                matches!(probe_result(&bad), Err(ProbeFailure::Defect(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    struct Fixed(Result<Value, TransportError>, Vec<Value>);
+
+    impl Transport for Fixed {
+        fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+            self.1.push(query.clone());
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn the_wire_probe_sends_the_query_object_and_maps_the_outcome() {
+        let mut probe = WireProbe::new(Fixed(Ok(json!({"kind": "unsupported"})), Vec::new()));
+        let query = ProbeQuery::Stats {
+            set: "S".to_string(),
+        };
+        assert_eq!(probe.ask(&query), Ok(ProbeResult::Unsupported));
+        assert_eq!(probe.transport().1, [query_value(&query)]);
+        let mut broken = WireProbe::new(Fixed(Err(TransportError("closed".to_string())), vec![]));
+        let Err(ProbeFailure::Defect(message)) = broken.ask(&query) else {
+            panic!("expected a defect");
+        };
+        assert!(message.contains("closed"));
+        assert_eq!(
+            TransportError("x".to_string()).to_string(),
+            "probe transport: x"
+        );
+    }
+}
