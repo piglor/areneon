@@ -51,7 +51,7 @@ describe("B2: evidence that does not support admission", () => {
 
 describe("should-fix 2 and 4 of the review", () => {
   it("an unsupported answer whose reason the move does not decide exercises the query kind alone", () => {
-    const d = { kind: "speed_order" as const, mons: [], used_moves: ["quickattack"], weather: null, terrain: null, trick_room: false, side_conditions: [], slot_conditions: [] };
+    const d = { kind: "speed_order" as const, mons: [], used_moves: ["quickattack"], weather: null, terrain: null, trick_room: false, side_conditions: [], slot_conditions: [], history: false };
     expect(mechanicsExercised(d, { ok: true, result: { kind: "unsupported", reason: "random_effect" } as never })).toEqual(["kind:speed_order"]);
   });
   it("a shadow sample with a count mismatch revokes every sampled item's entities", () => {

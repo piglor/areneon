@@ -13,6 +13,7 @@ const damage: MechanicsDescriptor = {
   trick_room: true,
   side_conditions: ["reflect"],
   slot_conditions: ["wish"],
+  history: false,
 };
 const computed = (kind: string) => ({ ok: true as const, result: { kind: "computed", answer: { kind } } as unknown as MechanicsResult });
 const of = (kind: string) => ({ ok: true as const, result: { kind } as unknown as MechanicsResult });
@@ -62,6 +63,18 @@ describe("a query's entities are what its answer can depend on (#1614)", () => {
   });
   it("keeps every set move for a move outcome, which may call them", () => {
     expect(mechanicsEntities(withMoves("move_outcome"))).toEqual(expect.arrayContaining(["move:protect", "move:surf", "move:toxic", "move:tackle"]));
+  });
+});
+
+describe("declared history keeps every set move (review of #562)", () => {
+  const sets = (history: boolean, extra: string): MechanicsDescriptor => ({ ...damage, history, mons: [mon("a", { moves: ["lastresort", "tackle", "protect", extra] }), mon("b")], used_moves: ["lastresort"], weather: null, trick_room: false, side_conditions: [], slot_conditions: [] });
+  it("gives two sets that differ only in an unused move different entities when history is declared", () => {
+    expect(mechanicsEntities(sets(true, "surf"))).not.toEqual(mechanicsEntities(sets(true, "toxic")));
+    expect(mechanicsEntities(sets(true, "surf"))).toEqual(expect.arrayContaining(["move:tackle", "move:protect", "move:surf"]));
+    for (const kind of ["damage", "speed_order"] as const) expect(mechanicsEntities({ ...sets(true, "surf"), kind })).toContain("move:protect");
+  });
+  it("still narrows a history-free query", () => {
+    expect(mechanicsEntities(sets(false, "surf"))).toEqual(mechanicsEntities(sets(false, "toxic")));
   });
 });
 

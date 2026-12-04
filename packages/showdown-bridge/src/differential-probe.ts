@@ -14,6 +14,7 @@ import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult } from "./mechanics-resu
 import { batchOf, type Settled } from "./probe-batch.ts";
 import type { RulesSnapshot } from "./rules.ts";
 import { importPaste } from "./teams.ts";
+import { hasHistory } from "./native-probe-wire.ts";
 
 /** A backend as the harness's port declares it: a batch in, the outcomes in input order. */
 export interface ProbeBackend {
@@ -43,6 +44,8 @@ export interface QueryFacts {
   trick_room: boolean;
   side_conditions: string[];
   slot_conditions: string[];
+  /** Whether the query declares any history (query level, either side or any combatant). */
+  history: boolean;
 }
 
 export interface ProbeBackendOptions {
@@ -117,12 +120,13 @@ export function queryFacts(engine: Engine): { describe(query: ParsedMechanicsQue
     describe(query) {
       const q = query.query;
       const f = query.format_id;
-      if (q.kind === "stats") return { kind: q.kind, mons: [mon(f, q.set)], used_moves: [], weather: null, terrain: null, trick_room: false, side_conditions: [], slot_conditions: [] };
-      if (q.kind === "damage") return { kind: q.kind, mons: [mon(f, q.attacker.set, q.attacker), mon(f, q.defender.set, q.defender)], used_moves: [q.move], ...field(q.state, q.history) };
+      if (q.kind === "stats") return { kind: q.kind, mons: [mon(f, q.set)], used_moves: [], weather: null, terrain: null, trick_room: false, side_conditions: [], slot_conditions: [], history: false };
+      const history = hasHistory(q);
+      if (q.kind === "damage") return { kind: q.kind, mons: [mon(f, q.attacker.set, q.attacker), mon(f, q.defender.set, q.defender)], used_moves: [q.move], history, ...field(q.state, q.history) };
       const mons = q.sides.flat().map((c) => mon(f, c.set, c));
       const actions = q.kind === "move_outcome" ? [q.actions[q.asked] as (typeof q.actions)[number]] : q.actions;
       const used = [...new Set(actions.flatMap((a) => (a.move === null ? [] : [a.move])))].sort();
-      return { kind: q.kind, mons, used_moves: used, ...field(q.state, q.history) };
+      return { kind: q.kind, mons, used_moves: used, history, ...field(q.state, q.history) };
     },
     queryHash: mechanicsQueryHash,
     // A refusal's class and words: the probe's refusals are fixed words of the probe (a `MechanicsProbeError`, a `ProbeRefusal`).

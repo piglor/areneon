@@ -84,10 +84,24 @@ fn field_of(value: &Value) -> Option<Field> {
     })
 }
 
+/// Whether a query object carries a `history` member anywhere.
+fn holds_history(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key("history") || map.values().any(holds_history),
+        Value::Array(items) => items.iter().any(holds_history),
+        _ => false,
+    }
+}
+
 /// The inverse of [`query_value`]: the query a `MechanicsQuery.query` object states, `None` for any other shape (a history block, a
 /// kind the baseline never asks).
 #[must_use]
 pub fn query_from_value(value: &Value) -> Option<ProbeQuery> {
+    // declared history (at the query level, on a side or on a combatant) is applied to the set's move slots and so makes every move of
+    // a set matter to the answer (#1614): such a query is never this layer's, whatever else it holds
+    if holds_history(value) {
+        return None;
+    }
     match value["kind"].as_str()? {
         "stats" => Some(ProbeQuery::Stats {
             set: value["set"].as_str()?.to_string(),
@@ -436,6 +450,31 @@ mod tests {
         });
         speed["sides"] = json!([[]]);
         assert_eq!(query_from_value(&speed), None);
+    }
+
+    /// Declared history makes every move of a set matter (`moves_used` against Last Resort, `last_move` against Encore), so a query that
+    /// declares any, at the query level, on a combatant or in a side, is not this layer's: the narrowed entities never meet one.
+    #[test]
+    fn a_query_with_declared_history_is_never_read() {
+        let query = ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("D"),
+            mv: "lastresort".to_string(),
+            field: field(),
+        };
+        let plain = query_value(&query);
+        assert!(query_from_value(&plain).is_some());
+        let mut on_combatant = plain.clone();
+        on_combatant["attacker"]["history"] =
+            json!({"moves_used": {"kind": "known", "value": ["tackle"]}});
+        assert_eq!(query_from_value(&on_combatant), None);
+        let mut encore = plain.clone();
+        encore["defender"]["history"] = json!({"last_move": {"kind": "known", "value": "tackle"},
+            "volatiles": {"kind": "known", "value": [{"id": "encore"}]}});
+        assert_eq!(query_from_value(&encore), None);
+        let mut at_query = plain;
+        at_query["history"] = json!({"turn": 1});
+        assert_eq!(query_from_value(&at_query), None);
     }
 
     #[test]
