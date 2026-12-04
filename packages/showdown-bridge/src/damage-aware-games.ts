@@ -77,7 +77,7 @@ export interface GamesOptions {
 type ValidatorLike = { validateSet(set: PokemonSet, options: unknown): string[] | null };
 
 /** The engine with every `validateSet` call of the actor's own building recorded (the probe gets the real engine, see below). */
-function recording(real: Engine, seen: Map<string, PokemonSet>): Engine {
+export function recording(real: Engine, seen: Map<string, PokemonSet>): Engine {
   const validator = (format: string): unknown => {
     const inner = real.sim.TeamValidator.get(format) as unknown as ValidatorLike;
     return new Proxy(inner, {
@@ -143,8 +143,8 @@ export async function playRecorded(ctx: RecorderContext, into: RecordedInto, spe
       into.probe.set(key, slimReply(outcome.result as never));
       return outcome;
     } catch (error) {
-      if (!(error instanceof MechanicsProbeError)) throw error;
-      into.probe.set(key, failureReply(query.query, error));
+      // a defect is thrown on (the run aborts); a probe's refusal is the answer the actor meets, recorded as such
+      into.probe.set(key, failureReply(query.query, error as MechanicsProbeError));
       throw error;
     }
   };
@@ -156,18 +156,18 @@ export async function playRecorded(ctx: RecorderContext, into: RecordedInto, spe
   const traced: Actor = declareReadsLegal(((request, context) => {
     const choice = inner(request, context) as string; // the damage-aware actor answers synchronously
     const at = context as ActorContext;
+    const legal = request.legal as NonNullable<typeof request.legal>; // `declareReadsLegal`: every request carries its legal set
     last = at;
     team = structuredClone(at.team as PokemonSet[]);
-    decisions.push({ request_seq: request.request_seq, phase: request.phase, channel_len: at.channel.length, choices: request.phase === "preview" ? (request.legal?.choices ?? []).slice(0, 1) : [...(request.legal?.choices ?? [])], pending: [...(request.legal?.pending ?? [])], choice, probe_keys: ran.splice(0), counts: { ...inner.report().counts } });
+    decisions.push({ request_seq: request.request_seq, phase: request.phase, channel_len: at.channel.length, choices: request.phase === "preview" ? legal.choices.slice(0, 1) : [...legal.choices], pending: [...legal.pending], choice, probe_keys: ran.splice(0), counts: { ...inner.report().counts } });
     // the own actives the actor reads (`ownSlot`): the team's set with the request's item, found by the shown name; the cache will be asked its paste
-    const body = request.request as { side?: { pokemon?: { ident?: string; item?: string }[] }; active?: unknown[] };
+    const body = request.request as { side: { pokemon: { ident: string; item: string }[] }; active?: unknown[] };
     const dex = ctx.engine.sim.Dex.mod(ctx.engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as unknown as { items: { get(id: string): { name: string } }; species: { get(name: string): { baseSpecies: string } } };
-    (body.side?.pokemon ?? []).slice(0, body.active?.length ?? 0).forEach((entry) => {
-      const ident = entry.ident ?? "";
-      const name = ident.slice(ident.indexOf(": ") + 2);
-      const item = entry.item ?? "";
+    body.side.pokemon.slice(0, (body.active ?? []).length).forEach((entry) => {
+      const name = entry.ident.slice(entry.ident.indexOf(": ") + 2);
+      const item = entry.item;
       for (const set of team.filter((candidate) => [candidate.name, candidate.name === "" ? candidate.species : "", dex.species.get(candidate.species).baseSpecies].includes(name))) {
-        const own: PokemonSet = { ...structuredClone(set), item: item === "" ? "" : dex.items.get(item).name };
+        const own: PokemonSet = { ...structuredClone(set), item: dex.items.get(item).name };
         into.own.set(legalityKey(GOLDEN_FORMAT, ctx.engine.commit, own), own);
       }
     });
@@ -177,11 +177,11 @@ export async function playRecorded(ctx: RecorderContext, into: RecordedInto, spe
   const foe: Actor = spec.opponent === "random-legal" ? randomLegalActor(spec.actor_seeds[other]) : spec.opponent === "pending-first" ? pendingFirstActor(spec.actor_seeds[other]) : firstLegal;
   await runBattle({ engine: ctx.engine, formatId: GOLDEN_FORMAT, seed: spec.seed, teams: spec.teams, actors: { [spec.seat]: traced, [other]: foe } as Record<Player, Actor>, maxTurns, snapshot: ctx.snapshot });
   for (const [key, set] of seen) into.legality.set(key, set);
-  return { corpus: spec.corpus, battle: spec.battle, pair: spec.pair, seat: spec.seat, opponent: spec.opponent, team, opponent_team: spec.pair === null ? null : structuredClone(spec.teams[other]), channel: [...(last?.channel ?? [])], decisions, counts: { ...inner.report().counts } };
+  return { corpus: spec.corpus, battle: spec.battle, pair: spec.pair, seat: spec.seat, opponent: spec.opponent, team, opponent_team: spec.pair === null ? null : structuredClone(spec.teams[other]), channel: [...(last as ActorContext).channel], decisions, counts: { ...inner.report().counts } };
 }
 
 
-const byKey = <T>(map: Map<string, T>): Record<string, T> => Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+const byKey = <T>(map: Map<string, T>): Record<string, T> => Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** The legality outcomes the recorded games need (the actor's assumed-set sets and the own-Pokemon sets the view will ask the cache about) and the probe answers, sorted by key. */
 export function recordedTables(ctx: RecorderContext, into: RecordedInto): { legality: Record<string, unknown>; probe: Record<string, Reply> } {

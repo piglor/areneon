@@ -411,7 +411,16 @@ pub fn play_game_shadowed<P: Probe, R: Probe>(
         DamageAwareSeat::new(tables, seat, team.clone(), primary).map_err(|e| e.to_string())?;
     let reference =
         DamageAwareSeat::new(tables, seat, team, probes.1).map_err(|e| e.to_string())?;
-    let mut shadowed = ShadowedSeat::new(primary, reference, policy, game_number);
+    let backing = (
+        LegalityCache::in_memory(
+            &text(&record["format_id"])?,
+            &text(&record["engine_commit"])?,
+            Limits::default(),
+        )
+        .map_err(|e| e.to_string())?,
+        Box::new(Verdicts::new(record)?) as Box<dyn Source + '_>,
+    );
+    let mut shadowed = ShadowedSeat::new(primary, reference, backing, policy, game_number);
     let mut out = Vec::new();
     for request in requests(game)? {
         let before = asked.borrow().len();
@@ -622,6 +631,17 @@ mod tests {
                     (total, total, total)
                 );
                 assert!(report.differences.is_empty() && report.reference_errors == 0);
+                // shadowing changes nothing about the game: the played choices, counts and asked queries equal an unshadowed run's
+                let (quiet, _) = play_game_shadowed(
+                    &record,
+                    tables,
+                    game,
+                    (recorded(), recorded()),
+                    never.clone(),
+                    number as u64,
+                )
+                .expect("a quiet game");
+                assert_eq!(quiet, played);
                 // a primary that answers nothing: its choices are what an unshadowed seat with that probe plays
                 let mute = || Routed::new(Mute, recorded(), AllAdmitted);
                 let (muted, report) = play_game_shadowed(

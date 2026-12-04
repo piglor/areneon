@@ -149,7 +149,13 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   pinned probe; differences are counted and never change a choice. The admission is
   `examples/native_seat_admission.rs` over fresh shards from `packages/team-dataset/scripts/native-seat-admission.ts record`
   (`freshSeed`, `differential-fresh/1`, the TypeScript actor recorded): a shadowed routed pass and a per-query pass, one
-  `{record, record_hash}` line, admitted only with zero differences and at least 200,000 decisions; `verify` reads it back.
+  `{record, record_hash}` line, admitted only with zero differences, at least 200,000 decisions and evidence that the native probe took
+  part: queries compared, answered natively and decisions shadowed all above zero, at least 50% of the queries it was asked answered
+  natively (the rest abstained at the layer), and `native:process` abstentions (never started, died) at most 1% of them. The record
+  binds the ledger by `ledger_sha256` and the pinned engine by `showdown_commit`; `LedgerAdmission::read` and `verify` both check
+  the ledger (its commit, the engine, the 200,000-item fresh floor, no count mismatch, and every entity's flag recomputed from its
+  counts; `verify` runs the full `readAdmissionLines`), so a doctored ledger is refused. A query with a declared Mega Evolution
+  (either combatant's, or the own action's in a speed order) is never routed native. `verify` reads it back.
   Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).

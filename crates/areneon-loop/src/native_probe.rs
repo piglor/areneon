@@ -25,11 +25,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::native_port::{
     Admission, Fighter, NativeFailure, NativeProbe, ProbeFailure, ProbeQuery, ProbeResult,
@@ -41,7 +42,8 @@ use crate::wire::{probe_result, query_value};
 pub const MAX_DEATHS: u32 = 3;
 
 /// How long a child may take to open its pipes.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a child may take to connect.
+pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Linux's `O_NONBLOCK`, for opening a pipe's write end before its reader exists.
 const O_NONBLOCK: i32 = 0o4000;
 
@@ -158,12 +160,11 @@ pub fn read_ko_blockers(config: &Path) -> Result<(Vec<String>, Vec<String>), Str
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-fn kill(pid: u32) {
-    let _ = Command::new("kill")
-        .arg("-9")
-        .arg(pid.to_string())
-        .stderr(Stdio::null())
-        .status();
+/// Kill the child through its handle (never by pid: a recycled pid could be another process).
+fn kill(child: &Mutex<Child>) {
+    if let Ok(mut child) = child.lock() {
+        let _ = child.kill();
+    }
 }
 
 /// What starts a probe process: the binary (and any arguments before the pipes), the format export it reads, and how long it may
@@ -176,6 +177,8 @@ pub struct ProcessSpec {
     pub dex: PathBuf,
     /// A request that has not been answered after this long ends the process.
     pub timeout: Duration,
+    /// A child that has not connected after this long is killed ([`START_TIMEOUT`] in practice).
+    pub start: Duration,
 }
 
 /// One probe child behind named pipes.
@@ -188,8 +191,7 @@ pub struct ProbeProcess {
     /// Milliseconds since `epoch` plus one while a request is out, 0 when idle.
     busy: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
-    pid: u32,
-    child: Child,
+    child: Arc<Mutex<Child>>,
 }
 
 impl ProbeProcess {
@@ -234,7 +236,7 @@ impl ProbeProcess {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| format!("the native probe could not start: {e}"))?;
-        let pid = child.id();
+        let child = Arc::new(Mutex::new(child));
         let mut process = Self {
             to: None,
             from: None,
@@ -242,19 +244,18 @@ impl ProbeProcess {
             epoch: Instant::now(),
             busy: Arc::new(AtomicU64::new(0)),
             stop: Arc::new(AtomicBool::new(false)),
-            pid,
-            child,
+            child: Arc::clone(&child),
         };
         // a child that never connects must not hang the open of its output pipe: the guard kills it and opens the write end itself
         let (done, waiting) = mpsc::channel::<()>();
-        let guarded = outp.clone();
+        let (guarded, doomed, start) = (outp.clone(), Arc::clone(&child), spec.start);
         let guard = thread::spawn(move || {
-            if waiting.recv_timeout(START_TIMEOUT).is_err() {
-                kill(pid);
+            if waiting.recv_timeout(start).is_err() {
+                kill(&doomed);
                 let _ = OpenOptions::new().write(true).open(&guarded);
             }
         });
-        let opened = Self::open_pipes(&inp, &outp, &mut process.child);
+        let opened = Self::open_pipes(&inp, &outp, &child, spec.start);
         let _ = done.send(());
         let _ = guard.join();
         let (to, from) = opened?;
@@ -264,8 +265,13 @@ impl ProbeProcess {
         Ok(process)
     }
 
-    fn open_pipes(inp: &Path, outp: &Path, child: &mut Child) -> Result<(File, File), String> {
-        let deadline = Instant::now() + START_TIMEOUT;
+    fn open_pipes(
+        inp: &Path,
+        outp: &Path,
+        child: &Mutex<Child>,
+        start: Duration,
+    ) -> Result<(File, File), String> {
+        let deadline = Instant::now() + start;
         // the child opens its input first: our write end opens (non-blocking) only once its read end exists
         let probe = loop {
             match OpenOptions::new()
@@ -274,7 +280,11 @@ impl ProbeProcess {
                 .open(inp)
             {
                 Ok(file) => break file,
-                Err(_) if matches!(child.try_wait(), Ok(Some(_))) => {
+                Err(_)
+                    if child
+                        .lock()
+                        .is_ok_and(|mut c| matches!(c.try_wait(), Ok(Some(_)))) =>
+                {
                     return Err("the native probe ended before it connected".to_string());
                 }
                 Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(1)),
@@ -292,11 +302,11 @@ impl ProbeProcess {
     }
 
     fn watch(&self, timeout: Duration) {
-        let (busy, stop, epoch, pid) = (
+        let (busy, stop, epoch, child) = (
             Arc::clone(&self.busy),
             Arc::clone(&self.stop),
             self.epoch,
-            self.pid,
+            Arc::clone(&self.child),
         );
         let limit = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
         thread::spawn(move || {
@@ -305,7 +315,7 @@ impl ProbeProcess {
                 let since = busy.load(Ordering::SeqCst);
                 let now = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
                 if since != 0 && now.saturating_add(1).saturating_sub(since) > limit {
-                    kill(pid);
+                    kill(&child);
                     break;
                 }
             }
@@ -351,8 +361,10 @@ impl Drop for ProbeProcess {
         self.stop.store(true, Ordering::SeqCst);
         self.to = None;
         self.from = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill(&self.child);
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.wait();
+        }
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
@@ -543,6 +555,11 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// The fresh corpus of a ledger must hold at least this many items (`MIN_FRESH_ITEMS` of the mechanics-query level).
+const MIN_FRESH_ITEMS: u64 = 200_000;
+/// Fresh exercising items an entity needs, all equal (`N_EXERCISED`).
+const N_EXERCISED: u64 = 20;
+
 /// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.jsonl`).
 #[derive(Debug, Default)]
 pub struct LedgerAdmission {
@@ -551,28 +568,48 @@ pub struct LedgerAdmission {
     with_kind: HashSet<String>,
     /// `a|b` of each listed unadmitted pair.
     blocked: HashSet<String>,
+    /// SHA-256 of the file's bytes (a record binds the ledger it was made under by this).
+    sha256: String,
 }
 
 impl LedgerAdmission {
-    /// Read the ledger of the backend commit `expected_commit`.
+    /// Read the ledger of the backend commit `expected_commit`, made against the pinned engine `expected_showdown`, and recompute
+    /// what `readBackendAdmission` recomputes: the evidence floor (one fresh corpus of at least 200,000 items, no count mismatch
+    /// anywhere) and each entity's `admitted` flag from its counts (at least 20 fresh exercising items, all equal, no difference
+    /// anywhere, not revoked). A ledger whose flags do not follow from its counts is refused.
     ///
     /// # Errors
-    /// The file is unreadable, a line is not JSON, or the ledger is for another commit.
-    pub fn read(path: &Path, expected_commit: &str) -> Result<Self, String> {
+    /// The file is unreadable, a line is not JSON, the ledger is for another commit or engine, its evidence does not hold, or a flag
+    /// is not what its counts say.
+    pub fn read(
+        path: &Path,
+        expected_commit: &str,
+        expected_showdown: &str,
+    ) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("the ledger is unreadable: {e}"))?;
         let text =
-            fs::read_to_string(path).map_err(|e| format!("the ledger is unreadable: {e}"))?;
-        let mut ledger = Self::default();
-        let mut header = false;
+            String::from_utf8(bytes.clone()).map_err(|_| "the ledger is not UTF-8".to_string())?;
+        let mut ledger = Self {
+            sha256: Sha256::digest(&bytes)
+                .iter()
+                .fold(String::new(), |mut out, b| {
+                    out.push_str(&format!("{b:02x}"));
+                    out
+                }),
+            ..Self::default()
+        };
+        let (mut header, mut entities, mut revoked) = (None, Vec::new(), HashSet::new());
         for line in text.lines().filter(|l| !l.is_empty()) {
             let value: Value = serde_json::from_str(line)
                 .map_err(|e| format!("a ledger line is not JSON: {e}"))?;
             if let Some(head) = value.get("header") {
-                if head["backend"]["backend_commit"].as_str() != Some(expected_commit) {
-                    return Err("the ledger is for another backend commit".to_string());
-                }
-                header = true;
+                header = Some(head.clone());
             } else if let Some(entity) = value.get("entity") {
-                ledger.add_entity(entity);
+                entities.push(entity.clone());
+            } else if let Some(r) = value.get("revoked") {
+                if let Some(id) = r["id"].as_str() {
+                    revoked.insert(id.to_string());
+                }
             } else if let Some(pair) = value.get("pair") {
                 if pair["admitted"].as_bool() != Some(true) {
                     if let (Some(a), Some(b)) = (pair["a"].as_str(), pair["b"].as_str()) {
@@ -581,18 +618,69 @@ impl LedgerAdmission {
                 }
             }
         }
-        if header {
-            Ok(ledger)
-        } else {
-            Err("the ledger has no header".to_string())
+        let header = header.ok_or("the ledger has no header")?;
+        if header["backend"]["backend_commit"].as_str() != Some(expected_commit) {
+            return Err("the ledger is for another backend commit".to_string());
         }
+        if header["showdown_commit"].as_str() != Some(expected_showdown) {
+            return Err("the ledger is for another pinned engine".to_string());
+        }
+        let corpora = header["corpora"]
+            .as_array()
+            .ok_or("the ledger has no corpora")?;
+        let fresh: Vec<&Value> = corpora.iter().filter(|c| c["kind"] == "fresh").collect();
+        let [fresh] = fresh.as_slice() else {
+            return Err("a ledger holds exactly one fresh corpus".to_string());
+        };
+        let evidence = fresh["distinct_items"].as_u64().unwrap_or(0) >= MIN_FRESH_ITEMS
+            && corpora
+                .iter()
+                .all(|c| c["count_mismatches"].as_u64() == Some(0));
+        let fresh_id = fresh["id"].as_str().unwrap_or_default();
+        for entity in &entities {
+            ledger.add_entity(entity, fresh_id, evidence, &revoked)?;
+        }
+        Ok(ledger)
     }
 
-    fn add_entity(&mut self, entity: &Value) {
-        let Some(id) = entity["id"].as_str() else {
-            return;
-        };
-        if entity["admitted"].as_bool() == Some(true) {
+    /// SHA-256 of the ledger file's bytes, hex.
+    #[must_use]
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    fn add_entity(
+        &mut self,
+        entity: &Value,
+        fresh_id: &str,
+        evidence: bool,
+        revoked: &HashSet<String>,
+    ) -> Result<(), String> {
+        let id = entity["id"].as_str().ok_or("a ledger entity has no id")?;
+        let counts = entity["counts"].as_array().cloned().unwrap_or_default();
+        let differing: u64 = counts
+            .iter()
+            .map(|c| c["differing"].as_u64().unwrap_or(0))
+            .sum();
+        let fresh = counts
+            .iter()
+            .find(|c| c["corpus"].as_str() == Some(fresh_id));
+        let (exercised, equal) = fresh.map_or((0, 1), |c| {
+            (
+                c["exercised"].as_u64().unwrap_or(0),
+                c["equal"].as_u64().unwrap_or(u64::MAX),
+            )
+        });
+        let admits = evidence
+            && fresh.is_some()
+            && exercised >= N_EXERCISED
+            && equal == exercised
+            && differing == 0
+            && !revoked.contains(id);
+        if entity["admitted"].as_bool() != Some(admits) {
+            return Err("a ledger entity's admitted flag is not what its counts say".to_string());
+        }
+        if admits {
             self.admitted.insert(id.to_string());
         }
         for kind in entity["kinds"].as_array().into_iter().flatten() {
@@ -606,6 +694,7 @@ impl LedgerAdmission {
                 }
             }
         }
+        Ok(())
     }
 
     /// The entities of a query, sorted and unique; `None` when one cannot be named (a declared Mega Evolution, a paste the layer's
@@ -613,8 +702,10 @@ impl LedgerAdmission {
     #[must_use]
     pub fn entities(query: &ProbeQuery) -> Option<Vec<String>> {
         let mut out = Vec::new();
+        // a declared Mega Evolution of the own action (a speed order's) is declared state the ledger's entities do not name
+        let own_mega = matches!(query, ProbeQuery::Speed { own_mega: true, .. });
         let mut mon = |paste: &str, fighter: Option<&Fighter>| -> Option<()> {
-            if fighter.is_some_and(|f| f.mega) {
+            if fighter.is_some_and(|f| f.mega) || own_mega {
                 return None;
             }
             let set = wire_set(paste).ok()?;
@@ -901,6 +992,27 @@ mod tests {
             },
         };
         let entities = LedgerAdmission::entities(&speed).unwrap();
+        // the own action's declared Mega Evolution is not admitted either
+        let ProbeQuery::Speed {
+            own,
+            foe,
+            own_move,
+            foe_move,
+            field,
+            ..
+        } = speed.clone()
+        else {
+            unreachable!()
+        };
+        let mega = ProbeQuery::Speed {
+            own,
+            foe,
+            own_move,
+            own_mega: true,
+            foe_move,
+            field,
+        };
+        assert_eq!(LedgerAdmission::entities(&mega), None);
         assert!(entities.contains(&"kind:speed_order".to_string()));
         assert!(entities.contains(&"terrain:psychicterrain".to_string()));
         assert!(entities.contains(&"move:facade".to_string()));
@@ -920,24 +1032,99 @@ mod tests {
         assert_eq!(LedgerAdmission::entities(&odd), None);
     }
 
-    fn ledger_text(commit: &str, pair_ok: bool) -> String {
-        let entity = |id: &str, admitted: bool, kind: &str, exercised: u64, equal: u64| json!({"entity": {"id": id, "admitted": admitted, "kinds": [{"kind": kind, "co_exercised": exercised, "co_equal": equal}]}});
-        let mut lines = vec![json!({"header": {"backend": {"backend_commit": commit}}})];
-        lines.push(entity("kind:stats", true, "kind:stats", 9, 9));
-        lines.push(entity("species:glimmora", true, "kind:stats", 9, 9));
-        lines.push(entity("ability:corrosion", true, "kind:stats", 9, 9));
-        lines.push(entity("item:glimmoranite", true, "kind:stats", 9, 9));
-        lines.push(entity("move:toxic", true, "kind:stats", 9, 9));
-        lines.push(entity("move:earthpower", true, "kind:stats", 4, 4));
+    const ENGINE: &str = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+
+    fn entity(id: &str, admitted: bool, exercised: u64, kind_equal: u64) -> Value {
+        json!({"entity": {
+            "id": id, "admitted": admitted,
+            "counts": [{"corpus": "fresh-a", "present": 30, "exercised": exercised, "equal": exercised, "differing": 0}],
+            "kinds": [{"kind": "kind:stats", "co_exercised": 9, "co_equal": kind_equal}],
+        }})
+    }
+
+    fn ledger_lines(commit: &str, pair_ok: bool, fresh_items: u64) -> Vec<Value> {
+        let mut lines = vec![json!({"header": {
+            "backend": {"backend_commit": commit},
+            "showdown_commit": ENGINE,
+            "corpora": [
+                {"id": "fresh-a", "kind": "fresh", "distinct_items": fresh_items, "items": fresh_items, "count_mismatches": 0},
+                {"id": "regression-b", "kind": "regression", "distinct_items": 5, "items": 5, "count_mismatches": 0},
+            ],
+        }})];
+        lines.push(entity("kind:stats", true, 30, 9));
+        lines.push(entity("species:glimmora", true, 30, 9));
+        lines.push(entity("ability:corrosion", true, 30, 9));
+        lines.push(entity("item:glimmoranite", true, 30, 9));
+        lines.push(entity("move:toxic", true, 30, 9));
+        // co-exercised with the kind only four times: not admitted with it
+        lines.push(entity("move:earthpower", true, 30, 4));
         lines.push(
             json!({"pair": {"a": "ability:corrosion", "b": "move:toxic", "admitted": pair_ok}}),
         );
-        lines.push(json!({"entity": {"admitted": true}}));
+        lines
+    }
+
+    fn text(lines: &[Value]) -> String {
         lines
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn ledger_text(commit: &str, pair_ok: bool) -> String {
+        text(&ledger_lines(commit, pair_ok, 200_000))
+    }
+
+    #[test]
+    fn a_ledger_that_does_not_follow_from_its_counts_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("areneon-ledger-doctored-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger.jsonl");
+        let commit = "a".repeat(40);
+        let read = |lines: &[Value]| {
+            fs::write(&path, text(lines)).unwrap();
+            LedgerAdmission::read(&path, &commit, ENGINE)
+        };
+        let good = ledger_lines(&commit, true, 200_000);
+        let ledger = read(&good).unwrap();
+        assert_eq!(ledger.sha256().len(), 64);
+        // a flag set where the counts do not admit (too few exercising items)
+        let mut few = good.clone();
+        few[2] = entity("species:glimmora", true, 19, 9);
+        assert!(read(&few).unwrap_err().contains("admitted flag"));
+        // a flag cleared where they do
+        let mut cleared = good.clone();
+        cleared[2] = entity("species:glimmora", false, 30, 9);
+        assert!(read(&cleared).unwrap_err().contains("admitted flag"));
+        // a revocation, a difference
+        let mut revoked = good.clone();
+        revoked.push(json!({"revoked": {"id": "species:glimmora"}}));
+        assert!(read(&revoked).is_err());
+        let mut differing = good.clone();
+        differing[2]["entity"]["counts"][0]["differing"] = json!(1);
+        assert!(read(&differing).is_err());
+        // a fresh corpus under the floor admits nothing, whatever the flags say
+        assert!(read(&ledger_lines(&commit, true, 199_999)).is_err());
+        // a count mismatch in any corpus
+        let mut mismatch = good.clone();
+        mismatch[0]["header"]["corpora"][1]["count_mismatches"] = json!(1);
+        assert!(read(&mismatch).is_err());
+        // no fresh corpus, two, another engine
+        let mut none = good.clone();
+        none[0]["header"]["corpora"][0]["kind"] = json!("regression");
+        assert!(read(&none).unwrap_err().contains("exactly one fresh"));
+        fs::write(&path, text(&good)).unwrap();
+        assert!(LedgerAdmission::read(&path, &commit, &"9".repeat(40)).is_err());
+        let mut other = good;
+        other[0]["header"]["corpora"][1]["kind"] = json!("fresh");
+        assert!(read(&other).is_err());
+        // a changed file has another hash
+        let first = read(&ledger_lines(&commit, true, 200_000)).unwrap();
+        let second = read(&ledger_lines(&commit, false, 200_000)).unwrap();
+        assert_ne!(first.sha256(), second.sha256());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -947,7 +1134,7 @@ mod tests {
         let path = dir.join("ledger.jsonl");
         let commit = "a".repeat(40);
         fs::write(&path, ledger_text(&commit, true)).unwrap();
-        let ledger = LedgerAdmission::read(&path, &commit).unwrap();
+        let ledger = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
         let stats = ProbeQuery::Stats {
             set: PASTE.to_string(),
         };
@@ -968,17 +1155,17 @@ mod tests {
         assert!(!ledger.admitted(&damage(true, None)));
         // a listed unadmitted pair blocks the query
         fs::write(&path, ledger_text(&commit, false)).unwrap();
-        let ledger = LedgerAdmission::read(&path, &commit).unwrap();
+        let ledger = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
         assert!(!ledger.admitted(&ProbeQuery::Stats {
             set: without.to_string()
         }));
         // another commit, no header, unreadable, not JSON
-        assert!(LedgerAdmission::read(&path, &"b".repeat(40)).is_err());
+        assert!(LedgerAdmission::read(&path, &"b".repeat(40), ENGINE).is_err());
         fs::write(&path, "{\"pair\":{}}\n").unwrap();
-        assert!(LedgerAdmission::read(&path, &commit).is_err());
+        assert!(LedgerAdmission::read(&path, &commit, ENGINE).is_err());
         fs::write(&path, "nope\n").unwrap();
-        assert!(LedgerAdmission::read(&path, &commit).is_err());
-        assert!(LedgerAdmission::read(&dir.join("missing"), &commit).is_err());
+        assert!(LedgerAdmission::read(&path, &commit, ENGINE).is_err());
+        assert!(LedgerAdmission::read(&dir.join("missing"), &commit, ENGINE).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1082,6 +1269,7 @@ while True:
             prefix: vec![script.to_string_lossy().to_string()],
             dex: dir.join("dex.json"),
             timeout,
+            start: START_TIMEOUT,
         };
         (
             NativeProbeProcess::new(spec, (vec!["focussash".to_string()], Vec::new())),
@@ -1217,6 +1405,7 @@ while True:
             prefix: Vec::new(),
             dex: PathBuf::from("dex.json"),
             timeout: Duration::from_secs(1),
+            start: START_TIMEOUT,
         };
         let mut probe = NativeProbeProcess::new(spec, (Vec::new(), Vec::new()));
         let stats = ProbeQuery::Stats {
@@ -1226,5 +1415,42 @@ while True:
             probe.ask(&stats),
             Err(NativeFailure::Abstain("native:process".to_string()))
         );
+    }
+
+    #[test]
+    fn a_child_that_never_connects_is_killed_at_the_start_deadline() {
+        // `sh -c 'sleep 30' x --dex ...` stays alive and never opens a pipe
+        let spec = ProcessSpec {
+            bin: PathBuf::from("sh"),
+            prefix: vec!["-c".to_string(), "sleep 30".to_string(), "x".to_string()],
+            dex: PathBuf::from("dex.json"),
+            timeout: Duration::from_secs(1),
+            start: Duration::from_millis(300),
+        };
+        let began = Instant::now();
+        let failed = ProbeProcess::start(&spec).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(20), "{failed}");
+        let mut probe = NativeProbeProcess::new(spec, (Vec::new(), Vec::new()));
+        let stats = ProbeQuery::Stats {
+            set: PASTE.to_string(),
+        };
+        assert_eq!(
+            probe.ask(&stats),
+            Err(NativeFailure::Abstain("native:process".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_child_that_ends_before_it_connects_fails_at_once() {
+        let spec = ProcessSpec {
+            bin: PathBuf::from("true"),
+            prefix: Vec::new(),
+            dex: PathBuf::from("dex.json"),
+            timeout: Duration::from_secs(1),
+            start: START_TIMEOUT,
+        };
+        let began = Instant::now();
+        assert!(ProbeProcess::start(&spec).is_err());
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 }

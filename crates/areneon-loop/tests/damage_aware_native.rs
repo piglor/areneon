@@ -13,12 +13,15 @@
 //! writes); without them the tests skip, and with `ARENEON_REQUIRE_NINJASK=1` (the `ninjask` CI job) they fail instead.
 //! `ARENEON_NINJASK_COMMIT` names the fork commit whose ledger admits the content (the gitlink); without it every query is admitted.
 
+#![allow(clippy::pedantic)]
+
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use areneon_loop::native_port::{AllAdmitted, Routed};
+use areneon_loop::native_port::Routed;
 use areneon_loop::native_probe::{
-    LedgerAdmission, NativeProbeProcess, ProcessSpec, read_ko_blockers,
+    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::replay::{
@@ -76,18 +79,37 @@ fn process() -> Option<(ProcessSpec, (Vec<String>, Vec<String>))> {
         prefix: Vec::new(),
         dex: PathBuf::from(data).join(format!("format/{FORMAT}.json")),
         timeout: Duration::from_secs(120),
+        start: START_TIMEOUT,
     };
     let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{FORMAT}.json")))
         .expect("the mechanics config's ko blockers");
     Some((spec, blockers))
 }
 
-fn ledger() -> Option<LedgerAdmission> {
-    let commit = std::env::var("ARENEON_NINJASK_COMMIT").ok()?;
-    let path = root().join(format!(
+fn ledger_path() -> PathBuf {
+    root().join(format!(
         "config/backends/{FORMAT}.native-probe.admission.jsonl"
-    ));
-    Some(LedgerAdmission::read(&path, &commit).expect("the committed ledger for the vendored fork"))
+    ))
+}
+
+/// The committed ledger of the vendored fork, verified against its commit and the pinned engine. With `ARENEON_REQUIRE_NINJASK=1`
+/// the two commits must be given (the `ninjask` CI job does); without them the ledger is left out (a local skip).
+fn ledger(path: &Path) -> Option<LedgerAdmission> {
+    let (commit, engine) = (
+        std::env::var("ARENEON_NINJASK_COMMIT"),
+        std::env::var("ARENEON_SHOWDOWN_COMMIT"),
+    );
+    let (Ok(commit), Ok(engine)) = (commit, engine) else {
+        assert!(
+            std::env::var("ARENEON_REQUIRE_NINJASK").as_deref() != Ok("1"),
+            "the vendored fork's and the pinned engine's commits are required here (ARENEON_NINJASK_COMMIT, ARENEON_SHOWDOWN_COMMIT)"
+        );
+        return None;
+    };
+    Some(
+        LedgerAdmission::read(path, &commit, &engine)
+            .expect("the committed ledger for the vendored fork"),
+    )
 }
 
 fn games(record: &Value) -> &Vec<Value> {
@@ -120,41 +142,88 @@ fn the_native_probe_answers_every_query_it_models_as_the_pinned_probe_did() {
     });
 }
 
+/// Plays every game with `Routed(native, recorded, ledger)` and returns (decisions, native answers, left to the pinned probe).
+fn routed_run(
+    spec: &ProcessSpec,
+    blockers: &(Vec<String>, Vec<String>),
+    ledger: &LedgerAdmission,
+) -> (usize, u64, u64) {
+    let tables = SeatTables::shared(&root()).expect("the seat tables");
+    let (mut decisions, mut native, mut unadmitted) = (0, 0, 0);
+    for record in records() {
+        for game in games(&record) {
+            let fallback = WireProbe::new(RecordedTransport::new(&record).unwrap());
+            let process = NativeProbeProcess::new(spec.clone(), blockers.clone());
+            let routed = Shared::new(Routed::new(process, fallback, ledger));
+            let played = play_game(&record, tables, game, routed.clone()).expect("a game");
+            assert_eq!(mismatches(game, &played), Vec::<String>::new());
+            decisions += played.len();
+            native += routed.get().counts().native;
+            unadmitted += routed.get().counts().unadmitted;
+        }
+    }
+    (decisions, native, unadmitted)
+}
+
 #[test]
 fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
     let Some((spec, blockers)) = process() else {
         return;
     };
     on_a_worker(move || {
-        let tables = SeatTables::shared(&root()).expect("the seat tables");
-        let ledger = ledger();
-        let (mut decisions, mut native_answers) = (0, 0);
-        for record in records() {
-            for game in games(&record) {
-                let fallback = WireProbe::new(RecordedTransport::new(&record).unwrap());
-                let native = NativeProbeProcess::new(spec.clone(), blockers.clone());
-                let played = match &ledger {
-                    Some(ledger) => {
-                        let routed = Shared::new(Routed::new(native, fallback, ledger));
-                        let played =
-                            play_game(&record, tables, game, routed.clone()).expect("a game");
-                        native_answers += routed.get().counts().native;
-                        played
-                    }
-                    None => {
-                        let routed = Shared::new(Routed::new(native, fallback, AllAdmitted));
-                        let played =
-                            play_game(&record, tables, game, routed.clone()).expect("a game");
-                        native_answers += routed.get().counts().native;
-                        played
-                    }
-                };
-                assert_eq!(mismatches(game, &played), Vec::<String>::new());
-                decisions += played.len();
-            }
-        }
-        eprintln!("routed seat: {decisions} decisions equal, {native_answers} native answers");
-        assert!(native_answers > 0, "no query was answered natively");
+        let Some(ledger) = ledger(&ledger_path()) else {
+            return;
+        };
+        let (decisions, native, unadmitted) = routed_run(&spec, &blockers, &ledger);
+        eprintln!(
+            "routed seat: {decisions} decisions equal, {native} native answers, {unadmitted} routed to the pinned probe by the ledger"
+        );
+        assert!(native > 0, "no query was answered natively");
+        assert!(
+            unadmitted > 0,
+            "the ledger admitted every query: an over-admitting ledger would look like this"
+        );
+    });
+}
+
+#[test]
+fn a_ledger_without_a_query_kind_routes_that_kind_to_the_pinned_probe() {
+    let Some((spec, blockers)) = process() else {
+        return;
+    };
+    on_a_worker(move || {
+        let path = ledger_path();
+        let Some(real) = ledger(&path) else {
+            return;
+        };
+        // plant an unadmitted entity: the real ledger without its `kind:damage` entity admits no damage query
+        let text = fs::read_to_string(&path).expect("the ledger");
+        let planted: String = text
+            .lines()
+            .filter(|l| {
+                !l.starts_with("{\"entity\":{\"admitted\":true,\"counts\":")
+                    || !l.contains("\"id\":\"kind:damage\"")
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(
+            planted.len(),
+            text.len(),
+            "the kind:damage entity line was not found"
+        );
+        let dir = std::env::temp_dir().join(format!("areneon-planted-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("ledger.jsonl");
+        fs::write(&file, planted).expect("the planted ledger");
+        let planted = ledger(&file).expect("a planted ledger");
+        let (_, native_real, unadmitted_real) = routed_run(&spec, &blockers, &real);
+        let (_, native, unadmitted) = routed_run(&spec, &blockers, &planted);
+        assert!(
+            unadmitted > unadmitted_real,
+            "{unadmitted} against {unadmitted_real}"
+        );
+        assert!(native < native_real, "{native} against {native_real}");
+        let _ = fs::remove_dir_all(&dir);
     });
 }
 
@@ -164,20 +233,23 @@ fn the_shadow_hook_finds_no_difference_and_changes_no_choice() {
         return;
     };
     on_a_worker(move || {
+        let Some(ledger) = ledger(&ledger_path()) else {
+            return;
+        };
         let tables = SeatTables::shared(&root()).expect("the seat tables");
         let policy = ShadowPolicy::new("fedc210b07b5ce31", 1_000_000).unwrap();
-        let mut sampled = 0;
+        let (mut sampled, mut native, mut unadmitted) = (0, 0, 0);
         for record in records() {
             for (number, game) in games(&record).iter().enumerate() {
                 let fallback = WireProbe::new(RecordedTransport::new(&record).unwrap());
-                let native = NativeProbeProcess::new(spec.clone(), blockers.clone());
-                let primary = Routed::new(native, fallback, AllAdmitted);
+                let process = NativeProbeProcess::new(spec.clone(), blockers.clone());
+                let primary = Shared::new(Routed::new(process, fallback, &ledger));
                 let reference = WireProbe::new(RecordedTransport::new(&record).unwrap());
                 let (played, report) = play_game_shadowed(
                     &record,
                     tables,
                     game,
-                    (primary, reference),
+                    (primary.clone(), reference),
                     policy.clone(),
                     number as u64,
                 )
@@ -186,8 +258,10 @@ fn the_shadow_hook_finds_no_difference_and_changes_no_choice() {
                 assert_eq!(report.differences, Vec::new());
                 assert_eq!(report.reference_errors, 0);
                 sampled += report.sampled;
+                native += primary.get().counts().native;
+                unadmitted += primary.get().counts().unadmitted;
             }
         }
-        assert!(sampled > 0);
+        assert!(sampled > 0 && native > 0 && unadmitted > 0);
     });
 }

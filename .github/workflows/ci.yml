@@ -384,11 +384,12 @@ jobs:
           export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
           cargo test --locked -p areneon-loop --test damage_aware_observed the_big_stack -- --nocapture
           node packages/team-dataset/scripts/native-seat-admission.ts record --backend-commit "$(git rev-parse HEAD)" --shard 0/1 --decisions 200 --out "$RUNNER_TEMP/smoke.json"
           ARENEON_NATIVE_SEAT_GAMES="$RUNNER_TEMP/smoke.json" cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
-          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --ninjask-commit "$ARENEON_NINJASK_COMMIT" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --ninjask-commit "$ARENEON_NINJASK_COMMIT" --showdown-commit "$ARENEON_SHOWDOWN_COMMIT" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.

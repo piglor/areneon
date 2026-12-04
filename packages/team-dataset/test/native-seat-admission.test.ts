@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { goldenTeamVocabulary, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -7,21 +9,26 @@ import { sha256Jcs, type Json } from "@areneon/differential";
 import { ADMISSION_FLOOR, freshSpec, recordFreshShard, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/native-seat-admission.ts";
 
 const BACKEND = "a".repeat(40);
-const PROBE = "b".repeat(40);
+const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url), "utf8");
+const header = (JSON.parse(LEDGER.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
+const PROBE = header.backend.backend_commit;
+const ENGINE = header.showdown_commit;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 function record(over: Partial<SeatAdmission> = {}): SeatAdmission {
   return {
     schema_version: 1, kind: "native-seat-admission", rule: "admission/1", policy_id: "damage-aware@v3",
     backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: BACKEND, probe_commit: PROBE },
+    ledger_sha256: sha(LEDGER), showdown_commit: ENGINE,
     fresh: seatFresh(BACKEND, "c".repeat(64)), games: 10, decisions: ADMISSION_FLOOR, scored_decisions: 5,
     choice_differences: 0, count_differences: 0, query_sequence_differences: 0, structure_differences: 0, examples: [],
     queries: { compared: 5, abstained: 1, differing: 0, differing_key_hashes: [] },
-    routing: { native: 5, unadmitted: 0, abstained: {} }, shadow: { rate_ppm: 10_000, sampled: 3, equal: 3, differences: 0, reference_errors: 0 },
+    routing: { native: 5, unadmitted: 2, abstained: { "move:x": 1 } }, shadow: { rate_ppm: 10_000, sampled: 3, equal: 3, differences: 0, reference_errors: 0 },
     min_decisions: ADMISSION_FLOOR, admitted: true, ...over,
   };
 }
 const line = (r: SeatAdmission, hash?: string) => `${JSON.stringify({ record: r, record_hash: hash ?? sha256Jcs(r as unknown as Json) })}\n`;
-const expected = { backend_commit: BACKEND, probe_commit: PROBE };
+const expected = { backend_commit: BACKEND, probe_commit: PROBE, showdown_commit: ENGINE, ledger: LEDGER };
 
 describe("the native seat admission record", () => {
   it("is the backend version's own fresh draw", () => {
@@ -37,6 +44,32 @@ describe("the native seat admission record", () => {
     const bad = record({ choice_differences: 1, admitted: false });
     expect(seatDifferences(bad)).toBe(1);
     expect(readSeatAdmission(line(bad), expected).admitted).toBe(false);
+  });
+  it("is not admitted unless the native probe took part", () => {
+    const refused = (over: Partial<SeatAdmission>) => expect(readSeatAdmission(line(record({ ...over, admitted: false })), expected).admitted).toBe(false);
+    refused({ queries: { compared: 0, abstained: 1, differing: 0, differing_key_hashes: [] } });
+    refused({ routing: { native: 0, unadmitted: 2, abstained: { "move:x": 1 } } });
+    refused({ shadow: { rate_ppm: 10_000, sampled: 0, equal: 0, differences: 0, reference_errors: 0 } });
+    // under half answered natively; a probe that never started
+    refused({ routing: { native: 1, unadmitted: 0, abstained: { "move:x": 5 } } });
+    refused({ routing: { native: 500, unadmitted: 0, abstained: { "native:process": 6 } } });
+    // each of them claimed admitted is a wrong verdict
+    expect(() => readSeatAdmission(line(record({ routing: { native: 0, unadmitted: 2, abstained: {} } })), expected)).toThrow(/verdict/);
+    expect(() => readSeatAdmission(line(record({ shadow: { rate_ppm: 10_000, sampled: 0, equal: 0, differences: 0, reference_errors: 0 } })), expected)).toThrow(/verdict/);
+    expect(() => readSeatAdmission(line(record({ queries: { compared: 0, abstained: 0, differing: 0, differing_key_hashes: [] } })), expected)).toThrow(/verdict/);
+    // exactly at the shares: half answered, 1% failures
+    expect(readSeatAdmission(line(record({ routing: { native: 5, unadmitted: 0, abstained: { "move:x": 5 } } })), expected).admitted).toBe(true);
+    expect(readSeatAdmission(line(record({ routing: { native: 990, unadmitted: 0, abstained: { "native:process": 10 } } })), expected).admitted).toBe(true);
+  });
+  it("binds the ledger it was made under, and the ledger must verify", () => {
+    expect(() => readSeatAdmission(line(record()), { ...expected, ledger: `${LEDGER}\n` })).toThrow(/another ledger/);
+    expect(() => readSeatAdmission(line(record()), { ...expected, showdown_commit: "9".repeat(40) })).toThrow(/version/);
+    // a doctored ledger (an entity's admitted flag flipped) with a record made under it
+    const doctored = LEDGER.replace('{"entity":{"admitted":true,', '{"entity":{"admitted":false,');
+    expect(doctored).not.toBe(LEDGER);
+    expect(() => readSeatAdmission(line(record({ ledger_sha256: sha(doctored) })), { ...expected, ledger: doctored })).toThrow(/does not verify/);
+    // a ledger for another pinned engine
+    expect(() => readSeatAdmission(line(record({ showdown_commit: "9".repeat(40) })), { ...expected, showdown_commit: "9".repeat(40) })).toThrow(/does not verify/);
   });
   it("refuses a changed hash, another version, another fresh draw, another rule, and many lines", () => {
     expect(() => readSeatAdmission(line(record(), "0".repeat(64)), expected)).toThrow(/hash/);
@@ -54,7 +87,7 @@ describe("the fresh corpus", () => {
   const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
-  const options = { engine, vocabulary: goldenTeamVocabulary(engine), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: BACKEND, decisions: 5, max_turns: 100 };
+  const options = { engine, vocabulary: goldenTeamVocabulary(), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: BACKEND, decisions: 5, max_turns: 100 };
 
   it("is a function of the backend version and the pool alone", () => {
     const seed = seatFresh(BACKEND, seatPoolHash(pool)).seed;

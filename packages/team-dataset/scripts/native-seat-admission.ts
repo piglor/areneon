@@ -4,7 +4,7 @@
 //   node packages/team-dataset/scripts/native-seat-admission.ts record --backend-commit SHA --shard K/S --decisions N --out SHARD.json
 //       one shard of the fresh corpus: battles K, K+S, ... of the backend version's fresh draw, played by the TypeScript damage-aware@v3
 //       actor, until the shard holds N decisions; the shard holds every probe answer and legality outcome the actor met.
-//   node packages/team-dataset/scripts/native-seat-admission.ts verify --backend-commit SHA --probe-commit SHA --record RECORD.json
+//   node packages/team-dataset/scripts/native-seat-admission.ts verify --backend-commit SHA --probe-commit SHA --showdown-commit SHA --ledger LEDGER.jsonl --record RECORD.json
 //       read the Rust example's record (`native_seat_admission`): hash, backend version, fresh draw, verdict; exit 1 unless admitted.
 import { readFileSync, writeFileSync } from "node:fs";
 import { jcs, type Json, loadEngine, loadRulesSnapshot, goldenTeamVocabulary } from "@areneon/showdown-bridge";
@@ -31,11 +31,11 @@ if (args[0] === "record") {
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
   const [index, of] = flag("shard").split("/").map(Number) as [number, number];
-  const shard = await recordFreshShard({ engine, vocabulary: goldenTeamVocabulary(engine), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: flag("backend-commit"), shard: { index, of }, decisions: Number(flag("decisions")), max_turns: 100 });
+  const shard = await recordFreshShard({ engine, vocabulary: goldenTeamVocabulary(), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: flag("backend-commit"), shard: { index, of }, decisions: Number(flag("decisions")), max_turns: 100 });
   writeFileSync(flag("out"), `${jcs(shard as unknown as Json)}\n`);
   console.error(`shard ${index}/${of}: ${shard.games.length} games`);
 } else if (args[0] === "verify") {
-  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit") });
+  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit"), showdown_commit: flag("showdown-commit"), ledger: readFileSync(flag("ledger"), "utf8") });
   console.log(`decisions ${r.decisions} (floor ${ADMISSION_FLOOR}), differences ${seatDifferences(r)}, admitted ${r.admitted}`);
   process.exit(r.admitted ? 0 : 1);
 } else {

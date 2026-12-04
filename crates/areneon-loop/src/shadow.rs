@@ -125,26 +125,32 @@ pub struct ShadowReport {
     pub differences: Vec<Difference>,
 }
 
-/// One game's seat with its shadow.
-pub struct ShadowedSeat<'t, P, R> {
+/// One game's seat with its shadow. The reference seat has its own legality cache and verdict source, so nothing the primary
+/// memoised can reach it (and the reverse): the two answer from the same channel and nothing else they share.
+pub struct ShadowedSeat<'t, 's, P, R> {
     primary: DamageAwareSeat<'t, P>,
     reference: DamageAwareSeat<'t, R>,
+    reference_cache: LegalityCache,
+    reference_source: Box<dyn Source + 's>,
     policy: ShadowPolicy,
     game: u64,
     report: ShadowReport,
 }
 
-impl<'t, P: Probe, R: Probe> ShadowedSeat<'t, P, R> {
+impl<'t, 's, P: Probe, R: Probe> ShadowedSeat<'t, 's, P, R> {
     #[must_use]
     pub fn new(
         primary: DamageAwareSeat<'t, P>,
         reference: DamageAwareSeat<'t, R>,
+        reference_backing: (LegalityCache, Box<dyn Source + 's>),
         policy: ShadowPolicy,
         game: u64,
     ) -> Self {
         Self {
             primary,
             reference,
+            reference_cache: reference_backing.0,
+            reference_source: reference_backing.1,
             policy,
             game,
             report: ShadowReport {
@@ -190,10 +196,14 @@ impl<'t, P: Probe, R: Probe> ShadowedSeat<'t, P, R> {
         self.report.decisions += 1;
         if self.policy.sampled(self.game, request_seq) {
             self.report.sampled += 1;
-            match self
-                .reference
-                .decide(channel, upto, choices, pending, cache, source)
-            {
+            match self.reference.decide(
+                channel,
+                upto,
+                choices,
+                pending,
+                &mut self.reference_cache,
+                &mut *self.reference_source,
+            ) {
                 Ok(reference) if reference == played => self.report.equal += 1,
                 Ok(reference) => self.report.differences.push(Difference {
                     game: self.game,

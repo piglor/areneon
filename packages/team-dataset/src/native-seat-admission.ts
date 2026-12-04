@@ -7,7 +7,8 @@
 // (`recordFreshShard`), and the Rust example `native_seat_admission` replays them through the native seat and writes the record this
 // module reads (`readSeatAdmission`). The backend version is the areneon commit of the code under test and the vendored fork's commit
 // the native probe is built from: a new commit is a new corpus, never a reused one.
-import { freshCorpusId, freshSeed, sha256Jcs, type Json } from "@areneon/differential";
+import { createHash } from "node:crypto";
+import { freshCorpusId, freshSeed, readAdmissionLines, sha256Jcs, type Json } from "@areneon/differential";
 import {
   type DamageAwareConfig,
   type Engine,
@@ -32,6 +33,10 @@ export const NATIVE_SEAT_FORMAT = 1;
 /** The least number of fresh decisions an admission needs (ADR-031 `admission/1`'s item floor for a battle-level backend). */
 export const ADMISSION_FLOOR = 200_000;
 export const SEAT_RULE = "admission/1";
+/** The native probe must have answered at least this share (ppm) of the queries it was asked, the rest abstaining at the layer. */
+export const MIN_NATIVE_SHARE_PPM = 500_000;
+/** A probe that never started or died is at most this share (ppm) of those queries. */
+export const MAX_PROCESS_FAILURE_PPM = 10_000;
 
 export class SeatAdmissionError extends Error {
   override name = "SeatAdmissionError";
@@ -114,6 +119,9 @@ export interface SeatAdmission {
   rule: typeof SEAT_RULE;
   policy_id: "damage-aware@v3";
   backend: { kind: typeof NATIVE_SEAT_KIND; backend_format: number; backend_commit: string; probe_commit: string };
+  /** SHA-256 of the bytes of the ledger the run routed by (the verifier reads that ledger in full). */
+  ledger_sha256: string;
+  showdown_commit: string;
   fresh: ReturnType<typeof seatFresh>;
   games: number;
   decisions: number;
@@ -133,24 +141,46 @@ export interface SeatAdmission {
 /** Total differences of every kind: an admission has none. */
 export const seatDifferences = (r: SeatAdmission): number => r.choice_differences + r.count_differences + r.query_sequence_differences + r.structure_differences + r.queries.differing + r.shadow.differences;
 
+/** Whether the native probe took part: it answered, was compared, was shadowed, mostly answered what it was asked and mostly started. */
+export function nativeParticipated(r: SeatAdmission): boolean {
+  const abstained = Object.values(r.routing.abstained).reduce((n, v) => n + v, 0);
+  const attempted = r.routing.native + abstained;
+  const failures = r.routing.abstained["native:process"] ?? 0;
+  return (
+    r.queries.compared > 0 &&
+    r.routing.native > 0 &&
+    r.shadow.sampled > 0 &&
+    BigInt(r.routing.native) * 1_000_000n >= BigInt(attempted) * BigInt(MIN_NATIVE_SHARE_PPM) &&
+    BigInt(failures) * 1_000_000n <= BigInt(attempted) * BigInt(MAX_PROCESS_FAILURE_PPM)
+  );
+}
+
 /**
  * Read the admission record of a backend version: the line is `{record, record_hash}`, the hash is the SHA-256 of the record's
- * canonical JSON, the fresh corpus is the version's own, and `admitted` is what the floors say (zero differences of any kind, at least
- * `ADMISSION_FLOOR` decisions). The record's `min_decisions` may be lower than the floor (a smoke run) but then it is not admitted.
+ * canonical JSON, the fresh corpus is the version's own, the ledger the run routed by is the file given (`ledger`: its bytes hash to
+ * `ledger_sha256`, and it is read in full as a `BackendAdmission` of the vendored fork's commit and the pinned engine, so a doctored
+ * ledger is refused), and `admitted` is what the floors say: zero differences of any kind, at least `ADMISSION_FLOOR` decisions, and
+ * evidence that the native probe took part (`nativeParticipated`). The record's `min_decisions` may be lower than the floor (a smoke
+ * run) but then it is not admitted.
  */
-export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string }): SeatAdmission {
+export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string; showdown_commit: string; ledger: string }): SeatAdmission {
   const lines = text.split("\n").filter((line) => line !== "");
   if (lines.length !== 1) throw new SeatAdmissionError("an admission record is one line");
   const wrapped = JSON.parse(lines[0] as string) as { record: SeatAdmission; record_hash: string };
   const r = wrapped.record;
   if (sha256Jcs(r as unknown as Json) !== wrapped.record_hash) throw new SeatAdmissionError("the record does not match its hash");
   if (r.rule !== SEAT_RULE || r.policy_id !== "damage-aware@v3" || r.backend.kind !== NATIVE_SEAT_KIND || r.backend.backend_format !== NATIVE_SEAT_FORMAT) throw new SeatAdmissionError("the record is of another backend or rule");
-  if (r.backend.backend_commit !== expected.backend_commit || r.backend.probe_commit !== expected.probe_commit) throw new SeatAdmissionError("the record is of another backend version");
+  if (r.backend.backend_commit !== expected.backend_commit || r.backend.probe_commit !== expected.probe_commit || r.showdown_commit !== expected.showdown_commit) throw new SeatAdmissionError("the record is of another backend version");
+  if (createHash("sha256").update(expected.ledger).digest("hex") !== r.ledger_sha256) throw new SeatAdmissionError("the record was made under another ledger");
+  try {
+    readAdmissionLines(expected.ledger, { showdown_commit: expected.showdown_commit });
+  } catch (error) {
+    throw new SeatAdmissionError(`the ledger does not verify: ${(error as Error).message}`);
+  }
   const fresh = seatFresh(expected.backend_commit, r.fresh.pool_hash);
   if (r.fresh.seed !== fresh.seed || r.fresh.corpus_id !== fresh.corpus_id || r.fresh.purpose !== fresh.purpose) throw new SeatAdmissionError("the fresh corpus is not the backend version's fresh draw");
   if (r.queries.compared < 0 || r.decisions < 0) throw new SeatAdmissionError("negative counts");
-  const admitted = seatDifferences(r) === 0 && r.decisions >= ADMISSION_FLOOR && r.min_decisions >= ADMISSION_FLOOR;
+  const admitted = seatDifferences(r) === 0 && r.decisions >= ADMISSION_FLOOR && r.min_decisions >= ADMISSION_FLOOR && nativeParticipated(r);
   if (r.admitted !== admitted) throw new SeatAdmissionError("the record's verdict is not what its counts say");
   return r;
 }
-

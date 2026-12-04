@@ -4,7 +4,7 @@
 //! cargo run --release --locked -p areneon-loop --example native_seat_admission -- \
 //!   --games SHARD0.json,SHARD1.json,... --bin $ARENEON_NINJASK_PROBE --dex $ARENEON_NINJASK_DATA/format/<format>.json \
 //!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.jsonl \
-//!   --ninjask-commit <gitlink sha> --backend-commit <areneon sha of the code under test> --out RECORD.json \
+//!   --ninjask-commit <gitlink sha> --showdown-commit <pinned engine sha> --backend-commit <areneon sha of the code under test> --out RECORD.json \
 //!   [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
 //! ```
 //!
@@ -19,8 +19,12 @@
 //! 2. the per-query comparison: every admitted query the record holds is asked of the native probe and the answers are compared with
 //!    the pinned probe's.
 //!
-//! The result is one JSON line `{record, record_hash}` (`record_hash` is SHA-256 of the record's canonical JSON). The run is admitted
-//! only with zero differences of any kind and at least `--min-decisions` decisions. The exit code is 1 on any difference (a smoke
+//! The result is one JSON line `{record, record_hash}` (`record_hash` is SHA-256 of the record's canonical JSON); the record names the
+//! ledger it was made under by the SHA-256 of its bytes (`ledger_sha256`; the ledger itself is checked on reading: its commit, the
+//! pinned engine, its evidence floor and every entity's flag recomputed from its counts). The run is admitted only with zero differences
+//! of any kind, at least `--min-decisions` decisions, and evidence that the native probe took part: queries compared, queries answered
+//! natively and decisions shadowed all above zero, at least half of the queries the ledger admitted answered natively (the rest
+//! abstained at the layer) and `native:process` abstentions (the probe never started or died) under 1% of them. The exit code is 1 on any difference (a smoke
 //! run with fewer decisions than the floor is "not admitted" and still exits 0).
 
 #![allow(clippy::pedantic)]
@@ -32,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use areneon_loop::native_port::Routed;
 use areneon_loop::native_probe::{
-    Gated, LedgerAdmission, NativeProbeProcess, ProcessSpec, read_ko_blockers,
+    Gated, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::replay::{
@@ -43,6 +47,11 @@ use areneon_loop::wire::WireProbe;
 use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+/// The native probe must answer at least this share (parts per million) of the queries it was asked, the rest abstaining.
+const MIN_NATIVE_SHARE_PPM: u64 = 500_000;
+/// A probe that never started or died is at most this share of those queries.
+const MAX_PROCESS_FAILURE_PPM: u64 = 10_000;
 
 fn flags() -> Result<BTreeMap<String, String>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -130,11 +139,17 @@ fn run() -> Result<ExitCode, String> {
         prefix: Vec::new(),
         dex: PathBuf::from(flag("dex")?),
         timeout: Duration::from_secs(120),
+        start: START_TIMEOUT,
     };
     let blockers = read_ko_blockers(Path::new(flag("mechanics")?))?;
     let ninjask_commit = flag("ninjask-commit")?.clone();
     let backend_commit = flag("backend-commit")?.clone();
-    let ledger = LedgerAdmission::read(Path::new(flag("ledger")?), &ninjask_commit)?;
+    let showdown_commit = flag("showdown-commit")?.clone();
+    let ledger = LedgerAdmission::read(
+        Path::new(flag("ledger")?),
+        &ninjask_commit,
+        &showdown_commit,
+    )?;
     let shadow_ppm = number("shadow-ppm", 10_000)?;
     let min_decisions = number("min-decisions", 200_000)?;
     let tables = SeatTables::shared(&root).map_err(|e| e.to_string())?;
@@ -201,7 +216,21 @@ fn run() -> Result<ExitCode, String> {
         );
     }
     let differences = totals.differences();
-    let admitted = differences == 0 && totals.decisions >= min_decisions && fresh.is_object();
+    let attempted: u64 = totals.native + totals.routed_abstained.values().sum::<u64>();
+    let process_failures = totals
+        .routed_abstained
+        .get("native:process")
+        .copied()
+        .unwrap_or(0);
+    let participated = totals.compared > 0
+        && totals.native > 0
+        && totals.sampled > 0
+        && u128::from(totals.native) * 1_000_000
+            >= u128::from(attempted) * u128::from(MIN_NATIVE_SHARE_PPM)
+        && u128::from(process_failures) * 1_000_000
+            <= u128::from(attempted) * u128::from(MAX_PROCESS_FAILURE_PPM);
+    let admitted =
+        differences == 0 && totals.decisions >= min_decisions && fresh.is_object() && participated;
     let record = json!({
         "schema_version": 1,
         "kind": "native-seat-admission",
@@ -213,6 +242,8 @@ fn run() -> Result<ExitCode, String> {
             "backend_commit": backend_commit,
             "probe_commit": ninjask_commit,
         },
+        "ledger_sha256": ledger.sha256(),
+        "showdown_commit": showdown_commit,
         "fresh": fresh,
         "games": totals.games,
         "decisions": totals.decisions,
