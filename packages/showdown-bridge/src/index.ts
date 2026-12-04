@@ -877,3 +877,6 @@ export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeEr
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
 export { exportFormTable, FORM_TABLE_FILE, type FormTable, FormTableError, readFormTable } from "./form-table.ts";
 export { type GamePlan, type GenerationOptions, type GenerationResult, type NativePlay, type NativeTools, type PlayedEntry, trainingTeamPool, type TrainingPool, writeGeneration } from "./league-generation.ts";
+// The pinned probe as a line service and the games recorder behind the native damage-aware seat's equality tests and admission (ADR-032 L4b-2b-ii, #1588).
+export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, replyTo, serveLine, slimReply } from "./probe-service.ts";
+export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";

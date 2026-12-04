@@ -10,6 +10,8 @@
 #![allow(clippy::pedantic)]
 
 use std::fmt;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use areneon_observe::jcs::{JcsError, canonicalize};
 use serde_json::{Value, json};
@@ -45,6 +47,70 @@ fn state(field: &Field) -> Value {
         "trick_room": field.trick_room,
         "sides": [side(&field.sides[0]), side(&field.sides[1])],
     })
+}
+
+fn fighter_of(value: &Value) -> Option<Fighter> {
+    let boost = |name: &str| value["boosts"][name].as_i64();
+    Some(Fighter {
+        paste: value["set"].as_str()?.to_string(),
+        hp: value["hp"].as_i64(),
+        status: value["status"].as_str().map(str::to_string),
+        boosts: [
+            boost("atk")?,
+            boost("def")?,
+            boost("spa")?,
+            boost("spd")?,
+            boost("spe")?,
+        ],
+        mega: value["mega"].as_bool()?,
+    })
+}
+
+fn field_of(value: &Value) -> Option<Field> {
+    let side = |value: &Value| -> Option<[bool; 4]> {
+        Some([
+            value["aurora_veil"].as_bool()?,
+            value["light_screen"].as_bool()?,
+            value["reflect"].as_bool()?,
+            value["tailwind"].as_bool()?,
+        ])
+    };
+    let sides = value["sides"].as_array()?;
+    Some(Field {
+        weather: value["weather"].as_str().map(str::to_string),
+        terrain: value["terrain"].as_str().map(str::to_string),
+        trick_room: value["trick_room"].as_bool()?,
+        sides: [side(sides.first()?)?, side(sides.get(1)?)?],
+    })
+}
+
+/// The inverse of [`query_value`]: the query a `MechanicsQuery.query` object states, `None` for any other shape (a history block, a
+/// kind the baseline never asks).
+#[must_use]
+pub fn query_from_value(value: &Value) -> Option<ProbeQuery> {
+    match value["kind"].as_str()? {
+        "stats" => Some(ProbeQuery::Stats {
+            set: value["set"].as_str()?.to_string(),
+        }),
+        "damage" => Some(ProbeQuery::Damage {
+            attacker: fighter_of(&value["attacker"])?,
+            defender: fighter_of(&value["defender"])?,
+            mv: value["move"].as_str()?.to_string(),
+            field: field_of(&value["state"])?,
+        }),
+        "speed_order" => {
+            let (sides, actions) = (value["sides"].as_array()?, value["actions"].as_array()?);
+            Some(ProbeQuery::Speed {
+                own: fighter_of(sides.first()?.as_array()?.first()?)?,
+                foe: fighter_of(sides.get(1)?.as_array()?.first()?)?,
+                own_move: actions.first()?["move"].as_str()?.to_string(),
+                own_mega: actions.first()?["mega"].as_bool()?,
+                foe_move: actions.get(1)?["move"].as_str()?.to_string(),
+                field: field_of(&value["state"])?,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The `query` object of the mechanics query the TypeScript actor builds for `query` (no history block: the baseline declares none).
@@ -197,6 +263,66 @@ pub trait Transport {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError>;
 }
 
+/// A [`Transport`] over a child process that answers each line of JSON on its standard input with one line of JSON on its standard
+/// output: the pinned TypeScript probe as a service (`packages/showdown-bridge/scripts/probe-service.ts`). A child that ends or
+/// answers something that is not JSON stops the run (`TransportError`), never a guess.
+#[derive(Debug)]
+pub struct LineTransport {
+    child: Child,
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+}
+
+impl LineTransport {
+    /// Start `program` with `args`.
+    ///
+    /// # Errors
+    /// The program could not start.
+    pub fn spawn(program: &str, args: &[String]) -> Result<Self, TransportError> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| TransportError(format!("the service could not start: {e}")))?;
+        let to = child.stdin.take();
+        let from = child.stdout.take();
+        match (to, from) {
+            (Some(to), Some(from)) => Ok(Self {
+                child,
+                to,
+                from: BufReader::new(from),
+            }),
+            _ => Err(TransportError("the service has no pipes".to_string())),
+        }
+    }
+}
+
+impl Transport for LineTransport {
+    fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+        let broke = |e: std::io::Error| TransportError(format!("the service's pipe broke: {e}"));
+        let mut line = serde_json::to_string(query).map_err(|e| TransportError(e.to_string()))?;
+        line.push('\n');
+        self.to.write_all(line.as_bytes()).map_err(broke)?;
+        self.to.flush().map_err(broke)?;
+        let mut answer = String::new();
+        if self.from.read_line(&mut answer).map_err(broke)? == 0 {
+            return Err(TransportError("the service ended".to_string()));
+        }
+        serde_json::from_str(&answer).map_err(|_| {
+            TransportError("the service answered something that is not JSON".to_string())
+        })
+    }
+}
+
+impl Drop for LineTransport {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// The [`Probe`] over a [`Transport`].
 #[derive(Debug)]
 pub struct WireProbe<T> {
@@ -247,6 +373,69 @@ mod tests {
             trick_room: true,
             sides: [[true, false, false, true], [false, true, true, false]],
         }
+    }
+
+    #[test]
+    fn a_query_object_reads_back_to_its_query() {
+        let queries = [
+            ProbeQuery::Stats {
+                set: "A".to_string(),
+            },
+            ProbeQuery::Damage {
+                attacker: fighter("A"),
+                defender: Fighter {
+                    hp: None,
+                    status: None,
+                    mega: false,
+                    ..fighter("B")
+                },
+                mv: "hex".to_string(),
+                field: field(),
+            },
+            ProbeQuery::Speed {
+                own: fighter("A"),
+                foe: fighter("B"),
+                own_move: "aquatail".to_string(),
+                own_mega: true,
+                foe_move: "facade".to_string(),
+                field: field(),
+            },
+        ];
+        for query in queries {
+            assert_eq!(query_from_value(&query_value(&query)), Some(query));
+        }
+        // another kind, a missing field, a short side list
+        assert_eq!(query_from_value(&json!({"kind": "move_outcome"})), None);
+        assert_eq!(query_from_value(&json!({})), None);
+        let ProbeQuery::Damage { .. } = query_from_value(&query_value(&ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("B"),
+            mv: "m".to_string(),
+            field: field(),
+        }))
+        .unwrap() else {
+            unreachable!()
+        };
+        let mut damaged = query_value(&ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("B"),
+            mv: "m".to_string(),
+            field: field(),
+        });
+        damaged["state"]["sides"] = json!([{}]);
+        assert_eq!(query_from_value(&damaged), None);
+        damaged["attacker"]["boosts"] = json!({});
+        assert_eq!(query_from_value(&damaged), None);
+        let mut speed = query_value(&ProbeQuery::Speed {
+            own: fighter("A"),
+            foe: fighter("B"),
+            own_move: "m".to_string(),
+            own_mega: false,
+            foe_move: "n".to_string(),
+            field: field(),
+        });
+        speed["sides"] = json!([[]]);
+        assert_eq!(query_from_value(&speed), None);
     }
 
     #[test]
@@ -410,5 +599,24 @@ mod tests {
             TransportError("x".to_string()).to_string(),
             "probe transport: x"
         );
+    }
+
+    #[test]
+    fn a_line_service_answers_line_by_line() {
+        // `cat` answers each line with itself
+        let mut echo = LineTransport::spawn("cat", &[]).unwrap();
+        let query = json!({"kind": "stats", "set": "A"});
+        assert_eq!(echo.call(&query).unwrap(), query);
+        assert_eq!(
+            echo.call(&json!({"kind": "x"})).unwrap(),
+            json!({"kind": "x"})
+        );
+        // one that ends, one that answers something else, one that is not there
+        let mut ended = LineTransport::spawn("sh", &["-c".into(), "exit 0".into()]).unwrap();
+        assert!(ended.call(&query).is_err());
+        let mut odd =
+            LineTransport::spawn("sh", &["-c".into(), "read x; echo nope".into()]).unwrap();
+        assert!(odd.call(&query).is_err());
+        assert!(LineTransport::spawn("/nonexistent/service", &[]).is_err());
     }
 }

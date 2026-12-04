@@ -373,6 +373,23 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           test -x "$ARENEON_NINJASK_PROBE"
           pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts
+      - name: native damage-aware seat with the real native probe (ADR-032 L4b-2b-ii; the built process is required)
+        # The seat plays the committed games and a fresh smoke of about 200 decisions (the TypeScript actor over the pinned probe is
+        # the oracle); choices, the nine counts, the queries asked and every admitted probe answer must equal. The 200,000-decision
+        # admission is run offline (docs/architecture/native-loop.md), never here.
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
+          cargo test --locked -p areneon-loop --test damage_aware_observed the_big_stack -- --nocapture
+          node packages/team-dataset/scripts/differential-native-seat.ts record --backend-commit "$(git rev-parse HEAD)" --shard 0/1 --decisions 200 --out "$RUNNER_TEMP/smoke.json"
+          ARENEON_NATIVE_SEAT_GAMES="$RUNNER_TEMP/smoke.json" cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --ninjask-commit "$ARENEON_NINJASK_COMMIT" --showdown-commit "$ARENEON_SHOWDOWN_COMMIT" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.
