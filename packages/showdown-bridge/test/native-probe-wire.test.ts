@@ -30,9 +30,10 @@ describe("the native probe's wire form", () => {
     expect(wireQuery({ kind: "stats", set: "x" }, [3])).toEqual({ kind: "stats", set: 3 });
   });
 
-  it("does not send a move outcome", () => {
-    const outcome = { kind: "move_outcome" } as unknown as MechanicsQuery["query"];
-    expect(wireQuery(outcome, [])).toBeNull();
+  it("sends a move outcome with its history resolved, never as a history block", () => {
+    const outcome = { kind: "move_outcome", sides: [[], []], actions: [], asked: 0, target: { side: 1, position: 0 }, state: {} } as unknown as MechanicsQuery["query"];
+    expect(wireQuery(outcome, [])).toMatchObject({ kind: "move_outcome", asked: 0 });
+    expect(wireQuery(outcome, [], { sides: [], battle: {} } as never)).toHaveProperty("history");
     expect(hasHistory(outcome)).toBe(false);
   });
 
