@@ -1,0 +1,193 @@
+//! The native `damage-aware@v3` seat with the REAL native probe against the TypeScript actor (ADR-032 L4b-2b-ii, #1588).
+//!
+//! The games record (`fixtures/loop/damage-aware-v3/games.json`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
+//! list of fresh records from `packages/team-dataset/scripts/native-seat-admission.ts record`) holds seeded battles played by the
+//! TypeScript actor with the pinned probe. Here the same decisions are made by the native seat whose probe is `Routed`: the fork's
+//! `ninjask-probe` process where the ledger admits a query and it models it, the recorded answers of the pinned probe for the rest.
+//!
+//! * every probe query the two probes both answer gives equal answers (`Cross`: the per-query differential);
+//! * choices, the nine counts and the queries asked equal the TypeScript actor's at every request;
+//! * the shadow hook (`ShadowedSeat`) at 100% finds no difference and never changes a choice.
+//!
+//! The probe process comes from `ARENEON_NINJASK_PROBE` (the binary) and `ARENEON_NINJASK_DATA` (the directory `make ninjask`
+//! writes); without them the tests skip, and with `ARENEON_REQUIRE_NINJASK=1` (the `ninjask` CI job) they fail instead.
+//! `ARENEON_NINJASK_COMMIT` names the fork commit whose ledger admits the content (the gitlink); without it every query is admitted.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use areneon_loop::native_port::{AllAdmitted, Routed};
+use areneon_loop::native_probe::{
+    LedgerAdmission, NativeProbeProcess, ProcessSpec, read_ko_blockers,
+};
+use areneon_loop::observed::SeatTables;
+use areneon_loop::replay::{
+    Cross, RecordedTransport, Shared, mismatches, play_game, play_game_shadowed, read_games,
+};
+use areneon_loop::shadow::ShadowPolicy;
+use areneon_loop::wire::WireProbe;
+use serde_json::Value;
+
+const FORMAT: &str = "gen9championsvgc2026regmc";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
+fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(body)
+        .expect("a worker thread")
+        .join()
+        .expect("the test body passed");
+}
+
+fn records() -> Vec<Value> {
+    let files = std::env::var("ARENEON_NATIVE_SEAT_GAMES").unwrap_or_default();
+    let paths: Vec<PathBuf> = if files.is_empty() {
+        vec![root().join("fixtures/loop/damage-aware-v3/games.json")]
+    } else {
+        files.split(',').map(PathBuf::from).collect()
+    };
+    paths
+        .iter()
+        .map(|path| read_games(path).expect("a games record"))
+        .collect()
+}
+
+/// The probe process, or `None` where there is none (a skip) and none is required.
+fn process() -> Option<(ProcessSpec, (Vec<String>, Vec<String>))> {
+    let (bin, data) = (
+        std::env::var("ARENEON_NINJASK_PROBE"),
+        std::env::var("ARENEON_NINJASK_DATA"),
+    );
+    let (Ok(bin), Ok(data)) = (bin, data) else {
+        assert!(
+            std::env::var("ARENEON_REQUIRE_NINJASK").as_deref() != Ok("1"),
+            "the native probe process is required here (ARENEON_NINJASK_PROBE, ARENEON_NINJASK_DATA)"
+        );
+        eprintln!("skipped: no native probe process");
+        return None;
+    };
+    let spec = ProcessSpec {
+        bin: PathBuf::from(bin),
+        prefix: Vec::new(),
+        dex: PathBuf::from(data).join(format!("format/{FORMAT}.json")),
+        timeout: Duration::from_secs(120),
+    };
+    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{FORMAT}.json")))
+        .expect("the mechanics config's ko blockers");
+    Some((spec, blockers))
+}
+
+fn ledger() -> Option<LedgerAdmission> {
+    let commit = std::env::var("ARENEON_NINJASK_COMMIT").ok()?;
+    let path = root().join(format!(
+        "config/backends/{FORMAT}.native-probe.admission.jsonl"
+    ));
+    Some(LedgerAdmission::read(&path, &commit).expect("the committed ledger for the vendored fork"))
+}
+
+fn games(record: &Value) -> &Vec<Value> {
+    record["games"].as_array().expect("games")
+}
+
+#[test]
+fn the_native_probe_answers_every_query_it_models_as_the_pinned_probe_did() {
+    let Some((spec, blockers)) = process() else {
+        return;
+    };
+    on_a_worker(move || {
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
+        let (mut checked, mut abstained) = (0, 0);
+        for record in records() {
+            for game in games(&record) {
+                let reference = WireProbe::new(RecordedTransport::new(&record).unwrap());
+                let native = NativeProbeProcess::new(spec.clone(), blockers.clone());
+                let cross = Shared::new(Cross::new(native, reference));
+                let played = play_game(&record, tables, game, cross.clone()).expect("a game");
+                let cross = cross.get();
+                assert_eq!(cross.differences, Vec::<String>::new());
+                assert_eq!(mismatches(game, &played), Vec::<String>::new());
+                checked += cross.checked;
+                abstained += cross.abstained;
+            }
+        }
+        eprintln!("native probe: {checked} queries compared, {abstained} left to the pinned probe");
+        assert!(checked > 0, "the native probe answered nothing");
+    });
+}
+
+#[test]
+fn the_routed_seat_gives_every_choice_and_count_of_the_typescript_actor() {
+    let Some((spec, blockers)) = process() else {
+        return;
+    };
+    on_a_worker(move || {
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
+        let ledger = ledger();
+        let (mut decisions, mut native_answers) = (0, 0);
+        for record in records() {
+            for game in games(&record) {
+                let fallback = WireProbe::new(RecordedTransport::new(&record).unwrap());
+                let native = NativeProbeProcess::new(spec.clone(), blockers.clone());
+                let played = match &ledger {
+                    Some(ledger) => {
+                        let routed = Shared::new(Routed::new(native, fallback, ledger));
+                        let played =
+                            play_game(&record, tables, game, routed.clone()).expect("a game");
+                        native_answers += routed.get().counts().native;
+                        played
+                    }
+                    None => {
+                        let routed = Shared::new(Routed::new(native, fallback, AllAdmitted));
+                        let played =
+                            play_game(&record, tables, game, routed.clone()).expect("a game");
+                        native_answers += routed.get().counts().native;
+                        played
+                    }
+                };
+                assert_eq!(mismatches(game, &played), Vec::<String>::new());
+                decisions += played.len();
+            }
+        }
+        eprintln!("routed seat: {decisions} decisions equal, {native_answers} native answers");
+        assert!(native_answers > 0, "no query was answered natively");
+    });
+}
+
+#[test]
+fn the_shadow_hook_finds_no_difference_and_changes_no_choice() {
+    let Some((spec, blockers)) = process() else {
+        return;
+    };
+    on_a_worker(move || {
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
+        let policy = ShadowPolicy::new("fedc210b07b5ce31", 1_000_000).unwrap();
+        let mut sampled = 0;
+        for record in records() {
+            for (number, game) in games(&record).iter().enumerate() {
+                let fallback = WireProbe::new(RecordedTransport::new(&record).unwrap());
+                let native = NativeProbeProcess::new(spec.clone(), blockers.clone());
+                let primary = Routed::new(native, fallback, AllAdmitted);
+                let reference = WireProbe::new(RecordedTransport::new(&record).unwrap());
+                let (played, report) = play_game_shadowed(
+                    &record,
+                    tables,
+                    game,
+                    (primary, reference),
+                    policy.clone(),
+                    number as u64,
+                )
+                .expect("a shadowed game");
+                assert_eq!(mismatches(game, &played), Vec::<String>::new());
+                assert_eq!(report.differences, Vec::new());
+                assert_eq!(report.reference_errors, 0);
+                sampled += report.sampled;
+            }
+        }
+        assert!(sampled > 0);
+    });
+}

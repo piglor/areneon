@@ -10,6 +10,8 @@
 #![allow(clippy::pedantic)]
 
 use std::fmt;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use areneon_observe::jcs::{JcsError, canonicalize};
 use serde_json::{Value, json};
@@ -195,6 +197,66 @@ pub trait Transport {
     /// # Errors
     /// The transport cannot answer: the run stops, nothing is guessed.
     fn call(&mut self, query: &Value) -> Result<Value, TransportError>;
+}
+
+/// A [`Transport`] over a child process that answers each line of JSON on its standard input with one line of JSON on its standard
+/// output: the pinned TypeScript probe as a service (`packages/showdown-bridge/scripts/probe-service.ts`). A child that ends or
+/// answers something that is not JSON stops the run (`TransportError`), never a guess.
+#[derive(Debug)]
+pub struct LineTransport {
+    child: Child,
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+}
+
+impl LineTransport {
+    /// Start `program` with `args`.
+    ///
+    /// # Errors
+    /// The program could not start.
+    pub fn spawn(program: &str, args: &[String]) -> Result<Self, TransportError> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| TransportError(format!("the service could not start: {e}")))?;
+        let to = child.stdin.take();
+        let from = child.stdout.take();
+        match (to, from) {
+            (Some(to), Some(from)) => Ok(Self {
+                child,
+                to,
+                from: BufReader::new(from),
+            }),
+            _ => Err(TransportError("the service has no pipes".to_string())),
+        }
+    }
+}
+
+impl Transport for LineTransport {
+    fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+        let broke = |e: std::io::Error| TransportError(format!("the service's pipe broke: {e}"));
+        let mut line = serde_json::to_string(query).map_err(|e| TransportError(e.to_string()))?;
+        line.push('\n');
+        self.to.write_all(line.as_bytes()).map_err(broke)?;
+        self.to.flush().map_err(broke)?;
+        let mut answer = String::new();
+        if self.from.read_line(&mut answer).map_err(broke)? == 0 {
+            return Err(TransportError("the service ended".to_string()));
+        }
+        serde_json::from_str(&answer).map_err(|_| {
+            TransportError("the service answered something that is not JSON".to_string())
+        })
+    }
+}
+
+impl Drop for LineTransport {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// The [`Probe`] over a [`Transport`].
@@ -410,5 +472,24 @@ mod tests {
             TransportError("x".to_string()).to_string(),
             "probe transport: x"
         );
+    }
+
+    #[test]
+    fn a_line_service_answers_line_by_line() {
+        // `cat` answers each line with itself
+        let mut echo = LineTransport::spawn("cat", &[]).unwrap();
+        let query = json!({"kind": "stats", "set": "A"});
+        assert_eq!(echo.call(&query).unwrap(), query);
+        assert_eq!(
+            echo.call(&json!({"kind": "x"})).unwrap(),
+            json!({"kind": "x"})
+        );
+        // one that ends, one that answers something else, one that is not there
+        let mut ended = LineTransport::spawn("sh", &["-c".into(), "exit 0".into()]).unwrap();
+        assert!(ended.call(&query).is_err());
+        let mut odd =
+            LineTransport::spawn("sh", &["-c".into(), "read x; echo nope".into()]).unwrap();
+        assert!(odd.call(&query).is_err());
+        assert!(LineTransport::spawn("/nonexistent/service", &[]).is_err());
     }
 }

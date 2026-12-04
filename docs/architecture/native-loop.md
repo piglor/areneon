@@ -137,6 +137,19 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   invariance test compares two battles of a pair whose opponents differ only in unrevealed fields (equal asks, choices and counts at
   equal channel prefixes); its negative control gives the assumer a real opponent item and the queries change. A regression set
   from committed corpora, not admission evidence.
-- **Not yet (L4b-2b-ii)**: the `NativeProbe` over the fork's declared layer (the vendored probe is not populated in this checkout)
-  and the process transports; the 200,000-decision fresh-corpus admission script (`freshSeed`, the TypeScript actor recorded and
-  the native one compared on every decision, zero differences and equal counts); the ADR-031 shadow hook; the routing flip.
+- **L4b-2b-ii (`native_probe`, `shadow`, `replay`, the admission example)**: the real probe behind the seam. `NativeProbeProcess`
+  (a `NativeProbe`) drives the fork's `ninjask-probe` over named pipes (sets registered by number, a watchdog per request, a death
+  budget of three restarts, every start failure or timeout an abstention, never a guess); `LedgerAdmission` reads the committed
+  native-probe ledger for the vendored fork's commit and `Routed` sends a query to the process only where it admits every entity of
+  the query (a declared Mega is never admitted: the forme table is not in Rust). Everything else goes to the pinned TypeScript probe,
+  `packages/showdown-bridge/scripts/probe-service.ts` behind `wire::LineTransport` (one JSON line in, one out). The seat with the
+  real probe equals the TypeScript actor's choices, nine counts and per-decision `probe_keys` on the committed games and on a fresh
+  smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
+  decisions (the `differential-shadow/1` key over `{game, request_seq, seed}`) is also decided with every query answered by the
+  pinned probe; differences are counted and never change a choice. The admission is
+  `examples/native_seat_admission.rs` over fresh shards from `packages/team-dataset/scripts/native-seat-admission.ts record`
+  (`freshSeed`, `differential-fresh/1`, the TypeScript actor recorded): a shadowed routed pass and a per-query pass, one
+  `{record, record_hash}` line, admitted only with zero differences and at least 200,000 decisions; `verify` reads it back.
+  Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
+  per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
+- **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).

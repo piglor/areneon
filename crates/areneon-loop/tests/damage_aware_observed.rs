@@ -328,9 +328,11 @@ fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
                 }
             }
         }
-        assert!(
-            compared >= 3,
-            "only {compared} equal-channel requests compared"
+        // measured on the committed record (three pairs): the equal-channel requests are the preview, the opening and the lines
+        // before the first unrevealed difference shows. A different number means the record or the reader changed.
+        assert_eq!(
+            compared, 9,
+            "{compared} equal-channel requests compared (nine measured)"
         );
     });
 }
@@ -379,4 +381,43 @@ fn a_seat_needs_no_big_stack() {
         .expect("a thread")
         .join()
         .expect("no stack overflow, no failure");
+}
+
+/// What the seat's worker-stack spawns cost next to a decision (#1588 review of #557): the reader is built once per seat and the
+/// assumed-set machine once per opposing Pokemon asked about, each on a thread with a 32 MB stack (`on_big_stack`). The bound is
+/// loose on purpose (a shared CI machine); the figures are printed, and the finding is on the ticket.
+#[test]
+fn the_big_stack_spawns_are_cheap_next_to_a_decision() {
+    on_a_worker(|| {
+        let spawn = || {
+            let started = std::time::Instant::now();
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(32 << 20)
+                    .spawn_scoped(scope, || 0_u8)
+                    .expect("a thread")
+                    .join()
+                    .expect("joined");
+            });
+            started.elapsed()
+        };
+        let spawns: Vec<_> = (0..200).map(|_| spawn()).collect();
+        let per_spawn = spawns.iter().sum::<std::time::Duration>() / 200;
+        let fixture = load();
+        let tables = SeatTables::shared(&root()).expect("the seat tables");
+        let started = std::time::Instant::now();
+        let mut decisions = 0_u32;
+        for game in list(&fixture["games"]).iter().take(6) {
+            let played = play(&fixture, tables, game, &game["team"], None).expect("a game");
+            decisions += u32::try_from(played.chosen.len()).expect("a count");
+        }
+        let per_decision = started.elapsed() / decisions;
+        eprintln!(
+            "big-stack spawn {per_spawn:?}; decision {per_decision:?} ({decisions} decisions)"
+        );
+        assert!(
+            per_spawn < per_decision * 2,
+            "a spawn costs {per_spawn:?} against a decision's {per_decision:?}"
+        );
+    });
 }
