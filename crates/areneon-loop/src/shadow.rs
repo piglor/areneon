@@ -40,7 +40,7 @@ pub fn shadow_key(stable_jcs: &str) -> u64 {
 /// How many of `n` answers the sample holds: the share rounded up, at least `min`, at most `n`.
 #[must_use]
 pub fn shadow_size(n: usize, share_ppm: u64, min: usize) -> usize {
-    let share = (n as u128 * u128::from(share_ppm) + 999_999) / 1_000_000;
+    let share = (n as u128 * u128::from(share_ppm)).div_ceil(1_000_000);
     n.min(min.max(usize::try_from(share).unwrap_or(usize::MAX)))
 }
 

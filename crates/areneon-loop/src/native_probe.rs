@@ -610,12 +610,11 @@ impl LedgerAdmission {
                 if let Some(id) = r["id"].as_str() {
                     revoked.insert(id.to_string());
                 }
-            } else if let Some(pair) = value.get("pair") {
-                if pair["admitted"].as_bool() != Some(true) {
-                    if let (Some(a), Some(b)) = (pair["a"].as_str(), pair["b"].as_str()) {
-                        ledger.blocked.insert(format!("{a}|{b}"));
-                    }
-                }
+            } else if let Some(pair) = value.get("pair")
+                && pair["admitted"].as_bool() != Some(true)
+                && let (Some(a), Some(b)) = (pair["a"].as_str(), pair["b"].as_str())
+            {
+                ledger.blocked.insert(format!("{a}|{b}"));
             }
         }
         let header = header.ok_or("the ledger has no header")?;
@@ -688,10 +687,11 @@ impl LedgerAdmission {
                 kind["co_exercised"].as_u64().unwrap_or(0),
                 kind["co_equal"].as_u64().unwrap_or(1),
             );
-            if exercised >= 5 && exercised == equal {
-                if let Some(name) = kind["kind"].as_str() {
-                    self.with_kind.insert(format!("{name}|{id}"));
-                }
+            if exercised >= 5
+                && exercised == equal
+                && let Some(name) = kind["kind"].as_str()
+            {
+                self.with_kind.insert(format!("{name}|{id}"));
             }
         }
         Ok(())
