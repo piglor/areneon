@@ -34,7 +34,7 @@ describe("the entities of the recorded damage-aware queries", () => {
         expect(named).toBeNull();
         continue;
       }
-      const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
+      const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
       expect(entities, key).toEqual(named);
       if (router.route(entities) === null) admitted += 1;
     }
@@ -54,7 +54,7 @@ describe("the entities of the recorded damage-aware queries", () => {
       if (key.includes('"mega":true')) continue;
       const query = JSON.parse(key) as { kind: string; attacker: { set: string }; defender: { set: string } };
       if (query.kind !== "damage") continue;
-      const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
+      const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
       const before = router.route(old(entities, query));
       if (router.route(entities) !== null || before === null) continue;
       // the former refusal named an unused move of a set (or a pair with one), never the used move or a combatant
@@ -78,7 +78,7 @@ describe("declared history keeps every set move as an entity (review of #562)", 
     lines[at] = `- ${replacement}`;
     q.attacker.set = lines.join("\n");
     if (history !== undefined) q.attacker.history = history;
-    return mechanicsEntities(facts.describe(readMechanicsQuery({ data_class: "synthetic", format_id: GOLDEN_FORMAT, query: q })));
+    return mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query: q })));
   };
   const known = <T>(value: T) => ({ kind: "known", value });
   it("does not tell two sets apart by an unused move without history", () => {

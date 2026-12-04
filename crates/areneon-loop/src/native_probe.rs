@@ -1082,10 +1082,10 @@ mod tests {
         lines.push(entity("ability:corrosion", true, 30, 9));
         lines.push(entity("item:glimmoranite", true, 30, 9));
         lines.push(entity("move:toxic", true, 30, 9));
-        // co-exercised with the kind only four times: not admitted with it
-        lines.push(entity("move:earthpower", true, 30, 4));
+        // co-exercised with the kind only four times: admitted, but not with `kind:stats`
+        lines.push(entity("species:hatterene", true, 30, 4));
         lines.push(
-            json!({"pair": {"a": "ability:corrosion", "b": "move:toxic", "admitted": pair_ok}}),
+            json!({"pair": {"a": "kind:stats", "b": "species:glimmora", "admitted": pair_ok}}),
         );
         lines
     }
@@ -1161,19 +1161,27 @@ mod tests {
         let commit = "a".repeat(40);
         fs::write(&path, ledger_text(&commit, true)).unwrap();
         let ledger = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
+        // Since #1614 a stats query's entities are `kind:stats` and its species forme alone (the abilities, item and moves of the set are
+        // not read by the six stats), so the router's rule on the same ledger is: `kind:stats` admitted, `species:glimmora` admitted and
+        // co-exercised with the kind nine times, no listed unadmitted pair: admitted, whatever the set's other moves are.
         let stats = ProbeQuery::Stats {
             set: PASTE.to_string(),
         };
-        // earthpower was co-exercised with the kind only four times: not admitted with it
-        assert!(!ledger.admitted(&stats));
+        assert!(ledger.admitted(&stats));
         let without = "Glimmora (F) @ Glimmoranite\nAbility: Corrosion\n- Toxic\n";
         let stats = ProbeQuery::Stats {
             set: without.to_string(),
         };
         assert!(ledger.admitted(&stats));
+        // a species co-exercised with the kind only four times is admitted as an entity but not with `kind:stats`: refused
+        let rare = ProbeQuery::Stats {
+            set: "Hatterene\nAbility: Healer\n- Facade\n".to_string(),
+        };
+        assert!(!ledger.admitted(&rare));
+        assert!(!ledger.routes(&["kind:stats".to_string(), "species:hatterene".to_string()]));
         // an entity the ledger does not list, a query of a kind the ledger lacks, a Mega Evolution
         let unlisted = ProbeQuery::Stats {
-            set: "Hatterene\nAbility: Healer\n- Facade\n".to_string(),
+            set: "Rotom\nAbility: Levitate\n- Facade\n".to_string(),
         };
         assert!(!ledger.admitted(&unlisted));
         assert!(!ledger.routes(&["kind:stats".to_string(), "kind:damage".to_string()]));

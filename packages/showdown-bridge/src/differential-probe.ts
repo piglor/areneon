@@ -9,12 +9,11 @@ import type { Engine } from "./engine.ts";
 import type { MechanicsConfig } from "./mechanics-config.ts";
 import type { DamagePath } from "./mechanics-damage.ts";
 import { probeMechanics } from "./mechanics-probe.ts";
-import { mechanicsQueryHash, type ParsedMechanicsQuery } from "./mechanics-query.ts";
+import { hasHistory, mechanicsQueryHash, type ParsedMechanicsQuery } from "./mechanics-query.ts";
 import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult } from "./mechanics-result.ts";
 import { batchOf, type Settled } from "./probe-batch.ts";
 import type { RulesSnapshot } from "./rules.ts";
 import { importPaste } from "./teams.ts";
-import { hasHistory } from "./native-probe-wire.ts";
 
 /** A backend as the harness's port declares it: a batch in, the outcomes in input order. */
 export interface ProbeBackend {
