@@ -206,6 +206,34 @@ describe("6. the harness around a stand-in process (always runs: the stand-in an
   }, 600_000);
 });
 
+describe("6b. the rows path and the outcome builder around the stand-in (always runs)", () => {
+  const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/support/fake-native-probe.mjs", import.meta.url));
+  it("routes every query the stand-in abstains on to the pinned probe, so a decision differs only where it read a native stat, and names an outcome regression by its feature set", () => {
+    process.env.FAKE_MODE = "plain";
+    const fake = nativeHarness(engine, COMMIT, { bin: FAKE, dex: "unused" });
+    try {
+      const corpus = COMMITTED_CORPORA[0] as (typeof COMMITTED_CORPORA)[number];
+      for (const featureSet of DIFFERENTIAL_FEATURE_SETS) {
+        const rows = rowsEquality(fake, corpus, featureSet, 1);
+        expect(rows.decisions).toBeGreaterThan(0);
+        expect(rows.decisions - rows.refusals).toBeGreaterThan(0);
+        // The stand-in answers `stats` from a fixed table, so the rows that read a stat differ: each differing decision names the first query that differs.
+        expect(rows.detail).toHaveLength(rows.differing.length);
+        expect(rows.differing.length > 0).toBe(rows.rows_digest !== rows.native_digest);
+        expect(rows.routed.native).toBeGreaterThan(0);
+        expect(rows.routed.routed).toBeGreaterThan(0);
+        expect(rows.ms.native).toBeGreaterThan(0);
+      }
+      const outcome = nativeRegression(fake, corpus, 1, DIFFERENTIAL_FEATURE_SETS[1]);
+      expect(outcome.tally.spec.id).toBe(`${corpus.id}-${DIFFERENTIAL_FEATURE_SETS[1].replace(/[^a-z0-9]+/g, "-")}`);
+      expect(Object.values(outcome.queries).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+    } finally {
+      fake.native.close();
+      delete process.env.FAKE_MODE;
+    }
+  }, 600_000);
+});
+
 describe("5. the ledger and the isolation of the native backend", () => {
   withBinary(`a corpus drawn by the backend version's own seed builds a ledger the reader accepts, which admits nothing below the level's minimum${BUILT ? "" : NOT_BUILT}`, () => {
     const run = nativeQueries(harness(), "small", moveSweep(engine, FORMAT).filter((_, i) => i % 300 === 0));
