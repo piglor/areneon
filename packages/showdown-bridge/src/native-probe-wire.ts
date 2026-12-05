@@ -54,7 +54,7 @@ export type WireQuery =
 type WithOutcomeSet = WithSet<Extract<Kind, { kind: "move_outcome" }>["sides"][number][number]>;
 
 /** The query in wire form. `ids` are the registered ids of the declared sets in the contract's position order; `history` is the resolved history of a `move_outcome` query (null for none). */
-export function wireQuery(query: Kind, ids: readonly number[], history: ResolvedHistory | null = null): WireQuery | null {
+export function wireQuery(query: Kind, ids: readonly number[], history: ResolvedHistory | null = null): WireQuery {
   if (query.kind === "stats") return { kind: "stats", set: ids[0] as number };
   if (query.kind === "damage") {
     const { set: _a, history: _ah, ...attacker } = query.attacker;
@@ -81,7 +81,9 @@ export function wireQuery(query: Kind, ids: readonly number[], history: Resolved
     );
     return { kind: "move_outcome", sides, actions: query.actions, asked: query.asked, target: query.target, state: query.state, ...(history === null ? {} : { history }) };
   }
-  return null;
+  const unknown: never = query;
+  void unknown;
+  throw new NativeProtocolError(`a query kind has no wire form: every query kind of the contract must be wired`);
 }
 
 /** One native outcome: the answer part of a result, an `unsupported` the layer decided, or an abstention. */
