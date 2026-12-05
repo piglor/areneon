@@ -21,6 +21,6 @@
     "hyparquet-compressors": "1.1.2"
   },
   "devDependencies": {
-    "hyparquet-writer": "0.18.1"
+    "hyparquet-writer": "0.18.2"
   }
 }
