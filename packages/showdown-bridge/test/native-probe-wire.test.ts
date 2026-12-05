@@ -28,6 +28,7 @@ describe("the native probe's wire form", () => {
     const speed = { kind: "speed_order", sides: [[side("a"), side("b")], [side("c")]], actions: [{ side: 0, position: 0, move: null, mega: false }], state } as unknown as MechanicsQuery["query"];
     expect(wireQuery(speed, [4, 5, 6])).toMatchObject({ kind: "speed_order", sides: [[{ set: 4 }, { set: 5 }], [{ set: 6 }]] });
     expect(wireQuery({ kind: "stats", set: "x" }, [3])).toEqual({ kind: "stats", set: 3 });
+    expect(() => wireQuery({ kind: "bogus" } as never, [])).toThrow(NativeProtocolError);
   });
 
   it("sends a move outcome with its history resolved, never as a history block", () => {

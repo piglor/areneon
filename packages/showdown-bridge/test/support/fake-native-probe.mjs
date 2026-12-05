@@ -2,7 +2,7 @@
 // A stand-in for the `ninjask-probe` binary: the same arguments (`--dex PATH --in PATH --out PATH`), the same frames
 // (`[u32 little-endian length][JSON]`), canned behaviour chosen by the environment (FAKE_MODE), so the transport and the backend are
 // tested without the vendored engine. It holds no game content: `stats` answers a fixed table, every other query abstains.
-import { closeSync, openSync, readSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, openSync, readSync, writeSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import { setTimeout } from "node:timers";
@@ -46,6 +46,7 @@ for (;;) {
   else if (frame.op === "sets") send({ failed: mode === "refuse-sets" ? frame.sets.map(([id]) => [id, "unknown species"]) : [] });
   else if (frame.op === "batch") {
     batches += 1;
+    if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, `${frame.queries.length}\n`);
     if (mode === "die" && batches === 1) process.exit(4);
     if (mode === "garbage") send(null, Buffer.from("not json"));
     else if (mode === "error") send({ error: "the frame is not a request" });

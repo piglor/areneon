@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -292,11 +292,24 @@ describe("a move_outcome query asked once per history variant", () => {
     expect(nativeOutcomeCases(wide(), bad)).toBeNull();
   });
 
-  it("sends every variant of a query with an unknown fact and settles them (the stand-in abstains on each)", () => {
+  it("sends one wire query per history variant and settles them (the stand-in abstains on each)", () => {
     process.env.FAKE_MODE = "plain";
-    const backend = nativeProbeBackend(engine, { config: withMoveOutcome(config), command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
-    backends.push(backend);
-    const out = backend.run([outcome({ kind: "unknown", ends: [0, 3] }), outcome(undefined)]);
-    expect(out.map((o) => nativeAbstained(o))).toEqual([true, true]);
+    const dir = mkdtempSync(join(tmpdir(), "fake-log-"));
+    const log = join(dir, "frames.log");
+    process.env.FAKE_LOG = log;
+    try {
+      const sent = (query: ParsedMechanicsQuery): number => {
+        writeFileSync(log, "");
+        const backend = nativeProbeBackend(engine, { config: withMoveOutcome(config), command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
+        backends.push(backend);
+        expect(nativeAbstained(backend.run([query])[0] as never)).toBe(true);
+        return readFileSync(log, "utf8").split("\n").filter((l) => l !== "").reduce((sum, l) => sum + Number(l), 0);
+      };
+      expect(sent(outcome({ kind: "unknown", ends: [0, 3] }))).toBe(2);
+      expect(sent(outcome(undefined))).toBe(1);
+    } finally {
+      delete process.env.FAKE_LOG;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

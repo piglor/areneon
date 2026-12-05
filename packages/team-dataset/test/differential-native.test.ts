@@ -208,7 +208,7 @@ describe("6. the harness around a stand-in process (always runs: the stand-in an
 
 describe("6b. the rows path and the outcome builder around the stand-in (always runs)", () => {
   const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/support/fake-native-probe.mjs", import.meta.url));
-  it("routes every query the stand-in abstains on to the pinned probe, so a decision differs only where it read a native stat, and names an outcome regression by its feature set", () => {
+  it("routes every query the stand-in abstains on to the pinned probe, so a decision differs where it read a native stat, and names an outcome regression by its feature set", () => {
     process.env.FAKE_MODE = "plain";
     const fake = nativeHarness(engine, COMMIT, { bin: FAKE, dex: "unused" });
     try {
@@ -219,7 +219,11 @@ describe("6b. the rows path and the outcome builder around the stand-in (always 
         expect(rows.decisions - rows.refusals).toBeGreaterThan(0);
         // The stand-in answers `stats` from a fixed table, so the rows that read a stat differ: each differing decision names the first query that differs.
         expect(rows.detail).toHaveLength(rows.differing.length);
-        expect(rows.differing.length > 0).toBe(rows.rows_digest !== rows.native_digest);
+        expect(rows.differing.length).toBeGreaterThan(0);
+        // Each detail is `<index>: <kind> <answer> ||| <kind> <answer>`: the stand-in's fixed stats table (hp 1, atk 2, ...) shows in the
+        // native side of a stats read. A later query that depends on that read (a damage roll) differs with it, so not every detail is a stats read.
+        expect(rows.detail.every((entry) => /^(\d+: |no query differs \(\d+ queries\): state carried)/.test(entry))).toBe(true);
+        expect(rows.detail.some((entry) => /\|\|\| stats \{"kind":"stats","stats":\{"hp":1,"atk":2,"def":3/.test(entry))).toBe(true);
         expect(rows.routed.native).toBeGreaterThan(0);
         expect(rows.routed.routed).toBeGreaterThan(0);
         expect(rows.ms.native).toBeGreaterThan(0);
