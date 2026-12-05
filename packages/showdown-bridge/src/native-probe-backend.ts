@@ -189,11 +189,7 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
           });
           const variants = query.query.kind === "move_outcome" ? historyVariants(query.query) : [null];
           const wires = variants.map((variant) => wireQuery(query.query, ids, variant));
-          if (wires.some((wire) => wire === null)) {
-            out[index] = abstain(new NativeAbstain(`kind:${query.query.kind}`, "not implemented"));
-            return;
-          }
-          pending.push({ index, envelope, wires: wires as WireQuery[], ids });
+          pending.push({ index, envelope, wires, ids });
         } catch (error) {
           out[index] = { ok: false, error };
         }
@@ -256,15 +252,14 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
 /**
  * A query in the native layer's own form, with its sets numbered from 0 in the order the query declares them: what a test of the
  * fork (`tests/declared.rs`) reads. Null for a query the backend never sends (refused or out of scope in the envelope, a history
- * block, a kind the layer does not answer).
+ * block).
  */
 export function nativeCase(context: { engine: Engine; config: MechanicsConfig; snapshot?: RulesSnapshot }, query: ParsedMechanicsQuery): { sets: WireSet[]; query: WireQuery } | null {
   const envelope = probeEnvelope(context, query);
   // A `move_outcome` query is asked once per history variant: `nativeOutcomeCases`.
   if (envelope.kind === "done" || hasHistory(query.query) || query.query.kind === "move_outcome") return null;
   const sets = envelope.sets.map((set: PokemonSet) => wireSet(set));
-  const wire = wireQuery(query.query, sets.map((_, i) => i));
-  return wire === null ? null : { sets, query: wire };
+  return { sets, query: wireQuery(query.query, sets.map((_, i) => i)) };
 }
 
 /**
@@ -278,6 +273,6 @@ export function nativeOutcomeCases(context: { engine: Engine; config: MechanicsC
   if (envelope.kind === "done") return null;
   const sets = envelope.sets.map((set: PokemonSet) => wireSet(set));
   const ids = sets.map((_, i) => i);
-  const cases = historyVariants(query.query).map((resolved) => ({ resolved, query: wireQuery(query.query, ids, resolved) as WireQuery }));
+  const cases = historyVariants(query.query).map((resolved) => ({ resolved, query: wireQuery(query.query, ids, resolved) }));
   return { sets, cases };
 }
