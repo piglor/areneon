@@ -13,6 +13,6 @@ workspace = true
 [dependencies]
 areneon-observe = { path = "../areneon-observe", version = "=0.0.0" }
 areneon-observe-core = { path = "../areneon-observe-core", version = "=0.0.0" }
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 rayon = "=1.12.0"
 serde_json = "=1.0.154"
