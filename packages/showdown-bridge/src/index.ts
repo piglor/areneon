@@ -435,6 +435,8 @@ export {
   readMechanicsConfig,
 } from "./mechanics-config.ts";
 export { type MechanicsContext, MechanicsProbeError, type ProbeEnvelope, type ProbeOutcome, probeEnvelope, probeMechanics } from "./mechanics-probe.ts";
+export { probeOutcomeVariant } from "./probe-outcome-variant.ts";
+export { historyVariants, type ResolvedHistory } from "./mechanics-history.ts";
 export { championsStat, computeBatch, KERNEL_FORMAT, KernelAbstain, type KernelContext, prepareQuery, rollOutcomes, staged } from "./damage-kernel.ts";
 export { blockingHooks, hooksOf, INERT_HOOKS, type KernelData, KernelDataError, kernelData, type KernelMove, type KernelSpecies, SIM_SOURCES, simLiterals, STATUS_HOOKS } from "./damage-kernel-data.ts";
 export { type KernelEffect, type KernelEffects, KernelEffectsError, kernelEffectsHash, loadKernelEffects, readKernelEffects } from "./damage-kernel-effects.ts";
@@ -860,7 +862,7 @@ export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cos
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
-export { FEATURE_SET_OUTCOME } from "./candidate-features.ts";
+export { batchRunnerOf, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
 export { loadRandomCorpus, RANDOM_DIR, RANDOM_MAX_TURNS, type RandomBattleFile, UNAVAILABLE_DIR } from "./random-corpus.ts";
 export { loadOutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";
 export { withMoveOutcome } from "./mechanics-config.ts";
@@ -872,7 +874,8 @@ export { sampleTarget } from "./inference-divergence.ts";
 export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } from "./battle-trace.ts";
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
-export { nativeAbstained, nativeCase, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
+export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
+export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
 export { exportFormTable, FORM_TABLE_FILE, type FormTable, FormTableError, readFormTable } from "./form-table.ts";

@@ -14,12 +14,12 @@ import { fileURLToPath } from "node:url";
 import { type Backend, freshSeed, MIN_FRESH_ITEMS, readBackendAdmission, compareBatch, newTally, addBatch } from "@areneon/differential";
 import { loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { COMMITTED_CORPORA, remembering } from "../src/differential-mechanics.ts";
+import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS, remembering } from "../src/differential-mechanics.ts";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
-import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, speedSweep } from "../src/differential-native.ts";
+import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const PROBE = process.env.ARENEON_NINJASK_PROBE;
@@ -59,6 +59,39 @@ describe(`1. regression: the native backend equals the probe on every query it a
     // Measured: 99.5% on the committed random corpus; this floor catches a layer that stopped answering.
     expect(answered * 100).toBeGreaterThan(queries * 90);
   }, 600_000);
+});
+
+describe(`1b. regression: the native backend equals the probe on the queries the probe-outcome/1 builder issues, move_outcome included${BUILT ? "" : NOT_BUILT}`, () => {
+  withBinary("on the first battle of each committed corpus: zero differences, abstentions counted and routed", () => {
+    let outcomes = 0;
+    for (const corpus of COMMITTED_CORPORA) {
+      const run = nativeRegression(harness(), corpus, 1, DIFFERENTIAL_FEATURE_SETS[1]);
+      expect(run.tally.differences, corpus.id).toEqual([]);
+      expect(run.tally.count_mismatches, corpus.id).toBe(0);
+      const total = Object.values(run.queries).reduce((a, b) => a + b, 0);
+      const done = Object.values(run.answered).reduce((a, b) => a + b, 0);
+      expect(done).toBe(run.tally.items);
+      expect(done + [...run.abstained.values()].reduce((a, b) => a + b, 0)).toBe(total);
+      outcomes += run.answered.move_outcome ?? 0;
+    }
+    // The layer answers move_outcome queries natively (the rest abstain and go to the probe).
+    expect(outcomes).toBeGreaterThan(0);
+  }, 900_000);
+});
+
+describe(`1c. the native rows path: rows_digest equal to the reference builder at every decision${BUILT ? "" : NOT_BUILT}`, () => {
+  withBinary("probe-damage/2 and probe-outcome/1 on the first battle of each committed corpus: no decision differs", () => {
+    for (const featureSet of DIFFERENTIAL_FEATURE_SETS) {
+      for (const corpus of COMMITTED_CORPORA) {
+        const run = rowsEquality(harness(), corpus, featureSet, 1);
+        expect(run.differing.map((d, k) => `${d} ${run.detail[k]}`), `${featureSet} ${corpus.id}`).toEqual([]);
+        expect(run.rows_digest).toBe(run.native_digest);
+        expect(run.decisions - run.refusals, `${featureSet} ${corpus.id}: compared decisions`).toBeGreaterThan(0);
+        expect(run.decisions).toBeGreaterThan(0);
+        expect(run.routed.native).toBeGreaterThan(0);
+      }
+    }
+  }, 1_800_000);
 });
 
 describe(`2. the sweeps: fully equal or abstained${BUILT ? "" : NOT_BUILT}`, () => {
@@ -173,6 +206,34 @@ describe("6. the harness around a stand-in process (always runs: the stand-in an
   }, 600_000);
 });
 
+describe("6b. the rows path and the outcome builder around the stand-in (always runs)", () => {
+  const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/support/fake-native-probe.mjs", import.meta.url));
+  it("routes every query the stand-in abstains on to the pinned probe, so a decision differs only where it read a native stat, and names an outcome regression by its feature set", () => {
+    process.env.FAKE_MODE = "plain";
+    const fake = nativeHarness(engine, COMMIT, { bin: FAKE, dex: "unused" });
+    try {
+      const corpus = COMMITTED_CORPORA[0] as (typeof COMMITTED_CORPORA)[number];
+      for (const featureSet of DIFFERENTIAL_FEATURE_SETS) {
+        const rows = rowsEquality(fake, corpus, featureSet, 1);
+        expect(rows.decisions).toBeGreaterThan(0);
+        expect(rows.decisions - rows.refusals).toBeGreaterThan(0);
+        // The stand-in answers `stats` from a fixed table, so the rows that read a stat differ: each differing decision names the first query that differs.
+        expect(rows.detail).toHaveLength(rows.differing.length);
+        expect(rows.differing.length > 0).toBe(rows.rows_digest !== rows.native_digest);
+        expect(rows.routed.native).toBeGreaterThan(0);
+        expect(rows.routed.routed).toBeGreaterThan(0);
+        expect(rows.ms.native).toBeGreaterThan(0);
+      }
+      const outcome = nativeRegression(fake, corpus, 1, DIFFERENTIAL_FEATURE_SETS[1]);
+      expect(outcome.tally.spec.id).toBe(`${corpus.id}-${DIFFERENTIAL_FEATURE_SETS[1].replace(/[^a-z0-9]+/g, "-")}`);
+      expect(Object.values(outcome.queries).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+    } finally {
+      fake.native.close();
+      delete process.env.FAKE_MODE;
+    }
+  }, 600_000);
+});
+
 describe("5. the ledger and the isolation of the native backend", () => {
   withBinary(`a corpus drawn by the backend version's own seed builds a ledger the reader accepts, which admits nothing below the level's minimum${BUILT ? "" : NOT_BUILT}`, () => {
     const run = nativeQueries(harness(), "small", moveSweep(engine, FORMAT).filter((_, i) => i % 300 === 0));
@@ -185,7 +246,7 @@ describe("5. the ledger and the isolation of the native backend", () => {
   });
 
   const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const NAMES = ["nativeProbeBackend", "NativeProbeProcess", "nativeCase", "NativeAbstain", "nativeAbstained"];
+  const NAMES = ["nativeBatchRunnerOf", "nativeProbeBackend", "NativeProbeProcess", "nativeCase", "NativeAbstain", "nativeAbstained"];
   /** Whether a source reaches the native backend: a module specifier of one of its modules or of the composition root, or one of its names off the bridge's index. */
   const reaches = (source: string): boolean => {
     if (/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["'][^"']*(native-probe-|differential-native)[^"']*["']/.test(source)) return true;
@@ -196,7 +257,7 @@ describe("5. the ledger and the isolation of the native backend", () => {
     return false;
   };
   const tracked = (): string[] => execFileSync("git", ["ls-files", "-z", "--", "packages", "scripts", "ml", "services", "crates"], { cwd: root, encoding: "utf8" }).split("\0").filter((f) => /\.(ts|js|mjs|cjs)$/.test(f) && !f.includes("node_modules"));
-  const ALLOWED = (f: string): boolean => /^packages\/showdown-bridge\/(src|test)\/(native-probe-|index\.ts|support\/fake-native)/.test(f) || /^packages\/native-engine-bridge\/src\/battle-backend\.ts$/.test(f) || /^packages\/team-dataset\/(src\/differential-native|scripts\/(differential-native|native-probe-cases|builder-cost)|test\/(differential-native|native-ledger-commit))/.test(f);
+  const ALLOWED = (f: string): boolean => /^packages\/showdown-bridge\/(src|test)\/(native-probe-|index\.ts|support\/fake-native)/.test(f) || /^packages\/native-engine-bridge\/src\/battle-backend\.ts$/.test(f) || /^packages\/team-dataset\/(src\/differential-native|scripts\/(differential-native|native-probe-cases|native-outcome-cases|builder-cost)|test\/(differential-native|native-ledger-commit))/.test(f);
 
   it("no source outside the native backend's own files, its composition root and their tests reaches it", () => {
     const found = tracked().filter((f) => !ALLOWED(f) && statSync(join(root, f), { throwIfNoEntry: false })?.isFile() === true && reaches(readFileSync(join(root, f), "utf8")));

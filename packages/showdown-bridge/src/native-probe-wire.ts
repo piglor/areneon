@@ -3,9 +3,12 @@
 // that come back. The native layer holds no table of game content and never judges a paste: this module sends only sets the
 // pinned engine has validated (`probeEnvelope` ran), in the engine's own names.
 //
-// A query that holds something the native layer does not implement (a `history` block) is never sent: it is an abstention
-// of the backend (`native-probe-backend.ts`), and the pinned probe answers it.
+// A query that holds something the native layer does not implement (a `history` block on a `damage` or `speed_order` query) is never
+// sent: it is an abstention of the backend (`native-probe-backend.ts`), and the pinned probe answers it. A `move_outcome` query's history
+// is sent RESOLVED (one end of every unknown fact, `historyVariants`): the backend asks one wire query per variant and combines the
+// answers as the pinned probe does; the facts the layer does not declare are its own abstentions.
 import type { PokemonSet } from "./engine.ts";
+import type { ResolvedHistory } from "./mechanics-history.ts";
 import type { MechanicsQuery } from "./mechanics-query.ts";
 import { hasHistory } from "./query-history.ts";
 import type { Outcome } from "./mechanics-result.ts";
@@ -37,10 +40,21 @@ type WithSet<T> = Omit<T, "set"> & { set: number };
 export type WireQuery =
   | { kind: "stats"; set: number }
   | { kind: "damage"; attacker: WithSet<Extract<Kind, { kind: "damage" }>["attacker"]>; defender: WithSet<Extract<Kind, { kind: "damage" }>["defender"]>; move: string; state: Extract<Kind, { kind: "damage" }>["state"] }
-  | { kind: "speed_order"; sides: WithSet<Extract<Kind, { kind: "speed_order" }>["sides"][number][number]>[][]; actions: Extract<Kind, { kind: "speed_order" }>["actions"]; state: Extract<Kind, { kind: "speed_order" }>["state"] };
+  | { kind: "speed_order"; sides: WithSet<Extract<Kind, { kind: "speed_order" }>["sides"][number][number]>[][]; actions: Extract<Kind, { kind: "speed_order" }>["actions"]; state: Extract<Kind, { kind: "speed_order" }>["state"] }
+  | {
+      kind: "move_outcome";
+      sides: WithOutcomeSet[][];
+      actions: Extract<Kind, { kind: "move_outcome" }>["actions"];
+      asked: number;
+      target: Extract<Kind, { kind: "move_outcome" }>["target"];
+      state: Extract<Kind, { kind: "move_outcome" }>["state"];
+      /** The query's history with every unknown fact at one end; absent when the query declares none. */
+      history?: ResolvedHistory;
+    };
+type WithOutcomeSet = WithSet<Extract<Kind, { kind: "move_outcome" }>["sides"][number][number]>;
 
-/** The query in wire form, or null for a kind the native layer does not answer (`move_outcome`). `ids` are the registered ids of the declared sets in the contract's position order. */
-export function wireQuery(query: Kind, ids: readonly number[]): WireQuery | null {
+/** The query in wire form. `ids` are the registered ids of the declared sets in the contract's position order; `history` is the resolved history of a `move_outcome` query (null for none). */
+export function wireQuery(query: Kind, ids: readonly number[], history: ResolvedHistory | null = null): WireQuery | null {
   if (query.kind === "stats") return { kind: "stats", set: ids[0] as number };
   if (query.kind === "damage") {
     const { set: _a, history: _ah, ...attacker } = query.attacker;
@@ -57,11 +71,21 @@ export function wireQuery(query: Kind, ids: readonly number[]): WireQuery | null
     );
     return { kind: "speed_order", sides, actions: query.actions, state: query.state };
   }
+  if (query.kind === "move_outcome") {
+    let next = 0;
+    const sides = query.sides.map((side) =>
+      side.map((combatant) => {
+        const { set: _s, history: _h, ...rest } = combatant;
+        return { ...rest, set: ids[next++] as number };
+      }),
+    );
+    return { kind: "move_outcome", sides, actions: query.actions, asked: query.asked, target: query.target, state: query.state, ...(history === null ? {} : { history }) };
+  }
   return null;
 }
 
 /** One native outcome: the answer part of a result, an `unsupported` the layer decided, or an abstention. */
-export type NativeOutcome = { kind: "computed"; answer: Extract<Outcome, { kind: "computed" }>["answer"] } | { kind: "unsupported"; reason: "query_kind" | "random_effect"; position: number | null } | { kind: "abstain"; entity: string; why: string };
+export type NativeOutcome = { kind: "computed"; answer: Extract<Outcome, { kind: "computed" }>["answer"] } | { kind: "unsupported"; reason: "query_kind" | "random_effect" | "history_unknown"; position: number | null } | { kind: "abstain"; entity: string; why: string };
 
 export interface SetsResponse {
   failed: [number, string][];

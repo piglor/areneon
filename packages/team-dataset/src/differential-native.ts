@@ -37,9 +37,12 @@ import {
   FeatureBuildError,
   type GenerationTeamPool,
   goldenTeamVocabulary,
+  batchRunnerOf,
   mechanicsQueryHash,
   type MechanicsResult,
   nativeAbstained,
+  nativeBatchRunnerOf,
+  type NativeRowCounts,
   type NativeProbeBackend,
   type NativeProbeCommand,
   nativeProbeBackend,
@@ -54,7 +57,7 @@ import {
   readMechanicsQuery,
   type Settled,
 } from "@areneon/showdown-bridge";
-import { type HarnessConfigs, harnessConfigs, mechanicsHarnessLevel, remembering, COMMITTED_CORPORA, corpusBattles, corpusHash } from "./differential-mechanics.ts";
+import { DIFFERENTIAL_FEATURE_SETS, type HarnessConfigs, harnessConfigs, mechanicsHarnessLevel, remembering, COMMITTED_CORPORA, corpusBattles, corpusHash } from "./differential-mechanics.ts";
 import { playSweepBattle } from "./reducer-sweep.ts";
 
 /** The backend kind the ledger names. */
@@ -133,7 +136,7 @@ export function refusedBuild(error: unknown): void {
 }
 
 /** The queries (each once per game and seat's memo; `nativeQueries` and the accumulator keep each once) the `probe-damage/2` builder issues at every request of both seats of `battles`, the oracle answering each as it is asked (one memo per game, as in play). */
-export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend): ParsedMechanicsQuery[] {
+export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): ParsedMechanicsQuery[] {
   const queries: ParsedMechanicsQuery[] = [];
   const ask = (query: ParsedMechanicsQuery): MechanicsResult => {
     queries.push(query);
@@ -153,7 +156,7 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
         const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
         try {
-          driveSync(buildFeaturesG(h.engine, h.configs.sets[NATIVE_FEATURE_SET], channel, team, candidates, memo, NATIVE_FEATURE_SET), ask);
+          driveSync(buildFeaturesG(h.engine, h.configs.sets[featureSet], channel, team, candidates, memo, featureSet), ask);
         } catch (error) {
           refusedBuild(error);
         }
@@ -166,15 +169,120 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
 const defaultOracle = (h: NativeHarness) => () => remembering(probeBackend(h.engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
 
 /** One committed corpus as a regression corpus of the native backend (the first `limit` battles when given). */
-export function nativeRegression(h: NativeHarness, corpus: { id: string; dir: string }, limit?: number): NativeCorpusRun {
+export function nativeRegression(h: NativeHarness, corpus: { id: string; dir: string }, limit?: number, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): NativeCorpusRun {
   const source = corpusHash(corpus.dir, limit);
-  const acc = accumulator({ id: corpus.id, kind: "regression", seed: source, pool: source });
+  const acc = accumulator({ id: featureSet === NATIVE_FEATURE_SET ? corpus.id : `${corpus.id}-${featureSet.replace(/[^a-z0-9]+/g, "-")}`, kind: "regression", seed: source, pool: source });
   for (const battle of corpusBattles(corpus.dir, limit)) {
     const oracle = defaultOracle(h)();
-    addQueries(h, acc, builderQueries(h, [battle], oracle), oracle);
+    addQueries(h, acc, builderQueries(h, [battle], oracle, featureSet), oracle);
     acc.run.battles += 1;
   }
   return acc.run;
+}
+
+/** The rows of one feature set built twice at every decision of a corpus: by the pinned probe (the reference) and by the native rows path. */
+export interface RowsEquality {
+  decisions: number;
+  /** Decisions the builder refused itself (`reader_flagged`, `assumed_set`), the same in both. */
+  refused: number;
+  /** The decisions whose rows or `feature_set_hash` differ between the two builds (ids: `<battle>:<player>:<line index>`). */
+  differing: string[];
+  /** Decisions in which a path met a probe refusal (a `MechanicsProbeError` of a query): their rows are left out of the comparison, see `rowsEquality`. */
+  refusals: number;
+  /** For each differing decision, the first query the two builds answered differently (kind, then the two outcomes, truncated). */
+  detail: string[];
+  /** The digest of every decision's rows, reference first (JCS), so a run states what it compared. */
+  rows_digest: string;
+  native_digest: string;
+  routed: NativeRowCounts;
+  /** Wall-clock milliseconds the two builds took (measurements, not evidence). */
+  ms: { reference: number; native: number };
+}
+
+/**
+ * The rows of `featureSet` at EVERY decision of the first `limit` battles of `corpus`, built by the reference (the pinned probe)
+ * and through the native rows path (native first, the pinned probe on an abstention): byte-equal, including `feature_set_hash`.
+ */
+export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string }, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number], limit?: number): RowsEquality {
+  // The reference is the builder's own production path: the wave's batch of the pinned probe (`batchRunnerOf`).
+  const pinnedBatch = batchRunnerOf(h.engine, h.configs.sets[featureSet]).batch;
+  const { batch, counts } = nativeBatchRunnerOf(h.engine, h.configs.sets[featureSet], h.native);
+  let met = false;
+  let trace: string[] = [];
+  const show = (settled: Settled): string => JSON.stringify(settled.ok ? settled.result.kind === "computed" ? settled.result.answer : settled.result : String(settled.error)).slice(0, 400);
+  const viaReference = (query: ParsedMechanicsQuery): MechanicsResult => {
+    const settled = pinnedBatch([query])[0] as Settled;
+    if (!settled.ok) met = true;
+    trace.push(`${query.query.kind} ${show(settled)}`);
+    if (!settled.ok) throw settled.error;
+    return settled.result;
+  };
+  let nativeTrace: string[] = [];
+  const viaNative = (query: ParsedMechanicsQuery): MechanicsResult => {
+    const settled = batch([query])[0] as Settled;
+    if (!settled.ok) met = true;
+    nativeTrace.push(`${query.query.kind} ${show(settled)}`);
+    if (!settled.ok) throw settled.error;
+    return settled.result;
+  };
+  const out: RowsEquality = { decisions: 0, refused: 0, differing: [], refusals: 0, detail: [], rows_digest: "", native_digest: "", routed: counts, ms: { reference: 0, native: 0 } };
+  const refDigests: string[] = [];
+  const natDigests: string[] = [];
+  for (const battle of corpusBattles(corpus.dir, limit)) {
+    for (const player of ["p1", "p2"] as Player[]) {
+      const lines = battle.channels[player].lines;
+      const team = battle.teams[player] as PokemonSet[];
+      const refMemo = createFeatureMemo();
+      const natMemo = createFeatureMemo();
+      lines.forEach((line, i) => {
+        if (!line.startsWith("|request|")) return;
+        const decoded = decodeRequest(line.slice("|request|".length));
+        if (decoded.phase === "wait") return;
+        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
+        const build = (memo: ReturnType<typeof createFeatureMemo>, run: (q: ParsedMechanicsQuery) => MechanicsResult): { digest: string; refused: boolean; ms: number } => {
+          const t0 = performance.now();
+          try {
+            const features = driveSync(buildFeaturesG(h.engine, h.configs.sets[featureSet], channel, team, candidates, memo, featureSet), run);
+            return { digest: sha256Jcs(features as unknown as Parameters<typeof sha256Jcs>[0]), refused: false, ms: performance.now() - t0 };
+          } catch (error) {
+            refusedBuild(error);
+            return { digest: "refused", refused: true, ms: performance.now() - t0 };
+          }
+        };
+        // The pinned probe's answer to a query can depend on whether an earlier query of the same sets ran its full path in this
+        // process (found by this test, #1535: a cold first run of a Mirror Coat or Mega-declared outcome query refuses where the
+        // warm one answers). Each decision is built once to warm both paths and the second builds are compared.
+        build(createFeatureMemo(), viaReference);
+        build(createFeatureMemo(), viaNative);
+        trace = [];
+        nativeTrace = [];
+        met = false;
+        const a = build(refMemo, viaReference);
+        const b = build(natMemo, viaNative);
+        out.decisions += 1;
+        out.ms.reference += a.ms;
+        out.ms.native += b.ms;
+        if (a.refused) out.refused += 1;
+        if (met) {
+          // The pinned probe's refusals ("the action needs more than a move and a Mega Evolution") depend on which queries ran
+          // through it before in the process (found here, #1535): a decision that met one is not comparable across call orders.
+          out.refusals += 1;
+        } else if (a.digest !== b.digest) {
+          out.differing.push(`${battle.id}:${player}:${i}`);
+          const at = trace.findIndex((t, k) => t !== nativeTrace[k]);
+          out.detail.push(`${at}: ${trace[at] ?? "-"} ||| ${nativeTrace[at] ?? "-"}`);
+        }
+        if (!met) {
+          refDigests.push(a.digest);
+          natDigests.push(b.digest);
+        }
+      });
+    }
+  }
+  out.rows_digest = sha256Jcs(refDigests);
+  out.native_digest = sha256Jcs(natDigests);
+  return out;
 }
 
 /** The pool a fresh corpus is drawn from, by its identity (the team hashes in pool order). */

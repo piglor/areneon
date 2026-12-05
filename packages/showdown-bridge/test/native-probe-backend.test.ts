@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Engine } from "../src/engine.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import type { Engine, PokemonSet } from "../src/engine.ts";
+import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { exportPaste, importPaste } from "../src/teams.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
-import { NATIVE_PROBE_FORMAT, NativeAbstain, recover, nativeAbstained, nativeCase, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
+import { NATIVE_PROBE_FORMAT, NativeAbstain, settleVariants, recover, nativeAbstained, nativeCase, nativeOutcomeCases, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
 import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
 
@@ -186,7 +187,8 @@ describe("the backend behind the probe's interface", () => {
     process.env.FAKE_MODE = "plain";
     const wide = nativeProbeBackend(engine, { config: withMoveOutcome(config), command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
     backends.push(wide);
-    expect((wide.run([outcome])[0] as { error: NativeAbstain }).error.entity).toBe("kind:move_outcome");
+    // A move_outcome query is sent to the process since N4 (the stand-in abstains on every query it is asked).
+    expect((wide.run([outcome])[0] as { error: NativeAbstain }).error.entity).toBe("move:fake");
     const other = nativeProbeBackend(engine, { config: { ...config, format_id: "gen9other" }, command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
     backends.push(other);
     const thrown = other.run([query("stats")])[0] as { ok: boolean; error: Error };
@@ -239,5 +241,62 @@ describe("the backend behind the probe's interface", () => {
     const withHistory = structuredClone(query("damage")) as ParsedMechanicsQuery;
     (withHistory.query as { history?: unknown }).history = { turn: 1 };
     expect(nativeCase(context, withHistory)).toBeNull();
+  });
+});
+
+describe("settling the history variants of a move_outcome query", () => {
+  const computed = (p: number) => ({ kind: "computed", answer: { kind: "move_outcome", precondition: "chance", precondition_ppm: p, hit_ppm: 1 } }) as never;
+  it("keeps equal answers, calls different ones history_unknown and lets an abstention of any variant decide", () => {
+    expect(settleVariants([computed(5)])).toEqual(computed(5));
+    expect(settleVariants([computed(5), computed(5)])).toEqual(computed(5));
+    expect(settleVariants([computed(5), computed(6)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null });
+    const abstain = { kind: "abstain", entity: "history:volatiles", why: "x" } as never;
+    expect(settleVariants([computed(5), abstain])).toEqual(abstain);
+  });
+});
+
+describe("a move_outcome query asked once per history variant", () => {
+  const setOf = (file: string): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[0] as PokemonSet]);
+  const ZERO = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+  const NONE = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
+  const outcome = (stall: unknown): ParsedMechanicsQuery =>
+    readMechanicsQuery({
+      schema_version: 1,
+      data_class: "synthetic",
+      format_id: FORMAT,
+      query: {
+        kind: "move_outcome",
+        sides: [[{ set: setOf("legal-synthetic.txt"), boosts: ZERO, status: null, hp: null, mega: false, ...(stall === undefined ? {} : { history: { stall_counter: stall } }) }], [{ set: setOf("legal-opponent.txt"), boosts: ZERO, status: null, hp: null, mega: false }]],
+        actions: [{ side: 0, position: 0, move: "protect", mega: false }, { side: 1, position: 0, move: "tackle", mega: false }],
+        asked: 0,
+        target: { side: 0, position: 0 },
+        state: { weather: null, terrain: null, trick_room: false, sides: [NONE, NONE] },
+      },
+    });
+  const wide = () => ({ engine, config: withMoveOutcome(config) });
+
+  it("gives one case per history variant, the sets numbered from 0, and none for another kind", () => {
+    const one = nativeOutcomeCases(wide(), outcome(undefined));
+    expect(one?.cases).toHaveLength(1);
+    expect(one?.cases[0]?.resolved).toBeNull();
+    expect(one?.sets).toHaveLength(2);
+    const two = nativeOutcomeCases(wide(), outcome({ kind: "unknown", ends: [0, 3] }));
+    expect(two?.cases.length).toBeGreaterThan(1);
+    expect(two?.cases.every((c) => c.query.kind === "move_outcome")).toBe(true);
+    expect(nativeOutcomeCases(wide(), query("damage"))).toBeNull();
+  });
+
+  it("returns null for a move_outcome query the envelope answers", () => {
+    const base = outcome(undefined) as unknown as { query: { sides: { set: string }[][] } };
+    const bad = { ...base, query: { ...base.query, sides: [[{ ...(base.query.sides[0]?.[0] as object), set: "Level: 50" }], base.query.sides[1]] } } as unknown as ParsedMechanicsQuery;
+    expect(nativeOutcomeCases(wide(), bad)).toBeNull();
+  });
+
+  it("sends every variant of a query with an unknown fact and settles them (the stand-in abstains on each)", () => {
+    process.env.FAKE_MODE = "plain";
+    const backend = nativeProbeBackend(engine, { config: withMoveOutcome(config), command: { bin: FAKE, dex: "unused" }, backend_commit: "a".repeat(40) });
+    backends.push(backend);
+    const out = backend.run([outcome({ kind: "unknown", ends: [0, 3] }), outcome(undefined)]);
+    expect(out.map((o) => nativeAbstained(o))).toEqual([true, true]);
   });
 });

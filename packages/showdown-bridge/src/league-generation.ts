@@ -43,7 +43,7 @@ import { type PolicyClient } from "./policy-worker.ts";
 import type { PolicyQueryInput } from "./policy-protocol.ts";
 import { type PolicyGameOptions, policyActors, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { batchRunnerOf } from "./candidate-features.ts";
-import { type SeamStats, WaveSeam } from "./probe-batch.ts";
+import { type BatchRunner, type SeamStats, WaveSeam } from "./probe-batch.ts";
 import { readerSha256 } from "@areneon/public-state";
 import { loadRandomCorpus } from "./random-corpus.ts";
 import { randomLegalActor } from "./random-legal.ts";
@@ -473,6 +473,12 @@ export interface GenerationOptions {
    */
   features?: FeatureConfigs;
   /**
+   * Operational (never a config field, no hash moves): the mechanics batch of the wave, in place of the pinned probe's. The native
+   * rows path (`nativeBatchRunnerOf`, which answers natively where the layer answers and by the pinned probe elsewhere) is made
+   * by a composition root; the rows are byte-equal to the reference's either way.
+   */
+  probe_batch?: (engine: Engine, configs: FeatureConfigs) => { configs: FeatureConfigs; batch: BatchRunner };
+  /**
    * The opponent sheet the run's pair reads (`sheetSetup`): given to the pair's seats, which attach a block to a query only for a
    * worker that stated the source, and to the training loader, which recomputes it for every example.
    */
@@ -770,7 +776,7 @@ const idOf = (opponent: GamePlan["opponent"], policy_id: string): string => (opp
 /** The seam of one wave: its mechanics batch is the probe of the run's feature configs (none without a feature set: only the policy queries are batched). */
 function waveSeam(options: GenerationOptions): { seam: WaveSeam; features?: GenerationOptions["features"] } {
   if (options.features === undefined) return { seam: new WaveSeam() };
-  const { configs, batch } = batchRunnerOf(options.engine, options.features);
+  const { configs, batch } = (options.probe_batch ?? batchRunnerOf)(options.engine, options.features);
   return { seam: new WaveSeam({ batch }), features: configs };
 }
 
