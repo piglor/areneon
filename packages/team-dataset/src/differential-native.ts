@@ -270,8 +270,12 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
           out.refusals += 1;
         } else if (a.digest !== b.digest) {
           out.differing.push(`${battle.id}:${player}:${i}`);
-          const at = trace.findIndex((t, k) => t !== nativeTrace[k]);
-          out.detail.push(`${at}: ${trace[at] ?? "-"} ||| ${nativeTrace[at] ?? "-"}`);
+          // The first query whose answer differs, else the first query only one side asked (one trace is a prefix of
+          // the other); none when both asked the same queries with the same answers and the digests still differ, which
+          // is state carried from an earlier decision of the player (a memo hit embeds a value no query of this one shows).
+          const first = trace.findIndex((t, k) => t !== nativeTrace[k]);
+          const at = first >= 0 || trace.length === nativeTrace.length ? first : Math.min(trace.length, nativeTrace.length);
+          out.detail.push(at >= 0 ? `${at}: ${trace[at] ?? "-"} ||| ${nativeTrace[at] ?? "-"}` : `no query differs (${trace.length} queries): state carried from an earlier decision`);
         }
         if (!met) {
           refDigests.push(a.digest);

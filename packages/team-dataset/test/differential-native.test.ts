@@ -222,7 +222,7 @@ describe("6b. the rows path and the outcome builder around the stand-in (always 
         expect(rows.differing.length).toBeGreaterThan(0);
         // Each detail is `<index>: <kind> <answer> ||| <kind> <answer>`: the stand-in's fixed stats table (hp 1, atk 2, ...) shows in the
         // native side of a stats read. A later query that depends on that read (a damage roll) differs with it, so not every detail is a stats read.
-        expect(rows.detail.every((entry) => /^-?\d+: /.test(entry))).toBe(true);
+        expect(rows.detail.every((entry) => /^(\d+: |no query differs \(\d+ queries\): state carried)/.test(entry))).toBe(true);
         expect(rows.detail.some((entry) => /\|\|\| stats \{"kind":"stats","stats":\{"hp":1,"atk":2,"def":3/.test(entry))).toBe(true);
         expect(rows.routed.native).toBeGreaterThan(0);
         expect(rows.routed.routed).toBeGreaterThan(0);

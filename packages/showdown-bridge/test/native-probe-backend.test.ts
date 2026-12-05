@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,7 +294,8 @@ describe("a move_outcome query asked once per history variant", () => {
 
   it("sends one wire query per history variant and settles them (the stand-in abstains on each)", () => {
     process.env.FAKE_MODE = "plain";
-    const log = join(mkdtempSync(join(tmpdir(), "fake-log-")), "frames.log");
+    const dir = mkdtempSync(join(tmpdir(), "fake-log-"));
+    const log = join(dir, "frames.log");
     process.env.FAKE_LOG = log;
     try {
       const sent = (query: ParsedMechanicsQuery): number => {
@@ -308,6 +309,7 @@ describe("a move_outcome query asked once per history variant", () => {
       expect(sent(outcome(undefined))).toBe(1);
     } finally {
       delete process.env.FAKE_LOG;
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
