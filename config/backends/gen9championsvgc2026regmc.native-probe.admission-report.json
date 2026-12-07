@@ -1,8 +1,8 @@
 {
-  "admission_hash": "f1093082197f1eef08772a0c221c86dd3a8baaa968edb812f48f68acc70cdf9c",
+  "admission_hash": "2d6e0a96ef5a72ce298b03bdc700068e494395e09c6e1547ec4c328248908ed0",
   "fresh": {
-    "battles": 323,
-    "queries": 215302,
+    "battles": 303,
+    "queries": 205250,
     "answered": 200000,
     "differences": 0,
     "count_mismatches": 0
@@ -132,23 +132,23 @@
   },
   "entities": {
     "listed": 1274,
-    "admitted": 1020,
+    "admitted": 1028,
     "by_kind": {
-      "ability": 176,
+      "ability": 178,
       "field": 1,
-      "item": 147,
+      "item": 148,
       "kind": 3,
       "move": 366,
       "side": 4,
-      "species": 309,
+      "species": 314,
       "status": 6,
       "terrain": 4,
       "weather": 4
     }
   },
   "pairs": {
-    "listed": 65752,
-    "admitted": 65360
+    "listed": 66010,
+    "admitted": 65566
   },
   "revoked": 0
 }

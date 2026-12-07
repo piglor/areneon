@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
 // (fixtures/loop/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
-// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 901 of the
+// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 917 of the
 // 1,336 non-Mega queries where it admitted 3 when every move of a set counted.
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -40,7 +40,7 @@ describe("the entities of the recorded damage-aware queries", () => {
     }
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
-    expect(admitted).toBe(901);
+    expect(admitted).toBe(917);
   });
 
   it("refused only for an unused move before: a recorded damage query whose used move and combatants are admitted now routes", () => {
