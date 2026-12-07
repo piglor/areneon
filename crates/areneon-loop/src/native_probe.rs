@@ -1205,7 +1205,7 @@ mod tests {
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
     /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. Since #1614 a query's entities are
-    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 826 of the 1,336 recorded
+    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 901 of the 1,336 recorded
     /// queries without a declared Mega Evolution (3 before), and `admission-entities.json` (held by the TypeScript test over the real
     /// `queryFacts`) names the entities of each one: this side reproduces them all.
     #[test]
@@ -1264,11 +1264,11 @@ mod tests {
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 826,
-            "the router's rule admits 826 of the recorded queries"
+            admitted, 901,
+            "the router's rule admits 901 of the recorded queries"
         );
         assert_eq!(
-            expected["admitted_by_committed_ledger"], 826,
+            expected["admitted_by_committed_ledger"], 901,
             "the fixture names the same count"
         );
     }
