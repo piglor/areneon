@@ -117,7 +117,7 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
     const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", FORMAT, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: FORMAT });
     const plan = planGeneration(config, 1, poolShape(pool));
     const sideId = (e: (typeof plan)[number], seat: "p1" | "p2"): string => (e.opponent !== "self" && e.policy_seat !== seat ? e.opponent.policy_id : "policy:" + "a".repeat(64));
-    const { routes, counts } = routePlan({ games: plan.map((e) => ({ game: e.game, teams: e.teams, actors: { p1: sideId(e, "p1"), p2: sideId(e, "p2") } })), teams: pool.teams as never, forms, standing: newStanding(ledger, "native", { routing_format: 2, tier: "full", experiment_arm: false }) } as never);
+    const { routes, counts } = routePlan({ games: plan.map((e) => ({ game: e.game, teams: e.teams, actors: { p1: sideId(e, "p1"), p2: sideId(e, "p2") } })), teams: pool.teams as never, forms, standing: newStanding(ledger, "native", { routing_format: 2, tier: "full", experiment_arm: false }), pool_hash: "9".repeat(64) } as never);
     expected = { games: counts.games, native: counts.native, showdown: counts.showdown, showdownGames: new Set(routes.filter((r) => r.route === "showdown").map((r) => r.game)) };
 
     native = join(dir, "native");
