@@ -8,6 +8,11 @@
 //! Step A3b adds, beside `expected.json` (unchanged): `expected-query.json` (the whole-query digest of every record, and
 //! the records of the jobs with candidates read as `value_only`), `option-sets.json` (the encoder option sets, their
 //! refusals or layout and `encoder_version`) and `digest-vectors.json` (the digest of tensors given as bytes).
+//!
+//! Step A3c adds `options/<set>.json`, one file per option set the native encoder takes besides the option-less one
+//! (`candidate_matchup`, `candidate_target`, `recent_history`, singly and combined): the set's `encoder_version` and
+//! widths, and the digest of the record (per-tensor SHA-256 and whole-query digest) of every query of every job, plain
+//! and read as `value_only`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,6 +33,7 @@ use areneon_observe::history_driver::Record;
 use areneon_observe::jcs::canonicalize;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe_core::View;
+use areneon_observe_core::encoder::options::Options;
 use areneon_observe_core::encoder::{Config, Layout};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -36,6 +42,18 @@ const GATE: &str = "fixtures/native-observation/encoder-view";
 const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
 /// The hand-written case files of the gate: a new case is an edit to this count and to the fixtures.
 const HAND_WRITTEN_CASES: usize = 44;
+/// The hand-written cases of the options' own columns (`option-cases/`), read under an option set only.
+const OPTION_CASES: usize = 4;
+/// The option sets of `options/`: a new set is an edit to this list and to the fixtures.
+const PORTED_SETS: [&str; 7] = [
+    "matchup",
+    "matchup-recent",
+    "matchup-target",
+    "matchup-target-recent",
+    "recent",
+    "target",
+    "target-recent",
+];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -165,10 +183,10 @@ type Jobs = Vec<(String, Vec<Record>)>;
 type Digests = BTreeMap<String, Vec<(i64, Option<String>)>>;
 
 /// Every job of the gate in `mode`: the channel corpora (`channels`) and the jobs with queries of their own (`queries`).
-fn run_jobs(mode: Mode, channels: bool, queries: bool) -> Jobs {
+fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
     let files = corpus::list(&root()).unwrap();
     let mut jobs: Jobs = Vec::new();
-    let data = EncoderData::load(&root(), harness()).unwrap();
+    let data = EncoderData::load(&root(), config).unwrap();
     if channels {
         for job in corpus::jobs(&files, &[View::Reducer], None)
             .iter()
@@ -217,6 +235,23 @@ fn run_jobs(mode: Mode, channels: bool, queries: bool) -> Jobs {
     );
     for name in &case_files {
         let path = format!("{GATE}/cases/{name}");
+        let cases = case_queries(&read(&path)).unwrap();
+        jobs.push((
+            format!("{path}|q"),
+            queries_records(&data, &cases, mode).unwrap(),
+        ));
+    }
+    if config.options == Options::default() {
+        return jobs;
+    }
+    let option_files = json_files(&format!("{GATE}/option-cases"));
+    assert_eq!(
+        option_files.len(),
+        OPTION_CASES,
+        "the cases of the options are in the gate"
+    );
+    for name in &option_files {
+        let path = format!("{GATE}/option-cases/{name}");
         let cases = case_queries(&read(&path)).unwrap();
         jobs.push((
             format!("{path}|q"),
@@ -274,7 +309,7 @@ fn the_rust_encoder_equals_the_reference_on_every_job() {
         value_only: false,
         query_digest: true,
     };
-    let jobs = run_jobs(mode, true, true);
+    let jobs = run_jobs(harness(), mode, true, true);
     let found = mismatches(&jobs, &want, |record| Some(split(record).0));
     let records: usize = jobs.iter().map(|(_, got)| got.len()).sum();
     assert!(records > 3000, "{records} records compared");
@@ -293,7 +328,7 @@ fn the_whole_query_digest_equals_the_reference_on_every_record() {
         value_only: false,
         query_digest: true,
     };
-    let jobs = run_jobs(mode, true, true);
+    let jobs = run_jobs(harness(), mode, true, true);
     let found = mismatches(&jobs, &want, |record| split(record).1);
     let shown: Vec<&String> = found.iter().take(3).collect();
     assert!(
@@ -317,7 +352,7 @@ fn a_planted_difference_in_a_query_digest_is_caught() {
         value_only: false,
         query_digest: true,
     };
-    let jobs = run_jobs(mode, false, true);
+    let jobs = run_jobs(harness(), mode, false, true);
     want.retain(|key, _| jobs.iter().any(|(job, _)| job == key));
     assert!(mismatches(&jobs, &want, |record| split(record).1).is_empty());
     let planted = want
@@ -338,7 +373,7 @@ fn a_value_only_query_equals_the_reference_on_every_job() {
     };
     // A job with candidates, read as a value-only query.
     let want = lists(&read(&format!("{GATE}/expected-query.json"))["value_only"]);
-    let jobs = run_jobs(value_only, false, true);
+    let jobs = run_jobs(harness(), value_only, false, true);
     let found = mismatches(&jobs, &want, |record| Some(digest(record)));
     let shown: Vec<&String> = found.iter().take(3).collect();
     assert!(
@@ -353,8 +388,9 @@ fn a_value_only_query_equals_the_reference_on_every_job() {
         "a value-only query that carries candidates is refused"
     );
     // A channel job has no candidates: value-only changes nothing.
-    let plain = run_jobs(Mode::default(), true, false);
+    let plain = run_jobs(harness(), Mode::default(), true, false);
     let only = run_jobs(
+        harness(),
         Mode {
             value_only: true,
             query_digest: false,
@@ -422,7 +458,22 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
     assert!(sets.len() >= 40, "{} option sets", sets.len());
     let (taken, found) = option_set_mismatches(&document);
     assert!(found.is_empty(), "{found:#?}");
-    assert_eq!(taken, ["default"], "only the option-less set is taken");
+    let mut taken = taken;
+    taken.sort();
+    assert_eq!(
+        taken,
+        [
+            "candidate_matchup",
+            "candidate_matchup+candidate_target",
+            "candidate_matchup+candidate_target+recent_history",
+            "candidate_matchup+recent_history",
+            "candidate_target",
+            "candidate_target+recent_history",
+            "default",
+            "recent_history",
+        ],
+        "the option-less set and the ported options are taken"
+    );
     // The default's version is the data file's.
     assert_eq!(
         sets[0]["encoder_version"],
@@ -430,27 +481,43 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
     );
 }
 
+/// The set named `name` of an option-sets document.
+fn named<'v>(document: &'v mut Value, name: &str) -> &'v mut Value {
+    document["sets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|set| set["name"] == name)
+        .unwrap()
+}
+
 /// A planted difference in an option set record, in a refusal and in a taken set, is found.
 #[test]
 fn a_planted_difference_in_an_option_set_is_caught() {
     let mut document = read(&format!("{GATE}/option-sets.json"));
-    let sets = document["sets"].as_array_mut().unwrap();
-    let refused = sets
-        .iter_mut()
-        .find(|set| set["name"] == "recent_history")
-        .unwrap();
-    refused["refusal"]["message"] = Value::String("a planted message".to_owned());
+    named(&mut document, "history_facts")["refusal"]["message"] =
+        Value::String("a planted message".to_owned());
     let (_, found) = option_set_mismatches(&document);
-    assert_eq!(found, ["recent_history: the refusal"]);
-    let sets = document["sets"].as_array_mut().unwrap();
-    sets.iter_mut()
-        .find(|set| set["name"] == "recent_history")
-        .unwrap()["refusal"]["message"] = Value::String(
-        "encoder option recent_history is not ported by the native encoder yet".to_owned(),
+    assert_eq!(found, ["history_facts: the refusal"]);
+    named(&mut document, "history_facts")["refusal"]["message"] = Value::String(
+        "encoder option history_facts is not ported by the native encoder yet".to_owned(),
     );
-    sets[0]["layout"][0] = Value::from(99);
+    named(&mut document, "default")["layout"][0] = Value::from(99);
     let (_, found) = option_set_mismatches(&document);
     assert_eq!(found, ["default: the widths or the refusal"]);
+    // A planted widths difference and a planted version difference of a ported option are found too.
+    named(&mut document, "default")["layout"][0] = Value::from(13);
+    let matchup = named(&mut document, "candidate_matchup");
+    matchup["layout"][4] = Value::from(5);
+    matchup["encoder_version"] = Value::String("enc1:planted".to_owned());
+    let (_, found) = option_set_mismatches(&document);
+    assert_eq!(
+        found,
+        [
+            "candidate_matchup: the widths or the refusal",
+            "candidate_matchup: encoder_version"
+        ]
+    );
 }
 
 /// A planted flipped digest in the `value_only` records of `expected-query.json` is found.
@@ -460,7 +527,7 @@ fn a_planted_difference_in_a_value_only_record_is_caught() {
         value_only: true,
         query_digest: true,
     };
-    let jobs = run_jobs(mode, false, true);
+    let jobs = run_jobs(harness(), mode, false, true);
     let mut want = lists(&read(&format!("{GATE}/expected-query.json"))["value_only"]);
     assert!(mismatches(&jobs, &want, |record| Some(digest(record))).is_empty());
     let planted = want
@@ -479,10 +546,9 @@ fn a_planted_difference_in_a_value_only_record_is_caught() {
 #[test]
 fn an_option_set_that_is_refused_has_no_encoder_version_or_layout_here() {
     let data = EncoderData::load(&root(), harness()).unwrap();
-    let options = areneon_observe::encoder_options::read_options(
-        &serde_json::json!({"recent_history": true}),
-    )
-    .unwrap();
+    let options =
+        areneon_observe::encoder_options::read_options(&serde_json::json!({"history_facts": true}))
+            .unwrap();
     let config = Config {
         options,
         ..harness()
@@ -490,7 +556,7 @@ fn an_option_set_that_is_refused_has_no_encoder_version_or_layout_here() {
     let why = encoder_version(data.table(), &config).unwrap_err();
     assert_eq!(
         why,
-        "encoder option recent_history is not ported by the native encoder yet"
+        "encoder option history_facts is not ported by the native encoder yet"
     );
     assert!(Layout::of(&config).is_err());
     assert!(
@@ -499,6 +565,156 @@ fn an_option_set_that_is_refused_has_no_encoder_version_or_layout_here() {
             .run(|_| ())
             .is_err()
     );
+}
+
+/// The option sets of `options/`: the file, its options and the identity the reference states.
+fn ported_sets() -> Vec<(String, Value)> {
+    let names = json_files(&format!("{GATE}/options"));
+    let stems: Vec<&str> = names
+        .iter()
+        .map(|n| n.strip_suffix(".json").unwrap())
+        .collect();
+    let mut sorted = stems.clone();
+    sorted.sort_unstable();
+    let mut want = PORTED_SETS;
+    want.sort_unstable();
+    assert_eq!(sorted, want, "the option sets of the gate");
+    names
+        .iter()
+        .map(|name| (name.clone(), read(&format!("{GATE}/options/{name}"))))
+        .collect()
+}
+
+/// The `[index, digest]` lists of one of a set's two maps.
+fn digests_of(set: &Value, key: &str) -> Digests {
+    lists(&set[key])
+}
+
+fn widths_of(layout: &Layout) -> Vec<usize> {
+    vec![
+        layout.mon_cat,
+        layout.mon_num,
+        layout.field_cat,
+        layout.field_num,
+        layout.cand_cat,
+        layout.cand_num,
+        layout.cand_tok,
+    ]
+}
+
+#[test]
+fn a_ported_option_set_has_the_references_identity() {
+    let data = EncoderData::load(&root(), harness()).unwrap();
+    for (name, set) in ported_sets() {
+        let config = config_with(harness(), &set["options"]).unwrap();
+        let want: Vec<usize> = set["layout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| usize::try_from(w.as_u64().unwrap()).unwrap())
+            .collect();
+        assert_eq!(widths_of(&Layout::of(&config).unwrap()), want, "{name}");
+        assert_eq!(
+            set["encoder_version"],
+            encoder_version(data.table(), &config).unwrap(),
+            "{name}"
+        );
+        // The version differs from the option-less one and from every other set's.
+        assert_ne!(
+            set["encoder_version"],
+            read(&format!("{GATE}/data.json"))["encoder_version"]
+        );
+    }
+    let versions: std::collections::BTreeSet<String> = ported_sets()
+        .iter()
+        .map(|(_, set)| set["encoder_version"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(versions.len(), PORTED_SETS.len());
+}
+
+/// The jobs whose records differ from the reference's for one ported option set, plain and as value-only queries,
+/// and the number of records compared.
+fn ported_mismatches(name: &str, set: &Value) -> (Vec<String>, usize) {
+    let config = config_with(harness(), &set["options"]).unwrap();
+    let mode = Mode {
+        value_only: false,
+        query_digest: true,
+    };
+    let jobs = run_jobs(config, mode, true, true);
+    let mut compared: usize = jobs.iter().map(|(_, got)| got.len()).sum();
+    let mut found: Vec<String> =
+        mismatches(&jobs, &digests_of(set, "records"), |r| Some(digest(r)))
+            .into_iter()
+            .map(|m| format!("{name}: {m}"))
+            .collect();
+    let only = Mode {
+        value_only: true,
+        query_digest: true,
+    };
+    let jobs = run_jobs(config, only, false, true);
+    compared += jobs.iter().map(|(_, got)| got.len()).sum::<usize>();
+    found.extend(
+        mismatches(&jobs, &digests_of(set, "value_only"), |r| Some(digest(r)))
+            .into_iter()
+            .map(|m| format!("{name} value-only: {m}")),
+    );
+    // A channel job has no candidates: value-only changes nothing.
+    let plain = run_jobs(config, Mode::default(), true, false);
+    let same = run_jobs(
+        config,
+        Mode {
+            value_only: true,
+            query_digest: false,
+        },
+        true,
+        false,
+    );
+    assert_eq!(plain.len(), same.len());
+    for ((key, a), (_, b)) in plain.iter().zip(&same) {
+        let equal = a
+            .iter()
+            .map(|r| r.jcs.clone())
+            .eq(b.iter().map(|r| r.jcs.clone()));
+        assert!(equal, "{name} {key}: a value-only channel query differs");
+    }
+    (found, compared)
+}
+
+#[test]
+fn every_ported_option_set_equals_the_reference_on_every_job() {
+    let mut compared = 0;
+    let mut found = Vec::new();
+    for (name, set) in ported_sets() {
+        let (more, count) = ported_mismatches(&name, &set);
+        found.extend(more);
+        compared += count;
+    }
+    assert!(compared > 7 * 8000, "{compared} records compared");
+    let shown: Vec<&String> = found.iter().take(3).collect();
+    assert!(
+        found.is_empty(),
+        "{} mismatches, first: {shown:#?}",
+        found.len()
+    );
+}
+
+/// A planted flipped digest in an option set's records, and in its value-only records, is found.
+#[test]
+fn a_planted_difference_in_an_option_set_run_is_caught() {
+    let (name, mut set) = ported_sets().into_iter().next().unwrap();
+    assert!(ported_mismatches(&name, &set).0.is_empty());
+    for key in ["records", "value_only"] {
+        let job = set[key].as_object().unwrap().keys().next().unwrap().clone();
+        let text = set[key][job.as_str()][0][1].as_str().unwrap().to_owned();
+        let flipped = if text.starts_with('0') { "1" } else { "0" };
+        let rest: String = text.chars().skip(1).collect();
+        set[key][job.as_str()][0][1] = Value::String(format!("{flipped}{rest}"));
+        let (found, _) = ported_mismatches(&name, &set);
+        assert_eq!(found.len(), 1, "{key}: {found:#?}");
+        assert!(found[0].starts_with(&name));
+        // Restore it for the next key.
+        set[key][job.as_str()][0][1] = Value::String(text);
+    }
 }
 
 fn bytes_of(hex: &str) -> Vec<u8> {

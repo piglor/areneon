@@ -67,8 +67,8 @@ query carrying `candidate_features` or `opponent_sheet` (refused as the option-l
 exception of the reference (`Unsupported`, the crash message). `tests/scripts/test_native_encoder_gate.py` holds the
 fixtures fresh.
 
-Remaining after A3a: the encoder options' own columns (slices A3c onward), the feature sets, and the per-decision
-latency measurement (A7). Step A3b below holds the option machinery.
+Remaining after A3a: the encoder options' own columns (`candidate_matchup`, `candidate_target` and `recent_history` are step
+A3c below; the rest follow), the feature sets, and the per-decision latency measurement (A7). Step A3b below holds the option machinery.
 
 ### Encoder options, `encoder_version` and the whole-query digest (step A3b)
 
@@ -85,7 +85,7 @@ Until then every option set is refused when the encoder is built, never when a q
 (`scripts/native_encoder_options.py`). ADR-032 section 7's predicate refuses `opponent_sheet` and the
 `probe-damage-belief/1` feature set for `native-wave` runs; the plan of record also refuses `probe-damage/3`; every other
 option (`candidate_matchup`, `candidate_target`, `recent_history`, `history_facts`, `exact_volatiles`, `candidate_features`
-with `probe-damage/1`, `/2` or `probe-outcome/1`) is "not ported yet". The first option by name decides. The option-less
+with `probe-damage/1`, `/2` or `probe-outcome/1`) is "not ported yet" (step A3c ports the first three). The first option by name decides. The option-less
 `encoder_version` is the committed one; the gate fixture `option-sets.json` holds the reference's `encoder_version` and
 widths for every set it can build, which each later slice checks its own sets against.
 
@@ -104,6 +104,50 @@ sides assert), `option-sets.json` (40 option sets: the refused ones with their `
 (16 tensors-as-hex vectors: both zeros, a subnormal, both infinities, 1 and one unit in the last place, name order, shapes, and
 four NaN patterns that must be refused). Negative controls: a planted NaN and a planted one-ULP difference (Rust and Python unit
 tests and the vectors), and a planted flipped digest in the reference's file, which the Rust test must report.
+
+### Encoder options `candidate_matchup`, `candidate_target` and `recent_history` (step A3c)
+
+`Options::refusal` no longer refuses the three; every other option stays refused as in A3b, and the first refused option
+by name decides the message (a ported option never refuses). `Layout::of` gives each option's columns, from the `Config`
+alone: `recent_history` adds one category to a Pokemon token (its last move), 16 numbers (`RECENT_MON_NUM`: ten amounts
+and ages, then one flag per side and position letter) and `2 + 3 * condition_buckets` numbers to the field token;
+`candidate_matchup` adds `MATCHUP_COLUMNS` (7) categories to a candidate slot; `candidate_target` adds a token. A width
+that is not in this list is not an option's.
+
+- `recent_history`: every value is the reference's binary64 operation on the same operands in the same order, rounded once
+  to `float32`. The units are the reducer's (`Recent`: damage taken in the Pokemon's own units, dealt in the usual
+  target's: points of 100 for an own Pokemon's foe, exact hit points for an opponent's). The turns since each condition
+  began are summed per bucket as binary64 in the reference's name order (`sorted(began)`) and rounded once; the columns of
+  a bucket are written from the sorted names without a scratch row. A `last_target` that names no position is the
+  reference's `EncodingError`.
+- `candidate_target`: the token of the Pokemon a move's target location names (a foe in active slot `L - 1`, an own
+  position of the request's order for `L < 0`), `-1` for none, a fainted Pokemon or an index the roster lacks.
+- `candidate_matchup`: per place (the two opposing slots and the ally) the move's chart cell for each of the two types the
+  place shows, then the same-type flag. The type chart, the species' and moves' types and the Status category are not
+  constants of the crate: the std driver builds a `Chart` from the hashed engine-data export (the table the reference's
+  `GameData.from_table` reads), aligned with the sorted species and move lists, and `encoder_version` hashes the chart's
+  code count with the table. `Encoder::new` refuses (`BadConfig`) an option set that needs the chart when it is missing or
+  not aligned. A species that shows more than two types is the reference's `GameDataError`.
+
+`encoder_version` is now computed natively for every set the encoder takes (config options, layout and the options'
+constants, in the same JSON as the reference) and equals the reference's string: `option-sets.json` holds it for each, with
+the widths, and the Rust test checks both.
+
+Gate rows added: `fixtures/native-observation/encoder-view/options/<set>.json`, one per set of `PORTED_SETS` (`matchup`,
+`target`, `recent`, `matchup-target`, `matchup-recent`, `target-recent`, `matchup-target-recent`): the set's options,
+`encoder_version` and widths, and for every job of the gate (every channel corpus decision of both seats, the A1 and A2
+forms, the golden choice corpus, the hand-written cases and `option-cases/`) the SHA-256 of the JCS record of each query,
+which holds the per-tensor SHA-256 and the whole-query digest together, plus the same records read as `value_only` for the
+jobs with candidates (a channel job has no candidates, so the Rust test holds its value-only records equal to the plain
+ones). `option-cases/` holds four hand-written cases read only under an option set (so the option-less `expected.json`
+stays byte for byte what A3a wrote): every unit rule of `recent_history`, every position a `last_target` names, a reset on
+a switch and on a faint, condition turns that share a bucket and the swap of side conditions (Court Change), every target
+location, and the matchup of a full board, a foe with one type, an empty foe slot, a fainted foe and ally, a copied
+species and a request without the ally. `tests/scripts/test_native_encoder_option_cases.py` holds each to the rule it was
+written for. A planted flipped digest in a set's records and in its value-only records is found by the Rust test.
+
+Branches no log can reach (the reducer refuses an unknown move in a request, never writes a `last_target` that names no
+position and never gives a species three types) are covered by the core's unit tests, which build the state directly.
 
 ## Assumed sets (step A4, the round machine; #1597)
 

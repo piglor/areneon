@@ -9,11 +9,15 @@
 //! counts of volatiles and conditions, small integers that add exactly in either width. A value that is not finite
 //! is a refusal ([`NOT_FINITE`]).
 //!
-//! **Options (step A3b).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each column
-//! table from them. The options' own columns (`candidate_matchup`, `candidate_target`, `recent_history`,
-//! `exact_volatiles`, `history_facts`, `candidate_features`, `opponent_sheet`) are not here yet: an option set that
-//! needs them is refused when the encoder is built ([`BadConfig`], [`Options::refusal`]), so the encoder reads the
-//! option-less layout only. The value-only encoding ([`Input::value_only`], ADR-026 erratum E2 decision 7) is here.
+//! **Options (steps A3b and A3c).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each
+//! column table from them. The columns of `candidate_matchup`, `candidate_target` and `recent_history` are written
+//! here; the other options' (`exact_volatiles`, `history_facts`, `candidate_features`, `opponent_sheet`) are not yet:
+//! an option set that needs them is refused when the encoder is built ([`BadConfig`], [`Options::refusal`]). The
+//! value-only encoding ([`Input::value_only`], ADR-026 erratum E2 decision 7) is here.
+//!
+//! `candidate_matchup` reads the type chart, the species' types and the moves' types and categories from the engine
+//! data as a [`Chart`] (hashed with the engine-data table, never a constant of this crate). The bucket sums of
+//! `recent_history`'s condition turns are binary64 sums in the reference's name order, rounded once.
 
 #![allow(
     clippy::too_many_lines,
@@ -75,6 +79,23 @@ pub const MON_NUM_BASE: usize = 27;
 pub const FIELD_CAT: usize = 3;
 pub const CAND_CAT: usize = 5;
 pub const CAND_TOK: usize = 2;
+/// Types a position shows to `candidate_matchup` (`MATCHUP_TYPES`): a Pokemon has at most two.
+pub const MATCHUP_TYPES: usize = 2;
+/// The `candidate_matchup` columns of a move slot: per place (the opposing slots, then the ally) the move's chart cell
+/// for each shown type, and the same-type flag.
+pub const MATCHUP_COLUMNS: usize = MATCHUP_TYPES * (SLOTS + 1) + 1;
+/// The `same_type` categories: none, unknown, then these two (`SAME_TYPE_NOT`, `SAME_TYPE_YES`).
+pub const SAME_TYPE_NOT: i64 = RESERVED;
+pub const SAME_TYPE_YES: i64 = RESERVED + 1;
+/// The `recent_history` numbers of a Pokemon token: ten, then one flag per side and position letter.
+pub const RECENT_MON_NUM: usize = 10 + 2 * MAX_SLOT_LETTERS;
+/// The divisors of `recent_history` that are not config fields (`PERCENT_SCALE`, `ACTION_ORDER_SCALE`,
+/// `STREAK_SCALE`).
+pub const PERCENT_SCALE: f64 = 100.0;
+pub const ACTION_ORDER_SCALE: f64 = 8.0;
+pub const STREAK_SCALE: f64 = 4.0;
+/// The sides a `recent_history` target names (`SIDES`).
+pub const SIDES: [&str; 2] = ["own", "opponent"];
 /// The stat names of the `stats` object, in the order of `stat_*` (`STAT_NAMES`).
 pub const STAT_NAMES: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
 
@@ -208,6 +229,21 @@ impl Config {
     }
 }
 
+/// The engine data `candidate_matchup` reads (`GameData.type_chart`, `species_types`, `move_type`, `move_status`), as
+/// the std driver built it from the hashed engine-data export. Every list is aligned with the sorted id list of the
+/// [`Vocab`] it belongs to (species and moves), so an index here is the vocabulary index less [`RESERVED`].
+#[derive(Clone, Copy, Debug)]
+pub struct Chart<'a> {
+    /// `damage_taken[defender][attacker]`: the code of a defending type position against an attacking one.
+    pub damage_taken: &'a [&'a [i64]],
+    /// Per species, the positions of its types.
+    pub species_types: &'a [&'a [usize]],
+    /// Per move, the position of its type.
+    pub move_type: &'a [usize],
+    /// Per move, whether the export's category is Status.
+    pub move_status: &'a [bool],
+}
+
 /// The width of each column table of an encoding (`Layout.of(config)` of the reference, as counts): the tables the
 /// buffers and the shapes of [`Out`] follow. Every width comes from the [`Config`]: the bucket counts and
 /// `max_moves` set the token tables, and an option adds its own columns to the table it writes.
@@ -231,14 +267,29 @@ impl Layout {
         if let Some(why) = config.options.refusal() {
             return Err(BadConfig(why));
         }
+        let recent = config.options.recent_history;
         Ok(Layout {
-            mon_cat: MON_CAT_BASE + config.max_moves,
-            mon_num: MON_NUM_BASE + config.max_moves + config.volatile_buckets,
+            mon_cat: MON_CAT_BASE + config.max_moves + usize::from(recent),
+            mon_num: MON_NUM_BASE
+                + config.max_moves
+                + config.volatile_buckets
+                + if recent { RECENT_MON_NUM } else { 0 },
             field_cat: FIELD_CAT,
-            field_num: 2 + 3 * config.condition_buckets,
-            cand_cat: CAND_CAT,
+            field_num: 2
+                + 3 * config.condition_buckets
+                + if recent {
+                    2 + 3 * config.condition_buckets
+                } else {
+                    0
+                },
+            cand_cat: CAND_CAT
+                + if config.options.candidate_matchup {
+                    MATCHUP_COLUMNS
+                } else {
+                    0
+                },
             cand_num: 0,
-            cand_tok: CAND_TOK,
+            cand_tok: CAND_TOK + usize::from(config.options.candidate_target),
         })
     }
 }
@@ -395,28 +446,47 @@ pub struct Encoder<'a> {
     base_pp: &'a [i64],
     /// `(id, first four bytes of its SHA-256)`, sorted by id, hashed once at load; an id outside it is hashed when read.
     buckets: &'a [(&'a str, u32)],
+    /// The type chart and the types of the species and moves; read by `candidate_matchup` only.
+    chart: Option<&'a Chart<'a>>,
 }
 
 impl<'a> Encoder<'a> {
     /// An encoder over `vocab`.
     ///
     /// # Errors
-    /// [`BadConfig`] when `base_pp` is not aligned with the moves or the options are not taken ([`Layout::of`]).
+    /// [`BadConfig`] when `base_pp` is not aligned with the moves, the options are not taken ([`Layout::of`]), or
+    /// `candidate_matchup` is set and `chart` is missing or not aligned with the species and moves.
     pub fn new(
         vocab: &'a Vocab<'a>,
         config: Config,
         base_pp: &'a [i64],
         buckets: &'a [(&'a str, u32)],
+        chart: Option<&'a Chart<'a>>,
     ) -> Result<Self, BadConfig> {
         if base_pp.len() != vocab.moves.len() {
             return Err(BadConfig("move_base_pp"));
         }
+        let layout = Layout::of(&config)?;
+        if config.options.candidate_matchup {
+            let aligned = chart.is_some_and(|c| {
+                c.species_types.len() == vocab.species.len()
+                    && c.move_type.len() == vocab.moves.len()
+                    && c.move_status.len() == vocab.moves.len()
+                    && c.damage_taken.len() == vocab.types.len()
+            });
+            if !aligned {
+                return Err(BadConfig(
+                    "the type chart is not aligned with the engine data",
+                ));
+            }
+        }
         Ok(Encoder {
             vocab,
             config,
-            layout: Layout::of(&config)?,
+            layout,
             base_pp,
             buckets,
+            chart,
         })
     }
 
@@ -503,7 +573,7 @@ impl<'a> Encoder<'a> {
             return Err(Fail::Cap(Field::Buffer));
         }
         for (i, candidate) in input.candidates.iter().enumerate() {
-            self.candidate(candidate, &asked, wanted, i, out)?;
+            self.candidate(candidate, &asked, wanted, i, input, out)?;
         }
         self.assemble(input, out, preview, candidates)
     }
@@ -564,6 +634,10 @@ impl<'a> Encoder<'a> {
         }
         for (id, count) in opponent.conditions.as_slice() {
             self.add_condition(row, 2 + 2 * buckets, buckets, id.as_str(), *count)?;
+        }
+        if self.config.options.recent_history {
+            let after = row.get_mut(2 + 3 * buckets..).ok_or(Fail::Crash)?;
+            self.recent_field(input, after)?;
         }
         Ok(())
     }
@@ -637,6 +711,7 @@ impl<'a> Encoder<'a> {
         asked: &Asked,
         wanted: &str,
         index: usize,
+        input: &Input<'_>,
         out: &mut Out<'_>,
     ) -> Res {
         let Some(parsed) = choice::parse(candidate.choice) else {
@@ -690,7 +765,7 @@ impl<'a> Encoder<'a> {
             }
             Parsed::Joint(slots) => {
                 for (slot, action) in slots.iter().enumerate() {
-                    self.slot_action(slot, action, asked, cat, tok)?;
+                    self.slot_action(slot, action, asked, input, cat, tok)?;
                 }
             }
         }
@@ -702,6 +777,7 @@ impl<'a> Encoder<'a> {
         slot: usize,
         action: &Slot,
         asked: &Asked,
+        input: &Input<'_>,
         cat: &mut [i64],
         tok: &mut [i64],
     ) -> Res {
@@ -746,8 +822,148 @@ impl<'a> Encoder<'a> {
                     None => 0,
                     Some(e) => 1 + i64::try_from(e).map_err(|_| Fail::Crash)?,
                 };
+                if self.config.options.candidate_target {
+                    *tok.get_mut(CAND_TOK).ok_or(Fail::Crash)? =
+                        Self::target_token(target, asked, slot, input)?;
+                }
+                if self.config.options.candidate_matchup {
+                    let actor = usize::try_from(*tok.first().ok_or(Fail::Crash)?)
+                        .map_err(|_| Fail::Crash)?;
+                    let cells = cat
+                        .get_mut(CAND_CAT..CAND_CAT + MATCHUP_COLUMNS)
+                        .ok_or(Fail::Crash)?;
+                    self.matchup(*chosen, actor, asked, slot, input, cells)?;
+                }
                 Ok(())
             }
+        }
+    }
+
+    // ---- candidate_target and candidate_matchup ----
+
+    /// `_target_token`: the token of the Pokemon a move's target location names, or -1 for none. The engine's
+    /// `getAtLoc`: a positive location L is the foe in active slot L - 1, a negative one the own active slot -L - 1
+    /// (the user itself, an empty or a fainted slot is none). Untargeted and spread moves carry no location.
+    fn target_token(target: Option<i8>, asked: &Asked, slot: usize, input: &Input<'_>) -> Res<i64> {
+        let Some(target) = target else {
+            return Ok(-1);
+        };
+        let own = input.sides.first().ok_or(Fail::Crash)?;
+        let reach = usize::from(target.unsigned_abs());
+        if target > 0 {
+            let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
+            let Some(index) = reach.checked_sub(1).and_then(|at| opponent.slot(at)) else {
+                return Ok(-1);
+            };
+            if opponent.roster.get(index).ok_or(Fail::Crash)?.fainted {
+                return Ok(-1);
+            }
+            return i64::try_from(own.roster.len() + index).map_err(|_| Fail::Crash);
+        }
+        let ally = reach.checked_sub(1).ok_or(Fail::Crash)?;
+        if ally == slot {
+            return Ok(-1);
+        }
+        let Some(token) = asked.order.get(ally) else {
+            return Ok(-1);
+        };
+        if own.roster.get(*token).ok_or(Fail::Crash)?.fainted {
+            return Ok(-1);
+        }
+        i64::try_from(*token).map_err(|_| Fail::Crash)
+    }
+
+    /// `_shown_species`: the species index a position shows, NONE for an empty or fainted position. A Pokemon in play
+    /// has been shown by its switch-in (or its Transform copy), so its species is public; the roster's base species
+    /// is the public fallback.
+    fn shown_species(&self, mon: Option<&Mon>) -> Res<i64> {
+        let Some(mon) = mon.filter(|m| !m.fainted) else {
+            return Ok(NONE);
+        };
+        let id = named(mon.temp_species.as_ref())
+            .or(named(mon.species.as_ref()))
+            .map_or(mon.base_species.as_str(), Id::as_str);
+        species(self.vocab, id)
+    }
+
+    /// `_matchup`: the `candidate_matchup` columns of one move slot action, written to `cells`
+    /// ([`MATCHUP_COLUMNS`] of them). Only the species a position shows is read (ADR-022 tier B): never an unrevealed
+    /// item, ability or move, and a type change by a volatile is not tracked. A status move, an unknown move and an
+    /// empty position carry NONE.
+    fn matchup(
+        &self,
+        chosen: i64,
+        actor: usize,
+        asked: &Asked,
+        slot: usize,
+        input: &Input<'_>,
+        cells: &mut [i64],
+    ) -> Res {
+        let chart = self.chart.ok_or(Fail::Crash)?;
+        let own = input.sides.first().ok_or(Fail::Crash)?;
+        let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
+        let mut places = [NONE; SLOTS + 1];
+        for (place, shown) in places.iter_mut().take(SLOTS).enumerate() {
+            let foe = match opponent.slot(place) {
+                Some(index) => Some(opponent.roster.get(index).ok_or(Fail::Crash)?),
+                None => None,
+            };
+            *shown = self.shown_species(foe)?;
+        }
+        let ally = match asked.order.get((slot + 1) % SLOTS) {
+            Some(token) => Some(own.roster.get(*token).ok_or(Fail::Crash)?),
+            None => None,
+        };
+        places[SLOTS] = self.shown_species(ally)?;
+        let mut cur = Cursor::new(cells);
+        let first = usize::try_from(chosen - RESERVED).ok();
+        let status = match first {
+            Some(at) => *chart.move_status.get(at).ok_or(Fail::Crash)?,
+            None => true,
+        };
+        let Some(at) = first.filter(|_| !status) else {
+            for _ in 0..MATCHUP_COLUMNS {
+                cur.put(NONE)?;
+            }
+            return Ok(());
+        };
+        let attacker = *chart.move_type.get(at).ok_or(Fail::Crash)?;
+        for shown in places {
+            let types = Self::types_of(chart, shown)?;
+            if types.len() > MATCHUP_TYPES {
+                let at = usize::try_from(shown - RESERVED).map_err(|_| Fail::Crash)?;
+                let id = self.vocab.species.get(at).map_or("", |(id, _)| *id);
+                return refuse(
+                    Class::GameData,
+                    format_args!("{} shows more than {MATCHUP_TYPES} types", Repr(id)),
+                );
+            }
+            for defender in types {
+                let code = chart
+                    .damage_taken
+                    .get(*defender)
+                    .and_then(|row| row.get(attacker))
+                    .ok_or(Fail::Crash)?;
+                cur.put(RESERVED + *code)?;
+            }
+            for _ in types.len()..MATCHUP_TYPES {
+                cur.put(NONE)?;
+            }
+        }
+        let user = own.roster.get(actor).ok_or(Fail::Crash)?;
+        let user = self.shown_species(Some(user))?;
+        cur.put(if Self::types_of(chart, user)?.contains(&attacker) {
+            SAME_TYPE_YES
+        } else {
+            SAME_TYPE_NOT
+        })
+    }
+
+    /// `GameData.species_types[species]`; the reserved rows hold none.
+    fn types_of(chart: &Chart<'a>, shown: i64) -> Res<&'a [usize]> {
+        match usize::try_from(shown - RESERVED) {
+            Ok(at) => chart.species_types.get(at).copied().ok_or(Fail::Crash),
+            Err(_) => Ok(&[]),
         }
     }
 
@@ -893,10 +1109,16 @@ impl<'a> Encoder<'a> {
         for value in moves.iter().take(self.config.max_moves) {
             cur.put(*value)?;
         }
+        if self.config.options.recent_history {
+            cur.put(match &mon.recent.last_move {
+                None => NONE,
+                Some(id) => lookup_or_unknown(vocab.moves, id.as_str()),
+            })?;
+        }
         Ok(())
     }
 
-    fn mon_num(&self, mon: &Mon, _turn: i64, row: &mut [f32]) -> Res {
+    fn mon_num(&self, mon: &Mon, turn: i64, row: &mut [f32]) -> Res {
         let config = &self.config;
         row.fill(0.0);
         let fraction = match (mon.hp_num, mon.hp_den) {
@@ -965,6 +1187,137 @@ impl<'a> Encoder<'a> {
         for id in mon.volatiles.as_slice() {
             let column = volatiles_at + self.bucket(id.as_str(), config.volatile_buckets)?;
             *row.get_mut(column).ok_or(Fail::Crash)? += 1.0;
+        }
+        if config.options.recent_history {
+            let at = volatiles_at + config.volatile_buckets;
+            self.recent_num(mon, turn, row.get_mut(at..).ok_or(Fail::Crash)?)?;
+        }
+        Ok(())
+    }
+
+    /// `_recent_num`: the `recent_history` numbers of a Pokemon. Ages are turns before the current one (0: this turn).
+    /// An amount is in the units the Pokemon's side shows (the reducer's `Recent`): damage taken is in its own units,
+    /// damage dealt in its target's. A sum cannot say whom it hit, so dealt is read in the units of the usual target, a
+    /// foe (points of 100) for an own Pokemon and an own Pokemon (exact hit points) for an opponent's.
+    fn recent_num(&self, mon: &Mon, turn: i64, row: &mut [f32]) -> Res {
+        let (config, recent) = (&self.config, &mon.recent);
+        let exact = config.stat_scale;
+        let (taken, dealt) = if mon.own {
+            (exact, PERCENT_SCALE)
+        } else {
+            (PERCENT_SCALE, exact)
+        };
+        let mut target = [0.0f32; SIDES.len() * MAX_SLOT_LETTERS];
+        if let Some(last) = &recent.last_target {
+            let (side, letter) = last.as_str().split_once(':').unwrap_or((last.as_str(), ""));
+            let place = match letter.as_bytes() {
+                [b @ b'a'..=b'c'] => Some(usize::from(b - b'a')),
+                _ => None,
+            };
+            let found = SIDES.iter().position(|known| *known == side);
+            let (Some(side), Some(place)) = (found, place) else {
+                return refuse(
+                    Class::Encoding,
+                    format_args!("a recent last_target names no position"),
+                );
+            };
+            *target
+                .get_mut(side * MAX_SLOT_LETTERS + place)
+                .ok_or(Fail::Crash)? = 1.0;
+        }
+        let age = |began: Option<i64>| -> Res<f64> {
+            match began {
+                None => Ok(0.0),
+                Some(at) => Ok(flt(turn.checked_sub(at).ok_or(Fail::Crash)?)),
+            }
+        };
+        let mut cur = Cursor::new(row);
+        cur.put(single(flt(recent.active_turns) / config.turn_scale))?;
+        cur.put(single(age(recent.last_move_turn)? / config.turn_scale))?;
+        cur.put(bit(recent.last_action_turn.is_some()))?;
+        cur.put(single(age(recent.last_action_turn)? / config.turn_scale))?;
+        cur.put(single(
+            flt(recent.last_action_order.unwrap_or(0)) / ACTION_ORDER_SCALE,
+        ))?;
+        cur.put(single(flt(recent.hp_taken) / taken))?;
+        cur.put(single(flt(recent.hp_taken_last_turn) / taken))?;
+        cur.put(single(flt(recent.hp_dealt) / dealt))?;
+        cur.put(single(flt(recent.hp_dealt_last_turn) / dealt))?;
+        cur.put(single(flt(recent.protect_streak) / STREAK_SCALE))?;
+        for flag in target {
+            cur.put(flag)?;
+        }
+        Ok(())
+    }
+
+    /// `_recent_field`: the turns since the weather and the terrain began, and since each condition began (the field's,
+    /// then each side's), over `turn_scale`. Conditions that share a bucket add in the reference's name order as
+    /// binary64 and round once.
+    fn recent_field(&self, input: &Input<'_>, row: &mut [f32]) -> Res {
+        let state = input.state;
+        let buckets = self.config.condition_buckets;
+        let scale = self.config.turn_scale;
+        let since = |began: Option<i64>| -> Res<f64> {
+            match began {
+                None => Ok(0.0),
+                Some(at) => Ok(flt(state.turn.checked_sub(at).ok_or(Fail::Crash)?) / scale),
+            }
+        };
+        let own = input.sides.first().ok_or(Fail::Crash)?;
+        let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
+        {
+            let mut cur = Cursor::new(&mut *row);
+            cur.put(single(since(state.weather_started)?))?;
+            cur.put(single(since(state.terrain_started)?))?;
+        }
+        let groups = [
+            state.field_started.as_slice(),
+            own.condition_started.as_slice(),
+            opponent.condition_started.as_slice(),
+        ];
+        for (group, began) in groups.iter().enumerate() {
+            let start = 2 + group * buckets;
+            let part = row.get_mut(start..start + buckets).ok_or(Fail::Crash)?;
+            self.began_spread(began, &since, part)?;
+        }
+        Ok(())
+    }
+
+    /// `spread` of `_recent_field`: each condition's turns since it began added into its bucket, names in sorted order.
+    fn began_spread(
+        &self,
+        began: &[(Id, i64)],
+        since: &impl Fn(Option<i64>) -> Res<f64>,
+        part: &mut [f32],
+    ) -> Res {
+        let mut order = [0usize; crate::reducer::state::SIDE_CONDITIONS];
+        let mut columns = [0usize; crate::reducer::state::SIDE_CONDITIONS];
+        let count = began.len();
+        let named_at = |at: usize| began.get(at).map_or("", |(id, _)| id.as_str());
+        for (place, slot) in order.iter_mut().take(count).enumerate() {
+            *slot = place;
+        }
+        order
+            .get_mut(..count)
+            .ok_or(Fail::Crash)?
+            .sort_unstable_by(|a, b| named_at(*a).cmp(named_at(*b)));
+        for (rank, held) in order.iter().take(count).enumerate() {
+            let column = columns.get_mut(rank).ok_or(Fail::Crash)?;
+            *column = self.bucket(named_at(*held), part.len())?;
+        }
+        for rank in 0..count {
+            let column = *columns.get(rank).ok_or(Fail::Crash)?;
+            if columns.iter().take(rank).any(|earlier| *earlier == column) {
+                continue;
+            }
+            let mut sum = 0.0;
+            for later in rank..count {
+                if columns.get(later) == Some(&column) {
+                    let at = *order.get(later).ok_or(Fail::Crash)?;
+                    sum += since(Some(began.get(at).ok_or(Fail::Crash)?.1))?;
+                }
+            }
+            *part.get_mut(column).ok_or(Fail::Crash)? = single(sum);
         }
         Ok(())
     }
@@ -1073,13 +1426,13 @@ mod tests {
     fn an_option_set_the_encoder_does_not_write_is_refused_when_it_is_built() {
         let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
         let options = Options {
-            recent_history: true,
+            history_facts: true,
             ..Options::default()
         };
         let refused = config.with_options(options).unwrap_err();
         assert_eq!(
             refused,
-            BadConfig("encoder option recent_history is not ported by the native encoder yet")
+            BadConfig("encoder option history_facts is not ported by the native encoder yet")
         );
         // A configuration holding the options anyway cannot lay out or build an encoder.
         let forced = Config { options, ..config };
@@ -1100,7 +1453,7 @@ mod tests {
             ally_side_moves: &[],
             history: None,
         };
-        let built = Encoder::new(&vocab, forced, &[], &[]);
+        let built = Encoder::new(&vocab, forced, &[], &[], None);
         assert_eq!(built.unwrap_err(), refused);
         assert_eq!(config.with_options(Options::default()), Ok(config));
     }
@@ -1124,7 +1477,7 @@ mod tests {
             history: None,
         };
         let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
-        let encoder = Encoder::new(&vocab, config, &[], &[]).unwrap();
+        let encoder = Encoder::new(&vocab, config, &[], &[], None).unwrap();
         let state = State::new("p1");
         let held = std::vec![Side::new("p1"), Side::new("p2")];
         let sides: &[Side; 2] = held.as_slice().try_into().unwrap();
@@ -1221,5 +1574,514 @@ mod tests {
         assert_eq!(Class::Encoding.name(), "EncodingError");
         assert_eq!(Class::UnsupportedCandidate.name(), "UnsupportedCandidate");
         assert_eq!(Class::GameData.name(), "GameDataError");
+    }
+
+    // ---- the options of step A3c ----
+
+    fn id(text: &str) -> Id {
+        crate::reducer::text::to_id(text).unwrap()
+    }
+
+    fn mon(species: &str) -> Mon {
+        Mon {
+            base_species: id(species),
+            ..Mon::default()
+        }
+    }
+
+    fn side(player: &str, mons: &[Mon], slots: [Option<usize>; 3], count: usize) -> Side {
+        let mut out = Side::new(player);
+        for held in mons {
+            out.roster.push(Field::Roster, *held).unwrap();
+        }
+        out.slots = slots;
+        out.slot_count = count;
+        out
+    }
+
+    fn asked(order: &[usize]) -> Asked {
+        let mut found = Asked {
+            order: FixedVec::new(),
+            moves: FixedVec::new(),
+        };
+        for at in order {
+            found.order.push(Field::Roster, *at).unwrap();
+        }
+        found
+    }
+
+    /// The two sides as the reducer holds them (a pair of `Side` is too large for the stack lint).
+    fn pair(own: &Side, foes: &Side) -> std::vec::Vec<Side> {
+        std::vec![own.clone(), foes.clone()]
+    }
+
+    fn view(held: &[Side]) -> &[Side; 2] {
+        held.try_into().unwrap()
+    }
+
+    fn input<'a>(state: &'a State, sides: &'a [Side; 2]) -> Input<'a> {
+        Input {
+            state,
+            sides,
+            request: None,
+            kind: "battle",
+            candidates: &[],
+            features_sent: false,
+            sheet_sent: false,
+            value_only: false,
+        }
+    }
+
+    fn chosen(matchup: bool, target: bool, recent: bool) -> Options {
+        Options {
+            candidate_matchup: matchup,
+            candidate_target: target,
+            recent_history: recent,
+            ..Options::default()
+        }
+    }
+
+    fn ported(matchup: bool, target: bool, recent: bool, buckets: usize) -> Config {
+        Config::new(4, buckets, 4, 6, 4, 500.0, 100.0)
+            .unwrap()
+            .with_options(chosen(matchup, target, recent))
+            .unwrap()
+    }
+
+    #[test]
+    fn each_ported_option_adds_its_own_columns_to_the_layout() {
+        let base = Layout::of(&ported(false, false, false, 5)).unwrap();
+        let matchup = Layout::of(&ported(true, false, false, 5)).unwrap();
+        assert_eq!(matchup.cand_cat, base.cand_cat + MATCHUP_COLUMNS);
+        assert_eq!(MATCHUP_COLUMNS, 7);
+        assert_eq!(
+            Layout {
+                cand_cat: base.cand_cat,
+                ..matchup
+            },
+            base
+        );
+        let target = Layout::of(&ported(false, true, false, 5)).unwrap();
+        assert_eq!(target.cand_tok, base.cand_tok + 1);
+        assert_eq!(target.cand_cat, base.cand_cat);
+        let recent = Layout::of(&ported(false, false, true, 5)).unwrap();
+        assert_eq!(recent.mon_cat, base.mon_cat + 1);
+        assert_eq!(recent.mon_num, base.mon_num + RECENT_MON_NUM);
+        assert_eq!(RECENT_MON_NUM, 16);
+        assert_eq!(recent.field_num, base.field_num + 2 + 3 * 5);
+        let all = Layout::of(&ported(true, true, true, 5)).unwrap();
+        assert_eq!(
+            (
+                all.mon_cat,
+                all.mon_num,
+                all.field_num,
+                all.cand_cat,
+                all.cand_tok
+            ),
+            (
+                recent.mon_cat,
+                recent.mon_num,
+                recent.field_num,
+                matchup.cand_cat,
+                target.cand_tok
+            )
+        );
+    }
+
+    fn empty_vocab() -> Vocab<'static> {
+        Vocab {
+            species: &[],
+            moves: &[],
+            items: &[],
+            abilities: &[],
+            statuses: &[],
+            weathers: &[],
+            terrains: &[],
+            types: &[],
+            conditions: None,
+            not_copied: None,
+            shed_tail_copies: None,
+            stall_moves: None,
+            ally_side_moves: &[],
+            history: None,
+        }
+    }
+
+    #[test]
+    fn a_matchup_encoder_needs_a_chart_aligned_with_the_vocabularies() {
+        let vocab = Vocab {
+            species: &[("aaa", "aaa")],
+            moves: &["hit"],
+            types: &["t0"],
+            ..empty_vocab()
+        };
+        let config = ported(true, false, false, 4);
+        let wanted = BadConfig("the type chart is not aligned with the engine data");
+        assert_eq!(
+            Encoder::new(&vocab, config, &[0], &[], None).unwrap_err(),
+            wanted
+        );
+        let row: &[i64] = &[0];
+        let one: &[usize] = &[0];
+        let chart = Chart {
+            damage_taken: &[row],
+            species_types: &[one],
+            move_type: &[0],
+            move_status: &[false],
+        };
+        assert!(Encoder::new(&vocab, config, &[0], &[], Some(&chart)).is_ok());
+        for broken in [
+            Chart {
+                damage_taken: &[],
+                ..chart
+            },
+            Chart {
+                species_types: &[],
+                ..chart
+            },
+            Chart {
+                move_type: &[],
+                ..chart
+            },
+            Chart {
+                move_status: &[],
+                ..chart
+            },
+        ] {
+            assert_eq!(
+                Encoder::new(&vocab, config, &[0], &[], Some(&broken)).unwrap_err(),
+                wanted
+            );
+        }
+        // Without the option the chart is not read: none is needed.
+        let plain = ported(false, true, true, 4);
+        assert!(Encoder::new(&vocab, plain, &[0], &[], None).is_ok());
+    }
+
+    fn target_of(target: Option<i8>, slot: usize, order: &[usize], foes: &Side, own: &Side) -> i64 {
+        let state = State::new("p1");
+        let held = pair(own, foes);
+        let input = input(&state, view(&held));
+        Encoder::target_token(target, &asked(order), slot, &input).unwrap()
+    }
+
+    #[test]
+    fn a_target_location_names_a_foe_or_an_own_position_or_none() {
+        let mut fainted = mon("bbb");
+        fainted.fainted = true;
+        let own = side(
+            "p1",
+            &[mon("aaa"), mon("bbb"), fainted],
+            [Some(0), Some(1), None],
+            2,
+        );
+        let foes = side(
+            "p2",
+            &[mon("aaa"), fainted, mon("ccc")],
+            [Some(0), Some(1), None],
+            2,
+        );
+        let order = [2, 0, 1];
+        // Untargeted, past the slots, a fainted foe and an empty slot: none.
+        assert_eq!(target_of(None, 0, &order, &foes, &own), -1);
+        assert_eq!(target_of(Some(3), 0, &order, &foes, &own), -1);
+        assert_eq!(target_of(Some(2), 0, &order, &foes, &own), -1);
+        let empty = side("p2", &[mon("aaa")], [Some(0), None, None], 2);
+        assert_eq!(target_of(Some(2), 0, &order, &empty, &own), -1);
+        // A live foe is the token after the own rows.
+        assert_eq!(target_of(Some(1), 0, &order, &foes, &own), 3);
+        // An own position is read through the request's order, not the active slots: the user itself, a position
+        // the request lacks and a fainted Pokemon are none.
+        assert_eq!(target_of(Some(-1), 0, &order, &foes, &own), -1);
+        assert_eq!(target_of(Some(-2), 0, &order, &foes, &own), 0);
+        assert_eq!(target_of(Some(-3), 0, &order, &foes, &own), 1);
+        assert_eq!(target_of(Some(-4), 0, &order, &foes, &own), -1);
+        assert_eq!(target_of(Some(-2), 1, &order, &foes, &own), -1);
+        assert_eq!(target_of(Some(-1), 1, &order, &foes, &own), -1);
+    }
+
+    #[test]
+    fn an_unknown_roster_entry_of_a_target_is_a_crash_like_the_reference() {
+        let state = State::new("p1");
+        let own = side("p1", &[mon("aaa")], [Some(0), None, None], 2);
+        // A slot that holds an index the roster lacks (the reference's IndexError).
+        let foes = side("p2", &[], [Some(0), None, None], 2);
+        let held = pair(&own, &foes);
+        let found = Encoder::target_token(Some(1), &asked(&[0]), 0, &input(&state, view(&held)));
+        assert!(matches!(found, Err(Fail::Crash)));
+        // An own position of the request that names no roster entry.
+        let held = pair(&own, &side("p2", &[], [None; 3], 2));
+        let found =
+            Encoder::target_token(Some(-2), &asked(&[0, 5]), 0, &input(&state, view(&held)));
+        assert!(matches!(found, Err(Fail::Crash)));
+        assert!(matches!(
+            Encoder::target_token(Some(0), &asked(&[0]), 0, &input(&state, view(&held))),
+            Err(Fail::Crash)
+        ));
+    }
+
+    fn matchup_vocab() -> Vocab<'static> {
+        Vocab {
+            species: &[("aaa", "aaa"), ("bbb", "bbb"), ("ccc", "ccc")],
+            moves: &["hit", "shield"],
+            types: &["t0", "t1", "t2"],
+            ..empty_vocab()
+        }
+    }
+
+    /// Cells of `move_`, an actor `actor` at slot 0 and the sides, or the failure.
+    fn matchup_of(
+        move_: i64,
+        actor: usize,
+        own: &Side,
+        foes: &Side,
+        order: &[usize],
+    ) -> Result<[i64; MATCHUP_COLUMNS], Fail> {
+        let rows: [&[i64]; 3] = [&[0, 1, 2], &[3, 4, 5], &[6, 7, 8]];
+        let species: [&[usize]; 3] = [&[0], &[0, 1], &[0, 1, 2]];
+        let chart = Chart {
+            damage_taken: &rows,
+            species_types: &species,
+            move_type: &[1, 0],
+            move_status: &[false, true],
+        };
+        let vocab = matchup_vocab();
+        let encoder = Encoder::new(
+            &vocab,
+            ported(true, false, false, 4),
+            &[0, 0],
+            &[],
+            Some(&chart),
+        )
+        .unwrap();
+        let state = State::new("p1");
+        let held = pair(own, foes);
+        let mut cells = [-9; MATCHUP_COLUMNS];
+        let seen = input(&state, view(&held));
+        encoder.matchup(move_, actor, &asked(order), 0, &seen, &mut cells)?;
+        Ok(cells)
+    }
+
+    #[test]
+    fn matchup_cells_are_chart_codes_per_shown_type_then_the_same_type_flag() {
+        let slots = [Some(0), Some(1), None];
+        let own = side("p1", &[mon("aaa"), mon("bbb")], slots, 2);
+        let foes = side("p2", &[mon("bbb"), mon("aaa")], [Some(0), None, None], 2);
+        // hit has type position 1: foe slot a is bbb (types 0 and 1), slot b is empty, the ally is bbb.
+        let hit = RESERVED;
+        let shield = RESERVED + 1;
+        let cells = matchup_of(hit, 0, &own, &foes, &[0, 1]).unwrap();
+        assert_eq!(cells, [3, 6, 0, 0, 3, 6, SAME_TYPE_NOT]);
+        // aaa is Type 0: hit (type 1) is not its type; as bbb (types 0 and 1) it is.
+        let own_bbb = side("p1", &[mon("bbb"), mon("bbb")], slots, 2);
+        assert_eq!(
+            matchup_of(hit, 0, &own_bbb, &foes, &[0, 1]).unwrap()[MATCHUP_COLUMNS - 1],
+            SAME_TYPE_YES
+        );
+        // A status move, an unknown move (below the reserved rows) and none carry NONE throughout.
+        assert_eq!(
+            matchup_of(shield, 0, &own, &foes, &[0, 1]).unwrap(),
+            [NONE; MATCHUP_COLUMNS]
+        );
+        assert_eq!(
+            matchup_of(UNKNOWN, 0, &own, &foes, &[0, 1]).unwrap(),
+            [NONE; MATCHUP_COLUMNS]
+        );
+        assert_eq!(
+            matchup_of(NONE, 0, &own, &foes, &[0, 1]).unwrap(),
+            [NONE; MATCHUP_COLUMNS]
+        );
+        // A request that lists one Pokemon has no ally; a fainted foe shows nothing.
+        let alone = matchup_of(hit, 0, &own, &foes, &[0]).unwrap();
+        assert_eq!(alone, [3, 6, 0, 0, 0, 0, SAME_TYPE_NOT]);
+        let mut gone = mon("bbb");
+        gone.fainted = true;
+        let down = side("p2", &[gone, mon("aaa")], [Some(0), Some(1), None], 2);
+        assert_eq!(
+            matchup_of(hit, 0, &own, &down, &[0, 1]).unwrap(),
+            [0, 0, 3, 0, 3, 6, SAME_TYPE_NOT]
+        );
+    }
+
+    #[test]
+    fn a_species_that_shows_three_types_an_unknown_species_and_a_missing_row_are_refusals() {
+        let slots = [Some(0), Some(1), None];
+        let own = side("p1", &[mon("aaa"), mon("bbb")], slots, 2);
+        let three = side("p2", &[mon("ccc")], [Some(0), None, None], 2);
+        match matchup_of(RESERVED, 0, &own, &three, &[0, 1]) {
+            Err(Fail::Refuse(Class::GameData, m)) => {
+                assert_eq!(m.as_str(), "'ccc' shows more than 2 types");
+            }
+            other => panic!("{other:?}"),
+        }
+        let strange = side("p2", &[mon("zzz")], [Some(0), None, None], 2);
+        match matchup_of(RESERVED, 0, &own, &strange, &[0, 1]) {
+            Err(Fail::Refuse(Class::GameData, m)) => {
+                assert_eq!(m.as_str(), "'zzz' is not a species of the engine data");
+            }
+            other => panic!("{other:?}"),
+        }
+        let foes = side("p2", &[mon("bbb")], [Some(0), None, None], 2);
+        // An actor outside the roster, a move outside the chart and a slot that holds no roster entry.
+        assert!(matches!(
+            matchup_of(RESERVED, 9, &own, &foes, &[0, 1]),
+            Err(Fail::Crash)
+        ));
+        assert!(matches!(
+            matchup_of(RESERVED + 40, 0, &own, &foes, &[0, 1]),
+            Err(Fail::Crash)
+        ));
+        let hollow = side("p2", &[], [Some(0), None, None], 2);
+        assert!(matches!(
+            matchup_of(RESERVED, 0, &own, &hollow, &[0, 1]),
+            Err(Fail::Crash)
+        ));
+        assert!(matches!(
+            matchup_of(RESERVED, 0, &own, &foes, &[0, 7]),
+            Err(Fail::Crash)
+        ));
+    }
+
+    fn recent_row(mon: &Mon, turn: i64, config: Config) -> Res<std::vec::Vec<f32>> {
+        let vocab = empty_vocab();
+        let encoder = Encoder::new(&vocab, config, &[], &[], None).unwrap();
+        let mut row = std::vec![9.0; RECENT_MON_NUM];
+        encoder.recent_num(mon, turn, &mut row)?;
+        Ok(row)
+    }
+
+    fn raw(words: &str) -> Id {
+        crate::reducer::text::put::<{ crate::reducer::text::ID_BYTES }>(words, Field::Id).unwrap()
+    }
+
+    #[test]
+    fn recent_numbers_are_in_the_units_a_pokemons_side_shows() {
+        let recent = crate::reducer::state::Recent {
+            active_turns: 2,
+            last_move: None,
+            last_target: Some(raw("own:b")),
+            last_move_turn: Some(3),
+            last_action_turn: Some(4),
+            last_action_order: Some(3),
+            hp_taken: 50,
+            hp_dealt: 10,
+            hp_taken_last_turn: 100,
+            hp_dealt_last_turn: 20,
+            protect_streak: 2,
+            stall_turn: None,
+        };
+        let config = ported(false, false, true, 4);
+        let (exact, percent) = (500.0, 100.0);
+        let want = |taken: f64, dealt: f64, target: usize| {
+            let mut row = std::vec![
+                single(2.0 / 100.0),
+                single(2.0 / 100.0),
+                1.0,
+                single(1.0 / 100.0),
+                single(3.0 / 8.0),
+                single(50.0 / taken),
+                single(100.0 / taken),
+                single(10.0 / dealt),
+                single(20.0 / dealt),
+                single(2.0 / 4.0),
+            ];
+            let mut flags = std::vec![0.0; 6];
+            flags[target] = 1.0;
+            row.extend(flags);
+            row
+        };
+        let own = Mon {
+            own: true,
+            recent,
+            ..mon("aaa")
+        };
+        assert_eq!(
+            recent_row(&own, 5, config).unwrap(),
+            want(exact, percent, 1)
+        );
+        let foe = Mon {
+            own: false,
+            recent: crate::reducer::state::Recent {
+                last_target: Some(raw("opponent:c")),
+                ..recent
+            },
+            ..mon("aaa")
+        };
+        assert_eq!(
+            recent_row(&foe, 5, config).unwrap(),
+            want(percent, exact, 5)
+        );
+        // Nothing has happened: every number is zero.
+        let idle = recent_row(&mon("aaa"), 5, config).unwrap();
+        assert_eq!(idle, std::vec![0.0; RECENT_MON_NUM]);
+    }
+
+    #[test]
+    fn a_recent_target_that_names_no_position_is_a_refusal() {
+        let config = ported(false, false, true, 4);
+        for bad in [
+            "own:d",
+            "own:",
+            "own:ab",
+            "owner:a",
+            "own",
+            "opponent:A",
+            "",
+        ] {
+            let recent = crate::reducer::state::Recent {
+                last_target: Some(raw(bad)),
+                ..Default::default()
+            };
+            let held = Mon {
+                recent,
+                ..mon("aaa")
+            };
+            match recent_row(&held, 1, config) {
+                Err(Fail::Refuse(Class::Encoding, m)) => {
+                    assert_eq!(
+                        m.as_str(),
+                        "a recent last_target names no position",
+                        "{bad}"
+                    );
+                }
+                other => panic!("{bad}: {other:?}"),
+            }
+        }
+        // An age that overflows is no number: the reference's own arithmetic has no such bound, so it is a crash here.
+        let recent = crate::reducer::state::Recent {
+            last_move_turn: Some(i64::MIN),
+            ..Default::default()
+        };
+        let held = Mon {
+            recent,
+            ..mon("aaa")
+        };
+        assert!(matches!(recent_row(&held, 5, config), Err(Fail::Crash)));
+    }
+
+    #[test]
+    fn conditions_that_share_a_bucket_add_in_name_order_as_binary64() {
+        let vocab = empty_vocab();
+        let buckets: [(&str, u32); 3] = [("a", 0), ("b", 1), ("c", 0)];
+        let config = ported(false, false, true, 2);
+        let encoder = Encoder::new(&vocab, config, &[], &buckets, None).unwrap();
+        let since = |began: Option<i64>| -> Res<f64> { Ok(flt(5 - began.unwrap_or(5)) / 100.0) };
+        let began = [(id("c"), 1), (id("a"), 3), (id("b"), 2)];
+        let mut part = [9.0; 2];
+        encoder.began_spread(&began, &since, &mut part).unwrap();
+        assert_eq!(
+            part.map(f32::to_bits),
+            [single(2.0 / 100.0 + 4.0 / 100.0), single(3.0 / 100.0)].map(f32::to_bits)
+        );
+        // No condition: the part is left as the field row had it.
+        let mut part = [0.5; 2];
+        encoder.began_spread(&[], &since, &mut part).unwrap();
+        assert_eq!(part.map(f32::to_bits), [0.5f32; 2].map(f32::to_bits));
+        // A part with no bucket is a crash, not a division by zero.
+        let mut narrow: [f32; 0] = [];
+        assert!(matches!(
+            encoder.began_spread(&began, &since, &mut narrow),
+            Err(Fail::Crash)
+        ));
     }
 }
