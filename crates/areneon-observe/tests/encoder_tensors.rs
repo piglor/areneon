@@ -4,6 +4,10 @@
 //! `fixtures/native-observation/encoder-view/` holds the reference's data and the SHA-256 of the JCS bytes of each
 //! record it gives (`scripts/native_encoder_gate.py`, held fresh by a pytest test); a record carries the SHA-256 of each
 //! tensor's exact bytes, so the comparison is bit for bit.
+//!
+//! Step A3b adds, beside `expected.json` (unchanged): `expected-query.json` (the whole-query digest of every record, and
+//! the records of the jobs with candidates read as `value_only`), `option-sets.json` (the encoder option sets, their
+//! refusals or layout and `encoder_version`) and `digest-vectors.json` (the digest of tensors given as bytes).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -16,13 +20,15 @@ use std::path::PathBuf;
 
 use areneon_observe::corpus::{self, Kind};
 use areneon_observe::encoder_driver::{
-    EncoderData, case_queries, choice_query, encoder_version, file_records, pair_queries,
+    EncoderData, Mode, case_queries, choice_query, encoder_version, file_records, pair_queries,
     queries_records,
 };
+use areneon_observe::encoder_options::config_with;
 use areneon_observe::history_driver::Record;
 use areneon_observe::jcs::canonicalize;
+use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe_core::View;
-use areneon_observe_core::encoder::Config;
+use areneon_observe_core::encoder::{Config, Layout};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -70,6 +76,37 @@ fn digest(record: &Record) -> String {
     let parsed: Value = serde_json::from_str(&record.jcs).unwrap();
     assert_eq!(canonicalize(&parsed).unwrap(), record.jcs, "not canonical");
     corpus::hex(&Sha256::digest(record.jcs.as_bytes()))
+}
+
+/// The digest of a record's JCS bytes without its `query_sha256`, and that whole-query digest (None for a refusal).
+fn split(record: &Record) -> (String, Option<String>) {
+    let mut parsed: Value = serde_json::from_str(&record.jcs).unwrap();
+    assert_eq!(canonicalize(&parsed).unwrap(), record.jcs, "not canonical");
+    let query = parsed
+        .get_mut("value")
+        .and_then(Value::as_object_mut)
+        .and_then(|value| value.remove("query_sha256"))
+        .map(|found| found.as_str().unwrap().to_owned());
+    let bytes = canonicalize(&parsed).unwrap();
+    (corpus::hex(&Sha256::digest(bytes.as_bytes())), query)
+}
+
+/// The `[index, text or null]` lists of a file by job key.
+fn lists(value: &Value) -> Digests {
+    value
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(key, list)| {
+            let pairs = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_i64().unwrap(), p[1].as_str().map(str::to_owned)))
+                .collect();
+            (key.clone(), pairs)
+        })
+        .collect()
 }
 
 fn json_files(dir: &str) -> Vec<String> {
@@ -123,46 +160,52 @@ fn the_harness_encoder_version_is_the_committed_one() {
     );
 }
 
-#[test]
-fn the_rust_encoder_equals_the_reference_on_every_job() {
-    let want = expected();
+type Jobs = Vec<(String, Vec<Record>)>;
+/// `[index, text or null]` per record of each job.
+type Digests = BTreeMap<String, Vec<(i64, Option<String>)>>;
+
+/// Every job of the gate in `mode`: the channel corpora (`channels`) and the jobs with queries of their own (`queries`).
+fn run_jobs(mode: Mode, channels: bool, queries: bool) -> Jobs {
     let files = corpus::list(&root()).unwrap();
-    let mut keys: Vec<String> = Vec::new();
-    let mut jobs: Vec<(String, Vec<Record>)> = Vec::new();
+    let mut jobs: Jobs = Vec::new();
     let data = EncoderData::load(&root(), harness()).unwrap();
-    // The channel corpora, both seats.
-    for job in corpus::jobs(&files, &[View::Reducer], None)
-        .iter()
-        .filter(|j| j.corpus != "reduced")
-    {
-        assert!(
-            files
-                .iter()
-                .any(|f| f.path == job.file && f.kind == Kind::Channels)
-        );
-        let records = file_records(&data, &root().join(&job.file), &job.seat).unwrap();
-        jobs.push((format!("{}|{}", job.file, job.seat), records));
+    if channels {
+        for job in corpus::jobs(&files, &[View::Reducer], None)
+            .iter()
+            .filter(|j| j.corpus != "reduced")
+        {
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.path == job.file && f.kind == Kind::Channels)
+            );
+            let records = file_records(&data, &root().join(&job.file), &job.seat, mode).unwrap();
+            jobs.push((format!("{}|{}", job.file, job.seat), records));
+        }
+    }
+    if !queries {
+        return jobs;
     }
     // The A1 and A2 forms of the pairs file.
     let pairs_path = format!("{FORMAT_DIR}/a2-pairs.json");
     let pairs = read(&pairs_path);
     for side in ["a1", "a2"] {
-        let queries = pair_queries(&pairs, side).unwrap();
+        let forms = pair_queries(&pairs, side).unwrap();
         jobs.push((
             format!("{pairs_path}|{side}"),
-            queries_records(&data, &queries).unwrap(),
+            queries_records(&data, &forms, mode).unwrap(),
         ));
     }
     // The golden choice corpus: the player's channel up to the request and every candidate.
-    let channels = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
+    let channel_lines = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
     for name in json_files(&format!("{FORMAT_DIR}/choices")) {
         let path = format!("{FORMAT_DIR}/choices/{name}");
         let case = read(&path);
-        let query = choice_query(&case, &channels[&name]["lines"]).unwrap();
+        let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();
         jobs.push((
             format!("{path}|{seat}"),
-            queries_records(&data, &[query]).unwrap(),
+            queries_records(&data, &[query], mode).unwrap(),
         ));
     }
     // The hand-written cases.
@@ -174,45 +217,366 @@ fn the_rust_encoder_equals_the_reference_on_every_job() {
     );
     for name in &case_files {
         let path = format!("{GATE}/cases/{name}");
-        let queries = case_queries(&read(&path)).unwrap();
+        let cases = case_queries(&read(&path)).unwrap();
         jobs.push((
             format!("{path}|q"),
-            queries_records(&data, &queries).unwrap(),
+            queries_records(&data, &cases, mode).unwrap(),
         ));
     }
-    // Both directions: every job has its entry and every entry its job.
-    keys.extend(jobs.iter().map(|(key, _)| key.clone()));
+    jobs
+}
+
+/// The jobs whose records differ from `want` (`(index, digest)` per record, both directions of the keys).
+fn mismatches(
+    jobs: &Jobs,
+    want: &Digests,
+    pick: impl Fn(&Record) -> Option<String>,
+) -> Vec<String> {
+    let mut keys: Vec<&String> = jobs.iter().map(|(key, _)| key).collect();
     keys.sort();
-    let wanted: Vec<String> = want.keys().cloned().collect();
+    let wanted: Vec<&String> = want.keys().collect();
     assert_eq!(
         keys, wanted,
         "the jobs of the gate are the entries of the gate fixtures"
     );
-    let mut records = 0;
-    let mut mismatches = Vec::new();
-    for (key, got) in &jobs {
+    let mut found = Vec::new();
+    for (key, got) in jobs {
         let reference = &want[key];
         if got.len() != reference.len() {
-            mismatches.push(format!(
+            found.push(format!(
                 "{key}: {} records, the reference has {}",
                 got.len(),
                 reference.len()
             ));
         }
         for (rust, (index, hash)) in got.iter().zip(reference) {
-            records += 1;
-            if i64::try_from(rust.index).ok() != Some(*index) || digest(rust) != *hash {
+            if i64::try_from(rust.index).ok() != Some(*index) || pick(rust) != *hash {
                 let shown: String = rust.jcs.chars().take(1500).collect();
-                mismatches.push(format!("{key} record {index}: {shown}"));
+                found.push(format!("{key} record {index}: {shown}"));
                 break;
             }
         }
     }
+    found
+}
+
+#[test]
+fn the_rust_encoder_equals_the_reference_on_every_job() {
+    let want: Digests = expected()
+        .into_iter()
+        .map(|(key, list)| {
+            let pairs = list.into_iter().map(|(i, hash)| (i, Some(hash))).collect();
+            (key, pairs)
+        })
+        .collect();
+    // The records are the A3a ones and carry the whole-query digest beside them.
+    let mode = Mode {
+        value_only: false,
+        query_digest: true,
+    };
+    let jobs = run_jobs(mode, true, true);
+    let found = mismatches(&jobs, &want, |record| Some(split(record).0));
+    let records: usize = jobs.iter().map(|(_, got)| got.len()).sum();
     assert!(records > 3000, "{records} records compared");
-    let shown: Vec<&String> = mismatches.iter().take(3).collect();
+    let shown: Vec<&String> = found.iter().take(3).collect();
     assert!(
-        mismatches.is_empty(),
+        found.is_empty(),
         "{} mismatches, first: {shown:#?}",
-        mismatches.len()
+        found.len()
     );
+}
+
+#[test]
+fn the_whole_query_digest_equals_the_reference_on_every_record() {
+    let want = lists(&read(&format!("{GATE}/expected-query.json"))["digests"]);
+    let mode = Mode {
+        value_only: false,
+        query_digest: true,
+    };
+    let jobs = run_jobs(mode, true, true);
+    let found = mismatches(&jobs, &want, |record| split(record).1);
+    let shown: Vec<&String> = found.iter().take(3).collect();
+    assert!(
+        found.is_empty(),
+        "{} mismatches, first: {shown:#?}",
+        found.len()
+    );
+    let digests: usize = jobs
+        .iter()
+        .flat_map(|(_, got)| got)
+        .filter(|record| split(record).1.is_some())
+        .count();
+    assert!(digests > 3000, "{digests} whole-query digests compared");
+}
+
+/// A planted one-digit difference in the reference's digests is found, so a passing gate is not an empty comparison.
+#[test]
+fn a_planted_difference_in_a_query_digest_is_caught() {
+    let mut want = lists(&read(&format!("{GATE}/expected-query.json"))["digests"]);
+    let mode = Mode {
+        value_only: false,
+        query_digest: true,
+    };
+    let jobs = run_jobs(mode, false, true);
+    want.retain(|key, _| jobs.iter().any(|(job, _)| job == key));
+    assert!(mismatches(&jobs, &want, |record| split(record).1).is_empty());
+    let planted = want
+        .values_mut()
+        .flat_map(|list| list.iter_mut())
+        .find_map(|(_, hash)| hash.as_mut())
+        .unwrap();
+    let flipped = if planted.starts_with('0') { "1" } else { "0" };
+    planted.replace_range(..1, flipped);
+    assert_eq!(mismatches(&jobs, &want, |record| split(record).1).len(), 1);
+}
+
+#[test]
+fn a_value_only_query_equals_the_reference_on_every_job() {
+    let value_only = Mode {
+        value_only: true,
+        query_digest: true,
+    };
+    // A job with candidates, read as a value-only query.
+    let want = lists(&read(&format!("{GATE}/expected-query.json"))["value_only"]);
+    let jobs = run_jobs(value_only, false, true);
+    let found = mismatches(&jobs, &want, |record| Some(digest(record)));
+    let shown: Vec<&String> = found.iter().take(3).collect();
+    assert!(
+        found.is_empty(),
+        "{} mismatches, first: {shown:#?}",
+        found.len()
+    );
+    assert!(
+        jobs.iter().flat_map(|(_, got)| got).any(|record| record
+            .jcs
+            .contains("a value-only query carries no candidates")),
+        "a value-only query that carries candidates is refused"
+    );
+    // A channel job has no candidates: value-only changes nothing.
+    let plain = run_jobs(Mode::default(), true, false);
+    let only = run_jobs(
+        Mode {
+            value_only: true,
+            query_digest: false,
+        },
+        true,
+        false,
+    );
+    assert_eq!(plain.len(), only.len());
+    for ((key, a), (_, b)) in plain.iter().zip(&only) {
+        let same = a
+            .iter()
+            .map(|r| r.jcs.clone())
+            .eq(b.iter().map(|r| r.jcs.clone()));
+        assert!(same, "{key}: a value-only channel query differs");
+    }
+}
+
+/// What differs between the option sets of `document` and what Rust gives them; the names of the sets taken.
+fn option_set_mismatches(document: &Value) -> (Vec<String>, Vec<String>) {
+    let sets = document["sets"].as_array().unwrap();
+    let data = EncoderData::load(&root(), harness()).unwrap();
+    let (mut taken, mut found) = (Vec::new(), Vec::new());
+    for set in sets {
+        let name = set["name"].as_str().unwrap();
+        match config_with(harness(), &set["options"]) {
+            Ok(config) => {
+                taken.push(name.to_owned());
+                let layout = Layout::of(&config).unwrap();
+                let widths = [
+                    layout.mon_cat,
+                    layout.mon_num,
+                    layout.field_cat,
+                    layout.field_num,
+                    layout.cand_cat,
+                    layout.cand_num,
+                    layout.cand_tok,
+                ];
+                let want: Vec<usize> = set["layout"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|w| usize::try_from(w.as_u64().unwrap()).unwrap())
+                    .collect();
+                if set.get("refusal").is_some() || widths.to_vec() != want {
+                    found.push(format!("{name}: the widths or the refusal"));
+                }
+                if set["encoder_version"] != encoder_version(data.table(), &config).unwrap() {
+                    found.push(format!("{name}: encoder_version"));
+                }
+            }
+            Err(refusal) => {
+                if refusal.record() != set["refusal"] || set.get("ok").is_some() {
+                    found.push(format!("{name}: the refusal"));
+                }
+            }
+        }
+    }
+    (taken, found)
+}
+
+#[test]
+fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
+    let document = read(&format!("{GATE}/option-sets.json"));
+    let sets = document["sets"].as_array().unwrap();
+    assert!(sets.len() >= 40, "{} option sets", sets.len());
+    let (taken, found) = option_set_mismatches(&document);
+    assert!(found.is_empty(), "{found:#?}");
+    assert_eq!(taken, ["default"], "only the option-less set is taken");
+    // The default's version is the data file's.
+    assert_eq!(
+        sets[0]["encoder_version"],
+        read(&format!("{GATE}/data.json"))["encoder_version"]
+    );
+}
+
+/// A planted difference in an option set record, in a refusal and in a taken set, is found.
+#[test]
+fn a_planted_difference_in_an_option_set_is_caught() {
+    let mut document = read(&format!("{GATE}/option-sets.json"));
+    let sets = document["sets"].as_array_mut().unwrap();
+    let refused = sets
+        .iter_mut()
+        .find(|set| set["name"] == "recent_history")
+        .unwrap();
+    refused["refusal"]["message"] = Value::String("a planted message".to_owned());
+    let (_, found) = option_set_mismatches(&document);
+    assert_eq!(found, ["recent_history: the refusal"]);
+    let sets = document["sets"].as_array_mut().unwrap();
+    sets.iter_mut()
+        .find(|set| set["name"] == "recent_history")
+        .unwrap()["refusal"]["message"] = Value::String(
+        "encoder option recent_history is not ported by the native encoder yet".to_owned(),
+    );
+    sets[0]["layout"][0] = Value::from(99);
+    let (_, found) = option_set_mismatches(&document);
+    assert_eq!(found, ["default: the widths or the refusal"]);
+}
+
+/// A planted flipped digest in the `value_only` records of `expected-query.json` is found.
+#[test]
+fn a_planted_difference_in_a_value_only_record_is_caught() {
+    let mode = Mode {
+        value_only: true,
+        query_digest: true,
+    };
+    let jobs = run_jobs(mode, false, true);
+    let mut want = lists(&read(&format!("{GATE}/expected-query.json"))["value_only"]);
+    assert!(mismatches(&jobs, &want, |record| Some(digest(record))).is_empty());
+    let planted = want
+        .values_mut()
+        .flat_map(|list| list.iter_mut())
+        .find_map(|(_, hash)| hash.as_mut())
+        .unwrap();
+    let flipped = if planted.starts_with('0') { "1" } else { "0" };
+    planted.replace_range(..1, flipped);
+    assert_eq!(
+        mismatches(&jobs, &want, |record| Some(digest(record))).len(),
+        1
+    );
+}
+
+#[test]
+fn an_option_set_that_is_refused_has_no_encoder_version_or_layout_here() {
+    let data = EncoderData::load(&root(), harness()).unwrap();
+    let options = areneon_observe::encoder_options::read_options(
+        &serde_json::json!({"recent_history": true}),
+    )
+    .unwrap();
+    let config = Config {
+        options,
+        ..harness()
+    };
+    let why = encoder_version(data.table(), &config).unwrap_err();
+    assert_eq!(
+        why,
+        "encoder option recent_history is not ported by the native encoder yet"
+    );
+    assert!(Layout::of(&config).is_err());
+    assert!(
+        EncoderData::load(&root(), config)
+            .unwrap()
+            .run(|_| ())
+            .is_err()
+    );
+}
+
+fn bytes_of(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_digest_of_the_vectors_is_the_references() {
+    let document = read(&format!("{GATE}/digest-vectors.json"));
+    let vectors = document["vectors"].as_array().unwrap();
+    assert!(vectors.len() >= 8);
+    let mut seen = std::collections::BTreeSet::new();
+    for vector in vectors {
+        let name = vector["name"].as_str().unwrap();
+        let mut ints: Vec<Vec<i64>> = Vec::new();
+        let mut floats: Vec<Vec<f32>> = Vec::new();
+        let mut shapes: Vec<Vec<usize>> = Vec::new();
+        let listed = vector["tensors"].as_array().unwrap();
+        for tensor in listed {
+            let bytes = bytes_of(tensor["hex"].as_str().unwrap());
+            shapes.push(
+                tensor["shape"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| usize::try_from(d.as_u64().unwrap()).unwrap())
+                    .collect(),
+            );
+            if tensor["dtype"] == "int64" {
+                ints.push(
+                    bytes
+                        .chunks(8)
+                        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                        .collect(),
+                );
+                floats.push(Vec::new());
+            } else {
+                floats.push(
+                    bytes
+                        .chunks(4)
+                        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                        .collect(),
+                );
+                ints.push(Vec::new());
+            }
+        }
+        let tensors: Vec<Tensor<'_>> = listed
+            .iter()
+            .enumerate()
+            .map(|(i, tensor)| Tensor {
+                name: tensor["name"].as_str().unwrap(),
+                shape: &shapes[i],
+                data: if tensor["dtype"] == "int64" {
+                    Data::I64(&ints[i])
+                } else {
+                    Data::F32(&floats[i])
+                },
+            })
+            .collect();
+        match query_digest(&tensors) {
+            Ok(found) => {
+                assert_eq!(vector["digest"], found, "{name}");
+                seen.insert(found);
+            }
+            Err(error @ DigestError::NotANumber(_)) => {
+                assert_eq!(vector["refusal"], error.to_string(), "{name}");
+            }
+            Err(other) => panic!("{name}: {other}"),
+        }
+    }
+    // One digest per distinct content, in whatever order the tensors were given.
+    let refused = vectors
+        .iter()
+        .filter(|v| v.get("refusal").is_some())
+        .count();
+    assert!(refused >= 3, "{refused} refusals");
+    assert!(seen.len() + 1 >= vectors.len() - refused, "digests collide");
 }

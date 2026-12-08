@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use areneon_observe_core::encoder::{
-    self, BadConfig, CAND_CAT, CAND_TOK, Candidate, Config, Encoder, Fail, Input, MAX_CANDIDATES,
-    MAX_ROWS, Out, Request, SLOTS,
+    self, BadConfig, Candidate, Config, Encoder, Fail, Input, Layout, MAX_CANDIDATES, MAX_ROWS,
+    Out, Request, SLOTS,
 };
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 use crate::corpus::hex;
 use crate::history_driver::Record;
 use crate::jcs::canonicalize;
+use crate::query_digest::{self, Data, Tensor};
 use crate::reducer_driver::{ENGINE_FILE, ReducerData, feed_line, make_reducer};
 
 /// `ENCODER_FORMAT`: bumped when a value is computed differently with the same names and widths.
@@ -310,12 +311,15 @@ fn layout(config: &Config) -> Value {
     })
 }
 
-/// `encoder_version(game, config)` of the option-less configuration: `enc<format>:` and the SHA-256 of the JCS of the
+/// `encoder_version(game, config)` of the configuration, which holds no options (the option-less layout is all this
+/// encoder writes; the other option sets are refused by [`Layout::of`]): `enc<format>:` and the SHA-256 of the JCS of the
 /// engine-data hash, the attribute digest, the config, the layout and the index constants.
 ///
 /// # Errors
-/// The table is not an engine-data export.
+/// The table is not an engine-data export, or the options are not an option set this encoder lays out
+/// ([`Layout::of`]).
 pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String> {
+    Layout::of(config).map_err(|BadConfig(why)| why.to_owned())?;
     let body = json!({
         "encoder_format": ENCODER_FORMAT,
         "engine_data_hash": sha_hex(canonicalize(table).map_err(|e| e.to_string())?.as_bytes()),
@@ -492,18 +496,27 @@ struct Buffers {
 }
 
 impl Buffers {
-    fn new(config: &Config) -> Self {
+    fn new(layout: &Layout, config: &Config) -> Self {
         Buffers {
-            mon_cat: vec![0; MAX_ROWS * config.mon_cat_width()],
-            mon_num: vec![0.0; MAX_ROWS * config.mon_num_width()],
-            field_cat: vec![0; encoder::FIELD_CAT],
-            field_num: vec![0.0; config.field_num_width()],
-            cand_cat: vec![0; MAX_CANDIDATES * SLOTS * CAND_CAT],
-            cand_tok: vec![0; MAX_CANDIDATES * SLOTS * CAND_TOK],
+            mon_cat: vec![0; MAX_ROWS * layout.mon_cat],
+            mon_num: vec![0.0; MAX_ROWS * layout.mon_num],
+            field_cat: vec![0; layout.field_cat],
+            field_num: vec![0.0; layout.field_num],
+            cand_cat: vec![0; MAX_CANDIDATES * SLOTS * layout.cand_cat],
+            cand_tok: vec![0; MAX_CANDIDATES * SLOTS * layout.cand_tok],
             team_tok: vec![0; MAX_CANDIDATES * config.max_picks],
             pending: vec![0.0; MAX_CANDIDATES],
         }
     }
+}
+
+/// How a [`Session`] reads its queries and what its records hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mode {
+    /// Every query is read as `encode(query, value_only=True)`.
+    pub value_only: bool,
+    /// The `value` of a record also holds `query_sha256`, the whole-query digest ([`query_digest`]).
+    pub query_digest: bool,
 }
 
 /// The reference's `EncoderSession` over the native reducer and encoder.
@@ -515,6 +528,7 @@ pub struct Session<'a> {
     fed: Vec<String>,
     last: Option<String>,
     buffers: Buffers,
+    mode: Mode,
 }
 
 fn record(position: usize, key: &str, value: Value) -> Record {
@@ -601,9 +615,15 @@ fn f32_digest(data: &[f32], shape: &[usize]) -> Value {
 }
 
 impl<'a> Session<'a> {
-    /// A session over `encoder`.
+    /// A session over `encoder`, reading queries as `encode` does and writing the per-tensor digests only.
     #[must_use]
     pub fn new(encoder: &'a Encoder<'a>) -> Self {
+        Self::with_mode(encoder, Mode::default())
+    }
+
+    /// A session over `encoder` in `mode`.
+    #[must_use]
+    pub fn with_mode(encoder: &'a Encoder<'a>, mode: Mode) -> Self {
         Session {
             encoder,
             reducer: None,
@@ -611,7 +631,8 @@ impl<'a> Session<'a> {
             team: Vec::new(),
             fed: Vec::new(),
             last: None,
-            buffers: Buffers::new(encoder.config()),
+            buffers: Buffers::new(encoder.layout(), encoder.config()),
+            mode,
         }
     }
 
@@ -696,6 +717,7 @@ impl<'a> Session<'a> {
             candidates: &candidates,
             features_sent: q.features_sent,
             sheet_sent: q.sheet_sent,
+            value_only: self.mode.value_only,
         };
         let buffers = &mut self.buffers;
         let mut out = Out {
@@ -713,23 +735,78 @@ impl<'a> Session<'a> {
             .encode(&input, &mut out)
             .map_err(|fail| failure(&fail))?;
         let config = self.encoder.config();
+        let layout = self.encoder.layout();
         let (rows, n, picks) = (shape.rows, shape.candidates, config.max_picks);
-        let (cat_w, num_w, field_w) = (
-            config.mon_cat_width(),
-            config.mon_num_width(),
-            config.field_num_width(),
-        );
+        let (cat_w, num_w, field_w) = (layout.mon_cat, layout.mon_num, layout.field_num);
+        let (cand_cat, cand_tok) = (layout.cand_cat, layout.cand_tok);
+        let cand_cat_data = buffers.cand_cat.get(..n * SLOTS * cand_cat).unwrap_or(&[]);
+        let cand_tok_data = buffers.cand_tok.get(..n * SLOTS * cand_tok).unwrap_or(&[]);
+        let field_num_data = buffers.field_num.get(..field_w).unwrap_or(&[]);
+        let mon_cat_data = buffers.mon_cat.get(..rows * cat_w).unwrap_or(&[]);
+        let mon_num_data = buffers.mon_num.get(..rows * num_w).unwrap_or(&[]);
+        let pending_data = buffers.pending.get(..n).unwrap_or(&[]);
+        let team_tok_data = buffers.team_tok.get(..n * picks).unwrap_or(&[]);
+        let field_cat_data = buffers.field_cat.as_slice();
         let tensors = json!({
-            "cand_cat": i64_digest(buffers.cand_cat.get(..n * SLOTS * CAND_CAT).unwrap_or(&[]), &[n, SLOTS, CAND_CAT]),
-            "cand_tok": i64_digest(buffers.cand_tok.get(..n * SLOTS * CAND_TOK).unwrap_or(&[]), &[n, SLOTS, CAND_TOK]),
-            "field_cat": i64_digest(buffers.field_cat.as_slice(), &[encoder::FIELD_CAT]),
-            "field_num": f32_digest(buffers.field_num.get(..field_w).unwrap_or(&[]), &[field_w]),
-            "mon_cat": i64_digest(buffers.mon_cat.get(..rows * cat_w).unwrap_or(&[]), &[rows, cat_w]),
-            "mon_num": f32_digest(buffers.mon_num.get(..rows * num_w).unwrap_or(&[]), &[rows, num_w]),
-            "pending": f32_digest(buffers.pending.get(..n).unwrap_or(&[]), &[n]),
-            "team_tok": i64_digest(buffers.team_tok.get(..n * picks).unwrap_or(&[]), &[n, picks]),
+            "cand_cat": i64_digest(cand_cat_data, &[n, SLOTS, cand_cat]),
+            "cand_tok": i64_digest(cand_tok_data, &[n, SLOTS, cand_tok]),
+            "field_cat": i64_digest(field_cat_data, &[layout.field_cat]),
+            "field_num": f32_digest(field_num_data, &[field_w]),
+            "mon_cat": i64_digest(mon_cat_data, &[rows, cat_w]),
+            "mon_num": f32_digest(mon_num_data, &[rows, num_w]),
+            "pending": f32_digest(pending_data, &[n]),
+            "team_tok": i64_digest(team_tok_data, &[n, picks]),
         });
-        Ok(json!({"kind": q.kind, "n_own": shape.n_own, "tensors": tensors}))
+        let mut value = json!({"kind": q.kind, "n_own": shape.n_own, "tensors": tensors});
+        if self.mode.query_digest {
+            let digest = query_digest::query_digest(&[
+                Tensor {
+                    name: "cand_cat",
+                    shape: &[n, SLOTS, cand_cat],
+                    data: Data::I64(cand_cat_data),
+                },
+                Tensor {
+                    name: "cand_tok",
+                    shape: &[n, SLOTS, cand_tok],
+                    data: Data::I64(cand_tok_data),
+                },
+                Tensor {
+                    name: "field_cat",
+                    shape: &[layout.field_cat],
+                    data: Data::I64(field_cat_data),
+                },
+                Tensor {
+                    name: "field_num",
+                    shape: &[field_w],
+                    data: Data::F32(field_num_data),
+                },
+                Tensor {
+                    name: "mon_cat",
+                    shape: &[rows, cat_w],
+                    data: Data::I64(mon_cat_data),
+                },
+                Tensor {
+                    name: "mon_num",
+                    shape: &[rows, num_w],
+                    data: Data::F32(mon_num_data),
+                },
+                Tensor {
+                    name: "pending",
+                    shape: &[n],
+                    data: Data::F32(pending_data),
+                },
+                Tensor {
+                    name: "team_tok",
+                    shape: &[n, picks],
+                    data: Data::I64(team_tok_data),
+                },
+            ])
+            .map_err(|error| refusal("EncodingError", &error.to_string(), None))?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert("query_sha256".to_owned(), json!(digest));
+            }
+        }
+        Ok(value)
     }
 }
 
@@ -770,8 +847,9 @@ pub fn channel_records(
     player: &str,
     team: &[Value],
     lines: &[String],
+    mode: Mode,
 ) -> Vec<Record> {
-    let mut session = Session::new(encoder);
+    let mut session = Session::with_mode(encoder, mode);
     let mut out = Vec::new();
     for (index, raw) in lines.iter().enumerate() {
         let Some(kind) = decision_kind(raw) else {
@@ -799,8 +877,8 @@ pub fn channel_records(
 
 /// The queries of one job read by one session, each its own record.
 #[must_use]
-pub fn query_records(encoder: &Encoder<'_>, queries: &[OwnedQuery]) -> Vec<Record> {
-    let mut session = Session::new(encoder);
+pub fn query_records(encoder: &Encoder<'_>, queries: &[OwnedQuery], mode: Mode) -> Vec<Record> {
+    let mut session = Session::with_mode(encoder, mode);
     queries
         .iter()
         .enumerate()
@@ -1003,7 +1081,12 @@ pub fn case_queries(doc: &Value) -> Result<Vec<OwnedQuery>, String> {
 ///
 /// # Errors
 /// The file is unreadable or has no such channel or team.
-pub fn file_records(data: &EncoderData, path: &Path, seat: &str) -> Result<Vec<Record>, String> {
+pub fn file_records(
+    data: &EncoderData,
+    path: &Path,
+    seat: &str,
+    mode: Mode,
+) -> Result<Vec<Record>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1025,13 +1108,17 @@ pub fn file_records(data: &EncoderData, path: &Path, seat: &str) -> Result<Vec<R
         .and_then(|m| m.get(seat))
         .and_then(Value::as_str)
         .unwrap_or(seat);
-    data.run(|encoder| channel_records(encoder, player, &team, &lines))
+    data.run(|encoder| channel_records(encoder, player, &team, &lines, mode))
 }
 
 /// The records of a job of queries (a pairs form, a choice case, a hand-written case file).
 ///
 /// # Errors
 /// The data cannot be loaded into an encoder.
-pub fn queries_records(data: &EncoderData, queries: &[OwnedQuery]) -> Result<Vec<Record>, String> {
-    data.run(|encoder| query_records(encoder, queries))
+pub fn queries_records(
+    data: &EncoderData,
+    queries: &[OwnedQuery],
+    mode: Mode,
+) -> Result<Vec<Record>, String> {
+    data.run(|encoder| query_records(encoder, queries, mode))
 }

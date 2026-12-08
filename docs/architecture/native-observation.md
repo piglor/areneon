@@ -67,8 +67,43 @@ query carrying `candidate_features` or `opponent_sheet` (refused as the option-l
 exception of the reference (`Unsupported`, the crash message). `tests/scripts/test_native_encoder_gate.py` holds the
 fixtures fresh.
 
-Remaining: the encoder options (`recent_history`, `exact_volatiles`, `candidate_matchup`, `candidate_target`,
-`candidate_features`, `opponent_sheet`), the feature sets, `value_only`, and the per-decision latency measurement (A7).
+Remaining after A3a: the encoder options' own columns (slices A3c onward), the feature sets, and the per-decision
+latency measurement (A7). Step A3b below holds the option machinery.
+
+### Encoder options, `encoder_version` and the whole-query digest (step A3b)
+
+`encoder::options` ports `read_options("encoder", ...)` of `model/options.py` as typed `Options` (the std driver
+`encoder_options.rs` reads them from JSON with the reference's messages: `OptionError`, or `Unsupported` where the message
+prints a `repr` of a JSON value other than null, a boolean, a 64-bit integer or a string). `Config` carries the options
+and `Layout::of(&Config)` states the width of each of the seven column tables (`mon_cat`, `mon_num`, `field_cat`,
+`field_num`, `cand_cat`, `cand_num`, `cand_tok`) from the config, never from a constant of the buffers: the encoder, the
+driver's buffers and the digests' shapes all read the `Layout`. An option adds its columns to the table it writes there
+when its slice lands.
+
+Until then every option set is refused when the encoder is built, never when a query is read: `Config::with_options`,
+`Layout::of`, `Encoder::new` and `encoder_version` give `BadConfig` with the same message the Python gate states
+(`scripts/native_encoder_options.py`). ADR-032 section 7's predicate refuses `opponent_sheet` and the
+`probe-damage-belief/1` feature set for `native-wave` runs; the plan of record also refuses `probe-damage/3`; every other
+option (`candidate_matchup`, `candidate_target`, `recent_history`, `history_facts`, `exact_volatiles`, `candidate_features`
+with `probe-damage/1`, `/2` or `probe-outcome/1`) is "not ported yet". The first option by name decides. The option-less
+`encoder_version` is the committed one; the gate fixture `option-sets.json` holds the reference's `encoder_version` and
+widths for every set it can build, which each later slice checks its own sets against.
+
+`value_only` (`Input::value_only`, ADR-026 erratum E2 decision 7) encodes the state alone: a query that carries candidates,
+`candidate_features` or `opponent_sheet` is refused with the reference's message, checked after the capacities and before the
+field. The whole-query digest of ADR-033 section 5.4 (`query_digest.rs`, `ml/areneon_ml/model/query_digest.py`) is SHA-256
+over the unpadded tensors in name order, each as the length-prefixed name and dtype, the shape (`u32` count, `u64` sizes), the
+byte count and the raw little-endian bytes; `-0.0` and NaN are bit patterns, a NaN is a typed refusal. It sits beside the
+per-tensor SHA-256 of the gate, which stays (`expected.json` is unchanged).
+
+Gate rows added (`fixtures/native-observation/encoder-view/`, written by `scripts/native_encoder_gate.py`):
+`expected-query.json` (a whole-query digest for every record of every job, and the records of every job with queries of its
+own read as `value_only`; a channel job has no candidates, so its value-only records must equal the ordinary ones, which both
+sides assert), `option-sets.json` (40 option sets: the refused ones with their `BadConfig` record, unparsable ones with their
+`OptionError` or `Unsupported` record, and the option-less one with its `encoder_version` and widths) and `digest-vectors.json`
+(16 tensors-as-hex vectors: both zeros, a subnormal, both infinities, 1 and one unit in the last place, name order, shapes, and
+four NaN patterns that must be refused). Negative controls: a planted NaN and a planted one-ULP difference (Rust and Python unit
+tests and the vectors), and a planted flipped digest in the reference's file, which the Rust test must report.
 
 ## Assumed sets (step A4, the round machine; #1597)
 
