@@ -39,6 +39,11 @@ impl Refusal {
     }
 }
 
+/// Whether `text` is printable ASCII (0x20 to 0x7E), the only text whose Python `repr` this module reproduces.
+fn plain(text: &str) -> bool {
+    text.bytes().all(|b| (0x20..=0x7E).contains(&b))
+}
+
 /// `repr` of a JSON value, for the values the reference prints.
 fn python_repr(value: &Value) -> Option<String> {
     match value {
@@ -46,7 +51,7 @@ fn python_repr(value: &Value) -> Option<String> {
         Value::Bool(true) => Some("True".to_owned()),
         Value::Bool(false) => Some("False".to_owned()),
         Value::Number(n) => n.as_i64().map(|i| i.to_string()),
-        Value::String(text) => Some(Repr(text).to_string()),
+        Value::String(text) => plain(text).then(|| Repr(text).to_string()),
         Value::Array(_) | Value::Object(_) => None,
     }
 }
@@ -138,6 +143,12 @@ pub fn read_options(source: &Value) -> Result<Options, Refusal> {
             "encoder options must be an object".to_owned(),
         ));
     };
+    if map.keys().any(|name| !plain(name)) {
+        return Err(Refusal {
+            class: "Unsupported",
+            message: OUTSIDE.to_owned(),
+        });
+    }
     let mut entries: Vec<(&String, &Value)> = map.iter().collect();
     entries.sort_by_key(|(name, _)| *name);
     let mut options = Options::default();
@@ -180,6 +191,10 @@ mod tests {
             (json!(false), Some("False")),
             (json!(-5), Some("-5")),
             (json!("it's"), Some("\"it's\"")),
+            (json!("a\nb"), None),
+            (json!("\u{a0}"), None),
+            (json!("\u{200b}"), None),
+            (json!("\u{1F600}"), None),
             (json!(1.5), None),
             (json!(u64::MAX), None),
             (json!([1]), None),

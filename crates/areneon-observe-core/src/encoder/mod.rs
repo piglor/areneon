@@ -1106,6 +1106,75 @@ mod tests {
     }
 
     #[test]
+    fn a_value_only_query_that_carries_candidates_or_rows_is_refused() {
+        let vocab = Vocab {
+            species: &[],
+            moves: &[],
+            items: &[],
+            abilities: &[],
+            statuses: &[],
+            weathers: &[],
+            terrains: &[],
+            types: &[],
+            conditions: None,
+            not_copied: None,
+            shed_tail_copies: None,
+            stall_moves: None,
+            ally_side_moves: &[],
+            history: None,
+        };
+        let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+        let encoder = Encoder::new(&vocab, config, &[], &[]).unwrap();
+        let state = State::new("p1");
+        let sides = [Side::new("p1"), Side::new("p2")];
+        let candidate = Candidate {
+            choice: "move 1",
+            pending: false,
+        };
+        let wanted =
+            "a value-only query carries no candidates, candidate_features or opponent_sheet";
+        for (candidates, features_sent, sheet_sent) in [
+            (&[candidate][..], false, false),
+            (&[][..], true, false),
+            (&[][..], false, true),
+        ] {
+            let input = Input {
+                state: &state,
+                sides: &sides,
+                request: None,
+                kind: "battle",
+                candidates,
+                features_sent,
+                sheet_sent,
+                value_only: true,
+            };
+            let mut out = Out {
+                mon_cat: &mut [],
+                mon_num: &mut [],
+                field_cat: &mut [],
+                field_num: &mut [],
+                cand_cat: &mut [],
+                cand_tok: &mut [],
+                team_tok: &mut [],
+                pending: &mut [],
+            };
+            match encoder.encode(&input, &mut out) {
+                Err(Fail::Refuse(Class::Encoding, m)) => assert_eq!(m.as_str(), wanted),
+                other => panic!("{other:?}"),
+            }
+            // Read as an ordinary query it is not this refusal (this state has no request at all).
+            let ordinary = Input {
+                value_only: false,
+                ..input
+            };
+            match encoder.encode(&ordinary, &mut out) {
+                Err(Fail::Refuse(_, m)) => assert_ne!(m.as_str(), wanted),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn ids_are_looked_up_after_the_reserved_rows() {
         let ids = ["a", "b", "c"];
         assert_eq!(index_of(&ids, "a"), Some(2));

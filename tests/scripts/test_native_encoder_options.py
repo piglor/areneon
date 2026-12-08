@@ -89,3 +89,16 @@ def test_a_bad_hash_names_the_option_not_the_value() -> None:
     bad = {"feature_set": "probe-damage/1", "feature_set_hash": "AB"}
     found = option_result({"candidate_features": bad})["refusal"]
     assert found["message"] == "candidate_features.feature_set_hash must be 64 lowercase hex digits"
+
+
+@pytest.mark.parametrize("text", ["a\nb", "a\tb", "a\x00b", "a\xa0b", "a\u200bb", "a\U0001f600b"])
+def test_text_outside_printable_ascii_is_outside_the_subset(text: str) -> None:
+    unsupported = {"refusal": {"class": "Unsupported", "message": options.OUTSIDE}}
+    assert option_result({text: True}) == unsupported
+    shown = {"feature_set": text, "feature_set_hash": HASH}
+    assert option_result({"candidate_features": shown}) == unsupported
+
+
+def test_printable_ascii_keeps_the_references_message() -> None:
+    found = option_result({"a b~": True})["refusal"]
+    assert found == {"class": "OptionError", "message": "unknown encoder option 'a b~'"}

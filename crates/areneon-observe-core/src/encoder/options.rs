@@ -79,12 +79,10 @@ pub const SHEET_SET: &str = "opponent-sheet/1";
 /// Whether `text` is 64 lowercase hex digits (`[0-9a-f]{64}`), and those bytes.
 #[must_use]
 pub fn hash_of(text: &str) -> Option<Hash> {
-    let mut hash = [0_u8; HASH_LEN];
-    if text.len() != HASH_LEN || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }
-    hash.copy_from_slice(text.as_bytes());
-    Some(hash)
+    Hash::try_from(text.as_bytes()).ok()
 }
 
 /// The encoder options of a configuration. An absent option is `false` or `None`: a boolean option is present only

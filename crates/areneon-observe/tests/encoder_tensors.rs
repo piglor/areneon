@@ -372,21 +372,15 @@ fn a_value_only_query_equals_the_reference_on_every_job() {
     }
 }
 
-#[test]
-fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
-    let document = read(&format!("{GATE}/option-sets.json"));
+/// What differs between the option sets of `document` and what Rust gives them; the names of the sets taken.
+fn option_set_mismatches(document: &Value) -> (Vec<String>, Vec<String>) {
     let sets = document["sets"].as_array().unwrap();
-    assert!(sets.len() >= 30, "{} option sets", sets.len());
     let data = EncoderData::load(&root(), harness()).unwrap();
-    let mut taken = Vec::new();
+    let (mut taken, mut found) = (Vec::new(), Vec::new());
     for set in sets {
         let name = set["name"].as_str().unwrap();
         match config_with(harness(), &set["options"]) {
             Ok(config) => {
-                assert!(
-                    set.get("refusal").is_none(),
-                    "{name}: the reference refuses it"
-                );
                 taken.push(name.to_owned());
                 let layout = Layout::of(&config).unwrap();
                 let widths = [
@@ -404,25 +398,81 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
                     .iter()
                     .map(|w| usize::try_from(w.as_u64().unwrap()).unwrap())
                     .collect();
-                assert_eq!(widths.to_vec(), want, "{name}: the widths");
-                assert_eq!(
-                    set["encoder_version"],
-                    encoder_version(data.table(), &config).unwrap(),
-                    "{name}: encoder_version"
-                );
+                if set.get("refusal").is_some() || widths.to_vec() != want {
+                    found.push(format!("{name}: the widths or the refusal"));
+                }
+                if set["encoder_version"] != encoder_version(data.table(), &config).unwrap() {
+                    found.push(format!("{name}: encoder_version"));
+                }
             }
             Err(refusal) => {
-                assert_eq!(refusal.record(), set["refusal"], "{name}: the refusal");
-                assert!(set.get("ok").is_none(), "{name}: the reference takes it");
+                if refusal.record() != set["refusal"] || set.get("ok").is_some() {
+                    found.push(format!("{name}: the refusal"));
+                }
             }
         }
     }
+    (taken, found)
+}
+
+#[test]
+fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
+    let document = read(&format!("{GATE}/option-sets.json"));
+    let sets = document["sets"].as_array().unwrap();
+    assert!(sets.len() >= 40, "{} option sets", sets.len());
+    let (taken, found) = option_set_mismatches(&document);
+    assert!(found.is_empty(), "{found:#?}");
     assert_eq!(taken, ["default"], "only the option-less set is taken");
     // The default's version is the data file's.
-    let default = &sets[0];
     assert_eq!(
-        default["encoder_version"],
+        sets[0]["encoder_version"],
         read(&format!("{GATE}/data.json"))["encoder_version"]
+    );
+}
+
+/// A planted difference in an option set record, in a refusal and in a taken set, is found.
+#[test]
+fn a_planted_difference_in_an_option_set_is_caught() {
+    let mut document = read(&format!("{GATE}/option-sets.json"));
+    let sets = document["sets"].as_array_mut().unwrap();
+    let refused = sets
+        .iter_mut()
+        .find(|set| set["name"] == "recent_history")
+        .unwrap();
+    refused["refusal"]["message"] = Value::String("a planted message".to_owned());
+    let (_, found) = option_set_mismatches(&document);
+    assert_eq!(found, ["recent_history: the refusal"]);
+    let sets = document["sets"].as_array_mut().unwrap();
+    sets.iter_mut()
+        .find(|set| set["name"] == "recent_history")
+        .unwrap()["refusal"]["message"] = Value::String(
+        "encoder option recent_history is not ported by the native encoder yet".to_owned(),
+    );
+    sets[0]["layout"][0] = Value::from(99);
+    let (_, found) = option_set_mismatches(&document);
+    assert_eq!(found, ["default: the widths or the refusal"]);
+}
+
+/// A planted flipped digest in the `value_only` records of `expected-query.json` is found.
+#[test]
+fn a_planted_difference_in_a_value_only_record_is_caught() {
+    let mode = Mode {
+        value_only: true,
+        query_digest: true,
+    };
+    let jobs = run_jobs(mode, false, true);
+    let mut want = lists(&read(&format!("{GATE}/expected-query.json"))["value_only"]);
+    assert!(mismatches(&jobs, &want, |record| Some(digest(record))).is_empty());
+    let planted = want
+        .values_mut()
+        .flat_map(|list| list.iter_mut())
+        .find_map(|(_, hash)| hash.as_mut())
+        .unwrap();
+    let flipped = if planted.starts_with('0') { "1" } else { "0" };
+    planted.replace_range(..1, flipped);
+    assert_eq!(
+        mismatches(&jobs, &want, |record| Some(digest(record))).len(),
+        1
     );
 }
 

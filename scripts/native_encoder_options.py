@@ -43,6 +43,7 @@ BELIEF_REFUSED = (
 NOT_SERVED = "feature set probe-damage/3 is not served natively"
 OUTSIDE = "an option value outside the native subset"
 INT_LIMIT = 2**63
+PRINTABLE = frozenset(map(chr, range(0x20, 0x7F)))
 
 
 def _features(name: str, digest: str = HASH) -> dict[str, Any]:
@@ -90,6 +91,15 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
         "the-first-bad-name-decides",
         {"recent_history": False, "candidate_matchup": "x", "zzz": True},
     ),
+    ("a-name-with-a-newline", {"a\nb": True}),
+    ("a-name-with-a-tab", {"a\tb": True}),
+    ("a-name-with-a-nul", {"a\x00b": True}),
+    ("a-name-with-a-no-break-space", {"a\xa0b": True}),
+    ("a-name-with-a-zero-width-space", {"a\u200bb": True}),
+    ("a-name-outside-the-bmp", {"a\U0001f600b": True}),
+    ("a-name-with-del", {"a\x7fb": True}),
+    ("a-feature-set-with-a-tab", _features("x\ty")),
+    ("a-feature-set-with-a-newline-and-a-valid-set-first", _features("probe-damage/1\n")),
     ("features-must-be-an-object", {"candidate_features": True}),
     ("features-need-both-keys", {"candidate_features": {"feature_set": "probe-damage/1"}}),
     (
@@ -134,9 +144,16 @@ def native_refusal(options: Options) -> str | None:
     return None
 
 
+def _printable(text: str) -> bool:
+    """Printable ASCII (0x20 to 0x7E): the only text whose ``repr`` Rust reproduces."""
+    return all(c in PRINTABLE for c in text)
+
+
 def _plain(value: Any) -> bool:
     """A JSON value whose Python ``repr`` the Rust side reproduces."""
-    if value is None or isinstance(value, bool | str):
+    if isinstance(value, str):
+        return _printable(value)
+    if value is None or isinstance(value, bool):
         return True
     return isinstance(value, int) and -INT_LIMIT <= value < INT_LIMIT
 
@@ -151,6 +168,8 @@ def _prints_a_value(source: Any, message: str) -> bool:
 
 def option_result(source: Any) -> dict[str, Any]:
     """``{"ok": true}`` or ``{"refusal": {"class", "message"}}`` of one option set."""
+    if isinstance(source, dict) and not all(_printable(name) for name in source):
+        return {"refusal": {"class": "Unsupported", "message": OUTSIDE}}
     try:
         options = read_options("encoder", source)
     except OptionError as error:
