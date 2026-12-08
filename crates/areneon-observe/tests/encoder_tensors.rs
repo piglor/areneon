@@ -481,33 +481,33 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
     );
 }
 
+/// The set named `name` of an option-sets document.
+fn named<'v>(document: &'v mut Value, name: &str) -> &'v mut Value {
+    document["sets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|set| set["name"] == name)
+        .unwrap()
+}
+
 /// A planted difference in an option set record, in a refusal and in a taken set, is found.
 #[test]
 fn a_planted_difference_in_an_option_set_is_caught() {
     let mut document = read(&format!("{GATE}/option-sets.json"));
-    let sets = document["sets"].as_array_mut().unwrap();
-    let refused = sets
-        .iter_mut()
-        .find(|set| set["name"] == "history_facts")
-        .unwrap();
-    refused["refusal"]["message"] = Value::String("a planted message".to_owned());
+    named(&mut document, "history_facts")["refusal"]["message"] =
+        Value::String("a planted message".to_owned());
     let (_, found) = option_set_mismatches(&document);
     assert_eq!(found, ["history_facts: the refusal"]);
-    let sets = document["sets"].as_array_mut().unwrap();
-    sets.iter_mut()
-        .find(|set| set["name"] == "history_facts")
-        .unwrap()["refusal"]["message"] = Value::String(
+    named(&mut document, "history_facts")["refusal"]["message"] = Value::String(
         "encoder option history_facts is not ported by the native encoder yet".to_owned(),
     );
-    sets[0]["layout"][0] = Value::from(99);
+    named(&mut document, "default")["layout"][0] = Value::from(99);
     let (_, found) = option_set_mismatches(&document);
     assert_eq!(found, ["default: the widths or the refusal"]);
     // A planted widths difference and a planted version difference of a ported option are found too.
-    sets[0]["layout"][0] = Value::from(13);
-    let matchup = sets
-        .iter_mut()
-        .find(|set| set["name"] == "candidate_matchup")
-        .unwrap();
+    named(&mut document, "default")["layout"][0] = Value::from(13);
+    let matchup = named(&mut document, "candidate_matchup");
     matchup["layout"][4] = Value::from(5);
     matchup["encoder_version"] = Value::String("enc1:planted".to_owned());
     let (_, found) = option_set_mismatches(&document);
@@ -704,21 +704,16 @@ fn a_planted_difference_in_an_option_set_run_is_caught() {
     let (name, mut set) = ported_sets().into_iter().next().unwrap();
     assert!(ported_mismatches(&name, &set).0.is_empty());
     for key in ["records", "value_only"] {
-        let first = set[key]
-            .as_object_mut()
-            .unwrap()
-            .values_mut()
-            .find_map(|list| list.as_array_mut()?.first_mut())
-            .unwrap();
-        let text = first[1].as_str().unwrap().to_owned();
+        let job = set[key].as_object().unwrap().keys().next().unwrap().clone();
+        let text = set[key][job.as_str()][0][1].as_str().unwrap().to_owned();
         let flipped = if text.starts_with('0') { "1" } else { "0" };
         let rest: String = text.chars().skip(1).collect();
-        first[1] = Value::String(format!("{flipped}{rest}"));
+        set[key][job.as_str()][0][1] = Value::String(format!("{flipped}{rest}"));
         let (found, _) = ported_mismatches(&name, &set);
         assert_eq!(found.len(), 1, "{key}: {found:#?}");
         assert!(found[0].starts_with(&name));
         // Restore it for the next key.
-        first[1] = Value::String(text);
+        set[key][job.as_str()][0][1] = Value::String(text);
     }
 }
 
