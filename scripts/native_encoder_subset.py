@@ -17,6 +17,10 @@ top of it:
 * a tensor value that is not finite is refused (``EncodingError``, ``NOT_FINITE``);
 * any other exception the reference raises on a query is the crash refusal ``CRASH``.
 
+Option sets are another module's subset (``scripts/native_encoder_options.py``): the native encoder
+reads the option-less configuration, and a ``Mode`` reads each query as ``value_only`` and adds the
+whole-query digest to a record.
+
 The records are as the harness states them: ``{"index", "value"}`` with the encoded query as the
 SHA-256 of each tensor's exact bytes (little endian, row major, ``int64`` and ``float32``), or
 ``{"index", "refusal"}``. A job is a list of queries read by one session: a query whose log extends
@@ -30,6 +34,7 @@ import ctypes
 import hashlib
 import json
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -41,6 +46,7 @@ from areneon_ml.model.encoder import (
     EncodingError,
 )
 from areneon_ml.model.gamedata import GameDataError
+from areneon_ml.model.query_digest import query_digest
 from areneon_ml.reducer import ReducerError
 from areneon_ml.reducer.reducer import ChannelReducer
 
@@ -144,11 +150,24 @@ def _refusal_record(index: int, name: str, message: str, line: int | None) -> di
     return {"index": index, "refusal": {"class": name, "message": message, "line": line}}
 
 
+@dataclass(frozen=True)
+class Mode:
+    """How a session reads its queries: ``value_only`` encodes each as ``encode(query,
+    value_only=True)``; ``digests`` adds the whole-query digest (``query_sha256``) to the ``value``
+    of a record."""
+
+    value_only: bool = False
+    digests: bool = False
+
+
 class Session:
     """``EncoderSession`` with the reducer's subset guards on every line fed."""
 
-    def __init__(self, encoder: Encoder) -> None:
+    def __init__(self, encoder: Encoder, mode: Mode | None = None) -> None:
+        mode = mode or Mode()
         self.encoder = encoder
+        self.value_only = mode.value_only
+        self.digests = mode.digests
         self._key: tuple[Any, Any] | None = None
         self._reducer: ChannelReducer | None = None
         self._fed: list[str] = []
@@ -218,7 +237,9 @@ class Session:
             self._reset()
             return _refusal_record(position, "CapacityOverflow", OVERFLOW.format(field), None)
         try:
-            encoded = self.encoder._encode_state(query, self._reducer.state, self._last)
+            encoded = self.encoder._encode_state(
+                query, self._reducer.state, self._last, self.value_only
+            )
             if not all(bool(torch.isfinite(t.float()).all()) for t in encoded.tensors().values()):
                 raise EncodingError(NOT_FINITE)
         except (EncodingError, UnsupportedCandidate, GameDataError) as error:
@@ -227,7 +248,10 @@ class Session:
         except Exception:
             self._reset()
             return _refusal_record(position, "Unsupported", CRASH, None)
-        return {"index": position, "value": encoded_value(encoded)}
+        value = encoded_value(encoded)
+        if self.digests:
+            value["query_sha256"] = query_digest(encoded)
+        return {"index": position, "value": value}
 
 
 def make_query(
@@ -245,13 +269,17 @@ def make_query(
 
 
 def channel_records(
-    encoder: Encoder, player: str, team: list[dict[str, Any]], lines: list[str]
+    encoder: Encoder,
+    player: str,
+    team: list[dict[str, Any]],
+    lines: list[str],
+    mode: Mode | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Every decision request of one channel, each as the query its prefix makes (no candidates).
 
     A refusal ends the stream, as the reducer gate's does.
     """
-    session = Session(encoder)
+    session = Session(encoder, mode)
     for index, raw in enumerate(lines):
         if not raw.startswith(REQUEST):
             continue
@@ -264,9 +292,13 @@ def channel_records(
             return
 
 
-def query_records(encoder: Encoder, queries: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+def query_records(
+    encoder: Encoder,
+    queries: list[dict[str, Any]],
+    mode: Mode | None = None,
+) -> Iterator[dict[str, Any]]:
     """The queries of one job read by one session, each its own record (a refusal does not end
     it)."""
-    session = Session(encoder)
+    session = Session(encoder, mode)
     for position, query in enumerate(queries):
         yield session.encode(position, query)

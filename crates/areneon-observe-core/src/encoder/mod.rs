@@ -9,9 +9,11 @@
 //! counts of volatiles and conditions, small integers that add exactly in either width. A value that is not finite
 //! is a refusal ([`NOT_FINITE`]).
 //!
-//! **Not here (later slices of A3):** the encoder options (`candidate_matchup`, `candidate_target`,
-//! `recent_history`, `exact_volatiles`, `history_facts`, `candidate_features`, `opponent_sheet`) and the value-only
-//! encoding. The configuration this module reads is the option-less one; its layout is fixed by [`Config`].
+//! **Options (step A3b).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each column
+//! table from them. The options' own columns (`candidate_matchup`, `candidate_target`, `recent_history`,
+//! `exact_volatiles`, `history_facts`, `candidate_features`, `opponent_sheet`) are not here yet: an option set that
+//! needs them is refused when the encoder is built ([`BadConfig`], [`Options::refusal`]), so the encoder reads the
+//! option-less layout only. The value-only encoding ([`Input::value_only`], ADR-026 erratum E2 decision 7) is here.
 
 #![allow(
     clippy::too_many_lines,
@@ -24,6 +26,7 @@
 )]
 
 pub mod choice;
+pub mod options;
 pub mod sha256;
 
 use core::cmp::Ordering;
@@ -36,6 +39,7 @@ use crate::reducer::state::{Mon, Side, State};
 use crate::reducer::text::{Id, Msg, Repr};
 
 use choice::{Parsed, Slot};
+pub use options::{FeatureSet, FeatureSetId, Options};
 
 /// The reserved vocabulary indices (`gamedata.py`): none, unknown, then the engine's ids.
 pub const NONE: i64 = 0;
@@ -64,10 +68,10 @@ pub const TARGET_OFFSET: i64 = 10;
 pub const TARGET_CODES: usize = 20;
 /// The widest game type the reducer reads (`MAX_SLOT_LETTERS`).
 pub const MAX_SLOT_LETTERS: usize = 3;
-/// Columns of a Pokemon token before its moves, and numbers before its move PPs.
+/// Columns of a Pokemon token before its moves, and numbers before its move PPs, without options.
 pub const MON_CAT_BASE: usize = 9;
 pub const MON_NUM_BASE: usize = 27;
-/// Columns of a field token's categories, of a candidate slot's categories and tokens.
+/// Columns of a field token's categories, of a candidate slot's categories and tokens, without options.
 pub const FIELD_CAT: usize = 3;
 pub const CAND_CAT: usize = 5;
 pub const CAND_TOK: usize = 2;
@@ -124,7 +128,7 @@ fn refuse<T>(class: Class, args: fmt::Arguments<'_>) -> Res<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadConfig(pub &'static str);
 
-/// `EncoderConfig` without options: feature widths and scales.
+/// `EncoderConfig`: feature widths and scales, and the options.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
     pub volatile_buckets: usize,
@@ -134,6 +138,7 @@ pub struct Config {
     pub max_picks: usize,
     pub stat_scale: f64,
     pub turn_scale: f64,
+    pub options: Options,
 }
 
 fn within(value: usize, limit: usize) -> bool {
@@ -187,30 +192,59 @@ impl Config {
             max_picks,
             stat_scale,
             turn_scale,
+            options: Options::default(),
         })
     }
 
-    /// Columns of `mon_cat`.
-    #[must_use]
-    pub const fn mon_cat_width(&self) -> usize {
-        MON_CAT_BASE + self.max_moves
+    /// This configuration with `options`.
+    ///
+    /// # Errors
+    /// [`BadConfig`] with the reason when the native encoder does not take the option set ([`Options::refusal`]).
+    pub fn with_options(self, options: Options) -> Result<Self, BadConfig> {
+        match options.refusal() {
+            Some(why) => Err(BadConfig(why)),
+            None => Ok(Config { options, ..self }),
+        }
     }
+}
 
-    /// Columns of `mon_num`.
-    #[must_use]
-    pub const fn mon_num_width(&self) -> usize {
-        MON_NUM_BASE + self.max_moves + self.volatile_buckets
-    }
+/// The width of each column table of an encoding (`Layout.of(config)` of the reference, as counts): the tables the
+/// buffers and the shapes of [`Out`] follow. Every width comes from the [`Config`]: the bucket counts and
+/// `max_moves` set the token tables, and an option adds its own columns to the table it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub mon_cat: usize,
+    pub mon_num: usize,
+    pub field_cat: usize,
+    pub field_num: usize,
+    pub cand_cat: usize,
+    pub cand_num: usize,
+    pub cand_tok: usize,
+}
 
-    /// Columns of `field_num`.
-    #[must_use]
-    pub const fn field_num_width(&self) -> usize {
-        2 + 3 * self.condition_buckets
+impl Layout {
+    /// The layout of `config`.
+    ///
+    /// # Errors
+    /// [`BadConfig`] when an option set needs columns this encoder does not write ([`Options::refusal`]).
+    pub fn of(config: &Config) -> Result<Self, BadConfig> {
+        if let Some(why) = config.options.refusal() {
+            return Err(BadConfig(why));
+        }
+        Ok(Layout {
+            mon_cat: MON_CAT_BASE + config.max_moves,
+            mon_num: MON_NUM_BASE + config.max_moves + config.volatile_buckets,
+            field_cat: FIELD_CAT,
+            field_num: 2 + 3 * config.condition_buckets,
+            cand_cat: CAND_CAT,
+            cand_num: 0,
+            cand_tok: CAND_TOK,
+        })
     }
 }
 
 /// The buffers an encoding is written into (the tensors of `EncodedQuery`, flat and row major). Each must hold the
-/// query's rows at the config's widths ([`Config`]): `mon_*` up to [`MAX_ROWS`] rows, `cand_*`, `team_tok` and
+/// query's rows at the widths of the [`Layout`]: `mon_*` up to [`MAX_ROWS`] rows, `cand_*`, `team_tok` and
 /// `pending` the candidates.
 pub struct Out<'o> {
     pub mon_cat: &'o mut [i64],
@@ -265,6 +299,9 @@ pub struct Input<'a> {
     pub features_sent: bool,
     /// The query carries a non-null `opponent_sheet`: this encoder reads none, so it refuses.
     pub sheet_sent: bool,
+    /// `encode(query, value_only=True)`: the state alone, no candidates and no rows (a query that carries any is
+    /// refused).
+    pub value_only: bool,
 }
 
 /// A writer into a row of a flat buffer.
@@ -353,6 +390,7 @@ struct Asked {
 pub struct Encoder<'a> {
     vocab: &'a Vocab<'a>,
     config: Config,
+    layout: Layout,
     /// `move_base_pp`, aligned with `vocab.moves`.
     base_pp: &'a [i64],
     /// `(id, first four bytes of its SHA-256)`, sorted by id, hashed once at load; an id outside it is hashed when read.
@@ -363,7 +401,7 @@ impl<'a> Encoder<'a> {
     /// An encoder over `vocab`.
     ///
     /// # Errors
-    /// [`BadConfig`] when `base_pp` is not aligned with the moves.
+    /// [`BadConfig`] when `base_pp` is not aligned with the moves or the options are not taken ([`Layout::of`]).
     pub fn new(
         vocab: &'a Vocab<'a>,
         config: Config,
@@ -376,6 +414,7 @@ impl<'a> Encoder<'a> {
         Ok(Encoder {
             vocab,
             config,
+            layout: Layout::of(&config)?,
             base_pp,
             buckets,
         })
@@ -391,6 +430,12 @@ impl<'a> Encoder<'a> {
     #[must_use]
     pub const fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// The widths of the column tables.
+    #[must_use]
+    pub const fn layout(&self) -> &Layout {
+        &self.layout
     }
 
     /// `bucket(text, buckets)`: the id's hash taken once at load, else hashed now.
@@ -410,6 +455,16 @@ impl<'a> Encoder<'a> {
     /// The reference's refusal in its order, or a capacity.
     pub fn encode(&self, input: &Input<'_>, out: &mut Out<'_>) -> Res<Shape> {
         precheck(input)?;
+        if input.value_only
+            && (!input.candidates.is_empty() || input.features_sent || input.sheet_sent)
+        {
+            return refuse(
+                Class::Encoding,
+                format_args!(
+                    "a value-only query carries no candidates, candidate_features or opponent_sheet"
+                ),
+            );
+        }
         self.field(input, out)?;
         let state = input.state;
         let preview = state.request_kind == Some("preview");
@@ -439,8 +494,9 @@ impl<'a> Encoder<'a> {
             );
         }
         let candidates = input.candidates.len();
-        if out.cand_cat.len() < candidates * SLOTS * CAND_CAT
-            || out.cand_tok.len() < candidates * SLOTS * CAND_TOK
+        let (cand_cat, cand_tok) = (self.layout.cand_cat, self.layout.cand_tok);
+        if out.cand_cat.len() < candidates * SLOTS * cand_cat
+            || out.cand_tok.len() < candidates * SLOTS * cand_tok
             || out.team_tok.len() < candidates * self.config.max_picks
             || out.pending.len() < candidates
         {
@@ -480,13 +536,13 @@ impl<'a> Encoder<'a> {
         let request = i64::try_from(place).map_err(|_| Fail::Crash)? + 1;
         let mut cat = Cursor::new(
             out.field_cat
-                .get_mut(..FIELD_CAT)
+                .get_mut(..self.layout.field_cat)
                 .ok_or(Fail::Cap(Field::Buffer))?,
         );
         cat.put(weather)?;
         cat.put(terrain)?;
         cat.put(request)?;
-        let width = self.config.field_num_width();
+        let width = self.layout.field_num;
         let row = out
             .field_num
             .get_mut(..width)
@@ -600,16 +656,17 @@ impl<'a> Encoder<'a> {
             );
         }
         let max_picks = self.config.max_picks;
-        let cat_at = index * SLOTS * CAND_CAT;
+        let (cand_cat, cand_tok) = (self.layout.cand_cat, self.layout.cand_tok);
+        let cat_at = index * SLOTS * cand_cat;
         let cat = out
             .cand_cat
-            .get_mut(cat_at..cat_at + SLOTS * CAND_CAT)
+            .get_mut(cat_at..cat_at + SLOTS * cand_cat)
             .ok_or(Fail::Cap(Field::Buffer))?;
         cat.fill(0);
-        let tok_at = index * SLOTS * CAND_TOK;
+        let tok_at = index * SLOTS * cand_tok;
         let tok = out
             .cand_tok
-            .get_mut(tok_at..tok_at + SLOTS * CAND_TOK)
+            .get_mut(tok_at..tok_at + SLOTS * cand_tok)
             .ok_or(Fail::Cap(Field::Buffer))?;
         tok.fill(-1);
         let picks = out
@@ -649,10 +706,10 @@ impl<'a> Encoder<'a> {
         tok: &mut [i64],
     ) -> Res {
         let cat = cat
-            .get_mut(slot * CAND_CAT..(slot + 1) * CAND_CAT)
+            .get_mut(slot * self.layout.cand_cat..(slot + 1) * self.layout.cand_cat)
             .ok_or(Fail::Crash)?;
         let tok = tok
-            .get_mut(slot * CAND_TOK..(slot + 1) * CAND_TOK)
+            .get_mut(slot * self.layout.cand_tok..(slot + 1) * self.layout.cand_tok)
             .ok_or(Fail::Crash)?;
         match *action {
             Slot::Pass => Ok(()),
@@ -715,8 +772,8 @@ impl<'a> Encoder<'a> {
             }
         }
         let rows = own.roster.len() + opponent.roster.len();
-        let cat_width = self.config.mon_cat_width();
-        let num_width = self.config.mon_num_width();
+        let cat_width = self.layout.mon_cat;
+        let num_width = self.layout.mon_num;
         if out.mon_cat.len() < rows * cat_width || out.mon_num.len() < rows * num_width {
             return Err(Fail::Cap(Field::Buffer));
         }
@@ -743,11 +800,7 @@ impl<'a> Encoder<'a> {
             }
         }
         let ok = finite(out.mon_num.get(..rows * num_width).unwrap_or(&[]))
-            && finite(
-                out.field_num
-                    .get(..self.config.field_num_width())
-                    .unwrap_or(&[]),
-            )
+            && finite(out.field_num.get(..self.layout.field_num).unwrap_or(&[]))
             && finite(out.pending.get(..candidates).unwrap_or(&[]));
         if !ok {
             return refuse(Class::Encoding, format_args!("{NOT_FINITE}"));
@@ -990,10 +1043,66 @@ mod tests {
         ] {
             assert_eq!(config.unwrap_err(), BadConfig(field));
         }
+    }
+
+    #[test]
+    fn the_layout_widths_come_from_the_config() {
         let config = Config::new(4, 5, 4, 6, 4, 500.0, 100.0).unwrap();
-        assert_eq!(config.mon_cat_width(), 13);
-        assert_eq!(config.mon_num_width(), 27 + 4 + 4);
-        assert_eq!(config.field_num_width(), 17);
+        let layout = Layout::of(&config).unwrap();
+        assert_eq!(
+            layout,
+            Layout {
+                mon_cat: 13,
+                mon_num: 27 + 4 + 4,
+                field_cat: 3,
+                field_num: 17,
+                cand_cat: 5,
+                cand_num: 0,
+                cand_tok: 2,
+            }
+        );
+        let wider = Config::new(7, 9, 3, 6, 4, 500.0, 100.0).unwrap();
+        let layout = Layout::of(&wider).unwrap();
+        assert_eq!(
+            (layout.mon_cat, layout.mon_num, layout.field_num),
+            (12, 37, 29)
+        );
+    }
+
+    #[test]
+    fn an_option_set_the_encoder_does_not_write_is_refused_when_it_is_built() {
+        let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+        let options = Options {
+            recent_history: true,
+            ..Options::default()
+        };
+        let refused = config.with_options(options).unwrap_err();
+        assert_eq!(
+            refused,
+            BadConfig("encoder option recent_history is not ported by the native encoder yet")
+        );
+        // A configuration holding the options anyway cannot lay out or build an encoder.
+        let forced = Config { options, ..config };
+        assert_eq!(Layout::of(&forced).unwrap_err(), refused);
+        let vocab = Vocab {
+            species: &[],
+            moves: &[],
+            items: &[],
+            abilities: &[],
+            statuses: &[],
+            weathers: &[],
+            terrains: &[],
+            types: &[],
+            conditions: None,
+            not_copied: None,
+            shed_tail_copies: None,
+            stall_moves: None,
+            ally_side_moves: &[],
+            history: None,
+        };
+        let built = Encoder::new(&vocab, forced, &[], &[]);
+        assert_eq!(built.unwrap_err(), refused);
+        assert_eq!(config.with_options(Options::default()), Ok(config));
     }
 
     #[test]

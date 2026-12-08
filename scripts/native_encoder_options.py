@@ -1,0 +1,204 @@
+"""The encoder option sets of the native encoder gate (ADR-033 step A3b), as the Python reference
+states them.
+
+The native encoder reads the option-less configuration only. Every option set outside it is
+refused when the encoder is built, never when a query is read, with a ``BadConfig`` record
+``{"class", "message"}`` that Rust and this module give the same. The reasons:
+
+* ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
+  set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
+  belief's threats); none is ported;
+* every other option (``candidate_matchup``, ``candidate_target``, ``recent_history``,
+  ``history_facts``, ``exact_volatiles``, ``candidate_features`` with ``probe-damage/1``, ``/2`` or
+  ``probe-outcome/1``) changes the layout, and its columns arrive in a later slice of step A3: it is
+  refused as not ported yet. The first option by name decides the message.
+
+A value that does not parse is the reference's own ``OptionError`` (``ml/areneon_ml/model/
+options.py``), with its message. Where that message prints a Python ``repr`` of a JSON value that is
+not null, a boolean, an integer or a string, both sides refuse as ``Unsupported`` instead.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from areneon_ml.model.encoder import Encoder, EncoderConfig, Layout, encoder_version
+from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.options import (
+    CANDIDATE_FEATURES,
+    OPPONENT_SHEET,
+    OptionError,
+    Options,
+    feature_set,
+    read_options,
+)
+
+HASH = "c0ba6961" + "0" * 56
+OTHER_HASH = "5" * 64
+NOT_PORTED = "encoder option {} is not ported by the native encoder yet"
+SHEET_REFUSED = "encoder option opponent_sheet is refused for native-wave runs (ADR-032 section 7)"
+BELIEF_REFUSED = (
+    "feature set probe-damage-belief/1 is refused for native-wave runs (ADR-032 section 7)"
+)
+NOT_SERVED = "feature set probe-damage/3 is not served natively"
+OUTSIDE = "an option value outside the native subset"
+INT_LIMIT = 2**63
+
+
+def _features(name: str, digest: str = HASH) -> dict[str, Any]:
+    return {"candidate_features": {"feature_set": name, "feature_set_hash": digest}}
+
+
+# (name, the JSON value of ``model.encoder.options``). The first group parses and is refused by
+# the predicate; the second does not parse.
+OPTION_SETS: tuple[tuple[str, Any], ...] = (
+    ("default", {}),
+    ("recent_history", {"recent_history": True}),
+    ("candidate_matchup", {"candidate_matchup": True}),
+    ("candidate_target", {"candidate_target": True}),
+    ("history_facts", {"history_facts": True}),
+    ("exact_volatiles", {"exact_volatiles": True}),
+    ("probe-damage/1", _features("probe-damage/1")),
+    ("probe-damage/2", _features("probe-damage/2")),
+    ("probe-outcome/1", _features("probe-outcome/1")),
+    ("probe-damage/3", _features("probe-damage/3")),
+    ("probe-damage-belief/1", _features("probe-damage-belief/1")),
+    (
+        "opponent_sheet",
+        {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}},
+    ),
+    (
+        "lineage-combination",
+        {
+            "candidate_matchup": True,
+            "history_facts": True,
+            "recent_history": True,
+            **_features("probe-outcome/1"),
+        },
+    ),
+    ("two-refused-the-first-by-name-decides", {"recent_history": True, "candidate_matchup": True}),
+    ("not-an-object", []),
+    ("null", None),
+    ("an-unknown-name", {"recent_histry": True}),
+    ("false-is-not-a-value", {"recent_history": False}),
+    ("one-is-not-true", {"candidate_target": 1}),
+    ("a-string-is-not-a-value", {"candidate_matchup": "yes"}),
+    ("a-float-is-not-a-value", {"candidate_matchup": 1.5}),
+    ("a-list-is-not-a-value", {"history_facts": [True]}),
+    ("a-null-is-not-a-value", {"exact_volatiles": None}),
+    (
+        "the-first-bad-name-decides",
+        {"recent_history": False, "candidate_matchup": "x", "zzz": True},
+    ),
+    ("features-must-be-an-object", {"candidate_features": True}),
+    ("features-need-both-keys", {"candidate_features": {"feature_set": "probe-damage/1"}}),
+    (
+        "features-take-no-other-key",
+        {"candidate_features": {"feature_set": "a", "feature_set_hash": HASH, "x": 1}},
+    ),
+    ("an-unknown-feature-set", _features("probe-damage/9")),
+    ("a-feature-set-that-is-an-integer", _features(5)),  # type: ignore[arg-type]
+    ("a-feature-set-that-is-null", _features(None)),  # type: ignore[arg-type]
+    ("a-feature-set-that-is-true", _features(True)),  # type: ignore[arg-type]
+    ("a-feature-set-that-is-a-list", _features([1])),  # type: ignore[arg-type]
+    ("a-feature-set-with-a-quote", _features("it's")),
+    ("a-feature-hash-in-capitals", _features("probe-damage/1", HASH.upper())),
+    ("a-feature-hash-too-short", _features("probe-damage/1", "ab")),
+    ("a-feature-hash-that-is-an-integer", _features("probe-damage/1", 5)),  # type: ignore[arg-type]
+    ("the-sheet-must-be-an-object", {"opponent_sheet": "opponent-sheet/1"}),
+    ("the-sheet-needs-both-keys", {"opponent_sheet": {"feature_set": "opponent-sheet/1"}}),
+    (
+        "an-unknown-sheet-set",
+        {"opponent_sheet": {"feature_set": "opponent-sheet/2", "feature_set_hash": HASH}},
+    ),
+    (
+        "a-bad-sheet-hash",
+        {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": OTHER_HASH[:3]}},
+    ),
+)
+
+
+def native_refusal(options: Options) -> str | None:
+    """Why the native encoder refuses ``options``, or None. The first option by name decides."""
+    for name, _ in options:
+        if name == OPPONENT_SHEET:
+            return SHEET_REFUSED
+        if name == CANDIDATE_FEATURES:
+            named = feature_set(options)
+            assert named is not None
+            if named.feature_set == "probe-damage-belief/1":
+                return BELIEF_REFUSED
+            if named.feature_set == "probe-damage/3":
+                return NOT_SERVED
+        return NOT_PORTED.format(name)
+    return None
+
+
+def _plain(value: Any) -> bool:
+    """A JSON value whose Python ``repr`` the Rust side reproduces."""
+    if value is None or isinstance(value, bool | str):
+        return True
+    return isinstance(value, int) and -INT_LIMIT <= value < INT_LIMIT
+
+
+def _prints_a_value(source: Any, message: str) -> bool:
+    """Whether the ``OptionError`` message of ``source`` prints a ``repr`` Rust does not make."""
+    for key in (CANDIDATE_FEATURES, OPPONENT_SHEET):
+        if message.startswith(f"{key} names a feature set the encoder cannot read: "):
+            return not _plain(source[key]["feature_set"])
+    return False
+
+
+def option_result(source: Any) -> dict[str, Any]:
+    """``{"ok": true}`` or ``{"refusal": {"class", "message"}}`` of one option set."""
+    try:
+        options = read_options("encoder", source)
+    except OptionError as error:
+        message = str(error)
+        if _prints_a_value(source, message):
+            return {"refusal": {"class": "Unsupported", "message": OUTSIDE}}
+        return {"refusal": {"class": "OptionError", "message": message}}
+    why = native_refusal(options)
+    if why is not None:
+        return {"refusal": {"class": "BadConfig", "message": why}}
+    return {"ok": True}
+
+
+def _widths(layout: Layout) -> list[int]:
+    return [
+        len(layout.mon_cat),
+        len(layout.mon_num),
+        len(layout.field_cat),
+        len(layout.field_num),
+        len(layout.cand_cat),
+        len(layout.cand_num),
+        len(layout.cand_tok),
+    ]
+
+
+def option_rows(game: GameData, base: EncoderConfig) -> list[dict[str, Any]]:
+    """The rows of the option-set list: the options, the result of the native subset and, for a
+    set the reference can build, its ``encoder_version`` and the widths of its seven column
+    tables (mon_cat, mon_num, field_cat, field_num, cand_cat, cand_num, cand_tok)."""
+    rows = []
+    for name, source in OPTION_SETS:
+        row: dict[str, Any] = {"name": name, "options": source, **option_result(source)}
+        try:
+            options = read_options("encoder", source)
+        except OptionError:
+            rows.append(row)
+            continue
+        config = EncoderConfig(
+            base.volatile_buckets,
+            base.condition_buckets,
+            base.max_moves,
+            base.max_team,
+            base.max_picks,
+            base.stat_scale,
+            base.turn_scale,
+            options=options,
+        )
+        row["encoder_version"] = encoder_version(game, config)
+        row["layout"] = _widths(Encoder(game, config).layout)
+        rows.append(row)
+    return rows
