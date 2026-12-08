@@ -146,11 +146,11 @@ mod tests {
     const TOO_SHORT: &str = "c0ba69610000000000000000000000000000000000000000000000000000000";
     const NOT_HEX: &str = "g0ba696100000000000000000000000000000000000000000000000000000000";
 
-    fn set(id: FeatureSetId) -> Option<FeatureSet> {
-        Some(FeatureSet {
+    fn set(id: FeatureSetId) -> FeatureSet {
+        FeatureSet {
             id,
             hash: hash_of(HASH).unwrap(),
-        })
+        }
     }
 
     #[test]
@@ -237,7 +237,7 @@ mod tests {
             };
             assert_eq!(
                 one(Options {
-                    candidate_features: set(id),
+                    candidate_features: Some(set(id)),
                     ..d()
                 }),
                 Some(want)
@@ -271,7 +271,7 @@ mod tests {
         };
         assert_eq!(sheet_first.refusal(), Some(SHEET_REFUSED));
         let features_first = Options {
-            candidate_features: set(FeatureSetId::Damage3),
+            candidate_features: Some(set(FeatureSetId::Damage3)),
             ..sheet_first
         };
         assert_eq!(features_first.refusal(), Some(NOT_SERVED));

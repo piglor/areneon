@@ -92,7 +92,7 @@ fn split(record: &Record) -> (String, Option<String>) {
 }
 
 /// The `[index, text or null]` lists of a file by job key.
-fn lists(value: &Value) -> BTreeMap<String, Vec<(i64, Option<String>)>> {
+fn lists(value: &Value) -> Digests {
     value
         .as_object()
         .unwrap()
@@ -161,6 +161,8 @@ fn the_harness_encoder_version_is_the_committed_one() {
 }
 
 type Jobs = Vec<(String, Vec<Record>)>;
+/// `[index, text or null]` per record of each job.
+type Digests = BTreeMap<String, Vec<(i64, Option<String>)>>;
 
 /// Every job of the gate in `mode`: the channel corpora (`channels`) and the jobs with queries of their own (`queries`).
 fn run_jobs(mode: Mode, channels: bool, queries: bool) -> Jobs {
@@ -227,7 +229,7 @@ fn run_jobs(mode: Mode, channels: bool, queries: bool) -> Jobs {
 /// The jobs whose records differ from `want` (`(index, digest)` per record, both directions of the keys).
 fn mismatches(
     jobs: &Jobs,
-    want: &BTreeMap<String, Vec<(i64, Option<String>)>>,
+    want: &Digests,
     pick: impl Fn(&Record) -> Option<String>,
 ) -> Vec<String> {
     let mut keys: Vec<&String> = jobs.iter().map(|(key, _)| key).collect();
@@ -260,7 +262,7 @@ fn mismatches(
 
 #[test]
 fn the_rust_encoder_equals_the_reference_on_every_job() {
-    let want: BTreeMap<String, Vec<(i64, Option<String>)>> = expected()
+    let want: Digests = expected()
         .into_iter()
         .map(|(key, list)| {
             let pairs = list.into_iter().map(|(i, hash)| (i, Some(hash))).collect();
