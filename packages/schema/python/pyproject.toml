@@ -5,7 +5,7 @@ description = "Areneon's cross-language data contracts for Python: generated pyd
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 dependencies = [
-    "pydantic==2.14.1",
+    "pydantic==2.14.4",
     "jsonschema==4.26.0",
     "rfc8785==0.1.4",
 ]

@@ -43,7 +43,7 @@ jobs:
       # Only the pinned Showdown, as `submodules: true` did before vendor/ninjask (#1531): this workflow has no use for the
       # vendored engine and publishes with write permissions, so it does not fetch it.
       - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
           # Planning again names the commit that last changed each channel.
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       # pnpm comes only from corepack, which checks the packageManager hash.
