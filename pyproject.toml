@@ -8,13 +8,13 @@ license = "Apache-2.0"
 [dependency-groups]
 dev = [
     "ruff==0.17.6",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pyyaml==6.0.3",
     "hypothesis==6.170.22",
     "pre-commit>=4",
-    "datamodel-code-generator==0.104.0",
+    "datamodel-code-generator==0.106.0",
     "types-jsonschema==4.26.0.20261006",
     "areneon-contracts",
     "areneon-ml",
