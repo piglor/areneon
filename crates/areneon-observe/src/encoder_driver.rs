@@ -362,9 +362,20 @@ fn layout(config: &Config) -> Value {
         "cand_cat": cand_cat,
     });
     if options.candidate_target {
-        out["cand_tok"] = json!(["actor", "switch_in", "target"]);
+        set(
+            &mut out,
+            "cand_tok",
+            json!(["actor", "switch_in", "target"]),
+        );
     }
     out
+}
+
+/// `value[key] = item` of a JSON object.
+fn set(value: &mut Value, key: &str, item: Value) {
+    if let Some(map) = value.as_object_mut() {
+        map.insert(key.to_owned(), item);
+    }
 }
 
 /// `chr(97 + place)`: the position letter.
@@ -399,67 +410,72 @@ fn chart_codes(table: &Value) -> Result<i64, String> {
 pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String> {
     Layout::of(config).map_err(|BadConfig(why)| why.to_owned())?;
     let options = &config.options;
-    let mut body = json!({
-        "encoder_format": ENCODER_FORMAT,
-        "engine_data_hash": sha_hex(canonicalize(table).map_err(|e| e.to_string())?.as_bytes()),
-        "attribute_digest": attribute_digest(table)?,
-        "config": {
-            "volatile_buckets": config.volatile_buckets,
-            "condition_buckets": config.condition_buckets,
-            "max_moves": config.max_moves,
-            "max_team": config.max_team,
-            "max_picks": config.max_picks,
-            "stat_scale": config.stat_scale,
-            "turn_scale": config.turn_scale,
-        },
-        "layout": layout(config),
-        "constants": {
-            "genders": [null, "M", "F", "N"],
-            "request_kinds": encoder::REQUEST_KINDS,
-            "events": areneon_observe_core::encoder::choice::EVENTS,
-            "target_codes": encoder::TARGET_CODES,
-            "target_offset": encoder::TARGET_OFFSET,
-            "max_slot_letters": encoder::MAX_SLOT_LETTERS,
-            "bucket": "sha256 first 4 bytes big-endian modulo buckets",
-        },
+    let mut settings = json!({
+        "volatile_buckets": config.volatile_buckets,
+        "condition_buckets": config.condition_buckets,
+        "max_moves": config.max_moves,
+        "max_team": config.max_team,
+        "max_picks": config.max_picks,
+        "stat_scale": config.stat_scale,
+        "turn_scale": config.turn_scale,
     });
-    let mut set = Map::new();
+    let mut chosen = json!({});
     for (named, on) in [
         ("candidate_matchup", options.candidate_matchup),
         ("candidate_target", options.candidate_target),
         ("recent_history", options.recent_history),
     ] {
         if on {
-            set.insert(named.to_owned(), json!(true));
+            set(&mut chosen, named, json!(true));
         }
     }
-    if !set.is_empty() {
-        body["config"]["options"] = Value::Object(set);
+    if chosen.as_object().is_some_and(|map| !map.is_empty()) {
+        set(&mut settings, "options", chosen);
     }
+    let mut constants = json!({
+        "genders": [null, "M", "F", "N"],
+        "request_kinds": encoder::REQUEST_KINDS,
+        "events": areneon_observe_core::encoder::choice::EVENTS,
+        "target_codes": encoder::TARGET_CODES,
+        "target_offset": encoder::TARGET_OFFSET,
+        "max_slot_letters": encoder::MAX_SLOT_LETTERS,
+        "bucket": "sha256 first 4 bytes big-endian modulo buckets",
+    });
     if options.candidate_matchup {
         // The cell categories are the engine's codes shifted by RESERVED: the count is data, the offsets and the
         // same-type indices are index constants.
-        body["constants"]["matchup"] = json!({
+        let matchup = json!({
             "types_shown": encoder::MATCHUP_TYPES,
             "reserved": encoder::RESERVED,
             "same_type": [encoder::SAME_TYPE_NOT, encoder::SAME_TYPE_YES],
             "chart_codes": chart_codes(table)?,
         });
+        set(&mut constants, "matchup", matchup);
     }
     if options.candidate_target {
-        body["constants"]["target"] = json!({
+        let location = json!({
             "location": "foe in active slot L-1 for L>0; own active slot -L-1 for L<0",
         });
+        set(&mut constants, "target", location);
     }
     if options.recent_history {
-        body["constants"]["recent_history"] = json!({
+        let recent = json!({
             "percent_scale": encoder::PERCENT_SCALE,
             "action_order_scale": encoder::ACTION_ORDER_SCALE,
             "streak_scale": encoder::STREAK_SCALE,
             "slot_letters": encoder::MAX_SLOT_LETTERS,
             "units": "taken: own exact hp / stat_scale, opponent points / percent_scale; dealt: own actor points / percent_scale, opponent actor exact hp / stat_scale",
         });
+        set(&mut constants, "recent_history", recent);
     }
+    let body = json!({
+        "encoder_format": ENCODER_FORMAT,
+        "engine_data_hash": sha_hex(canonicalize(table).map_err(|e| e.to_string())?.as_bytes()),
+        "attribute_digest": attribute_digest(table)?,
+        "config": settings,
+        "layout": layout(config),
+        "constants": constants,
+    });
     let bytes = canonicalize(&body).map_err(|e| e.to_string())?;
     Ok(format!("enc{ENCODER_FORMAT}:{}", sha_hex(bytes.as_bytes())))
 }

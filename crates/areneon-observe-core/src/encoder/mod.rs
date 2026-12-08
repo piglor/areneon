@@ -1610,6 +1610,15 @@ mod tests {
         found
     }
 
+    /// The two sides as the reducer holds them (a pair of `Side` is too large for the stack lint).
+    fn pair(own: &Side, foes: &Side) -> std::vec::Vec<Side> {
+        std::vec![own.clone(), foes.clone()]
+    }
+
+    fn view(held: &[Side]) -> &[Side; 2] {
+        held.try_into().unwrap()
+    }
+
     fn input<'a>(state: &'a State, sides: &'a [Side; 2]) -> Input<'a> {
         Input {
             state,
@@ -1751,8 +1760,8 @@ mod tests {
 
     fn target_of(target: Option<i8>, slot: usize, order: &[usize], foes: &Side, own: &Side) -> i64 {
         let state = State::new("p1");
-        let held = [own.clone(), foes.clone()];
-        let input = input(&state, &held);
+        let held = pair(own, foes);
+        let input = input(&state, view(&held));
         Encoder::target_token(target, &asked(order), slot, &input).unwrap()
     }
 
@@ -1797,15 +1806,16 @@ mod tests {
         let own = side("p1", &[mon("aaa")], [Some(0), None, None], 2);
         // A slot that holds an index the roster lacks (the reference's IndexError).
         let foes = side("p2", &[], [Some(0), None, None], 2);
-        let held = [own.clone(), foes];
-        let found = Encoder::target_token(Some(1), &asked(&[0]), 0, &input(&state, &held));
+        let held = pair(&own, &foes);
+        let found = Encoder::target_token(Some(1), &asked(&[0]), 0, &input(&state, view(&held)));
         assert!(matches!(found, Err(Fail::Crash)));
         // An own position of the request that names no roster entry.
-        let held = [own.clone(), side("p2", &[], [None; 3], 2)];
-        let found = Encoder::target_token(Some(-2), &asked(&[0, 5]), 0, &input(&state, &held));
+        let held = pair(&own, &side("p2", &[], [None; 3], 2));
+        let found =
+            Encoder::target_token(Some(-2), &asked(&[0, 5]), 0, &input(&state, view(&held)));
         assert!(matches!(found, Err(Fail::Crash)));
         assert!(matches!(
-            Encoder::target_token(Some(0), &asked(&[0]), 0, &input(&state, &held)),
+            Encoder::target_token(Some(0), &asked(&[0]), 0, &input(&state, view(&held))),
             Err(Fail::Crash)
         ));
     }
@@ -1845,16 +1855,10 @@ mod tests {
         )
         .unwrap();
         let state = State::new("p1");
-        let held = [own.clone(), foes.clone()];
+        let held = pair(own, foes);
         let mut cells = [-9; MATCHUP_COLUMNS];
-        encoder.matchup(
-            move_,
-            actor,
-            &asked(order),
-            0,
-            &input(&state, &held),
-            &mut cells,
-        )?;
+        let seen = input(&state, view(&held));
+        encoder.matchup(move_, actor, &asked(order), 0, &seen, &mut cells)?;
         Ok(cells)
     }
 
@@ -2066,13 +2070,13 @@ mod tests {
         let mut part = [9.0; 2];
         encoder.began_spread(&began, &since, &mut part).unwrap();
         assert_eq!(
-            part,
-            [single(2.0 / 100.0 + 4.0 / 100.0), single(3.0 / 100.0)]
+            part.map(f32::to_bits),
+            [single(2.0 / 100.0 + 4.0 / 100.0), single(3.0 / 100.0)].map(f32::to_bits)
         );
         // No condition: the part is left as the field row had it.
         let mut part = [0.5; 2];
         encoder.began_spread(&[], &since, &mut part).unwrap();
-        assert_eq!(part, [0.5; 2]);
+        assert_eq!(part.map(f32::to_bits), [0.5f32; 2].map(f32::to_bits));
         // A part with no bucket is a crash, not a division by zero.
         let mut narrow: [f32; 0] = [];
         assert!(matches!(
