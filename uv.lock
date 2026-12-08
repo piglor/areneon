@@ -65,7 +65,7 @@ dev = [
 dev = [
     { name = "areneon-contracts", editable = "packages/schema/python" },
     { name = "areneon-ml", editable = "ml" },
-    { name = "datamodel-code-generator", specifier = "==0.104.0" },
+    { name = "datamodel-code-generator", specifier = "==0.108.0" },
     { name = "hypothesis", specifier = "==6.170.22" },
     { name = "mypy", specifier = "==2.4.0" },
     { name = "pre-commit", specifier = ">=4" },
@@ -231,7 +231,7 @@ wheels = [
 
 [[package]]
 name = "datamodel-code-generator"
-version = "0.104.0"
+version = "0.108.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argcomplete" },
@@ -244,9 +244,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/91/d3504871b7fdbb7e5be2c1701e97f209cd18ab3fb2f0f10e70461ca4a009/datamodel_code_generator-0.104.0.tar.gz", hash = "sha256:74616eb1a6625c90ec1f6830f9a7a711706e9349c57c3955a8c26ad43d8643b2", size = 13865036, upload-time = "2026-11-27T19:17:32.509Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/24/871d4232959b097006a0fc074a91910083fedc103eb9fc8535823de2cb8f/datamodel_code_generator-0.108.0.tar.gz", hash = "sha256:48eb358c61bc6f7086e07339797fbcfe4a5eed4c555bf8a4ed2d6cbdf7d7df26", size = 14658133, upload-time = "2026-12-04T02:40:18.803Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/b4/327d24246fd1405a5b8ce590d57a9f3abe45a40ba0c67742f5cbca15c45b/datamodel_code_generator-0.104.0-py3-none-any.whl", hash = "sha256:380809c4a5e031ab9a1acfa886cfc4177caba3309f18350f4cf5ea1e0939981c", size = 2657506, upload-time = "2026-11-27T19:17:30.198Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/b2/eae336040667b088a54b4539b140e4cce2d7f31682fe3922acb8a0cbdba7/datamodel_code_generator-0.108.0-py3-none-any.whl", hash = "sha256:853fd1a0c5c94405962d3f954d4b5eacc1cf84e23c11b5695e6135168389748e", size = 2710127, upload-time = "2026-12-04T02:40:16.323Z" },
 ]
 
 [[package]]
