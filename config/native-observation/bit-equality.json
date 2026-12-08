@@ -1111,8 +1111,8 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "5a392ddf2f98beaf39ff088a601e52b01326962c",
-    "areneon-observe-core": "e3889c1792a6e33aa94bf1f9a67d0d7140a01754"
+    "areneon-observe": "76d1b65072d62a8f07f6fa59e7bdef416fb79e38",
+    "areneon-observe-core": "af1bbdf23d2223923e72f42281c50ff8f8393774"
   },
   "encoder_versions": {
     "harness-default": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
@@ -1122,7 +1122,7 @@
     "probe-damage/2"
   ],
   "file_sha256": {
-    "Cargo.lock": "ea216b61c307157296dfd1973c0fc9cd7d22065901c47872cc9c75e9c12e1b77",
+    "Cargo.lock": "fc9a045a9886f5a64e8866f5bffa0b344046afbf98d53088a867e027bd97d3fd",
     "Cargo.toml": "9731ae76f74742965f871b8f23c5c906c173db6a4bce8c27db0a5a1922f00c85",
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
