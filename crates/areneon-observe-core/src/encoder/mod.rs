@@ -1126,7 +1126,8 @@ mod tests {
         let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
         let encoder = Encoder::new(&vocab, config, &[], &[]).unwrap();
         let state = State::new("p1");
-        let sides = [Side::new("p1"), Side::new("p2")];
+        let held = std::vec![Side::new("p1"), Side::new("p2")];
+        let sides: &[Side; 2] = held.as_slice().try_into().unwrap();
         let candidate = Candidate {
             choice: "move 1",
             pending: false,
@@ -1140,7 +1141,7 @@ mod tests {
         ] {
             let input = Input {
                 state: &state,
-                sides: &sides,
+                sides,
                 request: None,
                 kind: "battle",
                 candidates,
