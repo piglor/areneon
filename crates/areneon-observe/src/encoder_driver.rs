@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use areneon_observe_core::encoder::{
-    self, BadConfig, Candidate, Config, Encoder, Fail, Input, Layout, MAX_CANDIDATES, MAX_ROWS,
-    Out, Request, SLOTS,
+    self, BadConfig, Candidate, Chart, Config, Encoder, Fail, Input, Layout, MAX_CANDIDATES,
+    MAX_ROWS, Out, Request, SLOTS,
 };
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
@@ -245,8 +245,9 @@ fn numbered(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
 }
 
-/// `Layout.of(config).as_dict()` of the option-less configuration.
+/// `Layout.of(config).as_dict()`: the columns of each table, with the columns of the ported options.
 fn layout(config: &Config) -> Value {
+    let options = &config.options;
     let mut mon_cat: Vec<Value> = Vec::new();
     for (name, kind) in [
         ("base_species", "species"),
@@ -263,6 +264,9 @@ fn layout(config: &Config) -> Value {
     }
     for i in 1..=config.max_moves {
         mon_cat.push(json!([format!("move_{i}"), "move"]));
+    }
+    if options.recent_history {
+        mon_cat.push(json!(["last_move", "move"]));
     }
     let mut mon_num: Vec<String> = [
         "own",
@@ -298,29 +302,104 @@ fn layout(config: &Config) -> Value {
     .collect();
     mon_num.extend((1..=config.max_moves).map(|i| format!("pp_{i}")));
     mon_num.extend(numbered("volatile_", config.volatile_buckets));
+    if options.recent_history {
+        mon_num.extend(
+            [
+                "active_turns",
+                "last_move_age",
+                "last_action_known",
+                "last_action_age",
+                "last_action_order",
+                "hp_taken_this_turn",
+                "hp_taken_last_turn",
+                "hp_dealt_this_turn",
+                "hp_dealt_last_turn",
+                "protect_streak",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+        for side in encoder::SIDES {
+            for place in 0..encoder::MAX_SLOT_LETTERS {
+                mon_num.push(format!("last_target_{side}_{}", letter(place)));
+            }
+        }
+    }
     let mut field_num: Vec<String> = vec!["turn".to_owned(), "started".to_owned()];
     for prefix in ["field_", "own_side_", "opponent_side_"] {
         field_num.extend(numbered(prefix, config.condition_buckets));
     }
-    json!({
+    if options.recent_history {
+        field_num.push("weather_elapsed".to_owned());
+        field_num.push("terrain_elapsed".to_owned());
+        for prefix in ["field_turns_", "own_side_turns_", "opponent_side_turns_"] {
+            field_num.extend(numbered(prefix, config.condition_buckets));
+        }
+    }
+    let mut cand_cat: Vec<Value> = vec![
+        json!(["action", "action"]),
+        json!(["move", "move"]),
+        json!(["move_slot", "move_slot"]),
+        json!(["target", "target"]),
+        json!(["event", "event"]),
+    ];
+    if options.candidate_matchup {
+        for place in (1..=SLOTS)
+            .map(|i| format!("foe_{i}"))
+            .chain(["ally".to_owned()])
+        {
+            for k in 1..=encoder::MATCHUP_TYPES {
+                cand_cat.push(json!([format!("matchup_{place}_{k}"), "matchup"]));
+            }
+        }
+        cand_cat.push(json!(["same_type", "same_type"]));
+    }
+    let mut out = json!({
         "mon_cat": mon_cat,
         "mon_num": mon_num,
         "field_cat": [["weather", "weather"], ["terrain", "terrain"], ["request", "request"]],
         "field_num": field_num,
-        "cand_cat": [["action", "action"], ["move", "move"], ["move_slot", "move_slot"], ["target", "target"], ["event", "event"]],
-    })
+        "cand_cat": cand_cat,
+    });
+    if options.candidate_target {
+        out["cand_tok"] = json!(["actor", "switch_in", "target"]);
+    }
+    out
 }
 
-/// `encoder_version(game, config)` of the configuration, which holds no options (the option-less layout is all this
-/// encoder writes; the other option sets are refused by [`Layout::of`]): `enc<format>:` and the SHA-256 of the JCS of the
-/// engine-data hash, the attribute digest, the config, the layout and the index constants.
+/// `chr(97 + place)`: the position letter.
+fn letter(place: usize) -> char {
+    char::from(b'a'.saturating_add(u8::try_from(place).unwrap_or(0)))
+}
+
+/// `1 + max(code)`: the number of distinct codes the type chart can hold (`GameData.chart_codes`).
+fn chart_codes(table: &Value) -> Result<i64, String> {
+    let mut largest: i64 = -1;
+    for entry in list(table, "types")? {
+        for code in field(entry, "damage_taken")?
+            .as_array()
+            .ok_or("engine data: damage_taken is not a list")?
+        {
+            let code = code
+                .as_i64()
+                .ok_or("engine data: a damage_taken code is not an integer")?;
+            largest = largest.max(code);
+        }
+    }
+    Ok(largest + 1)
+}
+
+/// `encoder_version(game, config)`: `enc<format>:` and the SHA-256 of the JCS of the engine-data hash, the attribute
+/// digest, the config (with its options), the layout and the index constants, with the constants of each ported option.
+/// An option set this encoder does not lay out is refused by [`Layout::of`].
 ///
 /// # Errors
 /// The table is not an engine-data export, or the options are not an option set this encoder lays out
 /// ([`Layout::of`]).
 pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String> {
     Layout::of(config).map_err(|BadConfig(why)| why.to_owned())?;
-    let body = json!({
+    let options = &config.options;
+    let mut body = json!({
         "encoder_format": ENCODER_FORMAT,
         "engine_data_hash": sha_hex(canonicalize(table).map_err(|e| e.to_string())?.as_bytes()),
         "attribute_digest": attribute_digest(table)?,
@@ -344,11 +423,107 @@ pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String>
             "bucket": "sha256 first 4 bytes big-endian modulo buckets",
         },
     });
+    let mut set = Map::new();
+    for (named, on) in [
+        ("candidate_matchup", options.candidate_matchup),
+        ("candidate_target", options.candidate_target),
+        ("recent_history", options.recent_history),
+    ] {
+        if on {
+            set.insert(named.to_owned(), json!(true));
+        }
+    }
+    if !set.is_empty() {
+        body["config"]["options"] = Value::Object(set);
+    }
+    if options.candidate_matchup {
+        // The cell categories are the engine's codes shifted by RESERVED: the count is data, the offsets and the
+        // same-type indices are index constants.
+        body["constants"]["matchup"] = json!({
+            "types_shown": encoder::MATCHUP_TYPES,
+            "reserved": encoder::RESERVED,
+            "same_type": [encoder::SAME_TYPE_NOT, encoder::SAME_TYPE_YES],
+            "chart_codes": chart_codes(table)?,
+        });
+    }
+    if options.candidate_target {
+        body["constants"]["target"] = json!({
+            "location": "foe in active slot L-1 for L>0; own active slot -L-1 for L<0",
+        });
+    }
+    if options.recent_history {
+        body["constants"]["recent_history"] = json!({
+            "percent_scale": encoder::PERCENT_SCALE,
+            "action_order_scale": encoder::ACTION_ORDER_SCALE,
+            "streak_scale": encoder::STREAK_SCALE,
+            "slot_letters": encoder::MAX_SLOT_LETTERS,
+            "units": "taken: own exact hp / stat_scale, opponent points / percent_scale; dealt: own actor points / percent_scale, opponent actor exact hp / stat_scale",
+        });
+    }
     let bytes = canonicalize(&body).map_err(|e| e.to_string())?;
     Ok(format!("enc{ENCODER_FORMAT}:{}", sha_hex(bytes.as_bytes())))
 }
 
 // ---- the data ----
+
+/// What `candidate_matchup` reads of the engine data, owned (`GameData.type_chart`, `species_types`, `move_type`,
+/// `move_status`): the positions are those of the export's `types` list.
+#[derive(Debug, Clone, Default)]
+struct ChartData {
+    damage_taken: Vec<Vec<i64>>,
+    species_types: Vec<Vec<usize>>,
+    move_type: Vec<usize>,
+    move_status: Vec<bool>,
+}
+
+impl ChartData {
+    fn load(table: &Value) -> Result<Self, String> {
+        let mut positions: Vec<&str> = Vec::new();
+        let mut damage_taken = Vec::new();
+        for entry in list(table, "types")? {
+            positions.push(text(entry, "id")?);
+            let row = field(entry, "damage_taken")?
+                .as_array()
+                .ok_or("engine data: damage_taken is not a list")?
+                .iter()
+                .map(|code| {
+                    code.as_i64().ok_or_else(|| {
+                        "engine data: a damage_taken code is not an integer".to_owned()
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            damage_taken.push(row);
+        }
+        let position = |id: &str| {
+            positions
+                .iter()
+                .position(|known| *known == id)
+                .ok_or_else(|| format!("engine data: {id:?} is not a type"))
+        };
+        let mut species_types = Vec::new();
+        for entry in list(table, "species")? {
+            species_types.push(
+                names(entry, "types")?
+                    .iter()
+                    .map(|id| position(id))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
+        let mut move_type = Vec::new();
+        let mut move_status = Vec::new();
+        for entry in list(table, "moves")? {
+            move_type.push(position(text(entry, "type")?)?);
+            // "Status" is the export's own category name (the schema enum), not a rule value.
+            move_status.push(text(entry, "category")? == "Status");
+        }
+        Ok(ChartData {
+            damage_taken,
+            species_types,
+            move_type,
+            move_status,
+        })
+    }
+}
 
 /// The engine data and the reducer data the encoder runs on.
 #[derive(Debug, Clone)]
@@ -358,6 +533,7 @@ pub struct EncoderData {
     config: Config,
     base_pp: Vec<i64>,
     buckets: Vec<(String, u32)>,
+    chart: ChartData,
 }
 
 impl EncoderData {
@@ -399,12 +575,14 @@ impl EncoderData {
                     .ok_or("engine data: a move pp is not an integer")?,
             );
         }
+        let chart = ChartData::load(&table)?;
         Ok(EncoderData {
             reducer,
             table,
             config,
             base_pp,
             buckets,
+            chart,
         })
     }
 
@@ -432,8 +610,16 @@ impl EncoderData {
             .iter()
             .map(|(id, hash)| (id.as_str(), *hash))
             .collect();
+        let rows: Vec<&[i64]> = self.chart.damage_taken.iter().map(Vec::as_slice).collect();
+        let species: Vec<&[usize]> = self.chart.species_types.iter().map(Vec::as_slice).collect();
+        let chart = Chart {
+            damage_taken: &rows,
+            species_types: &species,
+            move_type: &self.chart.move_type,
+            move_status: &self.chart.move_status,
+        };
         self.reducer.with_vocab(|vocab: &Vocab<'_>| {
-            Encoder::new(vocab, self.config, &self.base_pp, &buckets)
+            Encoder::new(vocab, self.config, &self.base_pp, &buckets, Some(&chart))
                 .map(|encoder| f(&encoder))
                 .map_err(|BadConfig(why)| why.to_owned())
         })?

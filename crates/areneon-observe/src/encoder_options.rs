@@ -243,7 +243,17 @@ mod tests {
     fn a_refused_option_set_is_a_bad_config_and_a_taken_one_is_the_config() {
         let base = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
         assert_eq!(config_with(base, &json!({})).unwrap(), base);
-        let refused = config_with(base, &json!({"recent_history": true})).unwrap_err();
+        let ported = config_with(
+            base,
+            &json!({"recent_history": true, "candidate_matchup": true, "candidate_target": true}),
+        )
+        .unwrap();
+        assert!(
+            ported.options.recent_history
+                && ported.options.candidate_matchup
+                && ported.options.candidate_target
+        );
+        let refused = config_with(base, &json!({"history_facts": true})).unwrap_err();
         assert_eq!(refused.class, "BadConfig");
         assert_eq!(
             refused.record(),
