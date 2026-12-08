@@ -7,12 +7,14 @@ import json
 import re
 from typing import Any
 
-from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.options import read_options
 
 from scripts import native_encoder_gate as gate
 from scripts import native_encoder_subset as subset
 from scripts import native_reducer_gate as reducer_gate
+from scripts.native_encoder_options import PORTED_SETS, config_with, widths_of
 from scripts.native_encoder_subset import HARNESS_CONFIG
 
 # The SHA-256 of expected.json as step A3a wrote it: A3b leaves the option-less rows alone.
@@ -32,6 +34,9 @@ def test_the_committed_fixtures_are_what_the_reference_gives() -> None:
     assert _committed("expected-query.json") == built.query
     assert _committed("option-sets.json") == built.options
     assert _committed("digest-vectors.json") == built.vectors
+    for stem, document in built.option_files.items():
+        assert _committed(f"options/{stem}.json") == document, stem
+    assert {p.stem for p in (gate.OPTIONS_DIR).glob("*.json")} == set(built.option_files)
     # A whole-query digest for every record that holds a value, and none for a refusal.
     for key, records in built.expected.items():
         assert [i for i, _ in built.query["digests"][key]] == [i for i, _ in records]
@@ -112,3 +117,23 @@ def test_decision_kind() -> None:
     assert subset.decision_kind('|request|{"teamPreview":true}') == "preview"
     assert subset.decision_kind("|request|{") == "battle"
     assert subset.decision_kind("|request|[1]") == "battle"
+
+
+def test_every_ported_option_set_is_a_whole_corpus_run() -> None:
+    game = GameData.from_table(gate._read(reducer_gate.ENGINE_FILE))
+    base = _committed("expected.json")["records"]
+    for stem, source in PORTED_SETS:
+        document = _committed(f"options/{stem}.json")
+        assert document["options"] == source
+        # The jobs of the option-less run, then the cases of the options' own columns.
+        own = {key for key in document["records"] if "/option-cases/" in key}
+        assert len(own) == 4, stem
+        assert document["records"].keys() - own == base.keys(), stem
+        for key, records in document["records"].items():
+            if key in base:
+                assert [i for i, _ in records][:1] == [i for i, _ in base[key]][:1], key
+        assert set(document["value_only"]) < set(document["records"])
+        assert own <= set(document["value_only"])
+        config = config_with(HARNESS_CONFIG, read_options("encoder", source))
+        assert document["layout"] == widths_of(Encoder(game, config).layout)
+        assert document["encoder_version"] == encoder_version(game, config)

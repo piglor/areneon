@@ -19,12 +19,26 @@ def refusal(source: Any) -> str | None:
     return native_refusal(read_options("encoder", source))
 
 
-def test_the_option_less_encoder_is_the_only_one_taken() -> None:
+def test_the_option_less_encoder_and_the_ported_options_are_taken() -> None:
     assert refusal({}) is None
     assert option_result({}) == {"ok": True}
-    for name, source in OPTION_SETS:
-        if name != "default":
-            assert "refusal" in option_result(source), name
+    taken = {"default"} | {name for name, _ in OPTION_SETS if "refusal" not in option_result(_)}
+    assert taken == {
+        "default",
+        "candidate_matchup",
+        "candidate_target",
+        "recent_history",
+        "candidate_matchup+candidate_target",
+        "candidate_matchup+recent_history",
+        "candidate_target+recent_history",
+        "candidate_matchup+candidate_target+recent_history",
+    }
+    for stem, source in options.PORTED_SETS:
+        assert option_result(source) == {"ok": True}, stem
+        assert set(source) <= set(options.PORTED), stem
+    # Every non-empty combination of the ported options is a set of the gate.
+    sources = [tuple(sorted(source)) for _, source in options.PORTED_SETS]
+    assert len(sources) == len(set(sources)) == 2 ** len(options.PORTED) - 1
 
 
 def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set() -> None:
@@ -39,9 +53,6 @@ def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set
 @pytest.mark.parametrize(
     "source",
     [
-        {"recent_history": True},
-        {"candidate_matchup": True},
-        {"candidate_target": True},
         {"history_facts": True},
         {"exact_volatiles": True},
         features("probe-damage/1"),
@@ -54,9 +65,16 @@ def test_every_other_option_is_not_ported_yet(source: dict[str, Any]) -> None:
     assert refusal(source) == options.NOT_PORTED.format(name)
 
 
-def test_the_first_option_by_name_decides() -> None:
-    both = {"recent_history": True, "candidate_matchup": True}
-    assert refusal(both) == options.NOT_PORTED.format("candidate_matchup")
+def test_the_first_refused_option_by_name_decides() -> None:
+    # A ported option never refuses, whatever its place by name.
+    assert refusal({"recent_history": True, "candidate_matchup": True}) is None
+    refused = {"recent_history": True, "history_facts": True, "exact_volatiles": True}
+    assert refusal(refused) == options.NOT_PORTED.format("exact_volatiles")
+    lineage = {"candidate_matchup": True, "recent_history": True, "history_facts": True}
+    assert refusal({**lineage, **features("probe-outcome/1")}) == options.NOT_PORTED.format(
+        "candidate_features"
+    )
+    assert refusal(lineage) == options.NOT_PORTED.format("history_facts")
     sheet = {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}}
     assert refusal({**sheet, "recent_history": True}) == options.SHEET_REFUSED
     assert refusal({**sheet, **features("probe-damage/3")}) == options.NOT_SERVED

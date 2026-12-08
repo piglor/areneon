@@ -1,17 +1,18 @@
 """The encoder option sets of the native encoder gate (ADR-033 step A3b), as the Python reference
 states them.
 
-The native encoder reads the option-less configuration only. Every option set outside it is
-refused when the encoder is built, never when a query is read, with a ``BadConfig`` record
-``{"class", "message"}`` that Rust and this module give the same. The reasons:
+The native encoder reads the option-less configuration and, since step A3c, the options
+``candidate_matchup``, ``candidate_target`` and ``recent_history`` (singly and combined). Every
+other option set is refused when the encoder is built, never when a query is read, with a
+``BadConfig`` record ``{"class", "message"}`` that Rust and this module give the same. The reasons:
 
 * ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
   set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
   belief's threats); none is ported;
-* every other option (``candidate_matchup``, ``candidate_target``, ``recent_history``,
-  ``history_facts``, ``exact_volatiles``, ``candidate_features`` with ``probe-damage/1``, ``/2`` or
-  ``probe-outcome/1``) changes the layout, and its columns arrive in a later slice of step A3: it is
-  refused as not ported yet. The first option by name decides the message.
+* every other option (``history_facts``, ``exact_volatiles``, ``candidate_features`` with
+  ``probe-damage/1``, ``/2`` or ``probe-outcome/1``) changes the layout, and its columns arrive in
+  a later slice of step A3: it is refused as not ported yet. The first refused option by name
+  decides the message; a ported option never refuses.
 
 A value that does not parse is the reference's own ``OptionError`` (``ml/areneon_ml/model/
 options.py``), with its message. Where that message prints a Python ``repr`` of a JSON value that is
@@ -41,6 +42,8 @@ BELIEF_REFUSED = (
     "feature set probe-damage-belief/1 is refused for native-wave runs (ADR-032 section 7)"
 )
 NOT_SERVED = "feature set probe-damage/3 is not served natively"
+# The options whose columns the native encoder writes (step A3c).
+PORTED = ("candidate_matchup", "candidate_target", "recent_history")
 OUTSIDE = "an option value outside the native subset"
 INT_LIMIT = 2**63
 PRINTABLE = frozenset(map(chr, range(0x20, 0x7F)))
@@ -77,7 +80,25 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
             **_features("probe-outcome/1"),
         },
     ),
-    ("two-refused-the-first-by-name-decides", {"recent_history": True, "candidate_matchup": True}),
+    (
+        "candidate_matchup+candidate_target",
+        {"candidate_matchup": True, "candidate_target": True},
+    ),
+    ("candidate_matchup+recent_history", {"candidate_matchup": True, "recent_history": True}),
+    ("candidate_target+recent_history", {"candidate_target": True, "recent_history": True}),
+    (
+        "candidate_matchup+candidate_target+recent_history",
+        {"candidate_matchup": True, "candidate_target": True, "recent_history": True},
+    ),
+    ("a-ported-and-a-refused-the-refused-decides", {"recent_history": True, "history_facts": True}),
+    (
+        "a-refused-before-a-ported-by-name",
+        {**_features("probe-damage/1"), "candidate_matchup": True},
+    ),
+    (
+        "a-ported-before-a-refused-by-name",
+        {"candidate_target": True, "exact_volatiles": True, "history_facts": True},
+    ),
     ("not-an-object", []),
     ("null", None),
     ("an-unknown-name", {"recent_histry": True}),
@@ -128,8 +149,25 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
 )
 
 
+# The option sets the native encoder takes besides the option-less one: (file stem, source). The
+# gate runs the whole corpus under each, plain and as value-only queries.
+PORTED_SETS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("matchup", {"candidate_matchup": True}),
+    ("target", {"candidate_target": True}),
+    ("recent", {"recent_history": True}),
+    ("matchup-target", {"candidate_matchup": True, "candidate_target": True}),
+    ("matchup-recent", {"candidate_matchup": True, "recent_history": True}),
+    ("target-recent", {"candidate_target": True, "recent_history": True}),
+    (
+        "matchup-target-recent",
+        {"candidate_matchup": True, "candidate_target": True, "recent_history": True},
+    ),
+)
+
+
 def native_refusal(options: Options) -> str | None:
-    """Why the native encoder refuses ``options``, or None. The first option by name decides."""
+    """Why the native encoder refuses ``options``, or None. The first refused option by name
+    decides; a ported option never refuses."""
     for name, _ in options:
         if name == OPPONENT_SHEET:
             return SHEET_REFUSED
@@ -140,6 +178,8 @@ def native_refusal(options: Options) -> str | None:
                 return BELIEF_REFUSED
             if named.feature_set == "probe-damage/3":
                 return NOT_SERVED
+        if name in PORTED:
+            continue
         return NOT_PORTED.format(name)
     return None
 
@@ -183,7 +223,7 @@ def option_result(source: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
-def _widths(layout: Layout) -> list[int]:
+def widths_of(layout: Layout) -> list[int]:
     return [
         len(layout.mon_cat),
         len(layout.mon_num),
@@ -193,6 +233,20 @@ def _widths(layout: Layout) -> list[int]:
         len(layout.cand_num),
         len(layout.cand_tok),
     ]
+
+
+def config_with(base: EncoderConfig, options: Options) -> EncoderConfig:
+    """``base`` with ``options``."""
+    return EncoderConfig(
+        base.volatile_buckets,
+        base.condition_buckets,
+        base.max_moves,
+        base.max_team,
+        base.max_picks,
+        base.stat_scale,
+        base.turn_scale,
+        options=options,
+    )
 
 
 def option_rows(game: GameData, base: EncoderConfig) -> list[dict[str, Any]]:
@@ -207,17 +261,8 @@ def option_rows(game: GameData, base: EncoderConfig) -> list[dict[str, Any]]:
         except OptionError:
             rows.append(row)
             continue
-        config = EncoderConfig(
-            base.volatile_buckets,
-            base.condition_buckets,
-            base.max_moves,
-            base.max_team,
-            base.max_picks,
-            base.stat_scale,
-            base.turn_scale,
-            options=options,
-        )
+        config = config_with(base, options)
         row["encoder_version"] = encoder_version(game, config)
-        row["layout"] = _widths(Encoder(game, config).layout)
+        row["layout"] = widths_of(Encoder(game, config).layout)
         rows.append(row)
     return rows

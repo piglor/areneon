@@ -38,6 +38,16 @@ Step A3b adds three files beside ``expected.json`` (which stays byte for byte as
   with the result the native subset gives each and, where the reference can build it, its
   ``encoder_version`` and the widths of its column tables;
 * ``digest-vectors.json``: tensors as hex with their whole-query digest or refusal.
+
+Step A3c adds ``options/<set>.json`` for each set of ``PORTED_SETS`` (``candidate_matchup``,
+``candidate_target`` and ``recent_history``, singly and combined): the set's options, its
+``encoder_version`` and column widths, and for every job of the gate above the SHA-256 of the JCS
+record of each query (``records``: the per-tensor SHA-256 and the whole-query digest in one record,
+so both are covered) and, for a job with queries of its own, the same read as ``value_only``
+(``value_only``; a channel job has no candidates, so its value-only records equal the ordinary
+ones, which the Rust test asserts). The jobs of a set also include the hand-written cases of
+``option-cases/`` (the options' own columns: every Recent rule, every matchup and target branch),
+which the option-less gate above does not read.
 """
 
 from __future__ import annotations
@@ -46,6 +56,7 @@ import hashlib
 import json
 import struct
 import sys
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,10 +65,12 @@ import torch
 from areneon_contracts.contracts import jcs
 from areneon_ml.model.encoder import ENCODER_FORMAT, Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.options import read_options
 from areneon_ml.model.query_digest import DigestError, tensors_digest
 
+from scripts import native_encoder_subset as subset
 from scripts import native_reducer_gate as reducer_gate
-from scripts.native_encoder_options import option_rows
+from scripts.native_encoder_options import PORTED_SETS, config_with, option_rows, widths_of
 from scripts.native_encoder_subset import (
     HARNESS_CONFIG,
     Mode,
@@ -73,6 +86,14 @@ PAIRS_FILE = FORMAT_DIR / "a2-pairs.json"
 CHOICES_DIR = FORMAT_DIR / "choices"
 CHOICE_CHANNELS = FORMAT_DIR / "choice-channels" / "channels.json"
 Expected = dict[str, list[list[Any]]]
+OPTIONS_DIR = GATE_DIR / "options"
+# Hand-written cases for the options' own columns: read only under an option set (the option-less
+# expected.json is byte for byte what step A3a wrote, so they are not jobs of it).
+OPTION_CASES_DIR = GATE_DIR / "option-cases"
+# One job of the gate: its key, whether it is a channel job (a channel has no candidates of its
+# own) and how a session reads it under an encoder and a mode.
+Run = Callable[[Encoder, subset.Mode], list[dict[str, Any]]]
+Job = tuple[str, bool, Run]
 DTYPES = {"int64": torch.int64, "float32": torch.float32}
 
 
@@ -192,6 +213,7 @@ class Gate:
     query: dict[str, Any]
     options: dict[str, Any]
     vectors: dict[str, Any]
+    option_files: dict[str, dict[str, Any]]
 
 
 def _split(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[list[Any]]]:
@@ -206,6 +228,76 @@ def _split(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[li
             digests.append([record["index"], None])
             plain.append(record)
     return plain, digests
+
+
+def jobs(option_cases: bool = False) -> Iterator[Job]:
+    """Every job of the gate, in the order of the fixtures: the channel corpora (both seats), the
+    A1 and A2 forms of the pairs file, the golden choice corpus and the hand-written cases; under
+    an option set (``option_cases``) the cases of the options' own columns follow."""
+    for directory, numbered in reducer_gate.CORPORA:
+        for name in reducer_gate._names(FORMAT_DIR / directory, numbered):
+            path = FORMAT_DIR / directory / name
+            document = _read(path)
+            for seat in reducer_gate.SEATS:
+                player = document.get("as_player", {}).get(seat, seat)
+                lines = document["channels"][seat]["lines"]
+                team = document["teams"][seat]
+
+                def run_channel(
+                    encoder: Encoder,
+                    mode: Mode,
+                    player: str = player,
+                    team: list[dict[str, Any]] = team,
+                    lines: list[str] = lines,
+                ) -> list[dict[str, Any]]:
+                    return list(channel_records(encoder, player, team, lines, mode))
+
+                yield f"{relative(path)}|{seat}", True, run_channel
+    pairs = _read(PAIRS_FILE)
+    for side in ("a1", "a2"):
+        yield f"{relative(PAIRS_FILE)}|{side}", False, _queries_run(pair_queries(pairs, side))
+    channels = _read(CHOICE_CHANNELS)
+    for path in sorted(CHOICES_DIR.glob("*.json")):
+        case = _read(path)
+        queries = [choice_query(case, channels[path.name]["lines"])]
+        yield f"{relative(path)}|{case['player']}", False, _queries_run(queries)
+    for path in sorted((GATE_DIR / "cases").glob("*.json")):
+        yield f"{relative(path)}|q", False, _queries_run(case_queries(_read(path)))
+    if option_cases:
+        for path in sorted(OPTION_CASES_DIR.glob("*.json")):
+            yield f"{relative(path)}|q", False, _queries_run(case_queries(_read(path)))
+
+
+def _queries_run(queries: list[dict[str, Any]]) -> Run:
+    def run(encoder: Encoder, mode: Mode) -> list[dict[str, Any]]:
+        return list(query_records(encoder, queries, mode))
+
+    return run
+
+
+def option_expected(stem: str, source: dict[str, Any], game: GameData) -> dict[str, Any]:
+    """The file of one ported option set: its identity and the digest of each record of every job
+    (the record with its whole-query digest), plain and, for a job with queries of its own, as
+    ``value_only`` queries."""
+    options = read_options("encoder", source)
+    config = config_with(HARNESS_CONFIG, options)
+    encoder = Encoder(game, config)
+    records: Expected = {}
+    value_only: Expected = {}
+    for key, channel, run in jobs(option_cases=True):
+        records[key] = [[r["index"], _digest(r)] for r in run(encoder, Mode(digests=True))]
+        if not channel:
+            only = run(encoder, Mode(value_only=True, digests=True))
+            value_only[key] = [[r["index"], _digest(r)] for r in only]
+    return {
+        "data_class": "synthetic",
+        "name": stem,
+        "options": source,
+        "encoder_version": encoder_version(game, config),
+        "layout": widths_of(encoder.layout),
+        "records": records,
+        "value_only": value_only,
+    }
 
 
 def build() -> Gate:
@@ -251,47 +343,22 @@ def build() -> Gate:
         value_only[key] = [[r["index"], _digest(r)] for r in records]
         counts["value_only_records"] += len(records)
 
-    for directory, numbered in reducer_gate.CORPORA:
-        for name in reducer_gate._names(FORMAT_DIR / directory, numbered):
-            path = FORMAT_DIR / directory / name
-            document = _read(path)
-            for seat in reducer_gate.SEATS:
-                player = document.get("as_player", {}).get(seat, seat)
-                lines = document["channels"][seat]["lines"]
-                team = document["teams"][seat]
-                plain = keep(
-                    f"{relative(path)}|{seat}",
-                    list(channel_records(encoder, player, team, lines, Mode(digests=True))),
-                )
-                # A channel query has no candidates: value-only changes nothing.
-                only = list(channel_records(encoder, player, team, lines, Mode(value_only=True)))
-                assert only == plain, f"{path} {seat}: value-only differs"
-    pairs = _read(PAIRS_FILE)
-    for side in ("a1", "a2"):
-        key, queries = f"{relative(PAIRS_FILE)}|{side}", pair_queries(pairs, side)
-        keep(key, list(query_records(encoder, queries, Mode(digests=True))))
-        keep_value_only(
-            key, list(query_records(encoder, queries, Mode(value_only=True, digests=True)))
-        )
-    channels = _read(CHOICE_CHANNELS)
-    for path in sorted(CHOICES_DIR.glob("*.json")):
-        case = _read(path)
-        queries = [choice_query(case, channels[path.name]["lines"])]
-        key = f"{relative(path)}|{case['player']}"
-        keep(key, list(query_records(encoder, queries, Mode(digests=True))))
-        keep_value_only(
-            key, list(query_records(encoder, queries, Mode(value_only=True, digests=True)))
-        )
-    for path in sorted((GATE_DIR / "cases").glob("*.json")):
-        queries = case_queries(_read(path))
-        keep(f"{relative(path)}|q", list(query_records(encoder, queries, Mode(digests=True))))
-        keep_value_only(
-            f"{relative(path)}|q",
-            list(query_records(encoder, queries, Mode(value_only=True, digests=True))),
-        )
+    for key, channel, run in jobs():
+        plain = keep(key, run(encoder, Mode(digests=True)))
+        only = run(encoder, Mode(value_only=True, digests=True))
+        if channel:
+            # A channel query has no candidates: value-only changes nothing.
+            assert _split(only)[0] == plain, f"{key}: value-only differs"
+        else:
+            keep_value_only(key, only)
     rows = option_rows(game, HARNESS_CONFIG)
     counts["option_sets"] = len(rows)
     counts["digest_vectors"] = len(digest_vectors())
+    option_files = {stem: option_expected(stem, source, game) for stem, source in PORTED_SETS}
+    counts["ported_option_sets"] = len(option_files)
+    counts["ported_option_records"] = sum(
+        len(list_) for file in option_files.values() for list_ in file["records"].values()
+    )
     return Gate(
         data,
         expected,
@@ -299,6 +366,7 @@ def build() -> Gate:
         {"data_class": "synthetic", "digests": digests, "value_only": value_only},
         {"data_class": "synthetic", "sets": rows},
         {"data_class": "synthetic", "vectors": digest_vectors()},
+        option_files,
     )
 
 
@@ -316,6 +384,11 @@ def write() -> dict[str, int]:
         ("digest-vectors.json", gate.vectors),
     ):
         (GATE_DIR / name).write_text(
+            json.dumps(document, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
+    OPTIONS_DIR.mkdir(parents=True, exist_ok=True)
+    for stem, document in gate.option_files.items():
+        (OPTIONS_DIR / f"{stem}.json").write_text(
             json.dumps(document, separators=(",", ":")) + "\n", encoding="utf-8"
         )
     return gate.counts
