@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAdmissionLines } from "@areneon/differential";
-import { loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
@@ -254,12 +254,21 @@ describe("the campaign's team pool (#1607)", () => {
   it("refuses an evaluation-only dataset and a dataset whose records or manifest were doctored", async () => {
     const out = join(tmp(), "s.jsonl");
     const run = (dir: string) => runCampaign(["shard", ...base, "--pool", `dataset:${dir}`, "--shard", "0/1", "--battles", "1", "--out", out], ROOT, undefined, seams);
-    // Evaluation-only: the manifest says so.
+    // Evaluation-only, otherwise consistent: the manifest is rewritten and hashes.json re-pointed at it, so the dataset reader accepts it
+    // and the refusal is the pool's own (loop-pool), not a manifest or hash mismatch.
     const evalOnly = join(scratch, "eval-only");
     cpSync(SECOND, evalOnly, { recursive: true });
     const manifest = JSON.parse(readFileSync(join(evalOnly, "manifest.json"), "utf8")) as Record<string, unknown>;
-    writeFileSync(join(evalOnly, "manifest.json"), JSON.stringify({ ...manifest, evaluation_only: { d_team: 1, near_references: 0 } }));
-    await expect(run(evalOnly)).rejects.toThrow(/evaluation-only|manifest/);
+    const marked = { ...manifest, evaluation_only: { d_team: 1, near_references: 0 } };
+    writeFileSync(join(evalOnly, "manifest.json"), JSON.stringify(marked));
+    const hashes = JSON.parse(readFileSync(join(evalOnly, "hashes.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(evalOnly, "hashes.json"), JSON.stringify({ ...hashes, manifest_hash: recordHash(marked as never) }));
+    await expect(run(evalOnly)).rejects.toThrow("the dataset is evaluation-only (ADR-020 section 7) and cannot supply a training pool");
+    // A manifest edited without its hash index being re-pointed is refused by the reader before the pool is asked.
+    const stale = join(scratch, "eval-only-stale");
+    cpSync(SECOND, stale, { recursive: true });
+    writeFileSync(join(stale, "manifest.json"), JSON.stringify(marked));
+    await expect(run(stale)).rejects.toThrow("hashes.json does not list the hashes of the committed records and manifest");
     // A record swapped for another team's: the dataset's own checks refuse it.
     const doctored = join(scratch, "doctored");
     cpSync(SECOND, doctored, { recursive: true });

@@ -44,11 +44,11 @@ export interface RoutePlanInput {
   teams: readonly (readonly PokemonSet[])[];
   forms: FormTable;
   /**
-   * The identity of the pool the plan's teams come from (`poolHash`). Given, a `routing_format` 1 plan is refused unless it equals the pool
+   * The identity of the pool the plan's teams come from (`poolHash`). Required, so no caller can skip the check: a `routing_format` 1 plan is refused unless it equals the pool
    * hash of the ledger's fresh corpus: format 1 reads listed pairs, whose evidence is only about the corpus's own pool, so another pool's
    * unseen pair of admitted entities would route native with no evidence. Format 2 reads entities only and is allowed on any pool.
    */
-  pool_hash?: string;
+  pool_hash: string;
   /** The prefixes of the actors that play natively (default `NATIVE_ACTOR_PREFIXES`). */
   native_actors?: readonly string[];
 }
@@ -68,7 +68,7 @@ export function gameEntities(p1: readonly PokemonSet[], p2: readonly PokemonSet[
 
 export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts: RouteCounts } {
   const prefixes = input.native_actors ?? NATIVE_ACTOR_PREFIXES;
-  if (input.pool_hash !== undefined && input.standing.routing.routing_format === 1) {
+  if (input.standing.routing.routing_format === 1) {
     if (input.standing.ledger.corpora.find((c) => c.kind === "fresh")?.pool_hash !== input.pool_hash) throw new RoutePlanError("routing_format 1 reads listed pairs, whose evidence is about the pool the ledger's fresh corpus was drawn from: this run draws from another pool (use routing_format 2, or a ledger built on this pool)");
   }
   const seen = new Set<number>();
