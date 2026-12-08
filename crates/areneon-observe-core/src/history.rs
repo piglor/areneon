@@ -2017,7 +2017,7 @@ pub struct Facts<'r, 'a> {
 }
 
 impl<'r> Facts<'r, '_> {
-    fn side(&self, own: bool) -> Option<&'r SideState> {
+    fn side(self, own: bool) -> Option<&'r SideState> {
         let seat = if own {
             self.reader.player
         } else {
@@ -2075,7 +2075,7 @@ impl<'r> Facts<'r, '_> {
         }
     }
 
-    fn occupant(&self, held: &'r Occupant, own: bool) -> OccupantFact<'r> {
+    fn occupant(self, held: &'r Occupant, own: bool) -> OccupantFact<'r> {
         let mut attackers = [false; 2 * LETTERS];
         for code in held.attackers.as_slice() {
             let place = usize::from(*code % 3);

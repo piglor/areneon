@@ -310,7 +310,7 @@ def hist_mon(encoded: EncodedQuery, at: int) -> dict[str, float]:
 def hist_cat(encoded: EncodedQuery, at: int) -> list[int]:
     layout = HISTORY.layout
     return [
-        encoded.mon_cat[at][i].item()
+        int(encoded.mon_cat[at][i].item())
         for i, (k, _) in enumerate(layout.mon_cat)
         if k.startswith("history_")
     ]
@@ -340,8 +340,8 @@ def test_the_history_cases_reach_every_category_of_every_column() -> None:
                 items.add(three)
             last = HISTORY.layout.field_cat.index(("history_last_move", "move"))
             avail = HISTORY.layout.field_cat.index(("history_available", "history_state"))
-            available.add(encoded.field_cat[avail].item())
-            last_moves.add(encoded.field_cat[last].item())
+            available.add(int(encoded.field_cat[avail].item()))
+            last_moves.add(int(encoded.field_cat[last].item()))
     unknown, known = 1, 2
     assert states == {NONE, unknown, known}
     assert rosters == {NONE, unknown, known}

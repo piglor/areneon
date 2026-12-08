@@ -771,14 +771,14 @@ impl<'a> Encoder<'a> {
                 0
             };
             let after = row.get_mut(2 + 3 * buckets + recent..).ok_or(Fail::Crash)?;
-            self.history_field(facts, after)?;
+            self.history_field(*facts, after)?;
         }
         Ok(())
     }
 
     /// The numbers of the field token (`HistoryView.field`): each side's faints over `max_team`, then per side,
     /// position and slot condition (in sorted id order) the turns remaining over `turn_scale`.
-    fn history_field(&self, facts: &Facts<'_, '_>, row: &mut [f32]) -> Res {
+    fn history_field(&self, facts: Facts<'_, '_>, row: &mut [f32]) -> Res {
         let data = self.vocab.history.ok_or(Fail::Crash)?;
         let team = i64::try_from(self.config.max_team).map_err(|_| Fail::Crash)?;
         for (at, own) in [true, false].into_iter().enumerate() {
@@ -2673,7 +2673,7 @@ mod tests {
         assert!(num.iter().all(|v| v.to_bits() == 0.0_f32.to_bits()));
         // the field token: faints over max_team, then the pending wish by sorted id
         let mut field = std::vec![7.0_f32; 2 + 12];
-        encoder.history_field(&facts, &mut field).unwrap();
+        encoder.history_field(facts, &mut field).unwrap();
         assert_eq!(field[0].to_bits(), 0.0_f32.to_bits());
         assert_eq!(field[1].to_bits(), 0.0_f32.to_bits());
         // futuremove sorts before wish: the own position a holds wish in the second column
@@ -2681,7 +2681,7 @@ mod tests {
         assert_eq!(field[2].to_bits(), 7.0_f32.to_bits());
         let mut narrow = std::vec![0.0_f32; 3];
         assert!(matches!(
-            encoder.history_field(&facts, &mut narrow),
+            encoder.history_field(facts, &mut narrow),
             Err(Fail::Crash)
         ));
     }
