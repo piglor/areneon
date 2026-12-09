@@ -7,7 +7,7 @@
 // seed and the sorted feature sets otherwise, so a ledger of one corpus is never mistaken for another's. The pool is the corpus's `pool`
 // (`poolHash`: the team hashes in pool order).
 import { freshCorpusId, freshSeed, type CorpusSpec, sha256Jcs } from "@areneon/differential";
-import { type Engine, type GenerationTeamPool, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationTeamPool, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "./dataset-reader.ts";
 import { builderQueries, nativeRegression, type NativeCorpusRun, type NativeHarness } from "./differential-native.ts";
 import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS } from "./differential-mechanics.ts";
@@ -74,4 +74,26 @@ export const shardTag = (spec: CorpusSpec): { corpus: string; pool: string } => 
 
 export function checkShardTag(line: { battle: number; corpus?: string; pool?: string }, spec: CorpusSpec): void {
   if (line.corpus !== spec.id || line.pool !== spec.pool) throw new FreshCorpusError(`shard battle ${line.battle} belongs to another fresh corpus or pool (feature sets, fork commit or pool differ): regenerate the shards`);
+}
+
+/** A shard line's `oracle`: the pinned probe's settled answer, with the `queue_read` note the probe registered on it (absent when none). */
+export function recordOracle(s: Settled): unknown {
+  if (!s.ok) return { ok: false, error: { name: (s.error as Error).name, message: (s.error as Error).message } };
+  const note = observationOf(s.result as MechanicsResult);
+  return { ok: true, result: s.result, ...(note === undefined ? {} : { queue_read: note.queue_read }) };
+}
+
+/** A shard line's `oracle` read back: the recorded result with its note re-attached, or the refusal; anything else is refused. */
+export function readRecordedOracle(value: unknown): Settled {
+  if (typeof value !== "object" || value === null) throw new FreshCorpusError("a shard line's oracle must be an object");
+  const o = value as { ok?: unknown; result?: unknown; queue_read?: unknown; error?: { name?: unknown; message?: unknown } };
+  if (o.ok === true) {
+    if (typeof o.result !== "object" || o.result === null) throw new FreshCorpusError("a shard line's answered oracle must carry a result");
+    if (o.queue_read !== undefined && typeof o.queue_read !== "boolean") throw new FreshCorpusError("a shard line's queue_read note must be a boolean when present");
+    const result = o.result as MechanicsResult;
+    if (typeof o.queue_read === "boolean") noteObservation(result, { queue_read: o.queue_read });
+    return { ok: true, result };
+  }
+  if (o.ok === false && typeof o.error?.name === "string" && typeof o.error.message === "string") return { ok: false, error: Object.assign(new Error(o.error.message), { name: o.error.name }) };
+  throw new FreshCorpusError("a shard line's oracle must be an answer or a refusal");
 }

@@ -23,10 +23,10 @@
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { addBatch, admissionHash, admissionLines, type Backend, newTally } from "@areneon/differential";
-import { jcs, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { jcs, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { freshBattle, moveSweep, nativeHarness, nativeLedger, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
 import { compareNoted } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, parseFeatureSets, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
 
@@ -45,15 +45,9 @@ const flag = (name: string, fallback?: string): string => {
 const command = { bin: flag("bin", process.env.ARENEON_NINJASK_PROBE), dex: flag("dex", process.env.ARENEON_NINJASK_DATA === undefined ? undefined : `${process.env.ARENEON_NINJASK_DATA}/format/${FORMAT}.json`) };
 const engine = loadEngine();
 
-/** A recorded pinned answer with the `queue_read` note it was recorded with (the shard line carries it; none when the probe registered none). */
-const withNote = (result: MechanicsResult, queueRead: boolean | undefined): MechanicsResult => {
-  if (queueRead !== undefined) noteObservation(result, { queue_read: queueRead });
-  return result;
-};
 const optional = (name: string): string | undefined => (args.includes(`--${name}`) ? flag(name) : undefined);
 const corpusChoice = () => ({ pool: freshPool(engine, FORMAT, optional("pool")), featureSets: parseFeatureSets(optional("feature-sets")) });
 
-const settledJson = (s: Settled): unknown => (s.ok ? { ok: true, result: s.result, ...(observationOf(s.result) === undefined ? {} : { queue_read: (observationOf(s.result) as { queue_read: boolean }).queue_read }) } : { ok: false, error: { name: (s.error as Error).name, message: (s.error as Error).message } });
 const summary = (r: NativeCorpusRun) => ({ battles: r.battles, queries: r.queries, answered: r.answered, differences: r.tally.differences.length, note_differences: r.note_differences, abstained_top: Object.fromEntries([...r.abstained].sort((a, b) => b[1] - a[1]).slice(0, 25)) });
 
 function sweeps(h: ReturnType<typeof nativeHarness>, speed: number, seed: number): NativeCorpusRun[] {
@@ -107,7 +101,7 @@ if (mode === "regression") {
       seen.add(key);
       issued++;
       if (nativeAbstained(h.native.run([query])[0] as Settled)) continue;
-      writeSync(fd, `${JSON.stringify({ battle: index, query, oracle: settledJson(oracle.run([query])[0] as Settled) })}\n`);
+      writeSync(fd, `${JSON.stringify({ battle: index, query, oracle: recordOracle(oracle.run([query])[0] as Settled) })}\n`);
       covered++;
       mine++;
     }
@@ -121,7 +115,7 @@ if (mode === "regression") {
   const size = Number(flag("size", "200000"));
   const { pool, featureSets } = corpusChoice();
   const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets);
-  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: { ok: boolean; result?: MechanicsResult; queue_read?: boolean; error?: { name: string; message: string } }; done?: boolean; queries?: number; covered?: number };
+  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: unknown; done?: boolean; queries?: number; covered?: number };
   const shards = flag("shards").split(",").map((file) => readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Line));
   for (const lines of shards) for (const l of lines) if (l.done) checkShardTag(l, spec);
   const last = Math.min(...shards.map((lines) => Math.max(...lines.filter((l) => l.done).map((l) => l.battle))));
@@ -142,15 +136,14 @@ if (mode === "regression") {
     if (seen.has(key) || items.length >= size) continue;
     seen.add(key);
     items.push(q);
-    const o = l.oracle as NonNullable<Line["oracle"]>;
-    answers.set(key, o.ok ? { ok: true, result: withNote(o.result as MechanicsResult, o.queue_read) } : { ok: false, error: Object.assign(new Error(o.error?.message), { name: o.error?.name }) });
+    answers.set(key, readRecordedOracle(l.oracle));
   }
   if (items.length < size) throw new Error(`the shards hold ${items.length} distinct answered queries, below ${size}: run them longer`);
   const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
   const tally = newTally(spec);
   const noteDifferences: Record<string, number> = {};
   for (let first = 0; first < items.length; first += 256) addBatch(tally, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, items.slice(first, first + 256), first, noteDifferences));
-  const regressions = [...regressionRuns(h), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
+  const regressions = [...regressionRuns(h, undefined, featureSets), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
   for (const run of regressions) if (run.tally.differences.length > 0) throw new Error(`${run.tally.spec.id}: ${run.tally.differences.length} differences; fix the layer and add a regression test`);
   const ledger = nativeLedger(h, [{ tally, queries: {}, answered: {}, abstained: new Map(), battles, note_differences: noteDifferences }, ...regressions]);
   writeFileSync(flag("out"), admissionLines(ledger));

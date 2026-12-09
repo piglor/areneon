@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, mechanicsHarnessLevel, remembering } from "../src/differential-mechanics.ts";
 import { compareNoted, poolHash } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -182,5 +182,37 @@ describe("the queue_read note is compared like the bytes (negative control, pinn
     const bytes = run({ ...flipped, run: (batch) => flipped.run(batch).map((s) => (s.ok ? { ok: true, result: { ...structuredClone(s.result), kind: "refused" } } : s)) as never }, outcomes.slice(0, 1));
     expect(bytes.cmp.items[0]?.difference?.field).not.toBe("$note.queue_read");
     expect(bytes.notes).toEqual({});
+  });
+});
+
+describe("a shard line records the pinned answer with its queue_read note, and the ledger reads it back", () => {
+  const result = { kind: "computed", answer: { kind: "stats", stats: [1, 2, 3, 4, 5, 6] } } as unknown as MechanicsResult;
+  const roundTrip = (s: Settled): Settled => readRecordedOracle(JSON.parse(JSON.stringify(recordOracle(s))));
+  it("keeps a note of either value through the JSON, and the result bytes are unchanged", () => {
+    for (const queue_read of [true, false]) {
+      const noted = structuredClone(result);
+      noteObservation(noted, { queue_read });
+      const back = roundTrip({ ok: true, result: noted });
+      expect(back.ok).toBe(true);
+      if (back.ok) {
+        expect(observationOf(back.result)).toEqual({ queue_read });
+        expect(JSON.stringify(back.result)).toBe(JSON.stringify(result));
+      }
+    }
+  });
+  it("keeps no note as no note (a partial run registers none)", () => {
+    const back = roundTrip({ ok: true, result: structuredClone(result) });
+    expect(back.ok && observationOf(back.result)).toBe(undefined);
+  });
+  it("keeps a refusal's name and message", () => {
+    const back = roundTrip({ ok: false, error: Object.assign(new Error("no such move"), { name: "MechanicsProbeError" }) });
+    expect(back.ok).toBe(false);
+    if (!back.ok) expect([(back.error as Error).name, (back.error as Error).message]).toEqual(["MechanicsProbeError", "no such move"]);
+  });
+  it("refuses a recorded note that is not a boolean, and a line with neither a result nor an error", () => {
+    for (const queue_read of [null, "true", 1]) expect(() => readRecordedOracle({ ok: true, result, queue_read })).toThrow(FreshCorpusError);
+    expect(() => readRecordedOracle({ ok: true })).toThrow(FreshCorpusError);
+    expect(() => readRecordedOracle({ ok: false })).toThrow(FreshCorpusError);
+    expect(() => readRecordedOracle(null)).toThrow(FreshCorpusError);
   });
 });
