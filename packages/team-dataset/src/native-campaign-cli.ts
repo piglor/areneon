@@ -22,6 +22,7 @@ import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@arene
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
@@ -149,15 +150,11 @@ export function assertForkCheckout(forkDir: string, fork: string): void {
 
 /** The native module's build record (`make ninjask` writes `build.json` beside the module's directory): built from this commit, from a clean checkout. */
 export function assertBuildRecord(moduleDir: string, fork: string): void {
-  const path = join(dirname(moduleDir), "build.json");
-  let record: { fork_commit?: unknown; fork_clean?: unknown };
-  try {
-    record = JSON.parse(readFileSync(path, "utf8")) as typeof record;
-  } catch {
-    throw new CampaignError("the native module has no build record (build.json beside it): rebuild it with `make ninjask`");
-  }
-  if (record.fork_commit !== fork) throw new CampaignError("the native module was built from another commit than --fork-commit");
-  if (record.fork_clean !== true) throw new CampaignError("the native module was built from a fork checkout with uncommitted changes");
+  const problem = buildRecordProblem(dirname(moduleDir), fork);
+  if (problem === null) return;
+  if (problem.startsWith("has no")) throw new CampaignError("the native module has no build record (build.json beside it): rebuild it with `make ninjask`");
+  if (problem.includes("another commit")) throw new CampaignError("the native module was built from another commit than --fork-commit");
+  throw new CampaignError("the native module was built from a fork checkout with uncommitted changes");
 }
 
 /** A backend of an admission is a judged one: `judge: none` lists candidates without verdicts, which is for played games, never evidence. */

@@ -1,15 +1,16 @@
 // The Python driver's native runner (N7 S7f): the standing it is handed becomes a resumed standing, and the generation is played into `out`.
 // With the pool's entities not admitted by the test ledger every game is routed to Showdown, which exercises the whole path (resume, routing,
 // attempt, commit, record) without the native engine; the games the native engine plays are in `native-generation.test.ts`.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { actorRule, batchRunnerOf, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
+import { addItem, admissionHash, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
+import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMIT, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, nowSeconds } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -95,4 +96,166 @@ describe("the native generation runner", () => {
     const examples = readFileSync(join(out, "stream.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { candidate_features?: { feature_set_hash: string } });
     expect(examples.every((example) => example.candidate_features?.feature_set_hash === hash)).toBe(true);
   }, 300_000);
+});
+
+
+/** A probe ledger over the fake backend (format 1, commit b*40) that admits nothing a query holds: every query is the pinned probe's. */
+const FAKE_BACKEND = { kind: "native-probe", backend_format: 1, backend_commit: "b".repeat(40) };
+function emptyProbeLedger() {
+  const tally = newTally({ id: "fresh-x", kind: "fresh", seed: freshSeed(FAKE_BACKEND), pool: "9".repeat(64) });
+  for (let k = 0; k < MIN_FRESH_ITEMS["mechanics-query"]; k++) addItem(tally, { position: k, key: String(k), entities: ["filler:item"], exercised: ["filler:item"], difference: null });
+  return buildLedger({ level: "mechanics-query", backend: FAKE_BACKEND, showdown_commit: engine.commit, tallies: [tally] });
+}
+
+describe("the native probe router in the native generation runner (M-B PC)", () => {
+  /** A native probe stand-in that counts how often it is closed and answers every query as an abstention. */
+  const fakeBackend = (): { backend: NativeProbeBackend; closed: () => number } => {
+    let closed = 0;
+    const backend = { id: "fake", backend_format: 1, backend_commit: "b".repeat(40), counts: { frames: 3, restarts: 1 }, close: () => void (closed += 1), run: () => [] } as unknown as NativeProbeBackend;
+    return { backend, closed: () => closed };
+  };
+  const featured = () => {
+    const encoder = (raw as unknown as { model: { encoder: object } }).model.encoder;
+    const named = (hash: string) => readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends }, model: { ...(raw as unknown as { model: object }).model, encoder: { ...encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } } } } });
+    let hash = "";
+    try {
+      featureSetup(engine, named("0".repeat(64)));
+    } catch (error) {
+      hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+    }
+    const config = named(hash);
+    const features = (featureSetup(engine, config) as NonNullable<ReturnType<typeof featureSetup>>).configs;
+    return { config, features, worker: Object.assign({}, client, { featureSet: { feature_set: "probe-damage/1", feature_set_hash: hash } }) as never };
+  };
+  const setup = () => {
+    vi.stubEnv("ARENEON_NINJASK_PYTHON", "python3");
+    vi.stubEnv("ARENEON_NINJASK_PYTHONPATH", "/nowhere");
+    vi.stubEnv("ARENEON_NINJASK_DATA", "/nowhere");
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-run-router-"));
+    dirs.push(out);
+    const ledgerFile = join(out, "probe-ledger.jsonl");
+    const ledger = emptyProbeLedger();
+    writeFileSync(ledgerFile, admissionLines(ledger));
+    return { out, ledgerFile, ledger };
+  };
+
+  it("builds the backend, routes through the ledger, logs the generation's share and closes the backend once", async () => {
+    const { out, ledgerFile, ledger } = setup();
+    const { config, features, worker } = featured();
+    const fake = fakeBackend();
+    const lines: string[] = [];
+    const built: unknown[] = [];
+    const runner = nativeRunnerWith({ probe_backend: (e, c) => (built.push([e.commit, c.format_id]), fake.backend), log: (line) => void lines.push(line) });
+    const ran = await runner({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: ledgerFile, admission_hash: admissionHash(ledger) } } as never);
+    expect(ran.examples).toBeGreaterThan(0);
+    expect(built).toEqual([[engine.commit, config.format_id]]);
+    expect(fake.closed()).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^native probe: \{/);
+    const stats = JSON.parse((lines[0] as string).slice("native probe: ".length)) as { queries: number; native: number; ledger_routed: number; abstained: number; frames: number; restarts: number; by_reason: Record<string, number> };
+    expect(stats).toMatchObject({ native: 0, abstained: 0, frames: 3, restarts: 1 });
+    // Every game of this stand-in generation is routed to Showdown, which asks no probe query through the router: the counts are zero here; the games the native seat plays are in native-probe-wiring.test.ts.
+    expect(stats).toMatchObject({ queries: 0, ledger_routed: 0, by_reason: {} });
+    // The router and its share are operational: the summary the driver stores says nothing of them.
+    expect(JSON.stringify(ran.summary)).not.toMatch(/native probe|ledger_routed/);
+    expect((ran.summary as { tensor_audit: { mode: string } }).tensor_audit.mode).toBe("off");
+  }, 300_000);
+
+  it("closes the backend when the ledger is refused (a ledger of another admission hash), and plays nothing", async () => {
+    const { out, ledgerFile } = setup();
+    const { config, features, worker } = featured();
+    const fake = fakeBackend();
+    const runner = nativeRunnerWith({ probe_backend: () => fake.backend, log: () => undefined });
+    await expect(runner({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: ledgerFile, admission_hash: "0".repeat(64) } } as never)).rejects.toThrow(/admission_hash differs/);
+    expect(fake.closed()).toBe(1);
+  }, 300_000);
+
+  it("closes the backend and still logs when the generation fails", async () => {
+    const { out, ledgerFile } = setup();
+    const { config, features, worker } = featured();
+    const fake = fakeBackend();
+    const lines: string[] = [];
+    const failing = Object.assign({}, worker, { ask: () => Promise.reject(new Error("the worker died")) }) as never;
+    const runner = nativeRunnerWith({ probe_backend: () => fake.backend, log: (line) => void lines.push(line) });
+    await expect(runner({ ...context(config as typeof withBackend, out), client: failing, features, native_probe: { ledger: ledgerFile } } as never)).rejects.toThrow();
+    expect(fake.closed()).toBe(1);
+    expect(lines).toHaveLength(1);
+  }, 300_000);
+
+  it("is the pinned probe's alone without the opt-in: no backend is built and nothing is logged", async () => {
+    const { out } = setup();
+    const { config, features, worker } = featured();
+    const lines: string[] = [];
+    const runner = nativeRunnerWith({ probe_backend: () => { throw new Error("must not be built"); }, log: (line) => void lines.push(line) });
+    const ran = await runner({ ...context(config as typeof withBackend, out), client: worker, features } as never);
+    expect(ran.examples).toBeGreaterThan(0);
+    expect(lines).toEqual([]);
+  }, 300_000);
+
+  it("refuses the opt-in beside a probe_batch of the caller, and a ledger file that is missing", async () => {
+    const { out, ledgerFile } = setup();
+    const { config, features, worker } = featured();
+    const fake = fakeBackend();
+    const both = nativeRunnerWith({ probe_batch: (e, c) => batchRunnerOf(e, c), probe_backend: () => fake.backend });
+    await expect(both({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: ledgerFile } } as never)).rejects.toThrow(NativeRunError);
+    expect(fake.closed()).toBe(0);
+    const missing = nativeRunnerWith({ probe_backend: () => fake.backend });
+    await expect(missing({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: join(out, "nope.jsonl") } } as never)).rejects.toThrow(NativeRunError);
+    expect(fake.closed()).toBe(0);
+  }, 300_000);
+
+  it("writes the stats line to stderr when no log port is given", async () => {
+    const { out, ledgerFile } = setup();
+    const { config, features, worker } = featured();
+    const fake = fakeBackend();
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await nativeRunnerWith({ probe_backend: () => fake.backend })({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: ledgerFile } } as never);
+      const lines = write.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith("native probe: {"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/\}\n$/);
+    } finally {
+      write.mockRestore();
+    }
+    expect(fake.closed()).toBe(1);
+  }, 300_000);
+
+  it("names what is missing for the real backend, and holds the probe binary to its build record before anything can start it", async () => {
+    const { out, ledgerFile } = setup();
+    const { config, features, worker } = featured();
+    const run = () => nativeRunnerWith()({ ...context(config as typeof withBackend, out), client: worker, features, native_probe: { ledger: ledgerFile } } as never).catch((e: unknown) => e) as Promise<Error>;
+    vi.stubEnv("ARENEON_NINJASK_PROBE", "");
+    expect((await run()).message).toContain("ARENEON_NINJASK_PROBE");
+    // A module root as `make ninjask` lays it out: <root>/target/release/ninjask-probe and <root>/build.json. The binary is a script that leaves a marker if it is ever started.
+    const root = join(out, "ninjask");
+    mkdirSync(join(root, "target", "release"), { recursive: true });
+    const marker = join(root, "started");
+    const bin = join(root, "target", "release", "ninjask-probe");
+    writeFileSync(bin, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+    vi.stubEnv("ARENEON_NINJASK_PROBE", bin);
+    vi.stubEnv("ARENEON_NINJASK_DATA", join(root, "data"));
+    const record = (body: string): void => writeFileSync(join(root, "build.json"), body);
+    expect((await run()).message).toMatch(/no build record/);
+    record("not json");
+    expect((await run()).message).toMatch(/no build record/);
+    record(JSON.stringify({ fork_commit: "d".repeat(40), fork_clean: true }));
+    expect((await run()).message).toMatch(/another commit than the pinned fork commit/);
+    record(JSON.stringify({ fork_commit: PINNED_NINJASK_COMMIT, fork_clean: false }));
+    expect((await run()).message).toMatch(/uncommitted changes/);
+    record("null");
+    expect((await run()).message).toMatch(/another commit/);
+    expect(existsSync(marker)).toBe(false);
+    // A clean build of the pinned commit passes the record; the ledger of the stand-in (another commit) is then refused, and the binary still never started.
+    record(JSON.stringify({ fork_commit: PINNED_NINJASK_COMMIT, fork_clean: true }));
+    expect((await run()).message).toMatch(/backend commit/);
+    expect(existsSync(marker)).toBe(false);
+  }, 300_000);
+
+  it("logs the ten largest reasons, ties by name, with the backend's frames and restarts", () => {
+    const by_reason = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`ledger:r${String(i).padStart(2, "0")}`, i < 2 ? 5 : 1]));
+    const route = { drain: () => ({ native: 1, ledger_routed: 12, abstained: 0, queries: 13, distinct: 13, by_kind: {}, by_reason }), summary: () => ({ frames: 4, restarts: 2 }) } as never;
+    const line = JSON.parse(probeStatsLine(route).slice("native probe: ".length)) as { by_reason: Record<string, number>; frames: number; restarts: number };
+    expect(Object.keys(line.by_reason)).toEqual(["ledger:r00", "ledger:r01", "ledger:r02", "ledger:r03", "ledger:r04", "ledger:r05", "ledger:r06", "ledger:r07", "ledger:r08", "ledger:r09"]);
+    expect(line).toMatchObject({ frames: 4, restarts: 2 });
+  });
 });
