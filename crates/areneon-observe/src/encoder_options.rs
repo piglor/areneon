@@ -245,15 +245,21 @@ mod tests {
         assert_eq!(config_with(base, &json!({})).unwrap(), base);
         let ported = config_with(
             base,
-            &json!({"recent_history": true, "candidate_matchup": true, "candidate_target": true}),
+            &json!({
+                "recent_history": true,
+                "candidate_matchup": true,
+                "candidate_target": true,
+                "history_facts": true,
+            }),
         )
         .unwrap();
         assert!(
             ported.options.recent_history
                 && ported.options.candidate_matchup
                 && ported.options.candidate_target
+                && ported.options.history_facts
         );
-        let refused = config_with(base, &json!({"history_facts": true})).unwrap_err();
+        let refused = config_with(base, &json!({"exact_volatiles": true})).unwrap_err();
         assert_eq!(refused.class, "BadConfig");
         assert_eq!(
             refused.record(),

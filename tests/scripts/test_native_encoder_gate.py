@@ -127,7 +127,7 @@ def test_every_ported_option_set_is_a_whole_corpus_run() -> None:
         assert document["options"] == source
         # The jobs of the option-less run, then the cases of the options' own columns.
         own = {key for key in document["records"] if "/option-cases/" in key}
-        assert len(own) == 4, stem
+        assert len(own) == 6, stem
         assert document["records"].keys() - own == base.keys(), stem
         for key, records in document["records"].items():
             if key in base:
