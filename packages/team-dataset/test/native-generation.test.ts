@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
 import { newStanding, type Standing } from "@areneon/native-engine-bridge";
-import { actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { actorRule, featureSetup, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
@@ -94,6 +94,30 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.history).toEqual({ generation: 1, entities: [...TEAM].sort() });
     expect(run.summary.tensor_audit).toEqual({ mode: "off", checked: 0, mismatched: 0, ms: 0 });
   }, 300_000);
+
+  it("plays the native seats with the candidate feature set: the rows are in the stream, and the scratch sidecar does not stay", async () => {
+    const out = join(dir, "featured");
+    mkdirSync(out, { recursive: true });
+    const withSet = (hash: string) => readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends }, model: { ...(raw as unknown as { model: { encoder: object } }).model, encoder: { ...(raw as unknown as { model: { encoder: object } }).model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } } } } });
+    let hash = "";
+    try {
+      featureSetup(engine, withSet("0".repeat(64)));
+    } catch (error) {
+      hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+    }
+    const featuredConfig = withSet(hash);
+    const features = (featureSetup(engine, featuredConfig) as NonNullable<ReturnType<typeof featureSetup>>).configs;
+    const worker = Object.assign(client(), { featureSet: { feature_set: "probe-damage/1", feature_set_hash: hash } });
+    const stats: number[] = [];
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config: featuredConfig, generation: 1, policy_id: POLICY, client: worker, pool, features, on_seam_stats: (s: { builds: number }) => void stats.push(s.builds) } }));
+    expect(run.summary.committed_attempt).toBe(1);
+    expect(filesOf(out)).toEqual(["episodes", "generation.json", "league-run.json", "plan.json", "stream.jsonl", "training-set.json"]);
+    const examples = readFileSync(join(out, "stream.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { candidate_features?: { feature_set_hash: string } });
+    expect(examples.length).toBeGreaterThan(0);
+    expect(examples.every((example) => example.candidate_features?.feature_set_hash === hash)).toBe(true);
+    expect(run.summary.native.native_games).toBeGreaterThan(0);
+    expect(stats.length).toBeGreaterThanOrEqual(run.summary.native.native_games);
+  }, 600_000);
 
   it("discards a differing attempt whole and commits attempt 2, with the ledger event handed back", async () => {
     const out = join(dir, "rerun");
