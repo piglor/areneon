@@ -43,13 +43,16 @@ const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
 /// The hand-written case files of the gate: a new case is an edit to this count and to the fixtures.
 const HAND_WRITTEN_CASES: usize = 44;
 /// The hand-written cases of the options' own columns (`option-cases/`), read under an option set only.
-const OPTION_CASES: usize = 4;
+const OPTION_CASES: usize = 6;
 /// The option sets of `options/`: a new set is an edit to this list and to the fixtures.
-const PORTED_SETS: [&str; 7] = [
+const PORTED_SETS: [&str; 10] = [
+    "history",
     "matchup",
     "matchup-recent",
+    "matchup-recent-history",
     "matchup-target",
     "matchup-target-recent",
+    "matchup-target-recent-history",
     "recent",
     "target",
     "target-recent",
@@ -174,7 +177,7 @@ fn the_harness_encoder_version_is_the_committed_one() {
     let want = read("config/native-observation/bit-equality.json");
     assert_eq!(
         want["encoder_versions"]["harness-default"],
-        encoder_version(&table, &harness()).unwrap()
+        encoder_version(&table, &harness(), None).unwrap()
     );
 }
 
@@ -418,7 +421,7 @@ fn option_set_mismatches(document: &Value) -> (Vec<String>, Vec<String>) {
         match config_with(harness(), &set["options"]) {
             Ok(config) => {
                 taken.push(name.to_owned());
-                let layout = Layout::of(&config).unwrap();
+                let layout = Layout::of(&data.complete(config)).unwrap();
                 let widths = [
                     layout.mon_cat,
                     layout.mon_num,
@@ -437,7 +440,7 @@ fn option_set_mismatches(document: &Value) -> (Vec<String>, Vec<String>) {
                 if set.get("refusal").is_some() || widths.to_vec() != want {
                     found.push(format!("{name}: the widths or the refusal"));
                 }
-                if set["encoder_version"] != encoder_version(data.table(), &config).unwrap() {
+                if set["encoder_version"] != data.version_of(&config).unwrap() {
                     found.push(format!("{name}: encoder_version"));
                 }
             }
@@ -466,10 +469,14 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
             "candidate_matchup",
             "candidate_matchup+candidate_target",
             "candidate_matchup+candidate_target+recent_history",
+            "candidate_matchup+candidate_target+recent_history+history_facts",
             "candidate_matchup+recent_history",
+            "candidate_matchup+recent_history+history_facts",
             "candidate_target",
             "candidate_target+recent_history",
             "default",
+            "history_facts",
+            "history_facts+recent_history",
             "recent_history",
         ],
         "the option-less set and the ported options are taken"
@@ -495,12 +502,12 @@ fn named<'v>(document: &'v mut Value, name: &str) -> &'v mut Value {
 #[test]
 fn a_planted_difference_in_an_option_set_is_caught() {
     let mut document = read(&format!("{GATE}/option-sets.json"));
-    named(&mut document, "history_facts")["refusal"]["message"] =
+    named(&mut document, "exact_volatiles")["refusal"]["message"] =
         Value::String("a planted message".to_owned());
     let (_, found) = option_set_mismatches(&document);
-    assert_eq!(found, ["history_facts: the refusal"]);
-    named(&mut document, "history_facts")["refusal"]["message"] = Value::String(
-        "encoder option history_facts is not ported by the native encoder yet".to_owned(),
+    assert_eq!(found, ["exact_volatiles: the refusal"]);
+    named(&mut document, "exact_volatiles")["refusal"]["message"] = Value::String(
+        "encoder option exact_volatiles is not ported by the native encoder yet".to_owned(),
     );
     named(&mut document, "default")["layout"][0] = Value::from(99);
     let (_, found) = option_set_mismatches(&document);
@@ -546,17 +553,18 @@ fn a_planted_difference_in_a_value_only_record_is_caught() {
 #[test]
 fn an_option_set_that_is_refused_has_no_encoder_version_or_layout_here() {
     let data = EncoderData::load(&root(), harness()).unwrap();
-    let options =
-        areneon_observe::encoder_options::read_options(&serde_json::json!({"history_facts": true}))
-            .unwrap();
+    let options = areneon_observe::encoder_options::read_options(
+        &serde_json::json!({"exact_volatiles": true}),
+    )
+    .unwrap();
     let config = Config {
         options,
         ..harness()
     };
-    let why = encoder_version(data.table(), &config).unwrap_err();
+    let why = data.version_of(&config).unwrap_err();
     assert_eq!(
         why,
-        "encoder option history_facts is not ported by the native encoder yet"
+        "encoder option exact_volatiles is not ported by the native encoder yet"
     );
     assert!(Layout::of(&config).is_err());
     assert!(
@@ -613,10 +621,14 @@ fn a_ported_option_set_has_the_references_identity() {
             .iter()
             .map(|w| usize::try_from(w.as_u64().unwrap()).unwrap())
             .collect();
-        assert_eq!(widths_of(&Layout::of(&config).unwrap()), want, "{name}");
+        assert_eq!(
+            widths_of(&Layout::of(&data.complete(config)).unwrap()),
+            want,
+            "{name}"
+        );
         assert_eq!(
             set["encoder_version"],
-            encoder_version(data.table(), &config).unwrap(),
+            data.version_of(&config).unwrap(),
             "{name}"
         );
         // The version differs from the option-less one and from every other set's.
@@ -689,7 +701,10 @@ fn every_ported_option_set_equals_the_reference_on_every_job() {
         found.extend(more);
         compared += count;
     }
-    assert!(compared > 7 * 8000, "{compared} records compared");
+    assert!(
+        compared > PORTED_SETS.len() * 8000,
+        "{compared} records compared"
+    );
     let shown: Vec<&String> = found.iter().take(3).collect();
     assert!(
         found.is_empty(),

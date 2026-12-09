@@ -1,7 +1,7 @@
 //! The encoder options (`ml/areneon_ml/model/options.py`, scope `encoder`) and the native refusal predicate.
 //!
-//! The native encoder reads the option-less configuration and the options `candidate_matchup`, `candidate_target` and
-//! `recent_history` (ADR-033 steps A3b and A3c). Every other option set is refused when the encoder is built, never when
+//! The native encoder reads the option-less configuration and the options `candidate_matchup`, `candidate_target`,
+//! `recent_history` and `history_facts` (ADR-033 steps A3b, A3c and A3d). Every other option set is refused when the encoder is built, never when
 //! a query is read, with a [`BadConfig`](super::BadConfig) whose message the Python gate states the same
 //! (`scripts/native_encoder_options.py`):
 //!
@@ -103,7 +103,7 @@ pub struct Options {
 
 impl Options {
     /// Why the native encoder refuses these options, or `None` when it takes them (no option, or only the ported
-    /// `candidate_matchup`, `candidate_target` and `recent_history`).
+    /// `candidate_matchup`, `candidate_target`, `recent_history` and `history_facts`).
     #[must_use]
     pub fn refusal(&self) -> Option<&'static str> {
         if let Some(set) = &self.candidate_features {
@@ -115,9 +115,6 @@ impl Options {
         }
         if self.exact_volatiles {
             return Some("encoder option exact_volatiles is not ported by the native encoder yet");
-        }
-        if self.history_facts {
-            return Some("encoder option history_facts is not ported by the native encoder yet");
         }
         if self.opponent_sheet.is_some() {
             return Some(SHEET_REFUSED);
@@ -150,6 +147,7 @@ mod tests {
             candidate_matchup: true,
             candidate_target: true,
             recent_history: true,
+            history_facts: true,
             ..Options::default()
         };
         assert_eq!(ported.refusal(), None);
@@ -193,13 +191,6 @@ mod tests {
         );
         assert_eq!(
             one(Options {
-                history_facts: true,
-                ..d()
-            }),
-            Some("encoder option history_facts is not ported by the native encoder yet")
-        );
-        assert_eq!(
-            one(Options {
                 opponent_sheet: hash_of(HASH),
                 ..d()
             }),
@@ -233,10 +224,7 @@ mod tests {
             history_facts: true,
             ..ported
         };
-        assert_eq!(
-            history.refusal(),
-            Some("encoder option history_facts is not ported by the native encoder yet")
-        );
+        assert_eq!(history.refusal(), None);
         let exact = Options {
             exact_volatiles: true,
             ..history
