@@ -56,6 +56,7 @@ for (;;) {
     else
       send({
         results: frame.queries.map((q) => {
+          if (q.kind === "stats" && (mode === "noted" || mode === "bad-note")) return { kind: "computed", answer: { kind: "stats", stats: { hp: 1, atk: 2, def: 3, spa: 4, spd: 5, spe: 6 } }, queue_read: mode === "noted" ? false : "no" };
           if (q.kind === "stats") return { kind: "computed", answer: { kind: "stats", stats: { hp: 1, atk: 2, def: 3, spa: 4, spd: 5, spe: 6 } } };
           if (mode === "unsupported") return { kind: "unsupported", reason: "query_kind", position: null };
           return { kind: "abstain", entity: "move:fake", why: "the stand-in answers stats only" };

@@ -14,7 +14,8 @@ const POLICY = `policy:${"a".repeat(64)}`;
 const quick = ["--proc-interval-ms", "50", "--condition-interval-ms", "150", "--start-window-ms", "5", "--mode", "non-idle"];
 const FORMAT = "gen9championsvgc2026regmc";
 const LEDGER = new URL(`../../../../config/backends/${FORMAT}.native-probe.admission.jsonl`, import.meta.url).pathname;
-const LINE = `native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: {}, by_reason: {}, frames: 12, restarts: 1 })}`;
+const ROWS = { games: 3, episodes: 5, without_sidecar: 1, rows: 41, differences: 0, ms: 900 };
+const LINE = `native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: {}, by_reason: {}, frames: 12, restarts: 1, rows_shadow: ROWS })}`;
 
 interface Project {
   repo: string;
@@ -60,7 +61,7 @@ async function cli(argv: string[], deps = fakeDeps({})) {
 describe("run --arm mb", () => {
   it("plays the Showdown loop and the native loop with probe routing in interleaved rounds, leaves the probe share beside the record and summarises it", async () => {
     const { out, base, root, repo } = project();
-    const hash = "d6ffc99c790bc094f0d4334e7cc3b346e4c2926a1b02c0e501d5bdd0a13f96ac"; // the committed ledger's admission_hash
+    const hash = (JSON.parse(readFileSync(LEDGER.replace(/\.jsonl$/, "-report.json"), "utf8")) as { admission_hash: string }).admission_hash; // the committed ledger's admission_hash, from its report
     const run = await cli([...base, "--native-probe-admission-hash", hash, "--keep-arm-output", "--repeats", "2"]);
     expect(run.err).toBe("");
     expect(run.code).toBe(0);
@@ -73,7 +74,7 @@ describe("run --arm mb", () => {
     expect(nat.report.arm.label).toContain("native probe routing");
     const given = JSON.parse(readFileSync(join(out, "mb-nat-r1", "arm", "probe-env.json"), "utf8")) as Record<string, unknown>;
     expect(given).toEqual({ bin: join(root, "target", "release", "ninjask-probe"), data: join(repo, "nj-data"), ledger: join(repo, "probe-ledger.jsonl"), hash });
-    expect(readNativeProbe(join(out, "mb-nat-r1"))).toEqual({ format: "native-probe-share/1", queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, restarts: 1 });
+    expect(readNativeProbe(join(out, "mb-nat-r1"))).toEqual({ format: "native-probe-share/1", queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, restarts: 1, rows_shadow: ROWS });
     const sd = readThroughputRecord(JSON.parse(readFileSync(join(out, "mb-sd-r1", "record.json"), "utf8")) as unknown);
     expect(sd.report.arm.id).toBe("showdown");
     expect(readdirSync(join(out, "mb-sd-r1", "arm")).includes("probe-env.json")).toBe(false); // the Showdown arm gets no router
@@ -84,7 +85,8 @@ describe("run --arm mb", () => {
     expect(summary.out).toMatch(/\| native-loop-probe [^|]+\| 2 of 2 \|/);
     expect(summary.out).toMatch(/\| showdown [^|]+\| 2 of 2 \|/);
     expect(summary.out).toContain("## Native probe share");
-    expect(summary.out).toMatch(/\| native-loop-probe [^|]+\| 2 \| 750,000 \(75\.0000%\) \| 1,000 \| 400 \| 300 \| 90 \| 10 \| 1 \|/);
+    expect(summary.out).toMatch(/\| native-loop-probe [^|]+\| 2 \| 750,000 \(75\.0000%\) \| 1,000 \| 400 \| 300 \| 90 \| 10 \| 1 \| 3 \| 41 \| 0 \|/);
+    expect(summary.out).toContain("shadow games");
 
     const ratios = await cli(["ratios", out]);
     expect(ratios.code).toBe(0);
@@ -121,6 +123,27 @@ describe("run --arm mb", () => {
       expect(readNativeProbe(join(out, "mb-nat-r1"))).toBeNull();
     } finally {
       delete process.env.FAKE_NO_PROBE_LINE;
+    }
+  });
+
+  it.each([
+    ["a difference", { FAKE_ROWS_DIFF: "1" }, /probe-rows shadow saw a difference/],
+    ["no game sampled", { FAKE_ROWS_GAMES: "0" }, /probe-rows shadow did not run/],
+    ["no row compared", { FAKE_ROWS_ROWS: "0" }, /probe-rows shadow did not run/],
+    ["no usable sidecar for more than half of the Episodes", { FAKE_ROWS_WITHOUT: "3" }, /no usable play-time sidecar for more than half/],
+    ["no shadow counts on the line", { FAKE_NO_ROWS_SHADOW: "1" }, /probe-rows shadow did not run/],
+  ])("voids a run with %s and keeps the share beside the record", async (_name, env, message) => {
+    const { out, base } = project();
+    Object.assign(process.env, env);
+    try {
+      const run = await cli([...base, "--repeats", "1"]);
+      expect(run.code).toBe(1);
+      expect(run.out + run.err).toMatch(message);
+      const share = readNativeProbe(join(out, "mb-nat-r1"));
+      expect(share).not.toBeNull();
+      if (!("FAKE_NO_ROWS_SHADOW" in env)) expect(share?.rows_shadow).toMatchObject({ differences: Number((env as Record<string, string>).FAKE_ROWS_DIFF ?? 0) });
+    } finally {
+      for (const key of Object.keys(env)) Reflect.deleteProperty(process.env, key);
     }
   });
 
@@ -212,6 +235,33 @@ describe("the native probe share", () => {
     const record = { ...(JSON.parse(readFileSync(new URL("../../../../fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", import.meta.url), "utf8")) as ThroughputRecord) };
     const text = renderComparison([record], new Map([[record.run_id, share]]));
     expect(text).toMatch(/\| 1 \| n\/a \| 1,000 \| 0 \| 0 \|/);
+  });
+
+  it("reads the probe-rows shadow's counts from the line, keeps them in the sidecar, and still reads a line without them", () => {
+    expect(parseNativeProbe(LINE).rows_shadow).toEqual(ROWS);
+    const dir = tempDir();
+    writeNativeProbe(dir, parseNativeProbe(LINE));
+    expect(readNativeProbe(dir)?.rows_shadow).toEqual(ROWS);
+    const old = `native probe: ${JSON.stringify({ queries: 1, distinct: 1, native: 1, ledger_routed: 0, abstained: 0, restarts: 0 })}`;
+    expect(parseNativeProbe(old).rows_shadow).toBeUndefined();
+    writeNativeProbe(dir, parseNativeProbe(old));
+    expect(readNativeProbe(dir)?.rows_shadow).toBeUndefined();
+  });
+
+  const base = { queries: 1, distinct: 1, native: 1, ledger_routed: 0, abstained: 0, restarts: 0 };
+  it.each([
+    ["rows_shadow that is not an object", { ...base, rows_shadow: 3 }],
+    ["a rows_shadow count that is not an integer", { ...base, rows_shadow: { ...ROWS, rows: 1.5 } }],
+    ["a negative rows_shadow count", { ...base, rows_shadow: { ...ROWS, differences: -1 } }],
+    ["a missing rows_shadow count", { ...base, rows_shadow: { games: 1 } }],
+  ])("refuses %s", (_name, counts) => {
+    expect(() => parseNativeProbe(`native probe: ${JSON.stringify(counts)}`)).toThrow(/rows_shadow.*run is void/);
+  });
+
+  it("refuses a sidecar whose rows_shadow is not integers", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "native-probe.json"), JSON.stringify({ format: "native-probe-share/1", ...base, rows_shadow: { ...ROWS, ms: "x" } }));
+    expect(() => readNativeProbe(dir)).toThrow(/not a native-probe-share\/1 file/);
   });
 
   it.each([
