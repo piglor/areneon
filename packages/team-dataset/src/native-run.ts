@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type NativeGenerationRunner, readFormTable } from "@areneon/showdown-bridge";
+import { type GenerationOptions, type NativeGenerationRunner, readFormTable } from "@areneon/showdown-bridge";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { nativeHost } from "./native-host.ts";
@@ -33,7 +33,11 @@ const need = (name: string): string => {
 /** Wall-clock seconds, the generation's event clock. */
 export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
-export const nativeGenerationRunner: NativeGenerationRunner = async (context) => {
+/**
+ * The native generation runner. `probe_batch` is the batched mechanics call of the candidate features' seam (default: the pinned engine's own
+ * probe, inline); a native probe router plugs in here (a later slice), never changing an answer.
+ */
+export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOptions["probe_batch"]> } = {}): NativeGenerationRunner => async (context) => {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
@@ -54,7 +58,17 @@ export const nativeGenerationRunner: NativeGenerationRunner = async (context) =>
   });
   try {
     const ran = await playNativeGeneration({
-      options: { engine, config, generation, policy_id: context.policy_id, client: context.client, pool: context.pool },
+      options: {
+        engine,
+        config,
+        generation,
+        policy_id: context.policy_id,
+        client: context.client,
+        pool: context.pool,
+        ...(context.features === undefined ? {} : { features: context.features }),
+        ...(ports.probe_batch === undefined ? {} : { probe_batch: ports.probe_batch }),
+        ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
+      },
       routed_policy_id: context.routed_policy_id,
       out,
       standing,
@@ -71,3 +85,5 @@ export const nativeGenerationRunner: NativeGenerationRunner = async (context) =>
     await host.close();
   }
 };
+
+export const nativeGenerationRunner: NativeGenerationRunner = nativeRunnerWith();
