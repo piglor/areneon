@@ -13,7 +13,8 @@ import { historyVariants, type ResolvedHistory } from "./mechanics-history.ts";
 import { probeEnvelope, type ProbeEnvelope } from "./mechanics-probe.ts";
 import type { ParsedMechanicsQuery } from "./mechanics-query.ts";
 import { type Outcome } from "./mechanics-result.ts";
-import { hasHistory, type BatchResponse, type NativeOutcome, NativeProtocolError, readResponse, type SetsResponse, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
+import { noteObservation } from "./mechanics-outcome.ts";
+import { hasHistory, type BatchResponse, type NativeOutcome, NativeProtocolError, readQueueNotes, readResponse, type SetsResponse, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
 import { type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 import type { Settled } from "./probe-batch.ts";
 import type { RulesSnapshot } from "./rules.ts";
@@ -99,14 +100,22 @@ interface Pending {
 
 /**
  * The answer of a query asked once per history variant, as the pinned probe combines them: an abstention of any variant is the
- * query's; equal answers are kept (the first); different ones are `unsupported` (`history_unknown`).
+ * query's; equal answers (compared without the note) are kept (the first); different ones are `unsupported` (`history_unknown`).
+ * The note is the pinned probe's one (`observeOutcome` in `mechanics-outcome.ts`, which watches every variant's run together and
+ * registers nothing when any run is partial): true when any variant read the queue, and none when any variant has no note.
  */
 export function settleVariants(outcomes: readonly NativeOutcome[]): NativeOutcome {
   const abstained = outcomes.find((outcome) => outcome.kind === "abstain");
   if (abstained !== undefined) return abstained;
-  const first = outcomes[0] as NativeOutcome;
-  const key = JSON.stringify(first);
-  return outcomes.some((outcome) => JSON.stringify(outcome) !== key) ? { kind: "unsupported", reason: "history_unknown", position: null } : first;
+  const noted = outcomes as readonly Exclude<NativeOutcome, { kind: "abstain" }>[];
+  const notes = noted.map((outcome) => outcome.queue_read);
+  const note = notes.some((n) => n === undefined) ? {} : { queue_read: notes.some((n) => n === true) };
+  const bare = (outcome: Exclude<NativeOutcome, { kind: "abstain" }>): string => JSON.stringify({ ...outcome, queue_read: undefined });
+  const first = noted[0] as Exclude<NativeOutcome, { kind: "abstain" }>;
+  const { queue_read: _drop, ...answer } = first;
+  const key = bare(first);
+  if (noted.some((outcome) => bare(outcome) !== key)) return { kind: "unsupported", reason: "history_unknown", position: null, ...note };
+  return { ...answer, ...note } as NativeOutcome;
 }
 
 export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOptions): NativeProbeBackend {
@@ -208,6 +217,7 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
           const asked = pending.flatMap((p) => p.wires);
           const frame = readResponse<BatchResponse>(proc.request(encoder.encode(JSON.stringify({ op: "batch", queries: asked }))), "results");
           counts.frames += 1;
+          readQueueNotes(frame.results);
           if (frame.results.length !== asked.length) throw new NativeProtocolError("the native probe answered another number of queries than it was sent");
           // One outcome per pending query: the variants of a query are consecutive and settled together.
           let at = 0;
@@ -240,7 +250,10 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
           const outcome: Outcome = native.kind === "computed" ? { kind: "computed", answer: native.answer } : { kind: "unsupported", reason: native.reason, position: native.position };
           if (native.kind === "computed") counts.answered += 1;
           else counts.unsupported += 1;
-          out[p.index] = { ok: true, result: p.envelope.done(outcome).result };
+          const { result } = p.envelope.done(outcome);
+          // The note rides beside the result (a WeakMap), so its bytes are the pinned probe's; absent is no note.
+          if (native.queue_read !== undefined) noteObservation(result, { queue_read: native.queue_read });
+          out[p.index] = { ok: true, result };
         });
       }
       counts.native_ms += performance.now() - mid;

@@ -37,6 +37,14 @@ const observations = new WeakMap<object, OutcomeObservation>();
 /** The observation made when `result` was computed, or undefined (an answer built another way, or not from a completed run). */
 export const observationOf = (result: object): OutcomeObservation | undefined => observations.get(result);
 
+/**
+ * Register the note a backend other than the pinned probe made of its own run (the native probe's `queue_read`, #1612), beside the
+ * result and not in it: the result's bytes are the pinned probe's.
+ */
+export function noteObservation(result: object, note: OutcomeObservation): void {
+  observations.set(result, { queue_read: note.queue_read });
+}
+
 interface Watch {
   queue_read: boolean;
   /** Some run ended before the queue was installed (a tie, a refusal): its reads are unknown, so no observation is made. */

@@ -86,8 +86,23 @@ export function wireQuery(query: Kind, ids: readonly number[], history: Resolved
   throw new NativeProtocolError(`a query kind has no wire form: every query kind of the contract must be wired`);
 }
 
-/** One native outcome: the answer part of a result, an `unsupported` the layer decided, or an abstention. */
-export type NativeOutcome = { kind: "computed"; answer: Extract<Outcome, { kind: "computed" }>["answer"] } | { kind: "unsupported"; reason: "query_kind" | "random_effect" | "history_unknown"; position: number | null } | { kind: "abstain"; entity: string; why: string };
+/**
+ * One native outcome: the answer part of a result, an `unsupported` the layer decided, or an abstention. A `move_outcome` answer may
+ * carry `queue_read`, the layer's own note of whether its run touched the action queue (the pinned probe's `observationOf`, #1612);
+ * absent is no note. The note is never part of the result.
+ */
+export type NativeOutcome =
+  | { kind: "computed"; answer: Extract<Outcome, { kind: "computed" }>["answer"]; queue_read?: boolean }
+  | { kind: "unsupported"; reason: "query_kind" | "random_effect" | "history_unknown"; position: number | null; queue_read?: boolean }
+  | { kind: "abstain"; entity: string; why: string };
+
+/** Fail closed on a `queue_read` that is not a boolean: a malformed note must not read as "the queue was never read". */
+export function readQueueNotes(results: readonly NativeOutcome[]): void {
+  for (const outcome of results) {
+    if (outcome.kind === "abstain" || !("queue_read" in outcome)) continue;
+    if (typeof outcome.queue_read !== "boolean") throw new NativeProtocolError("the native probe sent a queue_read that is not a boolean");
+  }
+}
 
 export interface SetsResponse {
   failed: [number, string][];

@@ -11,6 +11,7 @@ import { loadEngine } from "../src/index.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
+import { observationOf } from "../src/mechanics-outcome.ts";
 import { NATIVE_PROBE_FORMAT, NativeAbstain, settleVariants, recover, nativeAbstained, nativeCase, nativeOutcomeCases, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
 import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
@@ -140,6 +141,16 @@ describe("the backend behind the probe's interface", () => {
     expect(() => nativeProbeBackend(engine, { config, command: { bin: FAKE, dex: "unused" }, backend_commit: "abc" })).toThrow(NativeProbeBackendError);
   });
 
+  it("registers the native note beside the result, leaving its bytes unchanged, and refuses a malformed note", () => {
+    const plain = stand("plain").run([query("stats")])[0] as { ok: true; result: object };
+    const noted = stand("noted").run([query("stats")])[0] as { ok: true; result: object };
+    expect(observationOf(plain.result)).toBeUndefined();
+    expect(observationOf(noted.result)).toEqual({ queue_read: false });
+    expect(JSON.stringify(noted.result)).toBe(JSON.stringify(plain.result));
+    expect(() => stand("bad-note").run([query("stats")])).not.toThrow();
+    expect(stand("bad-note").run([query("stats")])[0]).toMatchObject({ ok: false });
+  });
+
   it("answers in the probe's envelope and abstains, by entity, on what the native layer leaves to the probe", () => {
     const b = stand("plain");
     const [stats, damage] = b.run([query("stats"), query("damage")]);
@@ -252,6 +263,16 @@ describe("settling the history variants of a move_outcome query", () => {
     expect(settleVariants([computed(5), computed(6)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null });
     const abstain = { kind: "abstain", entity: "history:volatiles", why: "x" } as never;
     expect(settleVariants([computed(5), abstain])).toEqual(abstain);
+  });
+  it("combines the notes as the pinned probe does: any read is a read, any missing note is no note, equal answers stay equal", () => {
+    const noted = (p: number, queue_read?: boolean) => ({ ...(computed(p) as object), ...(queue_read === undefined ? {} : { queue_read }) }) as never;
+    expect(settleVariants([noted(5, false), noted(5, false)])).toEqual(noted(5, false));
+    expect(settleVariants([noted(5, false), noted(5, true)])).toEqual(noted(5, true));
+    expect(settleVariants([noted(5, true), noted(5, false)])).toEqual(noted(5, true));
+    expect(settleVariants([noted(5, false), noted(5)])).toEqual(noted(5));
+    expect(settleVariants([noted(5), noted(5, true)])).toEqual(noted(5));
+    expect(settleVariants([noted(5, false), noted(6, true)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null, queue_read: true });
+    expect(settleVariants([noted(5, false), noted(6)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null });
   });
 });
 
