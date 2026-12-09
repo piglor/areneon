@@ -119,12 +119,11 @@ describe("the native play seam", () => {
     expect(existsSync(join(dir, "dead", "episodes"))).toBe(false);
   }, 300_000);
 
-  it("refuses features, sheets, labels and sheet_regimes with the seam", async () => {
+  it("refuses sheets, labels and sheet_regimes with the seam (candidate features are played: test/native-features.test.ts)", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const base = { routed_policy_id: ROUTED, native };
-    await expect(playEntries(opts("f", { ...base, features: {} as never }))).rejects.toThrow(/features, sheets or labels/);
-    await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/features, sheets or labels/);
-    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/features, sheets or labels/);
+    await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/sheets or labels/);
+    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/sheets or labels/);
     // A valid sheet_regimes config, so checkRegimes passes and the seam's own refusal is the one reached.
     const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
     await expect(playEntries(opts("r", { ...base, config: regimes }))).rejects.toThrow(/sheet_regimes/);

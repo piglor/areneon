@@ -13,6 +13,7 @@ import { engineDataHash, readEngineDataAny } from "./engine-data.ts";
 import { loadEngine } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 import { type SeamStats, sumSeamStats } from "./probe-batch.ts";
+import type { FeatureConfigs } from "./candidate-features.ts";
 import { featureSetup, GenerationError, labelSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, playEntries, playGeneration, type Shard, type TrainingPool, trainingTeamPool, writeGeneration } from "./league-generation.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { resolveFormat } from "./formats.ts";
@@ -50,6 +51,10 @@ export interface NativeGenerationContext {
   pool: TrainingPool;
   out: string;
   state: unknown;
+  /** The candidate features the run's pair reads (its seats attach rows to their queries); absent when the config names none. */
+  features?: FeatureConfigs;
+  /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
+  seam?: { on_seam_stats?: (stats: SeamStats) => void };
 }
 /** Plays the generation natively (the composition root supplies it: the bridge does not import the native engine bridge) and writes it into `out`. */
 export type NativeGenerationRunner = (context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>;
@@ -420,9 +425,9 @@ export async function runGenerationCli(
     if (values["native-state"] !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
-      if (processes > 1 || features !== undefined || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no feature set, opponent sheet or search labels yet");
+      if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = values["native-summary"];
-      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -435,6 +440,7 @@ export async function runGenerationCli(
         throw error;
       });
       writeFileSync(values["native-summary"], `${jcs(ran.summary as Json)}\n`);
+      seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
       return 0;
     }

@@ -435,7 +435,8 @@ export interface GenerationOptions {
    * The native play seam (ADR-032 section 7, N7). Absent: every game is played as always, byte for byte. Present: `route` names the games
    * of this process's share that the native backend plays (`play` yields their records, `writers` Episode writers consume them under
    * the pair's own `policy_id`); every other game is played by the Showdown path under `routed_policy_id`, which is then required.
-   * Needs the spilled path (`episodes_dir` ending in `episodes`); a run with features, sheets or labels is refused (a later slice).
+   * Needs the spilled path (`episodes_dir` ending in `episodes`); a run with sheets or labels is refused (a later slice). Candidate `features` are played
+   * (a one-game `WaveSeam` per native game, `probe_batch` or the pinned probe) and, with `features_dir`, leave the play-time rows sidecar of every native Episode.
    */
   native?: NativePlay;
   /** A started worker client; `beginGame` (when it has one) runs before each wave, as the client's overrun rule asks. */
@@ -866,7 +867,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   let showdownId = policy_id;
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
-    if (options.features !== undefined || options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support features, sheets or labels yet");
+    if (options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support sheets or labels yet");
     if (config.sheet_regimes !== undefined) throw new GenerationError("the native play seam does not support sheet_regimes: every native game is played under the closed format");
     checkNativeEpisodesDir(options.episodes_dir);
     const routed = options.native.route(shardGames);
@@ -997,23 +998,69 @@ export interface NativePlay {
 /** What a native host needs from the generation to play a game: the game's guarded actors. */
 export interface NativeTools {
   actors: (entry: GamePlan) => Promise<Record<Player, Actor>>;
+  /**
+   * Called once per game the host is done with (played to an end or forfeited): hands back the rows the pair's seats attached to their queries
+   * (with `features` and `features_dir`; nothing otherwise) and reports the game's seam statistics.
+   */
+  finish: (game: number) => NativeKept;
 }
 
-/** The actors of a native game: the pair's seats (the stdio worker answers them) and a native-capable scripted baseline, as `playOne` builds them. */
+/** The play-time rows of a finished native game, per seat, by request number. */
+export type NativeKept = Partial<Record<Player, ReadonlyMap<number, AnyCandidateFeatures>>>;
+
+/**
+ * The actors of a native game: the pair's seats (the stdio worker answers them) and a native-capable scripted baseline, as `playOne` builds them.
+ * With a feature set the pair's seats attach candidate rows to their queries as a Showdown game's do; each game has a seam of its own (its two seats'
+ * mechanics queries of one round are one batch), whose batch is the configured `probe_batch` or the pinned probe, one rules snapshot for the attempt.
+ */
 function nativeTools(options: GenerationOptions): NativeTools {
   const { engine, config, policy_id, pool } = options;
   const { generation: settings } = config;
   const budget = { preview_ms: settings.latency_budget_ms.preview_ms, battle_ms: settings.latency_budget_ms.battle_ms };
   const play = settings.play?.temperature_ppm === undefined ? undefined : { temperature_ppm: settings.play.temperature_ppm };
+  const probe = options.features === undefined ? undefined : (options.probe_batch ?? batchRunnerOf)(engine, options.features);
+  const keepRows = probe !== undefined && options.features_dir !== undefined;
+  const kept = new Map<number, { rows: Partial<Record<Player, Map<number, AnyCandidateFeatures>>>; seam?: WaveSeam }>();
   return {
     async actors(entry) {
       await options.client.beginGame?.();
-      const seat: PolicySeat = { client: options.client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }) };
+      const rows: Partial<Record<Player, Map<number, AnyCandidateFeatures>>> = {};
+      const seam = probe === undefined ? undefined : new WaveSeam({ batch: probe.batch });
+      kept.set(entry.game, { rows, ...(seam === undefined ? {} : { seam }) });
+      const seatFor = (player: Player): PolicySeat => {
+        const seat: PolicySeat = { client: options.client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }) };
+        if (probe === undefined || seam === undefined) return seat;
+        const found = new Map<number, AnyCandidateFeatures>();
+        rows[player] = found;
+        return { ...seat, seam, features: { configs: probe.configs, memo: createFeatureMemo(), ...(keepRows ? { record: (seq: number, row: AnyCandidateFeatures) => void found.set(seq, row) } : {}) } };
+      };
       const baseline = entry.opponent === "self" ? undefined : baselineActor(options, entry.opponent, entry, budget).actor;
-      const seats: PolicyGameOptions["seats"] = baseline === undefined ? { p1: seat, p2: seat } : entry.policy_seat === "p1" ? { p1: seat, p2: baseline } : { p1: baseline, p2: seat };
+      const seats: PolicyGameOptions["seats"] = baseline === undefined ? { p1: seatFor("p1"), p2: seatFor("p2") } : entry.policy_seat === "p1" ? { p1: seatFor("p1"), p2: baseline } : { p1: baseline, p2: seatFor("p2") };
       return policyActors({ engine, formatId: entry.format_id ?? config.format_id, seed: entry.seed, game: entry.game, teams: { p1: pool.teams[entry.teams.p1] as PokemonSet[], p2: pool.teams[entry.teams.p2] as PokemonSet[] }, known_synthetic: pool.known_synthetic, seats, latency_budget: budget });
     },
+    finish(game) {
+      const found = kept.get(game);
+      kept.delete(game);
+      if (found?.seam !== undefined) options.on_seam_stats?.(found.seam.stats());
+      return found?.rows ?? {};
+    },
   };
+}
+
+/**
+ * The decisions of a native game's record that carry the pair's play-time rows (the writer leaves them as the rows sidecar): one per
+ * submitted choice of a pair seat. Rows of a query whose answer was never submitted (the game ended first) are not a decision.
+ */
+function decisionsWithRows(record: NativeGameRecord, kept: NativeKept): NativeGameRecord["decisions"] {
+  const decisions: NativeGameRecord["decisions"] = [];
+  for (const player of ["p1", "p2"] as const) {
+    const submitted = new Set(record.choices.filter((choice) => choice.player === player).map((choice) => choice.request_seq));
+    for (const [request_seq, rows] of [...(kept[player] ?? [])].filter(([seq]) => submitted.has(seq)).sort(([a], [b]) => a - b)) {
+      // No tensor is recorded here (the audit's encoder is not wired to this process): a tensor audit of these decisions fails closed.
+      decisions.push({ player, request_seq, rows: rows as unknown as Json, tensor_sha256: "" });
+    }
+  }
+  return decisions;
 }
 
 /** The native seam writes into the generation's own episodes directory, whether or not it routes a game. */
@@ -1036,20 +1083,22 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   };
   const forfeited = new Map<number, NativeForfeit>();
   async function* seen(): AsyncGenerator<NativeGameRecord> {
-    for await (const record of native.play(plan, nativeTools(options))) {
+    const tools = nativeTools(options);
+    for await (const record of native.play(plan, tools)) {
       if (!byGame.has(record.plan_index) || finished.has(record.plan_index) || forfeited.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
+      const rows = tools.finish(record.plan_index);
       // A forfeit has no Episode: it is a scored loss with its cause, and never reaches the Episode writer.
       if ("loser" in record) {
         forfeited.set(record.plan_index, record);
         continue;
       }
       finished.set(record.plan_index, record);
-      yield record;
+      yield Object.keys(rows).length === 0 ? record : { ...record, decisions: [...record.decisions, ...decisionsWithRows(record, rows)] };
     }
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
     if (finished.size + forfeited.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size} of the ${plan.length} games it was given`);
   }
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
   const played = result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
