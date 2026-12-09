@@ -440,7 +440,7 @@ impl<'a> Arrays<'a> {
         unique(threats, |a, b| {
             (a.own, a.mega, a.foe, a.name) == (b.own, b.mega, b.foe, b.name)
         })?;
-        unique(outcomes, |a, b| a.same_branch(b))?;
+        unique(outcomes, OutcomeRow::same_branch)?;
         let mut locations = 0_u16;
         for row in features.rows {
             locations |= location_bit(row.target);

@@ -131,7 +131,7 @@ fn int(value: usize) -> Res<i64> {
     i64::try_from(value).map_err(|_| Fail::Crash)
 }
 
-impl<'a> Encoder<'a> {
+impl Encoder<'_> {
     /// `Encoder._rows`: the query's `candidate_features` when the configuration reads a feature set, else `None`.
     /// The query must carry exactly the set the configuration names (the set and its hash); rows under a
     /// configuration without the option, or none under one with it, are refused: nothing is read of rows the
