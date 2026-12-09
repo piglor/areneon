@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
@@ -44,6 +44,19 @@ export function defaultProbeBackend(engine: Engine, config: TrainingRunConfig): 
   if (problem !== null) throw new NativeRunError(`the native probe binary ${problem}`);
   const configs = harnessConfigs(engine);
   return nativeProbeBackend(engine, { config: configs.oracle, snapshot: configs.snapshot, command: { bin, dex: `${need("ARENEON_NINJASK_DATA")}/format/${config.format_id}.json` }, backend_commit: PINNED_NINJASK_COMMIT });
+}
+
+/**
+ * What is wrong with a probe ledger file's text for the live native probe (the pinned fork commit, the backend format, the pinned engine's commit and, when
+ * named, the admission hash), as a rule sentence, or null when the runner would accept it. The harness arm `mb` asks it before it starts anything.
+ */
+export function probeLedgerProblem(text: string, admissionHash: string | null): string | null {
+  try {
+    readProbeLedger(text, loadEngine(process.env.SHOWDOWN_DIR || undefined), { backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT }, admissionHash === null ? {} : { admission_hash: admissionHash });
+    return null;
+  } catch (error) {
+    return (error as Error).message.split("\n")[0] as string;
+  }
 }
 
 /** What a router's generation shares out, as one log line (integers and rule words only; the top reasons, never a query, a team or a seed). */

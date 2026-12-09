@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { PINNED_NINJASK_COMMIT, readThroughputRecord, type ThroughputRecord, throughputRecordHash } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "../native-build-record.ts";
+import { probeLedgerProblem } from "../native-run.ts";
 import { type ArmSpec, commandArm } from "./arms.ts";
 import { UsageError } from "./errors.ts";
 import { checkStart, GIB_KIB, type Mode, ownLineage, thresholdsFor } from "./guard.ts";
@@ -169,8 +170,9 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
 function probeSetup(values: Values, configPath: string, dataDir: string): { ledger: string; admissionHash: string | null; bin: string } {
   const ledger = values["native-probe-ledger"];
   if (ledger === undefined || ledger === "") throw new UsageError("--native-probe-ledger is required for --arm mb");
+  let ledgerText: string;
   try {
-    readFileSync(ledger);
+    ledgerText = readFileSync(ledger, "utf8");
   } catch {
     throw new UsageError("the native probe ledger file cannot be read");
   }
@@ -182,12 +184,16 @@ function probeSetup(values: Values, configPath: string, dataDir: string): { ledg
   // the layout `make ninjask` and the native-module artifact leave: <root>/target/release/ninjask-probe beside <root>/build.json
   const problem = buildRecordProblem(dirname(dirname(dirname(resolve(bin)))), PINNED_NINJASK_COMMIT);
   if (problem !== null) throw new UsageError(`the native probe binary ${problem}`);
-  let config: { model?: { encoder?: { options?: { candidate_features?: unknown } } } };
+  let config: { format_id?: unknown; model?: { encoder?: { options?: { candidate_features?: unknown } } } };
   try {
     config = JSON.parse(readFileSync(configPath, "utf8")) as typeof config;
   } catch {
     throw new UsageError("cannot read the run config");
   }
+  // the ledger is read as the runner reads it, so a malformed, foreign or hash-mismatched one is refused here and not inside the play
+  const ledgerProblem = probeLedgerProblem(ledgerText, admissionHash);
+  if (ledgerProblem !== null) throw new UsageError(`the native probe ledger is refused: ${ledgerProblem}`);
+  if (typeof config.format_id !== "string" || !existsSync(join(dataDir, "format", `${config.format_id}.json`))) throw new UsageError("the native data directory has no format/<format_id>.json for the run config's format");
   if (config.model?.encoder?.options?.candidate_features === undefined) throw new UsageError("--arm mb measures the candidate features path: the run config names no candidate feature set in model.encoder.options");
   return { ledger: resolve(ledger), admissionHash, bin: resolve(bin) };
 }
@@ -235,8 +241,16 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma" | "mb", runId: s
 }
 
 /** The native probe share of each run that left one, by run id. */
-const sharesOf = (outDir: string, records: readonly ThroughputRecord[]): Map<string, NativeProbeShare> =>
-  new Map(records.flatMap((record) => { const share = readNativeProbe(join(outDir, record.run_id)); return share === null ? [] : [[record.run_id, share] as const]; }));
+const sharesOf = (outDir: string, records: readonly ThroughputRecord[], io: CliIo): Map<string, NativeProbeShare> =>
+  new Map(records.flatMap((record) => {
+    try {
+      const share = readNativeProbe(join(outDir, record.run_id));
+      return share === null ? [] : [[record.run_id, share] as const];
+    } catch (error) {
+      io.err(`${record.run_id}: ${(error as Error).message}: the run has no native probe share`);
+      return [];
+    }
+  }));
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
@@ -290,7 +304,7 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
           if (!(error instanceof ConditionsNotMet)) throw error;
           io.err(`${id}: attempt ${attempt}: ${error.message}`);
           if (attempt > (waitMinutes * 60_000) / RETRY_MS) {
-            io.out(renderComparison(records, sharesOf(outDir, records)));
+            io.out(renderComparison(records, sharesOf(outDir, records, io)));
             return 3;
           }
           await deps.sleep(RETRY_MS);
@@ -305,11 +319,11 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
       if (result.collectError !== null) io.err(`${id}: the arm's report could not be read: ${result.collectError}`);
       if (result.interrupted) {
         io.err("interrupted: the runs after it were not started");
-        io.out(renderComparison(records, sharesOf(outDir, records)));
+        io.out(renderComparison(records, sharesOf(outDir, records, io)));
         return 130;
       }
     }
-    io.out(renderComparison(records, sharesOf(outDir, records)));
+    io.out(renderComparison(records, sharesOf(outDir, records, io)));
     return code;
   } finally {
     // the standing of the native arms is as big as the ledger: it is the harness's scratch file, not a result

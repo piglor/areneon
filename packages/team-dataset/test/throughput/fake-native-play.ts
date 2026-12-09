@@ -50,6 +50,7 @@ if (isNative) {
 if (values["native-probe-ledger"] !== undefined) {
   // what the probe router logs once per generation (`probeStatsLine`), and what the game process was given, for the test to read back
   if (process.env.FAKE_NO_PROBE_LINE === undefined) console.error(`native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: { damage: 400 }, by_reason: {}, frames: 12, restarts: 1 })}`);
+  if (process.env.FAKE_CORRUPT_SHARE !== undefined) writeFileSync(join(out, "..", "native-probe.json"), "{}");
   writeFileSync(join(out, "probe-env.json"), JSON.stringify({ bin: process.env.ARENEON_NINJASK_PROBE, data: process.env.ARENEON_NINJASK_DATA, ledger: values["native-probe-ledger"], hash: values["native-probe-admission-hash"] ?? null }));
 }
 console.log(JSON.stringify({ generation: 1, run_config_hash: sample.run_config_hash, training_set_hash: "d".repeat(64), examples: 122 }));

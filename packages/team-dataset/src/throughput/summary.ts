@@ -101,7 +101,7 @@ export function renderComparison(records: readonly ThroughputRecord[], shares: R
   const lines = ["# Throughput comparison", "", ...table(["arm", "valid runs", "decisions per host-core-hour, median", "range", "decisions per wall-hour, median"], rows)];
   if (voids.length > 0) lines.push("", `void runs (left out of the medians): ${voids.join("; ")}.`);
   if (notes.length > 0) lines.push("", ...notes);
-  // The M-B arm's native probe share (median over its valid runs, the counts of the median run): only when a run left one, so every other summary is unchanged.
+  // The M-B arm's native probe share (per-column medians over its valid runs): only when a run left one, so every other summary is unchanged.
   const shared = [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([key, group]) => {
     const own = group.filter((record) => record.valid && shares.has(record.run_id)).map((record) => shares.get(record.run_id) as NativeProbeShare);
     const ppms = own.flatMap((share) => { const ppm = nativeShareOf(share); return ppm === null ? [] : [ppm]; });
