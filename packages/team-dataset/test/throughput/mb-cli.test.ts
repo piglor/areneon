@@ -60,7 +60,7 @@ async function cli(argv: string[], deps = fakeDeps({})) {
 describe("run --arm mb", () => {
   it("plays the Showdown loop and the native loop with probe routing in interleaved rounds, leaves the probe share beside the record and summarises it", async () => {
     const { out, base, root, repo } = project();
-    const hash = "d6ffc99c790bc094f0d4334e7cc3b346e4c2926a1b02c0e501d5bdd0a13f96ac"; // the committed ledger's admission_hash
+    const hash = (JSON.parse(readFileSync(LEDGER.replace(/\.jsonl$/, "-report.json"), "utf8")) as { admission_hash: string }).admission_hash; // the committed ledger's admission_hash, from its report
     const run = await cli([...base, "--native-probe-admission-hash", hash, "--keep-arm-output", "--repeats", "2"]);
     expect(run.err).toBe("");
     expect(run.code).toBe(0);
