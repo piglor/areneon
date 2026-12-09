@@ -238,13 +238,7 @@ fn foe_priority_row(value: &Value) -> Result<FoePriorityRow<'_>, String> {
     Ok(FoePriorityRow {
         foe: int(row, "foe", 1, 9)?,
         name: name(row, "move")?,
-        answer: answer(
-            row,
-            &["foe", "move"],
-            &["priority"],
-            &ALL_REASONS,
-            priority,
-        )?,
+        answer: answer(row, &["foe", "move"], &["priority"], &ALL_REASONS, priority)?,
     })
 }
 
@@ -286,7 +280,9 @@ fn outcome_row(value: &Value) -> Result<OutcomeRow<'_>, String> {
         assumed: flag(row, "assumed")?,
         answer: answer(
             row,
-            &["slot", "move", "target", "mega", "action", "foe_move", "assumed"],
+            &[
+                "slot", "move", "target", "mega", "action", "foe_move", "assumed",
+            ],
             &["precondition", "precondition_ppm", "hit_ppm", "success_ppm"],
             &DAMAGE_REASONS,
             success,
@@ -307,8 +303,13 @@ fn array<'v, T>(
     let list = value
         .as_array()
         .filter(|list| list.len() <= max)
-        .ok_or_else(|| format!("a candidate_features array {key} is not a list within its bound"))?;
-    list.iter().map(read).collect::<Result<Vec<_>, _>>().map(Some)
+        .ok_or_else(|| {
+            format!("a candidate_features array {key} is not a list within its bound")
+        })?;
+    list.iter()
+        .map(read)
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// The `candidate_features` object of a `probe-outcome/1` query.
@@ -337,7 +338,9 @@ pub fn parse(value: &Value) -> Result<Parsed<'_>, String> {
     };
     let hash = text("feature_set_hash")?;
     if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err("candidate_features.feature_set_hash is not 64 lowercase hex digits".to_owned());
+        return Err(
+            "candidate_features.feature_set_hash is not 64 lowercase hex digits".to_owned(),
+        );
     }
     Ok(Parsed {
         feature_set: text("feature_set")?,
@@ -427,7 +430,10 @@ mod tests {
         assert_eq!(outcomes.len(), 2);
         assert_eq!(outcomes[0].foe_move, None);
         assert_eq!(outcomes[1].foe_move, Some("protect"));
-        assert_eq!(outcomes[1].answer, Answer::Unsupported(Reason::RandomEffect));
+        assert_eq!(
+            outcomes[1].answer,
+            Answer::Unsupported(Reason::RandomEffect)
+        );
     }
 
     #[test]

@@ -136,10 +136,7 @@ impl<'a> Encoder<'a> {
     /// The query must carry exactly the set the configuration names (the set and its hash); rows under a
     /// configuration without the option, or none under one with it, are refused: nothing is read of rows the
     /// checkpoint was not trained with, and nothing is filled in for rows it needs.
-    pub(super) fn feature_rows<'i>(
-        &self,
-        input: &Input<'i>,
-    ) -> Res<Option<&'i Features<'i>>> {
+    pub(super) fn feature_rows<'i>(&self, input: &Input<'i>) -> Res<Option<&'i Features<'i>>> {
         let Some(wanted) = self.config.options.candidate_features else {
             if input.features_sent {
                 return refuse(
@@ -165,7 +162,9 @@ impl<'a> Encoder<'a> {
             if !usize::try_from(row.target).is_ok_and(|target| target <= SLOTS) {
                 return refuse(
                     Class::Encoding,
-                    format_args!("a candidate_features row aims at a foe location the format lacks"),
+                    format_args!(
+                        "a candidate_features row aims at a foe location the format lacks"
+                    ),
                 );
             }
             if sent.rows.iter().take(at).any(|e| key_of(e) == key_of(row)) {
@@ -206,7 +205,9 @@ impl<'a> Encoder<'a> {
             let Some(place) = place else {
                 return refuse(
                     Class::Encoding,
-                    format_args!("a candidate_features row aims at a foe location the format lacks"),
+                    format_args!(
+                        "a candidate_features row aims at a foe location the format lacks"
+                    ),
                 );
             };
             if !row.mega {
@@ -240,10 +241,7 @@ impl<'a> Encoder<'a> {
             let own = own_token(asked, row.own)?;
             let foe = foe_token(input, row.foe)?;
             let name = lookup("move", self.vocab.moves, row.name)?;
-            let idx = out
-                .thr_idx
-                .get_mut(at * 3..at * 3 + 3)
-                .ok_or(Fail::Crash)?;
+            let idx = out.thr_idx.get_mut(at * 3..at * 3 + 3).ok_or(Fail::Crash)?;
             fill(idx, [own, foe, i64::from(row.mega)]);
             let cat = out
                 .thr_cat
@@ -417,9 +415,8 @@ impl<'a> Encoder<'a> {
         let block = probe.arrays.block(key)?;
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let alive = !own.roster.get(actor).ok_or(Fail::Crash)?.fainted;
-        let wanted = alive
-            && probe.arrays.locations != 0
-            && (target <= 0 || probe.arrays.names(target));
+        let wanted =
+            alive && probe.arrays.locations != 0 && (target <= 0 || probe.arrays.names(target));
         let Some(block) = block else {
             if wanted {
                 return refuse(
@@ -442,7 +439,9 @@ impl<'a> Encoder<'a> {
         };
         let cats = cat.get_mut(at..at + OUTCOME_CATS).ok_or(Fail::Crash)?;
         let first = NUMBERS * SLOTS + 1;
-        let nums = num.get_mut(first..first + OUTCOME_NUMS).ok_or(Fail::Crash)?;
+        let nums = num
+            .get_mut(first..first + OUTCOME_NUMS)
+            .ok_or(Fail::Crash)?;
         features::outcome_columns(
             probe.arrays.outcomes,
             &block,

@@ -13,9 +13,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use areneon_observe_core::encoder::features::{
-    self, MAX_FOE_PRIORITIES, MAX_THREATS, Reason,
-};
+use areneon_observe_core::encoder::features::{self, MAX_FOE_PRIORITIES, MAX_THREATS, Reason};
 use areneon_observe_core::encoder::{
     self, BadConfig, Candidate, Chart, Config, Encoder, Fail, FeatureSet, Input, Layout,
     MAX_CANDIDATES, MAX_ROWS, Out, Request, SLOTS,
@@ -526,7 +524,11 @@ const DAMAGE_NUMBERS: [&str; 5] = ["mean", "max", "min", "ohko_known", "ohko"];
 /// `"computed"` and `unsupported:<reason>` for each of `reasons` (`KINDS_OUTCOME` and its siblings).
 fn kinds(reasons: &[Reason]) -> Vec<String> {
     let mut out = vec!["computed".to_owned()];
-    out.extend(reasons.iter().map(|r| format!("unsupported:{}", reason_name(*r))));
+    out.extend(
+        reasons
+            .iter()
+            .map(|r| format!("unsupported:{}", reason_name(*r))),
+    );
     out
 }
 
@@ -1316,9 +1318,21 @@ impl<'a> Session<'a> {
         let team_tok_data = buffers.team_tok.get(..n * picks).unwrap_or(&[]);
         let field_cat_data = buffers.field_cat.as_slice();
         let mut found: Vec<(&str, Vec<usize>, Data<'_>)> = vec![
-            ("cand_cat", vec![n, SLOTS, cand_cat], Data::I64(cand_cat_data)),
-            ("cand_tok", vec![n, SLOTS, cand_tok], Data::I64(cand_tok_data)),
-            ("field_cat", vec![layout.field_cat], Data::I64(field_cat_data)),
+            (
+                "cand_cat",
+                vec![n, SLOTS, cand_cat],
+                Data::I64(cand_cat_data),
+            ),
+            (
+                "cand_tok",
+                vec![n, SLOTS, cand_tok],
+                Data::I64(cand_tok_data),
+            ),
+            (
+                "field_cat",
+                vec![layout.field_cat],
+                Data::I64(field_cat_data),
+            ),
             ("field_num", vec![field_w], Data::F32(field_num_data)),
             ("mon_cat", vec![rows, cat_w], Data::I64(mon_cat_data)),
             ("mon_num", vec![rows, num_w], Data::F32(mon_num_data)),
@@ -1368,22 +1382,12 @@ impl<'a> Session<'a> {
                 (
                     "foe_cat",
                     vec![foes, layout.foe_cat],
-                    Data::I64(
-                        buffers
-                            .foe_cat
-                            .get(..foes * layout.foe_cat)
-                            .unwrap_or(&[]),
-                    ),
+                    Data::I64(buffers.foe_cat.get(..foes * layout.foe_cat).unwrap_or(&[])),
                 ),
                 (
                     "foe_num",
                     vec![foes, layout.foe_num],
-                    Data::F32(
-                        buffers
-                            .foe_num
-                            .get(..foes * layout.foe_num)
-                            .unwrap_or(&[]),
-                    ),
+                    Data::F32(buffers.foe_num.get(..foes * layout.foe_num).unwrap_or(&[])),
                 ),
             ]);
         }
@@ -1685,7 +1689,10 @@ pub fn case_queries(doc: &Value) -> Result<Vec<OwnedQuery>, String> {
                 log: lines_of(q.get("log").ok_or("no log")?)?,
                 candidates: pair_candidates(q.get("candidates").ok_or("no candidates")?)?,
                 features_sent: sent(q, "candidate_features"),
-                features: q.get("candidate_features").filter(|v| !v.is_null()).cloned(),
+                features: q
+                    .get("candidate_features")
+                    .filter(|v| !v.is_null())
+                    .cloned(),
                 sheet_sent: sent(q, "opponent_sheet"),
             })
         })

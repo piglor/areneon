@@ -673,12 +673,12 @@ pub fn outcome_columns(
     }
     let shares = computed.as_slice();
     let (mean, least, known) = pool(shares);
-    put(cats, place * POOLED_CATS, pooled_kind(rows_of(outcomes, block))?)?;
     put(
         cats,
-        place * POOLED_CATS + 1,
-        pooled_precondition(shares),
+        place * POOLED_CATS,
+        pooled_kind(rows_of(outcomes, block))?,
     )?;
+    put(cats, place * POOLED_CATS + 1, pooled_precondition(shares))?;
     put_num(nums, place * POOLED, mean)?;
     put_num(nums, place * POOLED + 1, least)?;
     put_num(nums, place * POOLED + 2, known)?;

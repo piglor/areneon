@@ -931,7 +931,8 @@ impl<'a> Encoder<'a> {
         for active in request.targets {
             let mut list = FixedVec::new();
             for target in *active {
-                let hits = target.is_some_and(|kind| features::FOE_SPREAD_TARGET_TYPES.contains(&kind));
+                let hits =
+                    target.is_some_and(|kind| features::FOE_SPREAD_TARGET_TYPES.contains(&kind));
                 list.push(Field::Moves, hits)
                     .map_err(|_| Fail::Cap(Field::Moves))?;
             }
@@ -1350,11 +1351,7 @@ impl<'a> Encoder<'a> {
                     .get(..threats * self.layout.thr_num)
                     .unwrap_or(&[]),
             )
-            && finite(
-                out.foe_num
-                    .get(..foes * self.layout.foe_num)
-                    .unwrap_or(&[]),
-            );
+            && finite(out.foe_num.get(..foes * self.layout.foe_num).unwrap_or(&[]));
         if !ok {
             return refuse(Class::Encoding, format_args!("{NOT_FINITE}"));
         }
