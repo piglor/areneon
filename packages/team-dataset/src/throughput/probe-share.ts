@@ -1,5 +1,5 @@
 // What the M-B arm (`--arm mb`, #1539) leaves beside the harness record: how much of the policy's feature queries the native probe answered.
-// The source is the one `native probe: {...}` line a native generation with the ledger router writes to stderr (`probeStatsLine` in `native-run.ts`);
+// The source is the one `native probe: {...}` line a native generation with the ledger router writes to stderr (`probeStatsLine`, the native generation runner);
 // the arm's `arm.err` is read once the arm has ended and the counts are kept as `native-probe.json` (operational, like `loop-play.json`: the record
 // contract and every hashed record are unchanged). The share is `native / distinct`, in ppm.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
