@@ -187,8 +187,6 @@ export interface RowsEquality {
   refused: number;
   /** The decisions whose rows or `feature_set_hash` differ between the two builds (ids: `<battle>:<player>:<line index>`). */
   differing: string[];
-  /** Decisions in which a path met a probe refusal (a `MechanicsProbeError` of a query): their rows are left out of the comparison, see `rowsEquality`. */
-  refusals: number;
   /** For each differing decision, the first query the two builds answered differently (kind, then the two outcomes, truncated). */
   detail: string[];
   /** The digest of every decision's rows, reference first (JCS), so a run states what it compared. */
@@ -207,12 +205,10 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
   // The reference is the builder's own production path: the wave's batch of the pinned probe (`batchRunnerOf`).
   const pinnedBatch = batchRunnerOf(h.engine, h.configs.sets[featureSet]).batch;
   const { batch, counts } = nativeBatchRunnerOf(h.engine, h.configs.sets[featureSet], h.native);
-  let met = false;
   let trace: string[] = [];
   const show = (settled: Settled): string => JSON.stringify(settled.ok ? settled.result.kind === "computed" ? settled.result.answer : settled.result : String(settled.error)).slice(0, 400);
   const viaReference = (query: ParsedMechanicsQuery): MechanicsResult => {
     const settled = pinnedBatch([query])[0] as Settled;
-    if (!settled.ok) met = true;
     trace.push(`${query.query.kind} ${show(settled)}`);
     if (!settled.ok) throw settled.error;
     return settled.result;
@@ -220,12 +216,11 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
   let nativeTrace: string[] = [];
   const viaNative = (query: ParsedMechanicsQuery): MechanicsResult => {
     const settled = batch([query])[0] as Settled;
-    if (!settled.ok) met = true;
     nativeTrace.push(`${query.query.kind} ${show(settled)}`);
     if (!settled.ok) throw settled.error;
     return settled.result;
   };
-  const out: RowsEquality = { decisions: 0, refused: 0, differing: [], refusals: 0, detail: [], rows_digest: "", native_digest: "", routed: counts, ms: { reference: 0, native: 0 } };
+  const out: RowsEquality = { decisions: 0, refused: 0, differing: [], detail: [], rows_digest: "", native_digest: "", routed: counts, ms: { reference: 0, native: 0 } };
   const refDigests: string[] = [];
   const natDigests: string[] = [];
   for (const battle of corpusBattles(corpus.dir, limit)) {
@@ -250,25 +245,16 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
             return { digest: "refused", refused: true, ms: performance.now() - t0 };
           }
         };
-        // The pinned probe's answer to a query can depend on whether an earlier query of the same sets ran its full path in this
-        // process (found by this test, #1535: a cold first run of a Mirror Coat or Mega-declared outcome query refuses where the
-        // warm one answers). Each decision is built once to warm both paths and the second builds are compared.
-        build(createFeatureMemo(), viaReference);
-        build(createFeatureMemo(), viaNative);
         trace = [];
         nativeTrace = [];
-        met = false;
         const a = build(refMemo, viaReference);
         const b = build(natMemo, viaNative);
         out.decisions += 1;
         out.ms.reference += a.ms;
         out.ms.native += b.ms;
         if (a.refused) out.refused += 1;
-        if (met) {
-          // The pinned probe's refusals ("the action needs more than a move and a Mega Evolution") depend on which queries ran
-          // through it before in the process (found here, #1535): a decision that met one is not comparable across call orders.
-          out.refusals += 1;
-        } else if (a.digest !== b.digest) {
+        // The queries the builder asked are part of the comparison: they must not depend on the route that answered (#1612).
+        if (a.digest !== b.digest || trace.join("\n") !== nativeTrace.join("\n")) {
           out.differing.push(`${battle.id}:${player}:${i}`);
           // The first query whose answer differs, else the first query only one side asked (one trace is a prefix of
           // the other); none when both asked the same queries with the same answers and the digests still differ, which
@@ -277,10 +263,8 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
           const at = first >= 0 || trace.length === nativeTrace.length ? first : Math.min(trace.length, nativeTrace.length);
           out.detail.push(at >= 0 ? `${at}: ${trace[at] ?? "-"} ||| ${nativeTrace[at] ?? "-"}` : `no query differs (${trace.length} queries): state carried from an earlier decision`);
         }
-        if (!met) {
-          refDigests.push(a.digest);
-          natDigests.push(b.digest);
-        }
+        refDigests.push(a.digest);
+        natDigests.push(b.digest);
       });
     }
   }
