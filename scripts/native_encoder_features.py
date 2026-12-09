@@ -188,6 +188,8 @@ def synthesize(  # noqa: PLR0912, PLR0915
     for candidate in query["candidates"]:
         parsed = parse_choice(candidate["choice"])
         for slot, action in enumerate(parsed.slots):
+            if action.index is None:
+                continue
             if action.kind == "move":
                 mega = action.event == "mega"
                 parts.add((slot, action.index, action.target, mega))
@@ -263,17 +265,17 @@ def synthesize(  # noqa: PLR0912, PLR0915
         location = target if target is not None and target > 0 else alive[0]
         names = foe_moves[location][:4] or [ASSUMED]
         key = (slot, index, target or 0, mega)
-        for action, foe_move in [("switch", None), *(("move", name) for name in names)]:
+        for kind, foe_move in [("switch", None), *(("move", name) for name in names)]:
             outcomes.append(
                 {
                     "slot": slot,
                     "move": index,
                     "target": target or 0,
                     "mega": mega,
-                    "action": action,
+                    "action": kind,
                     "foe_move": foe_move,
                     "assumed": not foe_moves[location] and foe_move is not None,
-                    **_outcome((*key, action, foe_move)),
+                    **_outcome((*key, kind, foe_move)),
                 }
             )
     features["rows"] = [rows[k] for k in sorted(rows, key=lambda k: (k[0], k[1], k[2], k[3]))]

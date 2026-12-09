@@ -172,12 +172,19 @@ fn mismatches(jobs: &Jobs, want: &Digests) -> Vec<String> {
     let mut keys: Vec<&String> = jobs.iter().map(|(key, _)| key).collect();
     keys.sort();
     let wanted: Vec<&String> = want.keys().collect();
-    assert_eq!(keys, wanted, "the jobs of the gate are the fixtures' entries");
+    assert_eq!(
+        keys, wanted,
+        "the jobs of the gate are the fixtures' entries"
+    );
     let mut found = Vec::new();
     for (key, got) in jobs {
         let reference = &want[key];
         if got.len() != reference.len() {
-            found.push(format!("{key}: {} records, the reference has {}", got.len(), reference.len()));
+            found.push(format!(
+                "{key}: {} records, the reference has {}",
+                got.len(),
+                reference.len()
+            ));
         }
         for (rust, (index, hash)) in got.iter().zip(reference) {
             if i64::try_from(rust.index).ok() != Some(*index) || &digest(rust) != hash {
@@ -200,7 +207,12 @@ fn sets() -> Vec<(String, Value)> {
     assert_eq!(stems, FEATURE_SETS, "the feature sets of the gate");
     stems
         .iter()
-        .map(|stem| ((*stem).to_owned(), read(&format!("{GATE}/features/{stem}.json"))))
+        .map(|stem| {
+            (
+                (*stem).to_owned(),
+                read(&format!("{GATE}/features/{stem}.json")),
+            )
+        })
         .collect()
 }
 
@@ -226,7 +238,11 @@ fn a_feature_set_has_the_references_identity() {
             .map(|w| usize::try_from(w.as_u64().unwrap()).unwrap())
             .collect();
         assert_eq!(widths.to_vec(), want, "{name}");
-        assert_eq!(set["encoder_version"], data.version_of(&config).unwrap(), "{name}");
+        assert_eq!(
+            set["encoder_version"],
+            data.version_of(&config).unwrap(),
+            "{name}"
+        );
     }
 }
 
@@ -267,7 +283,11 @@ fn every_feature_set_equals_the_reference_on_every_job() {
         );
     }
     let shown: Vec<&String> = found.iter().take(3).collect();
-    assert!(found.is_empty(), "{} mismatches, first: {shown:#?}", found.len());
+    assert!(
+        found.is_empty(),
+        "{} mismatches, first: {shown:#?}",
+        found.len()
+    );
     assert!(compared > 20000, "{compared} records compared");
 }
 
@@ -301,7 +321,8 @@ fn the_rows_are_read_only_under_the_option() {
     let case = read(&format!("{GATE}/features/cases/the-synthesized-rows.json"));
     let queries = case_queries(&case).unwrap();
     let (_, set) = sets().remove(0);
-    let with = EncoderData::load(&root(), config_with(harness(), &set["options"]).unwrap()).unwrap();
+    let with =
+        EncoderData::load(&root(), config_with(harness(), &set["options"]).unwrap()).unwrap();
     let records = queries_records(&with, &queries, Mode::default()).unwrap();
     assert!(records[0].jcs.contains("\"value\""), "{}", records[0].jcs);
     let without = EncoderData::load(&root(), harness()).unwrap();

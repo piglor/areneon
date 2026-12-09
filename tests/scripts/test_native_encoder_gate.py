@@ -16,8 +16,8 @@ from scripts import native_encoder_features as features
 from scripts import native_encoder_gate as gate
 from scripts import native_encoder_subset as subset
 from scripts import native_reducer_gate as reducer_gate
-from scripts.native_encoder_features import HASH, SET
-from scripts.native_encoder_options import PORTED_SETS, config_with, widths_of
+from scripts.native_encoder_features import SET
+from scripts.native_encoder_options import HASH, PORTED_SETS, config_with, widths_of
 from scripts.native_encoder_subset import HARNESS_CONFIG, feature_shape_ok
 
 # The SHA-256 of expected.json as step A3a wrote it: A3b leaves the option-less rows alone.
