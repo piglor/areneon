@@ -23,6 +23,7 @@ import {
   type Standing,
 } from "@areneon/native-engine-bridge";
 import {
+  compareSidecarRows,
   type GenerationOptions,
   type GenerationResult,
   type NativeAttemptResult,
@@ -37,6 +38,7 @@ import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
+import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 
 export type AuditMode = "full" | "sampled" | "off";
 
@@ -69,6 +71,8 @@ export interface NativeGenerationInput {
   route?: (plan: readonly { game: number }[], standing: Standing) => ReadonlySet<number>;
   entities?: (entry: { game: number; teams: { p1: number; p2: number } }) => string[];
   shadow?: GenerationPorts["shadow"];
+  /** Called with what each attempt's probe-rows shadow saw, as it is seen (the runner's operational stats line sums them, also for an aborted generation). */
+  on_probe_rows?: (seen: ProbeRowsSeen) => void;
 }
 
 export interface NativeSummary {
@@ -84,6 +88,8 @@ export interface NativeSummary {
   /** The ledger in force after this generation, as a delta from the root (null when it is the root): a resume rebuilds the standing from it. */
   ledger_delta: LedgerDelta | null;
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
+  /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
+  probe_rows: ProbeRowsSeen[];
   shadow: { attempt: number; battles: number; steps: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
 
@@ -109,6 +115,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number } }>();
   const seen: { report: ShadowReport | null } = { report: null };
   const shadowSeen: NativeSummary["shadow"] = [];
+  const rowsSeen: ProbeRowsSeen[] = [];
   const noted = (report: ShadowReport | null): ShadowReport | null => {
     if (report !== null) shadowSeen.push({ attempt: report.attempt, battles: report.battles, steps: report.steps, differences: report.differences.map((d) => ({ battle_id: d.battle_id, kind: d.kind, seat: (d as { seat?: string | null }).seat ?? null, step: d.step, where: String((d as { where?: unknown }).where ?? "") })) });
     return report;
@@ -124,6 +131,17 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });
 
+  /** The probe-rows shadow of an attempt, in this process: the sampled native games' Episodes against the pinned probe's rows. */
+  const rowsShadow = async (attempt: number, dir: string, playedIds: readonly string[], written: NativeAttemptResult): Promise<ProbeRowsSeen> => {
+    const idOfGame = new Map(plan.map((e) => [e.game, backend.id(e)]));
+    const sampled = new Set(rowsShadowSample(playedIds));
+    const episodes = written.games.filter((g) => sampled.has(idOfGame.get(g.plan_index) as string)).flatMap((g) => g.stored.filter((ref) => ref.behaviour_policy_id === options.policy_id || ref.behaviour_policy_id === input.routed_policy_id).map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) })));
+    const compared = await compareSidecarRows({ engine: options.engine, configs: options.features as NonNullable<typeof options.features>, known_synthetic: pool.known_synthetic }, episodes, join(dir, "features"));
+    const seen: ProbeRowsSeen = { attempt, games: sampled.size, ...compared };
+    rowsSeen.push(seen);
+    input.on_probe_rows?.(seen);
+    return seen;
+  };
   const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
   const ports: GenerationPorts = {
     now: input.now,
@@ -135,6 +153,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: entitiesOf(e) }));
       let digestMs = 0;
       let checked = 0;
+      const kept: { written?: NativeAttemptResult } = {};
       const digest = audit.digest;
       const native = {
         route: () => routed,
@@ -155,8 +174,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
                 ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}),
               },
             }),
-        on_written: (written: NativeAttemptResult) => {
-          checked = written.audit.checked;
+        on_written: (result: NativeAttemptResult) => {
+          kept.written = result;
+          checked = result.audit.checked;
         },
       };
       let result: GenerationResult;
@@ -169,6 +189,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       }
       // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
       const shadowed = natives.filter((g) => backend.has(g.id));
+      if (options.features !== undefined && kept.written !== undefined) {
+        const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
+        // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
+        if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true };
+      }
       state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) } });
       return attemptPlay(shadowed);
     },
@@ -190,7 +215,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     try {
       return await runGeneration(input.standing, generation, ports, { ...(input.max_attempts === undefined ? {} : { max_attempts: input.max_attempts }), ...(input.last_committed === undefined ? {} : { last_committed: input.last_committed }) });
     } catch (error) {
-      throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents, input.root_ledger ?? input.standing.ledger, shadowSeen) : error;
+      throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents, input.root_ledger ?? input.standing.ledger, shadowSeen, rowsSeen) : error;
     }
   })();
   // Every attempt that can commit has played (the canary return is never a committed attempt), so its result is there.
@@ -230,6 +255,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       native: counts,
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
       shadow: shadowSeen,
+      probe_rows: rowsSeen,
     },
   };
 }
@@ -246,6 +272,7 @@ export interface NativeAbortSummary {
   discard_failed: boolean;
   ledger_delta: LedgerDelta | null;
   shadow: NativeSummary["shadow"];
+  probe_rows: ProbeRowsSeen[];
 }
 
 /** A generation that did not commit, with the standing it left: its events must outlive it (a canary halt especially). */
@@ -253,9 +280,9 @@ export class NativeGenerationAborted extends Error {
   override name = "NativeGenerationAborted";
   readonly summary: NativeAbortSummary;
   readonly standing: Standing;
-  constructor(abort: GenerationAbort, startEvents: number, root: BackendAdmission, shadow: NativeSummary["shadow"]) {
+  constructor(abort: GenerationAbort, startEvents: number, root: BackendAdmission, shadow: NativeSummary["shadow"], probe_rows: ProbeRowsSeen[] = []) {
     super(abort.message, { cause: abort });
     this.standing = abort.standing;
-    this.summary = { aborted: true, message: abort.message, committed_attempt: null, attempts: [...abort.attempts], events: abort.standing.events.slice(startEvents) as BackendEvent[], discard_failed: abort.discard_failed, ledger_delta: ledgerDelta(root, abort.standing.ledger), shadow };
+    this.summary = { aborted: true, message: abort.message, committed_attempt: null, attempts: [...abort.attempts], events: abort.standing.events.slice(startEvents) as BackendEvent[], discard_failed: abort.discard_failed, ledger_delta: ledgerDelta(root, abort.standing.ledger), shadow, probe_rows };
   }
 }

@@ -19,6 +19,7 @@ import { harnessConfigs } from "./differential-mechanics.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
+import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { nativeHost } from "./native-host.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -59,11 +60,22 @@ export function probeLedgerProblem(text: string, admissionHash: string | null): 
   }
 }
 
+/** The probe-rows shadow's counts over a process's attempts (M-B PD): the native games sampled, their Episodes, those with no usable sidecar, the rows compared, the differing Episodes and the time it took. Integers. */
+export interface RowsShadowTotals {
+  games: number;
+  episodes: number;
+  without_sidecar: number;
+  rows: number;
+  differences: number;
+  ms: number;
+}
+const noRowsShadow = (): RowsShadowTotals => ({ games: 0, episodes: 0, without_sidecar: 0, rows: 0, differences: 0, ms: 0 });
+
 /** What a router's generation shares out, as one log line (integers and rule words only; the top reasons, never a query, a team or a seed). */
-export function probeStatsLine(route: NativeProbeRoute): string {
+export function probeStatsLine(route: NativeProbeRoute, rows: RowsShadowTotals = noRowsShadow()): string {
   const { by_kind, by_reason, ...counts } = { ...route.drain(), frames: route.summary().frames, restarts: route.summary().restarts };
   const top = Object.entries(by_reason).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).slice(0, 10);
-  return `native probe: ${JSON.stringify({ ...counts, by_kind, by_reason: Object.fromEntries(top) })}`;
+  return `native probe: ${JSON.stringify({ ...counts, by_kind, by_reason: Object.fromEntries(top), rows_shadow: rows })}`;
 }
 
 /**
@@ -84,21 +96,30 @@ export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOp
   }
   const native = (ports.probe_backend ?? defaultProbeBackend)(context.engine, context.config);
   let route: NativeProbeRoute | undefined;
+  const totals = noRowsShadow();
+  const onRows = (seen: ProbeRowsSeen): void => {
+    totals.games += seen.games;
+    totals.episodes += seen.episodes;
+    totals.without_sidecar += seen.without_sidecar;
+    totals.rows += seen.rows;
+    totals.differences += seen.differences.length;
+    totals.ms += seen.ms;
+  };
   try {
     const ledger = readProbeLedger(text, context.engine, native, context.native_probe.admission_hash === undefined ? {} : { admission_hash: context.native_probe.admission_hash });
     route = nativeProbeRoute({ native, ledger });
-    return await playGeneration(context, route.probe_batch);
+    return await playGeneration(context, route.probe_batch, onRows);
   } finally {
     // The share is logged even for a failed generation, and the native child never outlives it.
     try {
-      if (route !== undefined) (ports.log ?? ((line) => void process.stderr.write(`${line}\n`)))(probeStatsLine(route));
+      if (route !== undefined) (ports.log ?? ((line) => void process.stderr.write(`${line}\n`)))(probeStatsLine(route, totals));
     } finally {
       native.close();
     }
   }
 };
 
-async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"]): ReturnType<NativeGenerationRunner> {
+async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
@@ -140,6 +161,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       writers: state.writers ?? 2,
       now: nowSeconds,
       last_committed: state.last_committed,
+      ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: ran.summary };
   } finally {
