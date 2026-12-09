@@ -333,6 +333,7 @@ export async function runGenerationCli(
     console.error(`play-generation: ${error.message}`);
     return 1;
   }
+  if (nativeProbe !== undefined && features === undefined) throw new UsageError("--native-probe-ledger needs a candidate feature set in the run config: without one the generation asks no probe query");
   // The opponent sheet source the config names (none: nothing below changes), set up likewise.
   let sheet: ReturnType<typeof sheetSetup>;
   try {
@@ -439,7 +440,6 @@ export async function runGenerationCli(
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
-      if (nativeProbe !== undefined && features === undefined) throw new UsageError("--native-probe-ledger needs a candidate feature set in the run config: without one the generation asks no probe query");
       const summaryPath = values["native-summary"];
       const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.

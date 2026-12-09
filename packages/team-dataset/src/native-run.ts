@@ -8,12 +8,13 @@
 // the campaign set them). The tensor audit's encoder runs in Python and is not wired to this process yet: the audit is off here, and the
 // summary says so (`tensor_audit.mode` "off"), until the batched loop (L5) records the digests the writers recompute.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
@@ -37,8 +38,12 @@ export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
 /** The native probe process of the pinned fork commit, named by ARENEON_NINJASK_PROBE and ARENEON_NINJASK_DATA (as the CI job and the campaign set them). It starts on its first query. */
 export function defaultProbeBackend(engine: Engine, config: TrainingRunConfig): NativeProbeBackend {
+  const bin = need("ARENEON_NINJASK_PROBE");
+  // The binary is held to its build record before anything can start it: `<root>/target/release/ninjask-probe`, `<root>/build.json` names the clean pinned fork commit.
+  const problem = buildRecordProblem(dirname(dirname(dirname(bin))), PINNED_NINJASK_COMMIT);
+  if (problem !== null) throw new NativeRunError(`the native probe binary ${problem}`);
   const configs = harnessConfigs(engine);
-  return nativeProbeBackend(engine, { config: configs.oracle, snapshot: configs.snapshot, command: { bin: need("ARENEON_NINJASK_PROBE"), dex: `${need("ARENEON_NINJASK_DATA")}/format/${config.format_id}.json` }, backend_commit: PINNED_NINJASK_COMMIT });
+  return nativeProbeBackend(engine, { config: configs.oracle, snapshot: configs.snapshot, command: { bin, dex: `${need("ARENEON_NINJASK_DATA")}/format/${config.format_id}.json` }, backend_commit: PINNED_NINJASK_COMMIT });
 }
 
 /** What a router's generation shares out, as one log line (integers and rule words only; the top reasons, never a query, a team or a seed). */
