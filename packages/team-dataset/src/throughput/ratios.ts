@@ -9,6 +9,7 @@
 //                        that one assumption (Showdown costs the same CPU per decision wherever it is used), stated with every figure.
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import type { LoopPlay } from "./loop-play.ts";
+import { NATIVE_PROBE_ARM } from "./native-loop-arm.ts";
 import { medianInt } from "./summary.ts";
 
 export interface Run {
@@ -53,7 +54,8 @@ export function computeRatios(runs: readonly Run[]): RatioReport {
   const void_ = runs.length - valid.length;
   if (void_ > 0) notes.push(`${void_} void run${void_ === 1 ? "" : "s"} left out`);
   const showdown = valid.filter((run) => run.record.report.arm.id === SHOWDOWN_ARM);
-  const native = valid.filter((run) => run.record.report.arm.id === NATIVE_ARM);
+  const native = valid.filter((run) => run.record.report.arm.id === NATIVE_ARM || run.record.report.arm.id === NATIVE_PROBE_ARM);
+  if (new Set(native.map((run) => run.record.report.arm.id)).size > 1) notes.push("NOT COMPARABLE: the native runs are of both the M-A and the M-B arm");
   const sdRate = medianInt(showdown.map((run) => run.record.rates.decisions_per_core_hour));
   const natRate = medianInt(native.map((run) => run.record.rates.decisions_per_core_hour));
   const identity = (arm: readonly Run[], pick: (r: Run) => string): string[] => [...new Set(arm.map(pick))];

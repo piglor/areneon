@@ -1,6 +1,7 @@
 // Markdown for the throughput harness: one run (what the owner journals) and a comparison of runs (median and range per arm).
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { NOT_ENFORCED, type Sample } from "./guard.ts";
+import { type NativeProbeShare, nativeShareOf } from "./native-probe-share.ts";
 
 /** The unit of comparison, stated in every summary so no figure travels without it. */
 export const DEFINITION =
@@ -81,7 +82,7 @@ const IDENTITY: readonly (readonly [string, (record: ThroughputRecord) => string
 ];
 
 /** Median and range of decisions per host-core-hour per arm over the valid runs; void runs are listed apart, and runs that played different plans are flagged. */
-export function renderComparison(records: readonly ThroughputRecord[]): string {
+export function renderComparison(records: readonly ThroughputRecord[], shares: ReadonlyMap<string, NativeProbeShare> = new Map()): string {
   if (records.length === 0) return "# Throughput comparison\n\nno records.\n";
   const groups = new Map<string, ThroughputRecord[]>();
   for (const record of records) groups.set(armKey(record), [...(groups.get(armKey(record)) ?? []), record]);
@@ -100,6 +101,17 @@ export function renderComparison(records: readonly ThroughputRecord[]): string {
   const lines = ["# Throughput comparison", "", ...table(["arm", "valid runs", "decisions per host-core-hour, median", "range", "decisions per wall-hour, median"], rows)];
   if (voids.length > 0) lines.push("", `void runs (left out of the medians): ${voids.join("; ")}.`);
   if (notes.length > 0) lines.push("", ...notes);
+  // The M-B arm's native probe share (median over its valid runs, the counts of the median run): only when a run left one, so every other summary is unchanged.
+  const shared = [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([key, group]) => {
+    const own = group.filter((record) => record.valid && shares.has(record.run_id)).map((record) => shares.get(record.run_id) as NativeProbeShare);
+    const ppms = own.flatMap((share) => { const ppm = nativeShareOf(share); return ppm === null ? [] : [ppm]; });
+    const middle = medianInt(own.map((share) => share.queries));
+    return own.length === 0 ? [] : [[key, String(own.length), ppms.length === 0 ? "n/a" : `${num(medianInt(ppms) as number)} (${((medianInt(ppms) as number) / 10_000).toFixed(4)}%)`, orNa(middle), orNa(medianInt(own.map((s) => s.distinct))), orNa(medianInt(own.map((s) => s.native))), orNa(medianInt(own.map((s) => s.ledger_routed))), orNa(medianInt(own.map((s) => s.abstained))), orNa(medianInt(own.map((s) => s.restarts)))]];
+  });
+  if (shared.length > 0) {
+    lines.push("", "## Native probe share", "", "Medians over the valid runs of the arm; the share is native over distinct queries, in ppm (the router's line of the generation, `native-probe.json` beside the record).", "");
+    lines.push(...table(["arm", "runs", "native share, ppm", "queries", "distinct", "native", "ledger routed", "abstained", "restarts"], shared));
+  }
   lines.push("", `Definition: ${DEFINITION}`);
   return `${lines.join("\n")}\n`;
 }

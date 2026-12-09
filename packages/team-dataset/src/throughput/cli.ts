@@ -1,7 +1,8 @@
 // The throughput harness's command line (`scripts/throughput-bench.ts`): measure an arm, check the machine, read records, compare runs.
 //
 //   run        measure an arm, once per repeat (the Showdown path at one or more numbers of game processes, the native loop play, both of them
-//              interleaved as the M-A comparison (`--arm ma`), or any command that leaves an ArmReport)
+//              interleaved as the M-A comparison (`--arm ma`), the same with native probe routing in the native arm (`--arm mb`, M-B),
+//              or any command that leaves an ArmReport)
 //   guard      check the ADR-028 idle-machine conditions now
 //   verify     read records with the contract reader and print their hashes
 //   summarise  the median and range per arm over records or run directories
@@ -12,7 +13,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { readThroughputRecord, type ThroughputRecord, throughputRecordHash } from "@areneon/showdown-bridge";
+import { PINNED_NINJASK_COMMIT, readThroughputRecord, type ThroughputRecord, throughputRecordHash } from "@areneon/showdown-bridge";
+import { buildRecordProblem } from "../native-build-record.ts";
 import { type ArmSpec, commandArm } from "./arms.ts";
 import { UsageError } from "./errors.ts";
 import { checkStart, GIB_KIB, type Mode, ownLineage, thresholdsFor } from "./guard.ts";
@@ -22,6 +24,7 @@ import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
 import { computeRatios, renderRatios } from "./ratios.ts";
 import { poolOf, resolveIds, type RunCommand, showdownArm } from "./showdown-arm.ts";
 import { defaultDeps } from "./system.ts";
+import { readNativeProbe, type NativeProbeShare } from "./native-probe-share.ts";
 import { renderComparison } from "./summary.ts";
 
 /** Between two looks at a machine that is not idle yet (`--wait-idle-minutes`). */
@@ -53,6 +56,8 @@ const FLAGS = {
   nice: { type: "string" }, node: { type: "string" }, "play-script": { type: "string" },
   // the native loop arm
   "backend-ledger": { type: "string" }, "native-threads": { type: "string" }, "native-writers": { type: "string" },
+  // the M-B arm (native probe routing)
+  "native-probe-ledger": { type: "string" }, "native-probe-admission-hash": { type: "string" }, "ninjask-probe": { type: "string" },
   "ninjask-python": { type: "string" }, "ninjask-data": { type: "string" }, "ninjask-pythonpath": { type: "string" },
 } as const;
 type Values = ReturnType<typeof parseArgs<{ options: typeof FLAGS; allowPositionals: true; strict: true }>>["values"];
@@ -157,8 +162,38 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
   return { runs };
 }
 
-/** The native loop arm, alone (`native-loop`) or interleaved with the matching Showdown loop arm on the same plan (`ma`): round r plays Showdown then native before round r + 1. */
-function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids, run: RunCommand): Setup {
+/**
+ * What `--arm mb` needs before anything starts: the router's ledger (a readable file; the admission hash is optional), the probe binary held to a clean build
+ * record of the pinned fork commit, the data directory, and a run config that names a candidate feature set (without one the play asks no probe query).
+ */
+function probeSetup(values: Values, configPath: string, dataDir: string): { ledger: string; admissionHash: string | null; bin: string } {
+  const ledger = values["native-probe-ledger"];
+  if (ledger === undefined || ledger === "") throw new UsageError("--native-probe-ledger is required for --arm mb");
+  try {
+    readFileSync(ledger);
+  } catch {
+    throw new UsageError("the native probe ledger file cannot be read");
+  }
+  const admissionHash = values["native-probe-admission-hash"] ?? null;
+  if (admissionHash !== null && !/^[0-9a-f]{64}$/.test(admissionHash)) throw new UsageError("--native-probe-admission-hash is 64 hex digits (lowercase)");
+  const bin = values["ninjask-probe"] ?? process.env.ARENEON_NINJASK_PROBE ?? "";
+  if (bin === "") throw new UsageError("the native probe binary is not named: give --ninjask-probe (or ARENEON_NINJASK_PROBE)");
+  if (dataDir === "") throw new UsageError("the native data directory is not named: give --ninjask-data (or ARENEON_NINJASK_DATA)");
+  // the layout `make ninjask` and the native-module artifact leave: <root>/target/release/ninjask-probe beside <root>/build.json
+  const problem = buildRecordProblem(dirname(dirname(dirname(resolve(bin)))), PINNED_NINJASK_COMMIT);
+  if (problem !== null) throw new UsageError(`the native probe binary ${problem}`);
+  let config: { model?: { encoder?: { options?: { candidate_features?: unknown } } } };
+  try {
+    config = JSON.parse(readFileSync(configPath, "utf8")) as typeof config;
+  } catch {
+    throw new UsageError("cannot read the run config");
+  }
+  if (config.model?.encoder?.options?.candidate_features === undefined) throw new UsageError("--arm mb measures the candidate features path: the run config names no candidate feature set in model.encoder.options");
+  return { ledger: resolve(ledger), admissionHash, bin: resolve(bin) };
+}
+
+/** The native loop arm, alone (`native-loop`) or interleaved with the matching Showdown loop arm on the same plan (`ma`): round r plays Showdown then native before round r + 1. `mb` is `ma` with the native arm's probe queries answered through the ledger router. */
+function nativeSetup(values: Values, kind: "native-loop" | "ma" | "mb", runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids, run: RunCommand): Setup {
   const { common, resolved } = loopCommon(values, repoRoot, makeIds);
   const python = need(values, "ids-python");
   const threads = values["native-threads"] === undefined ? null : integer("native-threads", values["native-threads"], 1, 1, 256);
@@ -169,6 +204,7 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, 
     pythonpath: values["ninjask-pythonpath"] ?? process.env.ARENEON_NINJASK_PYTHONPATH ?? "",
   };
   if (ninjask.python === "" || ninjask.data === "" || ninjask.pythonpath === "") throw new UsageError("the native module is not named: give --ninjask-python, --ninjask-data and --ninjask-pythonpath (or ARENEON_NINJASK_PYTHON, _DATA and _PYTHONPATH)");
+  const probe = kind === "mb" ? probeSetup(values, common.config, ninjask.data) : undefined;
   const statePath = join(outDir, "native-state.json");
   try {
     mkdirSync(outDir, { recursive: true });
@@ -182,7 +218,7 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, 
   const native = (id: string) => {
     const dir = join(outDir, id, "arm");
     try {
-      return nativeLoopArm({ ...common, ...resolved, gameProcesses: 1, outDir: dir, statePath, summaryPath: join(dir, "native-summary.json"), ninjask, threads, writers });
+      return nativeLoopArm({ ...common, ...resolved, gameProcesses: 1, outDir: dir, statePath, summaryPath: join(dir, "native-summary.json"), ninjask, threads, writers, ...(probe === undefined ? {} : { probe }) });
     } catch (error) {
       throw new UsageError((error as Error).message);
     }
@@ -192,17 +228,22 @@ function nativeSetup(values: Values, kind: "native-loop" | "ma", runId: string, 
     const sdId = `${runId}-sd-r${round}`;
     const sd = { id: sdId, arm: showdownArm({ ...common, ...resolved, gameProcesses, outDir: join(outDir, sdId, "arm") }) };
     // alternate the order per round (Showdown first in round 1, native first in round 2, ...) so a drift of the machine does not favour one arm
-    if (kind === "ma") runs.push(...(round % 2 === 1 ? [sd, nat] : [nat, sd]));
+    if (kind !== "native-loop") runs.push(...(round % 2 === 1 ? [sd, nat] : [nat, sd]));
     else runs.push(nat);
   }
   return { runs };
 }
 
+/** The native probe share of each run that left one, by run id. */
+const sharesOf = (outDir: string, records: readonly ThroughputRecord[]): Map<string, NativeProbeShare> =>
+  new Map(records.flatMap((record) => { const share = readNativeProbe(join(outDir, record.run_id)); return share === null ? [] : [[record.run_id, share] as const]; }));
+
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
 async function run(values: Values, positionals: readonly string[], io: CliIo): Promise<number> {
   const armKind = need(values, "arm");
-  if (armKind !== "showdown" && armKind !== "command" && armKind !== "native-loop" && armKind !== "ma") throw new UsageError("unknown arm: it is showdown, native-loop, ma or command");
+  if (armKind !== "showdown" && armKind !== "command" && armKind !== "native-loop" && armKind !== "ma" && armKind !== "mb") throw new UsageError("unknown arm: it is showdown, native-loop, ma, mb or command");
+  if (armKind !== "mb" && (values["native-probe-ledger"] !== undefined || values["native-probe-admission-hash"] !== undefined || values["ninjask-probe"] !== undefined)) throw new UsageError("--native-probe-ledger, --native-probe-admission-hash and --ninjask-probe are for --arm mb");
   const outDir = resolve(need(values, "out"));
   const mode = modeOf(values);
   const repeats = integer("repeats", values.repeats, 1, 1, 1000);
@@ -249,7 +290,7 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
           if (!(error instanceof ConditionsNotMet)) throw error;
           io.err(`${id}: attempt ${attempt}: ${error.message}`);
           if (attempt > (waitMinutes * 60_000) / RETRY_MS) {
-            io.out(renderComparison(records));
+            io.out(renderComparison(records, sharesOf(outDir, records)));
             return 3;
           }
           await deps.sleep(RETRY_MS);
@@ -264,15 +305,15 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
       if (result.collectError !== null) io.err(`${id}: the arm's report could not be read: ${result.collectError}`);
       if (result.interrupted) {
         io.err("interrupted: the runs after it were not started");
-        io.out(renderComparison(records));
+        io.out(renderComparison(records, sharesOf(outDir, records)));
         return 130;
       }
     }
-    io.out(renderComparison(records));
+    io.out(renderComparison(records, sharesOf(outDir, records)));
     return code;
   } finally {
     // the standing of the native arms is as big as the ledger: it is the harness's scratch file, not a result
-    if (armKind === "native-loop" || armKind === "ma") rmSync(join(outDir, "native-state.json"), { force: true });
+    if (armKind === "native-loop" || armKind === "ma" || armKind === "mb") rmSync(join(outDir, "native-state.json"), { force: true });
   }
 }
 
@@ -318,7 +359,9 @@ function verify(paths: readonly string[], io: CliIo): number {
 function summarise(paths: readonly string[], io: CliIo): number {
   if (paths.length === 0) throw new UsageError("summarise takes record files or run directories");
   try {
-    io.out(renderComparison(recordFiles(paths).map((file) => readThroughputRecord(JSON.parse(readFileSync(file, "utf8")) as unknown))));
+    const files = recordFiles(paths);
+    const records = files.map((file) => readThroughputRecord(JSON.parse(readFileSync(file, "utf8")) as unknown));
+    io.out(renderComparison(records, new Map(files.flatMap((file, i) => { const share = readNativeProbe(dirname(file)); return share === null ? [] : [[(records[i] as ThroughputRecord).run_id, share] as const]; }))));
     return 0;
   } catch (error) {
     io.err((error as Error).message);
