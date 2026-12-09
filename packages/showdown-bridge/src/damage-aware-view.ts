@@ -14,6 +14,7 @@ import type { DamageAnswer } from "./damage-aware-score.ts";
 import type { HistoryDeclarer } from "./candidate-history.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { DECLARED_FACT } from "./mechanics-error.ts";
+import { adoptObservation, observationOf } from "./mechanics-outcome.ts";
 import { type MechanicsContext, MechanicsProbeError, type ProbeOutcome } from "./mechanics-probe.ts";
 import { driveSync, type Gen, noteQueryHash, pure } from "./probe-batch.ts";
 import { type MechanicsQuery, mechanicsQueryHash, type ParsedMechanicsQuery, readMechanicsQuery } from "./mechanics-query.ts";
@@ -325,6 +326,16 @@ export function damageView(options: DamageViewOptions) {
   const query = (body: MechanicsQuery["query"]): MechanicsResult | null => run(queryG(body));
   const queryLimited = (body: MechanicsQuery["query"]): MechanicsResult | { limit: SpeedLimit } => run(queryLimitedG(body));
 
+  /**
+   * The engine's note on a `move_outcome` answer (`observationOf`), whichever route answered. An answer with no note (the native
+   * backend's: the same bytes, a different object) takes the pinned probe's note for the same query, so a builder that folds on it
+   * asks the same queries from every route (#1612). The pinned probe's own answers already carry it: no second run.
+   */
+  const observe = (body: MechanicsQuery["query"], result: MechanicsResult): void => {
+    if (observationOf(result) !== undefined) return;
+    adoptObservation(probe({ engine, config: mechanics, snapshot }, readMechanicsQuery(wrap(body))).result, result);
+  };
+
   /** The probe's whole answer to one damage query (a `computed` or `unsupported` result); a memoised refusal throws `ProbeRefusal`. */
   function* damageResultG(attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): Gen<MechanicsResult | null> {
     const { sides, history } = declared([[attacker], [defender]], [attacker]);
@@ -500,7 +511,7 @@ export function damageView(options: DamageViewOptions) {
   /** A caller turned a `ProbeRefusal` into an `unsupported` row instead of refusing the request. */
   const noteRefused = (): void => void (counts.probe_refusals = (counts.probe_refusals ?? 0) + 1);
 
-  return { dex, noteRefused, reasonOf, run, query, queryLimited, damageResult, damageOf, combatant, declared, field, boostsOf, ownSlots, ownBench, assumedFor, statusBlocked, foesOf, queryG, queryLimitedG, damageResultG, damageOfG, assumedForG, statusBlockedG, foesOfG };
+  return { dex, noteRefused, reasonOf, run, query, queryLimited, damageResult, damageOf, combatant, declared, field, boostsOf, ownSlots, ownBench, assumedFor, statusBlocked, foesOf, queryG, observe, queryLimitedG, damageResultG, damageOfG, assumedForG, statusBlockedG, foesOfG };
 }
 
 export type DamageView = ReturnType<typeof damageView>;

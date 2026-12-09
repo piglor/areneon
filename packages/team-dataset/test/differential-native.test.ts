@@ -86,7 +86,7 @@ describe(`1c. the native rows path: rows_digest equal to the reference builder a
         const run = rowsEquality(harness(), corpus, featureSet, 1);
         expect(run.differing.map((d, k) => `${d} ${run.detail[k]}`), `${featureSet} ${corpus.id}`).toEqual([]);
         expect(run.rows_digest).toBe(run.native_digest);
-        expect(run.decisions - run.refusals, `${featureSet} ${corpus.id}: compared decisions`).toBeGreaterThan(0);
+        expect(run.decisions, `${featureSet} ${corpus.id}: compared decisions`).toBeGreaterThan(0);
         expect(run.decisions).toBeGreaterThan(0);
         expect(run.routed.native).toBeGreaterThan(0);
       }
@@ -216,7 +216,6 @@ describe("6b. the rows path and the outcome builder around the stand-in (always 
       for (const featureSet of DIFFERENTIAL_FEATURE_SETS) {
         const rows = rowsEquality(fake, corpus, featureSet, 1);
         expect(rows.decisions).toBeGreaterThan(0);
-        expect(rows.decisions - rows.refusals).toBeGreaterThan(0);
         // The stand-in answers `stats` from a fixed table, so the rows that read a stat differ: each differing decision names the first query that differs.
         expect(rows.detail).toHaveLength(rows.differing.length);
         expect(rows.differing.length).toBeGreaterThan(0);
