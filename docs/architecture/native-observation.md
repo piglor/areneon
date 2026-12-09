@@ -85,7 +85,7 @@ Until then every option set is refused when the encoder is built, never when a q
 (`scripts/native_encoder_options.py`). ADR-032 section 7's predicate refuses `opponent_sheet` and the
 `probe-damage-belief/1` feature set for `native-wave` runs; the plan of record also refuses `probe-damage/3`; every other
 option (`candidate_matchup`, `candidate_target`, `recent_history`, `history_facts`, `exact_volatiles`, `candidate_features`
-with `probe-damage/1`, `/2` or `probe-outcome/1`) is "not ported yet" (step A3c ports the first three). The first option by name decides. The option-less
+with `probe-damage/1`, `/2` or `probe-outcome/1`) is "not ported yet" (step A3c ports the first three, step A3d `history_facts`). The first option by name decides. The option-less
 `encoder_version` is the committed one; the gate fixture `option-sets.json` holds the reference's `encoder_version` and
 widths for every set it can build, which each later slice checks its own sets against.
 
@@ -139,12 +139,32 @@ Gate rows added: `fixtures/native-observation/encoder-view/options/<set>.json`, 
 forms, the golden choice corpus, the hand-written cases and `option-cases/`) the SHA-256 of the JCS record of each query,
 which holds the per-tensor SHA-256 and the whole-query digest together, plus the same records read as `value_only` for the
 jobs with candidates (a channel job has no candidates, so the Rust test holds its value-only records equal to the plain
-ones). `option-cases/` holds four hand-written cases read only under an option set (so the option-less `expected.json`
+ones). `option-cases/` holds hand-written cases (four of A3c, two of A3d below) read only under an option set (so the option-less `expected.json`
 stays byte for byte what A3a wrote): every unit rule of `recent_history`, every position a `last_target` names, a reset on
 a switch and on a faint, condition turns that share a bucket and the swap of side conditions (Court Change), every target
 location, and the matchup of a full board, a foe with one type, an empty foe slot, a fainted foe and ally, a copied
 species and a request without the ally. `tests/scripts/test_native_encoder_option_cases.py` holds each to the rule it was
 written for. A planted flipped digest in a set's records and in its value-only records is found by the Rust test.
+
+### Encoder option `history_facts` (step A3d)
+
+`Options::refusal` no longer refuses `history_facts` (alone, with the ported options, as the lineage's `candidate_matchup` +
+`recent_history` + `history_facts`, and as `value_only`); `exact_volatiles`, `candidate_features` and `opponent_sheet` stay
+refused. `Layout::of` adds, from the `Config` and the history data alone: 3 categories (`history_state`, `history_roster`,
+`history_last_item`) and `20 + max_moves` numbers to a Pokemon token, and 2 categories (`history_available`, `history_last_move`)
+and `2 + 2 * 3 * slot_conditions` numbers to the field token. `Config::history_slots` is the history data's slot condition count
+(a layout without it is a `BadConfig`).
+
+The facts are read as values from the A2 reader (`HistoryReader::facts`, `Facts`, `OccupantFact`, `RosterFact`), never by
+re-parsing its JSON. The stall counter's maximum and the slot condition ids are the reviewed history data's; `Encoder::new`
+checks the count, a positive maximum and unique ASCII ids (so a byte sort is the reference's sorted-id order). A reader that
+refused a line gives every Pokemon `UNKNOWN` in all three categories with zero numbers and the field `[UNKNOWN, NONE]`.
+`encoder_version` gains the option and the `history_facts` constants (format, count scale, stall maximum, slot ids and letters).
+
+Gate rows added: `options/history.json`, `matchup-recent-history.json`, `matchup-target-recent-history.json` (10 ported sets in
+all) and two cases in `option-cases/` (`history-facts-of-every-kind.json`, `history-unknowns-and-a-refused-tracker.json`: every
+category of every column, mid-turn marks, pending slot effects, an unsettled last item, an unknown attacker, a revealed Illusion and
+a tracker that refused a line). `expected.json` is byte for byte unchanged.
 
 Branches no log can reach (the reducer refuses an unknown move in a request, never writes a `last_target` that names no
 position and never gives a species three types) are covered by the core's unit tests, which build the state directly.

@@ -9,15 +9,22 @@
 //! counts of volatiles and conditions, small integers that add exactly in either width. A value that is not finite
 //! is a refusal ([`NOT_FINITE`]).
 //!
-//! **Options (steps A3b and A3c).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each
-//! column table from them. The columns of `candidate_matchup`, `candidate_target` and `recent_history` are written
-//! here; the other options' (`exact_volatiles`, `history_facts`, `candidate_features`, `opponent_sheet`) are not yet:
+//! **Options (steps A3b to A3d).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each
+//! column table from them. The columns of `candidate_matchup`, `candidate_target`, `recent_history` and
+//! `history_facts` are written here; the other options' (`exact_volatiles`, `candidate_features`, `opponent_sheet`)
+//! are not yet:
 //! an option set that needs them is refused when the encoder is built ([`BadConfig`], [`Options::refusal`]). The
 //! value-only encoding ([`Input::value_only`], ADR-026 erratum E2 decision 7) is here.
 //!
 //! `candidate_matchup` reads the type chart, the species' types and the moves' types and categories from the engine
 //! data as a [`Chart`] (hashed with the engine-data table, never a constant of this crate). The bucket sums of
 //! `recent_history`'s condition turns are binary64 sums in the reference's name order, rounded once.
+//!
+//! `history_facts` reads the history facts of the reducer's [`HistoryReader`] (`Input::history`) as values
+//! ([`Facts`]): the stall counter's maximum and the pending slot conditions' ids come from the reviewed history data
+//! of the [`Vocab`] (never a constant), and the slot columns are in the reference's sorted-id order (ids are ASCII,
+//! checked when the encoder is built, so the byte order is the reference's). A reader that refused a line leaves
+//! every fact unknown.
 
 #![allow(
     clippy::too_many_lines,
@@ -38,6 +45,7 @@ use core::fmt;
 
 use crate::error::Field;
 use crate::fixed::FixedVec;
+use crate::history::{ActiveFact, Facts, HistoryData, HistoryReader, LastItem, RosterFact};
 use crate::reducer::Vocab;
 use crate::reducer::state::{Mon, Side, State};
 use crate::reducer::text::{Id, Msg, Repr};
@@ -96,6 +104,16 @@ pub const ACTION_ORDER_SCALE: f64 = 8.0;
 pub const STREAK_SCALE: f64 = 4.0;
 /// The sides a `recent_history` target names (`SIDES`).
 pub const SIDES: [&str; 2] = ["own", "opponent"];
+/// The `history_state` category of a position or roster entry the facts settle (`KNOWN` of `history.py`).
+pub const KNOWN: i64 = RESERVED;
+/// The `history_facts` columns of a Pokemon token: three categories, and `HISTORY_MON_NUM` numbers besides one flag
+/// per move (`max_moves`).
+pub const HISTORY_MON_CAT: usize = 3;
+pub const HISTORY_MON_NUM: usize = 20;
+/// The `history_facts` categories of the field token.
+pub const HISTORY_FIELD_CAT: usize = 2;
+/// The divisor of hits taken and volatiles held (`COUNT_SCALE`).
+pub const COUNT_SCALE: f64 = 8.0;
 /// The stat names of the `stats` object, in the order of `stat_*` (`STAT_NAMES`).
 pub const STAT_NAMES: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
 
@@ -160,6 +178,9 @@ pub struct Config {
     pub stat_scale: f64,
     pub turn_scale: f64,
     pub options: Options,
+    /// The pending slot conditions of the history data (`history_facts` has two columns per side, position and
+    /// condition); the driver reads it from the data, the encoder checks it against the [`Vocab`].
+    pub history_slots: Option<usize>,
 }
 
 fn within(value: usize, limit: usize) -> bool {
@@ -214,7 +235,17 @@ impl Config {
             stat_scale,
             turn_scale,
             options: Options::default(),
+            history_slots: None,
         })
+    }
+
+    /// This configuration with the number of pending slot conditions of the history data.
+    #[must_use]
+    pub fn with_history_slots(self, slots: usize) -> Self {
+        Config {
+            history_slots: Some(slots),
+            ..self
+        }
     }
 
     /// This configuration with `options`.
@@ -268,17 +299,39 @@ impl Layout {
             return Err(BadConfig(why));
         }
         let recent = config.options.recent_history;
+        let history = config.options.history_facts;
+        let slots = match (history, config.history_slots) {
+            (true, None) => {
+                return Err(BadConfig(
+                    "history_facts needs the slot condition count of the history data",
+                ));
+            }
+            (_, found) => found.unwrap_or(0),
+        };
         Ok(Layout {
-            mon_cat: MON_CAT_BASE + config.max_moves + usize::from(recent),
+            mon_cat: MON_CAT_BASE
+                + config.max_moves
+                + usize::from(recent)
+                + if history { HISTORY_MON_CAT } else { 0 },
             mon_num: MON_NUM_BASE
                 + config.max_moves
                 + config.volatile_buckets
-                + if recent { RECENT_MON_NUM } else { 0 },
-            field_cat: FIELD_CAT,
+                + if recent { RECENT_MON_NUM } else { 0 }
+                + if history {
+                    HISTORY_MON_NUM + config.max_moves
+                } else {
+                    0
+                },
+            field_cat: FIELD_CAT + if history { HISTORY_FIELD_CAT } else { 0 },
             field_num: 2
                 + 3 * config.condition_buckets
                 + if recent {
                     2 + 3 * config.condition_buckets
+                } else {
+                    0
+                }
+                + if history {
+                    2 + 2 * MAX_SLOT_LETTERS * slots
                 } else {
                     0
                 },
@@ -353,6 +406,8 @@ pub struct Input<'a> {
     /// `encode(query, value_only=True)`: the state alone, no candidates and no rows (a query that carries any is
     /// refused).
     pub value_only: bool,
+    /// The reducer's history facts reader (`state.history`); `None` when the vocabulary has no history data.
+    pub history: Option<&'a HistoryReader<'a>>,
 }
 
 /// A writer into a row of a flat buffer.
@@ -428,6 +483,16 @@ fn strip_side(ident: &str) -> &str {
     ident
 }
 
+/// The history facts as `history_facts` reads them (`HistoryView`).
+#[derive(Clone, Copy, Debug)]
+enum Hist<'r> {
+    /// The option is not set.
+    Off,
+    /// The tracker refused a line: every fact is unknown.
+    Refused,
+    Held(Facts<'r, 'r>),
+}
+
 /// What a candidate refers to in the player's last request.
 struct Asked {
     /// The token of `side.pokemon[i]`.
@@ -467,6 +532,12 @@ impl<'a> Encoder<'a> {
             return Err(BadConfig("move_base_pp"));
         }
         let layout = Layout::of(&config)?;
+        if config.options.history_facts {
+            let data = vocab.history.ok_or(BadConfig(
+                "history_facts needs the history facts data of this pin",
+            ))?;
+            Self::history_checked(&config, data)?;
+        }
         if config.options.candidate_matchup {
             let aligned = chart.is_some_and(|c| {
                 c.species_types.len() == vocab.species.len()
@@ -488,6 +559,27 @@ impl<'a> Encoder<'a> {
             buckets,
             chart,
         })
+    }
+
+    /// `history_facts` reads the history data's stall maximum and slot condition ids: the count the layout was built
+    /// with must be the data's, the ids unique ASCII (so a byte sort is the reference's) and the maximum a divisor.
+    fn history_checked(config: &Config, data: &HistoryData<'_>) -> Result<(), BadConfig> {
+        let conditions = data.slot_conditions;
+        if config.history_slots != Some(conditions.len()) {
+            return Err(BadConfig(
+                "the slot condition count is not the history data's",
+            ));
+        }
+        if data.stall_counter.max < 1 {
+            return Err(BadConfig("the stall counter's maximum is not positive"));
+        }
+        let plain = conditions.iter().enumerate().all(|(at, c)| {
+            c.id.is_ascii() && !conditions.iter().take(at).any(|earlier| earlier.id == c.id)
+        });
+        if !plain {
+            return Err(BadConfig("a slot condition id is not unique ASCII"));
+        }
+        Ok(())
     }
 
     /// The vocabularies the encoder reads.
@@ -535,7 +627,8 @@ impl<'a> Encoder<'a> {
                 ),
             );
         }
-        self.field(input, out)?;
+        let hist = Self::hist(&self.config, input)?;
+        self.field(input, out, &hist)?;
         let state = input.state;
         let preview = state.request_kind == Some("preview");
         let wanted = if preview { "preview" } else { "battle" };
@@ -575,12 +668,30 @@ impl<'a> Encoder<'a> {
         for (i, candidate) in input.candidates.iter().enumerate() {
             self.candidate(candidate, &asked, wanted, i, input, out)?;
         }
-        self.assemble(input, out, preview, candidates)
+        self.assemble(input, out, preview, candidates, &hist)
+    }
+
+    /// The facts `history_facts` reads (`Encoder._history_view`).
+    fn hist<'i>(config: &Config, input: &Input<'i>) -> Res<Hist<'i>> {
+        if !config.options.history_facts {
+            return Ok(Hist::Off);
+        }
+        let Some(reader) = input.history else {
+            return refuse(
+                Class::Encoding,
+                format_args!("history_facts needs the history facts of the reduced state"),
+            );
+        };
+        match reader.facts() {
+            Err(field) => Err(Fail::Cap(field)),
+            Ok(None) => Ok(Hist::Refused),
+            Ok(Some(facts)) => Ok(Hist::Held(facts)),
+        }
     }
 
     // ---- the field ----
 
-    fn field(&self, input: &Input<'_>, out: &mut Out<'_>) -> Res {
+    fn field(&self, input: &Input<'_>, out: &mut Out<'_>, hist: &Hist<'_>) -> Res {
         let state = input.state;
         let kind = state.request_kind;
         let Some(place) = kind.and_then(|k| REQUEST_KINDS.iter().position(|r| *r == k)) else {
@@ -612,6 +723,20 @@ impl<'a> Encoder<'a> {
         cat.put(weather)?;
         cat.put(terrain)?;
         cat.put(request)?;
+        match hist {
+            Hist::Off => {}
+            Hist::Refused => {
+                cat.put(UNKNOWN)?;
+                cat.put(NONE)?;
+            }
+            Hist::Held(facts) => {
+                cat.put(KNOWN)?;
+                cat.put(match facts.field_last_move() {
+                    None => NONE,
+                    Some(id) => lookup_or_unknown(self.vocab.moves, id),
+                })?;
+            }
+        }
         let width = self.layout.field_num;
         let row = out
             .field_num
@@ -638,6 +763,40 @@ impl<'a> Encoder<'a> {
         if self.config.options.recent_history {
             let after = row.get_mut(2 + 3 * buckets..).ok_or(Fail::Crash)?;
             self.recent_field(input, after)?;
+        }
+        if let Hist::Held(facts) = hist {
+            let recent = if self.config.options.recent_history {
+                2 + 3 * buckets
+            } else {
+                0
+            };
+            let after = row.get_mut(2 + 3 * buckets + recent..).ok_or(Fail::Crash)?;
+            self.history_field(*facts, after)?;
+        }
+        Ok(())
+    }
+
+    /// The numbers of the field token (`HistoryView.field`): each side's faints over `max_team`, then per side,
+    /// position and slot condition (in sorted id order) the turns remaining over `turn_scale`.
+    fn history_field(&self, facts: Facts<'_, '_>, row: &mut [f32]) -> Res {
+        let data = self.vocab.history.ok_or(Fail::Crash)?;
+        let team = i64::try_from(self.config.max_team).map_err(|_| Fail::Crash)?;
+        for (at, own) in [true, false].into_iter().enumerate() {
+            let cell = row.get_mut(at).ok_or(Fail::Crash)?;
+            *cell = single(flt(facts.total_fainted(own)) / flt(team));
+        }
+        let slots = data.slot_conditions;
+        for (condition, entry) in slots.iter().enumerate() {
+            let rank = slots.iter().filter(|other| other.id < entry.id).count();
+            for (side, own) in [true, false].into_iter().enumerate() {
+                for letter in 0..MAX_SLOT_LETTERS {
+                    if let Some(left) = facts.pending_remaining(own, letter, condition) {
+                        let column = 2 + (side * MAX_SLOT_LETTERS + letter) * slots.len() + rank;
+                        *row.get_mut(column).ok_or(Fail::Crash)? =
+                            single(flt(left) / self.config.turn_scale);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -975,6 +1134,7 @@ impl<'a> Encoder<'a> {
         out: &mut Out<'_>,
         preview: bool,
         candidates: usize,
+        hist: &Hist<'_>,
     ) -> Res<Shape> {
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
@@ -1013,6 +1173,15 @@ impl<'a> Encoder<'a> {
                     .ok_or(Fail::Crash)?;
                 self.mon_num(mon, input.state.turn, row)?;
                 at += 1;
+            }
+        }
+        if !matches!(hist, Hist::Off) {
+            let mut at = 0;
+            for (index, side) in [own, opponent].into_iter().enumerate() {
+                for (r, mon) in side.roster.as_slice().iter().enumerate() {
+                    self.history_mon(hist, index == 0, (side, r, mon), out, at)?;
+                    at += 1;
+                }
             }
         }
         let ok = finite(out.mon_num.get(..rows * num_width).unwrap_or(&[]))
@@ -1115,6 +1284,113 @@ impl<'a> Encoder<'a> {
                 Some(id) => lookup_or_unknown(vocab.moves, id.as_str()),
             })?;
         }
+        Ok(())
+    }
+
+    /// `HistoryView.mon`: the categories and numbers of row `at`, written after the columns of the options before it.
+    fn history_mon(
+        &self,
+        hist: &Hist<'_>,
+        own: bool,
+        (side, r, mon): (&Side, usize, &Mon),
+        out: &mut Out<'_>,
+        at: usize,
+    ) -> Res {
+        let config = &self.config;
+        let recent = config.options.recent_history;
+        let cat_start =
+            at * self.layout.mon_cat + MON_CAT_BASE + config.max_moves + usize::from(recent);
+        let num_start = at * self.layout.mon_num
+            + MON_NUM_BASE
+            + config.max_moves
+            + config.volatile_buckets
+            + if recent { RECENT_MON_NUM } else { 0 };
+        let cat = out
+            .mon_cat
+            .get_mut(cat_start..cat_start + HISTORY_MON_CAT)
+            .ok_or(Fail::Crash)?;
+        let num = out
+            .mon_num
+            .get_mut(num_start..num_start + HISTORY_MON_NUM + config.max_moves)
+            .ok_or(Fail::Crash)?;
+        num.fill(0.0);
+        let facts = match hist {
+            Hist::Held(facts) => facts,
+            Hist::Refused => {
+                cat.fill(UNKNOWN);
+                return Ok(());
+            }
+            Hist::Off => return Ok(()),
+        };
+        let name = mon.name.as_ref().map(crate::fixed::FixedStr::as_str);
+        let entry = name.and_then(|shown| facts.roster(own, shown));
+        let ate = entry.and_then(|found| found.ate_berry);
+        let roster_state = match entry {
+            None => NONE,
+            Some(_) if ate.is_none() => UNKNOWN,
+            Some(_) => KNOWN,
+        };
+        let last_item = match entry {
+            None => NONE,
+            Some(RosterFact {
+                ate_berry: None, ..
+            }) => UNKNOWN,
+            Some(RosterFact { last_item, .. }) => match last_item {
+                LastItem::Nothing => NONE,
+                LastItem::Unsettled => UNKNOWN,
+                LastItem::Named(id) => lookup_or_unknown(self.vocab.items, id),
+            },
+        };
+        let letter = (0..side.slot_count).find(|place| side.slot(*place) == Some(r));
+        let occupant = match letter.map(|place| facts.active(own, place)) {
+            Some(ActiveFact::Held(held)) if Some(held.name) == name => Some(held),
+            _ => None,
+        };
+        let state = match (letter, &occupant) {
+            (None, _) => NONE,
+            (Some(_), Some(_)) => KNOWN,
+            (Some(_), None) => UNKNOWN,
+        };
+        let mut categories = Cursor::new(cat);
+        for value in [state, roster_state, last_item] {
+            categories.put(value)?;
+        }
+        if let Some(held) = occupant {
+            let shown: &[Id] = match &mon.moves_own {
+                Some(list) if mon.own => list.as_slice(),
+                _ => mon.moves_revealed.as_slice(),
+            };
+            let data = self.vocab.history.ok_or(Fail::Crash)?;
+            let scale = config.turn_scale;
+            let count =
+                |n: usize| -> Res<f64> { Ok(flt(i64::try_from(n).map_err(|_| Fail::Crash)?)) };
+            let mut cur = Cursor::new(&mut *num);
+            cur.put(single(flt(i64::from(held.move_actions)) / scale))?;
+            cur.put(bit(held.stall_counter.is_some()))?;
+            cur.put(match held.stall_counter {
+                None => 0.0,
+                Some(counter) => single(flt(counter) / flt(data.stall_counter.max)),
+            })?;
+            cur.put(single(flt(i64::from(held.times_attacked)) / COUNT_SCALE))?;
+            cur.put(bit(held.hurt_this_turn))?;
+            for flag in held.attackers.unwrap_or([false; 2 * MAX_SLOT_LETTERS]) {
+                cur.put(bit(flag))?;
+            }
+            cur.put(bit(held.attackers.is_none()))?;
+            cur.put(bit(held.last_move_failed == Some(true)))?;
+            cur.put(bit(held.last_move_failed.is_none()))?;
+            cur.put(bit(held.stats_raised_this_turn))?;
+            cur.put(bit(held.stats_lowered_this_turn))?;
+            cur.put(bit(held.used_known()))?;
+            for i in 0..config.max_moves {
+                cur.put(bit(shown
+                    .get(i)
+                    .is_some_and(|used| held.used(used.as_str()))))?;
+            }
+            cur.put(single(count(held.volatile_count)? / COUNT_SCALE))?;
+            cur.put(single(flt(held.volatile_oldest_age) / scale))?;
+        }
+        *num.last_mut().ok_or(Fail::Crash)? = bit(ate == Some(true));
         Ok(())
     }
 
@@ -1373,6 +1649,7 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::history::{SlotCondition, StallCounter};
 
     #[test]
     fn configs_are_bounded_like_the_reference() {
@@ -1426,13 +1703,13 @@ mod tests {
     fn an_option_set_the_encoder_does_not_write_is_refused_when_it_is_built() {
         let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
         let options = Options {
-            history_facts: true,
+            exact_volatiles: true,
             ..Options::default()
         };
         let refused = config.with_options(options).unwrap_err();
         assert_eq!(
             refused,
-            BadConfig("encoder option history_facts is not ported by the native encoder yet")
+            BadConfig("encoder option exact_volatiles is not ported by the native encoder yet")
         );
         // A configuration holding the options anyway cannot lay out or build an encoder.
         let forced = Config { options, ..config };
@@ -1501,6 +1778,7 @@ mod tests {
                 features_sent,
                 sheet_sent,
                 value_only: true,
+                history: None,
             };
             let mut out = Out {
                 mon_cat: &mut [],
@@ -1629,6 +1907,7 @@ mod tests {
             features_sent: false,
             sheet_sent: false,
             value_only: false,
+            history: None,
         }
     }
 
@@ -2081,6 +2360,328 @@ mod tests {
         let mut narrow: [f32; 0] = [];
         assert!(matches!(
             encoder.began_spread(&began, &since, &mut narrow),
+            Err(Fail::Crash)
+        ));
+    }
+
+    // ---- the option of step A3d ----
+
+    const SLOT_MOVES: &[&str] = &["wish"];
+    const FUTURE_MOVES: &[&str] = &["futuresight"];
+    const SLOT_IDS: &[SlotCondition<'static>] = &[
+        SlotCondition {
+            id: "wish",
+            moves: SLOT_MOVES,
+            residual_turns: 2,
+        },
+        SlotCondition {
+            id: "futuremove",
+            moves: FUTURE_MOVES,
+            residual_turns: 3,
+        },
+    ];
+    const TWICE: &[SlotCondition<'static>] = &[
+        SlotCondition {
+            id: "wish",
+            moves: SLOT_MOVES,
+            residual_turns: 2,
+        },
+        SlotCondition {
+            id: "wish",
+            moves: FUTURE_MOVES,
+            residual_turns: 3,
+        },
+    ];
+    const NOT_ASCII: &[SlotCondition<'static>] = &[SlotCondition {
+        id: "w\u{ed}sh",
+        moves: SLOT_MOVES,
+        residual_turns: 2,
+    }];
+
+    fn history_data(slots: &'static [SlotCondition<'static>], max: i64) -> HistoryData<'static> {
+        const NO_IDS: &[&str] = &[];
+        HistoryData {
+            stall_moves: &["protect"],
+            ally_side_moves: NO_IDS,
+            stall_counter: StallCounter {
+                start: 3,
+                factor: 3,
+                max,
+            },
+            action_source_ids: NO_IDS,
+            external_action_source_ids: NO_IDS,
+            eat_tags: &["eat"],
+            steal_eat_tags: NO_IDS,
+            gem_tags: NO_IDS,
+            direct_end_items: NO_IDS,
+            eaten_berries: NO_IDS,
+            last_item_restorer_ids: NO_IDS,
+            last_item_taker_ids: NO_IDS,
+            item_use_source_ids: NO_IDS,
+            slot_conditions: slots,
+            null_cant_reasons: &["recharge"],
+            protect_breaker_moves: NO_IDS,
+            volatile_not_copied: NO_IDS,
+            shed_tail_copies: NO_IDS,
+        }
+    }
+
+    fn history_config(slots: usize) -> Config {
+        Config::new(4, 5, 4, 6, 4, 500.0, 100.0)
+            .unwrap()
+            .with_options(Options {
+                history_facts: true,
+                ..Options::default()
+            })
+            .unwrap()
+            .with_history_slots(slots)
+    }
+
+    fn name_of(text: &str) -> crate::reducer::text::Name {
+        let mut name = crate::reducer::text::Name::new();
+        core::fmt::Write::write_str(&mut name, text).unwrap();
+        name
+    }
+
+    fn named_mon(name: &str) -> Mon {
+        Mon {
+            name: Some(name_of(name)),
+            ..mon("aaa")
+        }
+    }
+
+    #[test]
+    fn history_facts_adds_its_columns_to_the_layout_and_needs_the_slot_count() {
+        let base = Layout::of(&ported(false, false, false, 5)).unwrap();
+        let with = Layout::of(&history_config(2)).unwrap();
+        assert_eq!(with.mon_cat, base.mon_cat + HISTORY_MON_CAT);
+        assert_eq!(with.mon_num, base.mon_num + HISTORY_MON_NUM + 4);
+        assert_eq!(with.field_cat, base.field_cat + HISTORY_FIELD_CAT);
+        assert_eq!(with.field_num, base.field_num + 2 + 2 * 3 * 2);
+        assert_eq!(
+            (with.cand_cat, with.cand_num, with.cand_tok),
+            (base.cand_cat, base.cand_num, base.cand_tok)
+        );
+        assert_eq!((HISTORY_MON_CAT, HISTORY_MON_NUM), (3, 20));
+        let none = Config {
+            history_slots: None,
+            ..history_config(2)
+        };
+        assert_eq!(
+            Layout::of(&none).unwrap_err(),
+            BadConfig("history_facts needs the slot condition count of the history data")
+        );
+        // The slot count means nothing to an encoder without the option.
+        let unused = ported(false, false, false, 5).with_history_slots(9);
+        assert_eq!(Layout::of(&unused).unwrap(), base);
+        // The history columns follow those of recent_history.
+        let both = Config {
+            options: Options {
+                recent_history: true,
+                ..history_config(2).options
+            },
+            ..history_config(2)
+        };
+        let recent = Layout::of(&ported(false, false, true, 5)).unwrap();
+        let combined = Layout::of(&both).unwrap();
+        assert_eq!(combined.mon_cat, recent.mon_cat + HISTORY_MON_CAT);
+        assert_eq!(combined.mon_num, recent.mon_num + HISTORY_MON_NUM + 4);
+        assert_eq!(combined.field_num, recent.field_num + 2 + 2 * 3 * 2);
+    }
+
+    #[test]
+    fn a_history_encoder_checks_the_data_it_reads() {
+        let data = history_data(SLOT_IDS, 729);
+        let vocab = Vocab {
+            history: Some(&data),
+            ..empty_vocab()
+        };
+        assert!(Encoder::new(&vocab, history_config(2), &[], &[], None).is_ok());
+        assert_eq!(
+            Encoder::new(&empty_vocab(), history_config(2), &[], &[], None).unwrap_err(),
+            BadConfig("history_facts needs the history facts data of this pin")
+        );
+        assert_eq!(
+            Encoder::new(&vocab, history_config(3), &[], &[], None).unwrap_err(),
+            BadConfig("the slot condition count is not the history data's")
+        );
+        let zero = history_data(SLOT_IDS, 0);
+        let vocab = Vocab {
+            history: Some(&zero),
+            ..empty_vocab()
+        };
+        assert_eq!(
+            Encoder::new(&vocab, history_config(2), &[], &[], None).unwrap_err(),
+            BadConfig("the stall counter's maximum is not positive")
+        );
+        for (slots, count) in [(TWICE, 2), (NOT_ASCII, 1)] {
+            let data = history_data(slots, 729);
+            let vocab = Vocab {
+                history: Some(&data),
+                ..empty_vocab()
+            };
+            assert_eq!(
+                Encoder::new(&vocab, history_config(count), &[], &[], None).unwrap_err(),
+                BadConfig("a slot condition id is not unique ASCII")
+            );
+        }
+    }
+
+    #[test]
+    fn the_facts_are_the_reducers_or_every_fact_is_unknown() {
+        let data = history_data(SLOT_IDS, 729);
+        let state = State::new("p1");
+        let held = pair(&Side::new("p1"), &Side::new("p2"));
+        let sides = view(&held);
+        let config = history_config(2);
+        let plain = input(&state, sides);
+        assert!(matches!(
+            Encoder::hist(&ported(false, false, false, 4), &plain),
+            Ok(Hist::Off)
+        ));
+        match Encoder::hist(&config, &plain) {
+            Err(Fail::Refuse(Class::Encoding, m)) => {
+                assert_eq!(
+                    m.as_str(),
+                    "history_facts needs the history facts of the reduced state"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let fresh = HistoryReader::new(0, &data).unwrap();
+        let with = Input {
+            history: Some(&fresh),
+            ..plain
+        };
+        assert!(matches!(Encoder::hist(&config, &with), Ok(Hist::Held(_))));
+        let mut refused = HistoryReader::new(0, &data).unwrap();
+        refused.feed("|turn|x");
+        let with = Input {
+            history: Some(&refused),
+            ..plain
+        };
+        assert!(matches!(Encoder::hist(&config, &with), Ok(Hist::Refused)));
+        let mut full = HistoryReader::new(0, &data).unwrap();
+        full.feed(&std::format!("|switch|p1a: {}|x", "n".repeat(100)));
+        let with = Input {
+            history: Some(&full),
+            ..plain
+        };
+        assert!(matches!(Encoder::hist(&config, &with), Err(Fail::Cap(_))));
+    }
+
+    /// The history columns of one Pokemon token (categories, numbers) as `history_mon` writes them.
+    fn history_tail(
+        encoder: &Encoder<'_>,
+        hist: &Hist<'_>,
+        own: bool,
+        (side, r, mon): (&Side, usize, &Mon),
+    ) -> (std::vec::Vec<i64>, std::vec::Vec<f32>) {
+        let layout = encoder.layout();
+        let mut cat = std::vec![7_i64; layout.mon_cat];
+        let mut num = std::vec![7.0_f32; layout.mon_num];
+        let mut out = Out {
+            mon_cat: &mut cat,
+            mon_num: &mut num,
+            field_cat: &mut [],
+            field_num: &mut [],
+            cand_cat: &mut [],
+            cand_tok: &mut [],
+            team_tok: &mut [],
+            pending: &mut [],
+        };
+        encoder
+            .history_mon(hist, own, (side, r, mon), &mut out, 0)
+            .unwrap();
+        (
+            cat[layout.mon_cat - HISTORY_MON_CAT..].to_vec(),
+            num[layout.mon_num - HISTORY_MON_NUM - 4..].to_vec(),
+        )
+    }
+
+    #[test]
+    fn a_pokemon_reads_the_facts_of_its_position_and_its_roster_entry() {
+        let data = history_data(SLOT_IDS, 729);
+        let mut reader = HistoryReader::new(0, &data).unwrap();
+        for line in [
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Wish|p1a: A",
+            "|-fail|p1a: A",
+            "|move|p1a: A|Wish|p1a: A",
+            "|move|p2a: B|Wish|p2a: B",
+            "|cant|p2a: B|recharge",
+            "|upkeep",
+            "|turn|2",
+        ] {
+            reader.feed(line);
+        }
+        let facts = reader.facts().unwrap().unwrap();
+        let vocab = Vocab {
+            items: &["leftovers"],
+            moves: &["tackle", "wish"],
+            history: Some(&data),
+            ..empty_vocab()
+        };
+        let encoder = Encoder::new(&vocab, history_config(2), &[0, 0], &[], None).unwrap();
+        let hist = Hist::Held(facts);
+        let in_play = side("p1", &[named_mon("A")], [Some(0), None, None], 1);
+        let mon_a = *in_play.roster.get(0).unwrap();
+        let (cat, num) = history_tail(&encoder, &hist, true, (&in_play, 0, &mon_a));
+        assert_eq!(cat, [KNOWN, KNOWN, NONE]);
+        // two move actions over turn_scale, the wish flags and the known-moves flag follow
+        assert_eq!(num[0].to_bits(), single(2.0 / 100.0).to_bits());
+        assert_eq!(num[1].to_bits(), 0.0_f32.to_bits());
+        assert_eq!(num[3].to_bits(), 0.0_f32.to_bits());
+        assert_eq!(num[16].to_bits(), 1.0_f32.to_bits());
+        assert_eq!(num[num.len() - 1].to_bits(), 0.0_f32.to_bits());
+        // a Pokemon on the bench has its roster entry and no position
+        let bench = side("p1", &[named_mon("A")], [None, None, None], 1);
+        let on_bench = *bench.roster.get(0).unwrap();
+        let (cat, num) = history_tail(&encoder, &hist, true, (&bench, 0, &on_bench));
+        assert_eq!(cat, [NONE, KNOWN, NONE]);
+        assert!(num.iter().all(|v| v.to_bits() == 0.0_f32.to_bits()));
+        // a name the facts do not know, in a position the facts do
+        let stranger = side("p1", &[named_mon("Z")], [Some(0), None, None], 1);
+        let unlisted = *stranger.roster.get(0).unwrap();
+        let (cat, num) = history_tail(&encoder, &hist, true, (&stranger, 0, &unlisted));
+        assert_eq!(cat, [UNKNOWN, NONE, NONE]);
+        assert!(num.iter().all(|v| v.to_bits() == 0.0_f32.to_bits()));
+        // a Pokemon with no name at all
+        let nameless = side("p1", &[mon("aaa")], [Some(0), None, None], 1);
+        let unnamed = *nameless.roster.get(0).unwrap();
+        let (cat, _) = history_tail(&encoder, &hist, true, (&nameless, 0, &unnamed));
+        assert_eq!(cat, [UNKNOWN, NONE, NONE]);
+        // a position the facts have not seen occupied
+        let other = side("p1", &[named_mon("A")], [None, Some(0), None], 2);
+        let moved = *other.roster.get(0).unwrap();
+        let (cat, _) = history_tail(&encoder, &hist, true, (&other, 0, &moved));
+        assert_eq!(cat, [UNKNOWN, KNOWN, NONE]);
+        // the opponent's Pokemon: no moves used are known
+        let foe_side = side("p2", &[named_mon("B")], [Some(0), None, None], 1);
+        let foe = *foe_side.roster.get(0).unwrap();
+        let (cat, num) = history_tail(&encoder, &hist, false, (&foe_side, 0, &foe));
+        assert_eq!(cat, [KNOWN, KNOWN, NONE]);
+        assert_eq!(num[16].to_bits(), 0.0_f32.to_bits());
+        // a reader that refused a line: every fact unknown, every number zero
+        let (cat, num) = history_tail(&encoder, &Hist::Refused, true, (&in_play, 0, &mon_a));
+        assert_eq!(cat, [UNKNOWN; 3]);
+        assert!(num.iter().all(|v| v.to_bits() == 0.0_f32.to_bits()));
+        // no option, no columns
+        let (_, num) = history_tail(&encoder, &Hist::Off, true, (&in_play, 0, &mon_a));
+        assert!(num.iter().all(|v| v.to_bits() == 0.0_f32.to_bits()));
+        // the field token: faints over max_team, then the pending wish by sorted id
+        let mut field = std::vec![7.0_f32; 2 + 12];
+        encoder.history_field(facts, &mut field).unwrap();
+        assert_eq!(field[0].to_bits(), 0.0_f32.to_bits());
+        assert_eq!(field[1].to_bits(), 0.0_f32.to_bits());
+        // futuremove sorts before wish: the own position a holds wish in the second column
+        assert_eq!(field[2 + 1].to_bits(), single(1.0 / 100.0).to_bits());
+        assert_eq!(field[2].to_bits(), 7.0_f32.to_bits());
+        let mut narrow = std::vec![0.0_f32; 3];
+        assert!(matches!(
+            encoder.history_field(facts, &mut narrow),
             Err(Fail::Crash)
         ));
     }

@@ -1648,6 +1648,18 @@ impl<'a> HistoryReader<'a> {
         }
     }
 
+    /// The facts after the lines fed so far as values: `Ok(None)` when the reader refused a line (or a stall is
+    /// unresolved: the reference's `refused` state), `Err(field)` when a fixed capacity was exceeded.
+    ///
+    /// # Errors
+    /// The capacity that overflowed ([`HistoryReader::refused_code`]).
+    pub fn facts(&self) -> Result<Option<Facts<'_, 'a>>, Field> {
+        Ok(self
+            .refused_code()?
+            .is_none()
+            .then_some(Facts { reader: self }))
+    }
+
     /// The facts after the lines fed so far, as the reference's JSON document.
     ///
     /// # Errors
@@ -1928,6 +1940,186 @@ pub(crate) fn sort_by<T: Copy>(items: &mut [T], cmp: impl Fn(&T, &T) -> core::cm
                 break;
             }
         }
+    }
+}
+
+// ---- the facts as the encoder reads them ----
+
+/// What the facts say of the item a Pokemon last used up (`last_item` of a roster entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastItem<'r> {
+    /// No item (`null`).
+    Nothing,
+    /// An item used up but not yet named (`"unsettled"`).
+    Unsettled,
+    /// The item's id.
+    Named(&'r str),
+}
+
+/// A roster entry of the facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RosterFact<'r> {
+    /// Whether the Pokemon ate a berry; `None` when the channel cannot settle it.
+    pub ate_berry: Option<bool>,
+    pub last_item: LastItem<'r>,
+}
+
+/// The facts of a position's occupant (the reference's `active[letter]`, not unknown).
+#[derive(Clone, Copy, Debug)]
+pub struct OccupantFact<'r> {
+    pub name: &'r str,
+    pub move_actions: u32,
+    pub stall_counter: Option<i64>,
+    pub times_attacked: u32,
+    pub hurt_this_turn: bool,
+    /// Who hit it this turn, own positions a to c then the opponent's; `None` when unsettled.
+    pub attackers: Option<[bool; 2 * LETTERS]>,
+    pub last_move_failed: Option<bool>,
+    pub stats_raised_this_turn: bool,
+    pub stats_lowered_this_turn: bool,
+    /// Volatiles held, and turns since the oldest began (0 when none).
+    pub volatile_count: usize,
+    pub volatile_oldest_age: i64,
+    /// The moves it used; only the own side's are known.
+    used: Option<&'r [Id]>,
+}
+
+impl OccupantFact<'_> {
+    /// Whether the moves used are known (the own side's).
+    #[must_use]
+    pub const fn used_known(&self) -> bool {
+        self.used.is_some()
+    }
+
+    /// Whether `id` is among the moves used.
+    #[must_use]
+    pub fn used(&self, id: &str) -> bool {
+        self.used
+            .is_some_and(|list| list.iter().any(|used| used.as_str() == id))
+    }
+}
+
+/// What a position holds in the facts.
+#[derive(Clone, Copy, Debug)]
+pub enum ActiveFact<'r> {
+    /// Never occupied, or empty now (`absent` or `null`).
+    Absent,
+    /// An occupant the channel cannot attribute facts to.
+    Unknown,
+    Held(OccupantFact<'r>),
+}
+
+/// The facts after the lines fed so far, read as values (the same document `write_facts` writes). `own` is the
+/// reader's player, the other side the opponent.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts<'r, 'a> {
+    reader: &'r HistoryReader<'a>,
+}
+
+impl<'r> Facts<'r, '_> {
+    fn side(self, own: bool) -> Option<&'r SideState> {
+        let seat = if own {
+            self.reader.player
+        } else {
+            1 - self.reader.player
+        };
+        self.reader.sides.get(seat)
+    }
+
+    /// `turn`.
+    #[must_use]
+    pub const fn turn(&self) -> i64 {
+        self.reader.turn
+    }
+
+    /// `field_last_move`.
+    #[must_use]
+    pub fn field_last_move(&self) -> Option<&'r str> {
+        self.reader.last_move.as_ref().map(Id::as_str)
+    }
+
+    /// `total_fainted` of a side.
+    #[must_use]
+    pub fn total_fainted(&self, own: bool) -> i64 {
+        self.side(own)
+            .map_or(0, |side| i64::from(side.total_fainted))
+    }
+
+    /// The roster entry named `name`, if the side has one.
+    #[must_use]
+    pub fn roster(&self, own: bool, name: &str) -> Option<RosterFact<'r>> {
+        let entry = self
+            .side(own)?
+            .roster
+            .as_slice()
+            .iter()
+            .find(|entry| entry.name.as_str() == name)?;
+        let last_item = match entry.last_item.as_str() {
+            "" => LastItem::Nothing,
+            "?" | "unsettled" => LastItem::Unsettled,
+            item => LastItem::Named(item),
+        };
+        Some(RosterFact {
+            ate_berry: (!entry.unknown).then_some(entry.ate),
+            last_item,
+        })
+    }
+
+    /// What position `letter` (0 for a) of a side holds.
+    #[must_use]
+    pub fn active(&self, own: bool, letter: usize) -> ActiveFact<'r> {
+        match self.side(own).and_then(|side| side.active.get(letter)) {
+            Some(Active::Held(held)) if held.unknown => ActiveFact::Unknown,
+            Some(Active::Held(held)) => ActiveFact::Held(self.occupant(held, own)),
+            _ => ActiveFact::Absent,
+        }
+    }
+
+    fn occupant(self, held: &'r Occupant, own: bool) -> OccupantFact<'r> {
+        let mut attackers = [false; 2 * LETTERS];
+        for code in held.attackers.as_slice() {
+            let place = usize::from(*code % 3);
+            let base = if *code >= 3 { 0 } else { LETTERS };
+            if let Some(cell) = attackers.get_mut(base + place) {
+                *cell = true;
+            }
+        }
+        let turn = self.reader.turn;
+        OccupantFact {
+            name: held.name.as_str(),
+            move_actions: held.move_actions,
+            stall_counter: self.reader.counter(held),
+            times_attacked: held.times_attacked,
+            hurt_this_turn: held.hurt,
+            attackers: (!held.attackers_unsettled).then_some(attackers),
+            last_move_failed: held.last_failed,
+            stats_raised_this_turn: held.raised,
+            stats_lowered_this_turn: held.lowered,
+            volatile_count: held.volatiles.len(),
+            volatile_oldest_age: held
+                .volatiles
+                .as_slice()
+                .iter()
+                .map(|v| turn - v.started_turn)
+                .max()
+                .unwrap_or(0),
+            used: own.then_some(held.used.as_slice()),
+        }
+    }
+
+    /// The turns a pending slot condition (`condition` indexes the data's `slot_conditions`) has left at position
+    /// `letter` of a side; `None` when none is pending there.
+    #[must_use]
+    pub fn pending_remaining(&self, own: bool, letter: usize, condition: usize) -> Option<i64> {
+        let slot = self
+            .side(own)?
+            .slots
+            .get(letter)?
+            .as_slice()
+            .iter()
+            .find(|slot| slot.condition == condition)?;
+        let left = self.reader.remaining(slot);
+        (left >= 1).then_some(left)
     }
 }
 
@@ -2393,5 +2585,124 @@ mod tests {
             GUARDS + 4,
         ));
         assert!(run(&lines).is_ok());
+    }
+
+    #[test]
+    fn the_facts_are_read_as_values() {
+        let data = data();
+        let mut reader = HistoryReader::new(0, &data).unwrap();
+        for line in [
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Wish|p1a: A",
+            "|-fail|p1a: A",
+        ] {
+            reader.feed(line);
+        }
+        reader.feed_request([Some(&["wish"][..]), None, None]);
+        for line in [
+            "|move|p1a: A|Wish|p1a: A",
+            "|move|p2a: B|Wish|p2a: B",
+            "|cant|p2a: B|recharge",
+            "|upkeep",
+            "|turn|2",
+        ] {
+            reader.feed(line);
+        }
+        let facts = reader.facts().unwrap().unwrap();
+        assert_eq!(facts.turn(), 2);
+        assert_eq!(facts.field_last_move(), Some("wish"));
+        assert_eq!(facts.total_fainted(true), 0);
+        assert_eq!(facts.pending_remaining(true, 0, 0), Some(1));
+        assert_eq!(facts.pending_remaining(true, 1, 0), None);
+        assert_eq!(facts.pending_remaining(true, 0, 5), None);
+        assert_eq!(facts.pending_remaining(true, 9, 0), None);
+        let ActiveFact::Held(own) = facts.active(true, 0) else {
+            panic!("the own position is held");
+        };
+        assert_eq!(own.name, "A");
+        assert_eq!(own.move_actions, 2);
+        assert!(own.used_known() && own.used("wish") && !own.used("tackle"));
+        assert_eq!(own.stall_counter, None);
+        let ActiveFact::Held(foe) = facts.active(false, 0) else {
+            panic!("the opponent's position is held");
+        };
+        assert!(!foe.used_known() && !foe.used("wish"));
+        assert!(matches!(facts.active(true, 1), ActiveFact::Absent));
+        assert!(matches!(facts.active(true, 7), ActiveFact::Absent));
+        assert_eq!(
+            facts.roster(true, "A"),
+            Some(RosterFact {
+                ate_berry: Some(false),
+                last_item: LastItem::Nothing
+            })
+        );
+        assert_eq!(facts.roster(true, "nobody"), None);
+    }
+
+    #[test]
+    fn the_facts_say_who_hit_what_it_ate_and_what_is_unknown() {
+        let data = data();
+        let mut reader = HistoryReader::new(0, &data).unwrap();
+        for line in [
+            "|switch|p1a: A|x",
+            "|switch|p1b: B|x",
+            "|switch|p2a: C|y",
+            "|turn|1",
+            "|move|p2a: C|Tackle|p1a: A",
+            "|-damage|p1a: A|50/100",
+            "|-start|p1a: A|confusion",
+            "|-enditem|p1a: A|Sitrus Berry|[eat]",
+            "|-enditem|p1b: B|Leppa Berry",
+            "|-item|p1a: A|Sitrus Berry|[from] move: Foo",
+            "|swap|p1a: A|1",
+            "|replace|p2a: Zoroark",
+            "|-transform|p1a: B|p2a: Zoroark",
+            "|faint|p1b: A",
+            "|turn|2",
+        ] {
+            reader.feed(line);
+        }
+        let facts = reader.facts().unwrap().unwrap();
+        assert_eq!(facts.total_fainted(true), 1);
+        let named = ["A", "B"]
+            .iter()
+            .filter_map(|name| facts.roster(true, name))
+            .any(|entry| entry.last_item == LastItem::Named("leppaberry"));
+        assert!(named);
+        assert!((0..LETTERS).any(|letter| {
+            matches!(facts.active(false, letter), ActiveFact::Unknown)
+                || matches!(facts.active(true, letter), ActiveFact::Unknown)
+        }));
+        let hit = (0..LETTERS).find_map(|letter| match facts.active(true, letter) {
+            ActiveFact::Held(o) if o.times_attacked > 0 => Some(o),
+            _ => None,
+        });
+        if let Some(hit) = hit {
+            assert_eq!(
+                hit.attackers.and_then(|a| a.get(LETTERS).copied()),
+                Some(true)
+            );
+            assert!(hit.hurt_this_turn);
+        }
+    }
+
+    #[test]
+    fn a_refused_reader_has_no_facts_and_an_overflowing_one_names_the_capacity() {
+        let data = data();
+        let mut reader = HistoryReader::new(0, &data).unwrap();
+        reader.feed("|turn|x");
+        assert!(reader.facts().unwrap().is_none());
+        let mut full = HistoryReader::new(0, &data).unwrap();
+        let long = "n".repeat(NAME_BYTES + 1);
+        full.feed(&std::format!("|switch|p1a: {long}|x"));
+        assert!(full.facts().is_err());
+        // an unresolved stall is a refusal too
+        let mut stalled = HistoryReader::new(0, &data).unwrap();
+        for line in ["|switch|p1a: A|x", "|turn|1", "|move|p1a: A|Protect|p1a: A"] {
+            stalled.feed(line);
+        }
+        assert!(stalled.facts().unwrap().is_none());
     }
 }
