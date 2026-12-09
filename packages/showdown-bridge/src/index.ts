@@ -437,6 +437,7 @@ export {
 export { type MechanicsContext, MechanicsProbeError, type ProbeEnvelope, type ProbeOutcome, probeEnvelope, probeMechanics } from "./mechanics-probe.ts";
 export { probeOutcomeVariant } from "./probe-outcome-variant.ts";
 export { historyVariants, type ResolvedHistory } from "./mechanics-history.ts";
+export { noteObservation, type OutcomeObservation, observationOf } from "./mechanics-outcome.ts";
 export { championsStat, computeBatch, KERNEL_FORMAT, KernelAbstain, type KernelContext, prepareQuery, rollOutcomes, staged } from "./damage-kernel.ts";
 export { blockingHooks, hooksOf, INERT_HOOKS, type KernelData, KernelDataError, kernelData, type KernelMove, type KernelSpecies, SIM_SOURCES, simLiterals, STATUS_HOOKS } from "./damage-kernel-data.ts";
 export { type KernelEffect, type KernelEffects, KernelEffectsError, kernelEffectsHash, loadKernelEffects, readKernelEffects } from "./damage-kernel-effects.ts";
