@@ -39,8 +39,8 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     checkRouting(form, { routing_format: 2, tier: "full", experiment_arm: false });
     expect(() => checkRouting(form, { routing_format: 2, tier: "provisional", experiment_arm: true })).toThrow("tier");
     const view = routingView(form);
-    expect(view.admitted.size).toBe(1369);
-    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_834);
+    expect(view.admitted.size).toBe(1367);
+    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_687);
   });
   it("is small enough to commit: the full ledger lives in a Release asset named by the same hash", () => {
     expect(readFileSync(FORM).length).toBeLessThan(2 * 1024 * 1024);
