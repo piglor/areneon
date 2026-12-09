@@ -10,7 +10,7 @@ import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -156,6 +156,8 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
     expect(stats).toMatchObject({ native: 0, abstained: 0, frames: 3, restarts: 1 });
     // Every game of this stand-in generation is routed to Showdown, which asks no probe query through the router: the counts are zero here; the games the native seat plays are in native-probe-wiring.test.ts.
     expect(stats).toMatchObject({ queries: 0, ledger_routed: 0, by_reason: {} });
+    // The probe-rows shadow's counts ride on the same line (M-B PD): no native game here, so nothing was sampled.
+    expect(stats).toMatchObject({ rows_shadow: { games: 0, episodes: 0, rows: 0, without_sidecar: 0, differences: 0 } });
     // The router and its share are operational: the summary the driver stores says nothing of them.
     expect(JSON.stringify(ran.summary)).not.toMatch(/native probe|ledger_routed/);
     expect((ran.summary as { tensor_audit: { mode: string } }).tensor_audit.mode).toBe("off");
@@ -257,5 +259,18 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
     const line = JSON.parse(probeStatsLine(route).slice("native probe: ".length)) as { by_reason: Record<string, number>; frames: number; restarts: number };
     expect(Object.keys(line.by_reason)).toEqual(["ledger:r00", "ledger:r01", "ledger:r02", "ledger:r03", "ledger:r04", "ledger:r05", "ledger:r06", "ledger:r07", "ledger:r08", "ledger:r09"]);
     expect(line).toMatchObject({ frames: 4, restarts: 2 });
+  });
+
+  it("sums the probe-rows shadow's attempts: a differing Episode is one difference", () => {
+    const totals = { games: 0, episodes: 0, without_sidecar: 0, rows: 0, differences: 0, ms: 0 };
+    addRowsSeen(totals, { attempt: 1, games: 3, episodes: 5, without_sidecar: 1, rows: 40, differences: [{ episode_hash: "a".repeat(64), request_seq: 4, index: 2 }], ms: 10 });
+    addRowsSeen(totals, { attempt: 2, games: 2, episodes: 4, without_sidecar: 0, rows: 30, differences: [], ms: 5 });
+    expect(totals).toEqual({ games: 5, episodes: 9, without_sidecar: 1, rows: 70, differences: 1, ms: 15 });
+  });
+
+  it("puts the probe-rows shadow's totals on the line: games sampled, rows compared, differences (M-B PD)", () => {
+    const route = { drain: () => ({ native: 1, ledger_routed: 0, abstained: 0, queries: 1, distinct: 1, by_kind: {}, by_reason: {} }), summary: () => ({ frames: 0, restarts: 0 }) } as never;
+    const rows = { games: 64, episodes: 100, without_sidecar: 3, rows: 4000, differences: 2, ms: 1234 };
+    expect(JSON.parse(probeStatsLine(route, rows).slice("native probe: ".length))).toMatchObject({ rows_shadow: rows });
   });
 });

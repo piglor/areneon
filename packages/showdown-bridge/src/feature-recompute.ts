@@ -110,3 +110,60 @@ export function readFeatureRows(engine: Engine, configs: FeatureConfigs, dir: st
     }
   };
 }
+
+/** One row of a play-time sidecar that is not the pinned probe's row: the Episode, the request the row belongs to, and its place among the decisions. Never a value. */
+export interface SidecarRowsDifference {
+  episode_hash: string;
+  request_seq: number | null;
+  index: number;
+}
+
+/** What the probe-rows shadow saw: Episodes and rows compared, Episodes with no usable sidecar (not compared), the differences, and the time the recomputation took. */
+export interface SidecarRowsReport {
+  episodes: number;
+  rows: number;
+  without_sidecar: number;
+  differences: SidecarRowsDifference[];
+  ms: number;
+}
+
+/**
+ * The probe-rows shadow (M-B PD, #1539): recompute the rows of each Episode with the pinned probe only (`episodeFeatureRows`, the post-game path) and compare
+ * them byte for byte (the JCS of each row) with the play-time sidecar `writePlayRows` left. An Episode whose sidecar is missing or that the stream writer would
+ * not accept (`readFeatureRows`) is counted, not compared: the stream recomputes it, so no byte of the stream depends on it. An Episode that does not read
+ * back as the one its name addresses throws: the stream writer would refuse it too.
+ */
+export async function compareSidecarRows(
+  { engine, configs, known_synthetic }: { engine: Engine; configs: FeatureConfigs; known_synthetic: SyntheticTeamHashes },
+  episodes: readonly RowsEpisode[],
+  dir: string,
+): Promise<SidecarRowsReport> {
+  const reader = readFeatureRows(engine, configs, dir);
+  const report: SidecarRowsReport = { episodes: episodes.length, rows: 0, without_sidecar: 0, differences: [], ms: 0 };
+  for (const { hash, path } of episodes) {
+    // the whole per-Episode body is the shadow's cost: read, hash, observations, sidecar read, recomputation and compare
+    const t0 = performance.now();
+    const episode = await readEpisode(JSON.parse(readFileSync(path, "utf8")), { known_synthetic });
+    if ((await episodeHash(episode, nodeSha256)) !== hash) throw new Error("an Episode does not read back as the one its name addresses");
+    const request_seqs = (await decisionObservations(episode)).map((o) => o.identity.request_seq);
+    const played = reader(hash, request_seqs);
+    if (played === undefined) {
+      report.without_sidecar++;
+      report.ms += performance.now() - t0;
+      continue;
+    }
+    const pinned = await episodeFeatureRows(episode, hash, { engine, configs });
+    const count = Math.max(played.length, pinned.length);
+    report.rows += count;
+    for (let index = 0; index < count; index++) {
+      const [mine, theirs] = [played[index], pinned[index]];
+      if (mine === undefined || theirs === undefined || jcs(mine as unknown as Json) !== jcs(theirs as unknown as Json)) {
+        report.differences.push({ episode_hash: hash, request_seq: request_seqs[index] ?? null, index });
+        break;
+      }
+    }
+    report.ms += performance.now() - t0;
+  }
+  report.ms = Math.round(report.ms);
+  return report;
+}

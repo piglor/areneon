@@ -862,6 +862,7 @@ export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cos
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
+export { compareSidecarRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
 export { batchRunnerOf, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
 export { loadRandomCorpus, RANDOM_DIR, RANDOM_MAX_TURNS, type RandomBattleFile, UNAVAILABLE_DIR } from "./random-corpus.ts";
 export { loadOutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";

@@ -8,7 +8,7 @@
 // The standing the script resumes from is built by `python -m areneon_ml.loop.native_standing` (the driver's own code) before the arm starts.
 import { readFileSync } from "node:fs";
 import { type ArmDescription, type ArmSpec, type CollectContext } from "./arms.ts";
-import { parseNativeProbe, writeNativeProbe } from "./probe-share.ts";
+import { parseNativeProbe, rowsShadowProblem, writeNativeProbe } from "./probe-share.ts";
 import { collectLoop, classifyShowdown, type ShowdownArmOptions, showdownArm } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { type RunCommand } from "./showdown-arm.ts";
@@ -66,7 +66,12 @@ export function nativeLoopArm(options: NativeLoopArmOptions): ArmSpec & { descri
     collect: (context: CollectContext) =>
       Promise.resolve().then(() => {
         // the share is written first, so the evidence stays beside a run the report below voids
-        if (probe !== undefined) writeNativeProbe(context.runDir, parseNativeProbe(readFileSync(context.stderrPath, "utf8")));
+        if (probe !== undefined) {
+          const share = parseNativeProbe(readFileSync(context.stderrPath, "utf8"));
+          writeNativeProbe(context.runDir, share);
+          const problem = rowsShadowProblem(share);
+          if (problem !== null) throw new Error(problem);
+        }
         return collectLoop(options, description, context, { summaryPath: options.summaryPath, routedPolicyId: routedPolicyIdOf(options.policyId) });
       }),
   };
