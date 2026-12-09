@@ -46,6 +46,7 @@ import {
   type NativeProbeBackend,
   type NativeProbeCommand,
   nativeProbeBackend,
+  observationOf,
   type ParsedMechanicsQuery,
   type PokemonSet,
   type Player,
@@ -75,6 +76,8 @@ export interface NativeCorpusRun {
   /** Abstentions by entity (`<kind>:<id>`). */
   abstained: Map<string, number>;
   battles: number;
+  /** Items whose bytes were equal but whose `queue_read` note differed, by query kind (each also a difference of the tally). */
+  note_differences: Record<string, number>;
 }
 
 export interface NativeHarness {
@@ -97,7 +100,31 @@ interface Accumulator {
   seen: Set<string>;
 }
 
-const accumulator = (spec: CorpusSpec): Accumulator => ({ run: { tally: newTally(spec), queries: {}, answered: {}, abstained: new Map(), battles: 0 }, seen: new Set() });
+const accumulator = (spec: CorpusSpec): Accumulator => ({ run: { tally: newTally(spec), queries: {}, answered: {}, abstained: new Map(), battles: 0, note_differences: {} }, seen: new Set() });
+
+/** The `queue_read` note an answer carries (the pinned probe's `observationOf`, the native probe's wire note), or null when it has none. */
+const noteOf = (result: object): boolean | null => observationOf(result)?.queue_read ?? null;
+
+/**
+ * `compareBatch`, and for each `move_outcome` item whose bytes are equal also the `queue_read` note: the fold of `probe-outcome/1` reads
+ * the native note, so a note that differs from the pinned probe's is a difference exactly like a byte difference (field `$note.queue_read`;
+ * it revokes the item's entities), counted by kind in `notes`. No note on both sides is equal; a note on one side only is a difference.
+ */
+export function compareNoted(level: Level<ParsedMechanicsQuery, MechanicsResult>, oracle: Backend<ParsedMechanicsQuery, MechanicsResult>, backend: Backend<ParsedMechanicsQuery, MechanicsResult>, inputs: readonly ParsedMechanicsQuery[], first: number, notes: Record<string, number>): ReturnType<typeof compareBatch> {
+  let expected: Settled[] = [];
+  let got: Settled[] = [];
+  const cmp = compareBatch(level, { ...oracle, run: (batch) => (expected = oracle.run(batch) as never) }, { ...backend, run: (batch) => (got = backend.run(batch) as never) }, inputs, first);
+  inputs.forEach((q, i) => {
+    const item = cmp.items[i];
+    const a = expected[i];
+    const b = got[i];
+    if (q.query.kind !== "move_outcome" || item === undefined || item.difference !== null || !a?.ok || !b?.ok) return;
+    if (noteOf(a.result) === noteOf(b.result)) return;
+    item.difference = { position: item.position, reason: "value", field: "$note.queue_read", entities: item.entities };
+    bump(notes, q.query.kind);
+  });
+  return cmp;
+}
 
 /**
  * Add queries: each distinct query once; the native backend's abstentions counted (by entity) and left out; the answered ones
@@ -126,7 +153,7 @@ function addQueries(h: NativeHarness, acc: Accumulator, queries: readonly Parsed
     });
   }
   for (let first = 0; first < answered.length; first += BATCH) {
-    addBatch(acc.run.tally, compareBatch(h.level, oracle as Backend<ParsedMechanicsQuery, MechanicsResult>, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, answered.slice(first, first + BATCH), acc.run.tally.items));
+    addBatch(acc.run.tally, compareNoted(h.level, oracle as Backend<ParsedMechanicsQuery, MechanicsResult>, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, answered.slice(first, first + BATCH), acc.run.tally.items, acc.run.note_differences));
   }
 }
 

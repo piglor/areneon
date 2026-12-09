@@ -1,12 +1,13 @@
 // The fresh admission corpus of the native probe over chosen feature sets and a chosen pool (M-B item P2, #1539). Pinned side only: no
 // native binary is needed (the byte-equality of the native answers is `differential-native.test.ts`'s, in the `ninjask` CI job).
 import { admissionLines, buildLedger, freshCorpusId, freshSeed, readAdmissionLines, addItem, newTally, MIN_FRESH_ITEMS, N_EXERCISED, admissionRouter } from "@areneon/differential";
-import { loadEngine, mechanicsQueryHash, probeBackend, queryFacts } from "@areneon/showdown-bridge";
+import { type Backend } from "@areneon/differential";
+import { loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled } from "@areneon/showdown-bridge";
 import { mechanicsEntities } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
-import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, remembering } from "../src/differential-mechanics.ts";
-import { poolHash } from "../src/differential-native.ts";
+import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, mechanicsHarnessLevel, remembering } from "../src/differential-mechanics.ts";
+import { compareNoted, poolHash } from "../src/differential-native.ts";
 import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
@@ -122,4 +123,64 @@ describe("the queries of the fresh corpus, answered by the pinned probe alone", 
     expect(router.route(["kind:move_outcome"])).toBeNull();
     expect(without.route(["kind:move_outcome"])).not.toBeNull();
   }, 600_000);
+});
+
+describe("the queue_read note is compared like the bytes (negative control, pinned probe against a stub native)", () => {
+  const h = { engine, configs: harnessConfigs(engine) };
+  const level = mechanicsHarnessLevel(engine);
+  const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
+  const battles = corpusBattles((COMMITTED_CORPORA[0] as { dir: string }).dir, 1);
+  const all = freshQueries(h, battles, oracle, ["probe-outcome/1"]);
+  const outcomes = all.filter((q) => q.query.kind === "move_outcome" && observationOf((oracle.run([q])[0] as { result: object }).result) !== undefined).slice(0, 6);
+  const others = all.filter((q) => q.query.kind !== "move_outcome").slice(0, 3);
+  /** A native stand-in answering as the pinned probe does (equal bytes), its note set by `note(query, pinnedNote)`: `undefined` removes it. */
+  const stub = (note: (pinned: boolean | undefined) => boolean | undefined): Backend<ParsedMechanicsQuery, MechanicsResult> => ({
+    id: "stub",
+    backend_format: 1,
+    backend_commit: "a".repeat(40),
+    run: (batch) =>
+      batch.map((q) => {
+        const settled = oracle.run([q])[0] as Settled;
+        if (!settled.ok) return settled;
+        const result = structuredClone(settled.result);
+        const pinned = observationOf(settled.result)?.queue_read;
+        const given = note(pinned);
+        if (given !== undefined) noteObservation(result, { queue_read: given });
+        return { ok: true, result };
+      }) as never,
+  });
+  const run = (backend: Backend<ParsedMechanicsQuery, MechanicsResult>, inputs: ParsedMechanicsQuery[]) => {
+    const notes: Record<string, number> = {};
+    return { cmp: compareNoted(level, oracle as never, backend, inputs, 0, notes), notes };
+  };
+
+  it("has move_outcome queries with a pinned note to test on", () => {
+    expect(outcomes.length).toBeGreaterThan(2);
+    expect(others.length).toBeGreaterThan(0);
+  });
+  it("counts equal notes as equal", () => {
+    const { cmp, notes } = run(stub((p) => p), [...outcomes, ...others]);
+    expect(cmp.items.every((i) => i.difference === null)).toBe(true);
+    expect(notes).toEqual({});
+  });
+  it("catches a flipped note as a difference of its item, counted by kind, revoking its entities", () => {
+    const { cmp, notes } = run(stub((p) => (p === undefined ? undefined : !p)), [...outcomes, ...others]);
+    outcomes.forEach((_, i) => expect(cmp.items[i]?.difference).toMatchObject({ reason: "value", field: "$note.queue_read", entities: cmp.items[i]?.entities }));
+    expect(cmp.items.slice(outcomes.length).every((i) => i.difference === null)).toBe(true);
+    expect(notes).toEqual({ move_outcome: outcomes.length });
+  });
+  it("catches a note on one side only, in either direction", () => {
+    const dropped = run(stub(() => undefined), outcomes);
+    expect(dropped.cmp.items.every((i) => i.difference?.field === "$note.queue_read")).toBe(true);
+    expect(dropped.notes.move_outcome).toBe(outcomes.length);
+  });
+  it("counts no note on both sides as equal, and leaves a byte difference as the byte difference", () => {
+    const bare = (base: Backend<ParsedMechanicsQuery, MechanicsResult>): Backend<ParsedMechanicsQuery, MechanicsResult> => ({ id: "bare", backend_format: 1, backend_commit: "a".repeat(40), run: (batch) => base.run(batch).map((s) => (s.ok ? { ok: true, result: structuredClone(s.result) } : s)) as never });
+    const noNotes = compareNoted(level, bare(oracle as never), bare(oracle as never), outcomes, 0, {});
+    expect(noNotes.items.every((i) => i.difference === null)).toBe(true);
+    const flipped = stub((p) => (p === undefined ? undefined : !p));
+    const bytes = run({ ...flipped, run: (batch) => flipped.run(batch).map((s) => (s.ok ? { ok: true, result: { ...structuredClone(s.result), kind: "refused" } } : s)) as never }, outcomes.slice(0, 1));
+    expect(bytes.cmp.items[0]?.difference?.field).not.toBe("$note.queue_read");
+    expect(bytes.notes).toEqual({});
+  });
 });
