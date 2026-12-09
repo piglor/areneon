@@ -372,7 +372,7 @@ jobs:
           export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           test -x "$ARENEON_NINJASK_PROBE"
-          pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts
+          pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts packages/team-dataset/test/native-probe-wiring.test.ts
       - name: native damage-aware seat with the real native probe (ADR-032 L4b-2b-ii; the built process is required)
         # The seat plays the committed games and a fresh smoke of about 200 decisions (the TypeScript actor over the pinned probe is
         # the oracle); choices, the nine counts, the queries asked and every admitted probe answer must equal. The 200,000-decision
