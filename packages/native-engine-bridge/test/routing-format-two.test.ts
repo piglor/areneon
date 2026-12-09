@@ -165,16 +165,17 @@ describe("an experiment arm at the provisional tier", () => {
 });
 
 describe("a Mega forme's entities are routed on (the Shadow Tag gap), against the committed data", () => {
-  // The engine's own form table and the full-tier ledger's routing form, both committed. That ledger admits Shadow Tag (20 exercising
-  // steps), so the gap is shown on the form with Shadow Tag taken out of the admitted set, as the provisional ledger had it: Mega
-  // Gengar's species admitted and only its ability not, so the refusal below is for the ability alone.
+  // The engine's own form table and the full-tier ledger's routing form, both committed. The 7f8a2580 ledger leaves Shadow Tag
+  // unadmitted (17 exercising steps, under the threshold of 20, with no difference), as the provisional ledger had it; Shadow Tag is
+  // also taken out by hand so the gap holds whichever ledger is committed: Mega Gengar's species admitted and only its ability not,
+  // so the refusal below is for the ability alone.
   const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
   const forms = readFormTable(JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
   const committed = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
   const view = { ...committed, admitted: new Set([...committed.admitted].filter((id) => id !== "ability:shadowtag")) };
   const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
-  it("has Mega Gengar admitted and, with it taken out, Shadow Tag not; the committed full ledger admits it", () => {
-    expect(committed.admitted.has("ability:shadowtag")).toBe(true);
+  it("has Mega Gengar admitted and Shadow Tag not; the committed full ledger leaves Shadow Tag out", () => {
+    expect(committed.admitted.has("ability:shadowtag")).toBe(false);
     expect(view.admitted.has("species:gengarmega")).toBe(true);
     expect(view.admitted.has("ability:shadowtag")).toBe(false);
     for (const id of teamEntities(team("Gengarite"))) expect(view.admitted.has(id), id).toBe(true);
