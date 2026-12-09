@@ -1,0 +1,99 @@
+// The fresh admission corpus of the native probe, chosen by the run (M-B item P2, #1539): which feature sets' queries it holds and which
+// team pool its battles are drawn from. A ledger admits only the entities its corpus reaches, so the corpus must hold the queries a run
+// asks (`probe-outcome/1`'s `move_outcome`, not only `probe-damage/2`'s damage, speed order and stats) on the pool the run plays.
+//
+// Identity. `verifyLedger` binds a fresh corpus's `seed` to the backend version (`freshSeed`), so the seed cannot carry the feature sets;
+// the corpus id does: it is `freshCorpusId(backend)` for `probe-damage/2` alone (the original corpus, unchanged bytes) and a hash of the
+// seed and the sorted feature sets otherwise, so a ledger of one corpus is never mistaken for another's. The pool is the corpus's `pool`
+// (`poolHash`: the team hashes in pool order).
+import { freshCorpusId, freshSeed, type CorpusSpec, sha256Jcs } from "@areneon/differential";
+import { type Engine, type GenerationTeamPool, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { datasetHash, readDataset } from "./dataset-reader.ts";
+import { builderQueries, nativeRegression, type NativeCorpusRun, type NativeHarness } from "./differential-native.ts";
+import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS } from "./differential-mechanics.ts";
+import { loadFixtureInputs } from "./fixtures.ts";
+import { datasetPoolDetail } from "./loop-pool.ts";
+import { armPoolDetail, parsePoolSpec } from "./native-engine-arm-cli.ts";
+
+export type FeatureSetId = (typeof DIFFERENTIAL_FEATURE_SETS)[number];
+
+export class FreshCorpusError extends Error {
+  override name = "FreshCorpusError";
+}
+
+/** The feature sets of the original fresh corpus: the one `probe-damage/2` builds (it holds `/1`'s rows by the same code). */
+export const ORIGINAL_FEATURE_SETS: readonly FeatureSetId[] = ["probe-damage/2"];
+
+/**
+ * `--feature-sets` as a list: absent means every set the self-differential runs; otherwise a comma list of them, each once. The result
+ * is in the differential's own order, so the id does not depend on how the list was spelled.
+ */
+export function parseFeatureSets(text: string | undefined): FeatureSetId[] {
+  if (text === undefined) return [...DIFFERENTIAL_FEATURE_SETS];
+  const named = text.split(",");
+  for (const name of named) if (!(DIFFERENTIAL_FEATURE_SETS as readonly string[]).includes(name)) throw new FreshCorpusError(`--feature-sets names only ${DIFFERENTIAL_FEATURE_SETS.join(", ")} (comma separated)`);
+  if (new Set(named).size !== named.length) throw new FreshCorpusError("--feature-sets names each feature set once");
+  return DIFFERENTIAL_FEATURE_SETS.filter((set) => named.includes(set));
+}
+
+/** The spec of the fresh corpus of a backend version over `pool` holding the queries of `featureSets` (the original corpus's, id and all, for `probe-damage/2` alone). */
+export function freshCorpusSpec(backend: Parameters<typeof freshSeed>[0], pool: string, featureSets: readonly FeatureSetId[]): CorpusSpec {
+  if (featureSets.length === 0) throw new FreshCorpusError("a fresh corpus holds the queries of at least one feature set");
+  const seed = freshSeed(backend);
+  const original = featureSets.length === ORIGINAL_FEATURE_SETS.length && featureSets.every((set, i) => set === ORIGINAL_FEATURE_SETS[i]);
+  const id = original ? freshCorpusId(backend) : `fresh-${sha256Jcs({ feature_sets: [...featureSets], purpose: "native-probe-fresh/2", seed }).slice(0, 16)}`;
+  return { id, kind: "fresh", seed, pool };
+}
+
+/** The queries the builders of `featureSets` issue at every request of both seats of `battles`, the oracle answering each as asked (one memo per game, seat and set). */
+export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSets: readonly FeatureSetId[]): ParsedMechanicsQuery[] {
+  return featureSets.flatMap((set) => builderQueries(h as NativeHarness, battles, oracle, set));
+}
+
+/** The committed corpora as regression corpora of `featureSets` (default: every set the self-differential runs), corpus by corpus. */
+export function regressionRuns(h: NativeHarness, limit?: number, featureSets: readonly FeatureSetId[] = DIFFERENTIAL_FEATURE_SETS, run: typeof nativeRegression = nativeRegression): NativeCorpusRun[] {
+  return COMMITTED_CORPORA.flatMap((corpus) => featureSets.map((set) => run(h, corpus, limit, set)));
+}
+
+const FIXTURES_DIR = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+
+/**
+ * The team pool of a fresh corpus: `fixtures` (the default: the committed fixtures-v1 dataset, as before) or `dataset:<dir>` (a verified
+ * dataset's dev and training splits through the loop's own pool function, with its `excluded_abilities`; never validation). The pool
+ * is what the ledger's corpus names by `poolHash`.
+ */
+export function freshPool(engine: Engine, format: string, spec: string | undefined): GenerationTeamPool {
+  const parsed = parsePoolSpec(spec);
+  if (parsed.kind === "dataset") return armPoolDetail(engine, parsed.dir).pool;
+  const dataset = readDataset(FIXTURES_DIR, loadFixtureInputs(engine, format, FIXTURES_DIR));
+  return datasetPoolDetail(engine, { format_id: format, team_dataset: { path: FIXTURES_DIR, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
+}
+
+/** What a shard's `done` line names of the corpus it belongs to; the `ledger` run refuses a shard of another corpus (feature sets, backend version) or pool. */
+export const shardTag = (spec: CorpusSpec): { corpus: string; pool: string } => ({ corpus: spec.id, pool: spec.pool });
+
+export function checkShardTag(line: { battle: number; corpus?: string; pool?: string }, spec: CorpusSpec): void {
+  if (line.corpus !== spec.id || line.pool !== spec.pool) throw new FreshCorpusError(`shard battle ${line.battle} belongs to another fresh corpus or pool (feature sets, fork commit or pool differ): regenerate the shards`);
+}
+
+/** A shard line's `oracle`: the pinned probe's settled answer, with the `queue_read` note the probe registered on it (absent when none). */
+export function recordOracle(s: Settled): unknown {
+  if (!s.ok) return { ok: false, error: { name: (s.error as Error).name, message: (s.error as Error).message } };
+  const note = observationOf(s.result as MechanicsResult);
+  return { ok: true, result: s.result, ...(note === undefined ? {} : { queue_read: note.queue_read }) };
+}
+
+/** A shard line's `oracle` read back: the recorded result with its note re-attached, or the refusal; anything else is refused. */
+export function readRecordedOracle(value: unknown): Settled {
+  if (typeof value !== "object" || value === null) throw new FreshCorpusError("a shard line's oracle must be an object");
+  const o = value as { ok?: unknown; result?: unknown; queue_read?: unknown; error?: { name?: unknown; message?: unknown } };
+  if (o.ok === true) {
+    if (typeof o.result !== "object" || o.result === null) throw new FreshCorpusError("a shard line's answered oracle must carry a result");
+    if (o.queue_read !== undefined && typeof o.queue_read !== "boolean") throw new FreshCorpusError("a shard line's queue_read note must be a boolean when present");
+    const result = o.result as MechanicsResult;
+    if (typeof o.queue_read === "boolean") noteObservation(result, { queue_read: o.queue_read });
+    return { ok: true, result };
+  }
+  if (o.ok === false && typeof o.error?.name === "string" && typeof o.error.message === "string") return { ok: false, error: Object.assign(new Error(o.error.message), { name: o.error.name }) };
+  throw new FreshCorpusError("a shard line's oracle must be an answer or a refusal");
+}
