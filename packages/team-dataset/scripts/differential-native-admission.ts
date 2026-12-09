@@ -4,27 +4,30 @@
 // no path of the vendored fork is named here.
 //
 //   node packages/team-dataset/scripts/differential-native-admission.ts regression [--limit N] [--json FILE]
-//       every committed corpus as a regression corpus: coverage, differences, abstentions by entity.
+//       every committed corpus as a regression corpus, once per feature set the self-differential runs (probe-damage/2 and
+//       probe-outcome/1): coverage, differences, abstentions by entity.
 //   node packages/team-dataset/scripts/differential-native-admission.ts sweeps [--speed N] [--seed S] [--json FILE]
 //       the move sweep, the speed sweep, the interaction sweep and the targeted corpus.
 //   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit SHA --shard K/S --out SHARD.jsonl [--size N]
-//       one shard of the fresh corpus: battles K, K+S, ... of the backend version's fresh draw on the generator pool, each distinct
-//       answered query with the probe's answer.
-//   node packages/team-dataset/scripts/differential-native-admission.ts ledger --fork-commit SHA --shards A.jsonl,B.jsonl [--size N] --out LEDGER.jsonl --report REPORT.json
-//       the fresh corpus from the shards in battle order, the native backend compared with the recorded probe answers; plus the
-//       committed corpora and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report.
+//                                                                    [--pool fixtures|dataset:DIR] [--feature-sets probe-damage/2,probe-outcome/1]
+//       one shard of the fresh corpus: battles K, K+S, ... of the backend version's fresh draw on the pool (default: the fixtures-v1
+//       generator pool; dataset:DIR is a verified dataset's dev and training splits, as native-campaign-cli reads it), each distinct
+//       answered query of the builders of the named feature sets (default both) with the probe's answer.
+//   node packages/team-dataset/scripts/differential-native-admission.ts ledger --fork-commit SHA --shards A.jsonl,B.jsonl [--size N]
+//                                                                    [--pool ...] [--feature-sets ...] --out LEDGER.jsonl --report REPORT.json
+//       the fresh corpus from the shards in battle order (the same --pool and --feature-sets as the shards: a shard of another corpus
+//       or pool is refused), the native backend compared with the recorded probe answers; plus the committed corpora (per feature
+//       set) and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report.
 //   node packages/team-dataset/scripts/differential-native-admission.ts bench [--n N]
 //       per-query microseconds: the probe, the native backend end to end and the native layer alone, on the same queries.
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { addBatch, admissionHash, admissionLines, type Backend, compareBatch, newTally } from "@areneon/differential";
 import { jcs, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
-import { datasetHash, readDataset } from "../src/dataset-reader.ts";
-import { freshBattle, freshCorpusId, freshSeed, moveSweep, nativeHarness, nativeLedger, type NativeCorpusRun, nativeQueries, nativeRegression, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
+import { freshBattle, moveSweep, nativeHarness, nativeLedger, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, parseFeatureSets, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
-import { loadFixtureInputs } from "../src/fixtures.ts";
-import { datasetPoolDetail } from "../src/loop-pool.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const args = process.argv.slice(2);
@@ -41,11 +44,8 @@ const flag = (name: string, fallback?: string): string => {
 const command = { bin: flag("bin", process.env.ARENEON_NINJASK_PROBE), dex: flag("dex", process.env.ARENEON_NINJASK_DATA === undefined ? undefined : `${process.env.ARENEON_NINJASK_DATA}/format/${FORMAT}.json`) };
 const engine = loadEngine();
 
-function generatorPool() {
-  const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
-  const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
-  return datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
-}
+const optional = (name: string): string | undefined => (args.includes(`--${name}`) ? flag(name) : undefined);
+const corpusChoice = () => ({ pool: freshPool(engine, FORMAT, optional("pool")), featureSets: parseFeatureSets(optional("feature-sets")) });
 
 const settledJson = (s: Settled): unknown => (s.ok ? { ok: true, result: s.result } : { ok: false, error: { name: (s.error as Error).name, message: (s.error as Error).message } });
 const summary = (r: NativeCorpusRun) => ({ battles: r.battles, queries: r.queries, answered: r.answered, differences: r.tally.differences.length, abstained_top: Object.fromEntries([...r.abstained].sort((a, b) => b[1] - a[1]).slice(0, 25)) });
@@ -66,10 +66,9 @@ if (mode === "regression") {
   const h = nativeHarness(engine, "0".repeat(40), command);
   const limit = args.includes("--limit") ? Number(flag("limit")) : undefined;
   const out: Record<string, unknown> = {};
-  for (const corpus of COMMITTED_CORPORA) {
-    const run = nativeRegression(h, corpus, limit);
-    out[corpus.id] = summary(run);
-    console.log(corpus.id, JSON.stringify(out[corpus.id]));
+  for (const run of regressionRuns(h, limit)) {
+    out[run.tally.spec.id] = summary(run);
+    console.log(run.tally.spec.id, JSON.stringify(out[run.tally.spec.id]));
   }
   if (args.includes("--json")) writeFileSync(flag("json"), `${JSON.stringify(out, null, 2)}\n`);
   h.native.close();
@@ -86,7 +85,8 @@ if (mode === "regression") {
   const h = nativeHarness(engine, flag("fork-commit"), command);
   const [k, s] = flag("shard").split("/").map(Number) as [number, number];
   const target = Math.ceil((Number(flag("size", "200000")) / s) * 1.05) + 2000;
-  const pool = generatorPool();
+  const { pool, featureSets } = corpusChoice();
+  const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets);
   const fd = openSync(flag("out"), "w");
   const seen = new Set<string>();
   let covered = 0;
@@ -95,7 +95,7 @@ if (mode === "regression") {
     let issued = 0;
     let mine = 0;
     const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
-    for (const query of builderQueries(h, [battle], oracle)) {
+    for (const query of freshQueries(h, [battle], oracle, featureSets)) {
       const key = mechanicsQueryHash(query);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -105,7 +105,7 @@ if (mode === "regression") {
       covered++;
       mine++;
     }
-    writeSync(fd, `${JSON.stringify({ battle: index, done: true, queries: issued, covered: mine })}\n`);
+    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, covered: mine })}\n`);
     console.error(`shard ${k}/${s} battle ${index}: ${covered} covered`);
   }
   closeSync(fd);
@@ -113,9 +113,11 @@ if (mode === "regression") {
 } else if (mode === "ledger") {
   const h = nativeHarness(engine, flag("fork-commit"), command);
   const size = Number(flag("size", "200000"));
-  const pool = generatorPool();
-  type Line = { battle: number; query?: ParsedMechanicsQuery; oracle?: { ok: boolean; result?: MechanicsResult; error?: { name: string; message: string } }; done?: boolean; queries?: number; covered?: number };
+  const { pool, featureSets } = corpusChoice();
+  const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets);
+  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: { ok: boolean; result?: MechanicsResult; error?: { name: string; message: string } }; done?: boolean; queries?: number; covered?: number };
   const shards = flag("shards").split(",").map((file) => readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Line));
+  for (const lines of shards) for (const l of lines) if (l.done) checkShardTag(l, spec);
   const last = Math.min(...shards.map((lines) => Math.max(...lines.filter((l) => l.done).map((l) => l.battle))));
   const lines = shards.flat().filter((l) => l.battle <= last).sort((a, b) => a.battle - b.battle);
   const answers = new Map<string, Settled>();
@@ -139,15 +141,16 @@ if (mode === "regression") {
   }
   if (items.length < size) throw new Error(`the shards hold ${items.length} distinct answered queries, below ${size}: run them longer`);
   const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
-  const tally = newTally({ id: freshCorpusId(h.native), kind: "fresh", seed: freshSeed(h.native), pool: poolHash(pool) });
+  const tally = newTally(spec);
   for (let first = 0; first < items.length; first += 256) addBatch(tally, compareBatch(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, items.slice(first, first + 256), first));
-  const regressions = [...COMMITTED_CORPORA.map((c) => nativeRegression(h, c)), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
+  const regressions = [...regressionRuns(h), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
   for (const run of regressions) if (run.tally.differences.length > 0) throw new Error(`${run.tally.spec.id}: ${run.tally.differences.length} differences; fix the layer and add a regression test`);
   const ledger = nativeLedger(h, [{ tally, queries: {}, answered: {}, abstained: new Map(), battles }, ...regressions]);
   writeFileSync(flag("out"), admissionLines(ledger));
   const admitted = ledger.entities.filter((e) => e.admitted);
   const report = {
     admission_hash: admissionHash(ledger),
+    corpus: { id: spec.id, feature_sets: featureSets, pool_hash: spec.pool },
     fresh: { battles, queries: issued, answered: items.length, differences: tally.differences.length, count_mismatches: tally.count_mismatches },
     regression: Object.fromEntries(regressions.map((r) => [r.tally.spec.id, summary(r)])),
     entities: { listed: ledger.entities.length, admitted: admitted.length, by_kind: Object.fromEntries([...new Set(admitted.map((e) => e.id.split(":")[0] as string))].map((kind) => [kind, admitted.filter((e) => e.id.startsWith(`${kind}:`)).length])) },

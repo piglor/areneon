@@ -19,6 +19,7 @@ import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
+import { regressionRuns } from "../src/differential-native-fresh.ts";
 import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -76,6 +77,14 @@ describe(`1b. regression: the native backend equals the probe on the queries the
     }
     // The layer answers move_outcome queries natively (the rest abstain and go to the probe).
     expect(outcomes).toBeGreaterThan(0);
+  }, 900_000);
+});
+
+describe(`1d. the regression corpora run every feature set the self-differential runs${BUILT ? "" : NOT_BUILT}`, () => {
+  withBinary("one corpus per committed corpus and feature set, probe-outcome/1 ones included, zero differences", () => {
+    const runs = regressionRuns(harness(), 1);
+    expect(runs.map((r) => r.tally.spec.id)).toEqual(COMMITTED_CORPORA.flatMap((c) => [c.id, `${c.id}-probe-outcome-1`]));
+    for (const run of runs) expect(run.tally.differences, run.tally.spec.id).toEqual([]);
   }, 900_000);
 });
 
