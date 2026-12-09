@@ -1,7 +1,7 @@
 // Markdown for the throughput harness: one run (what the owner journals) and a comparison of runs (median and range per arm).
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { NOT_ENFORCED, type Sample } from "./guard.ts";
-import { type NativeProbeShare, nativeShareOf } from "./native-probe-share.ts";
+import { type NativeProbeShare, nativeShareOf } from "./probe-share.ts";
 
 /** The unit of comparison, stated in every summary so no figure travels without it. */
 export const DEFINITION =

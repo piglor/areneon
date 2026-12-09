@@ -24,7 +24,7 @@ import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
 import { computeRatios, renderRatios } from "./ratios.ts";
 import { poolOf, resolveIds, type RunCommand, showdownArm } from "./showdown-arm.ts";
 import { defaultDeps } from "./system.ts";
-import { readNativeProbe, type NativeProbeShare } from "./native-probe-share.ts";
+import { readNativeProbe, type NativeProbeShare } from "./probe-share.ts";
 import { renderComparison } from "./summary.ts";
 
 /** Between two looks at a machine that is not idle yet (`--wait-idle-minutes`). */

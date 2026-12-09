@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PINNED_NINJASK_COMMIT, readThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { runThroughputCli } from "../../src/throughput/cli.ts";
-import { nativeShareOf, parseNativeProbe, readNativeProbe, writeNativeProbe } from "../../src/throughput/native-probe-share.ts";
+import { nativeShareOf, parseNativeProbe, readNativeProbe, writeNativeProbe } from "../../src/throughput/probe-share.ts";
 import { fakeDeps, tempDir } from "./support.ts";
 
 const FAKE_PLAY = new URL("./fake-native-play.ts", import.meta.url).pathname;

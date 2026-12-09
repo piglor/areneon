@@ -8,7 +8,7 @@
 // The standing the script resumes from is built by `python -m areneon_ml.loop.native_standing` (the driver's own code) before the arm starts.
 import { readFileSync } from "node:fs";
 import { type ArmDescription, type ArmSpec, type CollectContext } from "./arms.ts";
-import { parseNativeProbe, writeNativeProbe } from "./native-probe-share.ts";
+import { parseNativeProbe, writeNativeProbe } from "./probe-share.ts";
 import { collectLoop, classifyShowdown, type ShowdownArmOptions, showdownArm } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { type RunCommand } from "./showdown-arm.ts";
