@@ -113,6 +113,12 @@ class Corpus(BaseModel):
     """
     Battle-step ledgers only (ADR-031 erratum E31.1): the policy ids of the actors that played the corpus, sorted and unique (reader rule). A full ledger used under routing_format 2 outside an experiment arm needs a fresh corpus whose actor_mix names a learned pair (a policy: id).
     """
+    unplayable: Annotated[
+        list[Count] | MISSING, Field(max_length=100000, min_length=1)
+    ] = MISSING
+    """
+    Battle-step ledgers, the fresh corpus only (#1539; a minor change within v1, absent keeps every byte and hash): the indices of the corpus's battles the referee could not play (the pinned engine throws while recording them, a verifier re-recorded each to the same error), sorted and unique (reader rule). Each holds its slot in the corpus but is no battle of it: `battles` counts the compared battles only, so the tier's minimum counts those.
+    """
 
 
 class EntityCount(BaseModel):

@@ -79,8 +79,48 @@ export interface CampaignBattle {
   ms: { record: number; natural: number; forced: number };
 }
 
+/** The engine's own words for the one error a battle may end a recording with (vendor/pokemon-showdown/sim/battle.ts `makeRequest`). */
+export const CHOICES_DONE_MESSAGE = "Choices are done immediately after a request";
+/** The fixed word a shard line and the report use for it. */
+export const UNPLAYABLE_ENGINE_ERROR = "choices-done-after-request";
+
+/**
+ * A battle the referee cannot play (#1539): the unmodified pinned engine throws `Choices are done immediately after a request` while
+ * RECORDING it (battle 172218 of the train-v1 campaign: Revival Blessing with the whole bench fainted lets the side `pass` its forced
+ * switch, the user then faints, and the next switch request has nothing to choose; upstream has the same code). No trace exists, so the
+ * line holds the index's slot and says where the recording had got to (`turn` and `request_seq` of the last step it finished, when it
+ * had one). The ledger never trusts it: a verifier re-records the battle (`reRecordUnplayable`).
+ */
+export interface UnplayableBattle {
+  source: CampaignSource;
+  index: number;
+  unplayable: { phase: "record"; engine_error: typeof UNPLAYABLE_ENGINE_ERROR; turn?: number; request_seq?: number };
+}
+
+/** A line of a shard: a compared battle or an unplayable one. */
+export type CampaignLine = CampaignBattle | UnplayableBattle;
+
+export const isUnplayable = (line: CampaignLine): line is UnplayableBattle => "unplayable" in line;
+
+/** The fixed word for an engine error a shard may turn into an unplayable line: only the one exact message, never a similar one. */
+export const unplayableWord = (error: unknown): typeof UNPLAYABLE_ENGINE_ERROR | undefined => (error instanceof Error && error.message === CHOICES_DONE_MESSAGE ? UNPLAYABLE_ENGINE_ERROR : undefined);
+
 export class CampaignError extends Error {
   override name = "CampaignError";
+}
+
+/**
+ * The check of an unplayable claim: record the battle again (`record` is the shard's own recorder over the corpus's draw) and require the
+ * same engine error. A battle that records, or fails another way, is no unplayable battle; the claim is refused.
+ */
+export async function reRecordUnplayable(line: UnplayableBattle, record: (index: number) => Promise<unknown>): Promise<void> {
+  try {
+    await record(line.index);
+  } catch (error) {
+    if (unplayableWord(error) === line.unplayable.engine_error) return;
+    throw error;
+  }
+  throw new CampaignError(`battle ${line.index} is claimed unplayable, and its re-recording does not crash`);
 }
 
 /** The fresh seed of the native battle backend version (ADR-030 rule 7): no fresh corpus can exist before its commit is frozen. */
@@ -129,6 +169,25 @@ export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool)
     if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
     const want = expectedBattle(source, pool, b.index);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
+  };
+}
+
+/** Re-record every unplayable line below `battles` (`reRecordUnplayable`); the indices that held up, for `unplayableVerifier`. */
+export async function reRecordAll(lines: readonly CampaignLine[], battles: number, record: (index: number) => Promise<unknown>): Promise<Set<number>> {
+  const held = new Set<number>();
+  for (const line of lines.filter(isUnplayable)) {
+    if (line.index >= battles) continue;
+    await reRecordUnplayable(line, record);
+    held.add(line.index);
+  }
+  return held;
+}
+
+/** The ledger's check of an unplayable line: of THIS corpus, and re-recorded (`reRecordAll`) to the engine error it claims. */
+export function unplayableVerifier(source: CampaignSource, reRecorded: ReadonlySet<number>): (b: UnplayableBattle) => void {
+  return (b) => {
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    if (!reRecorded.has(b.index)) throw new CampaignError(`battle ${b.index} is claimed unplayable, and nothing re-recorded it`);
   };
 }
 
@@ -204,9 +263,9 @@ export function ledgerTier(corpus: { battles: number; classes: ReadonlyMap<strin
 export interface CampaignLedgerInput {
   backend: BackendIdentity;
   showdown_commit: string;
-  /** The compared fresh battles, any order; the first `battles` by index are taken and must be consecutive from 0. */
-  fresh: readonly CampaignBattle[];
-  /** How many battles the fresh corpus holds. */
+  /** The compared and the unplayable fresh battles, any order; the first `battles` by index are taken and must be consecutive from 0 (every index is accounted for). */
+  fresh: readonly CampaignLine[];
+  /** How many battle slots the fresh corpus draws, `--battles`: the compared ones and the unplayable ones; the ledger's `battles` (and so the tier) counts the compared ones. */
   battles: number;
   pool_hash: string;
   classes: InteractionClasses;
@@ -217,6 +276,8 @@ export interface CampaignLedgerInput {
   regression?: readonly BattleCorpus[];
   /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
   verify: (b: CampaignBattle) => void;
+  /** Holds every unplayable line to its re-recording (`reRecordUnplayable`, awaited before): absent, an unplayable line is refused. */
+  verifyUnplayable?: (b: UnplayableBattle) => void;
 }
 
 export interface CampaignResult {
@@ -234,20 +295,36 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
   if (input.actor_mix !== undefined && input.actor_mix.length === 0) throw new CampaignError("actor_mix names at least one actor when given");
   const sorted = [...input.fresh].sort((a, b) => a.index - b.index).slice(0, input.battles);
   if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the shards do not hold battles 0 to ${input.battles - 1} without a gap`);
+  const compared = sorted.filter((b): b is CampaignBattle => !isUnplayable(b));
+  const unplayable = sorted.filter(isUnplayable);
+  if (compared.length === 0) throw new CampaignError("the shards hold no compared battle");
   const seed = campaignSeed(input.backend);
-  const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: input.battles, ...(input.actor_mix === undefined ? {} : { actor_mix: [...input.actor_mix].sort() }) }, input.classes);
+  const corpus = newBattleCorpus({ id: freshCorpusId({ backend_commit: input.backend.backend_commit, backend_format: input.backend.backend_format }), kind: "fresh", seed, pool: input.pool_hash, battles: compared.length, ...(input.actor_mix === undefined ? {} : { actor_mix: [...input.actor_mix].sort() }), ...(unplayable.length === 0 ? {} : { unplayable: unplayable.map((b) => b.index) }) }, input.classes);
   for (const b of sorted) {
-    input.verify(b);
-    addCampaignBattle(corpus, b);
+    if (isUnplayable(b)) {
+      if (input.verifyUnplayable === undefined) throw new CampaignError(`battle ${b.index} is claimed unplayable, and nothing re-recorded it`);
+      input.verifyUnplayable(b);
+    } else {
+      input.verify(b);
+      addCampaignBattle(corpus, b);
+    }
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier({ battles: input.battles, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix }), audits: input.audits });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix }), audits: input.audits });
   const standing = newStanding(ledger);
-  const native = sorted.filter((b) => routeGame(standing, b.base).route === "native").length;
-  return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / sorted.length) };
+  const native = compared.filter((b) => routeGame(standing, b.base).route === "native").length;
+  return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / compared.length) };
 }
 
 export { classCounts, newBattleCorpus };
+
+/** The unplayable battles a report lists: each index with the engine error its re-recording gave. */
+export const unplayableBattles = (lines: readonly CampaignLine[], battles: number): { index: number; engine_error: string }[] =>
+  lines
+    .filter(isUnplayable)
+    .filter((b) => b.index < battles)
+    .sort((a, b) => a.index - b.index)
+    .map((b) => ({ index: b.index, engine_error: b.unplayable.engine_error }));
 
 /** The ledger's counts for a report: entities listed and admitted (by kind), pairs listed and admitted, entities revoked. */
 export function ledgerCounts(ledger: BackendAdmission): { entities: { listed: number; admitted: number; by_kind: Record<string, number> }; pairs: { listed: number; admitted: number }; revoked: number } {

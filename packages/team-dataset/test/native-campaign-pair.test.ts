@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { actorRule, engineDataHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { AUDIT_FILES, campaignSeed, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
+import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
@@ -280,7 +280,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
     expect(out.written).toBe(5);
-    const lines = readShard(join(d, "s.jsonl"));
+    const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
     // The ledger recomputes seed and teams from the recorded mixes and reads the same identity ...

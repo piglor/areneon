@@ -35,12 +35,14 @@ const READER_INVALID: Record<string, string> = {
   "query-level-tier": "only a battle-step ledger",
   "rare-pair": "1 in 10^4",
   "regression-evidence": "must come from the fresh corpus",
+  "regression-unplayable": "only the fresh corpus",
   "revocation-past-corpus": "within its corpus",
   "two-audits": "the tier's battles",
   "two-fresh": "at most one fresh",
   "unsorted-actor-mix": "actor_mix must be sorted",
   "unsorted-audits": "audits must be sorted",
   "unsorted-entities": "entities must be sorted",
+  "unsorted-unplayable": "unplayable must be sorted",
   "wrong-fresh-seed": "fresh seed",
 };
 
