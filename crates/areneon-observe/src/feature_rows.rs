@@ -405,8 +405,8 @@ mod tests {
                 "outcomes",
                 json!([{"kind": "computed", "slot": 0, "move": 1, "target": -1, "mega": false,
                         "action": "switch", "foe_move": null, "assumed": false,
-                        "precondition": "chance", "precondition_ppm": 500000,
-                        "hit_ppm": 900000, "success_ppm": 450000},
+                        "precondition": "chance", "precondition_ppm": 500_000,
+                        "hit_ppm": 900_000, "success_ppm": 450_000},
                        {"kind": "unsupported", "slot": 0, "move": 1, "target": 0, "mega": true,
                         "action": "move", "foe_move": "protect", "assumed": true,
                         "reason": "random_effect"}]),
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(bad(json!(4)), message);
     }
 
-    fn array_row(key: &str, row: Value) -> String {
+    fn array_row(key: &str, row: &Value) -> String {
         refused(&object_with(&[(key, json!([row]))]))
     }
 
@@ -580,7 +580,7 @@ mod tests {
             let mut row = json!({"kind": "computed", "own": 0, "mega": false, "foe": 1,
                 "move": "tackle", "mean_ppm": 1, "max_ppm": 2, "min_ppm": 0, "ohko_rolls": 3});
             mutate(&mut row);
-            array_row("threats", row)
+            array_row("threats", &row)
         };
         assert_eq!(
             threat(&|r| r["move"] = json!("Tackle")),
@@ -602,7 +602,7 @@ mod tests {
             let mut row = json!({"kind": "computed", "own": 0, "mega": false, "foe": 1,
                 "relation": "tie"});
             mutate(&mut row);
-            array_row("speeds", row)
+            array_row("speeds", &row)
         };
         assert_eq!(
             speed(&|r| r["relation"] = json!("later")),
@@ -612,7 +612,7 @@ mod tests {
             let mut row =
                 json!({"kind": "computed", "slot": 0, "move": 1, "mega": false, "priority": 0});
             mutate(&mut row);
-            array_row("own_priorities", row)
+            array_row("own_priorities", &row)
         };
         assert_eq!(
             own(&|r| r["priority"] = json!(10000)),
@@ -621,7 +621,7 @@ mod tests {
         let foe = |mutate: &dyn Fn(&mut Value)| {
             let mut row = json!({"kind": "computed", "foe": 1, "move": "tackle", "priority": 0});
             mutate(&mut row);
-            array_row("foe_priorities", row)
+            array_row("foe_priorities", &row)
         };
         assert_eq!(
             foe(&|r| r["foe"] = json!(0)),
@@ -637,7 +637,7 @@ mod tests {
                 "precondition": "passes", "precondition_ppm": 1_000_000, "hit_ppm": 1_000_000,
                 "success_ppm": 1_000_000});
             mutate(&mut row);
-            array_row("outcomes", row)
+            array_row("outcomes", &row)
         };
         assert_eq!(
             outcome(&|r| r["action"] = json!("wait")),
