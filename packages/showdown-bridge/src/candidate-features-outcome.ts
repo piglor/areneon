@@ -253,7 +253,7 @@ function* outcomeRows(record: OutcomeConfig, { view, state, entries, foes, parse
   const foeFighters = foes.map((foe) => foe.fighter);
   const out: OutcomeRow[] = [];
   /** The answer, and whether the engine's run did not touch the action queue (then other opposing actions cannot change it). */
-  const ask = function* (query: OutcomeQuery, folding: boolean): Gen<{ value: OutcomeValue; foldable: boolean }> {
+  const ask = function* (query: OutcomeQuery): Gen<{ value: OutcomeValue; foldable: boolean }> {
     let result: ReturnType<DamageView["query"]>;
     try {
       result = yield* view.queryG(query);
@@ -262,8 +262,6 @@ function* outcomeRows(record: OutcomeConfig, { view, state, entries, foes, parse
       view.noteRefused();
       return { value: { kind: "unsupported", reason: "query_kind" }, foldable: false };
     }
-    // Only the `switch` branch's note is read. An answer from another route than the pinned probe has none: it is taken from the pinned probe (#1612).
-    if (folding && result?.kind === "computed") view.observe(query, result);
     const foldable = result !== null && observationOf(result)?.queue_read === false;
     if (result?.kind === "unsupported") return { value: { kind: "unsupported", reason: view.reasonOf(result.reason) }, foldable };
     if (result?.kind !== "computed" || result.answer.kind !== "move_outcome") throw new DamageAwareError("the probe gave no outcome to a move-outcome query");
@@ -320,7 +318,7 @@ function* outcomeRows(record: OutcomeConfig, { view, state, entries, foes, parse
           const move = branch.action === "switch" ? null : foe === aimed ? (branch.foe_move as string) : otherFoeMove(foe, view.dex);
           actions.push({ side: 1, position, move, mega: false });
         });
-        return yield* ask({ kind: "move_outcome", sides: sides as unknown as OutcomeQuery["sides"], actions, asked: 0, target: { side: 1, position: targetIndex }, state: view.field(state, true), history: history as NonNullable<typeof history> }, fold && branch.action === "switch");
+        return yield* ask({ kind: "move_outcome", sides: sides as unknown as OutcomeQuery["sides"], actions, asked: 0, target: { side: 1, position: targetIndex }, state: view.field(state, true), history: history as NonNullable<typeof history> });
       });
       if (fold && branch.action === "switch") {
         if (asked.foldable) shared = asked.value;

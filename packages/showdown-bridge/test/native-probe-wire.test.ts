@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PokemonSet } from "../src/engine.ts";
 import { type MechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
-import { hasHistory, NativeProtocolError, readResponse, wireQuery, wireSet } from "../src/native-probe-wire.ts";
+import { hasHistory, NativeProtocolError, readQueueNotes, readResponse, wireQuery, wireSet } from "../src/native-probe-wire.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const fixture = JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${FORMAT}/damage/cases.json`, import.meta.url), "utf8")) as { cases: { query: unknown }[] };
@@ -65,5 +65,15 @@ describe("the native probe's wire form", () => {
     expect(() => readResponse(frame(null), "results")).toThrow("not an object");
     expect(() => readResponse(frame({ error: "bad frame" }), "results")).toThrow("refused the frame: bad frame");
     expect(() => readResponse(frame({ other: 1 }), "results")).toThrow("has no results");
+  });
+
+  it("reads the optional queue_read note of a computed or unsupported outcome and refuses a non-boolean", () => {
+    const computed = { kind: "computed", answer: {} };
+    const unsupported = { kind: "unsupported", reason: "random_effect", position: null };
+    expect(() => readQueueNotes([computed, { ...computed, queue_read: false }, { ...unsupported, queue_read: true }, { kind: "abstain", entity: "x", why: "y" }] as never)).not.toThrow();
+    for (const bad of [1, "true", null, {}]) {
+      expect(() => readQueueNotes([{ ...computed, queue_read: bad }] as never)).toThrow(NativeProtocolError);
+      expect(() => readQueueNotes([{ ...unsupported, queue_read: bad }] as never)).toThrow(NativeProtocolError);
+    }
   });
 });
