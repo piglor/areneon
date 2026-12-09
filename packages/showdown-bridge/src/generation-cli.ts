@@ -53,6 +53,8 @@ export interface NativeGenerationContext {
   state: unknown;
   /** The candidate features the run's pair reads (its seats attach rows to their queries); absent when the config names none. */
   features?: FeatureConfigs;
+  /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
+  native_probe?: { ledger: string; admission_hash?: string };
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
 }
@@ -128,9 +130,13 @@ const FLAGS = {
   "native-state": { type: "string" },
   "native-summary": { type: "string" },
   "routed-policy-id": { type: "string" },
+  // Operational (M-B PC, #1539), only with --native-state and a candidate feature set: the committed probe admission ledger whose admitted
+  // queries the native probe answers (the rest, and every abstention, the pinned probe), and the admission hash it must have (fail closed).
+  "native-probe-ledger": { type: "string" },
+  "native-probe-admission-hash": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a population run gives per member instead. */
 const PER_MEMBER: readonly (keyof typeof FLAGS)[] = ["preview", "battle", "policy-id"];
 
@@ -227,6 +233,13 @@ export async function runGenerationCli(
   const calibrating = values.calibrate === true;
   if (calibrating ? generation !== 0 : !Number.isInteger(generation) || generation < 1) throw new UsageError(calibrating ? "--calibrate plays generation 0" : "--generation must be a positive integer");
   if (calibrating && (values.member !== undefined || values.shard !== undefined || values["game-processes"] !== undefined || values["policy-workers"] !== undefined)) throw new UsageError("--calibrate takes no --member and plays in one process");
+  // The native probe router's opt-in is refused before any worker starts or any game is played when it is half-given or has nothing to route.
+  const probeLedger = values["native-probe-ledger"];
+  const probeHash = values["native-probe-admission-hash"];
+  if (probeHash !== undefined && probeLedger === undefined) throw new UsageError("--native-probe-admission-hash needs --native-probe-ledger");
+  if (probeHash !== undefined && !/^[0-9a-f]{64}$/.test(probeHash)) throw new UsageError("--native-probe-admission-hash is 64 hex digits (lowercase)");
+  if (probeLedger !== undefined && values["native-state"] === undefined) throw new UsageError("--native-probe-ledger is for a native generation (--native-state)");
+  const nativeProbe = probeLedger === undefined ? undefined : { ledger: probeLedger, ...(probeHash === undefined ? {} : { admission_hash: probeHash }) };
   const config = readTrainingRunConfig(JSON.parse(readFileSync(need("config"), "utf8")));
   if (config.seeds.run_key.startsWith("CHANGE-ME")) throw new UsageError("seeds.run_key is still the CHANGE-ME placeholder: give the run its own name");
   // The GPU-inference flags fit the run's generation.inference, or the generation does not start (ADR-030 step 4).
@@ -426,8 +439,9 @@ export async function runGenerationCli(
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
+      if (nativeProbe !== undefined && features === undefined) throw new UsageError("--native-probe-ledger needs a candidate feature set in the run config: without one the generation asks no probe query");
       const summaryPath = values["native-summary"];
-      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {

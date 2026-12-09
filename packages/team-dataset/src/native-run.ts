@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type GenerationOptions, type NativeGenerationRunner, readFormTable } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { harnessConfigs } from "./differential-mechanics.ts";
+import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { nativeHost } from "./native-host.ts";
@@ -33,11 +35,52 @@ const need = (name: string): string => {
 /** Wall-clock seconds, the generation's event clock. */
 export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
+/** The native probe process of the pinned fork commit, named by ARENEON_NINJASK_PROBE and ARENEON_NINJASK_DATA (as the CI job and the campaign set them). It starts on its first query. */
+export function defaultProbeBackend(engine: Engine, config: TrainingRunConfig): NativeProbeBackend {
+  const configs = harnessConfigs(engine);
+  return nativeProbeBackend(engine, { config: configs.oracle, snapshot: configs.snapshot, command: { bin: need("ARENEON_NINJASK_PROBE"), dex: `${need("ARENEON_NINJASK_DATA")}/format/${config.format_id}.json` }, backend_commit: PINNED_NINJASK_COMMIT });
+}
+
+/** What a router's generation shares out, as one log line (integers and rule words only; the top reasons, never a query, a team or a seed). */
+export function probeStatsLine(route: NativeProbeRoute): string {
+  const { by_kind, by_reason, ...counts } = { ...route.drain(), frames: route.summary().frames, restarts: route.summary().restarts };
+  const top = Object.entries(by_reason).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).slice(0, 10);
+  return `native probe: ${JSON.stringify({ ...counts, by_kind, by_reason: Object.fromEntries(top) })}`;
+}
+
 /**
  * The native generation runner. `probe_batch` is the batched mechanics call of the candidate features' seam (default: the pinned engine's own
- * probe, inline); a native probe router plugs in here (a later slice), never changing an answer.
+ * probe, inline). With the run's `native_probe` opt-in (`--native-probe-ledger`) the composition root builds the native probe backend
+ * (`probe_backend`, default the real process), reads the ledger (fail closed), plays the generation through the ledger-aware router
+ * (`native-probe-route.ts`: admitted queries to the native probe, everything else and every abstention to the pinned probe, so the rows are
+ * the pinned-only rows), logs the share it answered (`log`, default stderr) and closes the backend, on success and on failure.
  */
-export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOptions["probe_batch"]> } = {}): NativeGenerationRunner => async (context) => {
+export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
+  if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch);
+  if (ports.probe_batch !== undefined) throw new NativeRunError("the native probe router and a probe_batch of the caller are two answers to one query: give one");
+  let text: string;
+  try {
+    text = readFileSync(context.native_probe.ledger, "utf8");
+  } catch {
+    throw new NativeRunError("the native probe ledger file cannot be read");
+  }
+  const native = (ports.probe_backend ?? defaultProbeBackend)(context.engine, context.config);
+  let route: NativeProbeRoute | undefined;
+  try {
+    const ledger = readProbeLedger(text, context.engine, native, context.native_probe.admission_hash === undefined ? {} : { admission_hash: context.native_probe.admission_hash });
+    route = nativeProbeRoute({ native, ledger });
+    return await playGeneration(context, route.probe_batch);
+  } finally {
+    // The share is logged even for a failed generation, and the native child never outlives it.
+    try {
+      if (route !== undefined) (ports.log ?? ((line) => void process.stderr.write(`${line}\n`)))(probeStatsLine(route));
+    } finally {
+      native.close();
+    }
+  }
+};
+
+async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"]): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
@@ -66,7 +109,7 @@ export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOp
         client: context.client,
         pool: context.pool,
         ...(context.features === undefined ? {} : { features: context.features }),
-        ...(ports.probe_batch === undefined ? {} : { probe_batch: ports.probe_batch }),
+        ...(probe_batch === undefined ? {} : { probe_batch }),
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },
       routed_policy_id: context.routed_policy_id,
