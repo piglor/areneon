@@ -16,7 +16,8 @@ export const ROWS_SHADOW_PURPOSE = "probe-rows-shadow/1";
 /** The ids of the sampled games, in the order given: the `shadowSize` smallest keys of the game ids (ties by position). */
 export function rowsShadowSample(ids: readonly string[]): string[] {
   const keyed = ids.map((id, position) => ({ id, position, key: shadowKey({ id, domain: ROWS_SHADOW_PURPOSE }) }));
-  keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.position - b.position));
+  // 64-bit keys of distinct ids do not tie in practice; the sort is stable, so a tie keeps the order given.
+  keyed.sort((a, b) => (a.key < b.key ? -1 : 1));
   const chosen = new Set(keyed.slice(0, shadowSize(ids.length, LEVEL_2_RULE)).map((k) => k.id));
   return ids.filter((id) => chosen.has(id));
 }

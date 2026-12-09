@@ -10,7 +10,7 @@ import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -259,6 +259,13 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
     const line = JSON.parse(probeStatsLine(route).slice("native probe: ".length)) as { by_reason: Record<string, number>; frames: number; restarts: number };
     expect(Object.keys(line.by_reason)).toEqual(["ledger:r00", "ledger:r01", "ledger:r02", "ledger:r03", "ledger:r04", "ledger:r05", "ledger:r06", "ledger:r07", "ledger:r08", "ledger:r09"]);
     expect(line).toMatchObject({ frames: 4, restarts: 2 });
+  });
+
+  it("sums the probe-rows shadow's attempts: a differing Episode is one difference", () => {
+    const totals = { games: 0, episodes: 0, without_sidecar: 0, rows: 0, differences: 0, ms: 0 };
+    addRowsSeen(totals, { attempt: 1, games: 3, episodes: 5, without_sidecar: 1, rows: 40, differences: [{ episode_hash: "a".repeat(64), request_seq: 4, index: 2 }], ms: 10 });
+    addRowsSeen(totals, { attempt: 2, games: 2, episodes: 4, without_sidecar: 0, rows: 30, differences: [], ms: 5 });
+    expect(totals).toEqual({ games: 5, episodes: 9, without_sidecar: 1, rows: 70, differences: 1, ms: 15 });
   });
 
   it("puts the probe-rows shadow's totals on the line: games sampled, rows compared, differences (M-B PD)", () => {

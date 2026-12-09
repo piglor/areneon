@@ -69,6 +69,15 @@ export interface RowsShadowTotals {
   differences: number;
   ms: number;
 }
+/** Add one attempt's probe-rows shadow counts to a process's totals. */
+export function addRowsSeen(totals: RowsShadowTotals, seen: ProbeRowsSeen): void {
+  totals.games += seen.games;
+  totals.episodes += seen.episodes;
+  totals.without_sidecar += seen.without_sidecar;
+  totals.rows += seen.rows;
+  totals.differences += seen.differences.length;
+  totals.ms += seen.ms;
+}
 const noRowsShadow = (): RowsShadowTotals => ({ games: 0, episodes: 0, without_sidecar: 0, rows: 0, differences: 0, ms: 0 });
 
 /** What a router's generation shares out, as one log line (integers and rule words only; the top reasons, never a query, a team or a seed). */
@@ -97,14 +106,7 @@ export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOp
   const native = (ports.probe_backend ?? defaultProbeBackend)(context.engine, context.config);
   let route: NativeProbeRoute | undefined;
   const totals = noRowsShadow();
-  const onRows = (seen: ProbeRowsSeen): void => {
-    totals.games += seen.games;
-    totals.episodes += seen.episodes;
-    totals.without_sidecar += seen.without_sidecar;
-    totals.rows += seen.rows;
-    totals.differences += seen.differences.length;
-    totals.ms += seen.ms;
-  };
+  const onRows = addRowsSeen.bind(null, totals);
   try {
     const ledger = readProbeLedger(text, context.engine, native, context.native_probe.admission_hash === undefined ? {} : { admission_hash: context.native_probe.admission_hash });
     route = nativeProbeRoute({ native, ledger });
