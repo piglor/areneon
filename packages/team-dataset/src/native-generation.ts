@@ -87,9 +87,9 @@ export interface NativeSummary {
   native: NonNullable<GenerationResult["run_record"]["native"]>;
   /** The ledger in force after this generation, as a delta from the root (null when it is the root): a resume rebuilds the standing from it. */
   ledger_delta: LedgerDelta | null;
-  /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
+  /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
 

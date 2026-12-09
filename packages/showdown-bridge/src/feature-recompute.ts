@@ -141,17 +141,18 @@ export async function compareSidecarRows(
   const reader = readFeatureRows(engine, configs, dir);
   const report: SidecarRowsReport = { episodes: episodes.length, rows: 0, without_sidecar: 0, differences: [], ms: 0 };
   for (const { hash, path } of episodes) {
+    // the whole per-Episode body is the shadow's cost: read, hash, observations, sidecar read, recomputation and compare
+    const t0 = performance.now();
     const episode = await readEpisode(JSON.parse(readFileSync(path, "utf8")), { known_synthetic });
     if ((await episodeHash(episode, nodeSha256)) !== hash) throw new Error("an Episode does not read back as the one its name addresses");
     const request_seqs = (await decisionObservations(episode)).map((o) => o.identity.request_seq);
     const played = reader(hash, request_seqs);
     if (played === undefined) {
       report.without_sidecar++;
+      report.ms += performance.now() - t0;
       continue;
     }
-    const t0 = performance.now();
     const pinned = await episodeFeatureRows(episode, hash, { engine, configs });
-    report.ms += performance.now() - t0;
     const count = Math.max(played.length, pinned.length);
     report.rows += count;
     for (let index = 0; index < count; index++) {
@@ -161,6 +162,7 @@ export async function compareSidecarRows(
         break;
       }
     }
+    report.ms += performance.now() - t0;
   }
   report.ms = Math.round(report.ms);
   return report;
