@@ -330,6 +330,8 @@ export function damageView(options: DamageViewOptions) {
    * The engine's note on a `move_outcome` answer (`observationOf`), whichever route answered. An answer with no note (the native
    * backend's: the same bytes, a different object) takes the pinned probe's note for the same query, so a builder that folds on it
    * asks the same queries from every route (#1612). The pinned probe's own answers already carry it: no second run.
+   * BRIDGE: this costs one pinned `move_outcome` run per native switch-branch answer (measured on search-fidelity: mean 8.0 per decision,
+   * p95 17, about 12 ms per decision). It is removed once the native probe reports `queue_read` itself (#1612 step 2, a fork PR).
    */
   const observe = (body: MechanicsQuery["query"], result: MechanicsResult): void => {
     if (observationOf(result) !== undefined) return;
