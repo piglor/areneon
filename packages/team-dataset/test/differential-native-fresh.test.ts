@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, remembering } from "../src/differential-mechanics.ts";
 import { poolHash } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -51,6 +51,17 @@ describe("the identity of a fresh corpus", () => {
     expect(() => checkShardTag({ battle: 3, ...shardTag(freshCorpusSpec(backend, POOL, ["probe-damage/2"])) }, spec)).toThrow(/another fresh corpus/);
     expect(() => checkShardTag({ battle: 3, ...shardTag({ ...spec, pool: "8".repeat(64) }) }, spec)).toThrow(/another fresh corpus/);
     expect(() => checkShardTag({ battle: 3 }, spec)).toThrow(/another fresh corpus/);
+  });
+});
+
+describe("the regression corpora", () => {
+  it("run once per committed corpus and per feature set the self-differential runs, corpus by corpus", () => {
+    const seen: string[] = [];
+    const run = ((_h: unknown, corpus: { id: string }, limit: number | undefined, set: string) => (seen.push(`${corpus.id} ${set} ${limit}`), { tally: { spec: { id: `${corpus.id}/${set}` } } })) as never;
+    const runs = regressionRuns({} as never, 1, undefined, run);
+    expect(runs).toHaveLength(COMMITTED_CORPORA.length * DIFFERENTIAL_FEATURE_SETS.length);
+    expect(seen).toEqual(COMMITTED_CORPORA.flatMap((c) => DIFFERENTIAL_FEATURE_SETS.map((set) => `${c.id} ${set} 1`)));
+    expect(regressionRuns({} as never, undefined, ["probe-outcome/1"], run)).toHaveLength(COMMITTED_CORPORA.length);
   });
 });
 

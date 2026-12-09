@@ -51,8 +51,8 @@ export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battl
 }
 
 /** The committed corpora as regression corpora of `featureSets` (default: every set the self-differential runs), corpus by corpus. */
-export function regressionRuns(h: NativeHarness, limit?: number, featureSets: readonly FeatureSetId[] = DIFFERENTIAL_FEATURE_SETS): NativeCorpusRun[] {
-  return COMMITTED_CORPORA.flatMap((corpus) => featureSets.map((set) => nativeRegression(h, corpus, limit, set)));
+export function regressionRuns(h: NativeHarness, limit?: number, featureSets: readonly FeatureSetId[] = DIFFERENTIAL_FEATURE_SETS, run: typeof nativeRegression = nativeRegression): NativeCorpusRun[] {
+  return COMMITTED_CORPORA.flatMap((corpus) => featureSets.map((set) => run(h, corpus, limit, set)));
 }
 
 const FIXTURES_DIR = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
