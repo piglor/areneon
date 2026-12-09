@@ -403,6 +403,12 @@ impl<'a> Reducer<'a> {
         (&self.state, &self.sides)
     }
 
+    /// The history facts reader, when the vocabulary has the history data (`state.history` of the reference).
+    #[must_use]
+    pub const fn history(&self) -> Option<&HistoryReader<'a>> {
+        self.history.as_ref()
+    }
+
     fn side(&self, s: usize) -> Res<&Side> {
         self.sides.get(s).map_or_else(index_error, Ok)
     }

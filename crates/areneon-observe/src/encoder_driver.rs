@@ -17,6 +17,7 @@ use areneon_observe_core::encoder::{
     self, BadConfig, Candidate, Chart, Config, Encoder, Fail, Input, Layout, MAX_CANDIDATES,
     MAX_ROWS, Out, Request, SLOTS,
 };
+use areneon_observe_core::history::{self, HistoryData};
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::{Map, Value, json};
@@ -245,8 +246,16 @@ fn numbered(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
 }
 
-/// `Layout.of(config).as_dict()`: the columns of each table, with the columns of the ported options.
-fn layout(config: &Config) -> Value {
+/// The ids of the pending slot conditions in the reference's sorted order (`slot_ids`).
+fn slot_ids<'d>(data: &'d HistoryData<'d>) -> Vec<&'d str> {
+    let mut ids: Vec<&str> = data.slot_conditions.iter().map(|c| c.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// `Layout.of(config).as_dict()`: the columns of each table, with the columns of the ported options. `history` is
+/// the history data `history_facts` lays its slot columns out from.
+fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
     let options = &config.options;
     let mut mon_cat: Vec<Value> = Vec::new();
     for (name, kind) in [
@@ -267,6 +276,15 @@ fn layout(config: &Config) -> Value {
     }
     if options.recent_history {
         mon_cat.push(json!(["last_move", "move"]));
+    }
+    if options.history_facts {
+        for (name, kind) in [
+            ("history_state", "history_state"),
+            ("history_roster", "history_state"),
+            ("history_last_item", "item"),
+        ] {
+            mon_cat.push(json!([name, kind]));
+        }
     }
     let mut mon_num: Vec<String> = [
         "own",
@@ -325,6 +343,46 @@ fn layout(config: &Config) -> Value {
             }
         }
     }
+    if options.history_facts {
+        mon_num.extend(
+            [
+                "hist_move_actions",
+                "hist_stall_active",
+                "hist_stall_counter",
+                "hist_times_attacked",
+                "hist_hurt_this_turn",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+        for side in encoder::SIDES {
+            for place in 0..history::LETTERS {
+                mon_num.push(format!("hist_attacked_by_{side}_{}", letter(place)));
+            }
+        }
+        mon_num.extend(
+            [
+                "hist_attackers_unknown",
+                "hist_last_move_failed",
+                "hist_last_move_failed_unknown",
+                "hist_stats_raised",
+                "hist_stats_lowered",
+                "hist_moves_used_known",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+        mon_num.extend((1..=config.max_moves).map(|i| format!("hist_used_{i}")));
+        mon_num.extend(
+            [
+                "hist_volatile_count",
+                "hist_volatile_oldest_age",
+                "hist_ate_berry",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+    }
     let mut field_num: Vec<String> = vec!["turn".to_owned(), "started".to_owned()];
     for prefix in ["field_", "own_side_", "opponent_side_"] {
         field_num.extend(numbered(prefix, config.condition_buckets));
@@ -334,6 +392,20 @@ fn layout(config: &Config) -> Value {
         field_num.push("terrain_elapsed".to_owned());
         for prefix in ["field_turns_", "own_side_turns_", "opponent_side_turns_"] {
             field_num.extend(numbered(prefix, config.condition_buckets));
+        }
+    }
+    if options.history_facts {
+        field_num.extend(
+            ["hist_total_fainted_own", "hist_total_fainted_opponent"]
+                .iter()
+                .map(|s| (*s).to_owned()),
+        );
+        for side in encoder::SIDES {
+            for place in 0..history::LETTERS {
+                for id in history.map(slot_ids).unwrap_or_default() {
+                    field_num.push(format!("hist_pending_{side}_{}_{id}", letter(place)));
+                }
+            }
         }
     }
     let mut cand_cat: Vec<Value> = vec![
@@ -354,10 +426,19 @@ fn layout(config: &Config) -> Value {
         }
         cand_cat.push(json!(["same_type", "same_type"]));
     }
+    let mut field_cat: Vec<Value> = vec![
+        json!(["weather", "weather"]),
+        json!(["terrain", "terrain"]),
+        json!(["request", "request"]),
+    ];
+    if options.history_facts {
+        field_cat.push(json!(["history_available", "history_state"]));
+        field_cat.push(json!(["history_last_move", "move"]));
+    }
     let mut out = json!({
         "mon_cat": mon_cat,
         "mon_num": mon_num,
-        "field_cat": [["weather", "weather"], ["terrain", "terrain"], ["request", "request"]],
+        "field_cat": field_cat,
         "field_num": field_num,
         "cand_cat": cand_cat,
     });
@@ -406,8 +487,13 @@ fn chart_codes(table: &Value) -> Result<i64, String> {
 ///
 /// # Errors
 /// The table is not an engine-data export, or the options are not an option set this encoder lays out
-/// ([`Layout::of`]).
-pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String> {
+/// ([`Layout::of`]), or `history_facts` is set and `history` (the reviewed history data) is missing or disagrees with
+/// the configuration's slot count.
+pub fn encoder_version(
+    table: &Value,
+    config: &Config,
+    history: Option<&HistoryData<'_>>,
+) -> Result<String, String> {
     Layout::of(config).map_err(|BadConfig(why)| why.to_owned())?;
     let options = &config.options;
     let mut settings = json!({
@@ -424,6 +510,7 @@ pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String>
         ("candidate_matchup", options.candidate_matchup),
         ("candidate_target", options.candidate_target),
         ("recent_history", options.recent_history),
+        ("history_facts", options.history_facts),
     ] {
         if on {
             set(&mut chosen, named, json!(true));
@@ -468,12 +555,28 @@ pub fn encoder_version(table: &Value, config: &Config) -> Result<String, String>
         });
         set(&mut constants, "recent_history", recent);
     }
+    if options.history_facts {
+        let data = history
+            .filter(|data| config.history_slots == Some(data.slot_conditions.len()))
+            .ok_or("history_facts needs the history facts data of this pin")?;
+        let facts = json!({
+            "history_facts_format": history::FORMAT,
+            "count_scale": encoder::COUNT_SCALE,
+            "stall_counter_max": data.stall_counter.max,
+            "slot_conditions": slot_ids(data),
+            "slot_letters": history::LETTERS,
+            "states": "history_state: none (not in play, or no entry), unknown, known",
+            "unknown": "a position or roster entry the channel cannot settle, or a tracker that refused a line, is the unknown category with zero numbers; attackers and last_move_failed unknown alone have their own flag",
+            "units": "move actions, remaining turns, volatile age over turn_scale; hits taken and volatile count over count_scale; stall counter over its maximum; faints over max_team",
+        });
+        set(&mut constants, "history_facts", facts);
+    }
     let body = json!({
         "encoder_format": ENCODER_FORMAT,
         "engine_data_hash": sha_hex(canonicalize(table).map_err(|e| e.to_string())?.as_bytes()),
         "attribute_digest": attribute_digest(table)?,
         "config": settings,
-        "layout": layout(config),
+        "layout": layout(config, history),
         "constants": constants,
     });
     let bytes = canonicalize(&body).map_err(|e| e.to_string())?;
@@ -592,6 +695,10 @@ impl EncoderData {
             );
         }
         let chart = ChartData::load(&table)?;
+        // `history_facts` lays a column out per pending slot condition of the reviewed history data.
+        let slots =
+            reducer.with_vocab(|vocab| vocab.history.map(|data| data.slot_conditions.len()))?;
+        let config = slots.map_or(config, |count| config.with_history_slots(count));
         Ok(EncoderData {
             reducer,
             table,
@@ -608,12 +715,36 @@ impl EncoderData {
         &self.table
     }
 
+    /// The configuration, with the slot condition count of the history data.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// `config` with the slot condition count of this data's history facts, as [`EncoderData::load`] makes it.
+    #[must_use]
+    pub fn complete(&self, config: Config) -> Config {
+        self.config
+            .history_slots
+            .map_or(config, |count| config.with_history_slots(count))
+    }
+
     /// The `encoder_version` of this table and configuration.
     ///
     /// # Errors
-    /// The table is not an engine-data export.
+    /// The table is not an engine-data export, or the options are not an option set this encoder lays out.
     pub fn version(&self) -> Result<String, String> {
-        encoder_version(&self.table, &self.config)
+        self.version_of(&self.config)
+    }
+
+    /// The `encoder_version` of this table and another configuration (completed as [`EncoderData::complete`] does).
+    ///
+    /// # Errors
+    /// The table is not an engine-data export, or the options are not an option set this encoder lays out.
+    pub fn version_of(&self, config: &Config) -> Result<String, String> {
+        let config = self.complete(*config);
+        self.reducer
+            .with_vocab(|vocab| encoder_version(&self.table, &config, vocab.history))?
     }
 
     /// Run `f` with an encoder over the borrowed vocabularies.
@@ -920,6 +1051,7 @@ impl<'a> Session<'a> {
             features_sent: q.features_sent,
             sheet_sent: q.sheet_sent,
             value_only: self.mode.value_only,
+            history: reducer.history(),
         };
         let buffers = &mut self.buffers;
         let mut out = Out {

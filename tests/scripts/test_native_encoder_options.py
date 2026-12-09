@@ -1,4 +1,4 @@
-"""The option sets of the native encoder gate (ADR-033 step A3b)."""
+"""The option sets of the native encoder gate (ADR-033 steps A3b to A3d)."""
 
 from __future__ import annotations
 
@@ -32,13 +32,25 @@ def test_the_option_less_encoder_and_the_ported_options_are_taken() -> None:
         "candidate_matchup+recent_history",
         "candidate_target+recent_history",
         "candidate_matchup+candidate_target+recent_history",
+        "history_facts",
+        "history_facts+recent_history",
+        "candidate_matchup+recent_history+history_facts",
+        "candidate_matchup+candidate_target+recent_history+history_facts",
     }
     for stem, source in options.PORTED_SETS:
         assert option_result(source) == {"ok": True}, stem
         assert set(source) <= set(options.PORTED), stem
-    # Every non-empty combination of the ported options is a set of the gate.
     sources = [tuple(sorted(source)) for _, source in options.PORTED_SETS]
-    assert len(sources) == len(set(sources)) == 2 ** len(options.PORTED) - 1
+    assert len(sources) == len(set(sources))
+    # Every non-empty combination of the three options of step A3c is a set of the gate, and step
+    # A3d adds history_facts alone, with all three and with the lineage's combination.
+    older = {s for s in sources if "history_facts" not in s}
+    assert len(older) == 2**3 - 1
+    assert {s for s in sources if "history_facts" in s} == {
+        ("history_facts",),
+        ("candidate_matchup", "history_facts", "recent_history"),
+        ("candidate_matchup", "candidate_target", "history_facts", "recent_history"),
+    }
 
 
 def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set() -> None:
@@ -53,7 +65,6 @@ def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set
 @pytest.mark.parametrize(
     "source",
     [
-        {"history_facts": True},
         {"exact_volatiles": True},
         features("probe-damage/1"),
         features("probe-damage/2"),
@@ -74,7 +85,7 @@ def test_the_first_refused_option_by_name_decides() -> None:
     assert refusal({**lineage, **features("probe-outcome/1")}) == options.NOT_PORTED.format(
         "candidate_features"
     )
-    assert refusal(lineage) == options.NOT_PORTED.format("history_facts")
+    assert refusal(lineage) is None
     sheet = {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}}
     assert refusal({**sheet, "recent_history": True}) == options.SHEET_REFUSED
     assert refusal({**sheet, **features("probe-damage/3")}) == options.NOT_SERVED

@@ -1,15 +1,15 @@
 """The encoder option sets of the native encoder gate (ADR-033 step A3b), as the Python reference
 states them.
 
-The native encoder reads the option-less configuration and, since step A3c, the options
-``candidate_matchup``, ``candidate_target`` and ``recent_history`` (singly and combined). Every
+The native encoder reads the option-less configuration and, since steps A3c and A3d, the options
+``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``. Every
 other option set is refused when the encoder is built, never when a query is read, with a
 ``BadConfig`` record ``{"class", "message"}`` that Rust and this module give the same. The reasons:
 
 * ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
   set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
   belief's threats); none is ported;
-* every other option (``history_facts``, ``exact_volatiles``, ``candidate_features`` with
+* every other option (``exact_volatiles``, ``candidate_features`` with
   ``probe-damage/1``, ``/2`` or ``probe-outcome/1``) changes the layout, and its columns arrive in
   a later slice of step A3: it is refused as not ported yet. The first refused option by name
   decides the message; a ported option never refuses.
@@ -42,8 +42,8 @@ BELIEF_REFUSED = (
     "feature set probe-damage-belief/1 is refused for native-wave runs (ADR-032 section 7)"
 )
 NOT_SERVED = "feature set probe-damage/3 is not served natively"
-# The options whose columns the native encoder writes (step A3c).
-PORTED = ("candidate_matchup", "candidate_target", "recent_history")
+# The options whose columns the native encoder writes (steps A3c and A3d).
+PORTED = ("candidate_matchup", "candidate_target", "history_facts", "recent_history")
 OUTSIDE = "an option value outside the native subset"
 INT_LIMIT = 2**63
 PRINTABLE = frozenset(map(chr, range(0x20, 0x7F)))
@@ -90,7 +90,24 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
         "candidate_matchup+candidate_target+recent_history",
         {"candidate_matchup": True, "candidate_target": True, "recent_history": True},
     ),
-    ("a-ported-and-a-refused-the-refused-decides", {"recent_history": True, "history_facts": True}),
+    ("history_facts+recent_history", {"history_facts": True, "recent_history": True}),
+    (
+        "candidate_matchup+recent_history+history_facts",
+        {"candidate_matchup": True, "recent_history": True, "history_facts": True},
+    ),
+    (
+        "candidate_matchup+candidate_target+recent_history+history_facts",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "recent_history": True,
+            "history_facts": True,
+        },
+    ),
+    (
+        "a-ported-and-a-refused-the-refused-decides",
+        {"recent_history": True, "exact_volatiles": True},
+    ),
     (
         "a-refused-before-a-ported-by-name",
         {**_features("probe-damage/1"), "candidate_matchup": True},
@@ -161,6 +178,22 @@ PORTED_SETS: tuple[tuple[str, dict[str, Any]], ...] = (
     (
         "matchup-target-recent",
         {"candidate_matchup": True, "candidate_target": True, "recent_history": True},
+    ),
+    # Step A3d: ``history_facts`` alone, with all three ported options, and the lineage's
+    # combination (the other pairs are not needed by a branch).
+    ("history", {"history_facts": True}),
+    (
+        "matchup-recent-history",
+        {"candidate_matchup": True, "recent_history": True, "history_facts": True},
+    ),
+    (
+        "matchup-target-recent-history",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "recent_history": True,
+            "history_facts": True,
+        },
     ),
 )
 
