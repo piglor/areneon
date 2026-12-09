@@ -25,9 +25,32 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
+      # The ref is chosen by the caller, and the job runs with main's cache scope: code from an untrusted ref (a fork's pull
+      # request head) could reach the runner's cache credential and plant an entry CI on main restores. So before any code
+      # of the ref is checked out, the ref must resolve to a commit already on main or the head of a branch of this
+      # repository (only people with write access create those). The input reaches the shell through env, never inline.
+      - name: the ref is on main or a branch of this repository
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "the ref has characters outside [A-Za-z0-9._/-]" >&2; exit 1; }
+          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref does not resolve to a commit" >&2; exit 1; }
+          on_main=$(gh api "repos/$REPO/compare/$sha...main" --jq '.status')
+          heads=$(gh api "repos/$REPO/commits/$sha/branches-where-head" --jq 'length')
+          if [[ "$on_main" != "ahead" && "$on_main" != "identical" && "$heads" == "0" ]]; then
+            echo "refused: $sha is neither on main nor the head of a branch of $REPO" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ steps.ref.outputs.sha }}
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -35,10 +58,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+          package-manager-cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.9"
-      - uses: ./.github/actions/pnpm-install
+      # As a second line: no step declared here saves a cache (restore only; setup-node's own cache is off) and no local
+      # action runs (`uses: ./...` would be read from the ref), so the composite actions' steps are written out here, with
+      # the keys CI uses. tests/scripts/test_workflow_cache_scope.py holds both lines.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
       - name: the fork's pinned Rust toolchain (read from its rust-toolchain.toml, never typed here)
         id: toolchain
         shell: bash
@@ -50,16 +86,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .tmp/ninjask/target
-          key: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
-          restore-keys: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-
-      - uses: ./.github/actions/showdown
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
       - run: make ninjask
       - name: the build is of the pinned fork commit, from a clean checkout, and names the pinned Showdown
         run: |
