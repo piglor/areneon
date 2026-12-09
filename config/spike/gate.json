@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "gate_revision": 1,
+  "spike": "S",
+  "parent_issue": 1505,
+  "design": "SPIKE-S r4 (2026-12-09)",
+  "data_class": "public",
+  "throughput": {
+    "unit": "decisions_per_wall_hour",
+    "window": "pure_play",
+    "min_ratio_ppm": 2000000,
+    "rounds_per_arm": 3,
+    "aggregate": "median",
+    "interleaved": true,
+    "worst_slice_over_best_n_ppm": 1800000,
+    "plan_games": 2048,
+    "seats": "both_policy_self_play",
+    "full_decisions_only": true
+  },
+  "caps": {
+    "thread_cap": 24,
+    "thread_cap_source": "ADR-032 section 1 (nproc - 4); supersedes the 26 of #1505 j23667, owner to confirm",
+    "precision": "fp32",
+    "tf32": false,
+    "policy_bucket_rows": 512,
+    "shared_pipeline_decisions_per_s": 25113,
+    "t_fwd_ns": 39820,
+    "shared_cap_source": "#1585 G-b pipeline figure (load 1.17, not idle); graph-only 26292 not used"
+  },
+  "bound": {
+    "t_step_pessimistic_ns": 30000,
+    "min_ceiling_ppm": 2000000
+  },
+  "fidelity": {
+    "tier": "provisional",
+    "battles": 20000,
+    "max_differences": 0,
+    "min_steps_per_entity": 20,
+    "min_steps_per_pair": 5,
+    "pair_min_rate_per_turn_ppm": 100,
+    "min_steps_per_interaction_class": 200,
+    "interaction_classes": [
+      "speed_order_and_ties",
+      "switch_in_triggers",
+      "residual_order",
+      "faint_and_replacement",
+      "weather_and_terrain_readers",
+      "redirection",
+      "protection_vs_multi_target",
+      "item_consumption",
+      "mega_timing"
+    ],
+    "probe_min_distinct_answered_queries": 200000,
+    "probe_min_move_outcome_answers": 20000,
+    "probe_min_per_entity": 20,
+    "probe_min_per_pair": 5,
+    "max_fix_rounds": 3,
+    "full_tier_battles": 200000,
+    "rule_of_three_bound_ppm": 150
+  },
+  "audit": {
+    "shadow_sample_fraction_ppm": 50000,
+    "shadow_sample_min_games": 64,
+    "divergence_voids_round": true,
+    "timed": false
+  },
+  "privacy": {
+    "canary_required": true,
+    "invariance_required": true,
+    "negative_controls_required": true
+  },
+  "kill_criteria": [
+    { "id": "K-A", "when": "after slice zero, before S3/S5", "trigger": "narrow ceiling and W ceiling below min_ceiling_ppm on measured f and t_q", "action": "stop" },
+    { "id": "K-B", "when": "M0", "trigger": "D_S with measured t_step below 2.0x R_N after one optimisation round", "action": "stop" },
+    { "id": "K-C", "when": "any", "trigger": "a difference class not clean after max_fix_rounds", "action": "stop at that stage" },
+    { "id": "K-D", "when": "S2", "trigger": "fewer than 1000 distinct teams from 5000000 draws at 300 bespoke entities", "action": "M1-fast pool or stop", "min_distinct_teams": 1000, "draws": 5000000, "max_bespoke_entities": 300 },
+    { "id": "K-E", "when": "S5/S11", "trigger": "device footprint above 14 GiB at the needed games in flight, or rate below gate at the largest fitting in-flight", "action": "stop", "max_footprint_mib": 14336 },
+    { "id": "K-F", "when": "S11b", "trigger": "R_S below 2.0x R_N at 0 differences", "action": "GPU is not the foundation" },
+    { "id": "K-G", "when": "Z2/S3/S5", "trigger": "the branchy core fails to JIT, overflows its stack or traps on sm_120, not fixable in 4 days", "action": "NVRTC C++ port or stop (owner)", "max_fix_days": 4 },
+    { "id": "K-H", "when": "any round", "trigger": "abstentions above 1% of decisions, or any audit divergence", "action": "the round is void", "max_abstention_ppm": 10000 }
+  ],
+  "result_classes": [
+    { "id": "fail", "condition": "K-A, K-B or K-F" },
+    { "id": "candidate", "condition": "throughput, fidelity and privacy pass on slice-v1 at the provisional tier; not a foundation decision" },
+    { "id": "candidate_extrapolated", "condition": "candidate, and the S11a diversity curve still gives at least 2.0x on the full pool" },
+    { "id": "candidate_not_extrapolable", "condition": "candidate, but the extrapolation is below 2.0x or its interval spans 2.0x; the owner is told explicitly" }
+  ],
+  "frozen_before_m0": {
+    "arm_n": { "games_in_flight": null, "wave_size": null, "threads": null, "shards": null },
+    "arm_s": { "games_in_flight": null, "wave_size": null, "threads": null, "shards": null },
+    "e_hash": null,
+    "slice_v1_dataset_hash": null,
+    "slice_v1_pool_hash": null,
+    "plan_hash": null
+  }
+}
