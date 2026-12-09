@@ -37,6 +37,16 @@ const observations = new WeakMap<object, OutcomeObservation>();
 /** The observation made when `result` was computed, or undefined (an answer built another way, or not from a completed run). */
 export const observationOf = (result: object): OutcomeObservation | undefined => observations.get(result);
 
+/**
+ * Give `to` the observation `from` carries. An answer that reached the caller from another route than the pinned probe (the native
+ * backend's, equal in every byte) has no note; the caller asks the pinned probe the same query and adopts its note, so what is
+ * folded is a function of the query and not of the route (#1612).
+ */
+export function adoptObservation(from: object, to: object): void {
+  const note = observations.get(from);
+  if (note !== undefined) observations.set(to, { ...note });
+}
+
 interface Watch {
   queue_read: boolean;
   /** Some run ended before the queue was installed (a tie, a refusal): its reads are unknown, so no observation is made. */
