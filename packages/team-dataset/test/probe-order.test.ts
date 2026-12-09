@@ -3,10 +3,9 @@
 // (`observationOf`, a note the pinned probe leaves on the answer object). An answer from elsewhere (the native backend) is the
 // same bytes with no note, so the fold, the queries the builder asked and, with a refused branch, the rows depended on the route.
 import { sha256Jcs } from "@areneon/differential";
-import { type BatchRunner, batchRunnerOf, buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, loadEngine, mechanicsQueryHash, type ParsedMechanicsQuery, type Player, playerChannel, type PokemonSet } from "@areneon/showdown-bridge";
+import { type BatchRunner, batchRunnerOf, buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, FeatureBuildError, loadEngine, mechanicsQueryHash, type ParsedMechanicsQuery, type Player, playerChannel, type PokemonSet } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA, corpusBattles, harnessConfigs } from "../src/differential-mechanics.ts";
-import { refusedBuild } from "../src/differential-native.ts";
 
 const FEATURE_SET = "probe-outcome/1" as const;
 const engine = loadEngine();
@@ -34,7 +33,7 @@ function build(route: BatchRunner, player: Player, line: number): { queries: str
     const features = driveSync(buildFeaturesG(engine, configs.sets[FEATURE_SET], channel, battle.teams[player] as PokemonSet[], candidates, createFeatureMemo(), FEATURE_SET), ask);
     return { queries, digest: sha256Jcs(features as never) };
   } catch (error) {
-    refusedBuild(error);
+    if (!(error instanceof FeatureBuildError)) throw error;
     return { queries, digest: "refused" };
   }
 }
