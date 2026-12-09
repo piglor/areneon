@@ -875,6 +875,7 @@ export { sampleTarget } from "./inference-divergence.ts";
 export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } from "./battle-trace.ts";
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
+export { PINNED_NINJASK_COMMIT } from "./ninjask-pin.ts";
 export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";

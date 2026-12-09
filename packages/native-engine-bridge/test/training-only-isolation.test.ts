@@ -52,6 +52,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",
+  // The throughput harness's arm `mb` (M-B PE, #1539): asks the runner's own check of the probe ledger (`probeLedgerProblem`) before anything starts.
+  "packages/team-dataset/src/throughput/cli.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",

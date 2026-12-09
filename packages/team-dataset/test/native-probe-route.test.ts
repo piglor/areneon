@@ -244,9 +244,10 @@ describe("isolation: no evaluation, progress, search, sealed or admission path i
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const reaches = (source: string): boolean => /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["'][^"']*native-probe-route[^"']*["']/.test(source) || /\bnativeProbeRoute\b/.test(source);
   const tracked = (): string[] => execFileSync("git", ["ls-files", "-z", "--", "packages", "scripts", "ml", "services", "crates"], { cwd: root, encoding: "utf8" }).split("\0").filter((f) => /\.(ts|js|mjs|cjs)$/.test(f) && !f.includes("node_modules"));
-  const ALLOWED = (f: string): boolean => /^packages\/team-dataset\/(src\/native-probe-route\.ts|test\/native-probe-route\.test\.ts)$/.test(f);
+  // The router, its test, the composition root that wires it (`native-run.ts`, the native runner of play-generation) and the tests of that wiring: by exact path.
+  const ALLOWED = (f: string): boolean => /^packages\/team-dataset\/(src\/native-probe-route\.ts|src\/native-run\.ts|test\/native-probe-route\.test\.ts|test\/native-probe-wiring\.test\.ts)$/.test(f);
 
-  it("is imported by no source but its own file and test (the play-generation wiring is a later item)", () => {
+  it("is imported by no source but its own file and test and the composition root that wires it (native-run.ts)", () => {
     const found = tracked().filter((f) => !ALLOWED(f) && statSync(join(root, f), { throwIfNoEntry: false })?.isFile() === true && reaches(readFileSync(join(root, f), "utf8")));
     expect(found).toEqual([]);
   });

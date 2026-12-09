@@ -181,6 +181,39 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(seen).toEqual([]);
   }, 120_000);
 
+  it("hands the native probe router's opt-in to the runner, and refuses a half-given or pointless one before any game is played", async () => {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { model: { encoder: { options?: unknown } } };
+    const set = (hash: string): void => void (raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } });
+    set("0".repeat(64));
+    let hash = "";
+    try {
+      featureSetup(loadEngine(), readTrainingRunConfig(raw));
+    } catch (error) {
+      hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+    }
+    set(hash);
+    const featured = join(dir, "router-featured.json");
+    writeFileSync(featured, JSON.stringify(raw));
+    const withConfig = (args: string[]): string[] => ["--config", featured, ...args.slice(2)];
+    const seen: { native_probe?: unknown }[] = [];
+    const runner = (context: { native_probe?: unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
+    const run = (args: string[]) => runGenerationCli(args, () => undefined, source, "play.ts", undefined, undefined, undefined, runner);
+    expect(await run(withConfig(nativeArgs(join(dir, "r1"), "r1")))).toBe(0);
+    expect(seen[0]?.native_probe).toBeUndefined();
+    const hashArg = "a".repeat(64);
+    expect(await run([...withConfig(nativeArgs(join(dir, "r2"), "r2")), "--native-probe-ledger", "ledger.jsonl", "--native-probe-admission-hash", hashArg])).toBe(0);
+    expect(seen[1]?.native_probe).toEqual({ ledger: "ledger.jsonl", admission_hash: hashArg });
+    expect(await run([...withConfig(nativeArgs(join(dir, "r3"), "r3")), "--native-probe-ledger", "ledger.jsonl"])).toBe(0);
+    expect(seen[2]?.native_probe).toEqual({ ledger: "ledger.jsonl" });
+    const before = seen.length;
+    await expect(run([...withConfig(nativeArgs(join(dir, "r4"), "r4")), "--native-probe-admission-hash", hashArg])).rejects.toThrow(/--native-probe-admission-hash needs --native-probe-ledger/);
+    await expect(run([...withConfig(nativeArgs(join(dir, "r5"), "r5")), "--native-probe-ledger", "ledger.jsonl", "--native-probe-admission-hash", "xyz"])).rejects.toThrow(/64 hex/);
+    await expect(run([...base(join(dir, "r6")), "--native-probe-ledger", "ledger.jsonl"])).rejects.toThrow(/--native-probe-ledger is for a native generation/);
+    // Without the candidate feature set the generation asks no probe query: the router would be dead weight.
+    await expect(run([...nativeArgs(join(dir, "r7"), "r7"), "--native-probe-ledger", "ledger.jsonl"])).rejects.toThrow(/candidate feature set/);
+    expect(seen).toHaveLength(before);
+  }, 120_000);
+
   it("passes the batch seam's statistics hook to the native runner and reports it", async () => {
     const lines: string[] = [];
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);

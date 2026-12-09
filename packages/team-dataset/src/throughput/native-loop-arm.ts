@@ -6,10 +6,15 @@
 // process (native play, routed games, shadow replays), the native engine's server and its rayon threads, the policy workers.
 //
 // The standing the script resumes from is built by `python -m areneon_ml.loop.native_standing` (the driver's own code) before the arm starts.
+import { readFileSync } from "node:fs";
 import { type ArmDescription, type ArmSpec, type CollectContext } from "./arms.ts";
+import { parseNativeProbe, writeNativeProbe } from "./probe-share.ts";
 import { collectLoop, classifyShowdown, type ShowdownArmOptions, showdownArm } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { type RunCommand } from "./showdown-arm.ts";
+
+/** The arm id of the M-B arm: the M-A native arm plus native probe routing. */
+export const NATIVE_PROBE_ARM = "native-loop-probe";
 
 export interface NativeLoopArmOptions extends ShowdownArmOptions {
   /** The standing file `native_standing` wrote and where the play writes its summary (`--native-summary`). */
@@ -20,6 +25,8 @@ export interface NativeLoopArmOptions extends ShowdownArmOptions {
   /** The engine's thread count and the record writers, as the standing says (null: the script's defaults). */
   threads: number | null;
   writers: number | null;
+  /** The M-B arm (`mb`): the native seats answer the candidate features' probe queries through the ledger router (`--native-probe-ledger`); the binary (`ARENEON_NINJASK_PROBE`) and the data directory (`ninjask.data`) go to the game process. Absent: the M-A arm. */
+  probe?: { ledger: string; admissionHash: string | null; bin: string };
 }
 
 /** The roles of the native loop's processes: the engine's server beside the Showdown path's. */
@@ -30,7 +37,11 @@ export function classifyNative(cmdline: readonly string[], comm: string): string
 export function nativeLoopArm(options: NativeLoopArmOptions): ArmSpec & { description: ArmDescription } {
   if (options.gameProcesses !== 1) throw new Error("a native generation is played by one game process");
   const base = showdownArm(options);
-  const flags = ["--native-state", options.statePath, "--native-summary", options.summaryPath, "--routed-policy-id", routedPolicyIdOf(options.policyId)];
+  const probe = options.probe;
+  const flags = [
+    "--native-state", options.statePath, "--native-summary", options.summaryPath, "--routed-policy-id", routedPolicyIdOf(options.policyId),
+    ...(probe === undefined ? [] : ["--native-probe-ledger", probe.ledger, ...(probe.admissionHash === null ? [] : ["--native-probe-admission-hash", probe.admissionHash])]),
+  ];
   const at = base.args.indexOf("--policy-workers");
   const args = [...base.args.slice(0, at), ...flags, ...base.args.slice(at)];
   const parameters = [
@@ -40,15 +51,24 @@ export function nativeLoopArm(options: NativeLoopArmOptions): ArmSpec & { descri
   ].sort((a, b) => (a.name < b.name ? -1 : 1));
   const description: ArmDescription = {
     ...base.description,
-    arm: { id: "native-loop", label: `Native loop play: play-generation.ts --native-state, judge pending, routed games on Showdown, shadow sample, ${options.policyWorkers} policy worker${options.policyWorkers === 1 ? "" : "s"}`, parameters },
+    arm: {
+      id: probe === undefined ? "native-loop" : NATIVE_PROBE_ARM,
+      label: `Native loop play${probe === undefined ? "" : " with native probe routing"}: play-generation.ts --native-state${probe === undefined ? "" : " --native-probe-ledger"}, judge pending, routed games on Showdown, shadow sample, ${options.policyWorkers} policy worker${options.policyWorkers === 1 ? "" : "s"}`,
+      parameters,
+    },
   };
   return {
     ...base,
     args,
-    env: { ARENEON_NINJASK_PYTHON: options.ninjask.python, ARENEON_NINJASK_DATA: options.ninjask.data, ARENEON_NINJASK_PYTHONPATH: options.ninjask.pythonpath },
+    env: { ARENEON_NINJASK_PYTHON: options.ninjask.python, ARENEON_NINJASK_DATA: options.ninjask.data, ARENEON_NINJASK_PYTHONPATH: options.ninjask.pythonpath, ...(probe === undefined ? {} : { ARENEON_NINJASK_PROBE: probe.bin }) },
     description,
     classify: classifyNative,
-    collect: (context: CollectContext) => Promise.resolve().then(() => collectLoop(options, description, context, { summaryPath: options.summaryPath, routedPolicyId: routedPolicyIdOf(options.policyId) })),
+    collect: (context: CollectContext) =>
+      Promise.resolve().then(() => {
+        // the share is written first, so the evidence stays beside a run the report below voids
+        if (probe !== undefined) writeNativeProbe(context.runDir, parseNativeProbe(readFileSync(context.stderrPath, "utf8")));
+        return collectLoop(options, description, context, { summaryPath: options.summaryPath, routedPolicyId: routedPolicyIdOf(options.policyId) });
+      }),
   };
 }
 

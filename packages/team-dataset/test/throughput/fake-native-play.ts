@@ -12,6 +12,7 @@ const { values } = parseArgs({
     "run-dir": { type: "string" }, "engine-data": { type: "string" }, "encoder-version": { type: "string" }, "worker-python": { type: "string" },
     out: { type: "string" }, "policy-workers": { type: "string" }, "game-processes": { type: "string" }, profile: { type: "boolean" },
     "native-state": { type: "string" }, "native-summary": { type: "string" }, "routed-policy-id": { type: "string" },
+    "native-probe-ledger": { type: "string" }, "native-probe-admission-hash": { type: "string" },
     attempts: { type: "string", default: process.env.FAKE_ATTEMPTS ?? "1" }, divergences: { type: "string", default: process.env.FAKE_DIVERGENCES ?? "0" },
   },
 });
@@ -45,6 +46,12 @@ for (const row of games) {
 if (isNative) {
   const attempts = Array.from({ length: Number(values.attempts) }, (_, i) => ({ attempt: i + 1 }));
   writeFileSync(values["native-summary"] as string, JSON.stringify({ committed_attempt: attempts.length, attempts, native: { ...(sample.native as object), divergences: Number(values.divergences) } }));
+}
+if (values["native-probe-ledger"] !== undefined) {
+  // what the probe router logs once per generation (`probeStatsLine`), and what the game process was given, for the test to read back
+  if (process.env.FAKE_NO_PROBE_LINE === undefined) console.error(`native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: { damage: 400 }, by_reason: {}, frames: 12, restarts: 1 })}`);
+  if (process.env.FAKE_CORRUPT_SHARE !== undefined) writeFileSync(join(out, "..", "native-probe.json"), "{}");
+  writeFileSync(join(out, "probe-env.json"), JSON.stringify({ bin: process.env.ARENEON_NINJASK_PROBE, data: process.env.ARENEON_NINJASK_DATA, ledger: values["native-probe-ledger"], hash: values["native-probe-admission-hash"] ?? null }));
 }
 console.log(JSON.stringify({ generation: 1, run_config_hash: sample.run_config_hash, training_set_hash: "d".repeat(64), examples: 122 }));
 console.log(JSON.stringify({ profile: { decisions: 122, game_processes: { processes: 1, cpu_ms: 10, e_sim_ms: 1, e_judge_ms: 2, e_probe_ms: 3, o_obs_ms: 4, ipc_wait_ms: 5, pool_load_ms: 40, merge_ms: 6 }, policy_workers: { workers: 1, queries: 1, cpu_ms: 1, w_enc_ms: 7, w_fwd_ms: 8 } } }));
