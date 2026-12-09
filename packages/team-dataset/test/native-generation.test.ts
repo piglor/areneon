@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
 import { newStanding, type Standing } from "@areneon/native-engine-bridge";
-import { actorRule, featureSetup, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { actorRule, batchRunnerOf, featureSetup, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
@@ -77,6 +77,27 @@ const input = (out: string, standing: Standing, backend: NativeBackend, change: 
   entities: () => TEAM,
   ...change,
 });
+
+/** The tiny config with the candidate feature set, its feature configs and a worker that states the set. */
+function featured() {
+  const withSet = (hash: string) => readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends }, model: { ...(raw as unknown as { model: { encoder: object } }).model, encoder: { ...(raw as unknown as { model: { encoder: object } }).model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } } } } });
+  let hash = "";
+  try {
+    featureSetup(engine, withSet("0".repeat(64)));
+  } catch (error) {
+    hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+  }
+  const config = withSet(hash);
+  const features = (featureSetup(engine, config) as NonNullable<ReturnType<typeof featureSetup>>).configs;
+  return { config, features, worker: Object.assign(client(), { featureSet: { feature_set: "probe-damage/1", feature_set_hash: hash } }) };
+}
+
+/** A probe batch whose answers the pinned probe would not give: every damage answer has one more HP (a planted difference in a native answer). */
+const planted = (e: Parameters<typeof batchRunnerOf>[0], configs: Parameters<typeof batchRunnerOf>[1]) => {
+  const real = batchRunnerOf(e, configs);
+  const bump = (r: ReturnType<typeof real.batch>[number]) => (r.ok && r.result.kind === "computed" && r.result.answer.kind === "damage" ? { ok: true as const, result: { ...r.result, answer: { ...r.result.answer, hp_current: r.result.answer.hp_current + 1 } } } : r);
+  return { configs: real.configs, batch: (queries: Parameters<typeof real.batch>[0]) => real.batch(queries).map(bump) };
+};
 const filesOf = (out: string): string[] => readdirSync(out).sort();
 
 describe("a generation played with the native backend", () => {
@@ -117,6 +138,36 @@ describe("a generation played with the native backend", () => {
     expect(examples.every((example) => example.candidate_features?.feature_set_hash === hash)).toBe(true);
     expect(run.summary.native.native_games).toBeGreaterThan(0);
     expect(stats.length).toBeGreaterThanOrEqual(run.summary.native.native_games);
+  }, 600_000);
+
+  it("shadows the native seats' play-time rows against the pinned probe's and counts what it compared (M-B PD)", async () => {
+    const out = join(dir, "rows-shadow");
+    mkdirSync(out, { recursive: true });
+    const { config: featuredConfig, features, worker } = featured();
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config: featuredConfig, generation: 1, policy_id: POLICY, client: worker, pool, features } }));
+    expect(run.summary.committed_attempt).toBe(1);
+    expect(run.summary.probe_rows).toHaveLength(1);
+    const [seen] = run.summary.probe_rows;
+    expect(seen).toMatchObject({ attempt: 1, games: run.summary.native.native_games, without_sidecar: 0, differences: [] });
+    expect(seen?.episodes).toBeGreaterThan(0);
+    expect(seen?.rows).toBeGreaterThan(0);
+    expect(run.summary.native).toMatchObject({ divergences: 0 });
+  }, 600_000);
+
+  it("voids a native attempt whose play-time rows differ from the pinned probe's: a canary_failure mode event, Showdown reruns, the evidence names Episode, request and row (M-B PD)", async () => {
+    const out = join(dir, "rows-planted");
+    mkdirSync(out, { recursive: true });
+    const { config: featuredConfig, features, worker } = featured();
+    const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config: featuredConfig, generation: 1, policy_id: POLICY, client: worker, pool, features, probe_batch: planted } }));
+    expect(run.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
+    expect(run.summary.attempts.map((a) => [a.attempt, a.canary_failed])).toEqual([[1, true], [2, false]]);
+    expect(run.standing.mode).toBe("showdown");
+    expect(run.summary.native.native_games).toBe(0);
+    expect(run.summary.probe_rows[0]?.differences.length).toBeGreaterThan(0);
+    const first = run.summary.probe_rows[0]?.differences[0] as { episode_hash: string; request_seq: number | null; index: number };
+    expect(first.episode_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Number.isInteger(first.index)).toBe(true);
+    expect(existsSync(join(out, "attempts"))).toBe(false);
   }, 600_000);
 
   it("discards a differing attempt whole and commits attempt 2, with the ledger event handed back", async () => {

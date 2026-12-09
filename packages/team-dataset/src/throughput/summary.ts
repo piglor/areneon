@@ -106,11 +106,11 @@ export function renderComparison(records: readonly ThroughputRecord[], shares: R
     const own = group.filter((record) => record.valid && shares.has(record.run_id)).map((record) => shares.get(record.run_id) as NativeProbeShare);
     const ppms = own.flatMap((share) => { const ppm = nativeShareOf(share); return ppm === null ? [] : [ppm]; });
     const middle = medianInt(own.map((share) => share.queries));
-    return own.length === 0 ? [] : [[key, String(own.length), ppms.length === 0 ? "n/a" : `${num(medianInt(ppms) as number)} (${((medianInt(ppms) as number) / 10_000).toFixed(4)}%)`, orNa(middle), orNa(medianInt(own.map((s) => s.distinct))), orNa(medianInt(own.map((s) => s.native))), orNa(medianInt(own.map((s) => s.ledger_routed))), orNa(medianInt(own.map((s) => s.abstained))), orNa(medianInt(own.map((s) => s.restarts)))]];
+    return own.length === 0 ? [] : [[key, String(own.length), ppms.length === 0 ? "n/a" : `${num(medianInt(ppms) as number)} (${((medianInt(ppms) as number) / 10_000).toFixed(4)}%)`, orNa(middle), orNa(medianInt(own.map((s) => s.distinct))), orNa(medianInt(own.map((s) => s.native))), orNa(medianInt(own.map((s) => s.ledger_routed))), orNa(medianInt(own.map((s) => s.abstained))), orNa(medianInt(own.map((s) => s.restarts))), orNa(medianInt(own.flatMap((s) => (s.rows_shadow === undefined ? [] : [s.rows_shadow.games])))), orNa(medianInt(own.flatMap((s) => (s.rows_shadow === undefined ? [] : [s.rows_shadow.rows])))), orNa(medianInt(own.flatMap((s) => (s.rows_shadow === undefined ? [] : [s.rows_shadow.differences]))))]];
   });
   if (shared.length > 0) {
-    lines.push("", "## Native probe share", "", "Medians over the valid runs of the arm; the share is native over distinct queries, in ppm (the router's line of the generation, `native-probe.json` beside the record).", "");
-    lines.push(...table(["arm", "runs", "native share, ppm", "queries", "distinct", "native", "ledger routed", "abstained", "restarts"], shared));
+    lines.push("", "## Native probe share", "", "Medians over the valid runs of the arm; the share is native over distinct queries, in ppm (the router's line of the generation, `native-probe.json` beside the record); the shadow columns are the probe-rows shadow's games sampled, rows compared and differences (a difference voids the run).", "");
+    lines.push(...table(["arm", "runs", "native share, ppm", "queries", "distinct", "native", "ledger routed", "abstained", "restarts", "shadow games", "shadow rows", "shadow differences"], shared));
   }
   lines.push("", `Definition: ${DEFINITION}`);
   return `${lines.join("\n")}\n`;

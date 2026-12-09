@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { loadEngine } from "../src/engine.ts";
 import { featureSetHash, featureSetIdentity, type FeatureConfigs } from "../src/candidate-features.ts";
-import { readFeatureRows, writeFeatureRows, writePlayRows } from "../src/feature-recompute.ts";
+import { compareSidecarRows, readFeatureRows, writeFeatureRows, writePlayRows } from "../src/feature-recompute.ts";
 import { type GenerationOptions, featureSetup, playEntries, playGeneration, trainingTeamPool, writeGeneration } from "../src/league-generation.ts";
 import type { PolicyClient } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -227,5 +227,32 @@ describe("the stream's feature rows recomputed by the game processes (#1185)", (
       expect(await writePlayRows(ctx, episode, hash, full, join(dir, "full-rows"))).toBe(true);
       expect(readFeatureRows(engine, configs, join(dir, "full-rows"))(hash, seqs)).toEqual(JSON.parse(JSON.stringify(built)));
     }, 600_000); // one Episode's rows with the real probe
+
+    it("the probe-rows shadow: a play-time sidecar equal to the pinned recomputation compares clean, a planted difference is named by Episode, request and row, a missing one is counted", async () => {
+      const first = join(dir, "serial");
+      const names = readdirSync(join(first, "episodes")).filter((n) => n.endsWith(".json")).sort();
+      const hash = (names[0] as string).replace(".json", "");
+      const { readEpisode } = await import("../src/episode-io.ts");
+      const episode = await readEpisode(JSON.parse(readFileSync(join(first, "episodes", names[0] as string), "utf8")), { known_synthetic: pool.known_synthetic });
+      const built = await episodeFeatureRows(episode, hash, { engine, configs });
+      const seqs = (await decisionObservations(episode)).map((o) => o.identity.request_seq);
+      const ctx = { engine, configs, known_synthetic: pool.known_synthetic };
+      const refs = [{ hash, path: join(first, "episodes", names[0] as string) }];
+      const played = (rows: typeof built) => new Map(seqs.map((seq, i) => [seq, rows[i] as never]));
+      expect(await writePlayRows({ engine, configs }, episode, hash, played(built), join(dir, "shadow-clean"))).toBe(true);
+      const clean = await compareSidecarRows(ctx, refs, join(dir, "shadow-clean"));
+      expect(clean).toMatchObject({ episodes: 1, rows: seqs.length, without_sidecar: 0, differences: [] });
+      expect(clean.ms).toBeGreaterThanOrEqual(0);
+      const planted = built.map((row, i) => (i === 1 ? ({ ...row, rows: [{ planted: 1 }] } as never) : row));
+      expect(await writePlayRows({ engine, configs }, episode, hash, played(planted), join(dir, "shadow-planted"))).toBe(true);
+      const bad = await compareSidecarRows(ctx, refs, join(dir, "shadow-planted"));
+      expect(bad.differences).toEqual([{ episode_hash: hash, request_seq: seqs[1], index: 1 }]);
+      expect(bad.rows).toBe(seqs.length);
+      const none = await compareSidecarRows(ctx, refs, join(dir, "shadow-missing"));
+      expect(none).toMatchObject({ episodes: 1, rows: 0, without_sidecar: 1, differences: [] });
+      // A damaged sidecar is not one the stream writer accepts either: counted as none, never as equal.
+      writeFileSync(join(dir, "shadow-clean", `${hash}.rows.json`), "{not json");
+      expect(await compareSidecarRows(ctx, refs, join(dir, "shadow-clean"))).toMatchObject({ without_sidecar: 1, differences: [] });
+    }, 600_000); // one Episode's rows with the real probe, three times
   });
 });

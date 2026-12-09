@@ -47,9 +47,11 @@ if (isNative) {
   const attempts = Array.from({ length: Number(values.attempts) }, (_, i) => ({ attempt: i + 1 }));
   writeFileSync(values["native-summary"] as string, JSON.stringify({ committed_attempt: attempts.length, attempts, native: { ...(sample.native as object), divergences: Number(values.divergences) } }));
 }
+// the probe-rows shadow's totals the runner adds to the line (M-B PD); the env bends them for the void cases
+const rowsShadow = () => ({ games: process.env.FAKE_ROWS_GAMES === undefined ? 3 : Number(process.env.FAKE_ROWS_GAMES), episodes: 5, without_sidecar: process.env.FAKE_ROWS_WITHOUT === undefined ? 1 : Number(process.env.FAKE_ROWS_WITHOUT), rows: process.env.FAKE_ROWS_ROWS === undefined ? 41 : Number(process.env.FAKE_ROWS_ROWS), differences: process.env.FAKE_ROWS_DIFF === undefined ? 0 : Number(process.env.FAKE_ROWS_DIFF), ms: 900 });
 if (values["native-probe-ledger"] !== undefined) {
   // what the probe router logs once per generation (`probeStatsLine`), and what the game process was given, for the test to read back
-  if (process.env.FAKE_NO_PROBE_LINE === undefined) console.error(`native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: { damage: 400 }, by_reason: {}, frames: 12, restarts: 1 })}`);
+  if (process.env.FAKE_NO_PROBE_LINE === undefined) console.error(`native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: { damage: 400 }, by_reason: {}, frames: 12, restarts: 1, ...(process.env.FAKE_NO_ROWS_SHADOW === undefined ? { rows_shadow: rowsShadow() } : {}) })}`);
   if (process.env.FAKE_CORRUPT_SHARE !== undefined) writeFileSync(join(out, "..", "native-probe.json"), "{}");
   writeFileSync(join(out, "probe-env.json"), JSON.stringify({ bin: process.env.ARENEON_NINJASK_PROBE, data: process.env.ARENEON_NINJASK_DATA, ledger: values["native-probe-ledger"], hash: values["native-probe-admission-hash"] ?? null }));
 }
