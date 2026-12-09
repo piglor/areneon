@@ -38,7 +38,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.9"
-      - uses: ./.github/actions/pnpm-install
+      # The ref is chosen by the caller and may be any commit (a pull request head included), while this workflow runs with
+      # main's cache scope. So it never saves a cache (a saved entry would be restored by CI on main) and never runs a local
+      # action (`uses: ./...` would be read from the ref): caches are restored only, and the composite actions' steps are
+      # written out here. tests/scripts/test_workflow_cache_scope.py holds this.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
       - name: the fork's pinned Rust toolchain (read from its rust-toolchain.toml, never typed here)
         id: toolchain
         shell: bash
@@ -50,16 +63,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .tmp/ninjask/target
-          key: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
-          restore-keys: cargo-native-module-${{ runner.os }}-${{ steps.toolchain.outputs.channel }}-
-      - uses: ./.github/actions/showdown
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
       - run: make ninjask
       - name: the build is of the pinned fork commit, from a clean checkout, and names the pinned Showdown
         run: |
