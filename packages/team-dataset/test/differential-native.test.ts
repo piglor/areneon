@@ -87,7 +87,6 @@ describe(`1c. the native rows path: rows_digest equal to the reference builder a
         expect(run.differing.map((d, k) => `${d} ${run.detail[k]}`), `${featureSet} ${corpus.id}`).toEqual([]);
         expect(run.rows_digest).toBe(run.native_digest);
         expect(run.decisions, `${featureSet} ${corpus.id}: compared decisions`).toBeGreaterThan(0);
-        expect(run.decisions).toBeGreaterThan(0);
         expect(run.routed.native).toBeGreaterThan(0);
       }
     }

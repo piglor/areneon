@@ -2,7 +2,7 @@
 // `probe-outcome/1` folds the branches of a part when the `switch` answer's engine run never read the action queue
 // (`observationOf`, a note the pinned probe leaves on the answer object). An answer from elsewhere (the native backend) is the
 // same bytes with no note, so the fold, the queries the builder asked and, with a refused branch, the rows depended on the route.
-import { type BatchRunner, batchRunnerOf, buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, FeatureBuildError, loadEngine, mechanicsQueryHash, type ParsedMechanicsQuery, type Player, playerChannel, type PokemonSet } from "@areneon/showdown-bridge";
+import { type BatchRunner, batchRunnerOf, buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, type FeatureConfigs, FeatureBuildError, loadEngine, MechanicsProbeError, mechanicsQueryHash, type ParsedMechanicsQuery, type Player, playerChannel, type PokemonSet, probeMechanics } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA, corpusBattles, harnessConfigs } from "../src/differential-mechanics.ts";
 
@@ -16,7 +16,7 @@ const pinned: BatchRunner = batchRunnerOf(engine, configs.sets[FEATURE_SET]).bat
 /** The same answers as fresh objects: what a backend that answers from bytes (the native one) hands the builder. */
 const fromBytes: BatchRunner = (queries) => pinned(queries).map((settled) => (settled.ok ? { ok: true as const, result: structuredClone(settled.result) } : settled));
 
-function build(route: BatchRunner, player: Player, line: number): { queries: string[]; digest: string } {
+function build(route: BatchRunner, player: Player, line: number, config: FeatureConfigs = configs.sets[FEATURE_SET]): { queries: string[]; digest: string } {
   const lines = battle.channels[player].lines;
   const decoded = decodeRequest((lines[line] as string).slice("|request|".length));
   const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
@@ -29,7 +29,7 @@ function build(route: BatchRunner, player: Player, line: number): { queries: str
     return settled.result;
   };
   try {
-    const features = driveSync(buildFeaturesG(engine, configs.sets[FEATURE_SET], channel, battle.teams[player] as PokemonSet[], candidates, createFeatureMemo(), FEATURE_SET), ask);
+    const features = driveSync(buildFeaturesG(engine, config, channel, battle.teams[player] as PokemonSet[], candidates, createFeatureMemo(), FEATURE_SET), ask);
     return { queries, digest: JSON.stringify(features) };
   } catch (error) {
     if (!(error instanceof FeatureBuildError)) throw error;
@@ -44,6 +44,20 @@ describe("the builder's queries and rows do not depend on the route that answere
     expect(b.queries).toEqual(a.queries);
     expect(b.digest).toBe(a.digest);
     expect(a.queries.length).toBeGreaterThan(30);
+  });
+
+  it("a pinned probe that refuses the observing query, or returns an answer with no note, leaves the branches unfolded and the build whole", () => {
+    const folded = build(pinned, "p2", 86).queries.length;
+    const refusing: FeatureConfigs = {
+      ...configs.sets[FEATURE_SET],
+      probe: (context, query) => {
+        if (query.query.kind === "move_outcome") throw new MechanicsProbeError("a stub refusal");
+        return probeMechanics(context, query);
+      },
+    };
+    expect(build(fromBytes, "p2", 86, refusing).queries.length).toBeGreaterThan(folded);
+    const unnoted: FeatureConfigs = { ...configs.sets[FEATURE_SET], probe: (context, query) => ({ ...probeMechanics(context, query), result: structuredClone(probeMechanics(context, query).result) }) };
+    expect(build(fromBytes, "p2", 86, unnoted).queries.length).toBeGreaterThan(folded);
   });
 
   it("every decision of both seats of the first battle", () => {

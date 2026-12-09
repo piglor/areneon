@@ -335,7 +335,12 @@ export function damageView(options: DamageViewOptions) {
    */
   const observe = (body: MechanicsQuery["query"], result: MechanicsResult): void => {
     if (observationOf(result) !== undefined) return;
-    adoptObservation(probe({ engine, config: mechanics, snapshot }, readMechanicsQuery(wrap(body))).result, result);
+    // A `computed` answer always comes from the query as built (`body`): the withoutVolatiles paths of `askLimitedG` end in `unknownVolatiles`, never `computed`.
+    try {
+      adoptObservation(probe({ engine, config: mechanics, snapshot }, readMechanicsQuery(wrap(body))).result, result);
+    } catch (error) {
+      if (!(error instanceof MechanicsProbeError)) throw error; // the pinned probe refuses what the native answered: no note, so not foldable
+    }
   };
 
   /** The probe's whole answer to one damage query (a `computed` or `unsupported` result); a memoised refusal throws `ProbeRefusal`. */
