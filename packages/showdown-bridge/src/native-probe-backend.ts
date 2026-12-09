@@ -101,20 +101,22 @@ interface Pending {
 /**
  * The answer of a query asked once per history variant, as the pinned probe combines them: an abstention of any variant is the
  * query's; equal answers (compared without the note) are kept (the first); different ones are `unsupported` (`history_unknown`).
- * The note is the pinned probe's one (`observeOutcome` in `mechanics-outcome.ts`, which watches every variant's run together and
- * registers nothing when any run is partial): true when any variant read the queue, and none when any variant has no note.
+ * The note equals the pinned probe's (`observeOutcome` in `mechanics-outcome.ts` watches the runs `probeOnce` makes, in `historyVariants` order,
+ * up to the first whose answer differs; it registers nothing when any watched run is partial): true when any watched variant read the queue, none when any has no note.
  */
 export function settleVariants(outcomes: readonly NativeOutcome[]): NativeOutcome {
   const abstained = outcomes.find((outcome) => outcome.kind === "abstain");
   if (abstained !== undefined) return abstained;
   const noted = outcomes as readonly Exclude<NativeOutcome, { kind: "abstain" }>[];
-  const notes = noted.map((outcome) => outcome.queue_read);
-  const note = notes.some((n) => n === undefined) ? {} : { queue_read: notes.some((n) => n === true) };
   const bare = (outcome: Exclude<NativeOutcome, { kind: "abstain" }>): string => JSON.stringify({ ...outcome, queue_read: undefined });
   const first = noted[0] as Exclude<NativeOutcome, { kind: "abstain" }>;
   const { queue_read: _drop, ...answer } = first;
   const key = bare(first);
-  if (noted.some((outcome) => bare(outcome) !== key)) return { kind: "unsupported", reason: "history_unknown", position: null, ...note };
+  // The pinned probe runs the variants in order and stops at the first whose answer differs: only the runs up to and including it were watched.
+  const differing = noted.findIndex((outcome) => bare(outcome) !== key);
+  const watched = differing === -1 ? noted : noted.slice(0, differing + 1);
+  const note = watched.some((outcome) => outcome.queue_read === undefined) ? {} : { queue_read: watched.some((outcome) => outcome.queue_read === true) };
+  if (differing !== -1) return { kind: "unsupported", reason: "history_unknown", position: null, ...note };
   return { ...answer, ...note } as NativeOutcome;
 }
 

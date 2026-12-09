@@ -272,6 +272,10 @@ describe("settling the history variants of a move_outcome query", () => {
     expect(settleVariants([noted(5, false), noted(5)])).toEqual(noted(5));
     expect(settleVariants([noted(5), noted(5, true)])).toEqual(noted(5));
     expect(settleVariants([noted(5, false), noted(6, true)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null, queue_read: true });
+    // Variants after the first difference were never run by the pinned probe: their notes do not count.
+    expect(settleVariants([noted(5, false), noted(6, false), noted(7, true)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null, queue_read: false });
+    expect(settleVariants([noted(5, false), noted(6, false), noted(7)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null, queue_read: false });
+    expect(settleVariants([noted(5, false), noted(5, false), noted(6, true)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null, queue_read: true });
     expect(settleVariants([noted(5, false), noted(6)])).toEqual({ kind: "unsupported", reason: "history_unknown", position: null });
   });
 });
