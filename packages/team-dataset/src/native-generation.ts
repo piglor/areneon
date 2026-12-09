@@ -51,7 +51,7 @@ export interface NativeAuditInput {
 export interface NativeGenerationInput {
   /** The run's root ledger, when `standing` already holds a revised one (a resumed run): the summary's `ledger_delta` is relative to it. */
   root_ledger?: BackendAdmission;
-  options: Omit<GenerationOptions, "generation" | "episodes_dir" | "stream_path" | "native" | "routed_policy_id"> & { generation: number };
+  options: Omit<GenerationOptions, "generation" | "episodes_dir" | "features_dir" | "stream_path" | "native" | "routed_policy_id"> & { generation: number };
   routed_policy_id: string;
   /** The generation's directory: the committed attempt's files end up here, the others leave nothing. */
   out: string;
@@ -161,7 +161,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       };
       let result: GenerationResult;
       try {
-        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), stream_path: join(dir, "stream.jsonl"), native });
+        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
@@ -199,6 +199,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   mkdirSync(out, { recursive: true });
   for (const name of readdirSync(dir)) renameSync(join(dir, name), join(out, name));
   rmSync(join(out, "attempts"), { recursive: true, force: true });
+  // The play-time rows sidecar has been read into the stream: it is scratch and does not stay in the generation's directory.
+  rmSync(join(out, "features"), { recursive: true, force: true });
 
   const exposure = seen.report?.exposure;
   const nativeGames = kept.routed;

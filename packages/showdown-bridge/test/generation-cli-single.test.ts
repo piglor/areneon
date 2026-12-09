@@ -9,9 +9,14 @@ import { loadEngine } from "../src/engine.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
+/** The options each stubbed worker client was made with (the handshake statement is among them). */
+const made: { features?: { feature_set: string; feature_set_hash: string } }[] = [];
 vi.mock("../src/policy-worker.ts", async (original) => ({
   ...(await original<typeof import("../src/policy-worker.ts")>()),
   PolicyWorkerClient: class {
+    constructor(options: (typeof made)[number]) {
+      made.push(options);
+    }
     start = (): Promise<void> => Promise.resolve();
     close = (): Promise<void> => Promise.resolve();
     peakRssBytes = (): number => 1234;
@@ -137,5 +142,57 @@ describe("the single-lineage flow of play-generation, in process", () => {
     const plain = () => Promise.reject(new Error("boom"));
     await expect(runGenerationCli(nativeArgs(join(dir, "n3"), "n3"), () => undefined, source, "play.ts", undefined, undefined, undefined, plain)).rejects.toThrow("boom");
     expect(() => readFileSync(join(dir, "n3-summary.json"))).toThrow();
+  }, 120_000);
+
+  it("plays a native generation with the candidate feature set: the worker handshake states it and the runner is handed its configs", async () => {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { model: { encoder: { options?: unknown } } };
+    const set = (hash: string): void => void (raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } });
+    set("0".repeat(64));
+    let hash = "";
+    try {
+      featureSetup(loadEngine(), readTrainingRunConfig(raw));
+    } catch (error) {
+      hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
+    }
+    const withConfig = (config: string, args: string[]): string[] => ["--config", config, ...args.slice(2)];
+    set(hash);
+    const good = join(dir, "native-featured.json");
+    writeFileSync(good, JSON.stringify(raw));
+    const seen: { features?: unknown }[] = [];
+    const runner = (context: { features?: unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
+    made.length = 0;
+    expect(await runGenerationCli(withConfig(good, nativeArgs(join(dir, "n4"), "n4")), () => undefined, source, "play.ts", undefined, undefined, undefined, runner)).toBe(0);
+    expect(made.map((options) => options.features)).toEqual([{ feature_set: "probe-damage/1", feature_set_hash: hash }]);
+    expect(seen[0]?.features).toMatchObject({ feature_set: "probe-damage/1" });
+    // A config that names another feature set hash than this checkout computes is refused before any worker starts or any game is played.
+    set("1".repeat(64));
+    const bad = join(dir, "native-featured-bad.json");
+    writeFileSync(bad, JSON.stringify(raw));
+    made.length = 0;
+    seen.length = 0;
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await runGenerationCli(withConfig(bad, nativeArgs(join(dir, "n5"), "n5")), () => undefined, source, "play.ts", undefined, undefined, undefined, runner)).toBe(1);
+      expect(error.mock.calls.flat().join(" ")).toMatch(/candidate feature set/);
+    } finally {
+      error.mockRestore();
+    }
+    expect(made).toEqual([]);
+    expect(seen).toEqual([]);
+  }, 120_000);
+
+  it("passes the batch seam's statistics hook to the native runner and reports it", async () => {
+    const lines: string[] = [];
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const runner = (context: { seam?: { on_seam_stats?: (stats: import("../src/probe-batch.ts").SeamStats) => void } }) => {
+        context.seam?.on_seam_stats?.({ builds: 1, rounds: 1, queries: 2, builds_per_flush: { "2": 1 }, queries_per_round: { "2": 1 }, asks_per_issue: {}, held_forced: 0 });
+        return Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } });
+      };
+      expect(await runGenerationCli([...nativeArgs(join(dir, "n6"), "n6"), "--batch-seam"], (line) => lines.push(line), source, "play.ts", undefined, undefined, undefined, runner)).toBe(0);
+      expect(write.mock.calls.flat().join("")).toMatch(/batch seam: .*"queries":2/);
+    } finally {
+      write.mockRestore();
+    }
   }, 120_000);
 });
