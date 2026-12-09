@@ -29,6 +29,14 @@ const play = (over: Partial<LoopPlay["native"] & object> = {}, engines: LoopPlay
 });
 
 describe("computeRatios", () => {
+  it("takes the M-B arm as the native arm, and does not mix it with the M-A one", () => {
+    const only = computeRatios([run("showdown", "sd1", 100_000, 1000), run("native-loop-probe", "mb1", 40_000, 1000, play())]);
+    expect(only).toMatchObject({ runs_native: 1, effective_permille: 2500 });
+    expect(only.notes).toEqual([]);
+    const mixed = computeRatios([run("showdown", "sd1", 100_000, 1000), run("native-loop-probe", "mb1", 40_000, 1000, play()), run("native-loop", "nat1", 40_000, 1000, play())]);
+    expect(mixed.notes).toContain("NOT COMPARABLE: the native runs are of both the M-A and the M-B arm");
+  });
+
   it("gives the effective ratio from the two medians and the same-pool ratio from the attribution, exactly", () => {
     const report = computeRatios([
       run("showdown", "sd1", 100_000, 1000),

@@ -1496,3 +1496,30 @@ Each arm leaves its harness `record.json` and a `loop-play.json` beside it (the 
 - the routed share (ppm of the plan's games) and the shadow games and divergences per run.
 
 Native start-up and tear-down are inside both figures (a plan of 2,000 games is long enough). The `command` arm (`engine-arm.ts`, judge none, no routing) stays the "engine swap only" figure and is unchanged.
+
+### Measuring native play with native probe routing (M-B, #1539)
+
+`throughput-bench.ts run --arm mb` is the M-A window (`--arm ma`) with one change in the native arm: the policy's candidate-feature queries are answered by the native probe through the ledger router (`--native-probe-ledger`, `docs/architecture/native-probe.md`, "Wired into native play"). Everything else is `ma`'s: the Showdown arm is interleaved on the same config, plan and pool, one game process, the harness counts the CPU of the whole tree (now including the `ninjask-probe` child), a run is void on a second attempt or a shadow difference. Arm ids: `showdown` and `native-loop-probe`; run ids `mb-sd-rN` and `mb-nat-rN`.
+
+What differs from the M-A preparation:
+
+- The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
+- `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+
+The window (same machine conditions as M-A):
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts guard
+node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/mb/out --run-id mb --repeats 3 --wait-idle-minutes 10 \
+  --config CONFIG_FEATURES.json --run-dir RUN_FEATURES --preview P --battle B --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
+  --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
+  --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl \
+  --native-threads 1 --policy-workers 1
+node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
+node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
+```
+
+Like with like against M-A: the M-A window ran with features off, so its numbers are not the control for M-B (the policy, its id and the work per decision differ). The control is the Showdown arm of the `mb` run itself (same config with features on) and, for the router's own effect, `--arm ma` run on `CONFIG_FEATURES.json` and its checkpoints (native play with the pinned probe inline, no router): the `ma` run needs the features config and no other change, and `ma`'s `ratios` then compares the same work. `summarise` over both output directories lists `native-loop-probe` beside `native-loop` and `showdown` (it flags runs of one arm that differ in plan, config, code or mode as not comparable). A smoke run (`--repeats 1 --mode non-idle --nice 19`, `generation.games` 24, baseline games 4) needs the same: a features config, the ledger, the probe binary with its `build.json`, and a ledger that admits entities of the pool (otherwise `native probe:` shows `native` 0 and the arm measures the pinned probe). Each native run leaves `native-probe.json` beside `record.json` and the "Native probe share" table in `summarise` (native share = `native / distinct` in ppm, with the queries, ledger-routed and abstained counts and the probe's restarts); a run whose play wrote no `native probe:` line is void.
