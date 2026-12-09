@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addItem, AdmissionError, type BackendAdmission, buildLedger, freshSeed, MIN_FRESH_ITEMS, N_EXERCISED, newTally } from "@areneon/differential";
+import { addItem, AdmissionError, admissionHash, admissionLines, type BackendAdmission, buildLedger, freshSeed, MIN_FRESH_ITEMS, N_EXERCISED, newTally } from "@areneon/differential";
 import { batchRunnerOf, GOLDEN_FORMAT, loadEngine, mechanicsQueryHash, NativeAbstain, type NativeProbeBackend, type ParsedMechanicsQuery, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { harnessConfigs } from "../src/differential-mechanics.ts";
@@ -20,10 +20,10 @@ const pikachu = stats(SPECIES.pikachu);
 const incineroar = stats(SPECIES.incineroar);
 
 /** A ledger over the stats kind: garchomp and incineroar are admitted (N exercising fresh items), pikachu is present in one item short of N. */
-function ledgerOf(commit: string = engine.commit): BackendAdmission {
-  const backend = { kind: "native-probe", backend_format: 1, backend_commit: "b".repeat(40) };
+const BACKEND = { kind: "native-probe", backend_format: 1, backend_commit: "b".repeat(40) };
+function ledgerOf(commit: string = engine.commit, backend: { kind: string; backend_format: number; backend_commit: string } = BACKEND, level: BackendAdmission["level"] = "mechanics-query"): BackendAdmission {
   const spec = { id: "fresh-x", kind: "fresh" as const, seed: freshSeed(backend), pool: "9".repeat(64) };
-  const tally = newTally(spec);
+  const tally = newTally(level === "battle-step" ? { ...spec, battles: 20_000 } : spec);
   const groups = [
     { count: N_EXERCISED, entities: ["kind:stats", "species:garchomp"] },
     { count: N_EXERCISED, entities: ["kind:stats", "species:incineroar"] },
@@ -37,7 +37,7 @@ function ledgerOf(commit: string = engine.commit): BackendAdmission {
       addItem(tally, { position, key: String(position), entities, exercised: entities, difference: null });
     }
   }
-  return buildLedger({ level: "mechanics-query", backend, showdown_commit: commit, tallies: [tally] });
+  return buildLedger({ level, backend, showdown_commit: commit, tallies: [tally], ...(level === "battle-step" ? { tier: "provisional" as const, audits: ["1", "2", "3"].map((c) => c.repeat(64)) } : {}) });
 }
 const LEDGER = ledgerOf();
 
@@ -45,10 +45,15 @@ const tag = (name: string): Settled => ({ ok: true, result: { kind: "tag", name 
 const nameOf = (s: Settled): string => (s.ok ? (s.result as unknown as { name: string }).name : "refused");
 
 /** A native stand-in that notes what it was asked; `abstain` names the queries it does not answer. */
+const closed = { n: 0 };
 function fakeNative(abstain: ParsedMechanicsQuery[] = []): { backend: NativeProbeBackend; asked: string[] } {
   const asked: string[] = [];
   const abstained = new Set(abstain.map(mechanicsQueryHash));
   const backend = {
+    backend_format: 1,
+    backend_commit: "b".repeat(40),
+    counts: { frames: 7, restarts: 2 },
+    close: () => void (closed.n += 1),
     run: (batch: readonly ParsedMechanicsQuery[]): Settled[] =>
       batch.map((q): Settled => {
         asked.push(mechanicsQueryHash(q));
@@ -64,8 +69,20 @@ function pinnedConfigs(): { configs: typeof configs; asked: string[] } {
 }
 
 describe("the ledger", () => {
-  it("is read through readAdmissionLines and a malformed one is refused", () => {
-    expect(() => readProbeLedger("not lines", engine)).toThrow(AdmissionError);
+  const native = fakeNative().backend;
+  const text = admissionLines(LEDGER);
+  const refused = (ledger: BackendAdmission, pattern: RegExp, hash?: string) => expect(() => readProbeLedger(admissionLines(ledger), engine, native, hash === undefined ? {} : { admission_hash: hash })).toThrow(pattern);
+
+  it("is read through readAdmissionLines for the live backend and a malformed one is refused", () => {
+    expect(readProbeLedger(text, engine, native, { admission_hash: admissionHash(LEDGER) })).toEqual(LEDGER);
+    expect(() => readProbeLedger("not lines", engine, native)).toThrow(AdmissionError);
+  });
+  it("is refused for another kind, level, format, commit or hash", () => {
+    refused(ledgerOf(engine.commit, { ...BACKEND, kind: "native-battle" }), /native-battle backend/);
+    refused(ledgerOf(engine.commit, BACKEND, "battle-step"), /level battle-step/);
+    refused(ledgerOf(engine.commit, { ...BACKEND, backend_format: 2 }), /backend format/);
+    refused(ledgerOf(engine.commit, { ...BACKEND, backend_commit: "c".repeat(40) }), /backend commit/);
+    refused(LEDGER, /admission_hash differs/, "0".repeat(64));
   });
 });
 
@@ -86,6 +103,8 @@ describe("nativeProbeRoute", () => {
       distinct: 3,
       by_kind: { stats: { native: 2, ledger_routed: 1, abstained: 0 } },
       by_reason: { "ledger:species:pikachu": 1 },
+      frames: 7,
+      restarts: 2,
     });
   });
 
@@ -157,6 +176,30 @@ describe("nativeProbeRoute", () => {
     }
   });
 
+  it("routes a query whose entities cannot be read to the pinned probe", () => {
+    const native = fakeNative();
+    const pinned = pinnedConfigs();
+    const route = nativeProbeRoute({ native: native.backend, ledger: LEDGER });
+    const broken = stats("Level: 50");
+    expect(route.probe_batch(engine, pinned.configs).batch([broken, garchomp]).map(nameOf)).toEqual(["pinned", "native"]);
+    expect(native.asked).toEqual([mechanicsQueryHash(garchomp)]);
+    expect(route.summary().by_reason).toEqual({ "ledger:undescribable": 1 });
+  });
+
+  it("drains a wave's counts while the summary stays cumulative, reports the backend's frames and restarts, and closes it", () => {
+    const native = fakeNative();
+    const route = nativeProbeRoute({ native: native.backend, ledger: LEDGER });
+    route.probe_batch(engine, pinnedConfigs().configs).batch([garchomp, pikachu]);
+    expect(route.drain()).toMatchObject({ queries: 2, native: 1, ledger_routed: 1, by_reason: { "ledger:species:pikachu": 1 } });
+    expect(route.drain()).toEqual({ native: 0, ledger_routed: 0, abstained: 0, queries: 0, distinct: 0, by_kind: {}, by_reason: {} });
+    route.probe_batch(engine, pinnedConfigs().configs).batch([garchomp]);
+    expect(route.drain()).toMatchObject({ queries: 1, native: 1, ledger_routed: 0 });
+    expect(route.summary()).toMatchObject({ queries: 3, native: 2, ledger_routed: 1, frames: 7, restarts: 2 });
+    const before = closed.n;
+    route.close();
+    expect(closed.n).toBe(before + 1);
+  });
+
   it("names the refusal of each kind", () => {
     expect(refusalReason({ entity: "move:x" })).toBe("ledger:move:x");
     expect(refusalReason({ pair: ["a:b", "c:d"] })).toBe("ledger:a:b|c:d");
@@ -186,7 +229,8 @@ function ledgerOpen(): BackendAdmission {
 describe("the committed probe ledger", () => {
   it("reads for the pinned engine and routes to the native probe a query it admits", () => {
     const text = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url)), "utf8");
-    const ledger = readProbeLedger(text, engine);
+    const identity = (JSON.parse(text.slice(0, text.indexOf("\n"))) as { header: { backend: { backend_format: number; backend_commit: string } } }).header.backend;
+    const ledger = readProbeLedger(text, engine, identity);
     expect(ledger.backend.kind).toBe("native-probe");
     const native = fakeNative();
     const route = nativeProbeRoute({ native: native.backend, ledger });
