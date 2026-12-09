@@ -13,9 +13,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use areneon_observe_core::encoder::features::{
+    self, MAX_FOE_PRIORITIES, MAX_THREATS, Reason,
+};
 use areneon_observe_core::encoder::{
-    self, BadConfig, Candidate, Chart, Config, Encoder, Fail, Input, Layout, MAX_CANDIDATES,
-    MAX_ROWS, Out, Request, SLOTS,
+    self, BadConfig, Candidate, Chart, Config, Encoder, Fail, FeatureSet, Input, Layout,
+    MAX_CANDIDATES, MAX_ROWS, Out, Request, SLOTS,
 };
 use areneon_observe_core::history::{self, HistoryData};
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
@@ -24,6 +27,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::corpus::hex;
+use crate::feature_rows;
 use crate::history_driver::Record;
 use crate::jcs::canonicalize;
 use crate::query_digest::{self, Data, Tensor};
@@ -286,6 +290,11 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
             mon_cat.push(json!([name, kind]));
         }
     }
+    if options.candidate_features.is_some() {
+        for loc in 1..=SLOTS {
+            mon_cat.push(json!([format!("speed_{loc}"), "speed_relation"]));
+        }
+    }
     let mut mon_num: Vec<String> = [
         "own",
         "hp_known",
@@ -426,6 +435,43 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
         }
         cand_cat.push(json!(["same_type", "same_type"]));
     }
+    let mut cand_num: Vec<String> = Vec::new();
+    if options.candidate_features.is_some() {
+        for loc in 1..=SLOTS {
+            cand_cat.push(json!([format!("feature_kind_{loc}"), "feature_kind"]));
+        }
+        cand_cat.push(json!(["own_priority_kind", "probe_kind"]));
+        for loc in 1..=SLOTS {
+            cand_cat.push(json!([format!("speed_mega_{loc}"), "speed_relation"]));
+        }
+        for loc in 1..=SLOTS {
+            cand_cat.push(json!([format!("outcome_kind_{loc}"), "outcome_kind"]));
+            cand_cat.push(json!([format!("outcome_pre_{loc}"), "outcome_pre"]));
+        }
+        for branch in 0..features::MAX_BRANCHES {
+            cand_cat.push(json!([
+                format!("outcome_branch_kind_{branch}"),
+                "outcome_branch_kind"
+            ]));
+            cand_cat.push(json!([format!("outcome_branch_move_{branch}"), "move"]));
+        }
+        for loc in 1..=SLOTS {
+            for number in DAMAGE_NUMBERS {
+                cand_num.push(format!("feature_{number}_{loc}"));
+            }
+        }
+        cand_num.push("own_priority".to_owned());
+        for loc in 1..=SLOTS {
+            for number in ["mean", "min", "known"] {
+                cand_num.push(format!("outcome_{number}_{loc}"));
+            }
+        }
+        for branch in 0..features::MAX_BRANCHES {
+            for number in ["success", "assumed"] {
+                cand_num.push(format!("outcome_branch_{number}_{branch}"));
+            }
+        }
+    }
     let mut field_cat: Vec<Value> = vec![
         json!(["weather", "weather"]),
         json!(["terrain", "terrain"]),
@@ -449,7 +495,121 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
             json!(["actor", "switch_in", "target"]),
         );
     }
+    if !cand_num.is_empty() {
+        // Absent without the option, so the layout bytes of every other set stay.
+        set(&mut out, "cand_num", json!(cand_num));
+        set(
+            &mut out,
+            "thr_cat",
+            json!([
+                ["move", "move"],
+                ["kind", "probe_kind"],
+                ["foe_priority_kind", "probe_kind"]
+            ]),
+        );
+        let mut threat: Vec<&str> = DAMAGE_NUMBERS.to_vec();
+        threat.push("foe_priority");
+        set(&mut out, "thr_num", json!(threat));
+        set(
+            &mut out,
+            "foe_cat",
+            json!([["move", "move"], ["kind", "probe_kind"]]),
+        );
+        set(&mut out, "foe_num", json!(["priority"]));
+    }
     out
+}
+
+/// `rows_of.NUMBERS`: the numbers of a damage row per foe location.
+const DAMAGE_NUMBERS: [&str; 5] = ["mean", "max", "min", "ohko_known", "ohko"];
+
+/// `"computed"` and `unsupported:<reason>` for each of `reasons` (`KINDS_OUTCOME` and its siblings).
+fn kinds(reasons: &[Reason]) -> Vec<String> {
+    let mut out = vec!["computed".to_owned()];
+    out.extend(reasons.iter().map(|r| format!("unsupported:{}", reason_name(*r))));
+    out
+}
+
+/// The reference's name of a reason.
+fn reason_name(reason: Reason) -> &'static str {
+    Reason::NAMES
+        .iter()
+        .copied()
+        .find(|name| Reason::parse(name) == Some(reason))
+        .unwrap_or("")
+}
+
+/// The words of `probe-outcome/1` the `encoder_version` hashes (`features` of the reference's constants).
+fn feature_constants() -> Value {
+    let damage = [
+        Reason::QueryKind,
+        Reason::RandomEffect,
+        Reason::ScenarioRuleTable,
+        Reason::HistoryUnknown,
+    ];
+    let all = [
+        Reason::QueryKind,
+        Reason::RandomEffect,
+        Reason::ScenarioRuleTable,
+        Reason::Unqueueable,
+        Reason::FractionalPriority,
+        Reason::HistoryUnknown,
+    ];
+    let mut speed: Vec<String> = ["own_first", "tie", "foe_first"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    speed.extend(
+        all.iter()
+            .map(|r| format!("unsupported:{}", reason_name(*r))),
+    );
+    let mut branch: Vec<String> = ["passes", "fails", "chance"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    branch.extend(
+        damage
+            .iter()
+            .map(|r| format!("unsupported:{}", reason_name(*r))),
+    );
+    json!({
+        "reserved": encoder::RESERVED,
+        "kinds": kinds(&damage),
+        "numbers": DAMAGE_NUMBERS,
+        "ppm": 1_000_000,
+        "ohko_rolls": 16,
+        "foe_locations": SLOTS,
+        "arrays": {
+            "probe_kinds": kinds(&all),
+            "speed_kinds": speed,
+            "priority_scale": features::PRIORITY_SCALE,
+            "outcomes": {
+                "kinds": kinds(&damage),
+                "preconditions": ["passes", "fails", "chance"],
+                "branch_kinds": branch,
+                "max_branches": features::MAX_BRANCHES,
+                "pooled": ["mean", "min", "known"],
+                "branch_numbers": ["success", "assumed"],
+                "pooling": "over the computed branches of the part: mean and minimum of success_ppm / ppm and a known flag; precondition passes when all computed branches pass, fails when all fail, else chance, none without a computed branch; kind computed when every branch is, else the first unsupported reason; the foe is the part's target location, else the lowest living foe",
+            },
+        },
+    })
+}
+
+/// The `candidate_features` of a query with no candidates under `set`: no rows and every array empty (what a channel
+/// job of the gate carries when the encoder reads a feature set).
+#[must_use]
+pub fn empty_features(set: &FeatureSet) -> Value {
+    json!({
+        "feature_set": set.id.name(),
+        "feature_set_hash": std::str::from_utf8(&set.hash).unwrap_or(""),
+        "rows": [],
+        "threats": [],
+        "speeds": [],
+        "own_priorities": [],
+        "foe_priorities": [],
+        "outcomes": [],
+    })
 }
 
 /// `value[key] = item` of a JSON object.
@@ -506,6 +666,16 @@ pub fn encoder_version(
         "turn_scale": config.turn_scale,
     });
     let mut chosen = json!({});
+    if let Some(named) = &options.candidate_features {
+        set(
+            &mut chosen,
+            "candidate_features",
+            json!({
+                "feature_set": named.id.name(),
+                "feature_set_hash": std::str::from_utf8(&named.hash).map_err(|e| e.to_string())?,
+            }),
+        );
+    }
     for (named, on) in [
         ("candidate_matchup", options.candidate_matchup),
         ("candidate_target", options.candidate_target),
@@ -570,6 +740,9 @@ pub fn encoder_version(
             "units": "move actions, remaining turns, volatile age over turn_scale; hits taken and volatile count over count_scale; stall counter over its maximum; faints over max_team",
         });
         set(&mut constants, "history_facts", facts);
+    }
+    if options.candidate_features.is_some() {
+        set(&mut constants, "features", feature_constants());
     }
     let body = json!({
         "encoder_format": ENCODER_FORMAT,
@@ -785,6 +958,8 @@ pub struct Query<'q> {
     pub candidates: &'q [(String, bool)],
     /// A non-null `candidate_features` is on the query.
     pub features_sent: bool,
+    /// The query's `candidate_features` object, read only by an encoder with the option.
+    pub features: Option<&'q Value>,
     /// A non-null `opponent_sheet` is on the query.
     pub sheet_sent: bool,
 }
@@ -798,6 +973,8 @@ pub struct OwnedQuery {
     pub log: Vec<String>,
     pub candidates: Vec<(String, bool)>,
     pub features_sent: bool,
+    /// The query's `candidate_features` object (`Some` exactly when `features_sent`).
+    pub features: Option<Value>,
     pub sheet_sent: bool,
 }
 
@@ -812,6 +989,7 @@ impl OwnedQuery {
             log: &self.log,
             candidates: &self.candidates,
             features_sent: self.features_sent,
+            features: self.features.as_ref(),
             sheet_sent: self.sheet_sent,
         }
     }
@@ -826,6 +1004,13 @@ struct Buffers {
     cand_tok: Vec<i64>,
     team_tok: Vec<i64>,
     pending: Vec<f32>,
+    cand_num: Vec<f32>,
+    thr_idx: Vec<i64>,
+    thr_cat: Vec<i64>,
+    thr_num: Vec<f32>,
+    foe_idx: Vec<i64>,
+    foe_cat: Vec<i64>,
+    foe_num: Vec<f32>,
 }
 
 impl Buffers {
@@ -839,6 +1024,13 @@ impl Buffers {
             cand_tok: vec![0; MAX_CANDIDATES * SLOTS * layout.cand_tok],
             team_tok: vec![0; MAX_CANDIDATES * config.max_picks],
             pending: vec![0.0; MAX_CANDIDATES],
+            cand_num: vec![0.0; MAX_CANDIDATES * SLOTS * layout.cand_num],
+            thr_idx: vec![0; MAX_THREATS * 3],
+            thr_cat: vec![0; MAX_THREATS * layout.thr_cat],
+            thr_num: vec![0.0; MAX_THREATS * layout.thr_num],
+            foe_idx: vec![0; MAX_FOE_PRIORITIES],
+            foe_cat: vec![0; MAX_FOE_PRIORITIES * layout.foe_cat],
+            foe_num: vec![0.0; MAX_FOE_PRIORITIES * layout.foe_num],
         }
     }
 }
@@ -902,8 +1094,11 @@ fn crash() -> Value {
     refusal("Unsupported", encoder::CRASH, None)
 }
 
-/// The ids of a request body the encoder reads: each `side.pokemon` ident, and per `active` entry its move ids.
-fn request_parts(body: &Value) -> Option<(Vec<&str>, Vec<Vec<&str>>)> {
+/// The ids of a request body the encoder reads: each `side.pokemon` ident, and per `active` entry its move ids and
+/// the target type of each move.
+type Parts<'v> = (Vec<&'v str>, Vec<Vec<&'v str>>, Vec<Vec<Option<&'v str>>>);
+
+fn request_parts(body: &Value) -> Option<Parts<'_>> {
     let idents = body
         .get("side")?
         .get("pokemon")
@@ -928,7 +1123,24 @@ fn request_parts(body: &Value) -> Option<(Vec<&str>, Vec<Vec<&str>>)> {
             })
             .collect::<Option<Vec<_>>>()?,
     };
-    Some((idents, moves))
+    let targets = match body.get("active") {
+        None => Vec::new(),
+        Some(active) => active
+            .as_array()?
+            .iter()
+            .map(|entry| {
+                Some(
+                    entry
+                        .get("moves")?
+                        .as_array()?
+                        .iter()
+                        .map(|m| m.get("target").and_then(Value::as_str))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some((idents, moves, targets))
 }
 
 fn i64_digest(data: &[i64], shape: &[usize]) -> Value {
@@ -1027,12 +1239,26 @@ impl<'a> Session<'a> {
         };
         let move_slices: Vec<&[&str]> = parts
             .as_ref()
-            .map(|(_, moves)| moves.iter().map(Vec::as_slice).collect())
+            .map(|(_, moves, _)| moves.iter().map(Vec::as_slice).collect())
             .unwrap_or_default();
-        let request = parts.as_ref().map(|(idents, _)| Request {
+        let target_slices: Vec<&[Option<&str>]> = parts
+            .as_ref()
+            .map(|(_, _, targets)| targets.iter().map(Vec::as_slice).collect())
+            .unwrap_or_default();
+        let request = parts.as_ref().map(|(idents, _, _)| Request {
             idents,
             moves: &move_slices,
+            targets: &target_slices,
         });
+        // An encoder with the option reads the rows in the closed shape of the contract; any other shape is the crash
+        // refusal (the reference's subset states the same, before the capacities).
+        let parsed = match q.features {
+            Some(value) if self.encoder.config().options.candidate_features.is_some() => {
+                Some(feature_rows::parse(value).map_err(|_| crash())?)
+            }
+            _ => None,
+        };
+        let features = parsed.as_ref().map(feature_rows::Parsed::features);
         let candidates: Vec<Candidate<'_>> = q
             .candidates
             .iter()
@@ -1049,6 +1275,7 @@ impl<'a> Session<'a> {
             kind: q.kind,
             candidates: &candidates,
             features_sent: q.features_sent,
+            features: features.as_ref(),
             sheet_sent: q.sheet_sent,
             value_only: self.mode.value_only,
             history: reducer.history(),
@@ -1063,6 +1290,13 @@ impl<'a> Session<'a> {
             cand_tok: buffers.cand_tok.as_mut_slice(),
             team_tok: buffers.team_tok.as_mut_slice(),
             pending: buffers.pending.as_mut_slice(),
+            cand_num: buffers.cand_num.as_mut_slice(),
+            thr_idx: buffers.thr_idx.as_mut_slice(),
+            thr_cat: buffers.thr_cat.as_mut_slice(),
+            thr_num: buffers.thr_num.as_mut_slice(),
+            foe_idx: buffers.foe_idx.as_mut_slice(),
+            foe_cat: buffers.foe_cat.as_mut_slice(),
+            foe_num: buffers.foe_num.as_mut_slice(),
         };
         let shape = self
             .encoder
@@ -1081,61 +1315,98 @@ impl<'a> Session<'a> {
         let pending_data = buffers.pending.get(..n).unwrap_or(&[]);
         let team_tok_data = buffers.team_tok.get(..n * picks).unwrap_or(&[]);
         let field_cat_data = buffers.field_cat.as_slice();
-        let tensors = json!({
-            "cand_cat": i64_digest(cand_cat_data, &[n, SLOTS, cand_cat]),
-            "cand_tok": i64_digest(cand_tok_data, &[n, SLOTS, cand_tok]),
-            "field_cat": i64_digest(field_cat_data, &[layout.field_cat]),
-            "field_num": f32_digest(field_num_data, &[field_w]),
-            "mon_cat": i64_digest(mon_cat_data, &[rows, cat_w]),
-            "mon_num": f32_digest(mon_num_data, &[rows, num_w]),
-            "pending": f32_digest(pending_data, &[n]),
-            "team_tok": i64_digest(team_tok_data, &[n, picks]),
-        });
+        let mut found: Vec<(&str, Vec<usize>, Data<'_>)> = vec![
+            ("cand_cat", vec![n, SLOTS, cand_cat], Data::I64(cand_cat_data)),
+            ("cand_tok", vec![n, SLOTS, cand_tok], Data::I64(cand_tok_data)),
+            ("field_cat", vec![layout.field_cat], Data::I64(field_cat_data)),
+            ("field_num", vec![field_w], Data::F32(field_num_data)),
+            ("mon_cat", vec![rows, cat_w], Data::I64(mon_cat_data)),
+            ("mon_num", vec![rows, num_w], Data::F32(mon_num_data)),
+            ("pending", vec![n], Data::F32(pending_data)),
+            ("team_tok", vec![n, picks], Data::I64(team_tok_data)),
+        ];
+        if config.options.candidate_features.is_some() {
+            // The tensors only a feature set has: the slots' numbers and the threat and foe priority rows.
+            let (threats, foes) = (shape.threats, shape.foes);
+            let cand_num = layout.cand_num;
+            found.extend([
+                (
+                    "cand_num",
+                    vec![n, SLOTS, cand_num],
+                    Data::F32(buffers.cand_num.get(..n * SLOTS * cand_num).unwrap_or(&[])),
+                ),
+                (
+                    "thr_idx",
+                    vec![threats, 3],
+                    Data::I64(buffers.thr_idx.get(..threats * 3).unwrap_or(&[])),
+                ),
+                (
+                    "thr_cat",
+                    vec![threats, layout.thr_cat],
+                    Data::I64(
+                        buffers
+                            .thr_cat
+                            .get(..threats * layout.thr_cat)
+                            .unwrap_or(&[]),
+                    ),
+                ),
+                (
+                    "thr_num",
+                    vec![threats, layout.thr_num],
+                    Data::F32(
+                        buffers
+                            .thr_num
+                            .get(..threats * layout.thr_num)
+                            .unwrap_or(&[]),
+                    ),
+                ),
+                (
+                    "foe_idx",
+                    vec![foes, 1],
+                    Data::I64(buffers.foe_idx.get(..foes).unwrap_or(&[])),
+                ),
+                (
+                    "foe_cat",
+                    vec![foes, layout.foe_cat],
+                    Data::I64(
+                        buffers
+                            .foe_cat
+                            .get(..foes * layout.foe_cat)
+                            .unwrap_or(&[]),
+                    ),
+                ),
+                (
+                    "foe_num",
+                    vec![foes, layout.foe_num],
+                    Data::F32(
+                        buffers
+                            .foe_num
+                            .get(..foes * layout.foe_num)
+                            .unwrap_or(&[]),
+                    ),
+                ),
+            ]);
+        }
+        let mut tensors = Map::new();
+        for (name, dims, data) in &found {
+            let digest = match data {
+                Data::I64(values) => i64_digest(values, dims),
+                Data::F32(values) => f32_digest(values, dims),
+            };
+            tensors.insert((*name).to_owned(), digest);
+        }
         let mut value = json!({"kind": q.kind, "n_own": shape.n_own, "tensors": tensors});
         if self.mode.query_digest {
-            let digest = query_digest::query_digest(&[
-                Tensor {
-                    name: "cand_cat",
-                    shape: &[n, SLOTS, cand_cat],
-                    data: Data::I64(cand_cat_data),
-                },
-                Tensor {
-                    name: "cand_tok",
-                    shape: &[n, SLOTS, cand_tok],
-                    data: Data::I64(cand_tok_data),
-                },
-                Tensor {
-                    name: "field_cat",
-                    shape: &[layout.field_cat],
-                    data: Data::I64(field_cat_data),
-                },
-                Tensor {
-                    name: "field_num",
-                    shape: &[field_w],
-                    data: Data::F32(field_num_data),
-                },
-                Tensor {
-                    name: "mon_cat",
-                    shape: &[rows, cat_w],
-                    data: Data::I64(mon_cat_data),
-                },
-                Tensor {
-                    name: "mon_num",
-                    shape: &[rows, num_w],
-                    data: Data::F32(mon_num_data),
-                },
-                Tensor {
-                    name: "pending",
-                    shape: &[n],
-                    data: Data::F32(pending_data),
-                },
-                Tensor {
-                    name: "team_tok",
-                    shape: &[n, picks],
-                    data: Data::I64(team_tok_data),
-                },
-            ])
-            .map_err(|error| refusal("EncodingError", &error.to_string(), None))?;
+            let list: Vec<Tensor<'_>> = found
+                .iter()
+                .map(|(name, dims, data)| Tensor {
+                    name,
+                    shape: dims,
+                    data: *data,
+                })
+                .collect();
+            let digest = query_digest::query_digest(&list)
+                .map_err(|error| refusal("EncodingError", &error.to_string(), None))?;
             if let Some(map) = value.as_object_mut() {
                 map.insert("query_sha256".to_owned(), json!(digest));
             }
@@ -1185,6 +1456,12 @@ pub fn channel_records(
 ) -> Vec<Record> {
     let mut session = Session::with_mode(encoder, mode);
     let mut out = Vec::new();
+    // Under a feature set a channel query carries the empty rows (it has no candidates to need any).
+    let empty = encoder
+        .config()
+        .options
+        .candidate_features
+        .map(|set| empty_features(&set));
     for (index, raw) in lines.iter().enumerate() {
         let Some(kind) = decision_kind(raw) else {
             continue;
@@ -1196,7 +1473,8 @@ pub fn channel_records(
             kind,
             log,
             candidates: &[],
-            features_sent: false,
+            features_sent: empty.is_some(),
+            features: empty.as_ref(),
             sheet_sent: false,
         };
         let rec = session.encode(index, &query);
@@ -1317,6 +1595,7 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
             log: lines.into_iter().take(length).collect(),
             candidates: pair_candidates(decision.get("candidates").ok_or("no candidates")?)?,
             features_sent: false,
+            features: None,
             sheet_sent: false,
         });
     }
@@ -1369,6 +1648,7 @@ pub fn choice_query(case: &Value, lines: &Value) -> Result<OwnedQuery, String> {
         log: lines_of(lines)?,
         candidates,
         features_sent: false,
+        features: None,
         sheet_sent: false,
     })
 }
@@ -1405,6 +1685,7 @@ pub fn case_queries(doc: &Value) -> Result<Vec<OwnedQuery>, String> {
                 log: lines_of(q.get("log").ok_or("no log")?)?,
                 candidates: pair_candidates(q.get("candidates").ok_or("no candidates")?)?,
                 features_sent: sent(q, "candidate_features"),
+                features: q.get("candidate_features").filter(|v| !v.is_null()).cloned(),
                 sheet_sent: sent(q, "opponent_sheet"),
             })
         })
