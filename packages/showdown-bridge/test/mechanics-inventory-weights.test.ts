@@ -179,7 +179,7 @@ describe("the team reader", () => {
   });
 
   it("latestUsage names the last month and refuses an empty directory", () => {
-    expect(latest.file).toMatch(/^\d{4}-\d{2}-\d+\.json$/);
+    expect(latest.file).toMatch(/^\d{4}-\d{2}-\d+(\.[0-9a-f]{8})?\.json$/);
     expect(() => latestUsage(scratch())).toThrow(/no usage weight table/);
   });
 });

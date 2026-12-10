@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.contracts import jcs
 from areneon_ml.checkpoint import rebind
 from areneon_ml.checkpoint.files import (
     FORMAT,
@@ -99,7 +100,7 @@ def old_checkpoint(name: str, model: Any = TINY_MODEL) -> tuple[bytes, str, Any]
 
 
 def rebind_jcs(value: Any) -> str:
-    return rebind.jcs(value).decode("utf-8")  # type: ignore[no-any-return]
+    return jcs(value).decode("utf-8")  # type: ignore[no-any-return]
 
 
 def committed_raw() -> dict[str, Any]:
@@ -284,6 +285,33 @@ def test_a_record_whose_old_table_differs_in_data_is_refused(tmp_path: Path) -> 
             rebinds=edited(change),
             root=Path("/"),
         )
+
+
+def test_a_record_with_a_missing_history_file_or_table_or_side_directory_is_refused() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2")
+    new = new_game("engine-data-2")
+
+    def missing_file(raw: dict[str, Any]) -> None:
+        raw["history_files"][0]["path"] = "fixtures/none.txt"
+
+    def no_side_tables(raw: dict[str, Any]) -> None:
+        raw["history_files"] = raw["history_files"][:1]
+
+    def missing_table(raw: dict[str, Any]) -> None:
+        for entry in raw["tables"]:
+            entry["old"]["table_file"] = "fixtures/none.json"
+
+    for change, why in (
+        (missing_file, "cannot be read"),
+        (no_side_tables, "no single directory"),
+        (missing_table, "cannot be read"),
+    ):
+        with pytest.raises(rebind.RebindError, match=why):
+            load_checkpoint(data, new, ident, rebinds=edited(change))
+
+
+def test_no_record_directory_is_no_record(tmp_path: Path) -> None:
+    assert rebind.load_rebinds(tmp_path / "none") == ()
 
 
 def test_a_record_of_another_new_commit_or_facts_format_is_refused() -> None:

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml.checkpoint import rebind
 from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes, record_files
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
@@ -554,20 +555,47 @@ def test_a_checkpoint_that_does_not_re_serialise_as_itself_is_refused(
         warm_loop(run_dir, config).run(0)
 
 
-def test_a_clone_of_the_old_pin_warm_starts_through_the_verified_rebind(tmp_path: Path) -> None:
-    """A g200-shaped clone (checkpoint and record of the old pin, #1636) is read through the
-    committed rebind record."""
-    old = GameData.from_table(
-        json.loads(
-            (FORMAT_DIR / "history" / "engine-data.7244fe8e.json").read_text(encoding="utf-8")
-        )
-    )
+def committed_rebind(approval: int | None) -> tuple[rebind.Rebind, ...]:
+    (path,) = sorted((FORMAT_DIR.parents[2] / "config" / "identity").glob("encoder-rebind-*.json"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw.pop("approval_journal", None)
+    if approval is not None:
+        raw["approval_journal"] = approval
+    return (rebind.read_rebind(raw),)
+
+
+def old_clone(tmp_path: Path) -> tuple[Path, Path]:
+    """A g200-shaped clone (checkpoint and record of the old cut, #1636) imported into a run."""
+    table = json.loads((FORMAT_DIR / "history" / "engine-data.7244fe8e.json").read_text("utf-8"))
+    old = rebind.history_game(table, FORMAT_DIR / "history" / "reducer-data.7244fe8e")
     assert encoder_version(old, tiny_config().model.encoder) != encoder_version(
         game(), tiny_config().model.encoder
     )
     clone_dir = clone_output(tmp_path / "clone", made_for=old)
     run_dir = tmp_path / "run"
     import_clone(clone_dir, run_dir)
+    return clone_dir, run_dir
+
+
+def test_a_clone_of_the_old_cut_warm_starts_through_the_approved_rebind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone_dir, run_dir = old_clone(tmp_path)
+    monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(1))
     version = encoder_version(game(), tiny_config().model.encoder)
     pair = load_warm_start(tiny_config(), clone_ids(clone_dir), game(), run_dir, version)
     assert set(pair.networks) == set(ROLES)
+
+
+def test_a_clone_of_the_old_cut_is_refused_without_the_approval_or_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone_dir, run_dir = old_clone(tmp_path)
+    version = encoder_version(game(), tiny_config().model.encoder)
+    ids = clone_ids(clone_dir)
+    monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(None))
+    with pytest.raises(WarmStartError, match="no approval"):
+        load_warm_start(tiny_config(), ids, game(), run_dir, version)
+    monkeypatch.setattr(rebind, "load_rebinds", lambda: ())
+    with pytest.raises(WarmStartError, match="another engine-data table"):
+        load_warm_start(tiny_config(), ids, game(), run_dir, version)

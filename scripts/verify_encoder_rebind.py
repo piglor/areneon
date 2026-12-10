@@ -292,12 +292,12 @@ def old_tracker() -> type:
 @contextmanager
 def old_reducer() -> Iterator[None]:
     """The reducer reads its history facts as history-facts/2 did."""
-    saved = reducer.HistoryTracker
-    reducer.HistoryTracker = old_tracker()
+    saved = getattr(reducer, "HistoryTracker")  # noqa: B009
+    setattr(reducer, "HistoryTracker", old_tracker())  # noqa: B010
     try:
         yield
     finally:
-        reducer.HistoryTracker = saved
+        setattr(reducer, "HistoryTracker", saved)  # noqa: B010
 
 
 @contextmanager
@@ -318,11 +318,13 @@ def recording() -> Iterator[list[tuple[list[str], EncodedQuery | None]]]:
             items.append((query["observation"]["log"], pending[-1] if "value" in record else None))
             return record
 
-    subset.Session, subset.encoded_value = Recording, value
+    setattr(subset, "Session", Recording)  # noqa: B010
+    setattr(subset, "encoded_value", value)  # noqa: B010
     try:
         yield items
     finally:
-        subset.Session, subset.encoded_value = real_session, real_value
+        setattr(subset, "Session", real_session)  # noqa: B010
+        setattr(subset, "encoded_value", real_value)  # noqa: B010
 
 
 def history_columns(layout: Any) -> dict[str, set[int]]:

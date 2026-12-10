@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
+from areneon_contracts.contracts import ContractError, validate
 
 from areneon_ml.model.encoder import EncoderConfig, encoder_version
 from areneon_ml.model.gamedata import GameData, IdVocab
@@ -306,8 +306,3 @@ def version_map(
     may cross (a parent of the old version, a child of the new one)."""
     current = encoder_version(game, config)
     return {old: current for old in old_versions(game, config, rebinds, root)}
-
-
-def record_sha256(raw: Mapping[str, Any]) -> str:
-    """The identity of a record: the SHA-256 of its JCS bytes."""
-    return str(sha256_hex(jcs(raw)))
