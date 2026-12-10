@@ -16,31 +16,6 @@ from pydantic import (
 )
 
 
-class Option(RootModel[StrictStr]):
-    root: Annotated[StrictStr, Field(max_length=128, min_length=1)]
-
-
-class Version(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    table: Literal["engine-data", "engine-data-2"]
-    old_encoder_version: Annotated[StrictStr, Field(pattern="^enc[0-9]+:[0-9a-f]{64}$")]
-    new_encoder_version: Annotated[StrictStr, Field(pattern="^enc[0-9]+:[0-9a-f]{64}$")]
-
-
-class OptionSet(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    name: Annotated[StrictStr, Field(max_length=128, min_length=1)]
-    options: Annotated[list[Option], Field(max_length=16)]
-    """
-    The option names (a feature set as name:set), sorted.
-    """
-    versions: Annotated[list[Version], Field(max_length=4, min_length=1)]
-
-
 class Tensor(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(max_length=64, min_length=1)]
 
@@ -95,6 +70,49 @@ class HistoryFile(BaseModel):
     sha256: Sha256
 
 
+class Version(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    table: Literal["engine-data", "engine-data-2"]
+    old_encoder_version: Annotated[StrictStr, Field(pattern="^enc[0-9]+:[0-9a-f]{64}$")]
+    new_encoder_version: Annotated[StrictStr, Field(pattern="^enc[0-9]+:[0-9a-f]{64}$")]
+    jobs: Annotated[StrictInt, Field(ge=1, le=1000000)]
+    """
+    The jobs of this configuration read on this table.
+    """
+    records: Annotated[StrictInt, Field(ge=1, le=100000000)]
+    """
+    The records of those jobs.
+    """
+    corpus_digest: Sha256
+    """
+    SHA-256 of the RFC 8785 JCS bytes of this part's per-job record digests of the old and the new encoder.
+    """
+
+
+class OptionSet(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    name: Annotated[StrictStr, Field(max_length=128, min_length=1)]
+    versions: Annotated[list[Version], Field(max_length=4, min_length=1)]
+    config: Annotated[StrictStr, Field(max_length=4096, min_length=2)]
+    """
+    The RFC 8785 JCS text of the encoder configuration (EncoderConfig.as_dict(): every numeric field and every option, a feature set with its hash).
+    """
+    feature_set: Annotated[StrictStr | MISSING, Field(max_length=128, min_length=1)] = (
+        MISSING
+    )
+    """
+    The candidate_features feature set of the configuration, when it has one.
+    """
+    feature_set_hash: Sha256 | MISSING = MISSING
+    """
+    The hash of that feature set, as in the configuration.
+    """
+
+
 class Verification(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -102,7 +120,7 @@ class Verification(BaseModel):
     corpus: Literal["native-observation-encoder-gate"]
     option_sets: Annotated[list[OptionSet], Field(max_length=32, min_length=1)]
     """
-    The option sets read, each once per table, with the encoder version of the harness configuration on the old cut and on the new one.
+    The encoder configurations read, each once per table, with the encoder version of that exact configuration on the old cut and on the new one. The loader accepts a checkpoint whose full encoder configuration equals one of them.
     """
     jobs: Annotated[StrictInt, Field(ge=1, le=1000000000)]
     records: Annotated[StrictInt, Field(ge=20000, le=1000000000)]
@@ -125,19 +143,26 @@ class Verification(BaseModel):
     """
     Each differing record, by id (table|option set|job|index), with the tensors and the columns of them that differ. Every column is a history-facts column and the channel of each record holds a revive.
     """
-    digest: Sha256
+    corpus_digest: Sha256
     """
     SHA-256 of the RFC 8785 JCS bytes of the per-job record digests of the old and the new encoder.
     """
+    differences_digest: Sha256
+    """
+    SHA-256 of the RFC 8785 JCS bytes of the declared differences; the loader recomputes it.
+    """
 
 
-class SupersededItem(BaseModel):
+class Approval(BaseModel):
+    """
+    The owner's approval of exactly this content: the Redmine journal id and the SHA-256 of the RFC 8785 JCS bytes of this record with the approval removed. Absent until the owner approves; the checkpoint loader refuses a record without it, and any edit of the record voids it.
+    """
+
     model_config = ConfigDict(
         extra="forbid",
     )
-    path: Annotated[StrictStr, Field(max_length=256, min_length=1)]
-    sha256: Sha256
-    replaced_by: Annotated[StrictStr, Field(max_length=256, min_length=1)]
+    journal: Annotated[StrictInt, Field(ge=1, le=1000000000)]
+    record_sha256: Sha256
 
 
 class EncoderRebind(BaseModel):
@@ -158,12 +183,6 @@ class EncoderRebind(BaseModel):
     new_history_facts_format: Annotated[
         StrictStr, Field(pattern="^history-facts/[0-9]+$")
     ]
-    approval_journal: Annotated[StrictInt | MISSING, Field(ge=1, le=1000000000)] = (
-        MISSING
-    )
-    """
-    The Redmine journal id of the owner's approval of this declared change. Absent until the owner approves; the checkpoint loader refuses a record without it.
-    """
     tables: Annotated[list[Table], Field(max_length=4, min_length=1)]
     """
     One entry per engine-data table that a run reads (the first schema version and the one with conditions).
@@ -173,7 +192,7 @@ class EncoderRebind(BaseModel):
     The files of the old cut kept as history: the old reducer's history source and its side tables. Each is read when a checkpoint is, and its SHA-256 must be the one named.
     """
     verification: Verification
-    superseded: Annotated[list[SupersededItem], Field(max_length=64)]
+    approval: Approval | MISSING = MISSING
     """
-    The records bound to the old engine data that stay in the repository as history, each with the SHA-256 of its bytes (it is never edited) and the file that replaces it.
+    The owner's approval of exactly this content: the Redmine journal id and the SHA-256 of the RFC 8785 JCS bytes of this record with the approval removed. Absent until the owner approves; the checkpoint loader refuses a record without it, and any edit of the record voids it.
     """

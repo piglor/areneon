@@ -1,8 +1,8 @@
 """The audit of the encoder rebind across the cut of #1636 (the Showdown pin bump and
-history-facts/3): the committed record is what a fresh verification gives, the declared
-differences are the measured ones, every one lies in history-facts columns where the channel holds
-a revive, and each negative control is caught. The history records the rebind lists are
-byte-identical to what it names."""
+history-facts/3): the committed record is structurally sound (the quick gate; the corpus run itself
+is split by table and configuration over ``test_rebind_corpus_*.py``), every declared difference
+lies in history-facts columns of a revived Pokemon's token, and each negative control is caught
+on the real corpus. The history records are byte-identical to what the history list names."""
 
 from __future__ import annotations
 
@@ -10,9 +10,16 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+import torch
+from areneon_contracts.contracts import jcs
+from areneon_ml.checkpoint.rebind import config_text, differences_digest
+from areneon_ml.model import history as history_of
+from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.options import feature_set
+from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
 from scripts import verify_encoder_rebind as verify
 
@@ -48,8 +55,74 @@ def measured(old: bytes, monkeypatch: pytest.MonkeyPatch) -> verify.Measure:
     return verify.measure(json.loads(old), new, "engine-data-2")
 
 
-def test_the_committed_record_is_what_a_fresh_verification_gives() -> None:
+def test_the_committed_record_lists_exactly_the_configurations_the_verifier_reads() -> None:
+    entries = committed()["verification"]["option_sets"]
+    specs = verify.configs()
+    assert [e["name"] for e in entries] == [spec.name for spec in specs]
+    for entry, spec in zip(entries, specs, strict=True):
+        assert entry["config"] == config_text(spec.config)
+        chosen = feature_set(spec.config.options)
+        assert entry.get("feature_set") == (None if chosen is None else chosen.feature_set)
+        assert entry.get("feature_set_hash") == (
+            None if chosen is None else chosen.feature_set_hash
+        )
+        assert sorted(v["table"] for v in entry["versions"]) == ["engine-data", "engine-data-2"]
+    lineage = next(e for e in entries if e["name"] == "lineage")
+    assert lineage["feature_set"] == "probe-outcome/1"
+    assert lineage["feature_set_hash"] == verify.LINEAGE_HASH
+    assert json.loads(lineage["config"])["stat_scale"] == 500
+
+
+def test_the_committed_record_aggregates_its_parts_and_its_differences() -> None:
+    shown = committed()["verification"]
+    parts = [
+        (v["table"], e["name"], v)
+        for table in verify.TABLES
+        for e in shown["option_sets"]
+        for v in e["versions"]
+        if v["table"] == table
+    ]
+    assert sum(v["jobs"] for *_, v in parts) == shown["jobs"]
+    assert sum(v["records"] for *_, v in parts) == shown["records"]
+    digest = hashlib.sha256(jcs([[t, n, v["corpus_digest"]] for t, n, v in parts])).hexdigest()
+    assert digest == shown["corpus_digest"]
+    assert shown["differences_digest"] == differences_digest(shown["differences"])
+    assert committed()["new_history_facts_format"] == HISTORY_FACTS_FORMAT
+
+
+def test_the_committed_record_and_the_history_list_are_what_the_verifier_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = committed()
+    monkeypatch.setattr(verify, "build", lambda: copy.deepcopy(record))
     assert verify.main([]) == 0
+    stale = copy.deepcopy(record)
+    stale["verification"]["differences"].pop()
+    monkeypatch.setattr(verify, "build", lambda: stale)
+    assert verify.main([]) == 1
+    monkeypatch.setattr(verify, "IDENTITY_DIR", tmp_path)
+    assert verify.main([]) == 1  # no record there
+    monkeypatch.setattr(verify, "SUPERSEDED_FILE", tmp_path / "superseded-records.json")
+    monkeypatch.setattr(verify, "build", lambda: copy.deepcopy(record))
+    assert verify.main(["--write"]) == 0
+    (written,) = sorted(tmp_path.glob("encoder-rebind-*.json"))
+    assert json.loads(written.read_text(encoding="utf-8")) == {
+        k: v for k, v in record.items() if k != "approval"
+    }  # the write carries no approval: it binds the content it was written with
+    assert (
+        json.loads((tmp_path / "superseded-records.json").read_text("utf-8")) == verify.superseded()
+    )
+
+
+def test_a_quick_build_has_the_record_s_shape() -> None:
+    built = verify.build(["harness"], limit=1)
+    shown = built["verification"]
+    (entry,) = shown["option_sets"]
+    assert entry["name"] == "harness"
+    assert {v["table"] for v in entry["versions"]} == set(verify.TABLES)
+    assert shown["jobs"] == 2
+    assert shown["differences_digest"] == differences_digest(shown["differences"])
+    assert "approval" not in built
 
 
 def test_the_committed_record_declares_a_measured_corpus_of_at_least_20000_records() -> None:
@@ -69,12 +142,18 @@ def test_the_committed_record_declares_a_measured_corpus_of_at_least_20000_recor
 
 
 def test_the_history_records_are_byte_identical_and_replaced() -> None:
-    record = committed()
-    for entry in record["superseded"]:
+    listed = json.loads((ROOT / "config/identity/superseded-records.json").read_text("utf-8"))
+    assert listed == verify.superseded()  # the verifier writes it; it needs no rebind record
+    assert "superseded" not in committed()  # the list is independent of the record and its approval
+    for entry in listed["records"]:
         assert hashlib.sha256((ROOT / entry["path"]).read_bytes()).hexdigest() == entry["sha256"]
-        assert (ROOT / entry["replaced_by"]).is_file()
         assert entry["path"] != entry["replaced_by"]
-    for entry in record["history_files"]:
+        if entry["replaced_by"] is not None:
+            assert (ROOT / entry["replaced_by"]).is_file()
+    # The version 1 usage prior stays as history with no replacement.
+    (v1,) = [e for e in listed["records"] if e["path"].endswith("usage-prior.2026-09-1630.json")]
+    assert v1["replaced_by"] is None
+    for entry in committed()["history_files"]:
         assert hashlib.sha256((ROOT / entry["path"]).read_bytes()).hexdigest() == entry["sha256"]
 
 
@@ -85,6 +164,9 @@ def test_a_revive_is_read_from_the_record_s_own_lines() -> None:
     assert not verify.has_revive(["|faint|p1b: Gengar", "|-heal|p1a: Gengar|69/139|[from] item: x"])
     assert not verify.has_revive(["|faint|p2b: Gengar", "|-heal|p1: Gengar|69/139"])
     assert not verify.has_revive(["|move|p1a: X|Tackle|p2a: Y", "|-heal|?|x", "|faint"])
+    assert verify.revived(revive) == {("p1", "Gengar")}
+    other = ["|faint|p1b: Gengar", "|faint|p1a: Mew", "|-heal|p1: Mew|69/139"]
+    assert verify.revived(other) == {("p1", "Mew")}  # the revived one, not just any fainted one
 
 
 def test_an_unchanged_old_table_differs_in_the_commit_only_and_the_corpus_agrees(
@@ -154,3 +236,109 @@ def test_a_one_byte_change_in_a_stat_fails_the_verification(
     result = measured(changed, monkeypatch)
     assert result.data_fields_differing == ["species_attributes"]
     assert result.problems()
+
+
+def only_in_the_new_cut(
+    monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, change: Any
+) -> None:
+    """Replace ``owner.name`` by ``change(original)(self, ...)`` for an encoder of the new cut."""
+    original = getattr(owner, name)
+
+    def patched(self: Any, *args: Any, **kwargs: Any) -> Any:
+        result = original(self, *args, **kwargs)
+        return change(self, result) if self.game.showdown_commit == verify.NEW_COMMIT else result
+
+    monkeypatch.setattr(owner, name, patched)
+
+
+def corpus_control(monkeypatch: pytest.MonkeyPatch) -> verify.Measure:
+    """The first jobs of the ``history`` configuration on the real corpus, both cuts."""
+    old = json.loads(verify.table_file("engine-data-2", True).read_bytes())
+    new = json.loads(verify.table_file("engine-data-2", False).read_bytes())
+    return verify.measure(old, new, "engine-data-2", ["history"], limit=3)
+
+
+def test_the_corpus_control_group_agrees_before_anything_is_corrupted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = corpus_control(monkeypatch)
+    assert result.problems() == []
+    assert result.differences == []
+    assert result.records >= 50
+
+
+def test_a_non_history_column_corrupted_in_the_new_encoder_fails_the_real_corpus_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative control: ``mon_num.hp_fraction`` differs in what the real ``explain`` reads."""
+
+    def corrupt(encoder: Any, values: list[float]) -> list[float]:
+        values[encoder.layout.mon_num.index("hp_fraction")] += 0.25
+        return values
+
+    only_in_the_new_cut(monkeypatch, Encoder, "_mon_num", corrupt)
+    result = corpus_control(monkeypatch)
+    assert result.differences
+    assert any("mon_num.hp_fraction is no history-facts column" in why for why in result.problems())
+
+
+def test_a_history_difference_in_a_battle_with_no_revive_fails_the_real_corpus_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative control: a history column differs where no Pokemon was revived."""
+
+    def corrupt(view: Any, facts: tuple[list[int], list[float]]) -> tuple[list[int], list[float]]:
+        column = list(history_of.mon_num_columns(view.max_moves)).index("hist_times_attacked")
+        facts[1][column] += 1.0
+        return facts
+
+    only_in_the_new_cut(monkeypatch, history_of.HistoryView, "mon", corrupt)
+    result = corpus_control(monkeypatch)
+    assert result.differences
+    assert all("hist_times_attacked" in c for d in result.differences for c in d.columns)
+    assert any("no revive in its channel" in why for why in result.problems())
+
+
+class _Query:
+    def __init__(self, mon_num: torch.Tensor) -> None:
+        self.mon_num = mon_num
+
+    def tensors(self) -> dict[str, torch.Tensor]:
+        return {"mon_num": self.mon_num}
+
+
+class _Layout:
+    def __init__(self) -> None:
+        self.mon_cat: list[str] = []
+        self.mon_num = ["hp_fraction", "hist_times_attacked"]
+        self.field_cat: list[str] = []
+        self.field_num: list[str] = []
+
+
+@pytest.mark.parametrize(
+    ("changed", "revive"),
+    [((1,), True), ((0,), False), ((0, 1), False)],
+    ids=["the revived one", "another one", "both"],
+)
+def test_the_differing_pokemon_itself_must_be_the_revived_one(
+    changed: tuple[int, ...], revive: bool
+) -> None:
+    """A revive somewhere in the channel is not enough: the Pokemon whose token differs fainted
+    and was healed itself."""
+    before = torch.zeros(2, 2)
+    after = before.clone()
+    for row in changed:
+        after[row, 1] = 1.0
+    log = ["|faint|p1b: Mew", "|faint|p1a: Gengar", "|-heal|p1: Mew|69/139"]
+    rows: list[tuple[str, str | None]] = [("p1", "Gengar"), ("p1", "Mew")]
+    item = verify.explain(
+        "t|s|j|0",
+        ({}, cast("Any", _Query(before))),
+        ({}, cast("Any", _Query(after))),
+        _Layout(),
+        log,
+        rows,
+    )
+    assert item.outside == []
+    assert item.columns == ["mon_num.hist_times_attacked"]
+    assert item.revive is revive

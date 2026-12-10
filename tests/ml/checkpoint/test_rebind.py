@@ -34,12 +34,11 @@ from areneon_ml.checkpoint.files import (
     pack_safetensors,
     repack,
 )
-from areneon_ml.checkpoint.provenance import ProvenanceError, ProvenanceGraph
-from areneon_ml.checkpoint.record import CheckpointRecord
-from areneon_ml.model.encoder import encoder_version
+from areneon_ml.model.encoder import EncoderConfig, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import init_network
 from areneon_ml.model.options import read_options
+from areneon_ml.reducer import vocab
 
 from tests.ml.model.support import TINY_ENCODER, TINY_MODEL
 
@@ -48,17 +47,32 @@ FORMAT_DIR = REPO / "fixtures/showdown/gen9championsvgc2026regmc"
 SIDE_TABLES = FORMAT_DIR / "history" / "reducer-data.7244fe8e"
 OLD_FORMAT = "history-facts/2"
 TABLES = ("engine-data", "engine-data-2")
-#: The lineage's option set: candidate matchup, recent history, history facts, probe-outcome/1.
+#: The g200 lineage's exact encoder config (its run-config.json, `model.encoder`).
+LINEAGE_HASH = "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512"
 LINEAGE = {
     "candidate_matchup": True,
     "history_facts": True,
     "recent_history": True,
-    "candidate_features": {"feature_set": "probe-outcome/1", "feature_set_hash": "ab" * 32},
+    "candidate_features": {"feature_set": "probe-outcome/1", "feature_set_hash": LINEAGE_HASH},
 }
-LINEAGE_MODEL = dataclasses.replace(
-    TINY_MODEL,
-    encoder=dataclasses.replace(TINY_ENCODER, options=read_options("encoder", LINEAGE)),
+LINEAGE_ENCODER = EncoderConfig(
+    volatile_buckets=64,
+    condition_buckets=64,
+    max_moves=8,
+    max_team=6,
+    max_picks=4,
+    stat_scale=500.0,
+    turn_scale=100.0,
+    options=read_options("encoder", LINEAGE),
 )
+LINEAGE_MODEL = dataclasses.replace(TINY_MODEL, encoder=LINEAGE_ENCODER)
+
+
+def lineage_with(**changes: Any) -> Any:
+    """The lineage's model with one encoder field changed."""
+    return dataclasses.replace(TINY_MODEL, encoder=dataclasses.replace(LINEAGE_ENCODER, **changes))
+
+
 #: An option set the record did not verify.
 UNVERIFIED_MODEL = dataclasses.replace(
     TINY_MODEL,
@@ -109,14 +123,24 @@ def committed_raw() -> dict[str, Any]:
     return raw
 
 
-def edited(change: Any = None, approval: int | None = 1) -> tuple[rebind.Rebind, ...]:
-    """The committed record with ``approval`` filled in (the owner's journal), and ``change``."""
+def edited(
+    change: Any = None, approval: int | None = 1, reapprove: bool = True
+) -> tuple[rebind.Rebind, ...]:
+    """The committed record with ``change``, approved as it then stands (``reapprove``), or with
+    the approval it had before the change (``reapprove=False``)."""
     raw = copy.deepcopy(committed_raw())
-    raw.pop("approval_journal", None)
-    if approval is not None:
-        raw["approval_journal"] = approval
+    raw.pop("approval", None)
+
+    def approve() -> None:
+        if approval is not None:
+            raw["approval"] = {"journal": approval, "record_sha256": rebind.record_sha256(raw)}
+
+    if not reapprove:
+        approve()
     if change is not None:
         change(raw)
+    if reapprove:
+        approve()
     return (rebind.read_rebind(raw),)
 
 
@@ -197,6 +221,134 @@ def test_an_option_set_the_record_did_not_verify_is_not_covered() -> None:
     data, ident, _ = old_checkpoint("engine-data-2", UNVERIFIED_MODEL)
     with pytest.raises(CheckpointRebindError, match="another encoder version"):
         load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=approved())
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        lineage_with(stat_scale=501.0),
+        lineage_with(turn_scale=99.0),
+        lineage_with(volatile_buckets=32),
+        lineage_with(max_moves=4),
+        lineage_with(
+            options=read_options(
+                "encoder",
+                {
+                    **LINEAGE,
+                    "candidate_features": {
+                        "feature_set": "probe-outcome/1",
+                        "feature_set_hash": "ab" * 32,
+                    },
+                },
+            )
+        ),
+    ],
+    ids=["stat_scale", "turn_scale", "volatile_buckets", "max_moves", "feature_set_hash"],
+)
+def test_a_checkpoint_of_the_lineage_options_with_another_config_field_is_refused(
+    model: Any,
+) -> None:
+    """The record is for the lineage's exact encoder config: one numeric field or the feature
+    set's hash different and the old version is no rebind."""
+    data, ident, _ = old_checkpoint("engine-data-2", model)
+    with pytest.raises(CheckpointRebindError, match="another encoder version"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=approved())
+
+
+def test_an_edited_declared_set_keeps_no_approval() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+
+    def drop_one(raw: dict[str, Any]) -> None:
+        raw["verification"]["differences"].pop()
+        shown = raw["verification"]
+        shown["differing_records"] -= 1
+        shown["differing_share_ppm"] = shown["differing_records"] * 1_000_000 // shown["records"]
+
+    with pytest.raises(rebind.RebindError, match="approval"):
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, rebinds=edited(drop_one, reapprove=False)
+        )
+
+
+@pytest.mark.parametrize("field", ["formats", "option_sets", "digest"])
+def test_any_edit_of_the_record_voids_the_approval(field: str) -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+
+    def edit(raw: dict[str, Any]) -> None:
+        if field == "formats":
+            raw["old_showdown_commit"] = "0" * 40
+        elif field == "option_sets":
+            raw["verification"]["option_sets"].reverse()
+        else:
+            raw["verification"]["corpus_digest"] = "0" * 64
+
+    with pytest.raises(rebind.RebindError, match="approval"):
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, rebinds=edited(edit, reapprove=False)
+        )
+
+
+def test_an_approval_naming_another_content_is_refused() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+
+    def wrong(raw: dict[str, Any]) -> None:
+        raw["approval"] = {"journal": 1, "record_sha256": "0" * 64}
+
+    (record,) = edited(wrong, approval=None)
+    with pytest.raises(rebind.RebindError, match="approval"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=(record,))
+
+
+def test_a_digest_that_does_not_cover_the_declared_differences_is_refused() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+
+    def change(raw: dict[str, Any]) -> None:
+        raw["verification"]["differences"][0]["columns"] = ["mon_num.hist_other"]
+
+    with pytest.raises(rebind.RebindError, match="digest"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+
+
+def test_two_records_for_one_cut_are_refused() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+    (one,) = approved()
+    with pytest.raises(rebind.RebindError, match="more than one"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=(one, one))
+
+
+def test_the_old_facts_format_is_the_one_the_hashed_source_declares() -> None:
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+
+    def change(raw: dict[str, Any]) -> None:
+        raw["old_history_facts_format"] = "history-facts/9"
+
+    with pytest.raises(rebind.RebindError, match="history-facts source"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+
+
+def test_a_history_source_that_declares_no_format_is_refused(tmp_path: Path) -> None:
+    """The old facts format comes from its hashed source; a source that declares none is refused."""
+    raw = copy.deepcopy(committed_raw())
+    for entry in raw["history_files"]:
+        target = tmp_path / entry["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = (REPO / entry["path"]).read_bytes()
+        if entry["path"].endswith(".py.txt"):
+            data = data.replace(b"HISTORY_FACTS_FORMAT", b"OTHER_NAME")
+            entry["sha256"] = hashlib.sha256(data).hexdigest()
+        target.write_bytes(data)
+    raw.pop("approval", None)
+    raw["approval"] = {"journal": 1, "record_sha256": rebind.record_sha256(raw)}
+    with pytest.raises(rebind.RebindError, match="declares its format"):
+        rebind.old_versions(
+            new_game("engine-data-2"), LINEAGE_ENCODER, (rebind.read_rebind(raw),), root=tmp_path
+        )
+
+
+def test_loading_an_old_table_reads_its_side_tables_without_swapping_the_global() -> None:
+    before = vocab.DATA_DIR
+    assert old_game("engine-data-2").vocabulary.history_data is not None
+    assert before == vocab.DATA_DIR
 
 
 def test_a_forged_encoder_version_is_refused() -> None:
@@ -391,8 +543,7 @@ def test_the_committed_record_names_the_cut_and_declares_its_differences() -> No
     assert shown["differing_records"] == len(shown["differences"]) > 0
     assert any("revival-attacked" in d["record"] for d in shown["differences"])
     # The lineage's option set is among the verified ones, once per table.
-    lineage = rebind.option_tokens(LINEAGE_MODEL.encoder.options)
-    assert lineage in record.option_sets
+    assert rebind.config_text(LINEAGE_MODEL.encoder) in record.configs
 
 
 @pytest.mark.parametrize("name", TABLES)
@@ -411,37 +562,3 @@ def test_a_rebound_checkpoint_repacks_as_the_bytes_it_was_known_by() -> None:
     # Saved afresh it is a checkpoint of the new cut with another id: an id is the hash of the
     # bytes.
     assert checkpoint_id(checkpoint_bytes(loaded, new)) != ident
-
-
-def _record(ident: str, version: str, parent: str | None = None) -> Any:
-    return CheckpointRecord(
-        checkpoint_id=ident,
-        role="battle",
-        lineage_id="public-main",
-        parent=parent,
-        league_opponents=(),
-        exploiter_target=None,
-        training_set_hashes=(),
-        team_set_manifest_hash="a" * 64,
-        run_config_hash="b" * 64,
-        learner_state_hash="c" * 64,
-        encoder_version=version,
-        data_class="synthetic",
-        manifest={"format_id": "gen9championsvgc2026regmc"},
-    )
-
-
-def test_a_provenance_edge_crosses_the_cut_only_through_the_version_map() -> None:
-    old, new = old_game("engine-data-2"), new_game("engine-data-2")
-    old_v = encoder_version(old, TINY_MODEL.encoder, OLD_FORMAT)
-    new_v = encoder_version(new, TINY_MODEL.encoder)
-    parent, child = _record("1" * 64, old_v), _record("2" * 64, new_v, parent="1" * 64)
-    with pytest.raises(ProvenanceError, match="differ in encoder_version"):
-        ProvenanceGraph([parent, child], {})
-    mapping = rebind.version_map(new, TINY_MODEL.encoder, approved())
-    assert mapping == {old_v: new_v}
-    ProvenanceGraph([parent, child], {}, rebound=mapping)
-    # Nothing else relaxes: another version pair is refused though a map exists.
-    other = _record("3" * 64, "enc1:" + "0" * 64, parent="1" * 64)
-    with pytest.raises(ProvenanceError, match="differ in encoder_version"):
-        ProvenanceGraph([parent, other], {}, rebound=mapping)

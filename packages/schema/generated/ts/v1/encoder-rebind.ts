@@ -17,10 +17,6 @@ export interface EncoderRebind {
   old_history_facts_format: string;
   new_history_facts_format: string;
   /**
-   * The Redmine journal id of the owner's approval of this declared change. Absent until the owner approves; the checkpoint loader refuses a record without it.
-   */
-  approval_journal?: number;
-  /**
    * One entry per engine-data table that a run reads (the first schema version and the one with conditions).
    *
    * @minItems 1
@@ -69,7 +65,7 @@ export interface EncoderRebind {
   verification: {
     corpus: "native-observation-encoder-gate";
     /**
-     * The option sets read, each once per table, with the encoder version of the harness configuration on the old cut and on the new one.
+     * The encoder configurations read, each once per table, with the encoder version of that exact configuration on the old cut and on the new one. The loader accepts a checkpoint whose full encoder configuration equals one of them.
      *
      * @minItems 1
      * @maxItems 32
@@ -78,12 +74,6 @@ export interface EncoderRebind {
       {
         name: string;
         /**
-         * The option names (a feature set as name:set), sorted.
-         *
-         * @maxItems 16
-         */
-        options: string[];
-        /**
          * @minItems 1
          * @maxItems 4
          */
@@ -92,23 +82,53 @@ export interface EncoderRebind {
             table: "engine-data" | "engine-data-2";
             old_encoder_version: string;
             new_encoder_version: string;
+            /**
+             * The jobs of this configuration read on this table.
+             */
+            jobs: number;
+            /**
+             * The records of those jobs.
+             */
+            records: number;
+            /**
+             * SHA-256 of the RFC 8785 JCS bytes of this part's per-job record digests of the old and the new encoder.
+             */
+            corpus_digest: string;
           },
           ...{
             table: "engine-data" | "engine-data-2";
             old_encoder_version: string;
             new_encoder_version: string;
+            /**
+             * The jobs of this configuration read on this table.
+             */
+            jobs: number;
+            /**
+             * The records of those jobs.
+             */
+            records: number;
+            /**
+             * SHA-256 of the RFC 8785 JCS bytes of this part's per-job record digests of the old and the new encoder.
+             */
+            corpus_digest: string;
           }[]
         ];
+        /**
+         * The RFC 8785 JCS text of the encoder configuration (EncoderConfig.as_dict(): every numeric field and every option, a feature set with its hash).
+         */
+        config: string;
+        /**
+         * The candidate_features feature set of the configuration, when it has one.
+         */
+        feature_set?: string;
+        /**
+         * The hash of that feature set, as in the configuration.
+         */
+        feature_set_hash?: string;
       },
       ...{
         name: string;
         /**
-         * The option names (a feature set as name:set), sorted.
-         *
-         * @maxItems 16
-         */
-        options: string[];
-        /**
          * @minItems 1
          * @maxItems 4
          */
@@ -117,13 +137,49 @@ export interface EncoderRebind {
             table: "engine-data" | "engine-data-2";
             old_encoder_version: string;
             new_encoder_version: string;
+            /**
+             * The jobs of this configuration read on this table.
+             */
+            jobs: number;
+            /**
+             * The records of those jobs.
+             */
+            records: number;
+            /**
+             * SHA-256 of the RFC 8785 JCS bytes of this part's per-job record digests of the old and the new encoder.
+             */
+            corpus_digest: string;
           },
           ...{
             table: "engine-data" | "engine-data-2";
             old_encoder_version: string;
             new_encoder_version: string;
+            /**
+             * The jobs of this configuration read on this table.
+             */
+            jobs: number;
+            /**
+             * The records of those jobs.
+             */
+            records: number;
+            /**
+             * SHA-256 of the RFC 8785 JCS bytes of this part's per-job record digests of the old and the new encoder.
+             */
+            corpus_digest: string;
           }[]
         ];
+        /**
+         * The RFC 8785 JCS text of the encoder configuration (EncoderConfig.as_dict(): every numeric field and every option, a feature set with its hash).
+         */
+        config: string;
+        /**
+         * The candidate_features feature set of the configuration, when it has one.
+         */
+        feature_set?: string;
+        /**
+         * The hash of that feature set, as in the configuration.
+         */
+        feature_set_hash?: string;
       }[]
     ];
     jobs: number;
@@ -164,16 +220,17 @@ export interface EncoderRebind {
     /**
      * SHA-256 of the RFC 8785 JCS bytes of the per-job record digests of the old and the new encoder.
      */
-    digest: string;
+    corpus_digest: string;
+    /**
+     * SHA-256 of the RFC 8785 JCS bytes of the declared differences; the loader recomputes it.
+     */
+    differences_digest: string;
   };
   /**
-   * The records bound to the old engine data that stay in the repository as history, each with the SHA-256 of its bytes (it is never edited) and the file that replaces it.
-   *
-   * @maxItems 64
+   * The owner's approval of exactly this content: the Redmine journal id and the SHA-256 of the RFC 8785 JCS bytes of this record with the approval removed. Absent until the owner approves; the checkpoint loader refuses a record without it, and any edit of the record voids it.
    */
-  superseded: {
-    path: string;
-    sha256: Sha256;
-    replaced_by: string;
-  }[];
+  approval?: {
+    journal: number;
+    record_sha256: Sha256;
+  };
 }

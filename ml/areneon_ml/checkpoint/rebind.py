@@ -6,9 +6,13 @@ section 3: never a silent remap). The history facts format moves it too for a ru
 ``history_facts``. A checkpoint of the old cut is read at the new one only through a reviewed
 record (``config/identity/encoder-rebind-*.json``, contract ``encoder-rebind``), and only when
 
-* the record carries its approval (a Redmine journal id, filled in after the owner approves);
-* the current engine data is the record's new table, the current history facts format is the
-  record's new one, and the run's encoder options are one of the record's verified option sets;
+* the record carries its approval (a Redmine journal id and the SHA-256 of the record's own content,
+  filled in after the owner approves; any edit of the record voids it, and the declared
+  differences must match the record's ``differences_digest``);
+* at most one record maps to the current engine data, the current engine data is the record's new
+  table, the current history facts format is the record's new one, and the run's whole encoder
+  configuration (every numeric field, every option, a feature set with its hash) is one the record
+  verified;
 * the old table and the old reducer side tables, kept in the repository as history, are the files
   the record names (their bytes are the record's), and the old table equals the current one in
   everything but the commit it was exported at (every vocabulary, attribute tensor, the type
@@ -27,20 +31,18 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 import torch
-from areneon_contracts.contracts import ContractError, validate
+from areneon_contracts.contracts import ContractError, jcs, validate
 
 from areneon_ml.model.encoder import EncoderConfig, encoder_version
 from areneon_ml.model.gamedata import GameData, IdVocab
-from areneon_ml.model.options import FeatureSetOption, Options
-from areneon_ml.reducer import vocab
 from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
 REPO = Path(__file__).resolve().parents[3]
@@ -74,21 +76,27 @@ class Rebind:
     new_showdown_commit: str
     old_history_facts_format: str
     new_history_facts_format: str
-    approval_journal: int | None
+    approval: Mapping[str, Any] | None
     tables: tuple[TableRebind, ...]
-    option_sets: tuple[frozenset[str], ...]
+    configs: frozenset[str]
     history_files: tuple[Mapping[str, str], ...]
     verification: Mapping[str, Any]
-    superseded: tuple[Mapping[str, str], ...]
     raw: Mapping[str, Any]
 
 
-def option_tokens(options: Options) -> frozenset[str]:
-    """An encoder's option names, a feature set as ``name:set`` (its hash is a run's own)."""
-    return frozenset(
-        f"{name}:{value.feature_set}" if isinstance(value, FeatureSetOption) else name
-        for name, value in options
-    )
+def config_text(config: EncoderConfig) -> str:
+    """An encoder configuration as the record states it: the JCS text of ``as_dict()``."""
+    return jcs(config.as_dict()).decode("utf-8")
+
+
+def record_sha256(raw: Mapping[str, Any]) -> str:
+    """The SHA-256 of a record's JCS bytes with its approval removed (what the approval binds)."""
+    return hashlib.sha256(jcs({k: v for k, v in raw.items() if k != "approval"})).hexdigest()
+
+
+def differences_digest(differences: Sequence[Mapping[str, Any]]) -> str:
+    """The SHA-256 of the JCS bytes of the declared differences."""
+    return hashlib.sha256(jcs(list(differences))).hexdigest()
 
 
 def read_rebind(raw: object) -> Rebind:
@@ -132,12 +140,11 @@ def read_rebind(raw: object) -> Rebind:
         new_showdown_commit=raw["new_showdown_commit"],
         old_history_facts_format=raw["old_history_facts_format"],
         new_history_facts_format=raw["new_history_facts_format"],
-        approval_journal=raw.get("approval_journal"),
+        approval=raw.get("approval"),
         tables=tables,
-        option_sets=tuple(frozenset(o["options"]) for o in verification["option_sets"]),
+        configs=frozenset(o["config"] for o in verification["option_sets"]),
         history_files=tuple(raw["history_files"]),
         verification=verification,
-        superseded=tuple(raw["superseded"]),
         raw=raw,
     )
 
@@ -192,21 +199,9 @@ def same_data(old: GameData, new: GameData, include_side: bool = False) -> list[
     return _differing(old, new, include_side)
 
 
-@contextmanager
-def _data_dir(path: Path) -> Iterator[None]:
-    """Read the reducer's side tables from ``path`` (the history copy for the old pin)."""
-    saved = vocab.DATA_DIR
-    vocab.DATA_DIR = path
-    try:
-        yield
-    finally:
-        vocab.DATA_DIR = saved
-
-
 def history_game(table: Mapping[str, Any], side_tables: Path) -> GameData:
     """The game data of an old table, with the reducer's side tables of its own pin."""
-    with _data_dir(side_tables):
-        return GameData.from_table(dict(table))
+    return GameData.from_table(dict(table), side_tables)
 
 
 @cache
@@ -233,6 +228,19 @@ def _history_files(record: Rebind, root: Path) -> Path:
     return directories.pop()
 
 
+_FACTS_FORMAT = re.compile(r'^HISTORY_FACTS_FORMAT = "([^"]+)"$', re.MULTILINE)
+
+
+def _facts_format(record: Rebind, root: Path) -> str:
+    """The facts format the record's hashed reducer source declares."""
+    for entry in record.history_files:
+        if entry["path"].endswith(".py.txt"):
+            found = _FACTS_FORMAT.search((root / entry["path"]).read_text(encoding="utf-8"))
+            if found is not None:
+                return found.group(1)
+    raise RebindError("the rebind record names no history-facts source that declares its format")
+
+
 def _verified_old(entry: TableRebind, game: GameData, root: Path, side_tables: Path) -> GameData:
     """The old table's game data, once it is the file the record names and equals ``game``
     but for its pin."""
@@ -257,52 +265,59 @@ def _verified_old(entry: TableRebind, game: GameData, root: Path, side_tables: P
     return old
 
 
+def _matching(game: GameData, rebinds: Sequence[Rebind] | None) -> list[tuple[Rebind, TableRebind]]:
+    """The records (and their table entries) that name ``game``'s engine data as their new one;
+    at most one: two records for one cut would each stand for the other's approval."""
+    found = [
+        (record, entry)
+        for record in (load_rebinds() if rebinds is None else rebinds)
+        for entry in record.tables
+        if entry.new_engine_data_hash == game.engine_data_hash
+    ]
+    if len(found) > 1:
+        raise RebindError("more than one rebind record maps to the current engine data")
+    return found
+
+
+def _approved(record: Rebind) -> None:
+    """Refuse a record whose approval is absent or names other content than the record holds."""
+    if record.approval is None:
+        raise RebindError("the rebind record carries no approval")
+    if record.approval["record_sha256"] != record_sha256(record.raw):
+        raise RebindError("the rebind record's approval names other content than the record holds")
+    verification = record.verification
+    if verification["differences_digest"] != differences_digest(verification["differences"]):
+        raise RebindError("the rebind record's differences do not match its differences digest")
+
+
 def old_versions(
     game: GameData,
     config: EncoderConfig,
     rebinds: Sequence[Rebind] | None = None,
     root: Path = REPO,
 ) -> set[str]:
-    """The encoder versions of ``config`` on every old cut a verified record rebinds to ``game``.
+    """The encoder versions of ``config`` on the old cut a verified record rebinds to ``game``.
 
-    Empty when no record names the current engine data as its new one, or none covers the run's
-    encoder options. A record that names the current engine data and does not hold (unapproved,
-    forged, another facts format) raises ``RebindError``."""
+    Empty when no record names the current engine data as its new one, or none verified this exact
+    encoder configuration. A record that names the current engine data and does not hold
+    (unapproved, edited since, forged, another facts format) raises ``RebindError``."""
     found: set[str] = set()
-    for record in load_rebinds() if rebinds is None else rebinds:
-        for entry in record.tables:
-            if entry.new_engine_data_hash != game.engine_data_hash:
-                continue
-            if record.approval_journal is None:
-                raise RebindError("the rebind record carries no approval")
-            if record.new_showdown_commit != game.showdown_commit:
-                raise RebindError("the rebind record's new commit is not the current engine data's")
-            if record.new_history_facts_format != HISTORY_FACTS_FORMAT:
-                raise RebindError("the rebind record's new facts format is not the current one")
-            if option_tokens(config.options) not in record.option_sets:
-                continue  # verified for other option sets only: nothing is relaxed for this one
-            old = _verified_old(entry, game, root, _history_files(record, root))
-            found.add(encoder_version(old, config, record.old_history_facts_format))
+    for record, entry in _matching(game, rebinds):
+        _approved(record)
+        if record.new_showdown_commit != game.showdown_commit:
+            raise RebindError("the rebind record's new commit is not the current engine data's")
+        if record.new_history_facts_format != HISTORY_FACTS_FORMAT:
+            raise RebindError("the rebind record's new facts format is not the current one")
+        if config_text(config) not in record.configs:
+            continue  # verified for other configurations only: nothing is relaxed for this one
+        side_tables = _history_files(record, root)
+        if _facts_format(record, root) != record.old_history_facts_format:
+            raise RebindError("the history-facts source declares another format than the record's")
+        old = _verified_old(entry, game, root, side_tables)
+        found.add(encoder_version(old, config, record.old_history_facts_format))
     return found
 
 
 def old_engine_hashes(game: GameData, rebinds: Sequence[Rebind] | None = None) -> set[str]:
     """The engine-data hashes a record rebinds to ``game``'s (``old_versions`` verifies them)."""
-    return {
-        entry.old_engine_data_hash
-        for record in (load_rebinds() if rebinds is None else rebinds)
-        for entry in record.tables
-        if entry.new_engine_data_hash == game.engine_data_hash
-    }
-
-
-def version_map(
-    game: GameData,
-    config: EncoderConfig,
-    rebinds: Sequence[Rebind] | None = None,
-    root: Path = REPO,
-) -> dict[str, str]:
-    """``{old encoder version: current encoder version}`` for ``config``: what a provenance graph
-    may cross (a parent of the old version, a child of the new one)."""
-    current = encoder_version(game, config)
-    return {old: current for old in old_versions(game, config, rebinds, root)}
+    return {entry.old_engine_data_hash for _, entry in _matching(game, rebinds)}

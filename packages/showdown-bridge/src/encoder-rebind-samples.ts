@@ -25,14 +25,15 @@ export function encoderRebindSamples(): { valid: Cases; invalid: Cases; readerIn
   return {
     valid: {
       "encoder-rebind/v1": committed(),
-      "encoder-rebind/approved": mutated((c) => (c.approval_journal = 1)),
+      "encoder-rebind/approved": mutated((c) => (c.approval = { journal: 1, record_sha256: "0".repeat(64) })),
       "encoder-rebind/one-table": mutated((c) => (c.tables = c.tables.slice(0, 1))),
-      "encoder-rebind/no-superseded": mutated((c) => (c.superseded = [])),
     },
     invalid: {
       "encoder-rebind/extra-field": mutated((c) => (c.note = "x")),
-      "encoder-rebind/fractional-approval": mutated((c) => (c.approval_journal = 1.5)),
-      "encoder-rebind/zero-approval": mutated((c) => (c.approval_journal = 0)),
+      "encoder-rebind/fractional-approval": mutated((c) => (c.approval = { journal: 1.5, record_sha256: "0".repeat(64) })),
+      "encoder-rebind/zero-approval": mutated((c) => (c.approval = { journal: 0, record_sha256: "0".repeat(64) })),
+      "encoder-rebind/approval-without-hash": mutated((c) => (c.approval = { journal: 1 })),
+      "encoder-rebind/option-set-without-config": mutated((c) => delete c.verification.option_sets[0].config),
       "encoder-rebind/too-few-records": mutated((c) => (c.verification.records = 100)),
       "encoder-rebind/fractional-records": mutated((c) => (c.verification.records = 20000.5)),
       "encoder-rebind/unknown-table": mutated((c) => (c.tables[0].table = "engine-data-3")),

@@ -91,12 +91,7 @@ class ProvenanceGraph:
         records: Iterable[CheckpointRecord],
         sources: Mapping[str, Sequence[str]],
         tainted: Iterable[str] = (),
-        rebound: Mapping[str, str] | None = None,
     ) -> None:
-        # ``{old encoder version: new encoder version}`` of a verified rebind across a pin bump
-        # (``areneon_ml.checkpoint.rebind.version_map``): a child of the new version may descend
-        # from a parent of the old one, and from nothing else that differs in encoder version.
-        self._rebound: Mapping[str, str] = {} if rebound is None else dict(rebound)
         self._records: dict[str, CheckpointRecord] = {}
         for record in records:
             if record.checkpoint_id in self._records:
@@ -160,10 +155,7 @@ class ProvenanceGraph:
             who = record.checkpoint_id
             if record.parent is not None:
                 parent = self._records[record.parent]
-                if (
-                    parent.encoder_version != record.encoder_version
-                    and self._rebound.get(parent.encoder_version) != record.encoder_version
-                ):
+                if parent.encoder_version != record.encoder_version:
                     raise ProvenanceError(
                         f"{who} and its parent {parent.checkpoint_id} differ in encoder_version"
                     )

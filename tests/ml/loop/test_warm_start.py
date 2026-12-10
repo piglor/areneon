@@ -556,11 +556,20 @@ def test_a_checkpoint_that_does_not_re_serialise_as_itself_is_refused(
 
 
 def committed_rebind(approval: int | None) -> tuple[rebind.Rebind, ...]:
+    """The committed record with the test run's encoder configuration among the verified ones
+    (the run is tiny, the record's configurations are the lineage's and the harness's), approved
+    as it then stands."""
     (path,) = sorted((FORMAT_DIR.parents[2] / "config" / "identity").glob("encoder-rebind-*.json"))
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw.pop("approval_journal", None)
+    raw.pop("approval", None)
+    entry = dict(raw["verification"]["option_sets"][0])
+    entry["name"] = "test-run"
+    entry["config"] = rebind.config_text(tiny_config().model.encoder)
+    entry.pop("feature_set", None)
+    entry.pop("feature_set_hash", None)
+    raw["verification"]["option_sets"].append(entry)
     if approval is not None:
-        raw["approval_journal"] = approval
+        raw["approval"] = {"journal": approval, "record_sha256": rebind.record_sha256(raw)}
     return (rebind.read_rebind(raw),)
 
 
