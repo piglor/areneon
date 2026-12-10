@@ -44,8 +44,8 @@ export const loadInteractionClasses = (): InteractionClasses => readInteractionC
 export const battleBackend = (engine: Engine): BattleBackend => showdownBattleBackend(engine);
 
 /** Record a spec and read the trace back through the core's reader (schema and reader rules). */
-export async function traceOf(engine: Engine, spec: TraceSpec): Promise<BattleTrace> {
-  const { trace } = await recordBattleTrace(engine, spec);
+export async function traceOf(engine: Engine, spec: TraceSpec, options?: { onProgress?: (progress: { turn: number; request_seq: number }) => void }): Promise<BattleTrace> {
+  const { trace } = await recordBattleTrace(engine, spec, options);
   return readBattleTrace(JSON.parse(JSON.stringify(trace)));
 }
 

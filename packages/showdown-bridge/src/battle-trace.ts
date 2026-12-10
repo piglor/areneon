@@ -292,6 +292,11 @@ export interface RecordOptions {
    * battle-state projection's trace reader (`projection-points.ts`, G4) reads `toJSON()` here. It must not change the battle.
    */
   onStep?: (step: number, battle: any) => void;
+  /**
+   * Called after every step with how far the recording has got: the battle's turn and the highest request sequence number of either
+   * seat. A recording the engine throws in leaves the last one behind (#1539: what an unplayable battle's line says about where it died).
+   */
+  onProgress?: (progress: { turn: number; request_seq: number }) => void;
 }
 
 export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options: RecordOptions = {}): Promise<{ trace: BattleTrace; record: BattleRecord }> {
@@ -313,6 +318,7 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
         current.requests = stepRequests(engine, battle, current.bodies, seqs);
         current.state = stateHash(battle);
         options.onStep?.(steps, battle);
+        options.onProgress?.({ turn: battle.turn, request_seq: Math.max(seqs.p1, seqs.p2) });
         steps += 1;
       }
       writes.push(current);

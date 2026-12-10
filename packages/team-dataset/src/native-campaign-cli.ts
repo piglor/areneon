@@ -27,7 +27,7 @@ import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
-import { auditHashes, type CampaignBattle, battleVerifier, campaignBattle, CampaignError, type CampaignSource, campaignLedger, campaignSeed, ledgerCounts } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableVerifier, unplayableWord, type UnplayableBattle } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const OPTIONS = {
@@ -74,7 +74,7 @@ const count = (name: string, text: string | undefined, min: number): number => {
  * The battles in a shard file. A torn last line (a write cut short) is dropped, and with `repair` cut off the file, so the next append
  * starts on a line of its own; a line that is not JSON anywhere else, or has no source, is an error.
  */
-export function readShard(path: string, repair = false): CampaignBattle[] {
+export function readShard(path: string, repair = false): CampaignLine[] {
   if (!existsSync(path)) return [];
   const text = readFileSync(path, "utf8");
   const whole = text.endsWith("\n") || text === "" ? text : text.slice(0, text.lastIndexOf("\n") + 1);
@@ -83,20 +83,41 @@ export function readShard(path: string, repair = false): CampaignBattle[] {
     .split("\n")
     .filter((l) => l !== "")
     .map((l, i) => {
-      let parsed: CampaignBattle;
+      let parsed: CampaignLine;
       try {
-        parsed = JSON.parse(l) as CampaignBattle;
+        parsed = JSON.parse(l) as CampaignLine;
       } catch {
         throw new CampaignError(`line ${i + 1} of a shard file is not JSON`);
       }
       if (typeof parsed !== "object" || parsed === null || typeof parsed.source !== "object" || parsed.source === null || !Number.isSafeInteger(parsed.index)) throw new CampaignError(`line ${i + 1} of a shard file is not a campaign battle`);
+      if (isUnplayable(parsed)) assertUnplayableShape(parsed, i + 1);
       return parsed;
     });
+}
+
+/** An unplayable line is exactly `{source, index, unplayable: {phase, engine_error, turn?, request_seq?}}` with the words the verifier knows: any other shape is refused. */
+function assertUnplayableShape(line: UnplayableBattle, at: number): void {
+  const claim = line.unplayable as unknown;
+  const ok = (v: unknown): boolean => v === undefined || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0);
+  const c = claim as Record<string, unknown>;
+  if (
+    Object.keys(line).sort().join() !== "index,source,unplayable" ||
+    typeof claim !== "object" ||
+    claim === null ||
+    !Object.keys(c).every((k) => ["phase", "engine_error", "turn", "request_seq"].includes(k)) ||
+    c.phase !== "record" ||
+    c.engine_error !== UNPLAYABLE_ENGINE_ERROR ||
+    !ok(c.turn) ||
+    !ok(c.request_seq)
+  )
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
   /** Battle `index`'s trace, recorded on the pinned engine, and the milliseconds it took. */
   record(index: number): Promise<{ trace: BattleTrace; ms: number }>;
+  /** How far the last `record` got (turn and request_seq of its last finished step), read when the engine threw in it; absent: unknown. */
+  progress?(): { turn?: number; request_seq?: number };
   natural: BattleBackend;
   forced: BattleBackend;
   classes: ReturnType<typeof loadInteractionClasses>;
@@ -118,13 +139,40 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
   let written = 0;
   for (let index = k; index < battles; index += s) {
     if (done.has(index)) continue;
-    const { trace, ms } = await ports.record(index);
+    let recorded: Awaited<ReturnType<ShardPorts["record"]>>;
+    try {
+      recorded = await ports.record(index);
+    } catch (error) {
+      // ONLY the engine's own "Choices are done immediately after a request", ONLY from the record step (#1539): the referee cannot play this battle. Anything else crashes the shard.
+      const engine_error = unplayableWord(error);
+      if (engine_error === undefined) throw error;
+      const { turn, request_seq } = ports.progress?.() ?? {};
+      const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
+      appendFileSync(out, `${JSON.stringify(line)}\n`);
+      written += 1;
+      ports.log?.(`shard ${k}/${s} battle ${index}: unplayable (${engine_error})`);
+      continue;
+    }
+    const { trace, ms } = recorded;
     const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms);
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
     written += 1;
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
   }
   return written;
+}
+
+/** The recorder of the fresh corpus's battles (a shard's, and the ledger's re-recording): the pinned engine's trace of battle `index`, and how far the last recording got. */
+function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
+  let last: { turn?: number; request_seq?: number } = {};
+  const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
+    last = {};
+    const t0 = performance.now();
+    if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
+    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)), { onProgress: (p) => void (last = p) });
+    return { trace, ms: performance.now() - t0 };
+  };
+  return { record, progress: () => last };
 }
 
 export type ClosableBackend = BattleBackend & { close(): void; judge?: Judge };
@@ -224,13 +272,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
       worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
-      const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
-        const t0 = performance.now();
-        if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
-        const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)));
-        return { trace, ms: performance.now() - t0 };
-      };
-      const written = await runShard({ record, natural, forced, classes, source, log }, [k, s], battles, values.out);
+      const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
+      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out);
       return { written };
     } finally {
       natural.close();
@@ -242,17 +285,30 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
   const fresh = values.shards.split(",").flatMap((file) => readShard(file));
+  // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
+  let reRecorded = new Set<number>();
+  if (fresh.some((b) => isUnplayable(b) && b.index < battles)) {
+    let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
+    try {
+      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
+      reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker).record);
+    } finally {
+      await worker?.close();
+    }
+  }
   const regression: BattleCorpus[] = [];
   if (values.regression === true) regression.push(await regressionCorpus(engine, values, repoRoot, seams, classes));
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
-  const sum = (pick: (b: CampaignBattle) => number): number => fresh.slice(0, battles).reduce((n, b) => n + pick(b), 0);
+  const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {
     admission_hash: admissionHash(ledger),
     tier: ledger.tier,
     audits: ledger.audits,
     fresh: { ...(battleCorpusSummary(corpus) as object), entities: undefined },
+    // The battles the referee could not play (re-recorded above): they hold their slot, and are no compared, equal or exercising battle.
+    unplayable_battles: unplayableBattles(fresh, battles),
     // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here. `dataset_hash` is report metadata (what was read); `pool_hash` is what the admission binds.
     pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities },
     native_share_ppm,

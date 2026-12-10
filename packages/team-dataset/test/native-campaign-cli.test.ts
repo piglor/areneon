@@ -10,7 +10,7 @@ import { readAdmissionLines } from "@areneon/differential";
 import { loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { AUDIT_FILES, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
+import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
 import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
@@ -65,7 +65,7 @@ describe("a shard", () => {
     expect(await runShard(ports(lines), [1, 2], 6, out)).toBe(3);
     expect(readShard(out).map((b) => b.index)).toEqual([1, 3, 5]);
     expect(lines).toHaveLength(3);
-    expect(readShard(out).every((b) => b.difference === null && b.steps > 2 && b.ms.record === 1 && b.source.fork_commit === COMMIT)).toBe(true);
+    expect((readShard(out) as CampaignBattle[]).every((b) => b.difference === null && b.steps > 2 && b.ms.record === 1 && b.source.fork_commit === COMMIT)).toBe(true);
     expect(await runShard(ports(), [1, 2], 6, out)).toBe(0);
     expect(await runShard(ports(), [1, 2], 8, out)).toBe(1);
     expect(readShard(out).map((b) => b.index)).toEqual([1, 3, 5, 7]);
@@ -234,8 +234,8 @@ describe("the campaign's team pool (#1607)", () => {
     expect(second.pool.dataset_hash).not.toBe(def.pool.dataset_hash);
     expect(second.pool.pool_hash).not.toBe(def.pool.pool_hash);
     expect(def.pool.pool_hash).toBe(poolHash(pool));
-    const lines1 = readShard(join(d1, "s.jsonl"));
-    const lines2 = readShard(join(d2, "s.jsonl"));
+    const lines1 = readShard(join(d1, "s.jsonl")) as CampaignBattle[];
+    const lines2 = readShard(join(d2, "s.jsonl")) as CampaignBattle[];
     expect(lines1.every((b) => b.source.pool_hash === def.pool.pool_hash)).toBe(true);
     expect(lines2.every((b) => b.source.pool_hash === second.pool.pool_hash)).toBe(true);
     // The teams of the same battle indices come from the other pool.
@@ -292,7 +292,7 @@ describe("the campaign's team pool (#1607)", () => {
     const native = ["--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string];
     const out = (await runCampaign(["shard", "--fork-commit", fork, "--shard", "0/1", "--battles", "6", "--out", join(d, "s.jsonl"), ...native], ROOT)) as { written: number };
     expect(out.written).toBe(6);
-    const shard = readShard(join(d, "s.jsonl"));
+    const shard = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(shard.map((b) => b.difference)).toEqual(Array(6).fill(null));
     const report = (await runCampaign(["ledger", "--fork-commit", fork, "--shards", join(d, "s.jsonl"), "--battles", "6", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--regression", ...native], ROOT)) as { regression: { battles: number; differences: number }[] };
     expect(report.regression[0]?.battles).toBeGreaterThan(100);

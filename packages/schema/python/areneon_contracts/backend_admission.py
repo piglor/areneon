@@ -183,10 +183,11 @@ def _check_tier(ledger: dict[str, Any]) -> None:
         if (
             "tier" in ledger
             or "audits" in ledger
-            or any("battles" in c or "actor_mix" in c for c in corpora)
+            or any("battles" in c or "actor_mix" in c or "unplayable" in c for c in corpora)
         ):
             raise AdmissionError(
-                "only a battle-step ledger carries a tier, audits, battles and an actor mix"
+                "only a battle-step ledger carries a tier, audits, battles, an actor mix"
+                " and unplayable battles"
             )
         return
     if "tier" not in ledger:
@@ -199,6 +200,10 @@ def _check_tier(ledger: dict[str, Any]) -> None:
         raise AdmissionError("audits must be sorted by hash and unique")
     if any(not _sorted_unique(c.get("actor_mix", [])) for c in corpora):
         raise AdmissionError("actor_mix must be sorted and unique")
+    if any("unplayable" in c and c["kind"] != "fresh" for c in corpora):
+        raise AdmissionError("only the fresh corpus lists unplayable battles")
+    if any(not _sorted_unique(c.get("unplayable", [])) for c in corpora):
+        raise AdmissionError("unplayable must be sorted and unique")
 
 
 def check_routing(

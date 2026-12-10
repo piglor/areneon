@@ -6,17 +6,17 @@
  */
 export type Token = string;
 /**
+ * This interface was referenced by `BackendAdmission`'s JSON-Schema
+ * via the `definition` "Count".
+ */
+export type Count = number;
+/**
  * <kind>:<engine id>, the kind one of the closed words of the level's entity rule.
  *
  * This interface was referenced by `BackendAdmission`'s JSON-Schema
  * via the `definition` "EntityId".
  */
 export type EntityId = string;
-/**
- * This interface was referenced by `BackendAdmission`'s JSON-Schema
- * via the `definition` "Count".
- */
-export type Count = number;
 /**
  * This interface was referenced by `BackendAdmission`'s JSON-Schema
  * via the `definition` "Hash".
@@ -152,6 +152,13 @@ export interface Corpus {
    * @maxItems 32
    */
   actor_mix?: [string, ...string[]];
+  /**
+   * Battle-step ledgers, the fresh corpus only (#1539; a minor change within v1, absent keeps every byte and hash): the indices of the corpus's battles the referee could not play (the pinned engine throws while recording them, a verifier re-recorded each to the same error), sorted and unique (reader rule). Each holds its slot in the corpus but is no battle of it: `battles` counts the compared battles only, so the tier's minimum counts those.
+   *
+   * @minItems 1
+   * @maxItems 100000
+   */
+  unplayable?: [Count, ...Count[]];
 }
 /**
  * This interface was referenced by `BackendAdmission`'s JSON-Schema

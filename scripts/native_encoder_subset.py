@@ -21,6 +21,12 @@ Option sets are another module's subset (``scripts/native_encoder_options.py``):
 reads the option-less configuration, and a ``Mode`` reads each query as ``value_only`` and adds the
 whole-query digest to a record.
 
+Under the ``candidate_features`` option (``probe-outcome/1``, step A6) the query's
+``candidate_features`` must have the closed shape of the contract (``feature_shape_ok``: every field
+and no other, each of its type and range, every array within its bound, no ``probe-damage/3``
+array); any other shape is the crash refusal ``CRASH``, checked after the lines are fed and before
+the capacities, as the native driver does. An encoder without the option reads no such shape.
+
 The records are as the harness states them: ``{"index", "value"}`` with the encoded query as the
 SHA-256 of each tensor's exact bytes (little endian, row major, ``int64`` and ``float32``), or
 ``{"index", "refusal"}``. A job is a list of queries read by one session: a query whose log extends
@@ -33,6 +39,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -46,6 +53,7 @@ from areneon_ml.model.encoder import (
     EncodingError,
 )
 from areneon_ml.model.gamedata import GameDataError
+from areneon_ml.model.options import feature_set
 from areneon_ml.model.query_digest import query_digest
 from areneon_ml.reducer import ReducerError
 from areneon_ml.reducer.reducer import ChannelReducer
@@ -84,6 +92,144 @@ HARNESS_CONFIG = EncoderConfig(
 )
 
 REQUEST = "|request|"
+
+# The closed shape of ``candidate_features`` (the policy-query contract's ``CandidateFeatures``), as
+# ``crates/areneon-observe/src/feature_rows.rs`` reads it. A check is ``("int", low, high)``,
+# ``("bool",)``, ``("word",)``, ``("enum", names)`` or one of the first and third made nullable.
+_DAMAGE_REASONS = ("query_kind", "random_effect", "scenario_rule_table", "history_unknown")
+_ALL_REASONS = (
+    "query_kind",
+    "random_effect",
+    "scenario_rule_table",
+    "unqueueable",
+    "fractional_priority",
+    "history_unknown",
+)
+_PPM = ("int", 0, 1_000_000)
+_DAMAGE = {
+    "mean_ppm": _PPM,
+    "max_ppm": _PPM,
+    "min_ppm": _PPM,
+    "ohko_rolls": ("null_int", 0, 16),
+}
+_PRIORITY = ("int", -9999, 9999)
+_WORD = re.compile(r"[a-z0-9]{1,64}")
+_HASH = re.compile(r"[0-9a-f]{64}")
+# array name: (bound, shared fields, computed fields, reasons of an unsupported row)
+FEATURE_ARRAYS: dict[str, tuple[int, dict[str, Any], dict[str, Any], tuple[str, ...]]] = {
+    "rows": (
+        128,
+        {"slot": ("int", 0, 3), "move": ("int", 1, 9), "target": ("int", 1, 9), "mega": ("bool",)},
+        _DAMAGE,
+        _DAMAGE_REASONS,
+    ),
+    "threats": (
+        512,
+        {"own": ("int", 0, 5), "mega": ("bool",), "foe": ("int", 1, 9), "move": ("word",)},
+        _DAMAGE,
+        _DAMAGE_REASONS,
+    ),
+    "speeds": (
+        128,
+        {"own": ("int", 0, 5), "mega": ("bool",), "foe": ("int", 1, 9)},
+        {"relation": ("enum", ("own_first", "tie", "foe_first"))},
+        _ALL_REASONS,
+    ),
+    "own_priorities": (
+        128,
+        {"slot": ("int", 0, 3), "move": ("int", 1, 9), "mega": ("bool",)},
+        {"priority": _PRIORITY},
+        _ALL_REASONS,
+    ),
+    "foe_priorities": (
+        128,
+        {"foe": ("int", 1, 9), "move": ("word",)},
+        {"priority": _PRIORITY},
+        _ALL_REASONS,
+    ),
+    "outcomes": (
+        1024,
+        {
+            "slot": ("int", 0, 3),
+            "move": ("int", 1, 9),
+            "target": ("int", -9, 9),
+            "mega": ("bool",),
+            "action": ("enum", ("switch", "move")),
+            "foe_move": ("null_word",),
+            "assumed": ("bool",),
+        },
+        {
+            "precondition": ("enum", ("passes", "fails", "chance")),
+            "precondition_ppm": _PPM,
+            "hit_ppm": _PPM,
+            "success_ppm": _PPM,
+        },
+        _DAMAGE_REASONS,
+    ),
+}
+
+
+def _value_ok(check: tuple[Any, ...], value: Any) -> bool:
+    kind = check[0]
+    if kind in ("null_int", "null_word") and value is None:
+        return True
+    if kind in ("int", "null_int"):
+        return type(value) is int and check[1] <= value <= check[2]
+    if kind == "bool":
+        return type(value) is bool
+    if kind in ("word", "null_word"):
+        return isinstance(value, str) and _WORD.fullmatch(value) is not None
+    return isinstance(value, str) and value in check[1]
+
+
+def _row_ok(row: Any, shared: dict[str, Any], computed: dict[str, Any], reasons: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    if row.get("kind") == "computed":
+        fields = {**shared, **computed}
+    elif row.get("kind") == "unsupported":
+        fields = {**shared, "reason": ("enum", reasons)}
+    else:
+        return False
+    if set(row) != {"kind", *fields}:
+        return False
+    return all(_value_ok(check, row[name]) for name, check in fields.items())
+
+
+def feature_shape_ok(features: Any) -> bool:  # noqa: PLR0911
+    """Whether ``candidate_features`` has the closed shape the native driver reads."""
+    if not isinstance(features, dict):
+        return False
+    if not set(features) <= {"feature_set", "feature_set_hash", *FEATURE_ARRAYS}:
+        return False
+    if not isinstance(features.get("feature_set"), str):
+        return False
+    digest = features.get("feature_set_hash")
+    if not isinstance(digest, str) or _HASH.fullmatch(digest) is None:
+        return False
+    if "rows" not in features:
+        return False
+    for name, (bound, shared, computed, reasons) in FEATURE_ARRAYS.items():
+        if name not in features:
+            continue
+        rows = features[name]
+        if not isinstance(rows, list) or len(rows) > bound:
+            return False
+        if not all(_row_ok(row, shared, computed, reasons) for row in rows):
+            return False
+    return True
+
+
+def empty_features(options: Any) -> dict[str, Any]:
+    """The ``candidate_features`` of a query that has no candidates, under an encoder with the
+    option: no rows and every array empty."""
+    named = feature_set(options)
+    assert named is not None
+    return {
+        "feature_set": named.feature_set,
+        "feature_set_hash": named.feature_set_hash,
+        **{name: [] for name in FEATURE_ARRAYS},
+    }
 
 
 def decision_kind(raw: str) -> str | None:
@@ -211,7 +357,7 @@ class Session:
             return _unsupported(index, CRASH_MESSAGE)["refusal"]  # type: ignore[no-any-return]
         return None
 
-    def encode(self, position: int, query: dict[str, Any]) -> dict[str, Any]:
+    def encode(self, position: int, query: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         """The record of one query."""
         observation = query["observation"]
         log = observation["log"]
@@ -232,6 +378,14 @@ class Session:
             if raw.startswith(REQUEST):
                 self._last = raw
         assert self._reducer is not None
+        sent = query.get("candidate_features")
+        if (
+            sent is not None
+            and feature_set(self.encoder.config.options) is not None
+            and not feature_shape_ok(sent)
+        ):
+            self._reset()
+            return _refusal_record(position, "Unsupported", CRASH, None)
         field = capacity_field(query["candidates"], self._last)
         if field is not None:
             self._reset()
@@ -286,7 +440,11 @@ def channel_records(
         kind = decision_kind(raw)
         if kind is None:
             continue
-        record = session.encode(index, make_query(kind, player, team, lines[: index + 1], []))
+        query = make_query(kind, player, team, lines[: index + 1], [])
+        if feature_set(encoder.config.options) is not None:
+            # A feature set reads rows: a channel query has no candidates to need any.
+            query["candidate_features"] = empty_features(encoder.config.options)
+        record = session.encode(index, query)
         yield record
         if "refusal" in record:
             return

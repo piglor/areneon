@@ -2,16 +2,17 @@
 states them.
 
 The native encoder reads the option-less configuration and, since steps A3c and A3d, the options
-``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``. Every
-other option set is refused when the encoder is built, never when a query is read, with a
+``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``, and since
+step A6 ``candidate_features`` with ``probe-outcome/1``. Every other option set is refused when the
+encoder is built, never when a query is read, with a
 ``BadConfig`` record ``{"class", "message"}`` that Rust and this module give the same. The reasons:
 
 * ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
   set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
   belief's threats); none is ported;
-* every other option (``exact_volatiles``, ``candidate_features`` with
-  ``probe-damage/1``, ``/2`` or ``probe-outcome/1``) changes the layout, and its columns arrive in
-  a later slice of step A3: it is refused as not ported yet. The first refused option by name
+* every other option (``exact_volatiles``, ``candidate_features`` with ``probe-damage/1`` or
+  ``/2``) changes the layout, and its columns arrive in a later slice: it is refused as not ported
+  yet. The first refused option by name
   decides the message; a ported option never refuses.
 
 A value that does not parse is the reference's own ``OptionError`` (``ml/areneon_ml/model/
@@ -211,6 +212,8 @@ def native_refusal(options: Options) -> str | None:
                 return BELIEF_REFUSED
             if named.feature_set == "probe-damage/3":
                 return NOT_SERVED
+            if named.feature_set == "probe-outcome/1":
+                continue
         if name in PORTED:
             continue
         return NOT_PORTED.format(name)

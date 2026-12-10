@@ -8,6 +8,7 @@ import {
   type BattleRecord,
   type ForfeitCause,
   declareReadsLegal,
+  EngineCrashError,
   ForfeitSignal,
   InvalidTeamError,
   type Player,
@@ -151,6 +152,7 @@ export type IncidentClass =
   | "policy_protocol"
   | "baseline_failure"
   | "engine_error"
+  | "engine_crash"
   | "unclassified";
 
 /** One game's outcome, the per-game result row's outcome fields. */
@@ -182,6 +184,7 @@ function incidentClass(error: unknown): IncidentClass {
   if (error instanceof PolicyProtocolError) return "policy_protocol";
   if (error instanceof BaselineFailureError) return "baseline_failure";
   if (error instanceof BattleAbortedError) return "engine_error";
+  if (error instanceof EngineCrashError) return "engine_crash";
   return "unclassified";
 }
 
