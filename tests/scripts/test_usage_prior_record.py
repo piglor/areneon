@@ -31,8 +31,8 @@ RECORD = DIR / "usage-prior.2026-09-1630.json"
 RECORD2 = DIR / "usage-prior.2026-09-1630.v2.json"
 INPUTS = DIR / "smogon-chaos.2026-09-1630.inputs.json"
 RAW = ROOT / ".tmp" / "chaos"
-PRIOR_HASH = "1949b487e7685c94f0ec9d96ee39889d04396d64c1665483e18ed18906ebc846"
-PRIOR_HASH2 = "910736ec4d738cb022b7aee64110028210c6d31338c926f9579434d3304eeda7"
+PRIOR_HASH = "897fad62eaffaf76e1a31d42ab94833ed186e910cb6a4f53ce1518b99e44aaa7"
+PRIOR_HASH2 = "ce8b3184aa07a25bfcd71ca30e9a67ce48f42701cddb6e62f3c92d1204e980f2"
 VOCABULARY = json.loads(
     (ROOT / "fixtures" / "showdown" / FORMAT / "team-vocabulary.json").read_text(encoding="utf-8")
 )

@@ -17,7 +17,7 @@ describe("the committed usage prior record", () => {
   it("passes the reader, is its own JCS bytes and has the pinned prior hash", () => {
     const prior = readUsagePrior(JSON.parse(text), vocabulary);
     expect(`${jcs(prior as unknown as Json)}\n`).toBe(text);
-    expect(usagePriorHash(prior)).toBe("1949b487e7685c94f0ec9d96ee39889d04396d64c1665483e18ed18906ebc846");
+    expect(usagePriorHash(prior)).toBe("897fad62eaffaf76e1a31d42ab94833ed186e910cb6a4f53ce1518b99e44aaa7");
     expect(prior.source.kind).toBe("smogon-chaos");
     expect(prior.species).toHaveLength(231);
   });
@@ -25,7 +25,7 @@ describe("the committed usage prior record", () => {
   it("reads the second record (#1209): the engine's ids for Farfetch'd and Sirfetch'd, 67 species from the generator-matched prior", () => {
     const prior = readUsagePrior(JSON.parse(text2), vocabulary);
     expect(`${jcs(prior as unknown as Json)}\n`).toBe(text2);
-    expect(usagePriorHash(prior)).toBe("910736ec4d738cb022b7aee64110028210c6d31338c926f9579434d3304eeda7");
+    expect(usagePriorHash(prior)).toBe("ce8b3184aa07a25bfcd71ca30e9a67ce48f42701cddb6e62f3c92d1204e980f2");
     expect(prior.species).toHaveLength(300);
     const fallback = prior.source.kind === "smogon-chaos" ? prior.source.fallback : undefined;
     expect(fallback?.kind).toBe("generator-matched");

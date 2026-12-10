@@ -19,11 +19,11 @@ TABLE = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-09-1630.json"
 INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-09-1630.inputs.json"
 LATER = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-10-1630.json"
 LATER_INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-10-1630.inputs.json"
-LATER_HASH = "95d814d0d655c8a200d156c1f903560d5cc204b260770e792eacc4f44533d1fd"
+LATER_HASH = "65ff5e2cc0c947c55ab258b6c8647580f99796c7d5e707031ec90aa091b7eed5"
 VOCABULARY = json.loads(
     (ROOT / "fixtures" / "showdown" / FORMAT / "team-vocabulary.json").read_text(encoding="utf-8")
 )
-TABLE_HASH = "f42f3dbacd5913229bfabf874ed1f6cbc8a94488966b8643bf96c64c94b6a13b"
+TABLE_HASH = "bb6d858cbcd275acb09a1131269d54a7c0d5b818a9d85609eb1a41cf1175535a"
 
 
 def test_the_table_is_its_jcs_bytes_with_the_pinned_hash_and_passes_the_reader() -> None:

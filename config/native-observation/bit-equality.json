@@ -225,7 +225,7 @@
       "files": [
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json",
-          "sha256": "78393060235578392ffa998abc752aba9c017defd7d6aa9a61d6e3249daede1e"
+          "sha256": "6b317e09399aa1914fdf487d68ceb17211ccf9f97228a86ed2b0d86655f16665"
         }
       ],
       "kind": "channels",
@@ -1115,7 +1115,7 @@
     "areneon-observe-core": "12c8ac5b3a79ef9794cee56cdf17744a40d9d8db"
   },
   "encoder_versions": {
-    "harness-default": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
+    "harness-default": "enc1:efe7a6f0d0db9d8bfb110f92c0ac5a468548842f5ec403c15b123e3ee6a6003c"
   },
   "feature_sets": [
     "probe-damage/1",
@@ -1127,7 +1127,7 @@
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
   "format": "gen9championsvgc2026regmc",
-  "ninjask_commit": "7f8a2580cd3d8233d65a7d6d66f533e5f2508f16",
+  "ninjask_commit": "5f13edfd74838af8e4afff1d0fc6095167ba49b1",
   "schema_version": 1,
-  "showdown_pin": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+  "showdown_pin": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
 }

@@ -350,7 +350,7 @@
       {
         "kind": "usage",
         "share_permille": 1000,
-        "usage_table_hash": "95d814d0d655c8a200d156c1f903560d5cc204b260770e792eacc4f44533d1fd",
+        "usage_table_hash": "65ff5e2cc0c947c55ab258b6c8647580f99796c7d5e707031ec90aa091b7eed5",
         "species_root": 2,
         "set_root": 3,
         "floor_permille": 100

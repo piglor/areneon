@@ -263,14 +263,14 @@ describe("a played game: the rows sent equal the rows the loader recomputes (ADR
 describe("old values keep their bytes (ADR-008 section 3)", () => {
   // The digests of the samples that existed before the field, computed at the commit before this change.
   const BEFORE: Record<string, string> = {
-    "v1/policy-query/valid/battle.json": "d2d5d7a8fdb7d120436aca8d03aebcf3046f8e1fb62268d3e4683cda18e475bd",
-    "v1/policy-query/valid/preview.json": "06f21da1a2142d219bd7b2f14e9c4d9b3c375e9aecbc68efc161bdb3f068d69a",
-    "v1/policy-query/valid/battle-a2.json": "3ca12813e9d0f6ed7042f3f815dadea185ddc3b059d2f72af9543d509765b9ae",
-    "v1/policy-query/valid/battle-tempered.json": "d5ba66fc8876452f54edc680a60874add18b3ef4b10316a9a48bf72120ecb8b5",
-    "v1/policy-query/valid/battle-threshold.json": "f7641c5ffc71546d25128fcb4f03742626110b57542eb66f30eff477b5d53585",
-    "v1/training-example/valid/preview.json": "0c5b56b0e3a3631c11a38ac959a2c01fd77ebe0fb3bdd1c8959d039a45e0a69d",
-    "v1/training-example/valid/battle.json": "7b9fc909b6c6d93d335996bdd7140481bf2304faea71cde30221b6718869617c",
-    "v1/training-example/valid/legacy-battle.json": "32a685b70a5be187632f90b4a22af962c5783db5572690305a03e97df932a492",
+    "v1/policy-query/valid/battle.json": "c107bc5b34bb3f12c76953f8028747def24fe2b7acfc2d3253f0c8ebde18b537",
+    "v1/policy-query/valid/preview.json": "10ab0b050d3a90b9f2119a88390d5ab854e7a1c03443e2d259ed017425a255b5",
+    "v1/policy-query/valid/battle-a2.json": "aad92ac4ac83ea9e317766b3fa53a02424bb149b7b303e4875f70c22fd4233fd",
+    "v1/policy-query/valid/battle-tempered.json": "b9bfc15847c08dca1d73a5c732218add1974a5fffa498d481f8840a70afcab22",
+    "v1/policy-query/valid/battle-threshold.json": "161e845d1db2693bb0b9f2d3d5e66887592f9df0ad5f46eaa5c036d84a8939c9",
+    "v1/training-example/valid/preview.json": "695e414a893d5d7d68d9a67224199ff18661e0167b1f5b90eb3ecf7eb06b69ac",
+    "v1/training-example/valid/battle.json": "81cebb1509ed7d6fc72f171a0e238ebb9afd5dfa045be2c3d692d67268e5177a",
+    "v1/training-example/valid/legacy-battle.json": "4f5b928ec05f40b4727870d3bc213193c1a90fdcfdb29afa8cb820575e3c5530",
   };
   it("pins the digests of the samples that predate candidate_features, and none of them carries it", () => {
     const hashes = JSON.parse(readFileSync(`${SAMPLES_DIR}/hashes.json`, "utf8")) as Record<string, string>;

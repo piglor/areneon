@@ -62,9 +62,9 @@ const VECTORS: [string, boolean][] = [
   ["ffffffffffffffffffffffffffffffff", false],
   ["a1b2c3d4e5f60718293a4b5c6d7e8f90", true],
 ];
-const FIRST_LOGICAL = "552472cdc8bc00163ccd52088943436e10e7654cb6b79d7bb250a50e5c8b07a0";
-const FIRST_SNAPSHOT_HASH = "7eb9777b446a6bfca2ec144f8c3848d1806f20dbbbba9f61d87db43d7804c853";
-const EXTENDED_LOGICAL = "ff0a4955392b0abd54675ec8ed759453eb2ddb3261f66afd221d7365b04c4088";
+const FIRST_LOGICAL = "57ca62941042a4987006cad601edeff5c94ac12e2c300e0d3829cc18105f9736";
+const FIRST_SNAPSHOT_HASH = "678ba4413544c265da4f741de86850242909d639733e3c2d20291217e27c0496";
+const EXTENDED_LOGICAL = "72bc2e30e04ee5256c505e96276f9fe6ef0620b0894f28068c9d2da8a646415f";
 
 describe("holdoutFlag (ADR-015 section 2, hmac-sha256-team-id/1)", () => {
   it("matches the independent Python vectors", () => {

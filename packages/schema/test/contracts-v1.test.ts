@@ -51,7 +51,7 @@ describe("LegalChoiceSet", () => {
       schema_version: 1,
       request_seq: 2,
       request_hash: HASH,
-      showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+      showdown_commit: "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
       choices: ["move 1 1, move 2 2"],
       pending: [],
     };

@@ -349,7 +349,7 @@
     "components": [
       {
         "kind": "role_sets",
-        "role_set_table_hash": "7671f9387b69fad932041302f68198c26a12ce8dab75a4d05e242d07bb2b1140",
+        "role_set_table_hash": "037dcf8432aa8ac20fcae483a42968775f4bcb38a495815855a37c5205512120",
         "share_permille": 200
       },
       {
@@ -359,7 +359,7 @@
       {
         "kind": "usage",
         "share_permille": 500,
-        "usage_table_hash": "f42f3dbacd5913229bfabf874ed1f6cbc8a94488966b8643bf96c64c94b6a13b",
+        "usage_table_hash": "bb6d858cbcd275acb09a1131269d54a7c0d5b818a9d85609eb1a41cf1175535a",
         "species_root": 2,
         "set_root": 3,
         "floor_permille": 100
