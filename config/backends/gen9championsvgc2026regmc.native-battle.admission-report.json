@@ -1,15 +1,15 @@
 {
-  "admission_hash": "fbd63b1748be7d8efe94476233e88c4cd2f1c1351e56d51102e43ed9712d5a2b",
+  "admission_hash": "417b1710e0243ef2cf8341e22f7203fc0bd37f4d94d53efb10231e8f1b0c6ac9",
   "tier": "full",
   "audits": [
+    "32b05363fc3a6a3c98738aaac6f410210ba77244a5ef89b96b569f5bc7b07132",
     "8e7e7867a2d338219f628c52da9ac1a0d5a5c76389d516ac54c89c5c0524a5d6",
-    "9617a336d1213e8f27a1f8ac82913a77fe3ec8cd5b462c3bc01696fe2abfe43c",
     "b8606f9a25a0e4c1a71fc48bd004a086f3512fff14ad778f0c405901981b5331"
   ],
   "fresh": {
     "battles": 200000,
-    "steps": 3846306,
-    "compared_steps": 3846306,
+    "steps": 3862972,
+    "compared_steps": 3862972,
     "unreached_steps": 0,
     "differences": 0,
     "differences_by_kind": {},
@@ -44,8 +44,8 @@
         "exercised": 6
       },
       "volatile": {
-        "entities": 72,
-        "exercised": 72
+        "entities": 71,
+        "exercised": 71
       },
       "weather": {
         "entities": 4,
@@ -55,57 +55,63 @@
     "classes": [
       {
         "id": "faint_replacement",
-        "tagged": 1023727,
-        "equal": 1023727
+        "tagged": 1024707,
+        "equal": 1024707
       },
       {
         "id": "item_consumption",
-        "tagged": 130971,
-        "equal": 130971
+        "tagged": 132164,
+        "equal": 132164
       },
       {
         "id": "mega_timing",
-        "tagged": 224188,
-        "equal": 224188
+        "tagged": 223709,
+        "equal": 223709
       },
       {
         "id": "protection_multi_target",
-        "tagged": 8577,
-        "equal": 8577
+        "tagged": 8651,
+        "equal": 8651
       },
       {
         "id": "redirection",
-        "tagged": 8295,
-        "equal": 8295
+        "tagged": 8236,
+        "equal": 8236
       },
       {
         "id": "residual_order",
-        "tagged": 756996,
-        "equal": 756996
+        "tagged": 759724,
+        "equal": 759724
       },
       {
         "id": "speed_control",
-        "tagged": 45643,
-        "equal": 45643
+        "tagged": 45968,
+        "equal": 45968
       },
       {
         "id": "speed_order_tie",
-        "tagged": 474364,
-        "equal": 474364
+        "tagged": 478421,
+        "equal": 478421
       },
       {
         "id": "switch_in_trigger",
-        "tagged": 322054,
-        "equal": 322054
+        "tagged": 323168,
+        "equal": 323168
       },
       {
         "id": "weather_terrain_readers",
-        "tagged": 185857,
-        "equal": 185857
+        "tagged": 186996,
+        "equal": 186996
       }
     ],
-    "tally_hash": "48e6400b827052085056d9327deb2180c2d0959d6c266a501d5ff10bae97a5d3"
+    "tally_hash": "660e9e685bf88eefa2dda743efa9041982b73d86a471d97a6ecbac9b0641b358"
   },
+  "unplayable_battles": [
+    {
+      "index": 172218,
+      "engine_error": "choices-done-after-request"
+    }
+  ],
   "pool": {
     "kind": "dataset",
     "pool_hash": "1dc13f005046ae45452f6a0b18051a5ff4416b34ba9026d32d740647ff6560e5",
@@ -116,12 +122,12 @@
       "Illusion"
     ]
   },
-  "native_share_ppm": 100410,
+  "native_share_ppm": 106130,
   "native_share_basis": "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
   "cost_ms": {
-    "record": 124591004,
-    "natural": 8458213,
-    "forced": 8476404
+    "record": 120929354,
+    "natural": 8139256,
+    "forced": 8198264
   },
   "regression": [
     {
@@ -133,9 +139,9 @@
   ],
   "entities": {
     "listed": 1376,
-    "admitted": 1367,
+    "admitted": 1368,
     "by_kind": {
-      "ability": 213,
+      "ability": 214,
       "field": 8,
       "item": 166,
       "move": 510,
@@ -147,8 +153,8 @@
     }
   },
   "pairs": {
-    "listed": 823535,
-    "admitted": 776848
+    "listed": 823518,
+    "admitted": 777128
   },
   "revoked": 0
 }
