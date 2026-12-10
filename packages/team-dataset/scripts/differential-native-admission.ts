@@ -20,7 +20,7 @@
 //       set) and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report.
 //   node packages/team-dataset/scripts/differential-native-admission.ts bench [--n N]
 //       per-query microseconds: the probe, the native backend end to end and the native layer alone, on the same queries.
-import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { addBatch, admissionHash, admissionLines, type Backend, newTally } from "@areneon/differential";
 import { jcs, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
@@ -29,6 +29,7 @@ import { compareNoted } from "../src/differential-native.ts";
 import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
+import { eachLine } from "../src/dataset-io.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const args = process.argv.slice(2);
@@ -116,7 +117,8 @@ if (mode === "regression") {
   const { pool, featureSets } = corpusChoice();
   const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets);
   type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: unknown; done?: boolean; queries?: number; covered?: number };
-  const shards = flag("shards").split(",").map((file) => readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Line));
+  // Read line by line: a 600k-query shard exceeds the largest string Node can hold.
+  const shards = flag("shards").split(",").map((file) => { const out: Line[] = []; eachLine(file, (l) => { if (l !== "") out.push(JSON.parse(l) as Line); }); return out; });
   for (const lines of shards) for (const l of lines) if (l.done) checkShardTag(l, spec);
   const last = Math.min(...shards.map((lines) => Math.max(...lines.filter((l) => l.done).map((l) => l.battle))));
   const lines = shards.flat().filter((l) => l.battle <= last).sort((a, b) => a.battle - b.battle);
