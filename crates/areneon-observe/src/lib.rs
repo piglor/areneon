@@ -25,6 +25,7 @@ pub mod cli;
 pub mod corpus;
 pub mod encoder_driver;
 pub mod encoder_options;
+pub mod feature_rows;
 pub mod harness;
 pub mod history_driver;
 pub mod identity;

@@ -25,6 +25,8 @@ def test_the_option_less_encoder_and_the_ported_options_are_taken() -> None:
     taken = {"default"} | {name for name, _ in OPTION_SETS if "refusal" not in option_result(_)}
     assert taken == {
         "default",
+        "probe-outcome/1",
+        "lineage-combination",
         "candidate_matchup",
         "candidate_target",
         "recent_history",
@@ -68,7 +70,6 @@ def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set
         {"exact_volatiles": True},
         features("probe-damage/1"),
         features("probe-damage/2"),
-        features("probe-outcome/1"),
     ],
 )
 def test_every_other_option_is_not_ported_yet(source: dict[str, Any]) -> None:
@@ -82,7 +83,10 @@ def test_the_first_refused_option_by_name_decides() -> None:
     refused = {"recent_history": True, "history_facts": True, "exact_volatiles": True}
     assert refusal(refused) == options.NOT_PORTED.format("exact_volatiles")
     lineage = {"candidate_matchup": True, "recent_history": True, "history_facts": True}
-    assert refusal({**lineage, **features("probe-outcome/1")}) == options.NOT_PORTED.format(
+    # Step A6: probe-outcome/1 is ported, alone and with the lineage's options.
+    assert refusal(features("probe-outcome/1")) is None
+    assert refusal({**lineage, **features("probe-outcome/1")}) is None
+    assert refusal({**lineage, **features("probe-damage/2")}) == options.NOT_PORTED.format(
         "candidate_features"
     )
     assert refusal(lineage) is None

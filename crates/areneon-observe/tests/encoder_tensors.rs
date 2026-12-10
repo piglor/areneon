@@ -477,6 +477,8 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
             "default",
             "history_facts",
             "history_facts+recent_history",
+            "lineage-combination",
+            "probe-outcome/1",
             "recent_history",
         ],
         "the option-less set and the ported options are taken"

@@ -37,7 +37,9 @@
 )]
 
 pub mod choice;
+pub mod features;
 pub mod options;
+mod probe;
 pub mod sha256;
 
 use core::cmp::Ordering;
@@ -51,7 +53,9 @@ use crate::reducer::state::{Mon, Side, State};
 use crate::reducer::text::{Id, Msg, Repr};
 
 use choice::{Parsed, Slot};
+use features::Features;
 pub use options::{FeatureSet, FeatureSetId, Options};
+use probe::Probe;
 
 /// The reserved vocabulary indices (`gamedata.py`): none, unknown, then the engine's ids.
 pub const NONE: i64 = 0;
@@ -116,6 +120,19 @@ pub const HISTORY_FIELD_CAT: usize = 2;
 pub const COUNT_SCALE: f64 = 8.0;
 /// The stat names of the `stats` object, in the order of `stat_*` (`STAT_NAMES`).
 pub const STAT_NAMES: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
+
+/// The categories `probe-outcome/1` adds to a candidate slot: the row kind per foe location, the own priority kind
+/// and the Mega variant's speed relation per foe location, then the outcome columns.
+pub const PROBE_CAND_CAT: usize = SLOTS + 1 + SLOTS + features::OUTCOME_CATS;
+/// The numbers `probe-outcome/1` gives a candidate slot: the five damage numbers per foe location, the own priority
+/// and the outcome numbers.
+pub const PROBE_CAND_NUM: usize = features::NUMBERS * SLOTS + 1 + features::OUTCOME_NUMS;
+/// The categories of a threat row: its move and its kind and its foe move's priority kind.
+pub const THREAT_CAT: usize = 3;
+/// The categories of a foe priority row: its move and its kind.
+pub const FOE_CAT: usize = 2;
+/// The numbers of a foe priority row.
+pub const FOE_NUM: usize = 1;
 
 /// The reference's exception classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,6 +304,12 @@ pub struct Layout {
     pub cand_cat: usize,
     pub cand_num: usize,
     pub cand_tok: usize,
+    /// The rows of the threats (`probe-outcome/1` only): their categories and numbers.
+    pub thr_cat: usize,
+    pub thr_num: usize,
+    /// The rows of the foe priorities (`probe-outcome/1` only).
+    pub foe_cat: usize,
+    pub foe_num: usize,
 }
 
 impl Layout {
@@ -308,11 +331,13 @@ impl Layout {
             }
             (_, found) => found.unwrap_or(0),
         };
+        let probe = config.options.candidate_features.is_some();
         Ok(Layout {
             mon_cat: MON_CAT_BASE
                 + config.max_moves
                 + usize::from(recent)
-                + if history { HISTORY_MON_CAT } else { 0 },
+                + if history { HISTORY_MON_CAT } else { 0 }
+                + if probe { SLOTS } else { 0 },
             mon_num: MON_NUM_BASE
                 + config.max_moves
                 + config.volatile_buckets
@@ -340,9 +365,14 @@ impl Layout {
                     MATCHUP_COLUMNS
                 } else {
                     0
-                },
-            cand_num: 0,
+                }
+                + if probe { PROBE_CAND_CAT } else { 0 },
+            cand_num: if probe { PROBE_CAND_NUM } else { 0 },
             cand_tok: CAND_TOK + usize::from(config.options.candidate_target),
+            thr_cat: if probe { THREAT_CAT } else { 0 },
+            thr_num: if probe { features::THREAT_NUMBERS } else { 0 },
+            foe_cat: if probe { FOE_CAT } else { 0 },
+            foe_num: if probe { FOE_NUM } else { 0 },
         })
     }
 }
@@ -359,6 +389,16 @@ pub struct Out<'o> {
     pub cand_tok: &'o mut [i64],
     pub team_tok: &'o mut [i64],
     pub pending: &'o mut [f32],
+    /// `candidate_features` only: the numbers of the candidate slots, `[candidates, SLOTS, cand_num]`.
+    pub cand_num: &'o mut [f32],
+    /// `candidate_features` only: the threat rows: own token, foe token and Mega flag; categories; numbers.
+    pub thr_idx: &'o mut [i64],
+    pub thr_cat: &'o mut [i64],
+    pub thr_num: &'o mut [f32],
+    /// `candidate_features` only: the foe priority rows: foe token; categories; number.
+    pub foe_idx: &'o mut [i64],
+    pub foe_cat: &'o mut [i64],
+    pub foe_num: &'o mut [f32],
 }
 
 /// The shape of an encoding: the rows and candidates written.
@@ -371,6 +411,10 @@ pub struct Shape {
     /// Rows of `mon_*`.
     pub rows: usize,
     pub candidates: usize,
+    /// Threat rows written (`candidate_features` only).
+    pub threats: usize,
+    /// Foe priority rows written (`candidate_features` only).
+    pub foes: usize,
 }
 
 /// The parts of the player's last `|request|` the encoder reads, as the driver parsed them (the core has no JSON
@@ -379,6 +423,8 @@ pub struct Shape {
 pub struct Request<'a> {
     pub idents: &'a [&'a str],
     pub moves: &'a [&'a [&'a str]],
+    /// Per `active` entry, the `target` type of each move (`None` when it has none).
+    pub targets: &'a [&'a [Option<&'a str>]],
 }
 
 /// One candidate (`candidates[i]`).
@@ -399,8 +445,10 @@ pub struct Input<'a> {
     /// `observation["kind"]`.
     pub kind: &'a str,
     pub candidates: &'a [Candidate<'a>],
-    /// The query carries a non-null `candidate_features`: this encoder reads none, so it refuses.
+    /// The query carries a non-null `candidate_features`: an encoder without the option refuses it.
     pub features_sent: bool,
+    /// The query's `candidate_features` as the driver read them (`None` when it carries none).
+    pub features: Option<&'a Features<'a>>,
     /// The query carries a non-null `opponent_sheet`: this encoder reads none, so it refuses.
     pub sheet_sent: bool,
     /// `encode(query, value_only=True)`: the state alone, no candidates and no rows (a query that carries any is
@@ -493,12 +541,33 @@ enum Hist<'r> {
     Held(Facts<'r, 'r>),
 }
 
+/// The columns of one candidate: its categories, token columns and numbers, every slot.
+struct Cols<'c> {
+    cat: &'c mut [i64],
+    tok: &'c mut [i64],
+    num: &'c mut [f32],
+}
+
+/// The move part of a candidate slot: what the rows of `candidate_features` are looked up by.
+#[derive(Clone, Copy, Debug)]
+struct MovePart {
+    slot: usize,
+    /// The move's position in the request, 1-based.
+    index: i64,
+    target: Option<i8>,
+    mega: bool,
+    /// The move's vocabulary index.
+    chosen: i64,
+}
+
 /// What a candidate refers to in the player's last request.
 struct Asked {
     /// The token of `side.pokemon[i]`.
     order: FixedVec<usize, MAX_REQUEST_POKEMON>,
     /// Per active slot, the engine move indices.
     moves: FixedVec<FixedVec<i64, MAX_REQUEST_MOVES>, MAX_REQUEST_ACTIVES>,
+    /// Per active slot, whether each move's target type hits every foe or a random one.
+    spread: FixedVec<FixedVec<bool, MAX_REQUEST_MOVES>, MAX_REQUEST_ACTIVES>,
 }
 
 /// The encoder: the vocabularies, the configuration and the id buckets.
@@ -538,7 +607,7 @@ impl<'a> Encoder<'a> {
             ))?;
             Self::history_checked(&config, data)?;
         }
-        if config.options.candidate_matchup {
+        if config.options.candidate_matchup || config.options.candidate_features.is_some() {
             let aligned = chart.is_some_and(|c| {
                 c.species_types.len() == vocab.species.len()
                     && c.move_type.len() == vocab.moves.len()
@@ -617,6 +686,14 @@ impl<'a> Encoder<'a> {
     /// The reference's refusal in its order, or a capacity.
     pub fn encode(&self, input: &Input<'_>, out: &mut Out<'_>) -> Res<Shape> {
         precheck(input)?;
+        if input.value_only && self.config.options.candidate_features.is_some() {
+            return refuse(
+                Class::Encoding,
+                format_args!(
+                    "this encoder fills token or field columns from candidate_features or opponent_sheet, so a value-only query is not supported"
+                ),
+            );
+        }
         if input.value_only
             && (!input.candidates.is_empty() || input.features_sent || input.sheet_sent)
         {
@@ -644,12 +721,7 @@ impl<'a> Encoder<'a> {
         }
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let asked = self.request(own, input.request)?;
-        if input.features_sent {
-            return refuse(
-                Class::Encoding,
-                format_args!("the query carries candidate_features this encoder does not read"),
-            );
-        }
+        let rows = self.feature_rows(input)?;
         if input.sheet_sent {
             return refuse(
                 Class::Encoding,
@@ -660,15 +732,26 @@ impl<'a> Encoder<'a> {
         let (cand_cat, cand_tok) = (self.layout.cand_cat, self.layout.cand_tok);
         if out.cand_cat.len() < candidates * SLOTS * cand_cat
             || out.cand_tok.len() < candidates * SLOTS * cand_tok
+            || out.cand_num.len() < candidates * SLOTS * self.layout.cand_num
             || out.team_tok.len() < candidates * self.config.max_picks
             || out.pending.len() < candidates
         {
             return Err(Fail::Cap(Field::Buffer));
         }
+        let mut probe = match rows {
+            Some(features) => Some(self.probe(input, &asked, features, out)?),
+            None => None,
+        };
         for (i, candidate) in input.candidates.iter().enumerate() {
-            self.candidate(candidate, &asked, wanted, i, input, out)?;
+            self.candidate(candidate, &asked, wanted, i, input, out, probe.as_mut())?;
         }
-        self.assemble(input, out, preview, candidates, &hist)
+        if probe.as_ref().is_some_and(|p| !p.all_used()) {
+            return refuse(
+                Class::Encoding,
+                format_args!("the outcomes name a move part no candidate has"),
+            );
+        }
+        self.assemble(input, out, preview, candidates, &hist, probe.as_ref())
     }
 
     /// The facts `history_facts` reads (`Encoder._history_view`).
@@ -844,7 +927,24 @@ impl<'a> Encoder<'a> {
                 .push(Field::Actives, list)
                 .map_err(|_| Fail::Cap(Field::Actives))?;
         }
-        Ok(Asked { order, moves })
+        let mut spread = FixedVec::new();
+        for active in request.targets {
+            let mut list = FixedVec::new();
+            for target in *active {
+                let hits =
+                    target.is_some_and(|kind| features::FOE_SPREAD_TARGET_TYPES.contains(&kind));
+                list.push(Field::Moves, hits)
+                    .map_err(|_| Fail::Cap(Field::Moves))?;
+            }
+            spread
+                .push(Field::Actives, list)
+                .map_err(|_| Fail::Cap(Field::Actives))?;
+        }
+        Ok(Asked {
+            order,
+            moves,
+            spread,
+        })
     }
 
     /// `_token`: the token of the own Pokemon at the 1-based `position` of the request.
@@ -864,6 +964,7 @@ impl<'a> Encoder<'a> {
 
     // ---- the candidates ----
 
+    #[allow(clippy::too_many_arguments)]
     fn candidate(
         &self,
         candidate: &Candidate<'_>,
@@ -872,6 +973,7 @@ impl<'a> Encoder<'a> {
         index: usize,
         input: &Input<'_>,
         out: &mut Out<'_>,
+        probe: Option<&mut Probe<'_>>,
     ) -> Res {
         let Some(parsed) = choice::parse(candidate.choice) else {
             return refuse(
@@ -903,6 +1005,13 @@ impl<'a> Encoder<'a> {
             .get_mut(tok_at..tok_at + SLOTS * cand_tok)
             .ok_or(Fail::Cap(Field::Buffer))?;
         tok.fill(-1);
+        let num_width = self.layout.cand_num;
+        let num_at = index * SLOTS * num_width;
+        let num = out
+            .cand_num
+            .get_mut(num_at..num_at + SLOTS * num_width)
+            .ok_or(Fail::Cap(Field::Buffer))?;
+        num.fill(0.0);
         let picks = out
             .team_tok
             .get_mut(index * max_picks..(index + 1) * max_picks)
@@ -923,28 +1032,37 @@ impl<'a> Encoder<'a> {
                 }
             }
             Parsed::Joint(slots) => {
+                let mut probe = probe;
+                let mut cols = Cols { cat, tok, num };
                 for (slot, action) in slots.iter().enumerate() {
-                    self.slot_action(slot, action, asked, input, cat, tok)?;
+                    self.slot_action(slot, action, asked, input, &mut cols, probe.as_deref_mut())?;
                 }
             }
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn slot_action(
         &self,
         slot: usize,
         action: &Slot,
         asked: &Asked,
         input: &Input<'_>,
-        cat: &mut [i64],
-        tok: &mut [i64],
+        cols: &mut Cols<'_>,
+        probe: Option<&mut Probe<'_>>,
     ) -> Res {
-        let cat = cat
+        let cat = cols
+            .cat
             .get_mut(slot * self.layout.cand_cat..(slot + 1) * self.layout.cand_cat)
             .ok_or(Fail::Crash)?;
-        let tok = tok
+        let tok = cols
+            .tok
             .get_mut(slot * self.layout.cand_tok..(slot + 1) * self.layout.cand_tok)
+            .ok_or(Fail::Crash)?;
+        let num = cols
+            .num
+            .get_mut(slot * self.layout.cand_num..(slot + 1) * self.layout.cand_num)
             .ok_or(Fail::Crash)?;
         match *action {
             Slot::Pass => Ok(()),
@@ -952,6 +1070,10 @@ impl<'a> Encoder<'a> {
                 *cat.get_mut(0).ok_or(Fail::Crash)? = 2;
                 *tok.get_mut(0).ok_or(Fail::Crash)? = Self::token(asked, slot + 1)?;
                 *tok.get_mut(1).ok_or(Fail::Crash)? = Self::token(asked, usize::from(to))?;
+                if let Some(probe) = probe {
+                    // The switch-in's token holds its threats and speeds.
+                    probe.need_speeds(i64::from(to) - 1, false)?;
+                }
                 Ok(())
             }
             Slot::Move {
@@ -992,6 +1114,18 @@ impl<'a> Encoder<'a> {
                         .get_mut(CAND_CAT..CAND_CAT + MATCHUP_COLUMNS)
                         .ok_or(Fail::Crash)?;
                     self.matchup(*chosen, actor, asked, slot, input, cells)?;
+                }
+                if let Some(probe) = probe {
+                    let part = MovePart {
+                        slot,
+                        index: i64::from(index),
+                        target,
+                        mega: event.is_some_and(|e| choice::EVENTS.get(e) == Some(&"mega")),
+                        chosen: *chosen,
+                    };
+                    let actor = usize::try_from(*tok.first().ok_or(Fail::Crash)?)
+                        .map_err(|_| Fail::Crash)?;
+                    self.probe_part(probe, &part, (asked, input, actor), cat, num)?;
                 }
                 Ok(())
             }
@@ -1135,6 +1269,7 @@ impl<'a> Encoder<'a> {
         preview: bool,
         candidates: usize,
         hist: &Hist<'_>,
+        probe: Option<&Probe<'_>>,
     ) -> Res<Shape> {
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
@@ -1184,9 +1319,39 @@ impl<'a> Encoder<'a> {
                 }
             }
         }
+        if self.config.options.candidate_features.is_some() {
+            // The speed relation of each own token to each foe location; a foe token and a location with no row hold
+            // NONE.
+            let first = cat_width - SLOTS;
+            for row in 0..rows {
+                let columns = match probe {
+                    Some(found) if row < own.roster.len() => found.speed_columns(row),
+                    _ => [NONE; SLOTS],
+                };
+                let target = out
+                    .mon_cat
+                    .get_mut(row * cat_width + first..(row + 1) * cat_width)
+                    .ok_or(Fail::Crash)?;
+                for (slot, value) in target.iter_mut().zip(columns) {
+                    *slot = value;
+                }
+            }
+        }
+        let (threats, foes) = probe.map_or((0, 0), Probe::counts);
         let ok = finite(out.mon_num.get(..rows * num_width).unwrap_or(&[]))
             && finite(out.field_num.get(..self.layout.field_num).unwrap_or(&[]))
-            && finite(out.pending.get(..candidates).unwrap_or(&[]));
+            && finite(out.pending.get(..candidates).unwrap_or(&[]))
+            && finite(
+                out.cand_num
+                    .get(..candidates * SLOTS * self.layout.cand_num)
+                    .unwrap_or(&[]),
+            )
+            && finite(
+                out.thr_num
+                    .get(..threats * self.layout.thr_num)
+                    .unwrap_or(&[]),
+            )
+            && finite(out.foe_num.get(..foes * self.layout.foe_num).unwrap_or(&[]));
         if !ok {
             return refuse(Class::Encoding, format_args!("{NOT_FINITE}"));
         }
@@ -1195,6 +1360,8 @@ impl<'a> Encoder<'a> {
             n_own: own.roster.len(),
             rows,
             candidates,
+            threats,
+            foes,
         })
     }
 
@@ -1689,6 +1856,10 @@ mod tests {
                 cand_cat: 5,
                 cand_num: 0,
                 cand_tok: 2,
+                thr_cat: 0,
+                thr_num: 0,
+                foe_cat: 0,
+                foe_num: 0,
             }
         );
         let wider = Config::new(7, 9, 3, 6, 4, 500.0, 100.0).unwrap();
@@ -1776,6 +1947,7 @@ mod tests {
                 kind: "battle",
                 candidates,
                 features_sent,
+                features: None,
                 sheet_sent,
                 value_only: true,
                 history: None,
@@ -1789,6 +1961,13 @@ mod tests {
                 cand_tok: &mut [],
                 team_tok: &mut [],
                 pending: &mut [],
+                cand_num: &mut [],
+                thr_idx: &mut [],
+                thr_cat: &mut [],
+                thr_num: &mut [],
+                foe_idx: &mut [],
+                foe_cat: &mut [],
+                foe_num: &mut [],
             };
             match encoder.encode(&input, &mut out) {
                 Err(Fail::Refuse(Class::Encoding, m)) => assert_eq!(m.as_str(), wanted),
@@ -1881,6 +2060,7 @@ mod tests {
         let mut found = Asked {
             order: FixedVec::new(),
             moves: FixedVec::new(),
+            spread: FixedVec::new(),
         };
         for at in order {
             found.order.push(Field::Roster, *at).unwrap();
@@ -1905,6 +2085,7 @@ mod tests {
             kind: "battle",
             candidates: &[],
             features_sent: false,
+            features: None,
             sheet_sent: false,
             value_only: false,
             history: None,
@@ -2589,6 +2770,13 @@ mod tests {
             cand_tok: &mut [],
             team_tok: &mut [],
             pending: &mut [],
+            cand_num: &mut [],
+            thr_idx: &mut [],
+            thr_cat: &mut [],
+            thr_num: &mut [],
+            foe_idx: &mut [],
+            foe_cat: &mut [],
+            foe_num: &mut [],
         };
         encoder
             .history_mon(hist, own, (side, r, mon), &mut out, 0)
