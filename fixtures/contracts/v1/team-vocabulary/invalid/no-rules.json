@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "mod": "champions",
-  "engine_data_hash": "33b42a81c85a29773d3a2da890f898b552179406a276925979d9e489aba971c0",
+  "engine_data_hash": "905d9a19be2f6467297d7c5d045d2001251c5dcb9cc32a23c90c686d23e2d362",
   "natures": [
     {
       "id": "adamant",

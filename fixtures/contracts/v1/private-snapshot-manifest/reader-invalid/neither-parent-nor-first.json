@@ -3,15 +3,15 @@
   "data_class": "private",
   "snapshot_id": "owner-snapshot-1",
   "manifest": {
-    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
     "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
     "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
   },
-  "vocabulary_hash": "48ec35e67d0f1454476648871d0388e2764d8f36f2096dede1f7ec7a9c7a0c56",
+  "vocabulary_hash": "b83d78e8ce59bdfee74e3a8a8cb02fcd21ca23dd24574475b2449e8d1a642e84",
   "label_set_hash": "550048f401dfd0e9722921d89c6735dba9a58c2e9899013b282fcb97983a30e2",
-  "logical_snapshot_hash": "552472cdc8bc00163ccd52088943436e10e7654cb6b79d7bb250a50e5c8b07a0",
+  "logical_snapshot_hash": "57ca62941042a4987006cad601edeff5c94ac12e2c300e0d3829cc18105f9736",
   "shard_key": "5555555555555555555555555555555555555555555555555555555555555555",
   "shards": [
     {

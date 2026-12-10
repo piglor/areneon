@@ -1,7 +1,7 @@
 {
-  "move_class_table_hash": "e1a55df623fea51bb2426954a4567246e829cba8596df487b8a03ee7e1e7e67f",
-  "engine_data_hash": "6f3d19f02b0e8464d813f4bbdced99c6f88140099818f5f225776ac43fa5590e",
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "move_class_table_hash": "3ffd482bcae2912857de8687a60b39023b1ca9085e3e9e0cb656437dab0dc7d0",
+  "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "counts": {
     "status": 180,
     "lowers_target_stat": 41,

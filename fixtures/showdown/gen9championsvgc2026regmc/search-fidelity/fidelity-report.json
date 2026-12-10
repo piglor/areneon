@@ -1,7 +1,7 @@
 {
   "inputs": {
     "fidelity_format": 2,
-    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
     "corpora_sha256": "a4bec18ce25a92434173c73d2a416da2f7c44c5e967e05df6de7ab34a41ff1e9",
     "base_record_sha256": "f058d1c0b8284e5c348cecb2d352cae740c124558fa079b815c0f584e64e48f4"
   },

@@ -10,7 +10,7 @@
     "battle": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "version_manifest": {
-    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
     "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
@@ -49,7 +49,7 @@
       "turns_total": 16,
       "forfeits": [],
       "game_record_hashes": [
-        "ed3f1f518a43d0092346661fc3056ab0f91d5bfc4eee1d85860fb4c443b0391d"
+        "5733b7f37c2a0fcd45c6dd702cd87541120a9431ab984ad83a6d8027680351e2"
       ],
       "baseline": {
         "identity_hash": "9999999999999999999999999999999999999999999999999999999999999999",

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "data_class": "synthetic",
   "trace_format": 1,
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "battle_id": "sample/forced-tie",
   "seed": "sodium,000102030405060708090a0b0c0d0e0f",
