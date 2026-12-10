@@ -253,9 +253,10 @@ describe("battle 172218 replayed by script on the pinned engine", () => {
   }, 120_000);
 });
 
-// The 172218 regression: the real pool, so it runs where the dataset is (the owner's machine), not in CI.
-const TRAIN = "/home/arceushui/Projects/areneon/.tmp/datasets/train-v1";
-describe.skipIf(!existsSync(TRAIN))("battle 172218 of the train-v1 campaign (fork 10f88a12)", () => {
+// The 172218 regression: the real pool, so it runs where AREN_TRAIN_V1_DIR names the dataset (the owner's machine), not in CI.
+// The pool is named by AREN_TRAIN_V1_DIR (a verified train-v1 dataset directory); unset, the test is skipped.
+const TRAIN = process.env.AREN_TRAIN_V1_DIR ?? "";
+describe.skipIf(TRAIN === "" || !existsSync(TRAIN))("battle 172218 of the train-v1 campaign (fork 10f88a12)", () => {
   it("rebuilt through the fresh corpus spec is unplayable: the pinned engine throws while recording it", async () => {
     const fork = "10f88a127830f30d96995f2f7cd431b4658529be";
     const { pool: real } = armPoolDetail(engine, TRAIN);
