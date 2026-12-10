@@ -188,6 +188,7 @@ export {
   type BattleOptions,
   type BattleRecord,
   declareReadsLegal,
+  EngineCrashError,
   FORFEIT_CAUSES,
   type ForfeitCause,
   ForfeitSignal,
