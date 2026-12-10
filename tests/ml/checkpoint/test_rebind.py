@@ -100,7 +100,7 @@ def old_checkpoint(name: str, model: Any = TINY_MODEL) -> tuple[bytes, str, Any]
 
 
 def rebind_jcs(value: Any) -> str:
-    return jcs(value).decode("utf-8")  # type: ignore[no-any-return]
+    return jcs(value).decode("utf-8")
 
 
 def committed_raw() -> dict[str, Any]:
