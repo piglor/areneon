@@ -237,6 +237,25 @@ export class BattleAbortedError extends Error {
 }
 
 /**
+ * The pinned engine threw inside the battle (its own `choose`/`makeRequest`, for instance `Choices are done immediately after a request`,
+ * #1636), and its stream carried the throw out. The message is the engine's own, whole; `cause` is the engine's error. A game that ends this
+ * way has no record: it is never an Episode and never a result. Only a throw that came out of an engine stream is typed this way: a failure
+ * of the harness, an actor or the judge keeps its own class.
+ */
+export class EngineCrashError extends Error {
+  override name = "EngineCrashError";
+}
+
+/** The chunks of one engine stream; an error the engine's stream carries out is an `EngineCrashError` (a throw of the loop's own body never passes here). */
+async function* engineChunks(stream: AsyncIterable<string>): AsyncGenerator<string> {
+  try {
+    yield* stream;
+  } catch (error) {
+    throw new EngineCrashError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
+/**
  * Replay one player's recorded choices, matched by `request_seq`. Together
  * with the same engine, format, seed and teams this reproduces a battle.
  */
@@ -309,7 +328,7 @@ export async function runBattle(options: BattleOptions): Promise<BattleRecord> {
   };
 
   const watchLog = async (): Promise<void> => {
-    for await (const chunk of streams.omniscient) {
+    for await (const chunk of engineChunks(streams.omniscient)) {
       for (const line of chunk.split("\n")) {
         if (line.startsWith("|t:|")) continue;
         record.omniscient_log.push(line);
@@ -336,7 +355,7 @@ export async function runBattle(options: BattleOptions): Promise<BattleRecord> {
     // The last choice submitted without a clone verdict, until the engine answers it with a new request.
     let unjudgedSubmission: string | null = null;
     const unjudged = options.skip_unread_judge === true && actors[player].reads_legal === false;
-    for await (const chunk of stream) {
+    for await (const chunk of engineChunks(stream)) {
       for (const line of chunk.split("\n")) {
         if (!line.startsWith("|t:|")) record.channels[player].push(line);
         if (line.startsWith("|error|")) {
