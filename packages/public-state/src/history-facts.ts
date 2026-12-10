@@ -26,8 +26,10 @@
 //   the turn after a use), the counter starting at `counter_start`, multiplied by `counter_factor` on each further
 //   use until it reaches `counter_max`. A Baton Pass hands it over unless the volatile copy table says it is not copied.
 // - `times_attacked` is `timesAttacked`: one per `-damage` (no `[from]`) that a move
-//   action dealt to another Pokemon than its user (a hit a Substitute takes is no number damage, so it counts none). A `-transform` copies the target's count. It resets when the
-//   Pokemon leaves play (the champions mod's `clearVolatile`).
+//   action dealt to another Pokemon than its user (a hit a Substitute takes is no number damage, so it counts none). A `-transform` copies the target's count. The champions mod's
+//   `clearVolatile` resets it when the Pokemon switches out and when it faints (`Battle.faintMessages`), but a move adds the hits it dealt after its own `faintMessages`
+//   (`spreadMoveHit`): a Pokemon that faints from a move's hit keeps that action's hits, one that faints from anything else keeps none, and nothing resets it again
+//   when it is revived (Revival Blessing sets no `timesAttacked`), so the revived Pokemon returns with it (to its slot at once, or at its next switch-in from the bench).
 // - `hurt_this_turn` is `hurtThisTurn !== null`: a `-damage` that went through `Battle.damage` (a direct damage
 //   line is the user's own `-damage` with no tag in its own move action, or `[from] recoil`).
 //   It resets at a turn rollover (not at turn 1) and when the Pokemon leaves play.
@@ -52,7 +54,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/2";
+export const HISTORY_FACTS_FORMAT = "history-facts/3";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -187,6 +189,9 @@ interface Occupant {
   stall_count: number;
   stall_turn: number;
   times_attacked: number;
+  /** The action that dealt the latest hit and the count before it: what a faint in that same action leaves (`Battle.faintMessages` runs before the move adds its hits). */
+  hit_action: Action | null;
+  hit_base: number;
   hurt: boolean;
   attackers: Set<string>;
   /** A hit this turn came from a Pokemon the channel cannot place (a delayed attack whose user left play). */
@@ -213,7 +218,7 @@ interface SideState {
   active: Map<string, Occupant | null>;
   total_fainted: number;
   slots: Map<string, Map<string, Slot>>;
-  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean }>;
+  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean; attacked: number }>;
 }
 
 interface Line {
@@ -591,7 +596,11 @@ export class HistoryFactsReader {
     if (ref.letter === null) throw new HistoryFactsError("unattributable_line", this.#index);
     const side = this.#sides[ref.side];
     const out = side.active.get(ref.letter) ?? null;
-    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
+    // A revived Pokemon returns with the count it fainted with; any other Pokemon was reset when it left play.
+    const entry = side.roster.get(ref.name);
+    const attacked = entry?.attacked ?? 0;
+    if (entry !== undefined) entry.attacked = 0;
+    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
     // A Baton Pass hands over the volatiles the copy table says (the stall counter among them); a Shed Tail only its own list.
     const from = line.tags.get("from");
     if (out !== null && !out.unknown && (from === "Baton Pass" || from === "Shed Tail")) {
@@ -605,7 +614,7 @@ export class HistoryFactsReader {
     this.#lastLetter.set(`${ref.side}:${ref.name}`, ref.letter);
     // The Pokemon that came in has not been listed by a request yet: it cannot act before the next one.
     if (ref.side === this.#player) this.#requestMoves.delete(ref.letter);
-    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false });
+    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false, attacked: 0 });
   }
 
   #swap(text: string | undefined, target: string | undefined): void {
@@ -639,15 +648,19 @@ export class HistoryFactsReader {
     if (shown !== undefined) shown.unknown = true;
     occupant.unknown = true;
     occupant.name = ref.name;
-    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true });
+    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true, attacked: 0 });
   }
 
   #faint(text: string | undefined): void {
     const ref = this.#ident(text);
     const side = this.#sides[ref.side];
     if (ref.letter === null || !side.active.has(ref.letter)) throw new HistoryFactsError("unattributable_line", this.#index);
+    const fainted = side.active.get(ref.letter) ?? null;
     side.active.set(ref.letter, null);
     side.total_fainted += 1;
+    // The reset of `Battle.faintMessages` comes before the hits of the move that is being read, which land after it.
+    const entry = side.roster.get(ref.name);
+    if (entry !== undefined && fainted !== null && !fainted.unknown) entry.attacked = this.#action !== null && fainted.hit_action === this.#action ? fainted.times_attacked - fainted.hit_base : 0;
   }
 
   #move(line: Line, justCant: Occupant | null): void {
@@ -719,6 +732,10 @@ export class HistoryFactsReader {
 
   /** A hit of the action's move on `target`: `timesAttacked` and `attackedBy`. */
   #hit(action: Action, target: { side: HistoryPlayer; letter: string; occupant: Occupant }): void {
+    if (target.occupant.hit_action !== action) {
+      target.occupant.hit_action = action;
+      target.occupant.hit_base = target.occupant.times_attacked;
+    }
     target.occupant.times_attacked += 1;
     if (action.letter === "?") target.occupant.attackers_unsettled = true;
     else target.occupant.attackers.add(this.#seen(action.side, action.letter));

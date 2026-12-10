@@ -79,7 +79,7 @@ const code = (fn: () => unknown): string => {
 
 describe("identity and input", () => {
   it("has a format id and a file hash of its own, and leaves the reader's and the world facts' bytes alone", () => {
-    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/2");
+    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/3");
     expect(historyFactsSha256()).toBe(createHash("sha256").update(readFileSync(HISTORY_FACTS_PATH)).digest("hex"));
     expect(historyFactsSha256()).not.toBe(readerSha256());
     expect(historyFactsSha256()).not.toBe(worldFactsSha256());
@@ -96,7 +96,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/2", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/3", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -305,6 +305,23 @@ describe("hits, hurt and attackers", () => {
     expect(mon(facts, "own", "b").times_attacked).toBe(1);
     expect(mon(facts, "own", "b").hurt_this_turn).toBe(true);
     expect(mon(facts, "own", "b").move_actions).toBe(1);
+  });
+
+  it("a faint keeps only the hits of the fatal action, and a revived Pokemon returns with them (the engine resets at the faint, before the move adds its hits)", () => {
+    const hits = (n: number): string[] => Array.from({ length: n }, () => "|-damage|p2a: Gamma|50/100");
+    const faint = (...fatal: string[]): string[] => [...HEAD, ...TURN(1), ...hit(), ...END, ...TURN(2), "|move|p1a: Alpha|Double Hit|p2a: Gamma", ...fatal, "|faint|p2a: Gamma"];
+    const revived = (lines: string[]): number => {
+      const facts = run([...lines, ...END, ...TURN(3), "|-heal|p2a: Gamma|50/100|[from] move: Revival Blessing", "|switch|p2a: Gamma|Gamma, L50|50/100"]);
+      return (mon(facts, "opponent", "a") as { times_attacked: number }).times_attacked;
+    };
+    // an earlier hit does not survive the faint; the fatal action's own hits do
+    expect(revived(faint(...hits(2), "|-damage|p2a: Gamma|0 fnt"))).toBe(3);
+    expect(revived(faint("|-damage|p2a: Gamma|0 fnt"))).toBe(1);
+    // a faint from another cause (a residual) keeps none
+    expect(revived([...HEAD, ...TURN(1), ...hit(), ...END, "|-damage|p2a: Gamma|0 fnt|[from] psn", "|faint|p2a: Gamma"])).toBe(0);
+    // the revived Pokemon is hit again from the kept count, and a switch-out resets it as ever
+    const again = run([...faint("|-damage|p2a: Gamma|0 fnt"), "|-heal|p2a: Gamma|50/100|[from] move: Revival Blessing", "|switch|p2a: Gamma|Gamma, L50|50/100", ...hit()]);
+    expect(mon(again, "opponent", "a").times_attacked).toBe(2);
   });
 
   it("a Transform copies the target's count and clears the own moves used", () => {
