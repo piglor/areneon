@@ -324,15 +324,18 @@ describe("Revival Blessing (the engine's `reviving` request)", () => {
     ]);
   });
 
-  it("lets the slot pass only when the engine has more flagged slots than switch-ins", () => {
-    // Bench has no living Pokémon: forcedSwitches 0, forcedPasses 1 (sim/side.ts clearChoice).
+  it("never offers a pass for the reviving slot, even when the whole bench is fainted", () => {
+    // The engine refuses `pass` on a revival request (sim/side.ts `chooseSwitch`: Revival Blessing fails without a
+    // fainted party member, so there is always one to choose); accepted, it crashed `makeRequest` later. The
+    // engine's own refusal is shown in choice-corpus.test.ts.
     expect(choices(enumerate("force-switch.request.json", revive([1, 2, 3])))).toEqual([
       "switch 2, pass",
       "switch 3, pass",
       "switch 4, pass",
-      "pass, pass",
     ]);
-    expect(choices(enumerate("force-switch.request.json", revive([2, 3])))).toContain("pass, pass");
+    const all = choices(enumerate("force-switch.request.json", revive([2, 3])));
+    expect(all).toEqual(["switch 3, pass", "switch 4, pass"]);
+    expect(all.some((c) => c.startsWith("pass"))).toBe(false);
   });
 
   it("marks no candidate pending: nothing about it is hidden", () => {
