@@ -93,7 +93,7 @@ def test_the_labels_are_the_committed_solver_configs_and_the_ticket_s() -> None:
     config = json.loads(
         (
             Path(__file__).resolve().parents[3]
-            / "config/preview/gen9championsvgc2026regmc/preview-solve-1.v1.json"
+            / "config/preview/gen9championsvgc2026regmc/preview-solve-1.v1.27c735b6.json"
         ).read_text()
     )
     assert config["worlds"]["prior"]["label"] == SOLVE_PRIOR_LABEL

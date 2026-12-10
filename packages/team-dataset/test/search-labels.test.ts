@@ -56,7 +56,7 @@ import { progressSearchSetup } from "../src/progress-search-setup.ts";
 import { manifest, portFor, setupFor, ValueStandInWorker, vocabulary } from "./search-actor-support.ts";
 import { engine, FORMAT } from "./support.ts";
 
-const label = loadSearchConfig(FORMAT, "rerank-1-label.v1");
+const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
 const pair = { preview: "a".repeat(64), battle: "b".repeat(64) };
 const POLICY = `policy:${"a".repeat(64)}`;
 const RUN_KEY = "labels-test";

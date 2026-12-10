@@ -18,7 +18,7 @@ import { ROOT, realVocabulary } from "./real.ts";
 const dir = join(ROOT, "config", "opponent-model", realVocabulary.format_id);
 const load = (file: string): UsagePrior => JSON.parse(readFileSync(join(dir, file), "utf8")) as UsagePrior;
 const first = load("usage-prior.2026-09-1630.json");
-const second = load("usage-prior.2026-09-1630.v2.json");
+const second = load("usage-prior.2026-09-1630.v2.27c735b6.json");
 
 type Point = ReturnType<typeof points>[number];
 

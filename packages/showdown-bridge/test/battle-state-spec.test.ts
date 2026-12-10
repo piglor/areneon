@@ -24,12 +24,12 @@ import { readWorldFactsData } from "./world-facts-data.ts";
 const CORPUS_TIMEOUT_MS = 400_000;
 /** Every n-th request is also read by the full pass, which must agree with the incremental reader. */
 const READER_CHECK_EVERY = 40;
-const SPEC_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v1.json`, import.meta.url);
+const SPEC_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v1.27c735b6.json`, import.meta.url);
 const committedSpec = (): any => JSON.parse(readFileSync(SPEC_PATH, "utf8"));
 const SPEC_HASH = "d598169634bf5de120b136394b254954fda84581522588873cfc71c741b65741";
 // Record v2 (#1464): v1 plus what the projection needs (the own Pokemon that were not brought, the own base species over a Mega
 // Evolution, raw numbered volatile ids, a fifth revealed move, the slot occupant's stages); v1 stays as it was.
-const SPEC_V2_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v2.json`, import.meta.url);
+const SPEC_V2_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v2.27c735b6.json`, import.meta.url);
 const SPEC_V2_HASH = "043b655483f3cfc3dbc8e4fb0980823cd6c5829a5e4be58ad980d868da97b1e9";
 
 let engine: Engine;

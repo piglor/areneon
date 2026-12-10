@@ -887,3 +887,4 @@ export { type GamePlan, type GenerationOptions, type GenerationResult, type Nati
 // The pinned probe as a line service and the games recorder behind the native damage-aware seat's equality tests and admission (ADR-032 L4b-2b-ii, #1588).
 export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, replyTo, serveLine, slimReply } from "./probe-service.ts";
 export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";
+export { supersededRecords } from "./superseded-records.ts";

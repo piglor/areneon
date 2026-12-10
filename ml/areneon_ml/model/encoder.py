@@ -547,7 +547,9 @@ class Layout:
         return out
 
 
-def encoder_version(game: GameData, config: EncoderConfig) -> str:
+def encoder_version(
+    game: GameData, config: EncoderConfig, history_facts_format: str = HISTORY_FACTS_FORMAT
+) -> str:
     """``enc<format>:`` + SHA-256 of everything the feature values depend on.
 
     That is the engine-data hash, the config (including the scales), the feature
@@ -559,6 +561,10 @@ def encoder_version(game: GameData, config: EncoderConfig) -> str:
     visible to the hash: bump ``ENCODER_FORMAT``; the golden test in
     ``tests/ml/model/test_encoder.py`` (a pinned version and a tensor digest of
     one fixed query) fails on such a change if nobody did.
+
+    ``history_facts_format`` names the history-facts format the ``history_facts`` option's columns
+    were computed under; only a verified rebind (``checkpoint/rebind.py``) names another than the
+    current one, to give the version a checkpoint of the previous format carries.
     """
     body: dict[str, Any] = {
         "encoder_format": ENCODER_FORMAT,
@@ -623,7 +629,7 @@ def encoder_version(game: GameData, config: EncoderConfig) -> str:
         except history_of.HistoryError as exc:
             raise EncodingError(str(exc)) from exc
         body["constants"]["history_facts"] = {
-            "history_facts_format": HISTORY_FACTS_FORMAT,
+            "history_facts_format": history_facts_format,
             "count_scale": history_of.COUNT_SCALE,
             "stall_counter_max": stall,
             "slot_conditions": slots,

@@ -19,7 +19,7 @@ import type { Observation } from "./observation.ts";
 import { observe, playerChannel } from "./player-channel.ts";
 
 /** Record v2 of the battle-state spec, the projection's record (v1 lacks what the projection reads: see its tests). */
-export const SPEC_V2_PATH = fileURLToPath(new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v2.json`, import.meta.url));
+export const SPEC_V2_PATH = fileURLToPath(new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v2.27c735b6.json`, import.meta.url));
 
 export class ProjectionPointError extends Error {
   override name = "ProjectionPointError";

@@ -57,8 +57,8 @@ export function readSearchConfig(value: unknown): SearchConfig {
 /** The hash the search identity names the config by: SHA-256 of the config's JCS bytes. */
 export const searchConfigHash = (config: SearchConfig): string => sha256Hex(jcs(config as unknown as Json));
 
-/** Read `config/search/<name>.json` (default `rerank-1.v1`) for a format. */
-export function loadSearchConfig(formatId: string, name = "rerank-1.v1", dir: URL = SEARCH_CONFIG_DIR): SearchConfig {
+/** Read `config/search/<name>.json` (default `rerank-1.v1.27c735b6`) for a format. */
+export function loadSearchConfig(formatId: string, name = "rerank-1.v1.27c735b6", dir: URL = SEARCH_CONFIG_DIR): SearchConfig {
   const config = readSearchConfig(JSON.parse(readFileSync(new URL(`${name}.json`, dir), "utf8")) as unknown);
   if (config.format_id !== formatId) throw new SearchConfigError(`the config is for ${config.format_id}, not ${formatId}`);
   return config;

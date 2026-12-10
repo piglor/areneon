@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:encoder-rebind",
+  "title": "EncoderRebind",
+  "description": "The reviewed, audited, declared-change rebind of the encoder identity across one cut (config/identity/): a Showdown pin bump together with a history-facts format change. The encoder version hashes the engine-data hash (which covers the Showdown commit) and, for a run with history_facts, the history facts format, so the cut moves every encoder version. This record names the old and new engine-data hash of each table, both commits and both facts formats, the verified option sets with their old and new encoder versions, the corpus on which the two encoders were run side by side, the measured differences (each record whose tensors differ, with the tensors and columns that differ: only history-facts columns, only where the channel holds a revive), and the digest of that run. A checkpoint whose encoder version is the old one is read only through such a record that carries its approval, only when the current engine data and facts format are the record's new ones and only for a verified option set; anything else is refused. It relaxes nothing else. Integers and strings only; a change is a new record (a new file), never an edit, except that the approval is filled in once.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "format_id",
+    "old_showdown_commit",
+    "new_showdown_commit",
+    "old_history_facts_format",
+    "new_history_facts_format",
+    "tables",
+    "history_files",
+    "verification",
+    "superseded"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "format_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "old_showdown_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "new_showdown_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "old_history_facts_format": {
+      "type": "string",
+      "pattern": "^history-facts/[0-9]+$"
+    },
+    "new_history_facts_format": {
+      "type": "string",
+      "pattern": "^history-facts/[0-9]+$"
+    },
+    "approval_journal": {
+      "description": "The Redmine journal id of the owner's approval of this declared change. Absent until the owner approves; the checkpoint loader refuses a record without it.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000
+    },
+    "tables": {
+      "description": "One entry per engine-data table that a run reads (the first schema version and the one with conditions).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table",
+          "old",
+          "new"
+        ],
+        "properties": {
+          "table": {
+            "enum": [
+              "engine-data",
+              "engine-data-2"
+            ]
+          },
+          "old": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "engine_data_hash",
+              "table_file",
+              "table_sha256"
+            ],
+            "properties": {
+              "engine_data_hash": {
+                "$ref": "#/$defs/sha256"
+              },
+              "table_file": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "table_sha256": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          },
+          "new": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "engine_data_hash"
+            ],
+            "properties": {
+              "engine_data_hash": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          }
+        }
+      }
+    },
+    "history_files": {
+      "description": "The files of the old cut kept as history: the old reducer's history source and its side tables. Each is read when a checkpoint is, and its SHA-256 must be the one named.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corpus",
+        "option_sets",
+        "jobs",
+        "records",
+        "differing_records",
+        "differing_share_ppm",
+        "table_fields_differing",
+        "differences",
+        "digest"
+      ],
+      "properties": {
+        "corpus": {
+          "const": "native-observation-encoder-gate"
+        },
+        "option_sets": {
+          "description": "The option sets read, each once per table, with the encoder version of the harness configuration on the old cut and on the new one.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "options",
+              "versions"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "options": {
+                "description": "The option names (a feature set as name:set), sorted.",
+                "type": "array",
+                "maxItems": 16,
+                                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "versions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "table",
+                    "old_encoder_version",
+                    "new_encoder_version"
+                  ],
+                  "properties": {
+                    "table": {
+                      "enum": [
+                        "engine-data",
+                        "engine-data-2"
+                      ]
+                    },
+                    "old_encoder_version": {
+                      "type": "string",
+                      "pattern": "^enc[0-9]+:[0-9a-f]{64}$"
+                    },
+                    "new_encoder_version": {
+                      "type": "string",
+                      "pattern": "^enc[0-9]+:[0-9a-f]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "jobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "records": {
+          "description": "The number of encoder records compared (one query's tensors, or the refusal the encoder gives it), summed over the tables and option sets. At least 20,000.",
+          "type": "integer",
+          "minimum": 20000,
+          "maximum": 1000000000
+        },
+        "differing_records": {
+          "description": "The number of compared records whose tensors, whole-query digest or refusal differ between the old and the new cut: the length of differences.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "differing_share_ppm": {
+          "description": "differing_records over records, in parts per million (rounded down).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "table_fields_differing": {
+          "description": "The top-level fields in which the old and the new table differ: only the commit it was exported at.",
+          "const": [
+            "showdown_commit"
+          ]
+        },
+        "differences": {
+          "description": "Each differing record, by id (table|option set|job|index), with the tensors and the columns of them that differ. Every column is a history-facts column and the channel of each record holds a revive.",
+          "type": "array",
+          "maxItems": 100000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "record",
+              "tensors",
+              "columns"
+            ],
+            "properties": {
+              "record": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "tensors": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "columns": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4096,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        },
+        "digest": {
+          "description": "SHA-256 of the RFC 8785 JCS bytes of the per-job record digests of the old and the new encoder.",
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "superseded": {
+      "description": "The records bound to the old engine data that stay in the repository as history, each with the SHA-256 of its bytes (it is never edited) and the file that replaces it.",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "replaced_by"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "replaced_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

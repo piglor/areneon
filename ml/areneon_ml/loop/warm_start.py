@@ -38,11 +38,12 @@ from areneon_ml.checkpoint.binding import (
 )
 from areneon_ml.checkpoint.files import (
     CheckpointFileError,
-    checkpoint_bytes,
     checkpoint_id,
     load_checkpoint,
+    repack,
     write_checkpoint,
 )
+from areneon_ml.checkpoint.rebind import old_versions
 from areneon_ml.checkpoint.record import CheckpointRecord, RecordError, read_record
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
@@ -110,17 +111,25 @@ def load_warm_start(
             raise WarmStartError(
                 f"the {role} warm-start checkpoint was made under another model section"
             )
-        if checkpoint_id(checkpoint_bytes(network, game)) != wanted:
+        # A checkpoint read through a verified rebind (#1636) names the old pin in its header: it is
+        # re-serialised with the header it came with, so the id it is known by still names its
+        # bytes.
+        if checkpoint_id(repack(network, game, data)) != wanted:
             raise WarmStartError(
                 f"the {role} warm-start checkpoint does not re-serialise as itself"
             )
         networks[role] = network
-        records[role] = _read_clone_record(config, run_dir, role, wanted, encoder_version)
+        records[role] = _read_clone_record(config, run_dir, role, wanted, encoder_version, game)
     return WarmPair(networks, records)
 
 
-def _read_clone_record(
-    config: RunConfig, run_dir: Path, role: str, wanted: str, encoder_version: str
+def _read_clone_record(  # noqa: PLR0913, PLR0917
+    config: RunConfig,
+    run_dir: Path,
+    role: str,
+    wanted: str,
+    encoder_version: str,
+    game: GameData,
 ) -> CheckpointRecord:
     path = record_path(run_dir, role)
     try:
@@ -130,7 +139,9 @@ def _read_clone_record(
     if record.checkpoint_id != wanted:
         raise WarmStartError(f"the {role} warm-start record names another checkpoint")
     check_clone_record(record, role)
-    if record.encoder_version != encoder_version:
+    if record.encoder_version != encoder_version and record.encoder_version not in old_versions(
+        game, config.model.encoder
+    ):
         raise WarmStartError(f"the {role} record was made for another encoder version")
     if record.manifest.get("format_id") != config.format_id:
         raise WarmStartError(f"the {role} record was made for another format")

@@ -17,7 +17,7 @@ from areneon_ml.loop.records import (
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads(
-    (ROOT / "config/preview/gen9championsvgc2026regmc/preview-solve-1.v1.json").read_text()
+    (ROOT / "config/preview/gen9championsvgc2026regmc/preview-solve-1.v1.27c735b6.json").read_text()
 )
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64

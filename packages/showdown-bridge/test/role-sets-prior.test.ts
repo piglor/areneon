@@ -18,7 +18,7 @@ const engine = loadEngine();
 const table = exportEngineData(engine, GOLDEN_FORMAT);
 const vocabulary = readTeamVocabulary(JSON.parse(readFileSync(join(GOLDEN_DIR, TEAM_VOCABULARY_FILE), "utf8")), table);
 const roleSets = readRoleSetTable(JSON.parse(readFileSync(join(GOLDEN_DIR, ROLE_SETS_FILE), "utf8")), vocabulary);
-const fillBytes = readFileSync(join(OPPONENT, "generator-matched.uniform-v1.json"), "utf8");
+const fillBytes = readFileSync(join(OPPONENT, "generator-matched.uniform-v1.27c735b6.json"), "utf8");
 const fill = readUsagePrior(JSON.parse(fillBytes), vocabulary);
 const shows = megaPreviewSpecies(engine, vocabulary, table);
 const derive = (over: Partial<Parameters<typeof deriveRoleSetsPrior>[0]> = {}) => deriveRoleSetsPrior({ vocabulary, table: roleSets, fill, shows_as: shows, ...over });
@@ -36,7 +36,7 @@ describe("the role-sets prior of the committed table (ADR-025 section 2)", () =>
   });
 
   it("is committed as reviewed data and rebuilt from the table and the fill byte for byte", () => {
-    const bytes = readFileSync(join(OPPONENT, "role-sets.fill-uniform-v1.json"), "utf8");
+    const bytes = readFileSync(join(OPPONENT, "role-sets.fill-uniform-v1.27c735b6.json"), "utf8");
     expect(bytes).toBe(`${jcs(prior as unknown as Json)}\n`);
     expect(usagePriorHash(JSON.parse(bytes))).toBe(usagePriorHash(prior));
     // The fill is the committed generator-matched record, itself rebuilt by its own test.

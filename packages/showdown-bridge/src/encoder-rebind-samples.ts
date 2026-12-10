@@ -1,0 +1,48 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// The EncoderRebind's share of the sample corpus (ADR-008 section 2, #1636): the committed record and
+// schema-invalid mutations of it. The record is read by the Python loader (`areneon_ml.checkpoint.rebind`);
+// no TypeScript reader needs it, so there are no reader-invalid samples.
+
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+
+type Cases = Record<string, unknown>;
+
+const IDENTITY = resolve(import.meta.dirname, "../../../config/identity");
+
+function committed(): any {
+  const files = readdirSync(IDENTITY).filter((name) => /^encoder-rebind-.*\.json$/.test(name));
+  const [file] = files;
+  if (files.length !== 1 || file === undefined) throw new Error("config/identity holds exactly one encoder-rebind record");
+  return JSON.parse(readFileSync(resolve(IDENTITY, file), "utf8"));
+}
+
+function mutated(change: (copy: any) => void): Record<string, unknown> {
+  const copy = structuredClone(committed());
+  change(copy);
+  return copy;
+}
+
+export function encoderRebindSamples(): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
+  return {
+    valid: {
+      "encoder-rebind/v1": committed(),
+      "encoder-rebind/one-table": mutated((c) => (c.tables = c.tables.slice(0, 1))),
+      "encoder-rebind/no-superseded": mutated((c) => (c.superseded = [])),
+    },
+    invalid: {
+      "encoder-rebind/extra-field": mutated((c) => (c.note = "x")),
+      "encoder-rebind/one-difference": mutated((c) => (c.verification.differences = 1)),
+      "encoder-rebind/too-few-records": mutated((c) => (c.verification.records = 100)),
+      "encoder-rebind/fractional-records": mutated((c) => (c.verification.records = 20000.5)),
+      "encoder-rebind/unknown-table": mutated((c) => (c.tables[0].table = "engine-data-3")),
+      "encoder-rebind/bad-encoder-version": mutated((c) => (c.tables[0].old.encoder_version = "enc1:xyz")),
+      "encoder-rebind/short-commit": mutated((c) => (c.old_showdown_commit = "7244fe8e")),
+      "encoder-rebind/other-differing-field": mutated((c) => (c.verification.table_fields_differing = ["showdown_commit", "moves"])),
+      "encoder-rebind/missing-verification": mutated((c) => delete c.verification),
+      "encoder-rebind/fractional-version": mutated((c) => (c.schema_version = 1.5)),
+      "encoder-rebind/next-version": mutated((c) => (c.schema_version = 2)),
+    },
+    readerInvalid: {},
+  };
+}

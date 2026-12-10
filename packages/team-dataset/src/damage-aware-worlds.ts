@@ -38,7 +38,7 @@ export class BeliefWorldsError extends Error {
 
 /** The committed files a v2 record's belief is built from. Tests pass other directories. */
 export interface BeliefWorldsFiles {
-  /** `config/opponent-model/<format>`: `generator-matched.uniform-v1.json` and `belief.v1.json`. */
+  /** `config/opponent-model/<format>`: `generator-matched.uniform-v1.27c735b6.json` and `belief.v1.json`. */
   readonly model_dir: string;
   /** `config/teams/<format>/generator.json`. */
   readonly generator_file: string;
@@ -58,7 +58,7 @@ const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) a
 export function createBeliefWorlds(context: BeliefWorldsContext, files: BeliefWorldsFiles = beliefWorldsFiles(context.config.format_id)): BeliefWorldsPort {
   const { engine, vocabulary, config, reader_sha256, manifest } = context;
   const record = config.assumed_set;
-  const prior = readUsagePrior(json(join(files.model_dir, "generator-matched.uniform-v1.json")), vocabulary);
+  const prior = readUsagePrior(json(join(files.model_dir, "generator-matched.uniform-v1.27c735b6.json")), vocabulary);
   if (prior.format_id !== config.format_id) throw new BeliefWorldsError("the usage prior is for another format than the record's: it is never used silently");
   const prior_hash = usagePriorHash(prior);
   if (prior_hash !== record.prior_hash) throw new BeliefWorldsError("the committed usage prior is not the one the record names");

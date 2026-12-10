@@ -183,7 +183,7 @@ export interface FeatureSetup {
  * Fails closed: the hash this checkout computes (pin, mechanics and assumed-set configs, probe adapter, reader) must be
  * the one the config names, so a run never plays or trains on rows of another set than its checkpoints were made for.
  * `probe-damage-belief/1` (ADR-025 slice 5) also needs the belief port of the composition root (`beliefWorlds`; the bridge does
- * not import the opponent model); its world count and belief come from the committed `damage-aware.v2.json` record.
+ * not import the opponent model); its world count and belief come from the committed `damage-aware.v2.27c735b6.json` record.
  */
 export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory): FeatureSetup | undefined {
   const named = config.model.encoder.options?.candidate_features;
@@ -223,8 +223,8 @@ export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWo
 /** The factory of the composition root (`packages/team-dataset`) that joins the search's records and the opponent model for a search config. */
 export type SearchSetupFactory = (engine: Engine, formatId: string, config: SearchConfig) => SearchSetup;
 
-/** The name of the label search config (`config/search/rerank-1-label.v1.json`) every run's `generation.search_labels` names. */
-export const LABEL_CONFIG_NAME = "rerank-1-label.v1";
+/** The name of the label search config (`config/search/rerank-1-label.v1.27c735b6.json`) every run's `generation.search_labels` names. */
+export const LABEL_CONFIG_NAME = "rerank-1-label.v1.27c735b6";
 
 /**
  * The labelling a run config asks for (`generation.search_labels`, ADR-026 erratum E2), set up through the composition root. None when

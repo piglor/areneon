@@ -27,9 +27,11 @@ from areneon_ml.loop.warm_start import (
     WarmStartError,
     check_clone_record,
     import_clone,
+    load_warm_start,
     record_path,
 )
 from areneon_ml.model.encoder import encoder_version
+from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 
 from tests.ml.learner.support import edited_config, tiny_config
@@ -37,16 +39,19 @@ from tests.ml.learner.test_clone import teacher_stream, written
 from tests.ml.loop.support import MANIFEST, FakePlayer, Killed, killer, make_loop, manifests
 from tests.ml.model.support import game
 
+FORMAT_DIR = Path(__file__).resolve().parents[3] / "fixtures/showdown/gen9championsvgc2026regmc"
+
 TEACHER = "c" * 64
 
 
-def clone_output(
+def clone_output(  # noqa: PLR0913
     root: Path,
     *,
     teacher: str = TEACHER,
     seed: int = 100,
     model: dict[str, Any] | None = None,
     record_edit: Callable[[str, dict[str, Any]], None] | None = None,
+    made_for: GameData | None = None,
 ) -> Path:
     """What ``learner clone`` writes (``checkpoints/``, ``records/``, ``sources.json``).
 
@@ -56,10 +61,11 @@ def clone_output(
     shape = config.model
     if model is not None:
         shape = type(shape).from_dict(model)
-    version = encoder_version(game(), shape.encoder)
+    made = game() if made_for is None else made_for
+    version = encoder_version(made, shape.encoder)
     for offset, role in enumerate(ROLES):
-        network = init_network(role, game(), shape, seed + offset)
-        found = write_checkpoint(root, checkpoint_bytes(network, game()))
+        network = init_network(role, made, shape, seed + offset)
+        found = write_checkpoint(root, checkpoint_bytes(network, made))
         raw: dict[str, Any] = {
             "schema_version": 1,
             "checkpoint_id": found,
@@ -543,6 +549,25 @@ def test_a_checkpoint_that_does_not_re_serialise_as_itself_is_refused(
     tmp_path: Path, clone_dir: Path, config: RunConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = fresh_run_dir(tmp_path, clone_dir)
-    monkeypatch.setattr(warm_start, "checkpoint_bytes", lambda _network, _game: b"other")
+    monkeypatch.setattr(warm_start, "repack", lambda _network, _game, _read: b"other")
     with pytest.raises(LoopError, match="does not re-serialise as itself"):
         warm_loop(run_dir, config).run(0)
+
+
+def test_a_clone_of_the_old_pin_warm_starts_through_the_verified_rebind(tmp_path: Path) -> None:
+    """A g200-shaped clone (checkpoint and record of the old pin, #1636) is read through the
+    committed rebind record."""
+    old = GameData.from_table(
+        json.loads(
+            (FORMAT_DIR / "history" / "engine-data.7244fe8e.json").read_text(encoding="utf-8")
+        )
+    )
+    assert encoder_version(old, tiny_config().model.encoder) != encoder_version(
+        game(), tiny_config().model.encoder
+    )
+    clone_dir = clone_output(tmp_path / "clone", made_for=old)
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir)
+    version = encoder_version(game(), tiny_config().model.encoder)
+    pair = load_warm_start(tiny_config(), clone_ids(clone_dir), game(), run_dir, version)
+    assert set(pair.networks) == set(ROLES)

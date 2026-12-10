@@ -33,7 +33,7 @@ const id = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, ""
 
 describe("the committed example config", () => {
   it("is the mixture of uniform 300 and role_sets 700 over the committed table", () => {
-    const committed = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.json"), "utf8")) as TeamGeneratorConfig;
+    const committed = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.27c735b6.json"), "utf8")) as TeamGeneratorConfig;
     expect(committed.proposal?.components).toEqual([
       { kind: "role_sets", role_set_table_hash: source.hash, share_permille: 700 },
       { kind: "uniform", share_permille: 300 },

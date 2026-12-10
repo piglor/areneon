@@ -78,7 +78,7 @@ const LABEL_CONFIG_HASH = "71602cbb7c3e445d471c51dc4af5b518a68b231f42f1c0a626a8d
 const LABEL_SEARCH_HASH = "390b90e52315cac623eab48aa0b9f40458eb8be28cffd1aae74c5111a831a464";
 
 describe("the label search config", () => {
-  const label = loadSearchConfig(FORMAT, "rerank-1-label.v1");
+  const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
 
   it("is S0's search except the slot-cover set, 4 worlds, 2 replies and 2 valid worlds, with its own pinned hash and identity", () => {
     expect(label).toMatchObject({ top_k_rule: "slot-cover", k_max: 16, worlds: { n: 4, redraws: 4 }, replies: { max_damage_ppm: 500000, uniform_draws: 1 }, min_valid_worlds: 2, leaf: { kind: "value-head" } });

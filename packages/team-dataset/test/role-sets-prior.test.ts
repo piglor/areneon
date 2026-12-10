@@ -14,7 +14,7 @@ import { generatorSpreadSampler } from "../src/spread-sampler.ts";
 import { config, engine, FORMAT, table, vocabulary } from "./support.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
-const prior = readUsagePrior(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "role-sets.fill-uniform-v1.json"), "utf8")), vocabulary);
+const prior = readUsagePrior(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "role-sets.fill-uniform-v1.27c735b6.json"), "utf8")), vocabulary);
 const roleSets: RoleSetTable = readRoleSetTable(JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json"), "utf8")), vocabulary);
 const view = { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) };
 const beliefConfig = { schema_version: 1 as const, identity_hiding_abilities: [], max_legality_redraws: 32, max_disguise_assignments: 64 };

@@ -21,7 +21,7 @@ const offset = Number(arg("--offset", "0"));
 const worlds = Number(arg("--worlds", "0"));
 const out = arg("--out", "");
 const only = arg("--only", ""); // game:seat:request
-const file = arg("--prior", "usage-prior.2026-09-1630.v2.json");
+const file = arg("--prior", "usage-prior.2026-09-1630.v2.27c735b6.json");
 const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, file), "utf8")) as UsagePrior;
 
 let sampler: ReturnType<typeof createSampler> | null = null;
