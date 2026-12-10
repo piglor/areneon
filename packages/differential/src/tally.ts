@@ -19,6 +19,11 @@ export interface CorpusSpec {
   battles?: number;
   /** The policy ids of the actors that played a battle-step corpus, sorted and unique (ADR-031 erratum E31-1). Absent when not declared. */
   actor_mix?: readonly string[];
+  /**
+   * The indices of the fresh battles the referee could not play to an end (#1539: the pinned engine throws while recording it), sorted
+   * and unique; they hold their slot in the corpus but are no battle of it (`battles` counts the compared ones). Absent or empty: none.
+   */
+  unplayable?: readonly number[];
 }
 
 export interface EntityTally {

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { actorRule, engineDataHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { AUDIT_FILES, campaignSeed, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
+import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
@@ -264,6 +264,29 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(walk(run)).toEqual(before);
   }, 300_000);
 
+  it("re-records an unplayable pair-mix claim through the pair worker, and starts the worker only when such a claim exists", async () => {
+    const fork = fakeFork();
+    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}));
+    const good = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
+    const broken = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version, engine_hash: "0".repeat(64) });
+    const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
+    const pairArgs = (py: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", py];
+    const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+    const seams = { native: stand as never, regression_limit: 1 };
+    const d = tmp();
+    await runCampaign(["shard", ...head, ...pairArgs(good), "--shard", "0/1", "--battles", "4", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
+    const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
+    const ledger = (py: string, shards: string): string[] => ["ledger", ...head, ...pairArgs(py), "--shards", shards, "--battles", "4", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    // No unplayable line: no worker is started, so a worker that would refuse its handshake is never reached.
+    await expect(runCampaign(ledger(broken, join(d, "s.jsonl")), ROOT, undefined, seams)).resolves.toBeTruthy();
+    // Battle 3 is the pair mix. Claimed unplayable, it needs the worker: a broken one stops the ledger (and is closed), a good one plays the
+    // battle, which does not crash, so the claim is refused.
+    const claimed = { source: lines[3]?.source, index: 3, unplayable: { phase: "record", engine_error: "choices-done-after-request" } };
+    writeFileSync(join(d, "forged.jsonl"), [...lines.slice(0, 3), claimed].map((b) => `${JSON.stringify(b)}\n`).join(""));
+    await expect(runCampaign(ledger(broken, join(d, "forged.jsonl")), ROOT, undefined, seams)).rejects.toThrow("engine_data_hash");
+    await expect(runCampaign(ledger(good, join(d, "forged.jsonl")), ROOT, undefined, seams)).rejects.toThrow("does not crash");
+  }, 300_000);
+
   it("refuses a worker that states another pair than the run's, and starts no worker for a shard without the pair mix", async () => {
     const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
     await expect(pairWorker(engine, FIXTURE_RUN, wrapper({ checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }), undefined, identity)).rejects.toThrow("the worker loaded other checkpoints");
@@ -280,7 +303,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
     expect(out.written).toBe(5);
-    const lines = readShard(join(d, "s.jsonl"));
+    const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
     // The ledger recomputes seed and teams from the recorded mixes and reads the same identity ...

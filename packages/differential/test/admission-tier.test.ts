@@ -121,6 +121,34 @@ describe("actor_mix (ADR-031 erratum E31.1)", () => {
   });
 });
 
+describe("unplayable battles (#1539)", () => {
+  const withUnplayable = (indices: number[] | undefined, battles = 20_000): BackendAdmission =>
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles, ...(indices === undefined ? {} : { unplayable: indices }) }, groups)] });
+  it("are listed in the fresh corpus and in admission_hash; absent keeps today's bytes", () => {
+    expect(withUnplayable([3, 17]).corpora[0]?.unplayable).toEqual([3, 17]);
+    expect(withUnplayable(undefined).corpora[0]).not.toHaveProperty("unplayable");
+    expect(withUnplayable([]).corpora[0]).not.toHaveProperty("unplayable");
+    expect(admissionHash(withUnplayable([3]))).not.toBe(admissionHash(withUnplayable([4])));
+    expect(admissionHash(withUnplayable(undefined))).toBe(admissionHash(build()));
+  });
+  it("round-trip through the lines form", () => {
+    const ledger = withUnplayable([0, 9]);
+    expect(readAdmissionLines(admissionLines(ledger), { showdown_commit: PIN })).toEqual(ledger);
+  });
+  it("must be sorted and unique, and only a battle-step fresh corpus carries them", () => {
+    expect(() => read(doctor(withUnplayable([5, 2]), (c) => c))).toThrow("unplayable must be sorted and unique");
+    expect(() => read(doctor(withUnplayable([2, 2]), (c) => c))).toThrow("unplayable must be sorted and unique");
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    expect(() => read(doctor(query, (c) => (c.corpora[0].unplayable = [1])))).toThrow("only a battle-step ledger");
+    const regression = buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: [fresh(20_000), tallyOf({ ...REGRESSION, battles: 5 }, groups)] });
+    expect(() => read(doctor(regression, (c) => (c.corpora.find((x: any) => x.kind !== "fresh").unplayable = [1])))).toThrow("only the fresh corpus");
+  });
+  it("do not lower the tier: the tier counts the compared battles the corpus holds", () => {
+    expect(withUnplayable([1], 19_999).entities.every((e) => !e.admitted)).toBe(true);
+    expect(withUnplayable([1], 20_000).entities.some((e) => e.admitted)).toBe(true);
+  });
+});
+
 describe("checkRouting: the routing policy a run declares against its ledger", () => {
   const learned = ["policy:" + "a".repeat(64), "uniform-all"];
   const full = (mix?: string[]): BackendAdmission => withTier("full", mix);

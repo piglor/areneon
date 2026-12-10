@@ -138,6 +138,7 @@ const corpusOf = (t: CorpusTally): Corpus => ({
   count_mismatches: t.count_mismatches,
   ...(t.spec.battles === undefined ? {} : { battles: t.spec.battles }),
   ...(t.spec.actor_mix === undefined ? {} : { actor_mix: [...t.spec.actor_mix] as [string, ...string[]] }),
+  ...(t.spec.unplayable === undefined || t.spec.unplayable.length === 0 ? {} : { unplayable: [...t.spec.unplayable] as [number, ...number[]] }),
 });
 
 /** Per entity, per query kind, the fresh items that exercised it with that kind (from the fresh tally's pairs, read once). */
@@ -266,7 +267,7 @@ const sortedUnique = (values: readonly string[]): boolean => values.every((v, i)
 /** The battle-step fields (ADR-031 section 2): required at that level, forbidden at the query level; the arithmetic is `evidenceHolds`'s. */
 function checkTier(ledger: BackendAdmission, fail: (message: string) => never): void {
   if (ledger.level === "mechanics-query") {
-    if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined || c.actor_mix !== undefined)) fail("only a battle-step ledger carries a tier, audits, battles and an actor mix");
+    if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined || c.actor_mix !== undefined || c.unplayable !== undefined)) fail("only a battle-step ledger carries a tier, audits, battles, an actor mix and unplayable battles");
     return;
   }
   if (ledger.tier === undefined) fail("a battle-step ledger names its tier");
@@ -274,6 +275,8 @@ function checkTier(ledger: BackendAdmission, fail: (message: string) => never): 
   if (ledger.corpora.some((c) => (c.battles as number) > c.items || (c.items > 0 && (c.battles as number) < 1))) fail("a corpus holds at least one battle and at most one battle per item");
   if (!sortedUnique(ledger.audits ?? [])) fail("audits must be sorted by hash and unique");
   if (ledger.corpora.some((c) => !sortedUnique(c.actor_mix ?? []))) fail("actor_mix must be sorted and unique");
+  if (ledger.corpora.some((c) => c.unplayable !== undefined && c.kind !== "fresh")) fail("only the fresh corpus lists unplayable battles");
+  if (ledger.corpora.some((c) => !(c.unplayable ?? []).every((v, i, all) => i === 0 || (all[i - 1] as number) < v))) fail("unplayable must be sorted and unique");
 }
 
 /** What a run declares about how it routes games to the native backend (ADR-031 erratum E31-1). */

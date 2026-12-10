@@ -136,6 +136,8 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/two-audits": change(battleStep, (c) => c.audits.pop()),
       "backend-admission/unsorted-audits": change(battleStep, (c) => c.audits.reverse()),
       "backend-admission/unsorted-actor-mix": change(battleStep, (c) => (c.corpora[1].actor_mix = ["uniform-all", "random-legal@v1"])),
+      "backend-admission/unsorted-unplayable": change(battleStep, (c) => (c.corpora[1].unplayable = [7, 3])),
+      "backend-admission/regression-unplayable": change(battleStep, (c) => (c.corpora[0].unplayable = [3])),
       "backend-admission/query-level-actor-mix": change(admitted, (c) => (c.corpora[1].actor_mix = ["uniform-all"])),
       "backend-admission/query-level-tier": change(admitted, (c) => (c.tier = "provisional")),
       "backend-admission/rare-pair": change(admitted, (c) => {
