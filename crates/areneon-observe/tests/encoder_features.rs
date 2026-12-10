@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 const GATE: &str = "fixtures/native-observation/encoder-view";
 const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
 /// The hand-written cases of `features/cases/`: a new case is an edit to this count and to the fixtures.
-const FEATURE_CASES: usize = 30;
+const FEATURE_CASES: usize = 32;
 /// The sets of `features/`: a new set is an edit to this list and to the fixtures.
 const FEATURE_SETS: [&str; 3] = [
     "matchup-recent-history-outcome",
