@@ -20,6 +20,7 @@ describe("the engine's own throw in a game", () => {
     const error = await runBattle(options()).then(() => undefined, (e: unknown) => e);
     expect(error).toBeInstanceOf(EngineCrashError);
     expect((error as Error).message).toBe(ENGINE_ERROR);
+    expect((error as Error).cause).toBeInstanceOf(Error);
   }, 120_000);
   it("is an incident of class engine_crash from playGame, and no game record", async () => {
     const played = await playGame(options());
