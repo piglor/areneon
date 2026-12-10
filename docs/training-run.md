@@ -1509,7 +1509,7 @@ Native start-up and tear-down are inside both figures (a plan of 2,000 games is 
 | `native-loop` | 177,031 (176,626 to 177,457) |
 | `showdown` | 179,641 (178,842 to 181,528) |
 
-The effective ratio is 0.98x (the attributed same-pool estimate is 0.99x). **On this path the native engine gives no speed-up.** The engine is not where the time goes. In native run 1 the whole process tree used 1,613 s of CPU:
+The effective ratio is 0.98x as `ratios` gives it (the ratio of the two medians is 0.99x; the attributed same-pool estimate is 0.99x). **On this path the native engine gives no speed-up.** The engine is not where the time goes. In native run 1 the whole process tree used 1,613 s of CPU:
 
 | role | CPU | share | per decision |
 |---|---|---|---|
@@ -1517,20 +1517,20 @@ The effective ratio is 0.98x (the attributed same-pool estimate is 0.99x). **On 
 | game process (Node) | 306 s | 19% | 3.9 ms |
 | native engine server | 33 s | 2% | 0.4 ms |
 
-The Showdown arm's policy worker (1,282 s) and game process (307 s) cost the same. By Amdahl's law the engine swap alone caps the gain at about 1.2x.
+The Showdown arm's policy worker (1,282 s) and game process (307 s) cost the same. The engine is 2% of the tree's CPU, so by Amdahl's law removing it entirely would gain at most about 1.02x; even removing the whole Node game process (19%) would cap the gain at about 1.2x.
 
 **A short profile of the native arm** (208 games, 7,426 decisions):
 - **Torch forward: 6.4 ms per decision.** It is compute-bound on one CPU thread; batches of 1 to 32 cost 6.4 to 7.5 ms per query, so batching on the CPU gains nothing.
 - **Reducer and encoder: about 3 ms.**
 - **IPC and serialization: about 3.3 ms.** Every query re-sends, re-validates and re-reduces the whole channel.
-- **Node, per decision: about 3.2 ms.** Hashing and canonical JSON are the largest part.
+- **Node, per decision: about 3.2 ms.** Hashing and canonical JSON are the largest part. The 3.9 ms in the table above also holds fixed costs: about 29 s of pool load and 22 s of shadow replay over the run.
 
 **What follows:**
 - The Rust reducer and encoder alone give about 1.15x.
 - An incremental worker feed raises that to about 1.45x.
 - Only GPU-batched inference over many concurrent games removes the forward.
 
-So the throughput claim is measured on the Rust loop with GPU-batched policy (M-C), not on this TS host path. Raw numbers, commands and machine state are on Redmine #1539.
+The earlier "engine swap only" figure of the `command` arm (7.87x per host-core-hour, judge none, no policy worker) measures the engine alone; this window measures the whole loop, where the engine is 2% of the cost. So the throughput claim is measured on the Rust loop with GPU-batched policy (M-C), not on this TS host path. Raw numbers, commands and machine state are on Redmine #1539.
 
 ### Measuring native play with native probe routing (M-B, #1539)
 
