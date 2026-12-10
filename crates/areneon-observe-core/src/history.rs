@@ -1105,7 +1105,7 @@ impl<'a> HistoryReader<'a> {
         // A revived Pokemon returns with the count it fainted with; any other Pokemon was reset when it left play.
         let attacked = self
             .roster_mut(reference.side, reference.name)
-            .map_or(0, |e| std::mem::take(&mut e.attacked));
+            .map_or(0, |e| core::mem::take(&mut e.attacked));
         let mut occupant = Occupant {
             uid,
             name,
@@ -1267,15 +1267,16 @@ impl<'a> HistoryReader<'a> {
         }
         // The reset of `Battle.faintMessages` comes before the hits of the move being read, which land after it.
         let action = self.action.map(|a| a.serial);
-        let kept = self.occupant(reference.side, letter).and_then(|o| {
-            (!o.unknown).then(|| {
-                if action == Some(o.hit_action) {
+        let mut kept = None;
+        if let Some(o) = self.occupant(reference.side, letter) {
+            if !o.unknown {
+                kept = Some(if action == Some(o.hit_action) {
                     o.times_attacked.saturating_sub(o.hit_base)
                 } else {
                     0
-                }
-            })
-        });
+                });
+            }
+        }
         self.set_active(reference.side, letter, Active::Empty);
         if let Some(side) = self.sides.get_mut(reference.side) {
             side.total_fainted += 1;
@@ -2516,10 +2517,13 @@ mod tests {
             "|faint|p2a: B",
         ];
         // the earlier hit does not survive the faint, the fatal action's own hit does
-        let revived = run(&[&kill[..], &revive[..]].concat()).unwrap();
+        let mut all: std::vec::Vec<&str> = kill.to_vec();
+        all.extend_from_slice(&revive);
+        let revived = run(&all).unwrap();
         assert!(revived.contains("\"times_attacked\":1"), "{revived}");
         // the revived Pokemon is hit again from the kept count
-        let again = run(&[&kill[..], &revive[..], &hit[..]].concat()).unwrap();
+        all.extend_from_slice(&hit);
+        let again = run(&all).unwrap();
         assert!(again.contains("\"times_attacked\":2"), "{again}");
         // a faint from another cause keeps none
         let residual = run(&[
