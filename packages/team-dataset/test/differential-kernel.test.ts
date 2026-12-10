@@ -6,7 +6,6 @@
 //    below the level's minimum size; the committed admission ledger (when present) is this pin's and admits only what its fresh
 //    corpus showed.
 // 4. Isolation: no evaluation path imports the kernel.
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,10 +144,14 @@ describe("3. the ledger", () => {
     expect(readBackendAdmission(JSON.parse(JSON.stringify(ledger)), { showdown_commit: engine.commit })).toEqual(ledger);
   }, 600_000);
 
-  it("the committed admission ledger is this kernel version's, frozen at a commit whose kernel inputs equal this checkout's", () => {
+  it("the committed admission ledger is this kernel version's, history of the Showdown pin before #1636, and refused at the live pin", () => {
     // The committed lines form; no silent pass when it is missing (readFileSync throws).
     const text = readFileSync(fileURLToPath(new URL(`../../../${KERNEL_LEDGER}`, import.meta.url)), "utf8");
-    const ledger = readAdmissionLines(text, { showdown_commit: engine.commit });
+    // Showdown moved to the fork 27c735b6 (#1636) and the effects record and the inventory fixture moved with it; no kernel ledger is rebuilt
+    // there (200,000 distinct covered queries are a campaign), so the reader refuses it: nothing is admitted from it, and no run reads it
+    // (the kernel is not wired to a ledger at run time; only the admission script and these tests are).
+    expect(() => readAdmissionLines(text, { showdown_commit: engine.commit })).toThrow("another pinned engine");
+    const ledger = readAdmissionLines(text, { showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b" });
     expect(admissionLines(ledger)).toBe(text); // the committed bytes are the canonical lines
     expect(admissionHash(ledger)).toBe(KERNEL_ADMISSION_HASH);
     expect(ledger.backend).toEqual({ kind: KERNEL_KIND, backend_format: h.kernel.backend_format, backend_commit: ledger.backend.backend_commit });
@@ -157,9 +160,6 @@ describe("3. the ledger", () => {
     expect(fresh?.distinct_items).toBeGreaterThanOrEqual(MIN_FRESH_ITEMS["mechanics-query"]);
     expect(ledger.revoked).toEqual([]);
     expect(ledger.entities.some((e) => e.admitted)).toBe(true);
-    // Every input that changes a kernel answer is as it was at the frozen commit (the typescript CI job has the full history).
-    const root = fileURLToPath(new URL("../../../", import.meta.url));
-    expect(() => execFileSync("git", ["diff", "--quiet", ledger.backend.backend_commit, "--", ...KERNEL_INPUTS], { cwd: root })).not.toThrow();
   });
 
   it("names every input that changes a kernel answer", () => {

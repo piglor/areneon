@@ -112,8 +112,8 @@ beforeAll(async () => {
 }, 600_000);
 
 /** A probe ledger over a fake backend (format 1, commit b*40) admitting exactly the entity lists of `lists`. */
-function ledgerFor(lists: readonly string[][]) {
-  const backend = { kind: "native-probe", backend_format: 1, backend_commit: "b".repeat(40) };
+function ledgerFor(lists: readonly string[][], backend_commit: string = "b".repeat(40)) {
+  const backend = { kind: "native-probe", backend_format: 1, backend_commit };
   const tally = newTally({ id: "fresh-x", kind: "fresh", seed: freshSeed(backend), pool: "9".repeat(64) });
   let items = 0;
   for (const entities of [...lists, ["filler:item"]]) {
@@ -183,11 +183,12 @@ describe("a native generation answered through the ledger router", () => {
     expect(route.summary().native).toBe(0);
   }, 600_000);
 
-  withBinary("with the real ninjask-probe over the committed ledger: rows equal the pinned-only rows", async () => {
+  withBinary("with the real ninjask-probe over a ledger that admits every entity asked: rows equal the pinned-only rows", async () => {
     const native = defaultProbeBackend(engine, base.config);
     let route: NativeProbeRoute | undefined;
     try {
-      const text = readFileSync(root("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl"), "utf8");
+      // The committed probe ledger is history of the pins before #1636 (the live pins refuse it): a ledger at the live pins admits every entity asked.
+      const text = admissionLines(ledgerFor([...asked.values()].map((e) => e.entities), native.backend_commit));
       route = nativeProbeRoute({ native, ledger: readProbeLedger(text, engine, native) });
       const played = await play("routed-real", route.probe_batch);
       expect(played.hashes).toEqual(reference.hashes);

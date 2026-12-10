@@ -18,7 +18,10 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 describe("the entities of the recorded damage-aware queries", () => {
   const engine = loadEngine();
   const facts = queryFacts(engine);
-  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl"), { showdown_commit: engine.commit });
+  // The committed ledger is history of the Showdown pin before #1636: the live pin refuses it, so it is read at the pin it names.
+  const text = read("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl");
+  const pin = (JSON.parse(text.split("\n")[0] as string) as { header: { showdown_commit: string } }).header.showdown_commit;
+  const ledger = readAdmissionLines(text, { showdown_commit: pin });
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {
