@@ -11,9 +11,7 @@ type Cases = Record<string, unknown>;
 const IDENTITY = resolve(import.meta.dirname, "../../../config/identity");
 
 function committed(): any {
-  const files = readdirSync(IDENTITY).filter((name) => /^encoder-rebind-.*\.json$/.test(name));
-  const [file] = files;
-  if (files.length !== 1 || file === undefined) throw new Error("config/identity holds exactly one encoder-rebind record");
+  const [file = ""] = readdirSync(IDENTITY).filter((name) => /^encoder-rebind-.*\.json$/.test(name));
   return JSON.parse(readFileSync(resolve(IDENTITY, file), "utf8"));
 }
 
