@@ -1497,6 +1497,41 @@ Each arm leaves its harness `record.json` and a `loop-play.json` beside it (the 
 
 Native start-up and tear-down are inside both figures (a plan of 2,000 games is long enough). The `command` arm (`engine-arm.ts`, judge none, no routing) stays the "engine swap only" figure and is unchanged.
 
+#### The M-A result (window of 2026-12-09)
+
+**The run:**
+- `--mode idle`, 3 interleaved repeats, 2,128 games and 79,317 decisions per arm.
+- `train-v1`, full-tier ledger 65aa6f09 (fork be0cc045), one game process and one CPU policy worker per arm.
+- All 6 runs were valid. Every native game was played natively (0 ppm routed to Showdown). Each native run had 107 shadow replays with 0 divergences.
+
+| arm | decisions per host-core-hour, median (range) |
+|---|---|
+| `native-loop` | 177,031 (176,626 to 177,457) |
+| `showdown` | 179,641 (178,842 to 181,528) |
+
+The effective ratio is 0.98x (the attributed same-pool estimate is 0.99x). **On this path the native engine gives no speed-up.** The engine is not where the time goes. In native run 1 the whole process tree used 1,613 s of CPU:
+
+| role | CPU | share | per decision |
+|---|---|---|---|
+| policy worker (Python reducer, encoder, CPU forward) | 1,273 s | 79% | 16.1 ms |
+| game process (Node) | 306 s | 19% | 3.9 ms |
+| native engine server | 33 s | 2% | 0.4 ms |
+
+The Showdown arm's policy worker (1,282 s) and game process (307 s) cost the same. By Amdahl's law the engine swap alone caps the gain at about 1.2x.
+
+**A short profile of the native arm** (208 games, 7,426 decisions):
+- **Torch forward: 6.4 ms per decision.** It is compute-bound on one CPU thread; batches of 1 to 32 cost 6.4 to 7.5 ms per query, so batching on the CPU gains nothing.
+- **Reducer and encoder: about 3 ms.**
+- **IPC and serialization: about 3.3 ms.** Every query re-sends, re-validates and re-reduces the whole channel.
+- **Node, per decision: about 3.2 ms.** Hashing and canonical JSON are the largest part.
+
+**What follows:**
+- The Rust reducer and encoder alone give about 1.15x.
+- An incremental worker feed raises that to about 1.45x.
+- Only GPU-batched inference over many concurrent games removes the forward.
+
+So the throughput claim is measured on the Rust loop with GPU-batched policy (M-C), not on this TS host path. Raw numbers, commands and machine state are on Redmine #1539.
+
 ### Measuring native play with native probe routing (M-B, #1539)
 
 `throughput-bench.ts run --arm mb` is the M-A window (`--arm ma`) with one change in the native arm: the policy's candidate-feature queries are answered by the native probe through the ledger router (`--native-probe-ledger`, `docs/architecture/native-probe.md`, "Wired into native play"). Everything else is `ma`'s: the Showdown arm is interleaved on the same config, plan and pool, one game process, the harness counts the CPU of the whole tree (now including the `ninjask-probe` child), a run is void on a second attempt or a shadow difference. Arm ids: `showdown` and `native-loop-probe`; run ids `mb-sd-rN` and `mb-nat-rN`.
