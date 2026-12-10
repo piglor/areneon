@@ -169,6 +169,31 @@ a tracker that refused a line). `expected.json` is byte for byte unchanged.
 Branches no log can reach (the reducer refuses an unknown move in a request, never writes a `last_target` that names no
 position and never gives a species three types) are covered by the core's unit tests, which build the state directly.
 
+### Encoder option `candidate_features`, feature set `probe-outcome/1` (step A6; #1599)
+
+The native encoder reads the `candidate_features` of a query and places its rows in the same columns as the
+reference (`Encoder._encode_state`): the damage rows of a candidate's move parts, the threats, the speed rows (own
+columns of `mon_cat` and the mega speed of a slot), the own and foe priority rows and the `outcomes` blocks
+(`cand_cat`, `cand_num`, `thr_*`, `foe_*`). The rows are built by the TS probe service; the encoder only places them,
+and what it needs is the reference's: a Status move part needs no row, a spread move one per living foe, a
+switch-in a speed row. Every missing or duplicated row is the reference's refusal with its message and in its order.
+
+* `areneon-observe-core/src/encoder/features.rs` holds the typed rows and the pure column functions (no panic path,
+  fixed capacities of the contract: 128 rows, 512 threats, 128 speeds, 128 own and 128 foe priorities, 1024
+  outcomes), `probe.rs` the part of the encoder that reads them.
+* `areneon-observe/src/feature_rows.rs` reads the JSON in the closed shape of the contract. Any other shape (an
+  unknown field such as a `belief_threats` array, a float where an integer is, a number out of its range, an array past
+  its bound) is the CRASH refusal on both sides: the Python subset states the same guard
+  (`scripts/native_encoder_subset.py`, `feature_shape_ok`), so a refusal is not a difference.
+* A value-only query is refused under the option (the encoder fills columns from rows), as the reference does.
+  `probe-damage/1`, `/2`, `/3`, the belief set, `exact_volatiles` and `opponent_sheet` stay refused.
+* The gate (`scripts/native_encoder_features.py`, `fixtures/native-observation/encoder-view/features/`,
+  `crates/areneon-observe/tests/encoder_features.rs`) holds Rust equal to the reference, per-tensor SHA-256 and
+  whole-query digest, on every channel (no candidates, empty rows), on the pairs and choice corpora with rows
+  synthesized from each query's channel and candidates (varied and in range, a share unsupported with each closed
+  reason) and on hand-written cases for every refusal, for three option sets. The synthetic rows are not the
+  probe's answers: the gate holds the reading, not the probe.
+
 ## Assumed sets (step A4, the round machine; #1597)
 
 `areneon-observe-core::assumed` ports `buildAssumedSet` and `assumedForG` (`damage-aware-assumed-set.ts`,

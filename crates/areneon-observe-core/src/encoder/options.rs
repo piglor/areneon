@@ -1,7 +1,8 @@
 //! The encoder options (`ml/areneon_ml/model/options.py`, scope `encoder`) and the native refusal predicate.
 //!
 //! The native encoder reads the option-less configuration and the options `candidate_matchup`, `candidate_target`,
-//! `recent_history` and `history_facts` (ADR-033 steps A3b, A3c and A3d). Every other option set is refused when the encoder is built, never when
+//! `recent_history`, `history_facts` (ADR-033 steps A3b, A3c and A3d) and `candidate_features` with `probe-outcome/1`
+//! (step A6). Every other option set is refused when the encoder is built, never when
 //! a query is read, with a [`BadConfig`](super::BadConfig) whose message the Python gate states the same
 //! (`scripts/native_encoder_options.py`):
 //!
@@ -103,15 +104,21 @@ pub struct Options {
 
 impl Options {
     /// Why the native encoder refuses these options, or `None` when it takes them (no option, or only the ported
-    /// `candidate_matchup`, `candidate_target`, `recent_history` and `history_facts`).
+    /// `candidate_matchup`, `candidate_target`, `recent_history`, `history_facts` and `candidate_features` with
+    /// `probe-outcome/1`).
     #[must_use]
     pub fn refusal(&self) -> Option<&'static str> {
         if let Some(set) = &self.candidate_features {
-            return Some(match set.id {
-                FeatureSetId::DamageBelief1 => BELIEF_REFUSED,
-                FeatureSetId::Damage3 => NOT_SERVED,
-                _ => "encoder option candidate_features is not ported by the native encoder yet",
-            });
+            match set.id {
+                FeatureSetId::DamageBelief1 => return Some(BELIEF_REFUSED),
+                FeatureSetId::Damage3 => return Some(NOT_SERVED),
+                FeatureSetId::Damage1 | FeatureSetId::Damage2 => {
+                    return Some(
+                        "encoder option candidate_features is not ported by the native encoder yet",
+                    );
+                }
+                FeatureSetId::Outcome1 => {}
+            }
         }
         if self.exact_volatiles {
             return Some("encoder option exact_volatiles is not ported by the native encoder yet");
@@ -198,16 +205,19 @@ mod tests {
         );
         for id in FeatureSetId::ALL {
             let want = match id {
-                FeatureSetId::DamageBelief1 => BELIEF_REFUSED,
-                FeatureSetId::Damage3 => NOT_SERVED,
-                _ => "encoder option candidate_features is not ported by the native encoder yet",
+                FeatureSetId::DamageBelief1 => Some(BELIEF_REFUSED),
+                FeatureSetId::Damage3 => Some(NOT_SERVED),
+                FeatureSetId::Outcome1 => None,
+                _ => Some(
+                    "encoder option candidate_features is not ported by the native encoder yet",
+                ),
             };
             assert_eq!(
                 one(Options {
                     candidate_features: Some(set(id)),
                     ..d()
                 }),
-                Some(want)
+                want
             );
         }
     }
@@ -251,5 +261,16 @@ mod tests {
             ..sheet_only
         };
         assert_eq!(features_first.refusal(), Some(NOT_SERVED));
+        // A ported feature set refuses nothing by itself: the next option by name decides.
+        let outcome = Options {
+            candidate_features: Some(set(FeatureSetId::Outcome1)),
+            ..ported
+        };
+        assert_eq!(outcome.refusal(), None);
+        let outcome_then_sheet = Options {
+            candidate_features: Some(set(FeatureSetId::Outcome1)),
+            ..sheet_only
+        };
+        assert_eq!(outcome_then_sheet.refusal(), Some(SHEET_REFUSED));
     }
 }

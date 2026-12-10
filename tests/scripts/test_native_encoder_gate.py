@@ -8,14 +8,17 @@ import re
 from typing import Any
 
 from areneon_ml.model.encoder import Encoder, encoder_version
+from areneon_ml.model.features import FOE_SPREAD_TARGET_TYPES
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import read_options
 
+from scripts import native_encoder_features as features
 from scripts import native_encoder_gate as gate
 from scripts import native_encoder_subset as subset
 from scripts import native_reducer_gate as reducer_gate
-from scripts.native_encoder_options import PORTED_SETS, config_with, widths_of
-from scripts.native_encoder_subset import HARNESS_CONFIG
+from scripts.native_encoder_features import SET
+from scripts.native_encoder_options import HASH, PORTED_SETS, config_with, widths_of
+from scripts.native_encoder_subset import HARNESS_CONFIG, feature_shape_ok
 
 # The SHA-256 of expected.json as step A3a wrote it: A3b leaves the option-less rows alone.
 A3A_EXPECTED_SHA256 = "94c04cbba05bdd873be789f8ee0e9fb121008aa44f34a15cee58433dbf5f74b2"
@@ -137,3 +140,46 @@ def test_every_ported_option_set_is_a_whole_corpus_run() -> None:
         config = config_with(HARNESS_CONFIG, read_options("encoder", source))
         assert document["layout"] == widths_of(Encoder(game, config).layout)
         assert document["encoder_version"] == encoder_version(game, config)
+
+
+# ADR-033 step A6: the candidate_features gate (``features/``).
+
+
+def test_the_feature_fixtures_are_what_the_reference_gives() -> None:
+    document, files = features.build()
+    committed = gate._read(features.FEATURES_DIR / "rows.json")
+    assert committed == json.loads(json.dumps(document))
+    for stem, body in files.items():
+        assert gate._read(features.FEATURES_DIR / f"{stem}.json") == body, stem
+    assert {p.stem for p in features.FEATURES_DIR.glob("*.json")} - {"rows"} == set(files)
+    # Every query of the decision jobs has rows, and the rows are not an empty comparison.
+    for found in document["rows"].values():
+        assert all(item is not None for item in found)
+    assert sum(len(item["outcomes"]) for v in document["rows"].values() for item in v) > 1000
+
+
+def test_the_feature_case_count_is_the_rust_one() -> None:
+    test = (gate.ROOT / "crates/areneon-observe/tests/encoder_features.rs").read_text("utf-8")
+    found = re.search(r"FEATURE_CASES: usize = (\d+);", test)
+    assert found is not None
+    assert int(found.group(1)) == len(list(features.CASES_DIR.glob("*.json")))
+
+
+def test_the_foe_spread_target_types_are_the_rust_ones() -> None:
+    source = (gate.ROOT / "crates/areneon-observe-core/src/encoder/features.rs").read_text("utf-8")
+    block = re.search(r"FOE_SPREAD_TARGET_TYPES[^=]*=\s*\[(.*?)\];", source, re.S)
+    assert block is not None
+    assert set(re.findall(r'"([^"]+)"', block.group(1))) == set(FOE_SPREAD_TARGET_TYPES)
+
+
+def test_the_feature_shape_guard_is_the_closed_contract_shape() -> None:
+    ok = {"feature_set": SET, "feature_set_hash": HASH, "rows": []}
+    assert feature_shape_ok(ok)
+    assert not feature_shape_ok([])
+    assert not feature_shape_ok({**ok, "belief_threats": []})
+    assert not feature_shape_ok({**ok, "feature_set_hash": "AB"})
+    assert not feature_shape_ok({"feature_set": SET, "feature_set_hash": HASH})
+    assert not feature_shape_ok({**ok, "rows": [1]})
+    assert not feature_shape_ok({**ok, "rows": [{"kind": "x"}]})
+    assert not feature_shape_ok({**ok, "rows": [{}] * 129})
+    assert not feature_shape_ok({**ok, "speeds": "no"})
