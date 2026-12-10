@@ -1,5 +1,5 @@
 //! The history facts reader (ADR-033 section 3, step A2b): a port of `packages/public-state/src/history-facts.ts`
-//! (`history-facts/2`). One player's own channel goes in line by line; the facts the engine reads from battle history
+//! (`history-facts/3`). One player's own channel goes in line by line; the facts the engine reads from battle history
 //! that neither the public view nor the world facts track come out as the reference's JSON document.
 //!
 //! The reference is the definition; this is the third one. The names and the order of the steps follow it, a JS
@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/2";
+pub const FORMAT: &str = "history-facts/3";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -479,6 +479,10 @@ struct Occupant {
     stall_count: i64,
     stall_turn: i64,
     times_attacked: u32,
+    /// The serial of the action that dealt the latest hit (0: none) and the count before it: what a faint in that
+    /// same action leaves (`Battle.faintMessages` runs before the move adds its hits).
+    hit_action: u32,
+    hit_base: u32,
     hurt: bool,
     /// Attackers this turn: `3 * own + letter`, so that the numeric order is the reference's string order.
     attackers: FixedVec<u8, 6>,
@@ -514,6 +518,8 @@ struct RosterEntry {
     ate: bool,
     last_item: Id,
     unknown: bool,
+    /// The `times_attacked` a fainted Pokemon keeps until it is revived.
+    attacked: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -545,6 +551,8 @@ struct SlotMake {
 /// The move action being read.
 #[derive(Clone, Copy, Debug)]
 struct Action {
+    /// Which action this is (from 1), to tell the hits of one action from another's.
+    serial: u32,
     side: usize,
     /// `None` is the reference's `?`: a delayed attack whose user has left play.
     letter: Option<usize>,
@@ -599,6 +607,7 @@ pub struct HistoryReader<'a> {
     failure: Option<Refusal>,
     failed: Option<Fail>,
     next_uid: u32,
+    next_action: u32,
 }
 
 /// Why a snapshot was not written.
@@ -646,6 +655,7 @@ impl<'a> HistoryReader<'a> {
             failure: None,
             failed: None,
             next_uid: 0,
+            next_action: 1,
         })
     }
 
@@ -1092,6 +1102,10 @@ impl<'a> HistoryReader<'a> {
         let mut name = Name::new();
         name.write_str(reference.name)
             .map_err(|_| Fail::Cap(Field::Nickname))?;
+        // A revived Pokemon returns with the count it fainted with; any other Pokemon was reset when it left play.
+        let attacked = self
+            .roster_mut(reference.side, reference.name)
+            .map_or(0, |e| core::mem::take(&mut e.attacked));
         let mut occupant = Occupant {
             uid,
             name,
@@ -1099,7 +1113,9 @@ impl<'a> HistoryReader<'a> {
             move_actions: 0,
             stall_count: 0,
             stall_turn: -1,
-            times_attacked: 0,
+            times_attacked: attacked,
+            hit_action: 0,
+            hit_base: 0,
             hurt: false,
             attackers: FixedVec::new(),
             attackers_unsettled: false,
@@ -1137,6 +1153,7 @@ impl<'a> HistoryReader<'a> {
                 ate: false,
                 last_item: Id::new(),
                 unknown: false,
+                attacked: 0,
             };
             if let Some(side) = self.sides.get_mut(reference.side) {
                 side.roster.push(Field::Roster, entry)?;
@@ -1221,6 +1238,7 @@ impl<'a> HistoryReader<'a> {
             ate: false,
             last_item: Id::new(),
             unknown: true,
+            attacked: 0,
         };
         match self.roster_index(reference.side, reference.name) {
             Some(at) => {
@@ -1247,9 +1265,26 @@ impl<'a> HistoryReader<'a> {
         if !self.has_position(reference.side, letter) {
             return Err(unattributable());
         }
+        // The reset of `Battle.faintMessages` comes before the hits of the move being read, which land after it.
+        let action = self.action.map(|a| a.serial);
+        let mut kept = None;
+        if let Some(o) = self.occupant(reference.side, letter) {
+            if !o.unknown {
+                kept = Some(if action == Some(o.hit_action) {
+                    o.times_attacked.saturating_sub(o.hit_base)
+                } else {
+                    0
+                });
+            }
+        }
         self.set_active(reference.side, letter, Active::Empty);
         if let Some(side) = self.sides.get_mut(reference.side) {
             side.total_fainted += 1;
+        }
+        if let Some(kept) = kept {
+            if let Some(entry) = self.roster_mut(reference.side, reference.name) {
+                entry.attacked = kept;
+            }
         }
         Ok(())
     }
@@ -1317,7 +1352,10 @@ impl<'a> HistoryReader<'a> {
                 return Ok(());
             }
         }
+        let serial = self.next_action;
+        self.next_action += 1;
         self.action = Some(Action {
+            serial,
             side,
             letter: Some(letter),
             occupant: uid,
@@ -1418,6 +1456,10 @@ impl<'a> HistoryReader<'a> {
             if let Some(action) = self.action {
                 let seen = action.letter.map(|l| self.seen(action.side, l));
                 if let Some(o) = self.occupant_mut(side, letter) {
+                    if o.hit_action != action.serial {
+                        o.hit_action = action.serial;
+                        o.hit_base = o.times_attacked;
+                    }
                     o.times_attacked += 1;
                     match seen {
                         None => o.attackers_unsettled = true,
@@ -1567,7 +1609,10 @@ impl<'a> HistoryReader<'a> {
             Some((side, letter)) => (side, Some(letter)),
             None => (slot.source_side, None),
         };
+        let serial = self.next_action;
+        self.next_action += 1;
         self.action = Some(Action {
+            serial,
             side,
             letter,
             occupant: slot.source,
@@ -2448,6 +2493,55 @@ mod tests {
             at_one.contains("\"attackers_this_turn\":[\"opponent:a\"]"),
             "{at_one}"
         );
+    }
+
+    #[test]
+    fn a_faint_keeps_the_fatal_actions_hits_and_a_revived_pokemon_returns_with_them() {
+        let hit = ["|move|p1a: A|Tackle|p2a: B", "|-damage|p2a: B|70/100"];
+        let revive = [
+            "|upkeep",
+            "|turn|3",
+            "|-heal|p2a: B|50/100|[from] move: Revival Blessing",
+            "|switch|p2a: B|y",
+        ];
+        let kill = [
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            hit[0],
+            hit[1],
+            "|upkeep",
+            "|turn|2",
+            hit[0],
+            "|-damage|p2a: B|0 fnt",
+            "|faint|p2a: B",
+        ];
+        // the earlier hit does not survive the faint, the fatal action's own hit does
+        let mut all: std::vec::Vec<&str> = kill.to_vec();
+        all.extend_from_slice(&revive);
+        let revived = run(&all).unwrap();
+        assert!(revived.contains("\"times_attacked\":1"), "{revived}");
+        // the revived Pokemon is hit again from the kept count
+        all.extend_from_slice(&hit);
+        let again = run(&all).unwrap();
+        assert!(again.contains("\"times_attacked\":2"), "{again}");
+        // a faint from another cause keeps none
+        let residual = run(&[
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            hit[0],
+            hit[1],
+            "|upkeep",
+            "|-damage|p2a: B|0 fnt|[from] psn",
+            "|faint|p2a: B",
+            revive[0],
+            revive[1],
+            revive[2],
+            revive[3],
+        ])
+        .unwrap();
+        assert!(!residual.contains("\"times_attacked\":1"), "{residual}");
     }
 
     #[test]
