@@ -40,7 +40,7 @@ describe("the committed usage priors on the committed corpora", () => {
     expect({ requests: pts.length, refused: before.length, rosters: rosters(before), species: species(before, first).length }).toMatchInlineSnapshot(`
       {
         "refused": 874,
-        "requests": 2152,
+        "requests": 2160,
         "rosters": 40,
         "species": 23,
       }

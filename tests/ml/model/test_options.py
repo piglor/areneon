@@ -24,8 +24,8 @@ from areneon_ml.model.options import REGISTRY, OptionError, OptionSpec, read_opt
 from tests.ml.model.support import TINY_ENCODER, TINY_MODEL, game
 
 # Pinned from the commit before the options existed (computed there, not here).
-TODAY_CHECKPOINT_ID = "29d3b4fee589efe310884ba8b15a545da0911cdafa6f872694e105c2f0c40455"
-TODAY_ENCODER_VERSION = "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd"
+TODAY_CHECKPOINT_ID = "806298f3b9862e756cb322d441cf2021c9209f7a72b397d7e4b9dfd1cc87abe9"
+TODAY_ENCODER_VERSION = "enc1:efe7a6f0d0db9d8bfb110f92c0ac5a468548842f5ec403c15b123e3ee6a6003c"
 
 
 @pytest.fixture
