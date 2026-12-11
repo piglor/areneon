@@ -1558,3 +1558,39 @@ node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tm
 ```
 
 Like with like against M-A: the M-A window ran with features off, so its numbers are not the control for M-B (the policy, its id and the work per decision differ). The control is the Showdown arm of the `mb` run itself (same config with features on) and, for the router's own effect, `--arm ma` run on `CONFIG_FEATURES.json` and its checkpoints (native play with the pinned probe inline, no router): the `ma` run needs the features config and no other change, and `ma`'s `ratios` then compares the same work. `summarise` over both output directories lists `native-loop-probe` beside `native-loop` and `showdown` (it flags runs of one arm that differ in plan, config, code or mode as not comparable). A smoke run (`--repeats 1 --mode non-idle --nice 19`, `generation.games` 24, baseline games 4) needs the same: a features config, the ledger, the probe binary with its `build.json`, and a ledger that admits entities of the pool (otherwise `native probe:` shows `native` 0 and the arm measures the pinned probe). Each native run leaves `native-probe.json` beside `record.json` and the "Native probe share" table in `summarise` (native share = `native / distinct` in ppm, with the queries, ledger-routed and abstained counts and the probe's restarts); a run whose play wrote no `native probe:` line is void.
+
+### Measuring the native wave play (M-C) and profiling the phase split (#1539)
+
+`throughput-bench.ts run --arm mc` measures the native wave play (the M-C arm: native engine, native probes, native reducer and encoder, GPU-batched policy) against the Showdown baseline at 4 and 6 game processes, and sweeps the native threads. The wave launcher is any command that plays a plan and leaves an ArmReport: the `--native-wave` entry point of the play script (slice 6a) once it lands. Until then the harness is exercised with a stand-in launcher (`packages/team-dataset/test/throughput/fake-arm.ts`), and no wave run exists to measure.
+
+The launcher is the command after `--`. The harness puts the thread count where `{threads}` stands in its arguments and the report path where `{report}` stands, and gives the process `RAYON_NUM_THREADS` and `ARENEON_NATIVE_THREADS`. Its report names its stages (`ArmReport.stages`, process-milliseconds summed over its processes, sorted by name) `engine`, `probes`, `reducer_encoder`, `policy` and `sampler`; a stage under another name is listed as unmapped and counts as `other`. The record is written under the harness's arm identity `native-wave` with the parameter `native_threads`, whatever the launcher's own report names itself.
+
+The window (idle machine, the same conditions as M-A, GPU idle apart from the arm):
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts guard
+node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/mc/out --run-id mc --repeats 3 --wait-idle-minutes 10 --gpu \
+  --native-threads 1,2,3,4,5,6,7,8 --game-processes 4,6 \
+  --config CONFIG.json --run-dir RUN --preview P --battle B --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
+  --worker-python .venv/bin/python --ids-python .venv/bin/python \
+  -- WAVE_COMMAND ARGS... --native-wave --native-threads {threads} --arm-report {report}
+node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mc/out
+node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/mc/out
+```
+
+- Run ids are `mc-gp4-rN`, `mc-gp6-rN` (the Showdown baseline) and `mc-t1-rN` to `mc-t8-rN` (the sweep). Round r runs the baseline, then the sweep; round r + 1 the sweep, then the baseline, so a drift of the machine favours neither side. `--native-threads` is a list (default 1 to 8); `--game-processes` defaults to `4,6`. `--no-baseline` runs the sweep alone (then give `--pool-id` and `--pool-hash`, as for `--arm command`).
+- CPU accounting is the harness's, for every arm: the user plus system CPU of every process and every thread of the arm's tree from launch to exit. The thread that issues the GPU work is a thread of the wave host, so its CPU is in the host's figure; the roles `wave_host`, `native_server` and `policy_worker` name the processes. Nothing outside the tree (a daemon the launcher detaches) is counted, and the run is void when a process is left behind.
+- `--gpu` marks the arm as using the GPU (per-GPU-hour rate and the card's utilisation are then in the record).
+- `run --mode non-idle` is the labelled way to try the arm beside other work, never a gate value.
+
+The phase split per decision (`profile`, or `run --profile`, which defaults to `--mode non-idle` and prints the split after the runs) is microseconds of host CPU per decision, per arm (the median over its valid runs), in five phases: engine, probes, reducer and encoder, policy, sampler. For the Showdown and the native loop arms the stages are those of `play-generation.ts --profile`: `engine_step` and `legal_mask` are the engine, `features` the probes, `observation` and `policy_encode` the reducer and encoder, `policy_forward` the policy; those arms report no sampler (`n/a`). `other` is the host CPU no stage names (start-up, IPC, writers, shadow replays), so the phases and `other` add up to `total`. A second table gives the CPU per decision by role.
+
+Profiling the CURRENT native loop arm right after M-B, beside other work (a few hundred games, one repeat):
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --profile --nice 19 --out .tmp/profile/out --run-id prof \
+  ...the --arm mb flags of the section above...
+node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
+```
+
+`--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.

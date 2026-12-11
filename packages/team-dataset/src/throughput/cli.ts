@@ -2,9 +2,12 @@
 //
 //   run        measure an arm, once per repeat (the Showdown path at one or more numbers of game processes, the native loop play, both of them
 //              interleaved as the M-A comparison (`--arm ma`), the same with native probe routing in the native arm (`--arm mb`, M-B),
+//              the native wave play against the Showdown path at 4 and 6 game processes and a sweep of the native threads (`--arm mc`, M-C),
 //              or any command that leaves an ArmReport)
 //   guard      check the ADR-028 idle-machine conditions now
 //   verify     read records with the contract reader and print their hashes
+//   profile    the phase split per decision (engine, probes, reducer and encoder, policy, sampler) of records or run directories; `run --profile`
+//              measures non-idle by default and prints it after the runs
 //   summarise  the median and range per arm over records or run directories
 //   ratios     the native loop play against the Showdown loop play: the effective ratio and the attributed same-admitted-pool ratio
 //
@@ -21,7 +24,9 @@ import { UsageError } from "./errors.ts";
 import { checkStart, GIB_KIB, type Mode, ownLineage, thresholdsFor } from "./guard.ts";
 import { ConditionsNotMet, type Deps, defaultRunOptions, type RunOptions, runArm } from "./runner.ts";
 import { readLoopPlay } from "./loop-play.ts";
+import { mcArm } from "./mc-arm.ts";
 import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
+import { renderPhaseSplit } from "./phase-split.ts";
 import { computeRatios, renderRatios } from "./ratios.ts";
 import { poolOf, resolveIds, type RunCommand, showdownArm } from "./showdown-arm.ts";
 import { defaultDeps } from "./system.ts";
@@ -47,7 +52,7 @@ const FLAGS = {
   "min-mem-gib": { type: "string" }, "max-swap-growth-mib": { type: "string" }, "busy-pattern": { type: "string", multiple: true }, "no-abort": { type: "boolean" },
   "proc-interval-ms": { type: "string" }, "condition-interval-ms": { type: "string" }, "start-window-ms": { type: "string" },
   "wait-idle-minutes": { type: "string" }, "pool-id": { type: "string" }, "pool-hash": { type: "string" }, "keep-arm-output": { type: "boolean" },
-  "repo-root": { type: "string" },
+  "repo-root": { type: "string" }, profile: { type: "boolean" },
   // the command arm
   "arm-id": { type: "string" }, "arm-label": { type: "string" }, "arm-report": { type: "string" }, "arm-param": { type: "string", multiple: true }, gpu: { type: "boolean" },
   // the Showdown arm
@@ -57,6 +62,8 @@ const FLAGS = {
   nice: { type: "string" }, node: { type: "string" }, "play-script": { type: "string" },
   // the native loop arm
   "backend-ledger": { type: "string" }, "native-threads": { type: "string" }, "native-writers": { type: "string" },
+  // the M-C arm (the native wave): the baseline is the Showdown arm at --game-processes (4 and 6 by default); --native-threads is the sweep, 1 to 8 by default
+  "no-baseline": { type: "boolean" },
   // the M-B arm (native probe routing)
   "native-probe-ledger": { type: "string" }, "native-probe-admission-hash": { type: "string" }, "ninjask-probe": { type: "string" },
   "ninjask-python": { type: "string" }, "ninjask-data": { type: "string" }, "ninjask-pythonpath": { type: "string" },
@@ -65,7 +72,7 @@ type Values = ReturnType<typeof parseArgs<{ options: typeof FLAGS; allowPosition
 
 const defaultRun: RunCommand = (command, args, env) => execFileSync(command, [...args], { env: { ...process.env, ...env }, encoding: "utf8" });
 
-const USAGE = "usage: throughput-bench.ts run|guard|verify|summarise|ratios [options] (see docs/architecture/throughput.md)";
+const USAGE = "usage: throughput-bench.ts run|guard|verify|summarise|ratios|profile [options] (see docs/architecture/throughput.md)";
 
 function integer(name: string, text: string | undefined, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   if (text === undefined) return fallback;
@@ -81,7 +88,7 @@ function need(values: Values, name: keyof Values & string): string {
 }
 
 const modeOf = (values: Values): Mode => {
-  const mode = values.mode ?? "idle";
+  const mode = values.mode ?? (values.profile === true ? "non-idle" : "idle");
   if (mode !== "idle" && mode !== "non-idle") throw new UsageError("--mode must be idle or non-idle");
   return mode;
 };
@@ -150,8 +157,10 @@ function loopCommon(values: Values, repoRoot: string, makeIds: () => Ids) {
   return { common, resolved: ids ?? makeIds() };
 }
 
+const processCounts = (values: Values, fallback: string): number[] => (values["game-processes"] ?? fallback).split(",").map((text) => integer("game-processes", text.trim(), 4, 1, 64));
+
 function showdownSetup(values: Values, runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids): Setup {
-  const processes = (values["game-processes"] ?? "4").split(",").map((text) => integer("game-processes", text.trim(), 4, 1, 64));
+  const processes = processCounts(values, "4");
   const { common, resolved } = loopCommon(values, repoRoot, makeIds);
   const runs: Setup["runs"] = [];
   for (let round = 1; round <= repeats; round++) {
@@ -159,6 +168,37 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
       const id = `${runId}-gp${gameProcesses}-r${round}`;
       runs.push({ id, arm: showdownArm({ ...common, ...resolved, gameProcesses, outDir: join(outDir, id, "arm") }) });
     }
+  }
+  return { runs };
+}
+
+/**
+ * `--arm mc` (M-C): the native wave command (the positionals after `--`, with `{threads}` and `{report}` in its arguments) at each native thread count of
+ * the sweep, interleaved with the Showdown baseline at 4 and 6 game processes (`--no-baseline` leaves the baseline out). Round r runs the baseline then the
+ * sweep, round r + 1 the sweep then the baseline, so a drift of the machine does not favour one side.
+ */
+function mcSetup(values: Values, positionals: readonly string[], runId: string, repeats: number, repoRoot: string, outDir: string, makeIds: () => Ids): Setup {
+  const [command, ...args] = positionals;
+  if (command === undefined) throw new UsageError("the native wave command follows --");
+  const threads = (values["native-threads"] ?? "1,2,3,4,5,6,7,8").split(",").map((text) => integer("native-threads", text.trim(), 1, 1, 256));
+  if (new Set(threads).size !== threads.length) throw new UsageError("--native-threads names a thread count twice");
+  const baseline = values["no-baseline"] !== true;
+  const shared = baseline ? loopCommon(values, repoRoot, makeIds) : undefined;
+  const processes = baseline ? processCounts(values, "4,6") : [];
+  const pool = shared === undefined ? { poolId: values["pool-id"] ?? "unnamed", poolHash: values["pool-hash"] ?? null } : { poolId: shared.common.poolId, poolHash: shared.common.poolHash };
+  const reports = join(outDir, ".wave-reports");
+  mkdirSync(reports, { recursive: true });
+  const runs: Setup["runs"] = [];
+  for (let round = 1; round <= repeats; round++) {
+    const sd = shared === undefined ? [] : processes.map((gameProcesses) => {
+      const id = `${runId}-gp${gameProcesses}-r${round}`;
+      return { id, arm: showdownArm({ ...shared.common, ...shared.resolved, gameProcesses, outDir: join(outDir, id, "arm") }) };
+    });
+    const waves = threads.map((count) => {
+      const id = `${runId}-t${count}-r${round}`;
+      return { id, arm: mcArm({ command, args, cwd: repoRoot, threads: count, reportPath: join(reports, `${id}.json`), poolId: pool.poolId, poolHash: pool.poolHash, gpu: values.gpu === true }) };
+    });
+    runs.push(...(round % 2 === 1 ? [...sd, ...waves] : [...waves, ...sd]));
   }
   return { runs };
 }
@@ -256,7 +296,7 @@ const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
 async function run(values: Values, positionals: readonly string[], io: CliIo): Promise<number> {
   const armKind = need(values, "arm");
-  if (armKind !== "showdown" && armKind !== "command" && armKind !== "native-loop" && armKind !== "ma" && armKind !== "mb") throw new UsageError("unknown arm: it is showdown, native-loop, ma, mb or command");
+  if (armKind !== "showdown" && armKind !== "command" && armKind !== "native-loop" && armKind !== "ma" && armKind !== "mb" && armKind !== "mc") throw new UsageError("unknown arm: it is showdown, native-loop, ma, mb, mc or command");
   if (armKind !== "mb" && (values["native-probe-ledger"] !== undefined || values["native-probe-admission-hash"] !== undefined || values["ninjask-probe"] !== undefined)) throw new UsageError("--native-probe-ledger, --native-probe-admission-hash and --ninjask-probe are for --arm mb");
   const outDir = resolve(need(values, "out"));
   const mode = modeOf(values);
@@ -288,9 +328,13 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
       ? commandSetup(values, positionals, runId, repeats, repoRoot)
       : armKind === "showdown"
         ? showdownSetup(values, runId, repeats, repoRoot, outDir, makeIds)
-        : nativeSetup(values, armKind, runId, repeats, repoRoot, outDir, makeIds, runCommand ?? defaultRun);
+        : armKind === "mc"
+          ? mcSetup(values, positionals, runId, repeats, repoRoot, outDir, makeIds)
+          : nativeSetup(values, armKind, runId, repeats, repoRoot, outDir, makeIds, runCommand ?? defaultRun);
   if (existsSync(outDir) && !statSync(outDir).isDirectory()) throw new UsageError("--out is not a directory");
   const deps = (io.deps ?? ((o) => defaultDeps(o.repoRoot, o.busyPatterns)))({ repoRoot, busyPatterns });
+  // the comparison and, with --profile, the phase split of the same runs
+  const report = (records: readonly ThroughputRecord[]): string => `${renderComparison(records, sharesOf(outDir, records, io))}${values.profile === true ? `\n${renderPhaseSplit(records)}` : ""}`;
   try {
     const records: ThroughputRecord[] = [];
     let code = 0;
@@ -304,7 +348,7 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
           if (!(error instanceof ConditionsNotMet)) throw error;
           io.err(`${id}: attempt ${attempt}: ${error.message}`);
           if (attempt > (waitMinutes * 60_000) / RETRY_MS) {
-            io.out(renderComparison(records, sharesOf(outDir, records, io)));
+            io.out(report(records));
             return 3;
           }
           await deps.sleep(RETRY_MS);
@@ -319,13 +363,14 @@ async function run(values: Values, positionals: readonly string[], io: CliIo): P
       if (result.collectError !== null) io.err(`${id}: the arm's report could not be read: ${result.collectError}`);
       if (result.interrupted) {
         io.err("interrupted: the runs after it were not started");
-        io.out(renderComparison(records, sharesOf(outDir, records, io)));
+        io.out(report(records));
         return 130;
       }
     }
-    io.out(renderComparison(records, sharesOf(outDir, records, io)));
+    io.out(report(records));
     return code;
   } finally {
+    if (armKind === "mc" && values["keep-arm-output"] !== true) rmSync(join(outDir, ".wave-reports"), { recursive: true, force: true });
     // the standing of the native arms is as big as the ledger: it is the harness's scratch file, not a result
     if (armKind === "native-loop" || armKind === "ma" || armKind === "mb") rmSync(join(outDir, "native-state.json"), { force: true });
   }
@@ -383,6 +428,17 @@ function summarise(paths: readonly string[], io: CliIo): number {
   }
 }
 
+function profile(paths: readonly string[], io: CliIo): number {
+  if (paths.length === 0) throw new UsageError("profile takes record files or run directories");
+  try {
+    io.out(renderPhaseSplit(recordFiles(paths).map((file) => readThroughputRecord(JSON.parse(readFileSync(file, "utf8")) as unknown))));
+    return 0;
+  } catch (error) {
+    io.err((error as Error).message);
+    return 1;
+  }
+}
+
 function ratios(paths: readonly string[], io: CliIo): number {
   if (paths.length === 0) throw new UsageError("ratios takes record files or run directories");
   try {
@@ -410,6 +466,8 @@ export async function runThroughputCli(argv: readonly string[], io: CliIo): Prom
         return summarise(rest, io);
       case "ratios":
         return ratios(rest, io);
+      case "profile":
+        return profile(rest, io);
       case undefined:
         throw new UsageError(USAGE);
       default:
