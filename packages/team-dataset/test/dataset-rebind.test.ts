@@ -119,6 +119,29 @@ describe("the reader gate", () => {
     expect(read(join(scratch, "no-such-dir"))).toMatch(/no rebind records/);
   });
 
+  it("refuses a record whose manifests differ in more than the Showdown commit, or not in the commit at all", () => {
+    const rules = approved(body(), (r) => (r.old_version_manifest.ruleset_hash = "9".repeat(64)));
+    expect(approvedRebinds(dirWith(rules), rules.old_version_manifest, rules.new_version_manifest).reasons.join()).toMatch(/more than the Showdown commit/);
+    const same = approved(body(), (r) => (r.old_version_manifest = structuredClone(r.new_version_manifest)));
+    expect(approvedRebinds(dirWith(same), same.old_version_manifest, same.new_version_manifest).reasons.join()).toMatch(/more than the Showdown commit/);
+  });
+
+  it("refuses a record that claims less than a complete verification or other split sizes", () => {
+    const partial = approved(body(), (r) => (r.verification.splits[0].valid -= 1));
+    expect(read(dirWith(partial))).toMatch(/complete verification/);
+    const missing = approved(body(), (r) => r.verification.splits.pop());
+    expect(read(dirWith(missing))).toMatch(/complete verification|no approved rebind record names this dataset/);
+    const duplicated = approved(body(), (r) => r.verification.splits.push(structuredClone(r.verification.splits[0])));
+    expect(read(dirWith(duplicated))).toMatch(/complete verification/);
+    const uncaught = approved(body(), (r) => (r.verification.negative_control.illegal_caught = 1));
+    expect(read(dirWith(uncaught))).toMatch(/complete verification/);
+    const sizes = approved(body(), (r) => {
+      const s = r.verification.splits[0];
+      Object.assign(s, { teams: s.teams + 1, round_trip: s.teams + 1, valid: s.teams + 1, team_hash: s.teams + 1, canonical_team_hash: s.teams + 1, labels: s.teams + 1, record_set: s.teams + 1 });
+    });
+    expect(read(dirWith(sizes))).toMatch(/no approved rebind record names this dataset/);
+  });
+
   it("does not let a record relax the teams: a team the pinned engine refuses still refuses", () => {
     const record = approved(body());
     const dir = join(scratch, `bad${n++}`);
@@ -237,6 +260,12 @@ describe("the verifier", () => {
     const { old, next } = pins();
     for (const facts of [old, next]) ((facts.splits.dev ?? [])[0] as { valid: number }).valid = 0;
     expect(() => compareFacts(old, next)).toThrow(/valid holds for/);
+  });
+
+  it("fails on a team that is not canonical or not accepted by the record reader", () => {
+    const { old, next } = pins();
+    for (const facts of [old, next]) ((facts.splits.dev ?? [])[0] as { jcs: number }).jcs = 0;
+    expect(() => compareFacts(old, next)).toThrow(/canonical form/);
   });
 
   it("fails when the negative control is not fully caught or differs", () => {

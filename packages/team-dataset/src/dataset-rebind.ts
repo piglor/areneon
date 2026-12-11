@@ -81,6 +81,15 @@ export function readDatasetRebind(value: unknown): DatasetRebind {
   return value as unknown as DatasetRebind;
 }
 
+/** What the record claims must itself be complete: each split once, every check holding for every team, the control fully caught. */
+function claimsComplete(record: DatasetRebind): boolean {
+  const names = record.verification.splits.map((x) => x.split);
+  if (new Set(names).size !== names.length || !names.includes("dev") || !names.includes("validation")) return false;
+  const full = record.verification.splits.every((x) => [x.round_trip, x.valid, x.team_hash, x.canonical_team_hash, x.labels].every((n) => n === x.teams));
+  const control = record.verification.negative_control;
+  return full && control.tampered_caught === control.tampered && control.illegal_caught === control.illegal;
+}
+
 /** The verified differing teams of a record: every difference the verifier found must be declared. */
 const declaredDifferences = (record: DatasetRebind): boolean => record.verification.splits.reduce((n, s) => n + s.differing, 0) === record.verification.differences.length;
 
@@ -104,6 +113,11 @@ export function approvedRebinds(dir: string, old: VersionManifest, current: Vers
       if (jcs(record.old_version_manifest as never) !== jcs(old as never) || jcs(record.new_version_manifest as never) !== jcs(current as never)) continue;
       if (record.approval === undefined) bad("the rebind record carries no approval");
       if (record.approval?.record_sha256 !== rebindSha256(record)) bad("the rebind record's approval names other content than the record holds");
+      // Only the Showdown commit may differ between the two manifests.
+      const { showdown_commit: oldCommit, ...oldRest } = record.old_version_manifest;
+      const { showdown_commit: newCommit, ...newRest } = record.new_version_manifest;
+      if (oldCommit === newCommit || jcs(oldRest as never) !== jcs(newRest as never)) bad("the rebind record's manifests differ in more than the Showdown commit");
+      if (!claimsComplete(record)) bad("the rebind record does not claim a complete verification");
       if (!declaredDifferences(record)) bad("the rebind record does not declare every differing team");
       records.push(record);
     } catch (error) {

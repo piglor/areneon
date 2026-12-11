@@ -244,11 +244,18 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   const recomputed = hashIndex(manifest, splits);
   const hashes = generated ? recomputed : readHashIndex(readJson(dir, HASHES_FILE), recomputed);
   const verified = { manifest, manifest_hash: hashes.manifest_hash, splits, training, hashes } as VerifiedDataset;
-  if (other && !candidates.some((c) => c.dataset_id === manifest.dataset_id && c.format_id === context.format.formatId && c.dataset_hash === datasetHash(verified))) {
+  if (other && !candidates.some((c) => c.dataset_id === manifest.dataset_id && c.format_id === context.format.formatId && c.dataset_hash === datasetHash(verified) && sizesMatch(c, verified))) {
     bad("the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record names this dataset");
   }
   verifiedDatasets.add(verified);
   return verified;
+}
+
+/** The record's verified teams per split are the splits the reader read. */
+function sizesMatch(record: DatasetRebind, dataset: VerifiedDataset): boolean {
+  const held: Record<string, number> = { dev: dataset.splits.dev.length, validation: dataset.splits.validation.length, training: dataset.training?.length ?? 0 };
+  const listed = record.verification.splits;
+  return listed.length === (dataset.training === null ? 2 : 3) && listed.every((x) => held[x.split] === x.teams);
 }
 
 /** The dataset's own `reference-hashes.txt`: sorted, unique, 64-hex lines (an absent file is an empty pool). */

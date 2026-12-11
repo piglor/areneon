@@ -137,10 +137,13 @@ export function negativeControl(engine: Engine, format: ResolvedFormat, labelSet
     }
     return { ...record, paste, team_hash: teamHash(mutated), canonical_team_hash: canonicalTeamHash(mutated) };
   });
-  const caught = (records: TeamRecord[]): number => records.filter((r) => !allOk(teamFact(engine, format, labelSet, jcs(r as never)))).length;
+  // A tampered record is caught by its hashes; a self-consistent illegal one only by the validator (its hashes hold).
+  const facts = (records: TeamRecord[]): TeamFact[] => records.map((r) => teamFact(engine, format, labelSet, jcs(r as never)));
+  const tamperedCaught = facts(tampered).filter((f) => f.hashes === 0 && f.record === 0).length;
+  const illegalCaught = facts(illegal).filter((f) => f.valid === 0 && f.hashes === 1).length;
   // The sample itself must pass, or "caught" would mean nothing.
   if (!allOk(teamFact(engine, format, labelSet, sample))) bad("the negative control's sample is not clean");
-  return { tampered: tampered.length, tampered_caught: caught(tampered), illegal: illegal.length, illegal_caught: caught(illegal) };
+  return { tampered: tampered.length, tampered_caught: tamperedCaught, illegal: illegal.length, illegal_caught: illegalCaught };
 }
 
 function splitFile(dir: string, split: RebindSplit, generated: boolean): string {
@@ -240,6 +243,11 @@ export function compareFacts(old: PinFacts, next: PinFacts, options: CompareOpti
   for (const s of splits) {
     for (const key of ["round_trip", "valid", "team_hash", "canonical_team_hash", "labels"] as const) {
       if (s[key] !== s.teams && options.declareDifferences !== true) bad(`${s.split}: ${key} holds for ${s[key]} of ${s.teams} teams`);
+    }
+  }
+  for (const split of REBIND_SPLITS) {
+    for (const facts of [old.splits[split], next.splits[split]]) {
+      if (facts?.some((f) => f.jcs !== 1 || f.record !== 1) && options.declareDifferences !== true) bad(`${split}: a team is not in canonical form or is refused by the record reader`);
     }
   }
   const digest = recordHash({ dataset_hash: next.dataset_hash, new_version_manifest: next.format_manifest, splits: next.splits } as never);

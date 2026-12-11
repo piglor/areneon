@@ -114,7 +114,7 @@ jobs:
           echo "$DATASET_TARBALL_SHA256  train-v1.tar.gz" > "$dl/pinned.sha256"
           (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
           # Only train-v1/<regular file> entries: no absolute path, no "..", no link, nothing else.
-          tar -tzf "$dl/train-v1.tar.gz" | grep -Ev '^train-v1/?$|^train-v1/[A-Za-z0-9._-]+$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tzf "$dl/train-v1.tar.gz" | grep -Ev '^train-v1/?$|^train-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
           tar -tvzf "$dl/train-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
           out="$RUNNER_TEMP/dataset"
           mkdir -p "$out"
