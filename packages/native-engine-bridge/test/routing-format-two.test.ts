@@ -165,8 +165,8 @@ describe("an experiment arm at the provisional tier", () => {
 });
 
 describe("a Mega forme's entities are routed on (the Shadow Tag gap), against the committed data", () => {
-  // The engine's own form table and the full-tier ledger's routing form, both committed. The 7f8a2580 ledger (history, see below) leaves Shadow Tag
-  // unadmitted (17 exercising steps, under the threshold of 20, with no difference), as the provisional ledger had it; Shadow Tag is
+  // The engine's own form table and the full-tier ledger's routing form, both committed. The 10f88a12 ledger leaves Shadow Tag
+  // unadmitted (19 exercising steps, under the threshold of 20, with no difference), as the provisional ledger had it; Shadow Tag is
   // also taken out by hand so the gap holds whichever ledger is committed: Mega Gengar's species admitted and only its ability not,
   // so the refusal below is for the ability alone.
   // The committed form is history of the pin it was built at (7244fe8e): the live pin refuses it (see native-campaign-routing-form-commit.test.ts), so it is read here at its own.

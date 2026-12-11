@@ -1127,7 +1127,7 @@
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
   "format": "gen9championsvgc2026regmc",
-  "ninjask_commit": "5f13edfd74838af8e4afff1d0fc6095167ba49b1",
+  "ninjask_commit": "0f4530378b5c5b3df155c56979bdb5d28d4a7a7b",
   "schema_version": 1,
   "showdown_pin": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
 }

@@ -6,8 +6,8 @@ import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts"
 import { assetLocation } from "../src/native-campaign-ledger-asset.ts";
 
 // Always runs (no engine, no build, no download): the committed routing form of the full-tier native-battle ledger (ADR-031 erratum
-// E31-1, item 6) names the full ledger by the hash of its report. It is history of the pins it was built at (fork 7f8a2580, Showdown
-// 7244fe8e): the Showdown pin moved to the fork 27c735b6 and the fork gitlink to 5f13edfd (#1636) and no ledger is rebuilt there (200,000
+// E31-1, item 6) names the full ledger by the hash of its report. It is history of the pins it was built at (fork 10f88a12, Showdown
+// 7244fe8e): the Showdown pin moved to the fork 27c735b6 and the fork gitlink to 0f453037 (#1636) and no ledger is rebuilt there (200,000
 // battles are a campaign), so the reader refuses it at the live pin and no native backend is admitted from it until a new one is committed.
 // The full ledger is a Release asset: `native-campaign-ledger-asset-cli.test.ts` holds the writer, the reader and the hash check.
 const DIR = new URL("../../../config/backends/", import.meta.url);
@@ -16,11 +16,11 @@ const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report
 
 describe("the committed routing form of the full-tier native-battle ledger", () => {
   const FORM_SHOWDOWN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
-  const FORM_FORK = "7f8a2580cd3d8233d65a7d6d66f533e5f2508f16";
+  const FORM_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";
   const form = readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: FORM_SHOWDOWN });
   const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; tier: string; revoked: number; fresh: { differences: number; battles: number; first_differences: { battle_id: string }[] } };
 
-  // The form is the 200,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at fork 7f8a2580 with the learned pair
+  // The form is the 200,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at fork 10f88a12 with the learned pair
   // among the actors.
   it("is refused at the live pins: history of the fork and Showdown commits before #1636", () => {
     expect(() => readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT })).toThrow("another pinned engine");
@@ -48,8 +48,8 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     checkRouting(form, { routing_format: 2, tier: "full", experiment_arm: false });
     expect(() => checkRouting(form, { routing_format: 2, tier: "provisional", experiment_arm: true })).toThrow("tier");
     const view = routingView(form);
-    expect(view.admitted.size).toBe(1367);
-    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_687);
+    expect(view.admitted.size).toBe(1368);
+    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_390);
   });
   it("is small enough to commit: the full ledger lives in a Release asset named by the same hash", () => {
     expect(readFileSync(FORM).length).toBeLessThan(2 * 1024 * 1024);
