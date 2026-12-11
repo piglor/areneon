@@ -1874,10 +1874,7 @@ mod tests {
 
     #[test]
     fn the_shown_percentage_rounds_as_the_record_states() {
-        let hp = |p, m, r| match assumed_hp(p, m, r) {
-            Ok(n) => Some(n),
-            Err(_) => None,
-        };
+        let hp = |p, m, r| assumed_hp(p, m, r).ok();
         assert_eq!(hp(50, 101, "floor"), Some(50));
         assert_eq!(hp(50, 101, "ceil"), Some(51));
         assert_eq!(hp(50, 101, "nearest"), Some(51));
