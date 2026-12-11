@@ -1,4 +1,6 @@
-"""The ``candidate_features`` gate of the native encoder (ADR-033 step A6, ``probe-outcome/1``).
+"""The ``candidate_features`` gate of the native encoder (ADR-033 steps A6 and A5b).
+
+The feature sets are ``probe-outcome/1`` (A6) and ``probe-damage/1`` and ``/2`` (A5b).
 
 ``uv run python -m scripts.native_encoder_features`` writes ``fixtures/native-observation/
 encoder-view/features/``:
@@ -6,6 +8,9 @@ encoder-view/features/``:
 * ``rows.json``: the ``candidate_features`` of every query of the gate's decision jobs (the A1
   and A2 forms of ``a2-pairs.json`` and the golden choice corpus), as ``synthesize`` builds them
   from the query's own channel and candidates;
+* ``cases-damage/``: the hand-written cases of the two damage sets (the arrays a set does not read,
+  the arrays it lacks, a reason the set lacks, a query of another set), run under the damage sets
+  only; ``cases/`` is run under the ``probe-outcome/1`` sets only;
 * ``<set>.json`` for each set of ``FEATURE_SETS``: the set's options, ``encoder_version`` and
   column widths, and the SHA-256 of the JCS record of each query of each job (the per-tensor
   SHA-256 and the whole-query digest in one record) and of the same jobs read as ``value_only``
@@ -15,6 +20,12 @@ The jobs: every channel of every channel corpus, both seats (each decision as a 
 candidates and empty rows), the pairs and choice jobs with the rows of ``rows.json``, and the
 hand-written cases of ``features/cases/`` (rows written out in the file, for the reader's every
 branch).
+
+**The damage sets read the outcome set's rows.** ``rows.json`` holds the ``probe-outcome/1`` object
+of each query; ``for_set`` turns it into the ``probe-damage/1`` object (the rows alone) or the
+``probe-damage/2`` object (the rows and the four arrays), with the one reason those sets lack,
+``history_unknown``, replaced by ``random_effect``: the rule that decides *which* rows exist is the
+same for the three sets (the reference's), and the two sides read the same transformation.
 
 **The rows are synthetic.** The real rows are the TS probe service's answers on assumed opponent
 sets; the gate needs the encoder's reading of rows, not the probe, so ``synthesize`` places the rows
@@ -48,8 +59,14 @@ from scripts.native_encoder_subset import HARNESS_CONFIG, Mode
 
 FEATURES_DIR = gate.GATE_DIR / "features"
 CASES_DIR = FEATURES_DIR / "cases"
+DAMAGE_CASES_DIR = FEATURES_DIR / "cases-damage"
 SET = "probe-outcome/1"
+DAMAGE_1 = "probe-damage/1"
+DAMAGE_2 = "probe-damage/2"
 OUTCOME = {"candidate_features": {"feature_set": SET, "feature_set_hash": HASH}}
+DAMAGE_ONE = {"candidate_features": {"feature_set": DAMAGE_1, "feature_set_hash": HASH}}
+DAMAGE_TWO = {"candidate_features": {"feature_set": DAMAGE_2, "feature_set_hash": HASH}}
+ARRAYS = ("threats", "speeds", "own_priorities", "foe_priorities")
 # The sets of the gate: file stem, options. The lineage's combination is the second.
 FEATURE_SETS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("outcome", OUTCOME),
@@ -70,6 +87,18 @@ FEATURE_SETS: tuple[tuple[str, dict[str, Any]], ...] = (
             "recent_history": True,
             "history_facts": True,
             **OUTCOME,
+        },
+    ),
+    ("damage-1", DAMAGE_ONE),
+    ("damage-2", DAMAGE_TWO),
+    (
+        "matchup-target-recent-history-damage-2",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "recent_history": True,
+            "history_facts": True,
+            **DAMAGE_TWO,
         },
     ),
 )
@@ -287,6 +316,32 @@ def synthesize(  # noqa: PLR0912, PLR0915
     return features
 
 
+def set_of(source: dict[str, Any]) -> str:
+    """The feature set a set of the gate names."""
+    return str(source["candidate_features"]["feature_set"])
+
+
+def _without_history_unknown(row: dict[str, Any]) -> dict[str, Any]:
+    return {**row, "reason": "random_effect"} if row.get("reason") == "history_unknown" else row
+
+
+def for_set(features: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
+    """The ``candidate_features`` of a query under the feature set ``name``, from its
+    ``probe-outcome/1`` object: the same rows (and arrays) of the set, no outcomes, and no reason
+    the damage sets lack."""
+    if features is None or name == SET:
+        return features
+    names = ARRAYS if name == DAMAGE_2 else ()
+    out: dict[str, Any] = {
+        "feature_set": name,
+        "feature_set_hash": features["feature_set_hash"],
+        "rows": [_without_history_unknown(r) for r in features["rows"]],
+    }
+    for array in names:
+        out[array] = [_without_history_unknown(r) for r in features[array]]
+    return out
+
+
 def decision_queries() -> Iterator[tuple[str, str, list[dict[str, Any]]]]:
     """The decision jobs of the gate: (job key, rows key, queries): the A1 and A2 forms of the pairs
     file and each golden choice case."""
@@ -324,15 +379,16 @@ def with_rows(
     return out
 
 
-def jobs(rows: dict[str, list[dict[str, Any] | None]]) -> Iterator[gate.Job]:
-    """Every job of the feature gate: the channel corpora, the decision jobs with their rows and
-    the hand-written cases."""
+def jobs(rows: dict[str, list[dict[str, Any] | None]], name: str = SET) -> Iterator[gate.Job]:
+    """Every job of the feature gate under the feature set ``name``: the channel corpora, the
+    decision jobs with their rows and the hand-written cases of the set."""
     for key, channel, run in gate.jobs():
         if channel:
             yield key, channel, run
     for key, rows_key, queries in decision_queries():
-        yield key, False, gate._queries_run(with_rows(queries, rows[rows_key]))
-    for path in sorted(CASES_DIR.glob("*.json")):
+        found = [for_set(item, name) for item in rows[rows_key]]
+        yield key, False, gate._queries_run(with_rows(queries, found))
+    for path in sorted((CASES_DIR if name == SET else DAMAGE_CASES_DIR).glob("*.json")):
         yield (
             f"{gate.relative(path)}|q",
             False,
@@ -349,7 +405,7 @@ def feature_expected(
     encoder = Encoder(game, config)
     records: dict[str, Any] = {}
     value_only: dict[str, Any] = {}
-    for key, channel, run in jobs(rows):
+    for key, channel, run in jobs(rows, set_of(source)):
         records[key] = [[r["index"], gate._digest(r)] for r in run(encoder, Mode(digests=True))]
         if not channel:
             only = run(encoder, Mode(value_only=True, digests=True))
