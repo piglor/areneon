@@ -161,3 +161,31 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).
+
+## L5a: the wave loop as the generation's native play backend, against a fake host (#1538, #1596)
+
+The orchestration side of ADR-032 section 7, behind a small port so the real host (the PyO3 extension, the Python issuing driver, the Rust rows)
+drops in later. `packages/team-dataset/src`:
+
+- **`native-wave-host.ts`**: `WaveHost.play(request)` answers one attempt's natively routed plan entries as JSON-line events (`record` with
+  its recorded steps, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
+  existing L4 writers under the attempt machine (#531), the shadow sample and forced replay are the existing ones, and routed games stay on
+  Showdown. Records are handed on in plan order whatever order the games finished in. Fail closed (`WaveHostError`): a record or forfeit the
+  plan did not ask for, a game twice, a record of another attempt, ledger, seed or team pair, a stream without its `done` line, with a wrong
+  count or short of a game, a line after `done`, a host that dies. A game the host did not finish never becomes a record, so never an Episode.
+- **`native-wave-process.ts`**: the host as a child process; the request is one JSON line on stdin, the answer is lines on stdout, stderr goes
+  to a callback. A non-zero exit, a signal, a line that is not JSON or not an event, or a child that cannot start is a rule sentence.
+- **`native-wave-counters.ts`**: G-c (busy share and the share of wall time with fewer than a quarter of the slots live, from the host's
+  per-cycle samples) and G-d (the time the writers hold each record, per decision and as a share of the play wall time). Integers, operational,
+  outside every hash.
+- **`native-wave-budget.ts`**: `T_rust = 24 - 2 - W - ceil(1.4 R)` and the choice of R (0 to 8, default 4 without metrics) so the routed games
+  and the native waves are expected to finish together.
+- **`native-wave-parking.ts`**: a miss parks its slot for one cycle, below a live-slot threshold the half-wave blocks instead. The #1596
+  batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
+  byte-identical records and steps while the games end in different orders (negative control: the orders differ).
+- **`native-wave-eligible.ts`**: the run-level predicate (`opponent_sheet`, `probe-damage-belief/1` and any feature set the native path does not
+  serve, `sheet_regimes`, `search_labels`, a search candidate, a Team Preview solver) as rule sentences; `fixtures/native-loop/native-eligible.json`
+  holds the cases both languages must agree on.
+
+Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
+`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host commits nothing).
