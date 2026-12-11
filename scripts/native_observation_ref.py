@@ -159,5 +159,33 @@ def main(stdin: IO[str], stdout: IO[str]) -> int:
     return 0
 
 
+def serve(stdin: IO[str], stdout: IO[str]) -> int:
+    """Answer every job line of ``stdin`` in one process (``--serve``).
+
+    A sweep has thousands of jobs and importing torch costs seconds. A job's records are followed
+    by ``{"done":true}``; a job this driver cannot answer gives one ``{"error":...}`` line instead
+    (nothing of its records), and the process goes on with the next job.
+    """
+    for line in stdin:
+        if not line.strip():
+            continue
+        try:
+            records = [
+                json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+                for record in answer(json.loads(line))
+            ]
+        except (DriverError, KeyError, ValueError, OSError) as error:
+            failure = {"error": f"{type(error).__name__}: {error}"}
+            stdout.write(json.dumps(failure, ensure_ascii=False, separators=(",", ":")) + "\n")
+        else:
+            stdout.write("".join(f"{record}\n" for record in records) + '{"done":true}\n')
+        stdout.flush()
+    return 0
+
+
+def cli(argv: list[str], stdin: IO[str], stdout: IO[str]) -> int:
+    return serve(stdin, stdout) if argv == ["--serve"] else main(stdin, stdout)
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.stdin, sys.stdout))
+    sys.exit(cli(sys.argv[1:], sys.stdin, sys.stdout))
