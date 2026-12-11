@@ -160,16 +160,21 @@ pub fn read_ko_blockers(config: &Path) -> Result<(Vec<String>, Vec<String>), Str
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// Kill the child through its handle (never by pid: a recycled pid could be another process).
-/// Wake a parent blocked opening one of the probe's pipes, without ever blocking itself. A non-blocking write open succeeds exactly
-/// when a reader is waiting and fails at once otherwise.
-fn release_pending_opens(_inp: &Path, outp: &Path) {
+/// Wake a parent blocked opening one of the probe's pipes, without ever blocking itself. On the output pipe a non-blocking write open
+/// succeeds exactly when a reader is waiting and fails at once otherwise.
+fn release_pending_opens(inp: &Path, outp: &Path) {
+    // a non-blocking read open always succeeds, and it wakes a writer blocked opening the input pipe
+    let _ = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(inp);
     let _ = OpenOptions::new()
         .write(true)
         .custom_flags(O_NONBLOCK)
         .open(outp);
 }
 
+/// Kill the child through its handle (never by pid: a recycled pid could be another process).
 fn kill(child: &Mutex<Child>) {
     if let Ok(mut child) = child.lock() {
         let _ = child.kill();
@@ -259,8 +264,11 @@ impl ProbeProcess {
         let (done, waiting) = mpsc::channel::<()>();
         let (guarded_in, guarded_out, doomed, start) =
             (inp.clone(), outp.clone(), Arc::clone(&child), spec.start);
+        let expired = Arc::new(AtomicBool::new(false));
+        let lapsed = Arc::clone(&expired);
         let guard = thread::spawn(move || {
             if waiting.recv_timeout(start) == Err(mpsc::RecvTimeoutError::Timeout) {
+                lapsed.store(true, Ordering::SeqCst);
                 kill(&doomed);
                 // The parent may be blocked opening a pipe, which returns only when the other end opens; retry until it has
                 // moved on.
@@ -275,6 +283,10 @@ impl ProbeProcess {
         let _ = done.send(());
         let _ = guard.join();
         let (to, from) = opened?;
+        // the guard killed the child at the deadline and may have released the opens itself: that is not a start
+        if expired.load(Ordering::SeqCst) {
+            return Err("the native probe did not start in time".to_string());
+        }
         process.to = Some(to);
         process.from = Some(from);
         process.watch(spec.timeout);
