@@ -706,7 +706,15 @@ impl<'a> Encoder<'a> {
     /// The reference's refusal in its order, or a capacity.
     pub fn encode(&self, input: &Input<'_>, out: &mut Out<'_>) -> Res<Shape> {
         precheck(input)?;
-        if input.value_only && self.config.options.candidate_features.is_some() {
+        // `Layout.value_reads_candidates`: the sets with the four arrays put their rows on the tokens, so a value-only
+        // query is refused; `probe-damage/1` has the rows on the candidates alone, which a value-only query lacks.
+        if input.value_only
+            && self
+                .config
+                .options
+                .candidate_features
+                .is_some_and(|set| set.id.reads_arrays())
+        {
             return refuse(
                 Class::Encoding,
                 format_args!(
@@ -741,7 +749,12 @@ impl<'a> Encoder<'a> {
         }
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let asked = self.request(own, input.request)?;
-        let rows = self.feature_rows(input)?;
+        // A value-only query reads no rows (`probe-damage/1`, the one set that takes it).
+        let rows = if input.value_only {
+            None
+        } else {
+            self.feature_rows(input)?
+        };
         if input.sheet_sent {
             return refuse(
                 Class::Encoding,

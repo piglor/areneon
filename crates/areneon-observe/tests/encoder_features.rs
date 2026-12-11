@@ -341,11 +341,17 @@ fn every_feature_set_equals_the_reference_on_every_job() {
                 .into_iter()
                 .map(|m| format!("{name} value-only: {m}")),
         );
-        // A value-only query under the option is refused by the reference's message, for every query with rows.
+        // A value-only query under the option is refused by the reference's message, for every query with rows: the
+        // sets with the four arrays put rows on the tokens, `probe-damage/1` refuses the rows it carries.
+        let message = if feature_set == "probe-damage/1" {
+            "a value-only query carries no candidates, candidate_features or opponent_sheet"
+        } else {
+            "this encoder fills token or field columns from candidate_features or opponent_sheet"
+        };
         assert!(
-            jobs.iter().flat_map(|(_, got)| got).any(|r| r.jcs.contains(
-                "this encoder fills token or field columns from candidate_features or opponent_sheet"
-            )),
+            jobs.iter()
+                .flat_map(|(_, got)| got)
+                .any(|r| r.jcs.contains(message)),
             "{name}: a value-only query under candidate_features is refused"
         );
     }
