@@ -47,6 +47,11 @@ class NativeRun:
     #: The chain heads the owner journaled OUTSIDE the run (``--journaled-heads``): a JSON list of
     #: ``{seq, hash}``. A run whose log holds an owner ``clear`` cannot resume without them.
     journaled_heads: Path | None = None
+    #: The generation's native games are played by the batched wave loop (``--native-wave``,
+    #: ADR-032 section 7) and the routed Showdown processes budgeted beside it (``--native-routed``,
+    #: None: the play script's default). Operational: neither enters a hash.
+    wave: bool = False
+    routed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,8 @@ class NativeRequest:
     state_path: Path
     summary_path: Path
     routed_policy_id: str
+    wave: bool = False
+    routed: int | None = None
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

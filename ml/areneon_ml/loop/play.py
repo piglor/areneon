@@ -292,6 +292,12 @@ class NodePlayer:
                     *("--native-state", str(request.native.state_path)),
                     *("--native-summary", str(request.native.summary_path)),
                     *("--routed-policy-id", request.native.routed_policy_id),
+                    *(("--native-wave",) if request.native.wave else ()),
+                    *(
+                        ("--native-routed", str(request.native.routed))
+                        if request.native.wave and request.native.routed is not None
+                        else ()
+                    ),
                 )
             ),
             # Absent at one worker, so the default command line is the one it always was.

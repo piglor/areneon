@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
-import { nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
+import { nativeBattleBackend, nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
@@ -20,7 +20,12 @@ import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./nati
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
-import { nativeHost } from "./native-host.ts";
+import { type NativeBackend, nativeHost } from "./native-host.ts";
+import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
+import { WaveCounters } from "./native-wave-counters.ts";
+import { nativeWaveRefusals } from "./native-wave-eligible.ts";
+import { type WaveHost, waveBackend } from "./native-wave-host.ts";
+import { processWaveHost } from "./native-wave-process.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -33,6 +38,20 @@ const need = (name: string): string => {
   if (value === undefined || value === "") throw new NativeRunError(`${name} names the built native module and is not set`);
   return value;
 };
+
+/** The wave host process of the composition root: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments. */
+export function defaultWaveHost(): WaveHost {
+  const text = process.env.ARENEON_WAVE_HOST_COMMAND;
+  if (text === undefined || text === "") throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND names the wave host program and is not set");
+  let list: unknown;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    list = null;
+  }
+  if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND is a JSON list of strings: the program, then its arguments");
+  return processWaveHost({ command: list[0] as string, args: list.slice(1) as string[] });
+}
 
 /** Wall-clock seconds, the generation's event clock. */
 export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
@@ -94,8 +113,13 @@ export function probeStatsLine(route: NativeProbeRoute, rows: RowsShadowTotals =
  * (`native-probe-route.ts`: admitted queries to the native probe, everything else and every abstention to the pinned probe, so the rows are
  * the pinned-only rows), logs the share it answered (`log`, default stderr) and closes the backend, on success and on failure.
  */
-export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
-  if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch);
+export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => WaveHost; probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
+  if (context.native_wave !== undefined) {
+    const refused = nativeWaveRefusals({ config: context.config });
+    if (refused.length > 0) throw new NativeRunError(refused.join("; "));
+    if (context.native_probe !== undefined) throw new NativeRunError("the native probe router is not served on the wave path: the wave host answers its own rows");
+  }
+  if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch, undefined, ports.wave_host);
   if (ports.probe_batch !== undefined) throw new NativeRunError("the native probe router and a probe_batch of the caller are two answers to one query: give one");
   let text: string;
   try {
@@ -110,7 +134,7 @@ export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOp
   try {
     const ledger = readProbeLedger(text, context.engine, native, context.native_probe.admission_hash === undefined ? {} : { admission_hash: context.native_probe.admission_hash });
     route = nativeProbeRoute({ native, ledger });
-    return await playGeneration(context, route.probe_batch, onRows);
+    return await playGeneration(context, route.probe_batch, onRows, ports.wave_host);
   } finally {
     // The share is logged even for a failed generation, and the native child never outlives it.
     try {
@@ -121,7 +145,7 @@ export const nativeRunnerWith = (ports: { probe_batch?: NonNullable<GenerationOp
   }
 };
 
-async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void): ReturnType<NativeGenerationRunner> {
+async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
@@ -132,15 +156,32 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const standing = resumeStanding({ ...state, ledger });
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
-  const host = nativeHost({
-    engine,
-    command: nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format: config.format_id, threads: state.threads }),
-    backend_commit: backend.backend_commit,
-    format_id: config.format_id,
-    teams: context.pool.teams,
-    max_turns: config.generation.max_turns,
-  });
+  const command = (): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format: config.format_id, threads: state.threads });
+  const writers = state.writers ?? 2;
+  const wave = context.native_wave;
+  // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
+  const budget = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
+  const counters = new WaveCounters();
+  // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
+  const waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
+  let host: NativeBackend | undefined;
   try {
+    // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
+    host =
+      budget === undefined || waveHost === undefined
+        ? nativeHost({ engine, command: command(), backend_commit: backend.backend_commit, format_id: config.format_id, teams: context.pool.teams, max_turns: config.generation.max_turns })
+        : waveBackend({
+            host: waveHost,
+            engine,
+            format_id: config.format_id,
+            teams: context.pool.teams,
+            max_turns: config.generation.max_turns,
+            backend_commit: backend.backend_commit,
+            policy_id: context.policy_id,
+            threads: budget.rust,
+            forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
+            counters,
+          });
     const ran = await playNativeGeneration({
       options: {
         engine,
@@ -160,14 +201,14 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       backend: host,
       forms,
       classes,
-      writers: state.writers ?? 2,
+      writers,
       now: nowSeconds,
       last_committed: state.last_committed,
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
-    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: ran.summary };
+    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: { routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot() } } };
   } finally {
-    await host.close();
+    await (host ?? waveHost)?.close();
   }
 };
 
