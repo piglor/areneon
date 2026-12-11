@@ -1589,7 +1589,11 @@ while True:
         let dir = std::env::temp_dir().join(format!("areneon-release-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (inp, outp) = (dir.join("in"), dir.join("out"));
-        let made = Command::new("mkfifo").arg(&inp).arg(&outp).status().unwrap();
+        let made = Command::new("mkfifo")
+            .arg(&inp)
+            .arg(&outp)
+            .status()
+            .unwrap();
         assert!(made.success());
         let (opened, blocked) = mpsc::channel();
         let target = inp.clone();
@@ -1604,6 +1608,9 @@ while True:
             released = blocked.recv_timeout(Duration::from_millis(20)).is_ok();
         }
         let _ = fs::remove_dir_all(&dir);
-        assert!(released, "a blocked open of the input pipe was never released");
+        assert!(
+            released,
+            "a blocked open of the input pipe was never released"
+        );
     }
 }
