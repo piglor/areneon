@@ -35,6 +35,7 @@ pub mod public_driver;
 pub mod query_digest;
 pub mod reducer_driver;
 pub mod references;
+pub mod rows_driver;
 pub mod service;
 pub mod store;
 pub mod world_driver;
