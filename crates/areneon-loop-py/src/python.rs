@@ -25,7 +25,7 @@ fn refused(error: &SetupError) -> PyErr {
 
 /// Two half-waves over one plan on the Ninjask engine. Driven from one thread: `advance` and `apply` return at
 /// once, `wait` releases the GIL.
-#[pyclass(name = "Host", module = "areneon_loop_py")]
+#[pyclass(name = "Host", module = "areneon_loop_py", unsendable)]
 struct PyHost {
     host: Host<PortEngine>,
 }

@@ -392,35 +392,47 @@ mod tests {
             teams: vec![],
             ..setup()
         };
-        assert_eq!(no_teams.build().unwrap_err(), SetupError::NoTeams);
+        assert_eq!(
+            no_teams.build().err().expect("a setup error"),
+            SetupError::NoTeams
+        );
         let record = Setup {
             record: "full".to_owned(),
             ..setup()
         };
-        assert_eq!(record.build().unwrap_err(), SetupError::RecordMode);
+        assert_eq!(
+            record.build().err().expect("a setup error"),
+            SetupError::RecordMode
+        );
         let buckets = Setup {
             buckets: Some(vec![]),
             ..setup()
         };
-        assert_eq!(buckets.build().unwrap_err(), SetupError::Buckets);
+        assert_eq!(
+            buckets.build().err().expect("a setup error"),
+            SetupError::Buckets
+        );
         let plan = Setup {
             plan: vec![row([0, 0], [0, 5])],
             ..setup()
         };
         assert!(matches!(
-            plan.build().unwrap_err(),
+            plan.build().err().expect("a setup error"),
             SetupError::TeamIndex { .. }
         ));
         let threads = Setup {
             threads: 0,
             ..setup()
         };
-        assert_eq!(threads.build().unwrap_err(), SetupError::Threads);
+        assert_eq!(
+            threads.build().err().expect("a setup error"),
+            SetupError::Threads
+        );
     }
 
     #[test]
     fn an_unreadable_export_states_the_rule_not_the_path() {
-        let error = setup().build().unwrap_err();
+        let error = setup().build().err().expect("a setup error");
         let SetupError::Dex(why) = &error else {
             panic!("{error:?}");
         };
@@ -436,7 +448,10 @@ mod tests {
             dex_path: path.to_string_lossy().into_owned(),
             ..setup()
         };
-        assert!(matches!(bad.build().unwrap_err(), SetupError::Dex(_)));
+        assert!(matches!(
+            bad.build().err().expect("a setup error"),
+            SetupError::Dex(_)
+        ));
         std::fs::remove_file(&path).unwrap();
     }
 
