@@ -17,6 +17,17 @@
     "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
     "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
   },
+  "vocabulary": {
+    "old_hash": "5fdd31126208dbb46948ddaca14dfc9c28b70c14b147318fc6ba74e50843cab2",
+    "new_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433",
+    "old_engine_data_hash": "6f3d19f02b0e8464d813f4bbdced99c6f88140099818f5f225776ac43fa5590e",
+    "new_engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+    "differing_fields": [
+      "engine_data_hash",
+      "showdown_commit"
+    ],
+    "unchanged_hash": "378c7bded819bbb7937ff27418bb17e1ae7e12d4b1bbee93bb52c4a4e53151b6"
+  },
   "verification": {
     "splits": [
       {
