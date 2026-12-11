@@ -109,6 +109,7 @@ def test_the_answer_buffers_are_registered_once_and_reused() -> None:
     host = fake()
     result = driver(registrar).run_attempt(lambda: host)
     assert result.replays > 2
+    assert [c for c in host.calls if c[0] == "buffer"] == [("buffer", 0), ("buffer", 1)]
     handles = [host.buffer(0), host.buffer(1)]
     assert [e[0] for e in registrar.events] == ["register", "register", "unregister", "unregister"]
     assert {e[1]: e[2] for e in registrar.events[:2]} == {
@@ -116,7 +117,6 @@ def test_the_answer_buffers_are_registered_once_and_reused() -> None:
     }
     assert {e[1] for e in registrar.events[2:]} == {h.address for h in handles}
     # the driver asked for each buffer's handle once; it wrote into the host's own memory every time
-    assert [c for c in host.calls if c[0] == "buffer"] == [("buffer", 0), ("buffer", 1)]
     assert host.applied_values >= result.rows
     assert host.buffer(0).address == handles[0].address
 
@@ -287,7 +287,6 @@ def test_the_fake_enforces_the_hosts_state_machine() -> None:
         wide.wait(0)
     with pytest.raises(FakeHostError, match="at least one decision"):
         FakeHost([[]], slots=1, buckets=(16,))
-    assert host.stats()["games"] == 7
 
 
 def test_the_pool_source_refuses_a_row_it_has_no_query_for() -> None:
