@@ -455,3 +455,42 @@ def test_an_engine_data_file_without_a_pin_is_refused_not_a_key_error(
     assert main(args) != 0
     assert "showdown_commit" in capsys.readouterr().err
     assert built == []
+
+
+def test_a_native_wave_needs_the_backend_and_a_routed_count_in_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    assert main(run(config, tmp_path / "r", 1, "--native-wave")) != 0
+    assert "--native-wave" in capsys.readouterr().err
+    assert main(run(config, tmp_path / "r", 1, *with_ledger, "--native-routed", "2")) != 0
+    assert "--native-routed" in capsys.readouterr().err
+    for bad in ("9", "-1"):
+        wave = ("--native-wave", "--native-routed", bad)
+        assert main(run(config, tmp_path / "r", 1, *with_ledger, *wave)) != 0
+        assert "--native-routed" in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setattr(module, "native_wave_refusals", lambda raw: ["a rule of the predicate"])
+    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), "--native-wave")
+    assert main(args) != 0
+    assert "a rule of the predicate" in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave", "--native-routed", "2")
+    main(run(config, tmp_path / "r", 1, *wave))
+    assert len(built) == 1
