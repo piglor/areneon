@@ -7,7 +7,7 @@ name: Native seat admission
 # only with zero differences, equal counts and at least 200,000 decisions. The artifact `native-seat-admission-<ref sha short>` holds the
 # admission record (`seat-record.json`), the verify output, the inputs' identities (`RUN.json`) and SHA256SUMS; the record and the
 # routing flip are committed afterwards, by hand, never by this workflow. A run with fewer than 200,000 decisions in all is a smoke
-# run: it still must show zero differences, and its record says "not admitted". Retention 30 days. Synthetic data only.
+# run: it still must show zero differences, but its record carries `min_decisions: 1` and is not an admission (RUN.json says `full: false`). Retention 30 days. Synthetic data only.
 run-name: native seat admission @ ${{ inputs.ref }} (${{ inputs.shards }} x ${{ inputs.decisions }})
 
 on:
@@ -139,6 +139,7 @@ jobs:
         with:
           name: seat-shard-${{ matrix.shard }}
           path: shards/shard-${{ matrix.shard }}.json
+          overwrite: true
           retention-days: 7
           if-no-files-found: error
 
@@ -241,7 +242,7 @@ jobs:
             --games "$games" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" \
             --mechanics config/mechanics/gen9championsvgc2026regmc.json \
             --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl \
-            --ninjask-commit "$ninjask" --showdown-commit "$showdown" --backend-commit "$SHA" --out out/seat-record.json "${floor[@]}"
+            --ninjask-commit "$ninjask" --showdown-commit "$showdown" --backend-commit "$SHA" --out out/seat-record.json ${floor[@]+"${floor[@]}"}
           if [[ "$full" == true ]]; then
             node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit "$SHA" --probe-commit "$ninjask" --showdown-commit "$showdown" \
               --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --record out/seat-record.json | tee out/verify.txt
@@ -258,3 +259,11 @@ jobs:
           path: out
           retention-days: 30
           if-no-files-found: error
+      # A failed run keeps its record (the differences are the evidence), under a name that cannot be taken for an admission.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-seat-admission-failed-${{ github.run_id }}
+          path: out
+          retention-days: 7
+          if-no-files-found: ignore
