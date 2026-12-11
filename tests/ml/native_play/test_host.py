@@ -66,7 +66,7 @@ def sorted_records(records: Sequence[Any]) -> list[Any]:
     return sorted(records, key=lambda r: r["plan_index"])
 
 
-def test_the_driver_follows_the_two_half_wave_order() -> None:
+def test_the_driver_follows_the_two_half_wave_order(monkeypatch: pytest.MonkeyPatch) -> None:
     host = fake()
     states: list[tuple[str, str]] = []
     inf = inference()
@@ -76,7 +76,7 @@ def test_the_driver_follows_the_two_half_wave_order() -> None:
         states.append(host.states())
         return original(role, index, items)
 
-    inf.forward_rows = spy  # type: ignore[method-assign]
+    monkeypatch.setattr(inf, "forward_rows", spy)
     result = NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar()).run_attempt(
         lambda: host
     )
@@ -194,7 +194,9 @@ def test_a_failing_registration_unwinds_the_halves_already_registered() -> None:
     assert [e[0] for e in registrar.events] == ["register", "unregister"]
 
 
-def test_nonfinite_probabilities_fail_before_they_reach_the_host() -> None:
+def test_nonfinite_probabilities_fail_before_they_reach_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     inf = inference()
     original = inf.forward_rows
 
@@ -202,7 +204,7 @@ def test_nonfinite_probabilities_fail_before_they_reach_the_host() -> None:
         logits, value, probabilities = original(role, index, items)
         return logits, value, probabilities * float("nan")
 
-    inf.forward_rows = nan  # type: ignore[method-assign]
+    monkeypatch.setattr(inf, "forward_rows", nan)
     host = fake()
     with pytest.raises(AttemptFailed) as caught:
         NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar()).run_attempt(lambda: host)

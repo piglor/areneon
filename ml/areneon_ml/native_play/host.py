@@ -158,7 +158,7 @@ class CudaHostRegistrar:  # pragma: no cover (needs a CUDA device)
     device-to-host copy is a direct DMA into them."""
 
     def __init__(self) -> None:
-        self._cudart: Any = torch.cuda.cudart()
+        self._cudart: Any = torch.cuda.cudart()  # type: ignore[no-untyped-call]
 
     def register(self, address: int, nbytes: int) -> None:
         status = int(self._cudart.cudaHostRegister(address, nbytes, 0))
