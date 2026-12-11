@@ -46,7 +46,7 @@ use `fake::FakeEngine` and `fake::FakePolicy`, and `crates/areneon-loop-ninjask`
 - **Records**: `NativeGameRecord::to_json` is the shape of `native-episode.ts` (`fixtures/native-loop/fake-record.json`
   is a loop-written record; `native-loop-record.test.ts` holds its keys equal to the TypeScript type and passes it through
   the reader's shape check). `RecordMode::Null` writes no channels or request hashes (the G-a measurement). The request
-  hashes of a real game come from the channel the observation crate reads (L3).
+  hashes of a real game come from the channel the observation crate reads (L3, `seat_log`).
 - **Determinism**: a game's record is a function of its plan entry alone, so the records sorted by plan index are
   byte-identical for any slot count, half split or thread count (`tests/wave.rs`, against a sequential reference that
   shares no code with `wave.rs`).
@@ -131,6 +131,40 @@ holds the binding's methods to `EXPORTS` and keeps log, channel and candidate-te
 
 CI: the `ninjask` job runs `native-loop-py-check` (fmt, clippy `-D warnings`, the crate's tests on the real engine with the format
 export `make ninjask` wrote and two packed synthetic teams of the committed fixtures) and then builds and imports the module.
+
+## L3c: encoder rows in the wave (`encode`, ADR-032 section 5 item 4, ADR-033 sections 4 and 5.4, #1537 and #1538)
+
+A configuration whose `observer` is a `RowEncoder` (`Observer::rows`) encodes every parked policy request. Per game and
+policy seat the wave keeps a `SeatRows`: the seat's own `SeatChannel` (the validator's brand, so only a player's own
+lines) and the native reducer of `areneon-observe-core` fed incrementally, the lines past those already read. When
+`build_rows` parks a seat it takes the seat's channel from the engine (it ends in the request being answered), syncs the
+new lines, encodes the query (the seat's own team by the plan's `team_indices`, the request's candidates) with the
+`Encoder` of `areneon-observe-core` into the half-wave's `RowArena`, and records the ADR-033 section 5.4 whole-query digest
+as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder until then).
+
+- **Arena.** Allocated once per half-wave (`2 * slots` row ordinals; candidates up to the smaller of the observer's
+  `candidate_budget` and `2 * slots * widest bucket`) and never reallocated, so `Host::row_tensors` gives addresses that stay
+  valid. State tensors (`mon_cat`, `mon_num`, `field_cat`, `field_num`) have one fixed stride per row ordinal, `mon_*` padded
+  to 16 token rows with zeros; candidate tensors (`cand_cat`, `cand_tok`, `team_tok`, `pending`) are ragged, a row's
+  candidates starting at its answer offset. `RowInfo::row` (`RowRef`) says where a parked row is and how much of it is
+  written (`mon_rows`, `n_own`, `preview`); the Python side pads into its bucket rows from that. A row is cleared and
+  rewritten each time it is parked.
+- **Fail closed.** `RowEncoder::load` refuses an option set outside the native predicate (the encoder's own refusal:
+  `opponent_sheet`, `probe-damage/3`, unported options) and, for now, any `candidate_features` including
+  `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
+  here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
+  too small fails the attempt (`AttemptError::Rows`).
+- **No new native build input.** The encoder is built once and leaked (`Box::leak`; a deep copy of the reducer data's
+  vocabulary) so that per-game readers can hold it across waves; nothing in `areneon-observe*` changed.
+- **Gate** (`tests/rows_gate.rs`, `scripts/native_rows_reference.py`, in the `rust` job with the Python environment): the
+  reference encodes every channel corpus decision (both seats), the A1 and A2 pairs and the golden choice corpus with the
+  Python `Encoder`, into `$RUNNER_TEMP`, for the option-less encoder and the lineage's `candidate_matchup` +
+  `recent_history` + `history_facts`; the loop's row path (validated channel, incremental reader, arena) must give equal
+  whole-query digests, a planted flipped digest is found, and nothing is committed. `tests/rows_wave.rs` plays recorded
+  channels through the wave and the host and holds each decision's digest to the observation crates' for the same channel
+  and candidates.
+- **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
+  throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
 
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 

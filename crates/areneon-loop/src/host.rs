@@ -18,11 +18,19 @@
 //! and never reallocated, so its address is stable and the Python side can register it with the CUDA driver once
 //! (`cudaHostRegister`, ADR-032 section 3, gate G-0). The policy writes the row probabilities into it in place
 //! ([`Host::answers`]); [`Host::apply`] reads them from there. The registration itself, and the observation
-//! rows that fill the policy's input buffers, are the Python side's (the encoder crate is a later step).
+//! rows that fill the policy's input buffers, are the Python side's.
+//!
+//! **Encoder rows (step L3c).** When the configuration's observer encodes rows ([`crate::encode::RowEncoder`]),
+//! each policy seat's request is encoded where it is parked, from the seat's own validated channel and own team, into
+//! the half-wave's [`crate::encode::RowArena`]: allocated once like the answer buffer, never reallocated, its buffers'
+//! addresses given by [`Host::row_tensors`] and each parked row's place by [`RowInfo::row`]. The state tensors are
+//! indexed by the row's ordinal, the candidate tensors by the row's answer offset, so the Python side pads them into
+//! its bucket rows. The row's whole-query digest (ADR-033 section 5.4) is the decision's `tensor_sha256`.
 
 use std::fmt;
 use std::sync::Arc;
 
+use crate::encode::{RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
 use crate::plan::PlanEntry;
 use crate::policy::Policy;
@@ -32,13 +40,14 @@ use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_h
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
-pub const EXPORTS: [&str; 9] = [
+pub const EXPORTS: [&str; 10] = [
     "new",
     "advance",
     "wait",
     "rows",
     "answers",
     "buffer",
+    "row_tensors",
     "apply",
     "take_records",
     "stats",
@@ -61,6 +70,8 @@ pub enum HostError {
     Unbranded,
     /// The answer buffer cannot hold the parked rows' probabilities.
     Buffer { want: usize, capacity: usize },
+    /// The configuration encodes no rows, so there are no row buffers.
+    NoRows,
 }
 
 impl fmt::Display for HostError {
@@ -75,6 +86,7 @@ impl fmt::Display for HostError {
             Self::Buffer { want, capacity } => {
                 write!(f, "answer buffer of {capacity} values, {want} wanted")
             }
+            Self::NoRows => f.write_str("the configuration encodes no rows"),
         }
     }
 }
@@ -100,6 +112,8 @@ pub struct RowInfo {
     pub candidates: usize,
     /// Where this row's probabilities start in the answer buffer.
     pub offset: usize,
+    /// Where this row's tensors are in the row buffers, `None` when the configuration encodes no rows.
+    pub row: Option<RowRef>,
 }
 
 /// What [`Host::wait`] found.
@@ -309,6 +323,7 @@ impl<E: Engine> Host<E> {
                     request_seq: row.request_seq,
                     candidates: row.candidates.len(),
                     offset: row.offset,
+                    row: parked.row_ref(row.slot, row.seat),
                 })
             })
             .collect();
@@ -353,6 +368,20 @@ impl<E: Engine> Host<E> {
             address: buffer.as_ptr() as usize,
             capacity: buffer.len(),
         })
+    }
+
+    /// The addresses, capacities and indexing of the half-wave's row buffers. The buffers are never reallocated.
+    ///
+    /// # Errors
+    /// There is no such half-wave, it is running or retired, or the configuration encodes no rows.
+    pub fn row_tensors(&self, half: usize) -> Result<Vec<RowTensor>, HostError> {
+        let (Phase::Idle(found) | Phase::Parked(found)) = self.phase(half)? else {
+            return Err(self.state(half, "row_tensors"));
+        };
+        found
+            .arena()
+            .map(crate::encode::RowArena::tensors)
+            .ok_or(HostError::NoRows)
     }
 
     /// Draw and submit one choice per parked row from the buffer's probabilities, on the pool. Returns at

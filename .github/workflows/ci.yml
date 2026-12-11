@@ -468,7 +468,7 @@ jobs:
   # digest together, deliberately, never by following "latest"). No CUDA, torch or network crate is in the lock.
   rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CARGO_DENY_VERSION: 0.22.1
       CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
@@ -478,6 +478,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
+      # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
+      # and holds the loop's rows equal to it. Nothing the script writes is committed.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # rust-toolchain.toml
         with:
           toolchain: 1.97.1

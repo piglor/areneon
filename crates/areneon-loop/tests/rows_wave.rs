@@ -1,0 +1,567 @@
+//! The encoder rows in the wave and the host (ADR-032 step L3c): a game played over recorded player channels records,
+//! for each decision, the whole-query digest the observation crates give the same channel and candidates; the host
+//! hands out the arena's buffers and each parked row's place in them; a configuration the encoder refuses, a seat
+//! with no channel and an engine whose lines are not a player's own fail the attempt.
+#![allow(
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use areneon_loop::encode::{EncodeError, RowEncoder};
+use areneon_loop::engine::{
+    Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+};
+use areneon_loop::fake::FakeEngine;
+use areneon_loop::host::{Host, HostError, run_with_policy};
+use areneon_loop::plan::{PlanEntry, SeatKind};
+use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
+use areneon_loop::record::NativeGameRecord;
+use areneon_loop::sampler::Player;
+use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode};
+use areneon_observe::corpus::{self, Kind};
+use areneon_observe::encoder_driver::{
+    EncoderData, Mode, OwnedQuery, decision_kind, queries_records,
+};
+use areneon_observe::player_view::Regime;
+use areneon_observe_core::encoder::Config as EncoderConfig;
+use serde_json::Value;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn encoder_config() -> EncoderConfig {
+    EncoderConfig::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap()
+}
+
+/// One recorded game: both seats' own channels and own teams.
+#[derive(Clone)]
+struct Recorded {
+    lines: [Vec<String>; 2],
+    teams: [Vec<Value>; 2],
+}
+
+/// The first `count` committed battles whose seats play as themselves.
+fn recorded(count: usize) -> Vec<Recorded> {
+    let mut out = Vec::new();
+    for file in corpus::list(&root()).unwrap() {
+        if file.kind != Kind::Channels || out.len() == count {
+            continue;
+        }
+        let doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(root().join(&file.path)).unwrap())
+                .unwrap();
+        let own = |seat: &str| doc["as_player"][seat].as_str().is_none_or(|p| p == seat);
+        if !own("p1") || !own("p2") {
+            continue;
+        }
+        let seat = |s: &str| -> Vec<String> {
+            doc["channels"][s]["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let team = |s: &str| doc["teams"][s].as_array().unwrap().clone();
+        out.push(Recorded {
+            lines: [seat("p1"), seat("p2")],
+            teams: [team("p1"), team("p2")],
+        });
+    }
+    assert_eq!(out.len(), count, "the corpora hold {count} battles");
+    out
+}
+
+/// The choice every decision of the script offers: the encoder reads its shape, the engine's answer is ignored.
+fn offered(kind: &str) -> &'static str {
+    if kind == "preview" {
+        "team 1234"
+    } else {
+        "pass, pass"
+    }
+}
+
+/// An engine that replays recorded channels: a seat's request is its next decision request, whatever is chosen, and
+/// the game ends when both seats have answered every one.
+struct Script {
+    games: Arc<Vec<Recorded>>,
+    slots: Vec<Option<usize>>,
+    answered: Vec<[usize; 2]>,
+}
+
+impl Script {
+    fn new(games: &Arc<Vec<Recorded>>, slots: usize) -> Self {
+        Self {
+            games: games.clone(),
+            slots: vec![None; slots],
+            answered: vec![[0, 0]; slots],
+        }
+    }
+
+    fn game(&self, slot: Slot) -> Result<&Recorded, EngineError> {
+        self.slots
+            .get(slot)
+            .copied()
+            .flatten()
+            .and_then(|at| self.games.get(at))
+            .ok_or_else(|| EngineError(format!("no game in slot {slot}")))
+    }
+
+    /// The line index of the seat's next decision request.
+    fn next(&self, slot: Slot, seat: Player) -> Option<usize> {
+        let game = self.game(slot).ok()?;
+        game.lines[seat.index()]
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| decision_kind(line).is_some())
+            .map(|(at, _)| at)
+            .nth(self.answered[slot][seat.index()])
+    }
+}
+
+impl Engine for Script {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        for start in starts {
+            self.slots[start.slot] = Some(start.entry.index as usize % self.games.len());
+            self.answered[start.slot] = [0, 0];
+        }
+        Ok(())
+    }
+
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        let mut out = Vec::new();
+        for (slot, game) in self.slots.iter().enumerate() {
+            for seat in Player::BOTH {
+                if game.is_some() && self.next(slot, seat).is_some() {
+                    out.push((slot, seat));
+                }
+            }
+        }
+        out
+    }
+
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        which
+            .iter()
+            .map(|(slot, seat)| {
+                let at = self
+                    .next(*slot, *seat)
+                    .ok_or_else(|| EngineError("not pending".into()))?;
+                let kind = decision_kind(&self.game(*slot)?.lines[seat.index()][at]).unwrap();
+                Ok(Request {
+                    role: if kind == "preview" {
+                        Role::Preview
+                    } else {
+                        Role::Battle
+                    },
+                    request_seq: u32::try_from(self.answered[*slot][seat.index()] + 1).unwrap(),
+                    candidates: vec![Candidate {
+                        choice: offered(kind).to_owned(),
+                        pending: false,
+                    }],
+                })
+            })
+            .collect()
+    }
+
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        for (slot, seat, _) in picks {
+            self.answered[*slot][seat.index()] += 1;
+        }
+        Ok(picks.iter().map(|_| Picked { refused: None }).collect())
+    }
+
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.slots[slot]?;
+        Player::BOTH
+            .iter()
+            .all(|seat| self.next(slot, *seat).is_none())
+            .then_some(Outcome {
+                winner: None,
+                turns: 1,
+            })
+    }
+
+    /// The lines up to the seat's current request, or all of them once it has answered every one.
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        let lines = &self.game(slot)?.lines[seat.index()];
+        let upto = self.next(slot, seat).map_or(lines.len(), |at| at + 1);
+        Ok(Channel {
+            lines: lines[..upto].to_vec(),
+            request_hashes: Vec::new(),
+        })
+    }
+}
+
+fn entry(index: u32) -> Arc<PlanEntry> {
+    Arc::new(PlanEntry {
+        index,
+        seed: format!("sodium,{:032x}", u128::from(index) + 1),
+        attempt: 0,
+        ledger_hash: format!("ledger-{index}"),
+        team_indices: [2 * index as usize, 2 * index as usize + 1],
+        team_hashes: [format!("a{index}"), format!("b{index}")],
+        seats: [SeatKind::Policy, SeatKind::Policy],
+    })
+}
+
+fn pool() -> Arc<rayon::ThreadPool> {
+    Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap(),
+    )
+}
+
+fn row_encoder(games: &[Recorded]) -> RowEncoder {
+    let teams = games
+        .iter()
+        .flat_map(|g| [g.teams[0].clone(), g.teams[1].clone()])
+        .collect();
+    RowEncoder::load(&root(), encoder_config(), teams, Regime::Closed, 40_000).unwrap()
+}
+
+fn config(observer: Arc<dyn areneon_loop::policy::Observer>) -> Arc<Config> {
+    Arc::new(Config {
+        policy_id: "policy:test".to_owned(),
+        sampling: SamplingMode::Argmax,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Branded(Regime::Closed),
+        observer,
+    })
+}
+
+fn host(cfg: &Arc<Config>, games: &Arc<Vec<Recorded>>, plan: u32, slots: usize) -> Host<Script> {
+    let games = games.clone();
+    Host::new(
+        pool(),
+        cfg,
+        (0..plan).map(entry).collect(),
+        slots,
+        move |n| Script::new(&games, n),
+    )
+    .unwrap()
+}
+
+/// The digests the observation crates give each decision of `seat` (one session, the queries in order).
+fn expected(game: &Recorded, seat: Player) -> Vec<String> {
+    let data = EncoderData::load(&root(), encoder_config()).unwrap();
+    let lines = &game.lines[seat.index()];
+    let queries: Vec<OwnedQuery> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| decision_kind(line).map(|kind| (at, kind)))
+        .map(|(at, kind)| OwnedQuery {
+            player: seat.wire().to_owned(),
+            team: game.teams[seat.index()].clone(),
+            kind: kind.to_owned(),
+            log: lines[..=at].to_vec(),
+            candidates: vec![(offered(kind).to_owned(), false)],
+            features_sent: false,
+            features: None,
+            sheet_sent: false,
+        })
+        .collect();
+    let mode = Mode {
+        value_only: false,
+        query_digest: true,
+    };
+    queries_records(&data, &queries, mode)
+        .unwrap()
+        .iter()
+        .map(|record| {
+            let parsed: Value = serde_json::from_str(&record.jcs).unwrap();
+            parsed["value"]["query_sha256"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a refusal: {}", record.jcs))
+                .to_owned()
+        })
+        .collect()
+}
+
+fn recorded_digests(record: &NativeGameRecord, seat: Player) -> Vec<String> {
+    let mut mine: Vec<_> = record
+        .decisions
+        .iter()
+        .filter(|d| d.player == seat)
+        .collect();
+    mine.sort_by_key(|d| d.request_seq);
+    mine.iter().map(|d| d.tensor_sha256.clone()).collect()
+}
+
+#[test]
+fn every_decision_records_the_digest_of_its_own_channels_query() {
+    let games = Arc::new(recorded(3));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let wants: Vec<[Vec<String>; 2]> = games
+        .iter()
+        .map(|game| [expected(game, Player::P1), expected(game, Player::P2)])
+        .collect();
+    for slots in [1, 3, 8] {
+        let mut h = host(&cfg, &games, 3, slots);
+        let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+        assert_eq!(records.len(), 3, "slots {slots}");
+        for (record, wanted) in records.iter().zip(&wants) {
+            for seat in Player::BOTH {
+                let want = &wanted[seat.index()];
+                assert!(want.len() >= 2, "a game has decisions");
+                assert_eq!(
+                    &recorded_digests(record, seat),
+                    want,
+                    "slots {slots} game {} {}",
+                    record.plan_index,
+                    seat.wire()
+                );
+            }
+            // the channels are the recorded ones, validated
+            assert_eq!(
+                record.channels[0],
+                games[record.plan_index as usize].lines[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn the_host_hands_out_the_arena_and_each_parked_rows_place_in_it() {
+    let games = Arc::new(recorded(2));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let mut h = host(&cfg, &games, 2, 2);
+    let (a, b) = (h.row_tensors(0).unwrap(), h.row_tensors(1).unwrap());
+    assert_eq!(a.len(), 8);
+    assert_ne!(a[0].address, b[0].address);
+    h.advance(0).unwrap();
+    h.advance(1).unwrap();
+    let waited = h.wait(0).unwrap();
+    assert!(waited.rows > 0);
+    // the buffers did not move, and each row's place is inside them
+    assert_eq!(h.row_tensors(0).unwrap(), a);
+    let rows = h.rows(0).unwrap();
+    assert_eq!(rows.len(), waited.rows);
+    for (n, info) in rows.iter().enumerate() {
+        let row = info.row.expect("a row of the arena");
+        assert_eq!((row.candidates, row.offset), (info.candidates, info.offset));
+        assert!(row.mon_rows > 0 && row.n_own > 0 && row.ordinal == n);
+        assert!(row.preview, "the first decision is Team Preview");
+    }
+    let pending = h.wait(1).unwrap();
+    assert!(pending.rows > 0);
+    // a half-wave that is applying has no buffers to hand out
+    h.answers(0).unwrap().fill(1.0);
+    h.apply(0).unwrap();
+    assert!(matches!(
+        h.row_tensors(0),
+        Err(HostError::State {
+            call: "row_tensors",
+            ..
+        })
+    ));
+    assert_eq!(h.row_tensors(9).err(), Some(HostError::NoHalf(9)));
+}
+
+#[test]
+fn a_host_without_rows_has_no_buffers_and_its_rows_have_no_place() {
+    let games = Arc::new(recorded(1));
+    let cfg = config(Arc::new(NullObserver));
+    let mut h = host(&cfg, &games, 1, 2);
+    assert_eq!(h.row_tensors(0).err(), Some(HostError::NoRows));
+    h.advance(0).unwrap();
+    h.wait(0).unwrap();
+    assert!(h.rows(0).unwrap().iter().all(|r| r.row.is_none()));
+}
+
+#[test]
+fn the_row_encoder_is_the_observer_with_a_placeholder_digest() {
+    use areneon_loop::policy::{NULL_DIGEST, Observer};
+    let games = recorded(1);
+    let encoder = row_encoder(&games);
+    let request = Request {
+        role: Role::Battle,
+        request_seq: 1,
+        candidates: Vec::new(),
+    };
+    assert_eq!(encoder.digest(&request, Player::P1), NULL_DIGEST);
+    assert!(encoder.rows().is_some());
+    assert!(NullObserver.rows().is_none());
+    assert_eq!(encoder.candidate_budget(), 40_000);
+}
+
+#[test]
+fn a_seat_with_no_channel_fails_the_attempt() {
+    struct Silent(Script);
+    impl Engine for Silent {
+        fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+            self.0.start(starts)
+        }
+        fn pending(&self) -> Vec<(Slot, Player)> {
+            self.0.pending()
+        }
+        fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+            self.0.requests(which)
+        }
+        fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+            self.0.choose(picks)
+        }
+        fn outcome(&self, slot: Slot) -> Option<Outcome> {
+            self.0.outcome(slot)
+        }
+        fn channel(&mut self, _: Slot, _: Player) -> Result<Channel, EngineError> {
+            Ok(Channel::default())
+        }
+    }
+    let games = Arc::new(recorded(1));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let made = games.clone();
+    let mut h = Host::new(pool(), &cfg, vec![entry(0)], 1, move |n| {
+        Silent(Script::new(&made, n))
+    })
+    .unwrap();
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Reader(_)))
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().starts_with("rows: reader"));
+}
+
+/// A script whose channel runs a line past the request, or whose requests name the other kind.
+enum Fault {
+    Trailing,
+    WrongKind,
+}
+
+struct Faulty(Script, Fault);
+
+impl Engine for Faulty {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.0.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.0.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        let mut out = self.0.requests(which)?;
+        if matches!(self.1, Fault::WrongKind) {
+            for request in &mut out {
+                request.role = if request.role == Role::Preview {
+                    Role::Battle
+                } else {
+                    Role::Preview
+                };
+            }
+        }
+        Ok(out)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.0.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.0.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        let mut channel = self.0.channel(slot, seat)?;
+        if matches!(self.1, Fault::Trailing) {
+            channel.lines.push("|upkeep".into());
+        }
+        Ok(channel)
+    }
+}
+
+fn faulty_error(fault: fn() -> Fault) -> HostError {
+    let games = Arc::new(recorded(1));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let made = games.clone();
+    let mut h = Host::new(pool(), &cfg, vec![entry(0)], 1, move |n| {
+        Faulty(Script::new(&made, n), fault())
+    })
+    .unwrap();
+    run_with_policy(&mut h, &mut NullPolicy).unwrap_err()
+}
+
+#[test]
+fn a_channel_running_past_its_request_fails_the_attempt() {
+    let error = faulty_error(|| Fault::Trailing);
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Reader(_)))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_request_of_another_kind_than_the_channels_fails_the_attempt() {
+    let error = faulty_error(|| Fault::WrongKind);
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Request(_)))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn lines_that_are_not_a_players_own_fail_the_attempt() {
+    let games = recorded(1);
+    let cfg = config(Arc::new(row_encoder(&games)));
+    // the fake engine's lines are not protocol a player's channel could hold
+    let mut h = Host::new(pool(), &cfg, vec![entry(0)], 1, FakeEngine::new).unwrap();
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        matches!(error, HostError::Attempt(AttemptError::Rows(_))),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_plan_that_names_a_team_the_pool_lacks_fails_the_attempt() {
+    let games = recorded(1);
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let mut plan = entry(0);
+    Arc::get_mut(&mut plan).unwrap().team_indices = [0, 9];
+    let mut h = Host::new(pool(), &cfg, vec![plan], 1, FakeEngine::new).unwrap();
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Team(9)))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_arena_too_small_for_the_parked_rows_fails_the_attempt() {
+    let games = Arc::new(recorded(1));
+    let teams = games
+        .iter()
+        .flat_map(|g| [g.teams[0].clone(), g.teams[1].clone()])
+        .collect();
+    let small = RowEncoder::load(&root(), encoder_config(), teams, Regime::Closed, 0).unwrap();
+    let cfg = config(Arc::new(small));
+    let mut h = host(&cfg, &games, 1, 1);
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Capacity { .. }))
+        ),
+        "{error:?}"
+    );
+}
