@@ -15,6 +15,7 @@ Any workflow whose checkout names a `ref:` from its inputs is held to both.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -102,15 +103,43 @@ def composite_keys(name: str) -> list[str]:
     return [str(s["with"]["key"]) for s in steps if uses_of(s).startswith("actions/cache@")]
 
 
-def test_the_restored_keys_are_the_keys_ci_saves() -> None:
+def test_the_dataset_rebind_workflow_is_found_as_a_ref_builder() -> None:
+    assert ROOT / ".github/workflows/dataset-rebind.yml" in REF_BUILDERS
+
+
+@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+def test_a_ref_builder_reads_contents_only_and_pins_every_action(path: Path) -> None:
+    doc = load(path)
+    assert doc["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for job in doc["jobs"].values())
+    for step in steps_of(doc):
+        target = str(step.get("uses") or "")
+        if target:
+            assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}( #.*)?", target), target
+
+
+@pytest.mark.parametrize("name", ["native-module.yml", "dataset-rebind.yml"])
+def test_the_restored_keys_are_the_keys_ci_saves(name: str) -> None:
     restored = [
         str(s["with"]["key"])
-        for s in steps_of(load(ROOT / ".github/workflows/native-module.yml"))
+        for s in steps_of(load(ROOT / ".github/workflows" / name))
         if uses_of(s).startswith("actions/cache/restore@")
     ]
     pnpm = [k.replace("steps.store.", "steps.pnpm-store.") for k in composite_keys("pnpm-install")]
     showdown = [k.replace("steps.pin.", "steps.showdown-pin.") for k in composite_keys("showdown")]
     assert restored == pnpm + showdown
+
+
+def test_the_dataset_rebind_job_checks_the_release_before_it_trusts_it() -> None:
+    doc = load(ROOT / ".github/workflows/dataset-rebind.yml")
+    text = "\n".join(str(step.get("run") or "") for step in steps_of(doc))
+    # The tarball's SHA-256 and the dataset hash are checked, the listing before extraction,
+    # and the verifier runs once per pin.
+    assert "sha256sum --check" in text
+    assert "tar -tzf" in text
+    assert text.count("verify-dataset-rebind.ts facts") == 2
+    assert "verify-dataset-rebind.ts compare" in text
+    assert "--dataset-hash" in text
 
 
 GUARD = {"name": "guard", "id": "ref", "run": "gh api repos/x/commits/$sha/branches-where-head"}
