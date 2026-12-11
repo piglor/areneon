@@ -9,15 +9,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 import torch
 
-from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import gates, queries, rinv, setup
+from areneon_ml.native_play.fake_host import FakeHost, PoolQuerySource
+from areneon_ml.native_play.host import DriverError, NativeDriver
 from areneon_ml.native_play.inference import BucketedInference
 
 
@@ -42,20 +45,23 @@ def _emit(document: dict[str, Any], out: str | None) -> None:
     print(text)
 
 
+def _pool(args: argparse.Namespace, networks: Any, game: Any) -> list[EncodedQuery]:
+    """The committed and fresh queries of both roles, encoded for the networks' own encoders."""
+    views = queries.sample_views() + queries.corpus_views(args.views)
+    pool: list[EncodedQuery] = []
+    for role, net in networks.items():
+        encoder = Encoder(game, net.config.encoder)
+        pool += queries.encode_pool(
+            encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
+        )
+    return pool
+
+
 def cmd_rinv(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     inference, networks, game = _inference(args)
     startup = time.perf_counter() - start
-    views = queries.sample_views() + queries.corpus_views(args.views)
-    pool = []
-    for role, net in networks.items():
-        encoder = Encoder(game, net.config.encoder)
-        pool += [
-            q
-            for q in queries.encode_pool(
-                encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
-            )
-        ]
+    pool = _pool(args, networks, game)
     report = rinv.run_rinv(inference, pool, args.checks, args.seed)
     document = report.as_dict()
     document["report_sha256"] = report.sha256()
@@ -108,6 +114,45 @@ def cmd_gb(args: argparse.Namespace) -> int:  # pragma: no cover
     return 0
 
 
+def cmd_host_smoke(args: argparse.Namespace) -> int:
+    """The issuing driver on the fake host: two attempts must give identical records.
+
+    On a CUDA device this registers the fake host's real answer buffers with ``cudaHostRegister``
+    and replays the captured graphs; the pass criterion is the identical rerun and a passed R-inv.
+    """
+    inference, networks, game = _inference(args)
+    widest = inference.buckets[-1].max_candidates
+    pool = [q for q in _pool(args, networks, game) if q.pending.shape[0] <= widest]
+    widths = [b.max_candidates for b in inference.buckets]
+    driver = NativeDriver(inference, PoolQuerySource(pool))
+
+    def make() -> FakeHost:
+        return FakeHost.from_pool(
+            pool, args.games, args.decisions, args.slots, args.seed, buckets=widths
+        )
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            environment = driver.ensure_environment(Path(tmp), pool, args.checks, args.seed)
+        first, second = (driver.run_attempt(make) for _ in range(2))
+    except DriverError as exc:
+        _emit({"device": args.device, "failed": str(exc)}, args.out)
+        return 1
+    identical = sorted(first.records, key=lambda r: r["plan_index"]) == sorted(
+        second.records, key=lambda r: r["plan_index"]
+    )
+    document = {
+        "device": args.device,
+        "games": len(first.records),
+        "rows": first.rows,
+        "replays": first.replays,
+        "identical_rerun": identical,
+        "fingerprint": environment,
+    }
+    _emit(document, args.out)
+    return 0 if identical and len(first.records) == args.games else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="areneon_ml.native_play")
     common = argparse.ArgumentParser(add_help=False)
@@ -132,6 +177,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     g0.add_argument("--size-mb", type=int, default=256)
     g0.set_defaults(run=cmd_g0)
+    hs = sub.add_parser("host-smoke", parents=[common])
+    hs.add_argument("--views", type=int, default=None)
+    hs.add_argument("--games", type=int, default=64)
+    hs.add_argument("--decisions", type=int, default=6)
+    hs.add_argument("--slots", type=int, default=16)
+    hs.add_argument("--checks", type=int, default=2_000)
+    hs.set_defaults(run=cmd_host_smoke)
     gb = sub.add_parser("gb", parents=[common])
     gb.add_argument("--seconds", type=float, default=10.0)
     gb.set_defaults(run=cmd_gb)
