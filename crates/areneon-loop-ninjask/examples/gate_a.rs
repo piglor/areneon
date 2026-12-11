@@ -19,7 +19,6 @@ use std::time::Instant;
 
 use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
-use areneon_loop::policy_id::Bucket;
 use areneon_loop::wave::{Config, RecordMode, SamplingMode, run, run_split};
 use areneon_loop_ninjask::{IndexedEngine, NinjaskEngine};
 use ninjask::Dex;
@@ -183,16 +182,7 @@ fn the_loop(
         sampling: SamplingMode::Sample {
             truncation_min_ppm: None,
         },
-        // The default buckets plus one above them: a doubles move request can list more than 384 candidates
-        // (450 seen), which the default buckets refuse (an attempt failure).
-        buckets: DEFAULT_BUCKETS
-            .iter()
-            .copied()
-            .chain([Bucket {
-                max_candidates: 1024,
-                rows: 128,
-            }])
-            .collect(),
+        buckets: DEFAULT_BUCKETS.to_vec(),
         record: RecordMode::Null,
         observer: Arc::new(NullObserver),
     });

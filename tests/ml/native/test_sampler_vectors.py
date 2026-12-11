@@ -12,7 +12,7 @@ from areneon_ml.worker import sampler
 from tests.ml.native import make_sampler_vectors as vectors
 from tests.ml.native.sampler_reference import draw_u, f32_from_bits
 
-ADR_VECTOR = "policy:09f04d0dd6a87288b84efdcddd3fb0e2402b24eb7d3c9dcc71244288afad1a92"
+ADR_VECTOR = "policy:ad6d6706fe4b94540e8d5c24fb4b53b9e5ca5b97d71983e3b6f25bdae98a660f"
 H = "a" * 64
 
 

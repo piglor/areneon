@@ -14,8 +14,12 @@ from typing import Any
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
-DEFAULT_CANDIDATE_BUCKETS: tuple[int, ...] = (16, 32, 64, 128, 384)
+# ADR-032 erratum A1 (E4, #1602): 1024 covers a doubles request above 384 candidates (450 seen;
+# at most 26 choices per slot, 676 joint). The widest bucket has 128 rows: a quarter of the others'.
+DEFAULT_CANDIDATE_BUCKETS: tuple[int, ...] = (16, 32, 64, 128, 384, 1024)
 DEFAULT_ROWS = 512
+WIDE_ROWS = 128
+WIDE_FROM = 1024  # widths from here have WIDE_ROWS rows unless the row count is given
 PRECISION = "float32"
 
 
@@ -33,14 +37,20 @@ class Bucket:
 
 
 def make_buckets(
-    widths: Sequence[int] = DEFAULT_CANDIDATE_BUCKETS, rows: int = DEFAULT_ROWS
+    widths: Sequence[int] = DEFAULT_CANDIDATE_BUCKETS, rows: int | None = None
 ) -> tuple[Bucket, ...]:
-    """The bucket set: ascending distinct widths, each with ``rows`` rows."""
-    if not widths or rows < 1:
+    """The bucket set: ascending distinct widths, each with ``rows`` rows.
+
+    Without ``rows`` the defaults apply: 512 rows, and 128 for a width of 1024 or more.
+    """
+    if not widths or (rows is not None and rows < 1):
         raise BucketError("a bucket set needs at least one width and one row")
     if any(w < 1 for w in widths) or list(widths) != sorted(set(widths)):
         raise BucketError("bucket widths must be positive, ascending and distinct")
-    return tuple(Bucket(w, rows) for w in widths)
+    return tuple(
+        Bucket(w, rows if rows is not None else WIDE_ROWS if w >= WIDE_FROM else DEFAULT_ROWS)
+        for w in widths
+    )
 
 
 def bucket_index(count: int, buckets: Sequence[Bucket]) -> int:

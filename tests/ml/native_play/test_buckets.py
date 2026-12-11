@@ -17,9 +17,10 @@ from areneon_ml.native_play.buckets import (
 
 def test_the_default_buckets_are_the_adr_s_with_512_rows() -> None:
     buckets = make_buckets()
-    assert [b.max_candidates for b in buckets] == [16, 32, 64, 128, 384]
-    assert {b.rows for b in buckets} == {512}
-    assert DEFAULT_CANDIDATE_BUCKETS == (16, 32, 64, 128, 384)
+    assert [b.max_candidates for b in buckets] == [16, 32, 64, 128, 384, 1024]
+    assert [b.rows for b in buckets] == [512, 512, 512, 512, 512, 128]
+    assert DEFAULT_CANDIDATE_BUCKETS == (16, 32, 64, 128, 384, 1024)
+    assert {b.rows for b in make_buckets(rows=256)} == {256}  # an explicit row count is uniform
 
 
 @pytest.mark.parametrize(
@@ -32,15 +33,33 @@ def test_an_invalid_bucket_set_is_refused(widths: tuple[int, ...], rows: int) ->
 
 @pytest.mark.parametrize(
     ("count", "index"),
-    [(1, 0), (16, 0), (17, 1), (64, 2), (65, 3), (128, 3), (129, 4), (360, 4), (384, 4)],
+    [
+        (1, 0),
+        (16, 0),
+        (17, 1),
+        (64, 2),
+        (65, 3),
+        (128, 3),
+        (129, 4),
+        (360, 4),
+        (384, 4),
+        (385, 5),
+        (450, 5),
+    ],
 )
 def test_a_count_takes_the_smallest_bucket_that_holds_it(count: int, index: int) -> None:
     assert bucket_index(count, make_buckets()) == index
 
 
+def test_a_doubles_request_above_384_candidates_has_a_bucket() -> None:
+    # ADR-032 erratum A1 (E4, #1602): 450 candidates were observed in a doubles move request.
+    assert bucket_index(450, make_buckets()) == 5
+    assert bucket_index(1024, make_buckets()) == 5
+
+
 def test_a_count_past_the_last_bucket_fits_none() -> None:
-    with pytest.raises(BucketError, match="385 candidates"):
-        bucket_index(385, make_buckets())
+    with pytest.raises(BucketError, match="1025 candidates"):
+        bucket_index(1025, make_buckets())
 
 
 def test_the_plan_groups_by_role_and_bucket_keeps_order_and_cuts_at_the_rows() -> None:

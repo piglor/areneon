@@ -10,7 +10,7 @@ interface Vectors {
   policy_ids: { preview: string; battle: string; features?: string; temperature_ppm?: number; truncation?: { kind: "threshold"; min_ppm: number }; inference: NativeWaveInference; id: string }[];
 }
 const vectors = JSON.parse(readFileSync(new URL("../../../fixtures/native-loop/sampler-vectors.json", import.meta.url), "utf8")) as Vectors;
-const ADR_VECTOR = "policy:09f04d0dd6a87288b84efdcddd3fb0e2402b24eb7d3c9dcc71244288afad1a92";
+const ADR_VECTOR = "policy:ad6d6706fe4b94540e8d5c24fb4b53b9e5ca5b97d71983e3b6f25bdae98a660f";
 const H = "a".repeat(64);
 
 describe("sampleU against Python hashlib", () => {
