@@ -693,6 +693,11 @@ def text(record: dict[str, Any]) -> str:
     return json.dumps(record, indent=2) + "\n"
 
 
+def unapproved(record: dict[str, Any]) -> dict[str, Any]:
+    """The record without its approval: what ``record_sha256`` hashes and the verifier compares."""
+    return {k: v for k, v in record.items() if k != "approval"}
+
+
 def undeclared(record: dict[str, Any], fresh: dict[str, Any]) -> list[str]:
     """How the committed ``record`` differs from a fresh verification (its approval aside):
     the declared differing records are the measured ones, exactly (c of the module doc)."""
@@ -708,8 +713,7 @@ def undeclared(record: dict[str, Any], fresh: dict[str, Any]) -> list[str]:
         for r in sorted(declared.keys() & measured.keys())
         if declared[r] != measured[r]
     ]
-    shown = {k: v for k, v in record.items() if k != "approval"}
-    if not found and shown != fresh:
+    if not found and unapproved(record) != unapproved(fresh):
         found.append("the record is not what a fresh verification gives")
     return found
 
@@ -719,7 +723,11 @@ def main(argv: list[str]) -> int:
     path = record_path(record)
     if "--write" in argv:
         IDENTITY_DIR.mkdir(parents=True, exist_ok=True)
-        path.write_text(text(record), encoding="utf-8")  # no approval: it binds this content
+        # An existing approval survives only for unchanged content (it binds that content).
+        kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if "approval" in kept and unapproved(kept) == unapproved(record):
+            record = {**unapproved(record), "approval": kept["approval"]}
+        path.write_text(text(record), encoding="utf-8")
         SUPERSEDED_FILE.write_text(json.dumps(superseded(), indent=2) + "\n", encoding="utf-8")
     else:
         if not path.exists():

@@ -114,6 +114,27 @@ def test_the_committed_record_and_the_history_list_are_what_the_verifier_writes(
     )
 
 
+def test_write_keeps_an_approval_only_for_unchanged_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = verify.unapproved(committed())
+    approval = {"journal": 7, "record_sha256": "0" * 64}
+    monkeypatch.setattr(verify, "IDENTITY_DIR", tmp_path)
+    monkeypatch.setattr(verify, "SUPERSEDED_FILE", tmp_path / "superseded-records.json")
+    monkeypatch.setattr(verify, "build", lambda: copy.deepcopy(record))
+    assert verify.main(["--write"]) == 0
+    (written,) = sorted(tmp_path.glob("encoder-rebind-*.json"))
+    written.write_text(json.dumps({**record, "approval": approval}), encoding="utf-8")
+    assert verify.main([]) == 0  # the approval is not compared
+    assert verify.main(["--write"]) == 0
+    assert json.loads(written.read_text("utf-8")) == {**record, "approval": approval}
+    changed = copy.deepcopy(record)
+    changed["verification"]["records"] += 1
+    monkeypatch.setattr(verify, "build", lambda: changed)
+    assert verify.main(["--write"]) == 0
+    assert "approval" not in json.loads(written.read_text("utf-8"))
+
+
 def test_a_quick_build_has_the_record_s_shape() -> None:
     built = verify.build(["harness"], limit=1)
     shown = built["verification"]

@@ -12,7 +12,10 @@ const IDENTITY = resolve(import.meta.dirname, "../../../config/identity");
 
 function committed(): any {
   const [file = ""] = readdirSync(IDENTITY).filter((name) => /^encoder-rebind-.*\.json$/.test(name));
-  return JSON.parse(readFileSync(resolve(IDENTITY, file), "utf8"));
+  const record = JSON.parse(readFileSync(resolve(IDENTITY, file), "utf8"));
+  // The samples are fixed contract samples: only the approved sample carries an approval, so the record's own never moves them.
+  delete record.approval;
+  return record;
 }
 
 function mutated(change: (copy: any) => void): Record<string, unknown> {
