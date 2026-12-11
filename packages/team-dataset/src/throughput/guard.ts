@@ -2,6 +2,10 @@
 // idle: load average at most 1.0 before the start, no other run, training, evaluation or benchmark, MemAvailable at least 8 GiB at the
 // start and at least 4 GiB throughout, no growth of swap in use, readings every minute. A run that breaks an enforced condition is void.
 //
+// The GPU condition (#1539): this machine is WSL2 and its only GPU drives the owner's display, so memory held outside WSL is a baseline
+// and is allowed (no memory ceiling). The GPU counts as idle when no process inside WSL holds it (`nvidia-smi --query-compute-apps` lists
+// none; an unreadable answer fails closed) and its utilisation is at most `max_gpu_util_pct`. Every sample records the utilisation and memory seen.
+//
 // The conditions are pure functions of one machine sample (`checkStart`, `checkRun`); the thresholds say what is enforced, so a labelled
 // non-idle run (a relative measurement beside other work) enforces only the memory floors and records the rest.
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
@@ -27,7 +31,7 @@ export function thresholdsFor(mode: Mode, overrides: Partial<Thresholds> = {}): 
   const memory = { min_mem_available_start_kib: 8 * GIB_KIB, min_mem_available_run_kib: 4 * GIB_KIB };
   const base: Thresholds =
     mode === "idle"
-      ? { max_load1_centi: 100, max_cpu_busy_ppm: 70_000, ...memory, max_swap_growth_kib: 0, forbid_other_runs: true, require_idle_gpu: true, max_gpu_util_pct: 5, max_gpu_mem_used_mib: 2000 }
+      ? { max_load1_centi: 100, max_cpu_busy_ppm: 70_000, ...memory, max_swap_growth_kib: 0, forbid_other_runs: true, require_idle_gpu: true, max_gpu_util_pct: 5, max_gpu_mem_used_mib: NOT_ENFORCED }
       : { max_load1_centi: NOT_ENFORCED, max_cpu_busy_ppm: 1_000_000, ...memory, max_swap_growth_kib: NOT_ENFORCED, forbid_other_runs: false, require_idle_gpu: false, max_gpu_util_pct: 100, max_gpu_mem_used_mib: NOT_ENFORCED };
   return { ...base, ...overrides };
 }
@@ -38,13 +42,18 @@ export interface StartFailure {
 }
 
 /** The conditions that must hold before the arm starts; every failure, not just the first. `others` are the commands of other runs found on the machine. */
-export function checkStart(sample: Sample, others: readonly string[], thresholds: Thresholds): StartFailure[] {
+export function checkStart(sample: Sample, others: readonly string[], thresholds: Thresholds, gpuApps: number | null = 0): StartFailure[] {
   const failures: StartFailure[] = [];
   const fail = (code: StartFailure["code"], detail: string): number => failures.push({ code, detail });
   if (sample.load1_centi > thresholds.max_load1_centi) fail("load", `the 1-minute load average is ${sample.load1_centi / 100}, above ${thresholds.max_load1_centi / 100}`);
   if (sample.cpu_busy_ppm !== null && sample.cpu_busy_ppm > thresholds.max_cpu_busy_ppm) fail("cpu_busy", `the CPU is ${sample.cpu_busy_ppm / 10_000}% busy, above ${thresholds.max_cpu_busy_ppm / 10_000}%`);
   if (sample.mem_available_kib < thresholds.min_mem_available_start_kib) fail("memory_start", `MemAvailable is ${(sample.mem_available_kib / GIB_KIB).toFixed(1)} GiB, below ${(thresholds.min_mem_available_start_kib / GIB_KIB).toFixed(1)} GiB`);
   if (thresholds.forbid_other_runs) for (const command of others) fail("other_run", `another run is going: ${command}`);
+  // `gpuApps`: the compute processes nvidia-smi lists (null: its answer could not be read). Without a card there is nothing to hold.
+  if (thresholds.require_idle_gpu && sample.gpu_util_pct !== null) {
+    if (gpuApps === null) fail("gpu_busy", "the GPU's compute processes could not be read");
+    else if (gpuApps > 0) fail("gpu_busy", `${gpuApps} process(es) hold the GPU inside WSL`);
+  }
   if (thresholds.require_idle_gpu && ((sample.gpu_util_pct ?? 0) > thresholds.max_gpu_util_pct || (sample.gpu_mem_used_mib ?? 0) > thresholds.max_gpu_mem_used_mib)) {
     fail("gpu_busy", `the GPU is in use (${sample.gpu_util_pct}% utilised, ${sample.gpu_mem_used_mib} MiB)`);
   }

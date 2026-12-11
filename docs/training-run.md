@@ -1216,6 +1216,9 @@ game-process figures are wall time of code that does not wait, which is its CPU 
 - 1-minute load average at most 1.0 before the start; no other run, training, evaluation or benchmark
   process during the measurement.
 - `MemAvailable` at least 8 GiB at the start and at least 4 GiB throughout; no growth of swap in use.
+- GPU, where there is a card: no process inside WSL holds it (`nvidia-smi --query-compute-apps` empty) and utilisation at most
+  5% at the start. GPU memory held outside WSL (the Windows display on a WSL2 machine) is a baseline and is allowed (#1539);
+  the record carries the memory (MiB) and utilisation (%) the guard saw.
 - `uptime` and `/proc/meminfo` sampled every minute and journaled with the result.
 - The throughput harness (`packages/team-dataset/scripts/throughput-bench.ts`, `docs/architecture/throughput.md`) enforces
   these before it starts a run (`--mode idle`), samples them every minute during it and voids a run that breaks one.
