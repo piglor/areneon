@@ -53,16 +53,16 @@ def runner(**views: sw.RunResult) -> Fake:
         if name == "fresh":
             play(argv)
             return sw.RunResult(0, "")
-        return views.get(name.replace("-", "_"), sw.RunResult(0, GOOD))
+        return views.get(name.partition(".")[0].replace("-", "_"), sw.RunResult(0, GOOD))
 
     run.calls = calls  # type: ignore[attr-defined]
     return run
 
 
 def sweep(out: str, run: Fake, *extra: str, clock: Callable[[], float] = lambda: 1000.0) -> int:
-    return sw.main(
-        ["light", "--commit", COMMIT, "--out", out, *extra, "--started", "1000"], run, clock
-    )
+    battles = [] if "--battles" in extra else ["--battles", "2"]
+    argv = ["light", "--commit", COMMIT, "--out", out, *battles, *extra, "--started", "1000"]
+    return sw.main(argv, run, clock)
 
 
 def report(out: str) -> dict[str, object]:
@@ -92,22 +92,25 @@ def test_the_modes_are_the_budgets_of_the_adr() -> None:
 
 def test_a_view_with_a_rust_twin_is_compared_with_it_and_the_others_with_themselves() -> None:
     assert sw.view_argv("bin", "reducer", ".tmp/f")[-1] == "--rust"
-    assert sw.view_argv("bin", "rows", ".tmp/f") == [
+    assert sw.view_argv("bin", "encoder", ".tmp/f") == [
         "bin",
         "self-run",
         "--all",
         "--views",
-        "rows",
+        "encoder",
         "--fresh",
         ".tmp/f",
     ]
+    assert sw.view_argv("bin", "rows.2", ".tmp/f")[-2:] == ["--shard", "1/3"]
+    assert [task for task, _ in sw.tasks()].count("rows.3") == 1
+    assert "rows" not in [task for task, _ in sw.tasks()]
 
 
 def test_a_clean_sweep_passes_and_writes_no_artifact(out: str) -> None:
     assert sweep(out, runner()) == sw.EXIT_PASSED
     document = report(out)
     assert document["verdict"] == "passed"
-    assert set(document["views"]) == set(sw.VIEWS)  # type: ignore[call-overload]
+    assert set(document["views"]) == {task for task, _ in sw.tasks()}  # type: ignore[call-overload]
     assert recipes(out) == []
 
 
@@ -141,7 +144,7 @@ def test_a_difference_on_a_committed_file_is_red_without_a_recipe(out: str) -> N
 
 def test_a_view_that_failed_to_run_is_red_even_when_it_names_no_job(out: str) -> None:
     assert sweep(out, runner(rows=sw.RunResult(2, "usage"))) == sw.EXIT_FAILED
-    assert report(out)["differing"] == [{"view": "rows", "file": "(exit 2, see the log)"}]
+    assert report(out)["differing"] == [{"view": "rows", "file": "(exit 2, see the log)"}] * 3
 
 
 def test_a_fresh_battle_that_did_not_finish_is_red_and_leaves_its_recipe(out: str) -> None:

@@ -43,6 +43,8 @@ BIN = "target/release/bit-equality"
 VIEWS = ("reducer", "rows", "assumed-sets", "public", "world-facts", "history-facts", "encoder")
 # The views whose Rust twin exists: compared with it. One line moves when a component lands.
 PORTED = frozenset({"reducer", "public", "world-facts", "history-facts"})
+# The views split over several processes: the feature builders of `rows` are the long pole.
+SHARDS = {"rows": 3}
 
 
 @dataclass(frozen=True)
@@ -101,8 +103,20 @@ def run_command(
     return RunResult(code, log.read_text(encoding="utf-8", errors="replace"), over)
 
 
-def view_argv(binary: str, view: str, fresh: str) -> list[str]:
+def tasks() -> list[tuple[str, str]]:
+    """(task name, view): a sharded view is several tasks, `rows.1` to `rows.3`."""
+    found: list[tuple[str, str]] = []
+    for view in VIEWS:
+        count = SHARDS.get(view, 1)
+        found += [(f"{view}.{k + 1}" if count > 1 else view, view) for k in range(count)]
+    return found
+
+
+def view_argv(binary: str, task: str, fresh: str) -> list[str]:
+    view, _, number = task.partition(".")
     argv = [binary, "self-run", "--all", "--views", view, "--fresh", fresh]
+    if number:
+        argv += ["--shard", f"{int(number) - 1}/{SHARDS[view]}"]
     return [*argv, "--rust"] if view in PORTED else argv
 
 
@@ -227,13 +241,14 @@ def compare_views(plan: Plan, report: Report, runner: Runner, left: Callable[[],
     """Every view in parallel; a view that differs, fails or is over budget goes in the report."""
     with ThreadPoolExecutor(max_workers=max(plan.jobs, 1)) as pool:
         futures = {
-            view: pool.submit(runner, view, view_argv(BIN, view, plan.fresh), left())
-            for view in VIEWS
+            task: pool.submit(runner, task, view_argv(BIN, task, plan.fresh), left())
+            for task, _ in tasks()
         }
-        results = {view: future.result() for view, future in futures.items()}
-    for view, result in results.items():
+        results = {task: future.result() for task, future in futures.items()}
+    for task, result in results.items():
+        view = task.partition(".")[0]
         equal, bad, unported = counts(result.output)
-        report.views[view] = {
+        report.views[task] = {
             "exit": result.code,
             "equal": equal,
             "differing_or_failed": bad,

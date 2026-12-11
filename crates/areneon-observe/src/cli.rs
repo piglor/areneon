@@ -4,10 +4,11 @@
 //! bit-equality generate [--offline]      write config/native-observation/bit-equality.json
 //! bit-equality check [--offline]         exit 1 when the committed file is stale
 //! bit-equality commit                    print the release `commit` and `corpus_sha256` (the driver's start rules)
-//! bit-equality self-run [--per-corpus N | --all] [--views a,b] [--rust] [--fresh DIR]...
+//! bit-equality self-run [--per-corpus N | --all] [--views a,b] [--rust] [--fresh DIR]... [--shard I/N]
 //!                                        run each reference against itself (--rust: against the Rust slot);
 //!                                        --all takes every file of every corpus, --fresh adds the battle files of a
-//!                                        directory below the repository root as the corpus `fresh` (the sweeps, #1591)
+//!                                        directory below the repository root as the corpus `fresh` (the sweeps, #1591);
+//!                                        --shard I/N runs the jobs whose position is I modulo N, so N runs split a view
 //! ```
 //!
 //! `--offline` leaves the Python reference out (the `encoder_versions` field). Exit codes: 0 fine, 1 refused or
@@ -24,7 +25,7 @@ use crate::history_driver::RustDriver;
 use crate::identity::{self, Declared, RealGit};
 use crate::references;
 
-const USAGE: &str = "usage: bit-equality generate|check [--offline] | commit | self-run [--per-corpus N | --all] [--views a,b] [--rust] [--fresh DIR]...";
+const USAGE: &str = "usage: bit-equality generate|check [--offline] | commit | self-run [--per-corpus N | --all] [--views a,b] [--rust] [--fresh DIR]... [--shard I/N]";
 
 struct Flags {
     offline: bool,
@@ -32,6 +33,8 @@ struct Flags {
     per_corpus: Option<usize>,
     views: Vec<View>,
     fresh: Vec<String>,
+    /// `(index, count)`: only the jobs whose position is `index` modulo `count`.
+    shard: Option<(usize, usize)>,
 }
 
 fn flags(args: &[String]) -> Result<Flags, String> {
@@ -41,6 +44,7 @@ fn flags(args: &[String]) -> Result<Flags, String> {
         per_corpus: Some(1),
         views: View::ALL.to_vec(),
         fresh: Vec::new(),
+        shard: None,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -48,6 +52,7 @@ fn flags(args: &[String]) -> Result<Flags, String> {
             "--offline" => parsed.offline = true,
             "--rust" => parsed.rust = true,
             "--all" => parsed.per_corpus = None,
+            "--shard" => parsed.shard = Some(shard(iter.next().ok_or("--shard needs a value")?)?),
             "--fresh" => parsed
                 .fresh
                 .push(iter.next().ok_or("--fresh needs a value")?.clone()),
@@ -67,6 +72,19 @@ fn flags(args: &[String]) -> Result<Flags, String> {
         }
     }
     Ok(parsed)
+}
+
+/// `I/N` with `I < N`.
+fn shard(text: &str) -> Result<(usize, usize), String> {
+    let bad = || format!("--shard: not I/N with I below N: {text}");
+    let (index, count) = text.split_once('/').ok_or_else(bad)?;
+    let index: usize = index.parse().map_err(|_| bad())?;
+    let count: usize = count.parse().map_err(|_| bad())?;
+    if index < count {
+        Ok((index, count))
+    } else {
+        Err(bad())
+    }
 }
 
 fn declared(root: &Path, offline: bool) -> Result<Declared, String> {
@@ -186,7 +204,15 @@ fn self_run(
     }
     let mut worst = 0;
     for view in &flags.views {
-        let jobs = corpus::jobs(&files, &[*view], flags.per_corpus);
+        let mut jobs = corpus::jobs(&files, &[*view], flags.per_corpus);
+        if let Some((index, count)) = flags.shard {
+            let mut position = 0;
+            jobs.retain(|_| {
+                let keep = position % count == index;
+                position += 1;
+                keep
+            });
+        }
         let left = reference(root, *view);
         let report = if flags.rust {
             match RustDriver::load(root) {
@@ -243,6 +269,11 @@ mod tests {
             (vec!["self-run", "--views"], "needs a value"),
             (vec!["self-run", "--views", "nope"], "unknown view nope"),
             (vec!["self-run", "--fresh"], "--fresh needs a value"),
+            (vec!["self-run", "--shard"], "--shard needs a value"),
+            (vec!["self-run", "--shard", "2/2"], "not I/N"),
+            (vec!["self-run", "--shard", "x"], "not I/N"),
+            (vec!["self-run", "--shard", "a/3"], "not I/N"),
+            (vec!["self-run", "--shard", "1/b"], "not I/N"),
         ] {
             let (code, _, err) = go(&args);
             assert_eq!(code, 2, "{args:?}");
@@ -266,6 +297,9 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(parsed.fresh, vec!["a/b".to_owned(), "c".to_owned()]);
+        assert_eq!(parsed.shard, None);
+        let sharded = flags(&["--shard".to_owned(), "1/3".to_owned()]).unwrap();
+        assert_eq!(sharded.shard, Some((1, 3)));
         assert!(parsed.offline && parsed.rust);
         assert_eq!(
             (parsed.per_corpus, parsed.views),
@@ -293,6 +327,7 @@ mod tests {
             per_corpus: Some(1),
             views: vec![View::Reducer],
             fresh: Vec::new(),
+            shard: None,
         };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -319,6 +354,7 @@ mod tests {
             per_corpus: Some(1),
             views: vec![View::Reducer],
             fresh: Vec::new(),
+            shard: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let make = |_: &Path, _: View| -> Box<dyn Driver> { Box::new(Fixed("")) };
@@ -353,6 +389,7 @@ mod tests {
             per_corpus: Some(1),
             views: vec![View::Reducer],
             fresh: vec![relative.clone()],
+            shard: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let shared = std::rc::Rc::clone(&seen);
@@ -373,6 +410,48 @@ mod tests {
                 .contains("below the repository root")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shards_split_a_view_s_jobs_without_overlap_or_loss() {
+        struct Recording(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+        impl Driver for Recording {
+            fn name(&self) -> String {
+                "recording".to_owned()
+            }
+            fn run(&self, job: &harness::Job) -> Result<String, harness::HarnessError> {
+                self.0
+                    .borrow_mut()
+                    .push(format!("{} {}", job.file, job.seat));
+                Ok("{\"index\":1,\"value\":1}\n".to_owned())
+            }
+        }
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let run_shard = |shard: Option<(usize, usize)>| {
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let shared = std::rc::Rc::clone(&seen);
+            let make = move |_: &Path, _: View| -> Box<dyn Driver> {
+                Box::new(Recording(std::rc::Rc::clone(&shared)))
+            };
+            let flags = Flags {
+                offline: true,
+                rust: false,
+                per_corpus: None,
+                views: vec![View::Reducer],
+                fresh: Vec::new(),
+                shard,
+            };
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(self_run(&root, &flags, &mut out, &mut err, &make), 0);
+            let mut jobs = seen.borrow().clone();
+            jobs.sort();
+            jobs
+        };
+        let whole = run_shard(None);
+        let mut parts: Vec<String> = (0..3).flat_map(|i| run_shard(Some((i, 3)))).collect();
+        parts.sort();
+        assert_eq!(parts, whole);
+        assert!(run_shard(Some((0, 3))).len() < whole.len());
     }
 
     #[test]
