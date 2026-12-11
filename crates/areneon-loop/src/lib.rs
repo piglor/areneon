@@ -9,8 +9,8 @@
 //! exact test double. L3 adds the per-seat channel ([`seat_log`]: a seat's stream is recorded only through
 //! the `PlayerView` validator) and the play host ([`host`]: the calls the Python extension exports, with a
 //! pinned answer buffer per half-wave). L3c adds the encoder rows ([`encode`]: each parked policy request is
-encoded from the seat's own validated channel into a pinned arena, with the whole-query digest). The crate has no CUDA, torch or network dependency and decides
-//! nothing about mechanics or legality.
+//! encoded from the seat's own validated channel into a pinned arena, with the whole-query digest). The crate
+//! has no CUDA, torch or network dependency and decides nothing about mechanics or legality.
 
 pub mod damage_aware;
 pub mod encode;
