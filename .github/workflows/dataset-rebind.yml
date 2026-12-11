@@ -157,11 +157,6 @@ jobs:
           node packages/team-dataset/scripts/verify-dataset-rebind.ts facts --dir "$DIR" --format "$FORMAT_ID" --showdown "$RUNNER_TEMP/showdown-old" --commit "$OLD" --out rebind-out/facts-old.json
           node packages/team-dataset/scripts/verify-dataset-rebind.ts facts --dir "$DIR" --format "$FORMAT_ID" --showdown vendor/pokemon-showdown --commit "$NEW" --out rebind-out/facts-new.json
           node packages/team-dataset/scripts/verify-dataset-rebind.ts compare --old rebind-out/facts-old.json --new rebind-out/facts-new.json --dataset-hash "$DATASET_HASH" --out rebind-out/record.json | tee rebind-out/summary.txt
-          # A committed record must be this verification's, in everything but its approval.
-          for committed in config/identity/dataset-rebind-"${DATASET_HASH:0:12}"-*.json; do
-            [[ -e "$committed" ]] || continue
-            node packages/team-dataset/scripts/verify-dataset-rebind.ts check --record rebind-out/record.json --committed "$committed" | tee -a rebind-out/summary.txt
-          done
       - name: end to end, the real dataset read at the new pin through this run's record (approved in a temporary directory only)
         env:
           DIR: ${{ steps.data.outputs.dir }}
@@ -184,7 +179,17 @@ jobs:
           fi
           cat rebind-out/e2e-refused.txt
           grep -q "no approved rebind record binds it" rebind-out/e2e-refused.txt || { echo "the refusal is not the expected one" >&2; exit 1; }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: a committed record is this verification's, in everything but its approval
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A committed record must be this verification's, in everything but its approval.
+          for committed in config/identity/dataset-rebind-"${DATASET_HASH:0:12}"-*.json; do
+            [[ -e "$committed" ]] || continue
+            node packages/team-dataset/scripts/verify-dataset-rebind.ts check --record rebind-out/record.json --committed "$committed" | tee -a rebind-out/summary.txt
+          done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dataset-rebind-${{ steps.ref.outputs.sha }}
           path: rebind-out
