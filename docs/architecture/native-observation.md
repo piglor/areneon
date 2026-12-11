@@ -42,8 +42,36 @@ them): every failure is a typed `CoreError`, because a panic in the PTX build is
 With no port yet the harness runs each reference against itself (`make native-observation-harness`, needs uv, node and
 the built Showdown; its tests are `#[ignore]`d so `make rust` shows them as ignored, not passed) and plants a
 difference in every comparison. `bit-equality self-run --rust` compares a reference with the stub and exits 1 while
-nothing is ported: a run with no equal comparison never passes. The CI sweeps are #1591 and the capacity export #1592;
-the seams are `Driver` (a Rust port is one more driver) and `corpus::jobs`.
+nothing is ported: a run with no equal comparison never passes. The capacity export is #1592; the seams are `Driver` (a
+Rust port is one more driver) and `corpus::jobs`.
+
+## CI sweeps (#1591)
+
+`.github/workflows/native-sweep.yml` runs `scripts/native_observation_sweep.py` (ADR-033 section 3), with no path list:
+
+- **light**, required on every pull request that changes more than `docs/**` and `*.md` (`sweep-scope` in `ci.yml`,
+  `scripts/native_sweep_scope.py`, the base branch's copy): 16 fresh battles and every committed corpus, every view.
+  Budget 15 minutes from the start of the job; the script fails a sweep over budget, it never skips or shortens one.
+- **heavy**, nightly on main (the workflow's own schedule) and required of a release pull request, that is any pull
+  request touching the `commit` set, `config/native-observation/bit-equality.json` or a regression recipe: 2,000 fresh
+  battles, budget 3 hours. A release merges only when `ci` is green, and `ci` needs the heavy sweep of that head.
+- **Fresh battles** (`packages/team-dataset/src/native-observation-fresh.ts`): `runBattle` on the pinned Showdown, the
+  `random-legal` / `uniform-all` / `pending-first` mixes in turn, the dev teams of the committed fixtures, every seed
+  derived from the head commit. A battle is one recipe (seed, teams, mix, actor seeds, turn limit) that replays it.
+- **Comparisons** run `bit-equality self-run --all --fresh DIR` once per view, in parallel. A view with a Rust twin
+  (`PORTED` in the script: reducer, public, world facts, history facts) is compared with it; the others run their
+  reference against itself, and a view moves over by adding its name there when its component lands. The references run
+  as `--serve` processes (one per reference per view; a job is one line in, its records and `{"done":true}` out), because
+  starting the Python reference imports torch.
+- **Regression corpus.** A failing fresh battle turns the run red and uploads its recipe as the artifact
+  `native-sweep-regressions-<mode>` at `fixtures/native-observation/regressions/<seed hex>.json`. The fixing pull
+  request commits it; every light sweep then replays it, and `bit-equality.json` lists it (corpus `regressions`), so the
+  fix is a release.
+- **Negative control** in every sweep job: a planted failing seed must exit 1 and leave its artifact. A stale
+  `bit-equality.json` fails the job and the job uploads the regenerated file as `bit-equality-regenerated-<mode>`.
+- Not yet: the encoder's option sets of the main lineage and the feature sets beyond `probe-damage/1` and `/2` (A3, A6),
+  and the Ninjask-built channels of the heavy sweep (N1, #1532), which need a native campaign that writes channels;
+  each joins the sweep with its component.
 
 ## Encoder (step A3a: the option-less encoder; #1595)
 
@@ -193,6 +221,14 @@ switch-in a speed row. Every missing or duplicated row is the reference's refusa
   synthesized from each query's channel and candidates (varied and in range, a share unsupported with each closed
   reason) and on hand-written cases for every refusal, for three option sets. The synthetic rows are not the
   probe's answers: the gate holds the reading, not the probe.
+
+## Damage rows, `probe-damage/1` and `/2` as query rounds (step A5a; #1598)
+
+`crates/areneon-observe/src/rows_driver.rs` builds the `probe-damage/1` and `/2` rows from a request, the reader state and a memo of probe answers keyed by query hash. A build is a pure pass: a query the memo lacks is collected, the pass goes on where it can, and a non-empty set discards the pass. The driver answers the set as one batch (`Probe::answer`), fills the memo and runs the pass again until a pass asks nothing new. A refusal of the probe is an answer too, and per the #1246 rule it makes only its row `unsupported` (reason `query_kind`). The assumed-set round machine of A4 supplies the foes' sets. The pure parts (joint choice parser, target kinds, damage shares) live in the `no_std` core under `features/`.
+
+The gate (`crates/areneon-observe/tests/damage_rows.rs`) is oracle-answered and commits no fixture. In the CI `rust` job `packages/showdown-bridge/scripts/native-rows-ref.ts` runs the TypeScript builders over every committed battle and both seats into `$RUNNER_TEMP/rows-ref`, recording the rows, the engine's candidates and every probe answer by query hash. The Rust test replays them: the records must be byte-equal, the queries asked must equal the answer table in both directions, and none is asked twice. A changed answer must change the rows, and a missing answer is an error, never a row. Without `ARENEON_ROWS_REF` the test skips; `ARENEON_REQUIRE_ROWS_REF=1` (set in CI) makes that a failure.
+
+Not in this step: the encoder option `candidate_features` still refuses `probe-damage/1` and `/2` (`encoder/options.rs`) until the encoder consumes these rows, and the production `Probe` (the `ninjask::declared` fast path with the probe service on abstention).
 
 ## Assumed sets (step A4, the round machine; #1597)
 

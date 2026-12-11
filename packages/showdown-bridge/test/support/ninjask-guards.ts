@@ -133,6 +133,8 @@ export const ALLOWED = new Set([
   "tests/native_engine_bridge/test_battle_server.py",
   // The native loop crate depends on the vendored fork by path (ADR-032 L2, outside the root workspace).
   "crates/areneon-loop-ninjask/Cargo.toml",
+  // The Python host extension depends on the same fork by path (ADR-032 L3b, outside the root workspace).
+  "crates/areneon-loop-py/Cargo.toml",
   // The test of the script that downloads the CI-built module (it names the artifact layout `ninjask/`).
   "tests/scripts/test_fetch_native_module.py",
 ]);

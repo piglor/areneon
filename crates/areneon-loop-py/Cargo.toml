@@ -1,0 +1,45 @@
+[package]
+name = "areneon-loop-py"
+version = "0.0.0"
+description = "The Python host extension of the native training loop over the Ninjask engine port (ADR-032 L3b)"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.97.1"
+publish = false
+
+# Not a member of the root workspace, like crates/areneon-loop-ninjask: it needs the vendored fork (`make ninjask`) and the
+# fork has its own lock and toolchain. The pure logic (`core`) builds and tests without Python; the extension module is the
+# `python` feature, built by `make native-loop-py` (a copy of the cdylib, no PyPI tool). PyO3 is exactly the fork's
+# dependency (`pyo3 = "0.30"`, abi3-py312, extension-module) at the version the fork's Cargo.lock locks, which
+# `smoke/check_lock.py` holds equal (run by the `ninjask` CI job).
+[workspace]
+
+[lib]
+name = "areneon_loop_py"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+areneon-loop = { path = "../areneon-loop" }
+areneon-loop-ninjask = { path = "../areneon-loop-ninjask" }
+areneon-observe = { path = "../areneon-observe", version = "=0.0.0" }
+ninjask = { path = "../../vendor/ninjask" }
+rayon = "=1.12.0"
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"], optional = true }
+
+# The fork's own release profile, like the adapter.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1
