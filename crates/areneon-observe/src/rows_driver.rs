@@ -23,7 +23,6 @@
 
 // `Value["key"]` of serde_json never panics (a missing key is `Null`), which is what the indexing lint cannot see.
 #![allow(
-    clippy::pedantic,
     clippy::result_large_err,
     clippy::too_many_arguments,
     clippy::indexing_slicing
@@ -416,11 +415,19 @@ fn assumed_hp(percent: i64, max: i64, rounding: &str) -> R<i64> {
     if percent == 0 {
         return Ok(0);
     }
-    let scaled = max * percent;
+    // Checked: the maximum is the shown denominator of a request, so an absurd one is a refusal, never an overflow.
+    let scaled = max.checked_mul(percent).ok_or(Stop::Assumed)?;
     let raw = match rounding {
         "floor" => scaled.div_euclid(100),
-        "ceil" => (scaled + 99).div_euclid(100),
-        _ => (scaled * 2 + 100).div_euclid(200),
+        "ceil" => scaled
+            .checked_add(99)
+            .ok_or(Stop::Assumed)?
+            .div_euclid(100),
+        _ => scaled
+            .checked_mul(2)
+            .and_then(|doubled| doubled.checked_add(100))
+            .ok_or(Stop::Assumed)?
+            .div_euclid(200),
     };
     Ok(max.min(raw.max(1)))
 }
@@ -1014,10 +1021,11 @@ impl Pass<'_> {
 
 /// The index of the tie group that holds `action`.
 fn group(answer: &Value, action: usize) -> Option<usize> {
+    let wanted = u64::try_from(action).ok()?;
     answer["groups"].as_array()?.iter().position(|members| {
         members
             .as_array()
-            .is_some_and(|m| m.iter().any(|a| a.as_u64() == Some(action as u64)))
+            .is_some_and(|m| m.iter().any(|a| a.as_u64() == Some(wanted)))
     })
 }
 
@@ -1884,6 +1892,15 @@ mod tests {
         assert_eq!(hp(101, 7, "floor"), None);
         assert_eq!(hp(-1, 7, "floor"), None);
         assert_eq!(hp(5, 0, "floor"), None);
+        // An absurd denominator is a refusal on every rounding, never an overflow.
+        for rounding in ["floor", "ceil", "nearest"] {
+            assert_eq!(hp(100, i64::MAX, rounding), None, "{rounding}");
+            assert_eq!(hp(2, i64::MAX, rounding), None, "{rounding}");
+        }
+        // The product fits but the rounding's own sum does not.
+        assert_eq!(hp(1, i64::MAX, "ceil"), None);
+        assert_eq!(hp(1, i64::MAX, "nearest"), None);
+        assert_eq!(hp(1, i64::MAX, "floor"), Some(i64::MAX / 100));
     }
 
     #[test]

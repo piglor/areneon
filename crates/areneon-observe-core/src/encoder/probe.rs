@@ -1,7 +1,10 @@
-//! The encoder's reading of `candidate_features` for `probe-outcome/1` (`Encoder._rows`, `_probe`, `_feature_part`,
-//! `_probe_part` and `_outcome_part` of `ml/areneon_ml/model/encoder.py`): each row goes on the token or the move part
-//! it belongs to, a row the state or the request cannot place is refused, and nothing is filled in with a guess. The
-//! rows are values the driver read; their closed reasons and ranges are the contract's.
+//! The encoder's reading of `candidate_features` for `probe-damage/1`, `/2` and `probe-outcome/1` (`Encoder._rows`,
+//! `_probe`, `_feature_part`, `_probe_part` and `_outcome_part` of `ml/areneon_ml/model/encoder.py`): each row goes on
+//! the token or the move part it belongs to, a row the state or the request cannot place is refused, and nothing is
+//! filled in with a guess. `probe-damage/1` reads the damage rows alone, `/2` adds the four arrays (threats, speeds and
+//! the two priorities) and `probe-outcome/1` the outcomes. The rows are values the driver read; their closed reasons
+//! and ranges are the contract's, and a reason a set lacks (`history_unknown` outside `probe-outcome/1`) is the
+//! reference's `RowError`, a crash, where the row is read.
 
 use super::features::{
     self, Arrays, DamageRow, Features, MAX_OUTCOMES, NUMBERS, OUTCOME_CATS, OUTCOME_NUMS,
@@ -18,7 +21,8 @@ use crate::error::Field;
 /// outcome parts a candidate read.
 pub(super) struct Probe<'a> {
     features: Features<'a>,
-    arrays: Arrays<'a>,
+    /// The four arrays and the outcomes; `None` under `probe-damage/1`, which reads the rows alone.
+    arrays: Option<Arrays<'a>>,
     /// The category of each own token's speed relation to each foe location (NONE for no row).
     speed_cols: [[i64; SLOTS]; ROSTER],
     /// Per outcome row, set at the first row of a part a candidate read.
@@ -33,18 +37,22 @@ impl Probe<'_> {
 
     /// The rows written: threats and foe priorities.
     pub(super) fn counts(&self) -> (usize, usize) {
-        (self.arrays.threats.len(), self.arrays.foe_priorities.len())
+        self.arrays
+            .map_or((0, 0), |a| (a.threats.len(), a.foe_priorities.len()))
     }
 
     /// Whether every part with outcome rows was read by a candidate.
     pub(super) fn all_used(&self) -> bool {
-        self.arrays.all_used(&self.used)
+        self.arrays.is_none_or(|a| a.all_used(&self.used))
     }
 
     /// `_need_speeds`: every foe location the arrays name has a speed row for the own variant.
     pub(super) fn need_speeds(&self, own: i64, mega: bool) -> Res {
+        let Some(arrays) = &self.arrays else {
+            return Ok(());
+        };
         for loc in 1..=9 {
-            if self.arrays.names(loc) && self.arrays.speed(own, mega, loc).is_none() {
+            if arrays.names(loc) && arrays.speed(own, mega, loc).is_none() {
                 return refuse(
                     Class::Encoding,
                     format_args!("a candidate has no candidate_features speed row"),
@@ -158,6 +166,24 @@ impl Encoder<'_> {
                 format_args!("the query's candidate_features are of another feature set"),
             );
         }
+        let id = wanted.id;
+        if !id.reads_arrays()
+            && (sent.threats.is_some()
+                || sent.speeds.is_some()
+                || sent.own_priorities.is_some()
+                || sent.foe_priorities.is_some())
+        {
+            return refuse(
+                Class::Encoding,
+                format_args!("the query carries arrays this feature set does not read"),
+            );
+        }
+        if !id.reads_outcomes() && sent.outcomes.is_some() {
+            return refuse(
+                Class::Encoding,
+                format_args!("the query carries outcomes this feature set does not read"),
+            );
+        }
         for (at, row) in sent.rows.iter().enumerate() {
             if !usize::try_from(row.target).is_ok_and(|target| target <= SLOTS) {
                 return refuse(
@@ -177,10 +203,19 @@ impl Encoder<'_> {
         Ok(Some(sent))
     }
 
+    /// Whether the configured feature set is `probe-outcome/1` (`Layout.outcome`): the only set with the reason
+    /// `history_unknown` and the `outcomes` array.
+    fn outcome_set(&self) -> bool {
+        self.config
+            .options
+            .candidate_features
+            .is_some_and(|set| set.id.reads_outcomes())
+    }
+
     /// `Encoder._probe`: the arrays of the query, each row on the token it belongs to. The threat and foe priority
     /// rows are written to `out`; a Mega variant's threats and speeds go to the Mega candidate's slot part. A threat
     /// whose move has no foe priority row, a row for a Pokemon or foe the state lacks, or a location past the
-    /// format's foes is refused.
+    /// format's foes is refused. Under `probe-damage/1`, which has no arrays, the probe holds the rows alone.
     pub(super) fn probe<'f>(
         &self,
         input: &Input<'_>,
@@ -188,14 +223,24 @@ impl Encoder<'_> {
         features: &Features<'f>,
         out: &mut Out<'_>,
     ) -> Res<Probe<'f>> {
-        let arrays = Arrays::of(features)?;
-        arrays.check_blocks()?;
+        let outcome = self.outcome_set();
+        let reads_arrays = self
+            .config
+            .options
+            .candidate_features
+            .is_some_and(|set| set.id.reads_arrays());
         let mut probe = Probe {
             features: *features,
-            arrays,
+            arrays: None,
             speed_cols: [[NONE; SLOTS]; ROSTER],
             used: [false; MAX_OUTCOMES],
         };
+        if !reads_arrays {
+            return Ok(probe);
+        }
+        let arrays = Arrays::of(features, outcome)?;
+        arrays.check_blocks()?;
+        probe.arrays = Some(arrays);
         for row in arrays.speeds {
             let token = own_token(asked, row.own)?;
             let place = usize::try_from(row.foe)
@@ -216,7 +261,7 @@ impl Encoder<'_> {
                     .and_then(|at| probe.speed_cols.get_mut(at))
                     .and_then(|cols| cols.get_mut(place))
                     .ok_or(Fail::Crash)?;
-                *columns = features::speed_category(row);
+                *columns = features::speed_category(row, outcome)?;
             }
         }
         if out.thr_idx.len() < arrays.threats.len() * 3
@@ -251,8 +296,11 @@ impl Encoder<'_> {
                 cat,
                 [
                     name,
-                    features::threat_category(row),
-                    foe_row.map_or(NONE, |f| features::priority_category(f.answer)),
+                    features::threat_category(row, outcome)?,
+                    match foe_row {
+                        None => NONE,
+                        Some(f) => features::priority_category(f.answer, outcome)?,
+                    },
                 ],
             );
             let num = out
@@ -269,7 +317,7 @@ impl Encoder<'_> {
                 .foe_cat
                 .get_mut(at * self.layout.foe_cat..(at + 1) * self.layout.foe_cat)
                 .ok_or(Fail::Crash)?;
-            fill(cat, [name, features::priority_category(row.answer)]);
+            fill(cat, [name, features::priority_category(row.answer, outcome)?]);
             *out.foe_num.get_mut(at).ok_or(Fail::Crash)? =
                 single(features::priority_number(row.answer));
         }
@@ -342,8 +390,9 @@ impl Encoder<'_> {
                 format_args!("a damaging move part of a candidate has no candidate_features row"),
             );
         }
+        let outcome = self.outcome_set();
         for (place, row) in found.iter().enumerate() {
-            *kinds.get_mut(place).ok_or(Fail::Crash)? = features::category(*row)?;
+            *kinds.get_mut(place).ok_or(Fail::Crash)? = features::category(*row, outcome)?;
             let at = place * NUMBERS;
             let target = nums.get_mut(at..at + NUMBERS).ok_or(Fail::Crash)?;
             fill(target, features::numbers(*row).map(single));
@@ -369,31 +418,39 @@ impl Encoder<'_> {
         let start = CAND_CAT + matchup;
         let kinds = cat.get_mut(start..start + SLOTS).ok_or(Fail::Crash)?;
         self.feature_part(probe, part, (asked, input), kinds, num)?;
+        // `probe-damage/1` has the rows alone: nothing of the arrays follows.
+        let Some(arrays) = probe.arrays else {
+            return Ok(());
+        };
+        let outcome = self.outcome_set();
         let at = start + SLOTS;
         let slot = int(part.slot)?;
-        let Some(row) = probe.arrays.own_priority(slot, part.index, part.mega) else {
+        let Some(row) = arrays.own_priority(slot, part.index, part.mega) else {
             return refuse(
                 Class::Encoding,
                 format_args!("a move part of a candidate has no candidate_features priority row"),
             );
         };
         probe.need_speeds(slot, part.mega)?;
-        *cat.get_mut(at).ok_or(Fail::Crash)? = features::priority_category(row.answer);
+        *cat.get_mut(at).ok_or(Fail::Crash)? = features::priority_category(row.answer, outcome)?;
         *num.get_mut(NUMBERS * SLOTS).ok_or(Fail::Crash)? =
             single(features::priority_number(row.answer));
         if part.mega {
             // `need_speeds` found a row for each location the arrays name.
             for loc in 1..=9 {
-                if let Some(speed) = probe
-                    .arrays
+                if let Some(speed) = arrays
                     .names(loc)
-                    .then(|| probe.arrays.speed(slot, true, loc))
+                    .then(|| arrays.speed(slot, true, loc))
                     .flatten()
                 {
                     let column = usize::try_from(loc).map_err(|_| Fail::Crash)?;
-                    *cat.get_mut(at + column).ok_or(Fail::Crash)? = features::speed_category(speed);
+                    *cat.get_mut(at + column).ok_or(Fail::Crash)? =
+                        features::speed_category(speed, outcome)?;
                 }
             }
+        }
+        if !outcome {
+            return Ok(());
         }
         self.outcome_part(probe, part, (input, actor), cat, num, at + 1 + SLOTS)
     }
@@ -412,11 +469,11 @@ impl Encoder<'_> {
     ) -> Res {
         let target = part.target.map_or(0, i64::from);
         let key = (int(part.slot)?, part.index, target, part.mega);
-        let block = probe.arrays.block(key)?;
+        let arrays = probe.arrays.ok_or(Fail::Crash)?;
+        let block = arrays.block(key)?;
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let alive = !own.roster.get(actor).ok_or(Fail::Crash)?.fainted;
-        let wanted =
-            alive && probe.arrays.locations != 0 && (target <= 0 || probe.arrays.names(target));
+        let wanted = alive && arrays.locations != 0 && (target <= 0 || arrays.names(target));
         let Some(block) = block else {
             if wanted {
                 return refuse(
@@ -443,7 +500,7 @@ impl Encoder<'_> {
             .get_mut(first..first + OUTCOME_NUMS)
             .ok_or(Fail::Crash)?;
         features::outcome_columns(
-            probe.arrays.outcomes,
+            arrays.outcomes,
             &block,
             location,
             |name| lookup_or_unknown(self.vocab.moves, name),
