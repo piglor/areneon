@@ -260,6 +260,7 @@ fn the_export_list_is_the_documented_one() {
             "rows",
             "answers",
             "buffer",
+            "row_tensors",
             "apply",
             "take_records",
             "stats"

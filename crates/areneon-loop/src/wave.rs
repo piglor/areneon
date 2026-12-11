@@ -25,6 +25,9 @@ use std::sync::{Arc, mpsc};
 use areneon_observe::player_view::Regime;
 use rayon::prelude::*;
 
+use areneon_observe_core::encoder::Candidate as EncCandidate;
+
+use crate::encode::{EncodeError, RowArena, RowRef, SeatRows};
 use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
@@ -95,6 +98,8 @@ pub enum AttemptError {
         player: Player,
         error: SeatLogError,
     },
+    /// A policy seat's request could not be encoded into a row (ADR-032 step L3c): fail closed.
+    Rows(EncodeError),
 }
 
 impl fmt::Display for AttemptError {
@@ -112,6 +117,7 @@ impl fmt::Display for AttemptError {
                 write!(f, "engine {call} answered {got} items for {want}")
             }
             Self::Channel { player, error } => write!(f, "{} channel: {error}", player.wire()),
+            Self::Rows(e) => e.fmt(f),
         }
     }
 }
@@ -121,6 +127,12 @@ impl std::error::Error for AttemptError {}
 impl From<EngineError> for AttemptError {
     fn from(e: EngineError) -> Self {
         Self::Engine(e)
+    }
+}
+
+impl From<EncodeError> for AttemptError {
+    fn from(e: EncodeError) -> Self {
+        Self::Rows(e)
     }
 }
 
@@ -220,6 +232,8 @@ struct Game {
     parked: [Option<Request>; 2],
     choices: Vec<ChoiceRecord>,
     decisions: Vec<DecisionRecord>,
+    /// Each policy seat's reader of its own channel, when the observer encodes rows (step L3c).
+    seats: [Option<SeatRows>; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -230,6 +244,8 @@ struct RowMeta {
     bucket: usize,
     offset: usize,
     n: usize,
+    /// Where the row's tensors are in the half-wave's arena, when the observer encodes rows.
+    row: Option<RowRef>,
 }
 
 /// One half-wave: its engine, its games and the policy rows waiting for answers.
@@ -238,6 +254,8 @@ pub struct Half<E: Engine> {
     cfg: Arc<Config>,
     games: Vec<Option<Game>>,
     rows: Vec<RowMeta>,
+    /// The pinned rows of the half-wave, allocated once (step L3c); `None` when the observer encodes none.
+    arena: Option<RowArena>,
     finished: Vec<NativeGameRecord>,
     stats: Stats,
 }
@@ -246,11 +264,23 @@ impl<E: Engine> Half<E> {
     /// A half of `slots` empty slots on `engine`.
     #[must_use]
     pub fn new(engine: E, cfg: Arc<Config>, slots: usize) -> Self {
+        let widest = cfg
+            .buckets
+            .iter()
+            .map(|b| b.max_candidates as usize)
+            .max()
+            .unwrap_or(0);
+        // Two policy seats per game at most, each with at most the widest bucket's candidates, within the budget.
+        let arena = cfg.observer.rows().map(|encoder| {
+            let candidates = encoder.candidate_budget().min(2 * slots * widest);
+            RowArena::new(encoder, 2 * slots, candidates)
+        });
         Self {
             engine,
             cfg,
             games: (0..slots).map(|_| None).collect(),
             rows: Vec::new(),
+            arena,
             finished: Vec::new(),
             stats: Stats::default(),
         }
@@ -274,6 +304,21 @@ impl<E: Engine> Half<E> {
     #[must_use]
     pub fn row_count(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The pinned rows, when the observer encodes them.
+    #[must_use]
+    pub const fn arena(&self) -> Option<&RowArena> {
+        self.arena.as_ref()
+    }
+
+    /// Where the parked row of `slot`'s `seat` is in the arena.
+    #[must_use]
+    pub fn row_ref(&self, slot: Slot, seat: Player) -> Option<RowRef> {
+        self.rows
+            .iter()
+            .find(|r| r.slot == slot && r.seat == seat)
+            .and_then(|r| r.row)
     }
 
     /// The total of the rows' candidate counts: the length of the answer buffer.
@@ -368,11 +413,13 @@ impl<E: Engine> Half<E> {
                 .collect();
             self.engine.start(&list)?;
             for (slot, entry) in starts {
+                let seats = self.open_seats(entry)?;
                 self.games[*slot] = Some(Game {
                     entry: entry.clone(),
                     parked: [None, None],
                     choices: Vec::new(),
                     decisions: Vec::new(),
+                    seats,
                 });
             }
             self.stats.games_started += starts.len() as u64;
@@ -444,7 +491,7 @@ impl<E: Engine> Half<E> {
             }
             self.finish_ended(picks.iter().map(|p| p.0))?;
         }
-        self.build_rows();
+        self.build_rows()?;
         let live = self.live() as u64;
         self.stats.advances += 1;
         self.stats.live_slots += live;
@@ -479,27 +526,106 @@ impl<E: Engine> Half<E> {
         }
     }
 
-    fn build_rows(&mut self) {
-        self.rows.clear();
-        let mut offset = 0;
-        for (slot, game) in self.games.iter().enumerate() {
-            let Some(game) = game else { continue };
-            for seat in Player::BOTH {
-                if let Some(request) = &game.parked[seat.index()] {
-                    let n = request.candidates.len();
-                    let bucket = bucket_for(&self.cfg.buckets, n).expect("checked when parked");
-                    self.rows.push(RowMeta {
-                        slot,
-                        seat,
-                        role: request.role,
-                        bucket,
-                        offset,
-                        n,
-                    });
-                    offset += n;
-                }
+    /// The readers of a game's policy seats, when the observer encodes rows: the seat's own team by the plan's index.
+    fn open_seats(&self, entry: &PlanEntry) -> Result<[Option<SeatRows>; 2], AttemptError> {
+        let Some(encoder) = self.cfg.observer.rows() else {
+            return Ok([None, None]);
+        };
+        let mut seats = [None, None];
+        for player in Player::BOTH {
+            if matches!(entry.kind(player), SeatKind::Policy) {
+                let team = entry.team_indices[player.index()];
+                seats[player.index()] = Some(SeatRows::for_game(encoder, player, team)?);
             }
         }
+        Ok(seats)
+    }
+
+    fn build_rows(&mut self) -> Result<(), AttemptError> {
+        self.rows.clear();
+        let cfg = self.cfg.clone();
+        let encoder = cfg.observer.rows();
+        let (mut offset, mut ordinal) = (0, 0);
+        for (slot, game) in self.games.iter_mut().enumerate() {
+            let Some(game) = game else { continue };
+            for seat in Player::BOTH {
+                let Game {
+                    parked,
+                    decisions,
+                    seats,
+                    ..
+                } = &mut *game;
+                let Some(request) = &parked[seat.index()] else {
+                    continue;
+                };
+                let n = request.candidates.len();
+                let bucket = bucket_for(&cfg.buckets, n).expect("checked when parked");
+                let row = match (encoder, self.arena.as_mut(), seats[seat.index()].as_mut()) {
+                    (Some(encoder), Some(arena), Some(reader)) => {
+                        // A parked seat's channel ends in its request: nothing moves until it is answered.
+                        let channel = self.engine.channel(slot, seat)?;
+                        if !channel
+                            .lines
+                            .last()
+                            .is_some_and(|l| l.starts_with("|request|"))
+                        {
+                            return Err(EncodeError::Reader(
+                                "the channel does not end in the seat's request".into(),
+                            )
+                            .into());
+                        }
+                        reader.sync(&channel.lines)?;
+                        let kind = reader.kind()?;
+                        let want = match request.role {
+                            Role::Preview => "preview",
+                            Role::Battle => "battle",
+                        };
+                        if kind != want {
+                            return Err(EncodeError::Request(
+                                "the channel's request and the engine's request differ in kind",
+                            )
+                            .into());
+                        }
+                        let listed: Vec<EncCandidate<'_>> = request
+                            .candidates
+                            .iter()
+                            .map(|c| EncCandidate {
+                                choice: &c.choice,
+                                pending: c.pending,
+                            })
+                            .collect();
+                        let done = reader.encode(encoder, kind, &listed, arena, ordinal, offset)?;
+                        ordinal += 1;
+                        decisions
+                            .iter_mut()
+                            .rev()
+                            .find(|d| d.player == seat && d.request_seq == request.request_seq)
+                            .ok_or(EncodeError::Request(
+                                "no decision record for the parked row",
+                            ))?
+                            .tensor_sha256 = done.digest;
+                        Some(done.row)
+                    }
+                    (None, _, _) => None,
+                    _ => {
+                        return Err(
+                            EncodeError::Request("a policy seat has no rows to fill").into()
+                        );
+                    }
+                };
+                self.rows.push(RowMeta {
+                    slot,
+                    seat,
+                    role: request.role,
+                    bucket,
+                    offset,
+                    n,
+                    row,
+                });
+                offset += n;
+            }
+        }
+        Ok(())
     }
 
     fn apply_now(&mut self, answers: &[f32]) -> Result<(), AttemptError> {
