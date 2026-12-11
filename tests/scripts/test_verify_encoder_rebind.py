@@ -93,7 +93,7 @@ def test_the_committed_record_aggregates_its_parts_and_its_differences() -> None
 def test_the_committed_record_and_the_history_list_are_what_the_verifier_writes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    record = committed()
+    record = verify.unapproved(committed())  # what a fresh verification gives: no approval
     monkeypatch.setattr(verify, "build", lambda: copy.deepcopy(record))
     assert verify.main([]) == 0
     stale = copy.deepcopy(record)
@@ -106,9 +106,7 @@ def test_the_committed_record_and_the_history_list_are_what_the_verifier_writes(
     monkeypatch.setattr(verify, "build", lambda: copy.deepcopy(record))
     assert verify.main(["--write"]) == 0
     (written,) = sorted(tmp_path.glob("encoder-rebind-*.json"))
-    assert json.loads(written.read_text(encoding="utf-8")) == {
-        k: v for k, v in record.items() if k != "approval"
-    }  # the write carries no approval: it binds the content it was written with
+    assert json.loads(written.read_text(encoding="utf-8")) == record  # no approval to carry
     assert (
         json.loads((tmp_path / "superseded-records.json").read_text("utf-8")) == verify.superseded()
     )
