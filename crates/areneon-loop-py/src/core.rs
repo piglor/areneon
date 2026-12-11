@@ -1,0 +1,488 @@
+//! The extension's logic without Python: the setup of a play host over the Ninjask engine port, and the plain
+//! views of its answers (tuples of integers and words) that the binding hands to Python.
+//!
+//! Nothing here decides mechanics or legality (the engine does) and nothing returns engine state, a channel, the
+//! opponent's team or a hidden verdict: the host's own rules (`areneon_loop::host`) carry over unchanged.
+
+use std::fmt;
+use std::sync::Arc;
+
+use areneon_loop::engine::{
+    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+};
+use areneon_loop::host::{Host, HostError, RowInfo};
+use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
+use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver};
+use areneon_loop::policy_id::Bucket;
+use areneon_loop::sampler::Player;
+use areneon_loop::wave::{Config, RecordMode, SamplingMode, Stats};
+use areneon_observe::player_view::Regime;
+use ninjask::Dex;
+
+/// The Ninjask engine port with its construction result kept: [`Host::new`] builds the engines with an infallible
+/// closure, so a failure is held here and every call answers it as the attempt's engine error.
+pub struct PortEngine {
+    inner: Result<areneon_loop_ninjask::NinjaskEngine, EngineError>,
+}
+
+impl PortEngine {
+    /// `slots` empty slots over the shared pool of packed teams. `channels` keeps each seat's stream.
+    #[must_use]
+    pub fn new(dex: &Arc<Dex>, pool: &Arc<Vec<String>>, slots: usize, channels: bool) -> Self {
+        Self {
+            inner: areneon_loop_ninjask::NinjaskEngine::new(
+                dex.clone(),
+                pool.clone(),
+                slots,
+                channels,
+            ),
+        }
+    }
+
+    fn live(&mut self) -> Result<&mut areneon_loop_ninjask::NinjaskEngine, EngineError> {
+        self.inner.as_mut().map_err(|e| e.clone())
+    }
+}
+
+impl Engine for PortEngine {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.live()?.start(starts)
+    }
+
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.inner
+            .as_ref()
+            .map_or_else(|_| Vec::new(), Engine::pending)
+    }
+
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        self.live()?.requests(which)
+    }
+
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.live()?.choose(picks)
+    }
+
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.inner.as_ref().ok().and_then(|e| e.outcome(slot))
+    }
+
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.live()?.channel(slot, seat)
+    }
+}
+
+/// Why a host could not be set up. Messages state the rule, never a path or a team.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetupError {
+    /// The format export could not be read or loaded.
+    Dex(String),
+    /// The pool of packed teams is empty.
+    NoTeams,
+    /// A plan entry names a team outside the pool.
+    TeamIndex { plan_index: u32 },
+    /// A plan entry names a seat kind that does not exist.
+    SeatKind { plan_index: u32, code: u8 },
+    /// The record mode is not `null`, `closed` or `open`.
+    RecordMode,
+    /// The thread count is zero or the pool cannot be built.
+    Threads,
+    /// The buckets are empty, not strictly ascending, or hold a bucket without rows.
+    Buckets,
+    /// The host refused the configuration.
+    Host(HostError),
+}
+
+impl fmt::Display for SetupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Dex(why) => write!(f, "the format export cannot be loaded: {why}"),
+            Self::NoTeams => f.write_str("the team pool is empty"),
+            Self::TeamIndex { plan_index } => {
+                write!(f, "plan entry {plan_index} names a team outside the pool")
+            }
+            Self::SeatKind { plan_index, code } => {
+                write!(
+                    f,
+                    "plan entry {plan_index} has seat kind {code}: 0 or 1 expected"
+                )
+            }
+            Self::RecordMode => f.write_str("record mode is null, closed or open"),
+            Self::Threads => f.write_str("the thread pool needs at least one thread"),
+            Self::Buckets => f.write_str("buckets are strictly ascending with rows"),
+            Self::Host(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+impl From<HostError> for SetupError {
+    fn from(e: HostError) -> Self {
+        Self::Host(e)
+    }
+}
+
+/// A plan entry as the extension takes it: the index, the battle seed, the attempt, the ledger hash, the team
+/// indices into the pool, the team hashes and the seat kinds (0 policy, 1 the scripted actor rule).
+pub type PlanRow = (u32, String, u32, String, [usize; 2], [String; 2], [u8; 2]);
+
+/// A parked row, as the extension returns it: the role word, the bucket, the slot, the seat (0 is p1), the
+/// `request_seq`, the candidate count and the offset in the answer buffer.
+pub type RowTuple = (&'static str, u32, usize, usize, u32, usize, usize);
+
+/// Everything a host is built from. Operational values (slots, threads) and the configuration of the generation
+/// (policy identity, sampling, buckets, record mode) are separate in meaning, as in `wave::Config`.
+pub struct Setup {
+    /// The format export (`dex.json`, from the pinned Showdown), read once.
+    pub dex_path: String,
+    /// The pool of packed teams the plan's indices refer to.
+    pub teams: Vec<String>,
+    pub plan: Vec<PlanRow>,
+    pub slots: usize,
+    pub threads: usize,
+    pub policy_id: String,
+    /// `null`, `closed` or `open`: the last two record the seats' channels, validated.
+    pub record: String,
+    pub argmax: bool,
+    pub truncation_min_ppm: Option<u32>,
+    /// `(max_candidates, rows)` ascending; `None` is the default buckets.
+    pub buckets: Option<Vec<(u32, u32)>>,
+}
+
+/// The record mode of a word.
+///
+/// # Errors
+/// [`SetupError::RecordMode`] for any other word.
+pub fn record_mode(word: &str) -> Result<RecordMode, SetupError> {
+    if word == "null" {
+        return Ok(RecordMode::Null);
+    }
+    Regime::parse(word)
+        .map(RecordMode::Branded)
+        .ok_or(SetupError::RecordMode)
+}
+
+/// The buckets of `(max_candidates, rows)` pairs, or the defaults for `None`.
+///
+/// # Errors
+/// [`SetupError::Buckets`] unless the list is non-empty, strictly ascending and every bucket has rows.
+pub fn buckets_of(pairs: Option<&[(u32, u32)]>) -> Result<Vec<Bucket>, SetupError> {
+    let Some(pairs) = pairs else {
+        return Ok(DEFAULT_BUCKETS.to_vec());
+    };
+    let ascending = pairs.windows(2).all(|w| w[0].0 < w[1].0);
+    if pairs.is_empty() || !ascending || pairs.iter().any(|&(max, rows)| max == 0 || rows == 0) {
+        return Err(SetupError::Buckets);
+    }
+    Ok(pairs
+        .iter()
+        .map(|&(max_candidates, rows)| Bucket {
+            max_candidates,
+            rows,
+        })
+        .collect())
+}
+
+/// The plan's entries, checked against the pool.
+///
+/// # Errors
+/// A team index outside the pool, or a seat kind that does not exist.
+pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, SetupError> {
+    let kind = |plan_index: u32, code: u8| match code {
+        0 => Ok(SeatKind::Policy),
+        1 => Ok(SeatKind::Scripted(Scripted::ActorRule)),
+        _ => Err(SetupError::SeatKind { plan_index, code }),
+    };
+    rows.into_iter()
+        .map(
+            |(index, seed, attempt, ledger_hash, team_indices, team_hashes, seats)| {
+                if team_indices.iter().any(|&t| t >= pool) {
+                    return Err(SetupError::TeamIndex { plan_index: index });
+                }
+                Ok(Arc::new(PlanEntry {
+                    index,
+                    seed,
+                    attempt,
+                    ledger_hash,
+                    team_indices,
+                    team_hashes,
+                    seats: [kind(index, seats[0])?, kind(index, seats[1])?],
+                }))
+            },
+        )
+        .collect()
+}
+
+impl Setup {
+    /// Check the setup, read the format export and build the host. Nothing runs until `advance`.
+    ///
+    /// # Errors
+    /// [`SetupError`]: a malformed plan, record mode, bucket list or thread count, an export that cannot be
+    /// loaded, or a configuration the host refuses.
+    pub fn build(self) -> Result<Host<PortEngine>, SetupError> {
+        if self.teams.is_empty() {
+            return Err(SetupError::NoTeams);
+        }
+        let record = record_mode(&self.record)?;
+        let buckets = buckets_of(self.buckets.as_deref())?;
+        let plan = plan_of(self.plan, self.teams.len())?;
+        if self.threads == 0 {
+            return Err(SetupError::Threads);
+        }
+        let text = std::fs::read_to_string(&self.dex_path)
+            .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
+        let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
+        let pool = Arc::new(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(self.threads)
+                .build()
+                .map_err(|_| SetupError::Threads)?,
+        );
+        let sampling = if self.argmax {
+            SamplingMode::Argmax
+        } else {
+            SamplingMode::Sample {
+                truncation_min_ppm: self.truncation_min_ppm,
+            }
+        };
+        let cfg = Arc::new(Config {
+            policy_id: self.policy_id,
+            sampling,
+            buckets,
+            record,
+            observer: Arc::new(NullObserver),
+        });
+        let teams = Arc::new(self.teams);
+        let channels = !matches!(record, RecordMode::Null);
+        Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
+            PortEngine::new(&dex, &teams, n, channels)
+        })?)
+    }
+}
+
+/// A parked row as a tuple of words and integers; no candidate text.
+#[must_use]
+pub fn row_tuple(row: &RowInfo) -> RowTuple {
+    let role = match row.role {
+        Role::Preview => "preview",
+        Role::Battle => "battle",
+    };
+    (
+        role,
+        row.bucket,
+        row.slot,
+        row.seat.index(),
+        row.request_seq,
+        row.candidates,
+        row.offset,
+    )
+}
+
+/// The counts of the retired half-waves, by name.
+#[must_use]
+pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
+    vec![
+        ("games_started", stats.games_started),
+        ("games_finished", stats.games_finished),
+        ("policy_decisions", stats.policy_decisions),
+        ("scripted_decisions", stats.scripted_decisions),
+        ("refusals", stats.refusals),
+        ("advances", stats.advances),
+        ("live_slots", stats.live_slots),
+        ("total_slots", stats.total_slots),
+        ("advances_under_quarter", stats.advances_under_quarter),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(seats: [u8; 2], teams: [usize; 2]) -> PlanRow {
+        (
+            7,
+            "sodium,00".to_owned(),
+            0,
+            "ledger".to_owned(),
+            teams,
+            ["a".to_owned(), "b".to_owned()],
+            seats,
+        )
+    }
+
+    #[test]
+    fn record_modes_are_null_or_a_regime() {
+        assert_eq!(record_mode("null"), Ok(RecordMode::Null));
+        assert_eq!(
+            record_mode("closed"),
+            Ok(RecordMode::Branded(Regime::Closed))
+        );
+        assert_eq!(record_mode("open"), Ok(RecordMode::Branded(Regime::Open)));
+        assert_eq!(record_mode("full"), Err(SetupError::RecordMode));
+    }
+
+    #[test]
+    fn buckets_default_or_strictly_ascending_with_rows() {
+        assert_eq!(buckets_of(None).unwrap().len(), DEFAULT_BUCKETS.len());
+        let got = buckets_of(Some(&[(16, 4), (32, 2)])).unwrap();
+        assert_eq!(
+            got,
+            [
+                Bucket {
+                    max_candidates: 16,
+                    rows: 4
+                },
+                Bucket {
+                    max_candidates: 32,
+                    rows: 2
+                }
+            ]
+        );
+        for bad in [
+            vec![],
+            vec![(16, 4), (16, 4)],
+            vec![(32, 4), (16, 4)],
+            vec![(16, 0)],
+            vec![(0, 4)],
+        ] {
+            assert_eq!(buckets_of(Some(&bad)), Err(SetupError::Buckets));
+        }
+    }
+
+    #[test]
+    fn a_plan_names_teams_in_the_pool_and_known_seat_kinds() {
+        let plan = plan_of(vec![row([0, 1], [0, 1])], 2).unwrap();
+        assert_eq!(plan[0].index, 7);
+        assert_eq!(plan[0].seats[0], SeatKind::Policy);
+        assert_eq!(plan[0].seats[1], SeatKind::Scripted(Scripted::ActorRule));
+        assert_eq!(
+            plan_of(vec![row([0, 0], [0, 2])], 2).unwrap_err(),
+            SetupError::TeamIndex { plan_index: 7 }
+        );
+        let err = plan_of(vec![row([0, 9], [0, 1])], 2).unwrap_err();
+        assert_eq!(
+            err,
+            SetupError::SeatKind {
+                plan_index: 7,
+                code: 9
+            }
+        );
+        assert!(err.to_string().contains("seat kind 9"));
+    }
+
+    fn setup() -> Setup {
+        Setup {
+            dex_path: "no/such/export.json".to_owned(),
+            teams: vec!["t".to_owned()],
+            plan: vec![row([0, 0], [0, 0])],
+            slots: 2,
+            threads: 1,
+            policy_id: "policy:test".to_owned(),
+            record: "null".to_owned(),
+            argmax: true,
+            truncation_min_ppm: None,
+            buckets: None,
+        }
+    }
+
+    #[test]
+    fn a_setup_fails_closed_before_it_reads_the_export() {
+        let no_teams = Setup {
+            teams: vec![],
+            ..setup()
+        };
+        assert_eq!(no_teams.build().unwrap_err(), SetupError::NoTeams);
+        let record = Setup {
+            record: "full".to_owned(),
+            ..setup()
+        };
+        assert_eq!(record.build().unwrap_err(), SetupError::RecordMode);
+        let buckets = Setup {
+            buckets: Some(vec![]),
+            ..setup()
+        };
+        assert_eq!(buckets.build().unwrap_err(), SetupError::Buckets);
+        let plan = Setup {
+            plan: vec![row([0, 0], [0, 5])],
+            ..setup()
+        };
+        assert!(matches!(
+            plan.build().unwrap_err(),
+            SetupError::TeamIndex { .. }
+        ));
+        let threads = Setup {
+            threads: 0,
+            ..setup()
+        };
+        assert_eq!(threads.build().unwrap_err(), SetupError::Threads);
+    }
+
+    #[test]
+    fn an_unreadable_export_states_the_rule_not_the_path() {
+        let error = setup().build().unwrap_err();
+        let SetupError::Dex(why) = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(why, "NotFound");
+        assert!(!error.to_string().contains("no/such"));
+    }
+
+    #[test]
+    fn a_dex_that_is_not_an_export_is_refused() {
+        let path = std::env::temp_dir().join("areneon-loop-py-not-a-dex.json");
+        std::fs::write(&path, "{}").unwrap();
+        let bad = Setup {
+            dex_path: path.to_string_lossy().into_owned(),
+            ..setup()
+        };
+        assert!(matches!(bad.build().unwrap_err(), SetupError::Dex(_)));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn every_setup_error_has_a_message() {
+        let all = [
+            SetupError::Dex("x".into()),
+            SetupError::NoTeams,
+            SetupError::TeamIndex { plan_index: 1 },
+            SetupError::SeatKind {
+                plan_index: 1,
+                code: 2,
+            },
+            SetupError::RecordMode,
+            SetupError::Threads,
+            SetupError::Buckets,
+            SetupError::from(HostError::Unbranded),
+        ];
+        for e in &all {
+            assert!(!e.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn rows_and_stats_become_plain_tuples() {
+        let info = RowInfo {
+            role: Role::Battle,
+            bucket: 32,
+            slot: 3,
+            seat: Player::P2,
+            request_seq: 5,
+            candidates: 9,
+            offset: 40,
+        };
+        assert_eq!(row_tuple(&info), ("battle", 32, 3, 1, 5, 9, 40));
+        let preview = RowInfo {
+            role: Role::Preview,
+            ..info
+        };
+        assert_eq!(row_tuple(&preview).0, "preview");
+        let stats = Stats {
+            games_started: 4,
+            ..Stats::default()
+        };
+        let pairs = stats_pairs(&stats);
+        assert_eq!(pairs[0], ("games_started", 4));
+        assert_eq!(pairs.len(), 9);
+    }
+}

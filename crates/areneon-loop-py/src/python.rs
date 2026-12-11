@@ -1,0 +1,117 @@
+//! The binding: the methods of `areneon_loop::host::EXPORTS` on a Python class, and nothing else. Every body is
+//! a call into [`crate::core`] or the host; `tests/surface.rs` holds the method names to the allowlist.
+
+use areneon_loop::host::{EXPORTS, Host};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+
+use crate::core::{PlanRow, PortEngine, RowTuple, Setup, SetupError, row_tuple, stats_pairs};
+
+create_exception!(
+    areneon_loop_py,
+    HostError,
+    PyRuntimeError,
+    "A call did not fit the half-wave's state, or the attempt failed as a whole."
+);
+
+fn failed(error: &areneon_loop::host::HostError) -> PyErr {
+    HostError::new_err(error.to_string())
+}
+
+fn refused(error: &SetupError) -> PyErr {
+    PyValueError::new_err(error.to_string())
+}
+
+/// Two half-waves over one plan on the Ninjask engine. Driven from one thread: `advance` and `apply` return at
+/// once, `wait` releases the GIL.
+#[pyclass(name = "Host", module = "areneon_loop_py")]
+struct PyHost {
+    host: Host<PortEngine>,
+}
+
+#[pymethods]
+impl PyHost {
+    #[new]
+    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        dex_path: String,
+        teams: Vec<String>,
+        plan: Vec<PlanRow>,
+        slots: usize,
+        threads: usize,
+        policy_id: String,
+        record: &str,
+        argmax: bool,
+        truncation_min_ppm: Option<u32>,
+        buckets: Option<Vec<(u32, u32)>>,
+    ) -> PyResult<Self> {
+        let host = Setup {
+            dex_path,
+            teams,
+            plan,
+            slots,
+            threads,
+            policy_id,
+            record: record.to_owned(),
+            argmax,
+            truncation_min_ppm,
+            buckets,
+        }
+        .build()
+        .map_err(|e| refused(&e))?;
+        Ok(Self { host })
+    }
+
+    fn advance(&mut self, half: usize) -> PyResult<bool> {
+        self.host.advance(half).map_err(|e| failed(&e))
+    }
+
+    fn wait(&mut self, py: Python<'_>, half: usize) -> PyResult<(usize, usize, usize)> {
+        let waited = py.detach(|| self.host.wait(half)).map_err(|e| failed(&e))?;
+        Ok((waited.rows, waited.answer_len, waited.live))
+    }
+
+    fn rows(&self, half: usize) -> PyResult<Vec<RowTuple>> {
+        let rows = self.host.rows(half).map_err(|e| failed(&e))?;
+        Ok(rows.iter().map(row_tuple).collect())
+    }
+
+    /// The address and length of the first values of the pinned buffer to fill with the rows' probabilities.
+    fn answers(&mut self, half: usize) -> PyResult<(usize, usize)> {
+        let answers = self.host.answers(half).map_err(|e| failed(&e))?;
+        Ok((answers.as_ptr() as usize, answers.len()))
+    }
+
+    /// The address and capacity (in float32 values) of the half-wave's buffer, fixed for the host's life.
+    fn buffer(&self, half: usize) -> PyResult<(usize, usize)> {
+        let handle = self.host.buffer(half).map_err(|e| failed(&e))?;
+        Ok((handle.address, handle.capacity))
+    }
+
+    fn apply(&mut self, half: usize) -> PyResult<()> {
+        self.host.apply(half).map_err(|e| failed(&e))
+    }
+
+    /// The finished games' records as JCS JSON text, emptying the list.
+    fn take_records(&mut self) -> Vec<String> {
+        self.host
+            .take_records()
+            .iter()
+            .map(|r| r.to_json().jcs())
+            .collect()
+    }
+
+    fn stats(&self) -> Vec<(&'static str, u64)> {
+        stats_pairs(self.host.stats())
+    }
+}
+
+#[pymodule]
+fn areneon_loop_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyHost>()?;
+    m.add("HostError", m.py().get_type::<HostError>())?;
+    m.add("EXPORTS", EXPORTS.to_vec())?;
+    Ok(())
+}
