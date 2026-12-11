@@ -1,5 +1,5 @@
 // A stand-in for the wave host process: reads the request line, answers by MODE (an environment variable): `ok` records and a done line, `crash` one record
-// then exit 3, `signal` kills itself, `garbage` a line that is not JSON, `unknown` a line with an unknown kind, `stderr` a line on stderr first, `hang` one record then waits.
+// then exit 3, `signal` kills itself, `garbage` a line that is not JSON, `unknown` a line with an unknown kind, `stderr` a line on stderr first, `hang` its pid on stderr, one record, then waits.
 import { createInterface } from "node:readline";
 import { recordFor, stepsFor } from "./fake-wave-host.ts";
 
@@ -11,6 +11,7 @@ const say = (value: unknown): void => void process.stdout.write(`${JSON.stringif
 const record = (entry: (typeof request.entries)[number]) => ({ kind: "record", record: recordFor(entry, request), steps: stepsFor(entry) });
 const mode = process.env.MODE ?? "ok";
 if (mode === "stderr") process.stderr.write("a line on stderr\n");
+if (mode === "hang") process.stderr.write(`pid ${process.pid}\n`);
 if (mode === "garbage") process.stdout.write("not json\n");
 else if (mode === "unknown") say({ kind: "banana" });
 else if (mode === "signal") process.kill(process.pid, "SIGKILL");

@@ -6,6 +6,11 @@
 // Fail closed: a record the plan did not ask for, a second record for a game, a record that is not this attempt's, a stream that ends without its `done` line
 // or short of a game, a host that dies or answers something unreadable, all end the attempt with a `WaveHostError`. A game the host did not finish never
 // becomes a record, so never an Episode. The records are handed on in plan order, whatever order the games finished in.
+//
+// Protocol limit: a record carries its attempt and ledger hash and is checked against them; a forfeit line carries only its `plan_index` (the
+// `NativeForfeit` shape of the bridge has no attempt or ledger field). A forfeit is therefore tied to its attempt by the request alone: one `play` call is
+// one request to one host stream, and `take` refuses a plan index the attempt did not ask for or sent twice. A host that served two attempts over one
+// stream could not be told apart by forfeits, so the process host starts one child per `play` and the port is not to be multiplexed.
 import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";

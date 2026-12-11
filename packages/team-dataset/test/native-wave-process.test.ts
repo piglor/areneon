@@ -1,7 +1,7 @@
 // The wave host as a child process (ADR-032 section 1): the request on stdin, JSON lines on stdout, and every way the child can end.
 import { fileURLToPath } from "node:url";
 import type { GamePlan } from "@areneon/showdown-bridge";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WaveHostError, type WaveEvent, type WaveRequest } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
 import { recordFor } from "./support/fake-wave-host.ts";
@@ -17,6 +17,14 @@ const request = (count: number): WaveRequest => ({
 });
 const hostFor = (mode: string, extra: { onStderr?: (line: string) => void } = {}) =>
   processWaveHost({ command: process.execPath, args: [SCRIPT], env: { ...process.env, MODE: mode }, cwd: process.cwd(), ...(extra.onStderr === undefined ? {} : { onStderr: extra.onStderr }) });
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const events = async (host: ReturnType<typeof processWaveHost>, count = 2): Promise<WaveEvent[]> => {
   const got: WaveEvent[] = [];
   for await (const event of host.play(request(count))) got.push(event);
@@ -59,7 +67,8 @@ describe("processWaveHost", () => {
   });
 
   it("kills the child when its consumer stops early, and on close", async () => {
-    const host = hostFor("hang");
+    const pids: number[] = [];
+    const host = hostFor("hang", { onStderr: (line) => pids.push(Number(line.replace("pid ", ""))) });
     const first = host.play(request(2))[Symbol.asyncIterator]();
     expect(((await first.next()).value as WaveEvent).kind).toBe("record");
     await first.return?.();
@@ -68,6 +77,8 @@ describe("processWaveHost", () => {
     const pending = again.next();
     await host.close();
     await expect(pending).rejects.toThrow(WaveHostError);
+    await vi.waitFor(() => expect(pids.length).toBe(2));
+    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
   });
 
   it("starts the child with the environment of the caller when none is given", async () => {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { assumedRecords, historyRecords, publicRecords, record, refusal, rowRecords, type Setup, worldRecords } from "../scripts/native-observation-ref.ts";
+import { assumedRecords, historyRecords, publicRecords, record, refusal, rowRecords, serve, type Setup, worldRecords } from "../scripts/native-observation-ref.ts";
 
 // The TypeScript reference driver of the native observation harness (ADR-033 section 8): its streams follow the
 // record contract of crates/areneon-observe/src/harness.rs, and a refusal ends a stream as a reader stops.
@@ -79,5 +80,25 @@ describe("native-observation-ref", () => {
     expect(refusal(1, "text", 4)).toEqual({ index: 1, refusal: { class: "Error", message: "text", line: 4 } });
     const error = new RangeError("bad");
     expect(refusal(2, error, null)).toEqual({ index: 2, refusal: { class: "RangeError", message: "bad", line: null } });
+  });
+
+  it("serves every job line in one process, one framed answer per job, and goes on after a job it cannot answer", async () => {
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+    const job = (view: string) => JSON.stringify({ view, root, corpus: "illusion", file: "fixtures/showdown/gen9championsvgc2026regmc/illusion/battle.json", seat: "p1" });
+    async function* input(): AsyncGenerator<string> {
+      yield job("public");
+      yield "  ";
+      yield job("encoder");
+      yield "not json";
+      yield job("public");
+    }
+    const out: string[] = [];
+    await serve(input(), (text) => out.push(text));
+    expect(out).toHaveLength(4);
+    const expected = [...publicRecords("p1", lines)].map((r) => `${JSON.stringify(r)}\n`).join("");
+    expect(out[0]).toBe(`${expected}{"done":true}\n`);
+    expect(JSON.parse(out[1] as string)).toEqual({ error: "the TypeScript reference does not answer encoder" });
+    expect(typeof (JSON.parse(out[2] as string) as { error: unknown }).error).toBe("string");
+    expect(out[3]).toBe(out[0]);
   });
 });
