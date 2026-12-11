@@ -25,7 +25,7 @@ describe("the native engine bridge's isolation", () => {
   // The campaign and the engine-swap arm are the admission and measurement tools of the backend: the native engine is the subject
   // they compare or time, never an evaluation, progress, search, sealed or A2 path. The native generation host and runner are the training
   // play script's own (ADR-032), reached only from play-generation.ts.
-  const TOOLS = new Set(["packages/team-dataset/src/native-campaign.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-engine-arm-cli.ts", "packages/team-dataset/src/native-generation.ts", "packages/team-dataset/src/native-host.ts", "packages/team-dataset/src/native-run.ts"]);
+  const TOOLS = new Set(["packages/team-dataset/src/native-campaign.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-engine-arm-cli.ts", "packages/team-dataset/src/native-generation.ts", "packages/team-dataset/src/native-host.ts", "packages/team-dataset/src/native-wave-host.ts", "packages/team-dataset/src/native-run.ts"]);
   it("is imported by no shipped source outside its own package but the campaign and the engine-swap arm", () => {
     const importers = all.filter((f) => /native-engine-bridge/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
     expect(importers.sort()).toEqual([...TOOLS].sort());
