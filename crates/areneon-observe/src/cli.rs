@@ -361,7 +361,7 @@ mod tests {
         };
         assert_eq!(self_run(&root, &flags, &mut out, &mut err, &make), 0);
         let wanted = format!("{relative}/f1.json");
-        assert!(seen.borrow().iter().any(|f| *f == wanted));
+        assert!(seen.borrow().contains(&wanted));
         let bad = Flags {
             fresh: vec!["../outside".to_owned()],
             ..flags

@@ -48,8 +48,9 @@ jobs:
         run: echo "SWEEP_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the sweep neither builds nor reads the vendored engine (the Ninjask channels join with N1).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
