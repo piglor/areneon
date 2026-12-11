@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-loop-ninjask native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -89,6 +89,14 @@ rust:
 native-observation-harness:
 	cargo test --locked -p areneon-observe --test self_run --test legality_gate -- --ignored
 	cargo run --locked -q -p areneon-observe --bin bit-equality -- check
+
+# The CI sweeps of the native observation path (ADR-033 section 3, #1591) on this checkout: MODE=light (default) or heavy.
+# CI runs them (.github/workflows/native-sweep.yml); locally this needs `make setup`, the built harness binary and a
+# machine with the minutes to spare (light: up to 15, heavy: up to 3 hours).
+MODE ?= light
+native-observation-sweep:
+	cargo build --locked --release -p areneon-observe --bin bit-equality
+	python3 -I scripts/native_observation_sweep.py $(MODE) --commit "$$(git rev-parse HEAD)"
 
 # Supply chain of the root lock (needs the advisory database, so network): CI runs it with a pinned cargo-deny.
 rust-deny:

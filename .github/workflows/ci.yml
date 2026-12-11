@@ -57,6 +57,46 @@ jobs:
           # -I: isolated mode, so a file a pull request adds to scripts/ (json.py, subprocess.py) cannot shadow the standard library.
           python3 -I scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Which native observation sweeps this run needs (#1591, ADR-033 section 3): the light one on every run but a
+  # documentation-only pull request, the heavy one on a release pull request. The decision script is the BASE branch's
+  # copy, so a pull request cannot edit its own scope; a base without it uses the pull request's own (once, at the bootstrap).
+  sweep-scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      light: ${{ steps.scope.outputs.light }}
+      heavy: ${{ steps.scope.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]] && git cat-file -e "$BASE_SHA:scripts/native_sweep_scope.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/native_sweep_scope.py" > scripts/native_sweep_scope.py
+          fi
+          # -I: isolated mode, so a file a pull request adds to scripts/ cannot shadow the standard library.
+          python3 -I scripts/native_sweep_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  native-sweep-light:
+    needs: sweep-scope
+    if: needs.sweep-scope.outputs.light == 'true'
+    uses: ./.github/workflows/native-sweep.yml
+    with:
+      mode: light
+
+  native-sweep-heavy:
+    needs: sweep-scope
+    if: needs.sweep-scope.outputs.heavy == 'true'
+    uses: ./.github/workflows/native-sweep.yml
+    with:
+      mode: heavy
+
   python-static:
     runs-on: ubuntu-24.04
     steps:
@@ -614,6 +654,9 @@ jobs:
       - ts-coverage
       - ninjask
       - rust
+      - sweep-scope
+      - native-sweep-light
+      - native-sweep-heavy
       - database
       - importer-image
       - team-guard
@@ -628,6 +671,8 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           SCOPE_TS: ${{ needs.scope.outputs.ts }}
           SCOPE_PY: ${{ needs.scope.outputs.py }}
+          SWEEP_LIGHT: ${{ needs.sweep-scope.outputs.light }}
+          SWEEP_HEAVY: ${{ needs.sweep-scope.outputs.heavy }}
         run: |
           set -euo pipefail
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
@@ -647,6 +692,11 @@ jobs:
           want ts-coverage "$SCOPE_TS"
           want python-test "$SCOPE_PY"
           want python-coverage "$SCOPE_PY"
+          # The native observation sweeps (ADR-033 section 3): the light one on every run but a documentation-only pull
+          # request, the heavy one on a release pull request; a sweep the scope asked for must have passed.
+          test "$(result sweep-scope)" = success
+          want native-sweep-light "$SWEEP_LIGHT"
+          want native-sweep-heavy "$SWEEP_HEAVY"
           for job in python-static ts-static ninjask rust database importer-image team-guard licences gitleaks osv; do
             test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
           done
