@@ -478,6 +478,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The row gate of the native feature builders (ADR-033 A5a, #1598) compares the Rust twin with the TypeScript builders, whose
+      # reference is made here, in this job's own temporary directory, and never committed: only the pinned Showdown and Node.
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora)
+        run: node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"
       # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
       # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
       # and holds the loop's rows equal to it. Nothing the script writes is committed.
@@ -513,7 +526,11 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/$cov" "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/${cov}"
           echo "${CARGO_LLVM_COV_SHA256}  $RUNNER_TEMP/${cov}" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$cov" -C "$HOME/.cargo/bin"
-      - run: make rust
+      - name: make rust, with the row gate required (the reference directory above)
+        env:
+          ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
+          ARENEON_REQUIRE_ROWS_REF: "1"
+        run: make rust
       - run: make rust-deny
 
   team-guard:
