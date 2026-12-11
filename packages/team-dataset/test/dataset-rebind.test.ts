@@ -1,10 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordHash } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { collectPinFacts, compareFacts, type PinFacts, rebindFileName, teamFact } from "../src/dataset-rebind-verify.ts";
-import { approvedRebinds, type DatasetRebind, DatasetRebindError, readDatasetRebind, rebindSha256 } from "../src/dataset-rebind.ts";
+import { approvedRebinds, REBIND_DIR, REBIND_FILE, type DatasetRebind, DatasetRebindError, readDatasetRebind, rebindSha256 } from "../src/dataset-rebind.ts";
 import { datasetHash, DatasetReadError, HASHES_FILE, MANIFEST_FILE, readDataset, type VerifiedDataset } from "../src/dataset-reader.ts";
 import { DATASETS_DIR, loadFixtureInputs } from "../src/fixtures.ts";
 import { engine, FORMAT, format, labelSet } from "./support.ts";
@@ -169,6 +169,23 @@ describe("the record", () => {
   it("is read when well formed, with or without an approval", () => {
     expect(readDatasetRebind(body())).toEqual(body());
     expect(readDatasetRebind(approved(body())).approval?.journal).toBe(24200);
+  });
+});
+
+describe("the committed records", () => {
+  const files = readdirSync(REBIND_DIR).filter((n) => REBIND_FILE.test(n));
+  it("holds the train-v1 rebind", () => {
+    expect(files).toContain("dataset-rebind-40016f7f1036-7244fe8e-27c735b6.json");
+  });
+  it.each(files)("%s is well formed, named by its content, clean, and approved only for exactly this content", (file) => {
+    const record = readDatasetRebind(json(join(REBIND_DIR, file)));
+    expect(file).toBe(rebindFileName(record));
+    expect(record.verification.differences).toEqual([]);
+    for (const s of record.verification.splits) {
+      expect(s).toMatchObject({ round_trip: s.teams, valid: s.teams, team_hash: s.teams, canonical_team_hash: s.teams, labels: s.teams, record_set: s.teams, differing: 0 });
+    }
+    expect(record.verification.negative_control).toEqual({ tampered: 2, tampered_caught: 2, illegal: 2, illegal_caught: 2 });
+    if (record.approval !== undefined) expect(record.approval.record_sha256).toBe(rebindSha256(record));
   });
 });
 

@@ -20,6 +20,7 @@ on:
       - packages/team-dataset/scripts/verify-dataset-rebind.ts
       - packages/team-dataset/src/dataset-rebind.ts
       - packages/team-dataset/src/dataset-rebind-verify.ts
+      - config/identity/dataset-rebind-*.json
   workflow_dispatch:
     inputs:
       ref:

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "dataset_id": "train-v1",
+  "dataset_hash": "40016f7f10364fa3359236c6f548072b9029ad8a778a91b7b0b64885626a7144",
+  "old_version_manifest": {
+    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "format_id": "gen9championsvgc2026regmc",
+    "regulation": "M-C",
+    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
+  },
+  "new_version_manifest": {
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+    "format_id": "gen9championsvgc2026regmc",
+    "regulation": "M-C",
+    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
+  },
+  "verification": {
+    "splits": [
+      {
+        "split": "dev",
+        "teams": 214,
+        "round_trip": 214,
+        "valid": 214,
+        "team_hash": 214,
+        "canonical_team_hash": 214,
+        "labels": 214,
+        "record_set": 214,
+        "differing": 0
+      },
+      {
+        "split": "validation",
+        "teams": 214,
+        "round_trip": 214,
+        "valid": 214,
+        "team_hash": 214,
+        "canonical_team_hash": 214,
+        "labels": 214,
+        "record_set": 214,
+        "differing": 0
+      },
+      {
+        "split": "training",
+        "teams": 19998,
+        "round_trip": 19998,
+        "valid": 19998,
+        "team_hash": 19998,
+        "canonical_team_hash": 19998,
+        "labels": 19998,
+        "record_set": 19998,
+        "differing": 0
+      }
+    ],
+    "differences": [],
+    "negative_control": {
+      "tampered": 2,
+      "tampered_caught": 2,
+      "illegal": 2,
+      "illegal_caught": 2
+    },
+    "digest": "c9ce6917f7246b856fb00e16f49dac6a22ddcd43207595babb4cd23879503e0e"
+  }
+}
