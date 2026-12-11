@@ -33,7 +33,7 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
 };
 
 /** The backend's own homes (never scanned) and the only other places that may name it: the training play script and the admission tools. */
-export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask)?\//;
+export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask|-py)?\//;
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
