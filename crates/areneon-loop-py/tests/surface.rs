@@ -44,21 +44,25 @@ fn the_binding_exports_exactly_the_hosts_allowlist() {
     assert_eq!(methods(&source("python.rs")), want);
 }
 
+/// A block of method signatures, one per name.
+fn listing<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for name in names {
+        out.push_str("    fn ");
+        out.push_str(name);
+        out.push_str("(&self) {}\n");
+    }
+    out
+}
+
 #[test]
 fn the_method_scan_flags_an_extra_and_a_missing_method() {
     let want: BTreeSet<String> = EXPORTS.iter().map(|s| (*s).to_owned()).collect();
-    let mut text: String = EXPORTS
-        .iter()
-        .map(|m| format!("    fn {m}(&self) {{}}\n"))
-        .collect();
+    let mut text = listing(EXPORTS.iter().copied());
     assert_eq!(methods(&text), want);
     text.push_str("    pub fn channel(&self) {}\n");
     assert_ne!(methods(&text), want);
-    let fewer: String = EXPORTS
-        .iter()
-        .skip(1)
-        .map(|m| format!("    fn {m}(&self) {{}}\n"))
-        .collect();
+    let fewer = listing(EXPORTS.iter().skip(1).copied());
     assert_ne!(methods(&fewer), want);
 }
 

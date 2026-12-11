@@ -29,15 +29,16 @@ fn played(inputs: &common::Inputs) -> Batch {
     let mut batch = Batch::with_options(dex, GAMES as usize, options).unwrap();
     batch.turn_limit = 100;
     let pool = inputs.teams.len();
-    let starts: Vec<(usize, [&str; 2], Seed)> = (0..GAMES as usize)
-        .map(|i| {
+    let starts: Vec<(usize, [&str; 2], Seed)> = (0..GAMES)
+        .map(|n| {
+            let i = n as usize;
             (
                 i,
                 [
                     inputs.teams[i % pool].as_str(),
                     inputs.teams[(i + 1) % pool].as_str(),
                 ],
-                Seed::Showdown(common::seed(i as u32)),
+                Seed::Showdown(common::seed(n)),
             )
         })
         .collect();

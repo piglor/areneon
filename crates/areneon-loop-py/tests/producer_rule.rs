@@ -6,6 +6,7 @@
 //! crate-level `allow` of one, a blanket allow of the lint groups, and a hand-formatted protocol line in the
 //! sources that touch the engine. Each scan has a negative control.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +73,7 @@ fn attributes(text: &str) -> Vec<(bool, String, String)> {
     let bytes = code.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(found) = code[at..].find("#") {
+    while let Some(found) = code[at..].find('#') {
         let start = at + found;
         at = start + 1;
         let mut i = start + 1;
@@ -251,7 +252,7 @@ fn the_clippy_config_scan_flags_a_removed_or_commented_entry() {
     assert_eq!(missing("disallowed-types = []"), REQUIRED.to_vec());
     let mut all = String::new();
     for path in REQUIRED {
-        all.push_str(&format!("    {{ path = \"{path}\" }},\n"));
+        writeln!(all, "    {{ path = \"{path}\" }},").unwrap();
     }
     assert!(missing(&all).is_empty());
     let commented = all.replace(
