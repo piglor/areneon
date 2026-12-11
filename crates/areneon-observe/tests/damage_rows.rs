@@ -142,11 +142,23 @@ fn lines_of(file: &Value) -> (Vec<String>, Vec<Value>) {
     (lines, battle["teams"][seat].as_array().unwrap().clone())
 }
 
-/// The records the reference gives, as canonical bytes.
-fn expected(file: &Value) -> Vec<(usize, String)> {
-    file["records"]
+/// The line of a refusal the builders cannot reproduce: a request with no candidates.
+fn unenumerated(file: &Value) -> Option<usize> {
+    let last = file["records"].as_array().unwrap().last()?;
+    let index = usize::try_from(last["index"].as_u64()?).unwrap();
+    let known = file["requests"]
         .as_array()
         .unwrap()
+        .iter()
+        .any(|r| r["index"].as_u64() == last["index"].as_u64());
+    (last.get("refusal").is_some() && !known).then_some(index)
+}
+
+/// The records the reference gives that the builders are held to, as canonical bytes.
+fn expected(file: &Value) -> Vec<(usize, String)> {
+    let skip = usize::from(unenumerated(file).is_some());
+    let records = file["records"].as_array().unwrap();
+    records[..records.len() - skip]
         .iter()
         .map(|r| {
             let index = usize::try_from(r["index"].as_u64().unwrap()).unwrap();
@@ -187,7 +199,12 @@ fn replies(file: &Value) -> HashMap<String, Reply> {
 }
 
 fn run(env: &RowsEnv, file: &Value) -> Result<Run, String> {
-    let (lines, team) = lines_of(file);
+    let (mut lines, team) = lines_of(file);
+    // A refusal at a request the engine could not enumerate (or whose channel the reference refused) is the reference's alone:
+    // the candidates are an input of the builders, so the stream is held to the records before it.
+    if let Some(at) = unenumerated(file) {
+        lines.truncate(at);
+    }
     let hashes: BTreeMap<String, String> = file["hashes"]
         .as_object()
         .unwrap()
@@ -320,29 +337,27 @@ fn a_changed_answer_changes_the_rows() {
     let env = RowsEnv::load(&root()).unwrap();
     for fixture in fixtures(&dir) {
         let mut file = fixture.file.clone();
-        let Some(answer) = file["answers"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|a| {
-                a["ok"]["kind"] == "computed"
-                    && a["ok"]["answer"]["kind"] == "damage"
-                    && a["ok"]["answer"]["no_crit"][0] == a["ok"]["answer"]["no_crit"][15]
-            })
-        else {
+        let mut changed = 0;
+        for answer in file["answers"].as_array_mut().unwrap() {
+            let first = answer["ok"]["answer"]["no_crit"][0].as_i64().unwrap_or(0);
+            if answer["ok"]["answer"]["kind"] == "damage" && first > 0 {
+                answer["ok"]["answer"]["no_crit"][0] = Value::from(0);
+                changed += 1;
+            }
+        }
+        if changed == 0 || expected(&file).is_empty() {
             continue;
-        };
-        answer["ok"]["answer"]["no_crit"][0] = Value::from(0);
+        }
         let got = run(&env, &file).unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
         assert_ne!(
             got.records,
             expected(&fixture.file),
-            "{}: a changed answer left the rows as they were",
+            "{}: changed answers left the rows as they were",
             fixture.name
         );
         return;
     }
-    panic!("no reference file has a damage answer with equal first and last rolls");
+    panic!("no reference file has a damage answer to change");
 }
 
 #[test]

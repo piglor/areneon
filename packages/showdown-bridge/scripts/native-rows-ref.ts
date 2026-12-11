@@ -10,7 +10,8 @@
 //   hashes              `feature_set_hash` of each set (a run reads them once from its configuration; the Rust builder is given them);
 //   records             the reference's rows view of the channel (`rowRecords` of native-observation-ref.ts): one per move request, the
 //                       sets' features, and the refusal that ends the stream;
-//   requests            per move request: its line index and the candidates the engine enumerates;
+//   requests            per move request the engine could enumerate: its line index and its candidates (a request whose enumeration
+//                       or channel check throws has none, and its refusal is the reference's alone);
 //   answers             the probe's answer to every query the builders asked in this game, by query hash: the result, or the
 //                       words of the probe's refusal (a refusal is part of an answer);
 //   pastes              the sets the builders exported as PokePaste (the set as exported and the engine's text);
@@ -127,10 +128,10 @@ export async function rowsReference(file: string, seat: string): Promise<{ [key:
       if (decoded.phase !== "move") continue;
       const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines: upTo }, sheetRegimeOf(engine.commit, GOLDEN_FORMAT));
+      requests.push({ index, candidates: candidates.map((c) => c.choice) });
       const value: { [set: string]: unknown } = {};
       for (const set of SETS) value[set] = features.buildFeatures(spied, configs, channel, team as never, candidates, memo, set);
       records.push({ index, value });
-      requests.push({ index, candidates: candidates.map((c) => c.choice) });
     } catch (error) {
       records.push({ index, refusal: { class: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : String(error), line: null } });
       break;
