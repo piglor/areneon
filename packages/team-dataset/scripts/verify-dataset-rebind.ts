@@ -6,7 +6,7 @@
 //   check   --record RECORD.json --committed config/identity/dataset-rebind-*.json
 //             the committed record equals the verified one in everything but its approval
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { jcs, loadEngine, readTeamLabelSet } from "@areneon/showdown-bridge";
@@ -41,7 +41,7 @@ try {
   const need = <T>(value: T | undefined, name: string): T => (value === undefined ? (() => { throw new Error(`--${name} is required`); })() : value);
   if (command === "facts") {
     const format = need(values.format, "format");
-    const engine = loadEngine(need(values.showdown, "showdown"), need(values.commit, "commit"));
+    const engine = loadEngine(resolve(need(values.showdown, "showdown")), need(values.commit, "commit"));
     const labelSet = readTeamLabelSet(read(join(ROOT, "config/teams", format, "labels.json")));
     const facts = collectPinFacts(engine, need(values.dir, "dir"), format, labelSet);
     writeFileSync(need(values.out, "out"), `${JSON.stringify(facts)}\n`);
