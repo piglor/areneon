@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { interpretChannel, INTERPRETER_PATH, HistoryFactsError, HistoryFactsReader, ownChannel, ownHistoryChannel, WorldFactsError, WorldFactsReader, type PublicDex, type PublicMon, type PublicRun, type PublicState } from "@areneon/public-state";
 import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { goldenWorldFactsData } from "../src/world-facts-data.ts";
@@ -351,7 +352,25 @@ export function jcsLine(value: unknown): string {
   return JSON.stringify(value);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * Answer every job line in one process (`--serve`): a sweep has thousands of jobs. A job's records are followed by
+ * `{"done":true}`; a job this reference cannot answer gives one `{"error":...}` line instead, and the next job goes on.
+ */
+export async function serve(lines: AsyncIterable<string>, write: (text: string) => void): Promise<void> {
+  for await (const line of lines) {
+    if (line.trim() === "") continue;
+    try {
+      const records = await answer(JSON.parse(line) as Job);
+      write(`${records.map((r) => `${jcsLine(r)}\n`).join("")}{"done":true}\n`);
+    } catch (error) {
+      write(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`);
+    }
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes("--serve")) {
+  await serve(createInterface({ input: process.stdin }), (text) => void process.stdout.write(text));
+} else if (import.meta.url === `file://${process.argv[1]}`) {
   const text = readFileSync(0, "utf8");
   answer(JSON.parse(text.split("\n")[0] as string) as Job).then(
     (records) => {
