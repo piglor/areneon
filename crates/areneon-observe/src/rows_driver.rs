@@ -545,10 +545,11 @@ impl Pass<'_> {
         let Asked::Result(result) = self.ask(json!({"kind": "stats", "set": paste}))? else {
             return fatal("a stats query has no speed-order limit");
         };
-        if result["kind"] == "computed" && result["answer"]["kind"] == "stats" {
-            if let Some(hp) = result["answer"]["stats"]["hp"].as_i64() {
-                return Ok(hp);
-            }
+        if let (true, Some(hp)) = (
+            result["kind"] == "computed" && result["answer"]["kind"] == "stats",
+            result["answer"]["stats"]["hp"].as_i64(),
+        ) {
+            return Ok(hp);
         }
         Err(damage_error(
             "the probe could not give an assumed set's maximum hit points",
@@ -567,8 +568,7 @@ impl Pass<'_> {
         let ident = text_of(mon.get("ident").unwrap_or(&Value::Null), "ident")?;
         let from = ident.find(": ").map_or(1, |at| at + 2);
         let name = ident.get(from..).unwrap_or("");
-        let matches: Vec<&Value> = self
-            .team
+        let matches: Vec<&Value> = team
             .iter()
             .filter(|set| {
                 let species = set["species"].as_str().unwrap_or("");
@@ -1226,7 +1226,7 @@ impl Pass<'_> {
         if deferred {
             return Err(Stop::Pending);
         }
-        out.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+        out.sort_by_key(|a| (a.0, a.1, a.2));
         Ok(out.into_iter().map(|row| row.3).collect())
     }
 }
@@ -1433,7 +1433,7 @@ impl Pass<'_> {
         if deferred {
             return Err(Stop::Pending);
         }
-        own_rows.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+        own_rows.sort_by_key(|a| (a.0, a.1, a.2));
         foe_rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         Ok((
             own_rows.into_iter().map(|r| r.3).collect(),
