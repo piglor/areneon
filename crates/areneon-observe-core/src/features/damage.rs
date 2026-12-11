@@ -16,8 +16,7 @@ pub struct Values {
 }
 
 /// The reference's `RangeError` words: a vector has 16 rolls and the target at least 1 hit point.
-pub const RANGE: &str =
-    "a damage vector has 16 rolls and the target has at least 1 hit point";
+pub const RANGE: &str = "a damage vector has 16 rolls and the target has at least 1 hit point";
 
 /// `floor(value * PPM / hp)`; `None` for a non-positive `hp` or a product past `i64`.
 fn share(value: i64, hp: i64) -> Option<i64> {
@@ -61,7 +60,10 @@ mod tests {
     #[test]
     fn shares_floor_and_cap_at_the_hit_points() {
         let got = values(&flat(50), 100).unwrap();
-        assert_eq!((got.mean_ppm, got.max_ppm, got.min_ppm), (500_000, 500_000, 500_000));
+        assert_eq!(
+            (got.mean_ppm, got.max_ppm, got.min_ppm),
+            (500_000, 500_000, 500_000)
+        );
         let over = values(&flat(250), 100).unwrap();
         assert_eq!((over.mean_ppm, over.max_ppm, over.min_ppm), (PPM, PPM, PPM));
         let mut spread = flat(10);

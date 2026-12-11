@@ -235,12 +235,9 @@ fn run(env: &RowsEnv, file: &Value) -> Result<Run, String> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
     };
-    let mut cache = LegalityCache::in_memory(
-        &env.tables.format_id,
-        &env.tables.commit,
-        Limits::default(),
-    )
-    .unwrap();
+    let mut cache =
+        LegalityCache::in_memory(&env.tables.format_id, &env.tables.commit, Limits::default())
+            .unwrap();
     let seat = file["seat"].as_str().unwrap();
     let (records, asked, rounds) = env
         .tables
@@ -288,7 +285,11 @@ fn the_rows_equal_the_references_on_every_committed_battle() {
             fixture.name
         );
         for (have, need) in got.records.iter().zip(&want) {
-            assert_eq!(have, need, "{}: the record at line {}", fixture.name, need.0);
+            assert_eq!(
+                have, need,
+                "{}: the record at line {}",
+                fixture.name, need.0
+            );
         }
         let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
         assert_eq!(
@@ -296,13 +297,20 @@ fn the_rows_equal_the_references_on_every_committed_battle() {
             "{}: the queries asked are not the reference's",
             fixture.name
         );
-        assert_eq!(got.asked, table.len(), "{}: a query asked twice", fixture.name);
+        assert_eq!(
+            got.asked,
+            table.len(),
+            "{}: a query asked twice",
+            fixture.name
+        );
         total_records += got.records.len();
         total_queries += got.asked;
         total_rounds += got.rounds;
     }
     assert!(total_records > 0 && total_queries > 0);
-    println!("rows gate: {total_records} records, {total_queries} queries in {total_rounds} rounds");
+    println!(
+        "rows gate: {total_records} records, {total_queries} queries in {total_rounds} rounds"
+    );
 }
 
 #[test]
@@ -311,11 +319,16 @@ fn a_changed_answer_changes_the_rows() {
     let env = RowsEnv::load(&root()).unwrap();
     for fixture in fixtures(&dir) {
         let mut file = fixture.file.clone();
-        let Some(answer) = file["answers"].as_array_mut().unwrap().iter_mut().find(|a| {
-            a["ok"]["kind"] == "computed"
-                && a["ok"]["answer"]["kind"] == "damage"
-                && a["ok"]["answer"]["no_crit"][0] == a["ok"]["answer"]["no_crit"][15]
-        }) else {
+        let Some(answer) = file["answers"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|a| {
+                a["ok"]["kind"] == "computed"
+                    && a["ok"]["answer"]["kind"] == "damage"
+                    && a["ok"]["answer"]["no_crit"][0] == a["ok"]["answer"]["no_crit"][15]
+            })
+        else {
             continue;
         };
         answer["ok"]["answer"]["no_crit"][0] = Value::from(0);
