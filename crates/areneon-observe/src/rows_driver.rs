@@ -1,68 +1,1443 @@
-//! The native feature rows `probe-damage/1` and `/2` as query rounds (ADR-033 step A5a, #1598): the interface the row gate
-//! (`tests/damage_rows.rs`) holds to the TypeScript builders. Not built yet: `records` refuses every channel, so the gate is red.
+//! The native feature rows `probe-damage/1` and `/2` as query rounds (ADR-033 section 6, step A5a, #1598): the Rust twin of
+//! `candidateFeaturesG` and `candidateFeatures2G` (`candidate-features.ts`, `candidate-features-2.ts`) over the batch seam of
+//! `probe-batch.ts`.
+//!
+//! The reference builders are generators: wherever they need the mechanics probe they yield one query and are handed its answer.
+//! This twin runs a build as a pure pass over the request, the reader's state and the memo of answers: a query whose answer the
+//! memo lacks is collected (with every other query the pass reaches) and the pass is discarded; the driver answers the round's
+//! queries as one batch and runs the pass again, until a pass asks nothing new. A round is therefore exactly the queries one
+//! slot parks on for a wave, the answers never depend on how the rounds fell, and nothing is guessed: a pass that is not
+//! complete never yields a row. The memo is by query hash (SHA-256 of the query's JCS bytes), a probe refusal is part of an
+//! answer and is remembered like one (the #1246 rule: a refused declared state makes the rows that ask it `unsupported`
+//! (`query_kind`), never the whole request), and one game's memo serves every request and both sets.
+//!
+//! Nothing here knows a rule of the game. The numbers are the probe's answers; the ids come from the request, the player's
+//! own team, the reader's state and the engine's exported tables ([`RowsEnv`]); the legality of an assumed set is the
+//! `LegalityCache`'s, through the assumed-set machine. The queries are built as the reference builds them (closed objects,
+//! not run through the contract schema: their keys and value types are fixed here). Where the languages differ the driver
+//! refuses, as the assumed sets do (an item or species the exported tables lack), never guesses.
+//!
+//! Known limits (documented, refused rather than approximated): only move requests are featured (Team Preview, a forced switch
+//! and a wait have no rows in the reference either), a request the reference cannot classify is skipped, and the production
+//! [`Probe`] (`ninjask::declared`, with the TS probe service behind it for an abstention) is the loop's, not this file's.
 
-use std::collections::{BTreeMap, HashMap};
+// `Value["key"]` of serde_json never panics (a missing key is `Null`), which is what the indexing lint cannot see.
+#![allow(
+    clippy::pedantic,
+    clippy::result_large_err,
+    clippy::too_many_arguments,
+    clippy::indexing_slicing
+)]
 
-use areneon_observe_core::assumed::Data;
-use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
-use crate::assumed_driver::AssumedTables;
+use areneon_observe_core::CoreError;
+use areneon_observe_core::assumed::{Data, MonFacts};
+use areneon_observe_core::features::choice::{self, Part};
+use areneon_observe_core::features::damage;
+use areneon_observe_core::features::target::{self, Kind};
+use areneon_observe_core::json::{JsonWriter, WriteError};
+use areneon_observe_core::line::Line;
+use areneon_observe_core::public::{POSITIONS, PublicData, PublicReader};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::assumed_driver::{AssumedError, AssumedTables, Declared};
 use crate::cache::{LegalityCache, Source};
+use crate::corpus::hex;
 use crate::history_driver::Record;
+use crate::jcs::canonicalize;
+use crate::public_driver::{OwnedPublicData, SHAPE_MESSAGE, with_request};
 
-/// The tables the builders read.
-#[derive(Debug, Clone)]
-pub struct RowsEnv {
-    pub tables: AssumedTables,
-}
+/// The feature set of `rows`.
+pub const SET_1: &str = "probe-damage/1";
+/// The feature set that adds threats, speeds and priorities.
+pub const SET_2: &str = "probe-damage/2";
 
-/// Why a channel has no rows.
+/// The engine's table of a format's moves and species, the item names and the terrain ids, relative to the repository root.
+pub const ENGINE_DATA_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json";
+/// The exported item names.
+pub const NAMES_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/assumed-set-names.json";
+/// The terrain ids of the engine (the world facts' data).
+pub const TERRAINS_FILE: &str = "fixtures/native-observation/world-facts/data.json";
+/// The reviewed assumption record (its `hp_rounding`).
+pub const RECORD_FILE: &str = "config/baselines/damage-aware.v1.json";
+/// The data class the probe queries carry (they are never stored).
+pub const DATA_CLASS: &str = "synthetic";
+
+/// The probe's words for a declared status the engine will not take (`damage-aware-view.ts`).
+const STATUS_REFUSED: &str = "the engine does not take that status";
+/// The probe's refusal of a query for a format its config is not for: a defect of the run, never a row.
+const CONFIG_DEFECT: &str = "the mechanics config is for another format";
+/// The probe's refusal of an action it cannot order, and its other speed-order limit.
+const UNQUEUEABLE: &str = "the action needs more than a move and a Mega Evolution";
+const FRACTIONAL: &str = "the action's priority is not a whole number";
+/// The marker the assumed-set oracle uses for a query whose answer is still to come.
+const PENDING: &str = "pending";
+
+/// A failure that is not a reference refusal: the caller's fallback to the reference path, never a guess.
 #[derive(Debug, PartialEq, Eq)]
-pub struct RowsError(pub String);
+pub enum RowsError {
+    /// The reader refused a line (the references' own words).
+    Reader(String),
+    /// A table or a fixture is not of the shape the reference has, or an answer is missing.
+    Data(String),
+    /// The probe, the exporter or the legality source could not answer.
+    Source(String),
+}
 
 impl std::fmt::Display for RowsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "rows: {}", self.0)
+        match self {
+            RowsError::Reader(why) => write!(f, "rows reader: {why}"),
+            RowsError::Data(why) => write!(f, "rows data: {why}"),
+            RowsError::Source(why) => write!(f, "rows source: {why}"),
+        }
     }
 }
 
-impl RowsEnv {
-    /// # Errors
-    /// Not built yet.
-    pub fn load(root: &std::path::Path) -> Result<Self, RowsError> {
-        Ok(Self {
-            tables: AssumedTables::load(root).map_err(|e| RowsError(e.to_string()))?,
-        })
-    }
-}
+impl std::error::Error for RowsError {}
 
 /// One mechanics query and its identity.
 #[derive(Clone, Debug)]
 pub struct Query {
+    /// SHA-256 of the query's JCS bytes: the memo key and the probe's `query_hash`.
     pub hash: String,
+    /// The `MechanicsQuery` document.
     pub value: Value,
 }
 
-/// What the probe answered.
+/// What the probe answered: a `MechanicsResult`, or the words of its refusal (a refusal is part of an answer).
 #[derive(Clone, Debug)]
 pub enum Reply {
     Result(Value),
     Refused { message: String },
 }
 
-/// The mechanics probe behind the builders.
+/// The mechanics probe behind the builders: `ninjask::declared` in process, the TS probe service for an abstention, or a
+/// recorded table in the gate.
 pub trait Probe {
+    /// The answers to one round's queries, in order.
+    ///
     /// # Errors
-    /// The probe cannot answer.
+    /// The probe cannot answer: a fallback, never a guess.
     fn answer(&mut self, queries: &[Query]) -> Result<Vec<Reply>, String>;
 }
 
-/// The engine's PokePaste export of one own set.
+/// The engine's PokePaste export of one own set (the legality service's `exportPaste`).
 pub trait Exporter {
     /// # Errors
     /// The exporter cannot answer.
     fn paste(&mut self, set: &Value) -> Result<String, String>;
 }
+
+/// The reference's refusal of a request: an error class and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub class: String,
+    pub message: String,
+}
+
+fn refusal(class: &str, message: &str) -> Refusal {
+    Refusal {
+        class: class.to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+/// `FeatureBuildError` and the words of each code (`candidate-features.ts`).
+fn build_error(code: &str) -> Refusal {
+    let message = match code {
+        "reader_flagged" => "the state reader flagged a line since the previous request",
+        "reader_gap" => "the state reader does not show an own Pokemon the request lists",
+        "assumed_set" => "no legal assumed opponent set could be built",
+        _ => "the mechanics probe refused a query the builder declared",
+    };
+    refusal("FeatureBuildError", message)
+}
+
+/// Why a pass stopped.
+enum Stop {
+    /// A query is unanswered: it is in the round's list; the pass is run again after the answers.
+    Pending,
+    /// The reference throws this.
+    Refuse(Refusal),
+    /// The probe refused a declared state (`ProbeRefusal`).
+    Probe,
+    /// The reader does not show an own Pokemon (`ReaderGap`).
+    Gap,
+    /// No legal assumed set (`AssumedSetError`).
+    Assumed,
+    /// The driver cannot go on.
+    Fatal(RowsError),
+}
+
+type R<T> = Result<T, Stop>;
+
+fn damage_error(message: &str) -> Stop {
+    Stop::Refuse(refusal("DamageAwareError", message))
+}
+
+fn fatal<T>(why: impl Into<String>) -> R<T> {
+    Err(Stop::Fatal(RowsError::Data(why.into())))
+}
+
+// ------------------------------------------------------------------------------------------------ the tables
+
+/// What the builders read of the engine, owned: the exported tables and the reviewed record.
+#[derive(Debug, Clone)]
+pub struct RowsEnv {
+    pub tables: AssumedTables,
+    pub public: OwnedPublicData,
+    /// A move's category and target type, by id (`engine-data-2.json`).
+    moves: HashMap<String, (String, String)>,
+    /// An item's name, by id.
+    items: HashMap<String, String>,
+    /// A species' base species name, by species id.
+    bases: HashMap<String, String>,
+    terrains: Vec<String>,
+    hp_rounding: String,
+}
+
+fn read_json(root: &Path, file: &str) -> Result<Value, RowsError> {
+    let text = std::fs::read_to_string(root.join(file))
+        .map_err(|e| RowsError::Data(format!("{file}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| RowsError::Data(format!("{file}: {e}")))
+}
+
+fn string_of(value: &Value, what: &str) -> Result<String, RowsError> {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| RowsError::Data(format!("{what} is not a string")))
+}
+
+impl RowsEnv {
+    /// Read the tables under `root`.
+    ///
+    /// # Errors
+    /// A file is unreadable or not of the expected shape.
+    pub fn load(root: &Path) -> Result<Self, RowsError> {
+        let data = read_json(root, ENGINE_DATA_FILE)?;
+        let mut moves = HashMap::new();
+        for entry in data["moves"].as_array().map_or(&[][..], Vec::as_slice) {
+            moves.insert(
+                string_of(&entry["id"], "a move id")?,
+                (
+                    string_of(&entry["category"], "a move category")?,
+                    string_of(&entry["target"], "a move target")?,
+                ),
+            );
+        }
+        let species = data["species"].as_array().map_or(&[][..], Vec::as_slice);
+        let names: HashMap<String, String> = species
+            .iter()
+            .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["name"].as_str()?.to_owned())))
+            .collect();
+        let mut bases = HashMap::new();
+        for entry in species {
+            let id = string_of(&entry["id"], "a species id")?;
+            let base = string_of(&entry["base_species"], "a base species")?;
+            bases.insert(id, names.get(&base).cloned().unwrap_or(base));
+        }
+        let mut items = HashMap::new();
+        let item_names = read_json(root, NAMES_FILE)?;
+        for entry in item_names["items"].as_array().map_or(&[][..], Vec::as_slice) {
+            items.insert(
+                string_of(&entry["id"], "an item id")?,
+                string_of(&entry["name"], "an item name")?,
+            );
+        }
+        let terrains = read_json(root, TERRAINS_FILE)?["terrains"]
+            .as_array()
+            .ok_or_else(|| RowsError::Data("terrains is not a list".to_owned()))?
+            .iter()
+            .map(|v| string_of(v, "a terrain"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let hp_rounding = string_of(&read_json(root, RECORD_FILE)?["hp_rounding"], "hp_rounding")?;
+        Ok(Self {
+            tables: AssumedTables::load(root).map_err(|e| RowsError::Data(e.to_string()))?,
+            public: OwnedPublicData::new(&read_json(root, crate::public_driver::DATA_FILE)?)
+                .map_err(RowsError::Data)?,
+            moves,
+            items,
+            bases,
+            terrains,
+            hp_rounding,
+        })
+    }
+}
+
+/// The id the engine gives a name (`toID`): lowercase letters and digits.
+fn to_id(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------------ fighters
+
+/// One Pokemon as a probe combatant.
+#[derive(Clone, Debug)]
+struct Fighter {
+    paste: String,
+    hp: Option<i64>,
+    status: Option<String>,
+    /// atk, def, spa, spd, spe.
+    boosts: [i64; 5],
+    mega: bool,
+}
+
+const STATS: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
+
+impl Fighter {
+    fn combatant(&self, mega: bool) -> Value {
+        let mut boosts = Map::new();
+        for (key, n) in STATS.iter().zip(self.boosts) {
+            boosts.insert((*key).to_owned(), json!(n));
+        }
+        json!({"set": self.paste, "boosts": boosts, "status": self.status, "hp": self.hp, "mega": mega})
+    }
+}
+
+struct OwnSlot {
+    fighter: Fighter,
+}
+
+struct Foe {
+    assumed: Value,
+    fighter: Fighter,
+    loc: i64,
+}
+
+struct Entry {
+    position: usize,
+    fighter: Fighter,
+    slot: Option<usize>,
+}
+
+fn boosts_of(mon: &Value) -> [i64; 5] {
+    let mut out = [0; 5];
+    for (slot, key) in out.iter_mut().zip(STATS) {
+        *slot = mon["boosts"][key].as_i64().unwrap_or(0);
+    }
+    out
+}
+
+// ------------------------------------------------------------------------------------------------ the pass
+
+/// What one pass reads.
+struct Pass<'a> {
+    env: &'a RowsEnv,
+    memo: &'a HashMap<String, Reply>,
+    state: &'a Value,
+    body: &'a Value,
+    team: &'a [Value],
+    data: &'a Data<'a>,
+    actives: &'a [(char, MonFacts)],
+    index: usize,
+    cache: &'a mut LegalityCache,
+    source: &'a mut dyn Source,
+    exporter: &'a mut dyn Exporter,
+    pastes: &'a mut HashMap<String, String>,
+    /// The queries this pass reached that the memo lacks, in the order reached.
+    pending: Vec<Query>,
+    foes: Option<Vec<Foe>>,
+}
+
+enum Asked {
+    Result(Value),
+    Limit(&'static str),
+}
+
+fn text_of<'v>(value: &'v Value, what: &str) -> R<&'v str> {
+    value
+        .as_str()
+        .ok_or_else(|| damage_error(&format!("{what} is not a string")))
+}
+
+fn object_of<'v>(value: &'v Value, what: &str) -> R<&'v Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| damage_error(&format!("{what} is not an object")))
+}
+
+fn array_of<'v>(value: &'v Value, what: &str) -> R<&'v Vec<Value>> {
+    value
+        .as_array()
+        .ok_or_else(|| damage_error(&format!("{what} is not an array")))
+}
+
+fn query_of(env: &RowsEnv, body: Value) -> Result<Query, RowsError> {
+    let value = json!({"schema_version": 1, "data_class": DATA_CLASS, "format_id": env.tables.format_id, "query": body});
+    let text = canonicalize(&value).map_err(|e| RowsError::Data(format!("a query: {e:?}")))?;
+    Ok(Query {
+        hash: hex(&Sha256::digest(text.as_bytes())),
+        value,
+    })
+}
+
+/// The first number of a condition `^(\d+)(?:\/(\d+))?(?: ([a-z]+))?$`.
+fn condition(text: &str) -> Option<(i64, Option<i64>, Option<&str>)> {
+    let (head, status) = match text.split_once(' ') {
+        Some((head, status)) => {
+            if status.is_empty() || !status.bytes().all(|b| b.is_ascii_lowercase()) {
+                return None;
+            }
+            (head, Some(status))
+        }
+        None => (text, None),
+    };
+    let number = |s: &str| -> Option<i64> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<i64>().ok()
+    };
+    match head.split_once('/') {
+        Some((hp, max)) => Some((number(hp)?, Some(number(max)?), status)),
+        None => Some((number(head)?, None, status)),
+    }
+}
+
+/// `assumedHp`: the hit points of a shown percentage, rounded as the record states, never 0 for a percentage above 0.
+fn assumed_hp(percent: i64, max: i64, rounding: &str) -> R<i64> {
+    if !(0..=100).contains(&percent) {
+        return Err(Stop::Assumed);
+    }
+    if max < 1 {
+        return Err(Stop::Assumed);
+    }
+    if percent == 0 {
+        return Ok(0);
+    }
+    let scaled = max * percent;
+    let raw = match rounding {
+        "floor" => scaled.div_euclid(100),
+        "ceil" => (scaled + 99).div_euclid(100),
+        _ => (scaled * 2 + 100).div_euclid(200),
+    };
+    Ok(max.min(raw.max(1)))
+}
+
+/// The declared field (`view.field`), the attacker's side first (a query's `sides` are the attacker's, then the defender's).
+fn field_of(env: &RowsEnv, state: &Value, attacker_is_own: bool) -> Value {
+    let (first, second) = if attacker_is_own {
+        (&state["own"], &state["opponent"])
+    } else {
+        (&state["opponent"], &state["own"])
+    };
+    let side = |side: &Value| {
+        let has = |id: &str| side["conditions"].get(id).is_some();
+        json!({"aurora_veil": has("auroraveil"), "light_screen": has("lightscreen"), "reflect": has("reflect"), "tailwind": has("tailwind")})
+    };
+    let conditions: Vec<&str> = state["field_conditions"]
+        .as_array()
+        .map_or(Vec::new(), |list| list.iter().filter_map(Value::as_str).collect());
+    let terrain = state["terrain"].as_str().map(str::to_owned).or_else(|| {
+        conditions
+            .iter()
+            .find(|id| env.terrains.iter().any(|t| t == **id))
+            .map(|id| (*id).to_owned())
+    });
+    json!({
+        "weather": state["weather"],
+        "terrain": terrain,
+        "trick_room": conditions.contains(&"trickroom"),
+        "sides": [side(first), side(second)],
+    })
+}
+
+impl Pass<'_> {
+    /// One probe answer, or the query joins the round's list.
+    fn ask(&mut self, body: Value) -> R<Asked> {
+        let kind = body["kind"].as_str().unwrap_or("").to_owned();
+        let query = query_of(self.env, body).map_err(Stop::Fatal)?;
+        match self.memo.get(&query.hash) {
+            None => {
+                if !self.pending.iter().any(|q| q.hash == query.hash) {
+                    self.pending.push(query);
+                }
+                Err(Stop::Pending)
+            }
+            Some(Reply::Result(value)) => {
+                if value["kind"] == "refused" {
+                    return Err(damage_error("the probe refused a set the baseline built"));
+                }
+                Ok(Asked::Result(value.clone()))
+            }
+            Some(Reply::Refused { message }) => {
+                if message.starts_with(CONFIG_DEFECT) {
+                    return Err(Stop::Fatal(RowsError::Source(message.clone())));
+                }
+                if kind == "speed_order" && message.starts_with(UNQUEUEABLE) {
+                    return Ok(Asked::Limit("unqueueable"));
+                }
+                if kind == "speed_order" && message.starts_with(FRACTIONAL) {
+                    return Ok(Asked::Limit("fractional_priority"));
+                }
+                Err(Stop::Probe)
+            }
+        }
+    }
+
+    /// `view.field`: the declared field, the attacker's side first.
+    fn field(&self, attacker_is_own: bool) -> Value {
+        field_of(self.env, self.state, attacker_is_own)
+    }
+
+    /// One damage query's whole answer (a `computed` or `unsupported` result).
+    fn damage_result(
+        &mut self,
+        attacker: &Fighter,
+        attacker_mega: bool,
+        defender: &Fighter,
+        defender_mega: bool,
+        mv: &str,
+        attacker_is_own: bool,
+    ) -> R<Value> {
+        let state = self.field(attacker_is_own);
+        let body = json!({"kind": "damage", "attacker": attacker.combatant(attacker_mega), "defender": defender.combatant(defender_mega), "move": mv, "state": state});
+        match self.ask(body)? {
+            Asked::Result(value) => Ok(value),
+            Asked::Limit(_) => fatal("a damage query has no speed-order limit"),
+        }
+    }
+
+    /// `damageValuesOf`: a state the probe refuses to declare makes this row `unsupported` (`query_kind`), never the request.
+    fn damage_values_of(
+        &mut self,
+        attacker: &Fighter,
+        attacker_mega: bool,
+        defender: &Fighter,
+        defender_mega: bool,
+        mv: &str,
+        attacker_is_own: bool,
+    ) -> R<Map<String, Value>> {
+        match self.damage_result(attacker, attacker_mega, defender, defender_mega, mv, attacker_is_own) {
+            Err(Stop::Probe) => {
+                let mut out = Map::new();
+                out.insert("kind".to_owned(), json!("unsupported"));
+                out.insert("reason".to_owned(), json!("query_kind"));
+                Ok(out)
+            }
+            Err(other) => Err(other),
+            Ok(result) => damage_values(&result),
+        }
+    }
+
+    /// The maximum hit points of a set, from a `stats` query.
+    fn max_hp(&mut self, paste: &str) -> R<i64> {
+        let Asked::Result(result) = self.ask(json!({"kind": "stats", "set": paste}))? else {
+            return fatal("a stats query has no speed-order limit");
+        };
+        if result["kind"] == "computed" && result["answer"]["kind"] == "stats" {
+            if let Some(hp) = result["answer"]["stats"]["hp"].as_i64() {
+                return Ok(hp);
+            }
+        }
+        Err(damage_error(
+            "the probe could not give an assumed set's maximum hit points",
+        ))
+    }
+
+    /// The own Pokemon at index `slot` of the request's `side.pokemon`, from its own request and own team (`ownSlot`).
+    fn own_slot(&mut self, slot: usize, bench: bool) -> R<OwnSlot> {
+        let (env, body, state, team) = (self.env, self.body, self.state, self.team);
+        let side = object_of(&body["side"], "side")?;
+        let pokemon = array_of(side.get("pokemon").unwrap_or(&Value::Null), "side.pokemon")?;
+        let mon = object_of(pokemon.get(slot).unwrap_or(&Value::Null), "an active Pokemon")?;
+        let ident = text_of(mon.get("ident").unwrap_or(&Value::Null), "ident")?;
+        let from = ident.find(": ").map_or(1, |at| at + 2);
+        let name = ident.get(from..).unwrap_or("");
+        let matches: Vec<&Value> = self
+            .team
+            .iter()
+            .filter(|set| {
+                let species = set["species"].as_str().unwrap_or("");
+                let own_name = set["name"].as_str().unwrap_or("");
+                let base = env
+                    .bases
+                    .get(&to_id(species))
+                    .map_or(species, String::as_str);
+                // `[set.name, set.name === "" ? set.species : "", baseSpecies].includes(name)`
+                name == own_name
+                    || (if own_name.is_empty() { name == species } else { name.is_empty() })
+                    || name == base
+            })
+            .collect();
+        let [matched] = matches.as_slice() else {
+            return Err(damage_error(
+                "an own Pokemon matches no set, or more than one, of the team as brought",
+            ));
+        };
+        let shown = state["own"]["roster"]
+            .as_array()
+            .and_then(|roster| roster.iter().find(|c| c["name"].as_str() == Some(name)))
+            .cloned();
+        if shown.is_none() && !bench {
+            return Err(Stop::Gap);
+        }
+        let Some((hp, max, status)) = condition(text_of(
+            mon.get("condition").unwrap_or(&Value::Null),
+            "condition",
+        )?) else {
+            return Err(damage_error(
+                "an own Pokemon's condition has a shape the baseline does not know",
+            ));
+        };
+        let item = text_of(mon.get("item").unwrap_or(&Value::Null), "item")?;
+        let mut set = (*matched).clone();
+        let shown_item = if item.is_empty() {
+            String::new()
+        } else {
+            env.items
+                .get(item)
+                .cloned()
+                .unwrap_or_else(|| item.to_owned())
+        };
+        set["item"] = json!(shown_item);
+        let key = canonicalize(&set).map_err(|e| Stop::Fatal(RowsError::Data(format!("{e:?}"))))?;
+        let paste = match self.pastes.get(&key) {
+            Some(paste) => paste.clone(),
+            None => {
+                let paste = self
+                    .exporter
+                    .paste(&set)
+                    .map_err(|e| Stop::Fatal(RowsError::Source(e)))?;
+                self.pastes.insert(key, paste.clone());
+                paste
+            }
+        };
+        let boosts = match (&shown, bench) {
+            (Some(mon), false) => boosts_of(mon),
+            _ => [0; 5],
+        };
+        Ok(OwnSlot {
+            fighter: Fighter {
+                paste,
+                hp: match max {
+                    Some(max) if hp != max => Some(hp),
+                    _ => None,
+                },
+                status: match status {
+                    None | Some("fnt") => None,
+                    Some(status) => Some(status.to_owned()),
+                },
+                boosts,
+                mega: match (&shown, bench) {
+                    (Some(mon), _) => mon["mega"].as_bool().unwrap_or(false),
+                    _ => false,
+                },
+            },
+        })
+    }
+
+    /// The opposing active Pokemon with their assumed sets, by choice location (`foesOfG`), built once per pass.
+    fn foes_now(&mut self) -> R<()> {
+        if self.foes.is_some() {
+            return Ok(());
+        }
+        let results = self.assumed()?;
+        let state = self.state;
+        let slots = state["opponent"]["slots"].as_object().cloned().unwrap_or_default();
+        let mut letters: Vec<&String> = slots.keys().collect();
+        letters.sort();
+        let roster = state["opponent"]["roster"].as_array().cloned().unwrap_or_default();
+        let mut out = Vec::new();
+        let mut deferred = false;
+        for (position, letter) in letters.iter().enumerate() {
+            let Some(index) = slots[*letter].as_u64() else {
+                continue;
+            };
+            let Some(mon) = roster.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
+                continue;
+            };
+            if mon["fainted"].as_bool().unwrap_or(false) {
+                continue;
+            }
+            let Some(entry) = results.iter().find(|e| e["slot"].as_str() == Some(letter.as_str())) else {
+                return fatal("an opposing active has no assumed-set entry");
+            };
+            let assumed = &entry["result"];
+            if !assumed["refusal"].is_null() {
+                return Err(Stop::Assumed);
+            }
+            let percent = assumed["shown_hp_percent"].as_i64();
+            let Some(percent) = percent.filter(|p| *p != 0) else {
+                continue;
+            };
+            let paste = text_of(&assumed["paste"], "paste")?.to_owned();
+            let max = match self.max_hp(&paste) {
+                Err(Stop::Pending) => {
+                    deferred = true;
+                    continue;
+                }
+                other => other?,
+            };
+            let hp = assumed_hp(percent, max, &self.env.hp_rounding)?;
+            out.push(Foe {
+                fighter: Fighter {
+                    paste,
+                    hp: (hp != max).then_some(hp),
+                    status: mon["status"].as_str().map(str::to_owned),
+                    boosts: boosts_of(mon),
+                    mega: assumed["mega"].as_bool().unwrap_or(false),
+                },
+                assumed: assumed.clone(),
+                loc: i64::try_from(position + 1).unwrap_or(i64::MAX),
+            });
+        }
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        self.foes = Some(out);
+        Ok(())
+    }
+
+    /// The assumed sets of the opposing actives (the round machine), their declared-status questions asked of the probe.
+    fn assumed(&mut self) -> R<Vec<Value>> {
+        let env = self.env;
+        let memo = self.memo;
+        let state = self.state;
+        let pending = &mut self.pending;
+        let mut oracle = |question: &Declared<'_>| -> Result<bool, String> {
+            let asked: Value = serde_json::from_str(question.query).map_err(|e| e.to_string())?;
+            let paste = asked["paste"].as_str().unwrap_or("").to_owned();
+            let mut boosts = Map::new();
+            for key in STATS {
+                boosts.insert(key.to_owned(), asked["boosts"][key].clone());
+            }
+            let mega = asked["mega"].clone();
+            let combatant = |status: Value| json!({"set": paste, "boosts": boosts, "status": status, "hp": null, "mega": mega});
+            let body = json!({"kind": "damage", "attacker": combatant(Value::Null), "defender": combatant(asked["status"].clone()), "move": asked["move"], "state": field_of(env, state, false)});
+            let query = query_of(env, body).map_err(|e| e.to_string())?;
+            match memo.get(&query.hash) {
+                None => {
+                    if !pending.iter().any(|q| q.hash == query.hash) {
+                        pending.push(query);
+                    }
+                    Err(PENDING.to_owned())
+                }
+                Some(Reply::Refused { message }) if message.starts_with(STATUS_REFUSED) => Ok(true),
+                Some(Reply::Refused { .. }) => Err("probe".to_owned()),
+                Some(Reply::Result(value)) if value["kind"] == "refused" => Err("refused".to_owned()),
+                Some(Reply::Result(_)) => Ok(false),
+            }
+        };
+        let text = crate::assumed_driver::entries(
+            self.data,
+            self.actives,
+            self.index,
+            self.cache,
+            self.source,
+            &mut oracle,
+        );
+        match text {
+            Ok(text) => serde_json::from_str::<Vec<Value>>(&text)
+                .map_err(|e| Stop::Fatal(RowsError::Data(e.to_string()))),
+            Err(AssumedError::Oracle(why)) if why == PENDING => Err(Stop::Pending),
+            Err(AssumedError::Oracle(why)) if why == "probe" => Err(Stop::Probe),
+            Err(AssumedError::Oracle(why)) if why == "refused" => {
+                Err(damage_error("the probe refused a set the baseline built"))
+            }
+            Err(other) => Err(Stop::Fatal(RowsError::Source(other.to_string()))),
+        }
+    }
+
+    fn foes(&self) -> &[Foe] {
+        self.foes.as_deref().unwrap_or(&[])
+    }
+}
+
+/// `damageValues`: integers from the engine's rolls, or the probe's closed reason.
+fn damage_values(result: &Value) -> R<Map<String, Value>> {
+    let mut out = Map::new();
+    if result["kind"] == "unsupported" {
+        let reason = text_of(&result["reason"], "a reason")?;
+        if reason == "history_unknown" {
+            return Err(Stop::Refuse(refusal(
+                "MechanicsResultError",
+                "history_unknown answers a query that declares an unknown history fact",
+            )));
+        }
+        out.insert("kind".to_owned(), json!("unsupported"));
+        out.insert("reason".to_owned(), json!(reason));
+        return Ok(out);
+    }
+    let answer = &result["answer"];
+    if result["kind"] != "computed" || answer["kind"] != "damage" {
+        return Err(damage_error("the probe gave no damage answer to a damage query"));
+    }
+    let rolls: Vec<i64> = answer["no_crit"]
+        .as_array()
+        .map_or(Vec::new(), |list| list.iter().filter_map(Value::as_i64).collect());
+    let hp = answer["hp_current"].as_i64().unwrap_or(0);
+    let Some(values) = damage::values(&rolls, hp) else {
+        return Err(Stop::Refuse(refusal("RangeError", damage::RANGE)));
+    };
+    out.insert("kind".to_owned(), json!("computed"));
+    out.insert("mean_ppm".to_owned(), json!(values.mean_ppm));
+    out.insert("max_ppm".to_owned(), json!(values.max_ppm));
+    out.insert("min_ppm".to_owned(), json!(values.min_ppm));
+    let ohko = if answer["ko"]["kind"] == "counts" {
+        answer["ko"]["ohko_no_crit"].clone()
+    } else {
+        Value::Null
+    };
+    out.insert("ohko_rolls".to_owned(), ohko);
+    Ok(out)
+}
+
+fn merged(mut base: Map<String, Value>, values: Map<String, Value>) -> Value {
+    base.extend(values);
+    Value::Object(base)
+}
+
+fn keyed(pairs: &[(&str, Value)]) -> Map<String, Value> {
+    pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
+}
+
+/// The slot parts of every candidate, each the request's active count long.
+fn parsed_candidates(candidates: &[String], slots: usize) -> R<Vec<Vec<Part>>> {
+    let mut out = Vec::new();
+    for choice in candidates {
+        let mut parts = Vec::new();
+        for part in choice::parts(choice) {
+            parts.push(part.map_err(|e| {
+                Stop::Refuse(refusal(choice::ChoiceError::CLASS, e.message()))
+            })?);
+        }
+        if parts.len() != slots {
+            return Err(damage_error(
+                "a choice has a different number of parts than the request has active Pokemon",
+            ));
+        }
+        out.push(parts);
+    }
+    Ok(out)
+}
+
+impl Pass<'_> {
+    /// The move of the request's active slot at `index` (from 1): its id and target type.
+    fn request_move(&self, slot: usize, index: u64) -> R<(String, Option<String>)> {
+        let body = self.body;
+        let active = array_of(&body["active"], "active")?;
+        let entry = object_of(active.get(slot).unwrap_or(&Value::Null), "an active entry")?;
+        let moves = array_of(entry.get("moves").unwrap_or(&Value::Null), "moves")?;
+        let at = usize::try_from(index - 1).unwrap_or(usize::MAX);
+        let slot_move = object_of(moves.get(at).unwrap_or(&Value::Null), "a move of the request")?;
+        let id = text_of(slot_move.get("id").unwrap_or(&Value::Null), "a move id")?.to_owned();
+        let kind = slot_move.get("target").and_then(Value::as_str).map(str::to_owned);
+        Ok((id, kind))
+    }
+
+    /// `damageRowsG`: one damage query per distinct (slot, move position, target position, Mega flag) that some candidate uses
+    /// with a damaging move into an opposing active, in canonical order.
+    fn damage_rows(&mut self, own: &[OwnSlot], parsed: &[Vec<Part>]) -> R<Vec<Value>> {
+        let mut rows: BTreeMap<(usize, u64, i64, bool), Value> = BTreeMap::new();
+        let mut deferred = false;
+        for parts in parsed {
+            for (slot, part) in parts.iter().enumerate() {
+                let Part::Move { index, target: aim, mega } = *part else {
+                    continue;
+                };
+                let (id, kind) = self.request_move(slot, index)?;
+                let Some((category, _)) = self.env.moves.get(&id) else {
+                    continue;
+                };
+                if category == "Status" {
+                    continue;
+                }
+                let hit = match target::kind_of(kind.as_deref()).map_err(damage_error)? {
+                    Kind::None => None,
+                    Kind::Single => {
+                        if aim.is_none() {
+                            return Err(damage_error("a move that needs a target has none"));
+                        }
+                        Some(aim)
+                    }
+                    Kind::Random | Kind::Every => Some(None),
+                };
+                let Some(aim) = hit else { continue };
+                self.foes_now()?;
+                let locs: Vec<i64> = self
+                    .foes()
+                    .iter()
+                    .map(|foe| foe.loc)
+                    .filter(|loc| aim.is_none_or(|a| a == *loc))
+                    .collect();
+                for loc in locs {
+                    let key = (slot, index, loc, mega);
+                    if rows.contains_key(&key) {
+                        continue;
+                    }
+                    let mine = &own[slot].fighter;
+                    let foe = self
+                        .foes()
+                        .iter()
+                        .position(|foe| foe.loc == loc)
+                        .ok_or(Stop::Assumed)?;
+                    let (theirs, mine) = (self.foes()[foe].fighter.clone(), mine.clone());
+                    match self.damage_values_of(&mine, mine.mega || mega, &theirs, theirs.mega, &id, true) {
+                        Err(Stop::Pending) => deferred = true,
+                        Err(other) => return Err(other),
+                        Ok(values) => {
+                            let base = keyed(&[
+                                ("slot", json!(slot)),
+                                ("move", json!(index)),
+                                ("target", json!(loc)),
+                                ("mega", json!(mega)),
+                            ]);
+                            rows.insert(key, merged(base, values));
+                        }
+                    }
+                }
+            }
+        }
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        Ok(rows.into_values().collect())
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the arrays of /2
+
+/// Why a speed or priority row is `unsupported`, or the answer of a speed-order query.
+enum Order {
+    Answer(Value),
+    Unsupported(String),
+}
+
+fn fainted(member: &Value) -> R<bool> {
+    let condition = text_of(&member["condition"], "condition")?;
+    Ok(condition.ends_with(" fnt"))
+}
+
+impl Pass<'_> {
+    /// One `speed_order` query: `own` and `foes` declared, the given actions asked, the field declared with the own side first.
+    fn order(&mut self, own: &[(&Fighter, bool)], foes: &[&Fighter], actions: Vec<Value>) -> R<Order> {
+        let sides = json!([
+            own.iter().map(|(f, mega)| f.combatant(*mega)).collect::<Vec<_>>(),
+            foes.iter().map(|f| f.combatant(f.mega)).collect::<Vec<_>>(),
+        ]);
+        let body = json!({"kind": "speed_order", "sides": sides, "actions": actions, "state": self.field(true)});
+        let asked = match self.ask(body) {
+            Err(Stop::Probe) => return Ok(Order::Unsupported("query_kind".to_owned())),
+            other => other?,
+        };
+        let result = match asked {
+            Asked::Limit(limit) => return Ok(Order::Unsupported(limit.to_owned())),
+            Asked::Result(result) => result,
+        };
+        if result["kind"] == "unsupported" {
+            let reason = text_of(&result["reason"], "a reason")?;
+            if reason == "history_unknown" {
+                return Err(Stop::Refuse(refusal(
+                    "MechanicsResultError",
+                    "history_unknown answers a query that declares an unknown history fact",
+                )));
+            }
+            return Ok(Order::Unsupported(reason.to_owned()));
+        }
+        if result["kind"] != "computed" || result["answer"]["kind"] != "speed_order" {
+            return Err(damage_error(
+                "the probe gave no speed order to a speed-order query",
+            ));
+        }
+        Ok(Order::Answer(result["answer"].clone()))
+    }
+}
+
+/// The index of the tie group that holds `action`.
+fn group(answer: &Value, action: usize) -> Option<usize> {
+    answer["groups"].as_array()?.iter().position(|members| {
+        members
+            .as_array()
+            .is_some_and(|m| m.iter().any(|a| a.as_u64() == Some(action as u64)))
+    })
+}
+
+fn switch_actions(own: usize, foes: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    for position in 0..own {
+        out.push(json!({"side": 0, "position": position, "move": null, "mega": false}));
+    }
+    for position in 0..foes {
+        out.push(json!({"side": 1, "position": position, "move": null, "mega": false}));
+    }
+    out
+}
+
+/// A part of the request an own Pokemon plays (`Entry` of the reference).
+struct OwnPart {
+    entry: usize,
+    mega: bool,
+}
+
+impl Pass<'_> {
+    /// One `threats` row per (own Pokemon and variant, foe, revealed damaging move that reaches an opposing Pokemon).
+    fn threats(&mut self, entries: &[Entry], megas: &BTreeSet<usize>) -> R<Vec<Value>> {
+        let mut out: Vec<(usize, bool, i64, String, Value)> = Vec::new();
+        let mut deferred = false;
+        for entry in entries {
+            let variants: &[bool] = match entry.slot {
+                Some(slot) if megas.contains(&slot) => &[false, true],
+                _ => &[false],
+            };
+            for &mega in variants {
+                for foe_at in 0..self.foes().len() {
+                    let (theirs, loc, revealed) = {
+                        let foe = &self.foes()[foe_at];
+                        let mut moves: Vec<String> = foe.assumed["revealed_moves"]
+                            .as_array()
+                            .map_or(Vec::new(), |l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+                        moves.sort();
+                        moves.dedup();
+                        (foe.fighter.clone(), foe.loc, moves)
+                    };
+                    for mv in revealed {
+                        let Some((category, kind)) = self.env.moves.get(&mv).cloned() else {
+                            continue;
+                        };
+                        if category == "Status" || target::kind_of(Some(kind.as_str())).map_err(damage_error)? == Kind::None {
+                            continue;
+                        }
+                        let mine = entry.fighter.clone();
+                        match self.damage_values_of(&theirs, theirs.mega, &mine, mine.mega || mega, &mv, false) {
+                            Err(Stop::Pending) => deferred = true,
+                            Err(other) => return Err(other),
+                            Ok(values) => {
+                                let base = keyed(&[
+                                    ("own", json!(entry.position)),
+                                    ("mega", json!(mega)),
+                                    ("foe", json!(loc)),
+                                    ("move", json!(mv)),
+                                ]);
+                                out.push((entry.position, mega, loc, mv.clone(), merged(base, values)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        out.sort_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
+        Ok(out.into_iter().map(|row| row.4).collect())
+    }
+
+    /// One `speeds` row per (own position, own Mega flag, foe location).
+    fn speeds(&mut self, entries: &[Entry], megas: &BTreeSet<usize>) -> R<Vec<Value>> {
+        if self.foes().is_empty() {
+            return Ok(Vec::new());
+        }
+        let foe_fighters: Vec<Fighter> = self.foes().iter().map(|f| f.fighter.clone()).collect();
+        let foe_locs: Vec<i64> = self.foes().iter().map(|f| f.loc).collect();
+        let foe_refs: Vec<&Fighter> = foe_fighters.iter().collect();
+        let mut out: Vec<(usize, bool, i64, Value)> = Vec::new();
+        let mut deferred = false;
+        let mut groups: Vec<Vec<OwnPart>> = Vec::new();
+        for at in (0..entries.len()).step_by(2) {
+            groups.push((at..entries.len().min(at + 2)).map(|entry| OwnPart { entry, mega: false }).collect());
+        }
+        for (entry_at, entry) in entries.iter().enumerate() {
+            if matches!(entry.slot, Some(slot) if megas.contains(&slot)) {
+                groups.push(vec![OwnPart { entry: entry_at, mega: true }]);
+            }
+        }
+        for owns in groups {
+            let rows = |owns: &[&OwnPart], asked: &Order| -> R<Vec<(usize, bool, i64, Value)>> {
+                let mut rows = Vec::new();
+                for (index, own) in owns.iter().enumerate() {
+                    for (other, loc) in foe_locs.iter().enumerate() {
+                        let position = entries[own.entry].position;
+                        let key = keyed(&[("own", json!(position)), ("mega", json!(own.mega)), ("foe", json!(loc))]);
+                        let row = match asked {
+                            Order::Unsupported(reason) => merged(key, keyed(&[("kind", json!("unsupported")), ("reason", json!(reason))])),
+                            Order::Answer(answer) => {
+                                let (Some(mine), Some(theirs)) = (group(answer, index), group(answer, owns.len() + other)) else {
+                                    return Err(damage_error("a speed order names every action in some group"));
+                                };
+                                let relation = if mine < theirs { "own_first" } else if mine == theirs { "tie" } else { "foe_first" };
+                                merged(key, keyed(&[("kind", json!("computed")), ("relation", json!(relation))]))
+                            }
+                        };
+                        rows.push((position, own.mega, *loc, row));
+                    }
+                }
+                Ok(rows)
+            };
+            let fighters = |list: &[&OwnPart]| -> Vec<(Fighter, bool)> {
+                list.iter()
+                    .map(|p| {
+                        let f = entries[p.entry].fighter.clone();
+                        let mega = f.mega || p.mega;
+                        (f, mega)
+                    })
+                    .collect()
+            };
+            let refs: Vec<&OwnPart> = owns.iter().collect();
+            let own_fighters = fighters(&refs);
+            let own_refs: Vec<(&Fighter, bool)> = own_fighters.iter().map(|(f, m)| (f, *m)).collect();
+            let asked = match self.order(&own_refs, &foe_refs, switch_actions(refs.len(), foe_refs.len())) {
+                Err(Stop::Pending) => {
+                    deferred = true;
+                    continue;
+                }
+                other => other?,
+            };
+            if matches!(asked, Order::Answer(_)) || refs.len() == 1 {
+                out.extend(rows(&refs, &asked)?);
+                continue;
+            }
+            for single in &refs {
+                let one = [*single];
+                let own_one = fighters(&one);
+                let own_one_refs: Vec<(&Fighter, bool)> = own_one.iter().map(|(f, m)| (f, *m)).collect();
+                match self.order(&own_one_refs, &foe_refs, switch_actions(1, foe_refs.len())) {
+                    Err(Stop::Pending) => deferred = true,
+                    Err(other) => return Err(other),
+                    Ok(asked) => out.extend(rows(&one, &asked)?),
+                }
+            }
+        }
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        out.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+        Ok(out.into_iter().map(|row| row.3).collect())
+    }
+}
+
+/// An own move part of the candidates and where its priority goes.
+struct Pending {
+    action: Value,
+    own: Option<(usize, u64, bool)>,
+    foe: Option<(i64, String)>,
+}
+
+fn priority_value(order: &Order, index: usize) -> Map<String, Value> {
+    match order {
+        Order::Unsupported(reason) => keyed(&[("kind", json!("unsupported")), ("reason", json!(reason))]),
+        Order::Answer(answer) => keyed(&[
+            ("kind", json!("computed")),
+            ("priority", answer["actions"][index]["priority"].clone()),
+        ]),
+    }
+}
+
+impl Pass<'_> {
+    /// `own_priorities` and `foe_priorities`: the engine's priority key of each move asked, from batched `speed_order` queries.
+    fn priorities(&mut self, parsed: &[Vec<Part>], entries: &[Entry]) -> R<(Vec<Value>, Vec<Value>)> {
+        let none = (Vec::new(), Vec::new());
+        let body = self.body;
+        if !body["active"].is_array() {
+            return Ok(none);
+        }
+        // Every distinct own move part of the candidates, by slot and Mega flag.
+        let mut parts: Vec<(usize, u64, bool, String)> = Vec::new();
+        let mut seen: BTreeSet<(usize, u64, bool)> = BTreeSet::new();
+        let mut own_rows: Vec<(usize, u64, bool, Value)> = Vec::new();
+        for list in parsed {
+            for (slot, part) in list.iter().enumerate() {
+                let Part::Move { index, mega, .. } = *part else {
+                    continue;
+                };
+                if !seen.insert((slot, index, mega)) {
+                    continue;
+                }
+                let (id, _) = self.request_move(slot, index)?;
+                if self.env.moves.contains_key(&id) {
+                    parts.push((slot, index, mega, id));
+                } else {
+                    let base = keyed(&[("slot", json!(slot)), ("move", json!(index)), ("mega", json!(mega))]);
+                    let values = keyed(&[("kind", json!("unsupported")), ("reason", json!("query_kind"))]);
+                    own_rows.push((slot, index, mega, merged(base, values)));
+                }
+            }
+        }
+        let actives: Vec<&Entry> = entries.iter().filter(|e| e.slot.is_some()).collect();
+        if actives.is_empty() {
+            return Ok(none);
+        }
+        let own_fighters: Vec<Fighter> = actives.iter().map(|e| e.fighter.clone()).collect();
+        let foe_fighters: Vec<Fighter> = if self.foes().is_empty() {
+            vec![own_fighters[0].clone()]
+        } else {
+            self.foes().iter().map(|f| f.fighter.clone()).collect()
+        };
+        let foe_locs: Vec<i64> = self.foes().iter().map(|f| f.loc).collect();
+        let foe_moves: Vec<Vec<String>> = self
+            .foes()
+            .iter()
+            .map(|foe| {
+                let mut moves: Vec<String> = foe.assumed["revealed_moves"]
+                    .as_array()
+                    .map_or(Vec::new(), |l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+                moves.sort();
+                moves.dedup();
+                moves
+            })
+            .collect();
+        let foe_refs: Vec<&Fighter> = foe_fighters.iter().collect();
+        let mut foe_rows: Vec<(i64, String, Value)> = Vec::new();
+        let mut deferred = false;
+
+        // The batch, then one action at a time if the batch is not answered: (the action, its order, its index in that order).
+        let ask_pending = |this: &mut Self, own: &[&Fighter], pending: &[Pending]| -> R<Vec<(usize, Order, usize)>> {
+            let own_refs: Vec<(&Fighter, bool)> = own.iter().map(|f| (*f, f.mega)).collect();
+            let actions: Vec<Value> = pending.iter().map(|p| p.action.clone()).collect();
+            let asked = this.order(&own_refs, &foe_refs, actions)?;
+            if matches!(asked, Order::Answer(_)) || pending.len() == 1 {
+                return Ok((0..pending.len()).map(|i| (i, clone_order(&asked), i)).collect());
+            }
+            let mut each = Vec::new();
+            for (i, single) in pending.iter().enumerate() {
+                let one = this.order(&own_refs, &foe_refs, vec![single.action.clone()])?;
+                each.push((i, one, 0));
+            }
+            Ok(each)
+        };
+
+        let own_queues: Vec<Vec<&(usize, u64, bool, String)>> = actives
+            .iter()
+            .map(|entry| {
+                let mut queue: Vec<_> = parts
+                    .iter()
+                    .filter(|p| Some(p.0) == entry.slot && !p.2)
+                    .collect();
+                queue.sort_by_key(|p| p.1);
+                queue
+            })
+            .collect();
+        let rounds = own_queues
+            .iter()
+            .map(Vec::len)
+            .chain(foe_moves.iter().map(Vec::len))
+            .max()
+            .unwrap_or(0);
+        for k in 0..rounds {
+            let mut pending: Vec<Pending> = Vec::new();
+            for (index, queue) in own_queues.iter().enumerate() {
+                if let Some(part) = queue.get(k) {
+                    pending.push(Pending {
+                        action: json!({"side": 0, "position": index, "move": part.3, "mega": false}),
+                        own: Some((part.0, part.1, false)),
+                        foe: None,
+                    });
+                }
+            }
+            for (index, queue) in foe_moves.iter().enumerate() {
+                if let Some(mv) = queue.get(k) {
+                    pending.push(Pending {
+                        action: json!({"side": 1, "position": index, "move": mv, "mega": false}),
+                        own: None,
+                        foe: Some((foe_locs[index], mv.clone())),
+                    });
+                }
+            }
+            if pending.is_empty() {
+                continue;
+            }
+            let own_refs: Vec<&Fighter> = own_fighters.iter().collect();
+            match ask_pending(self, &own_refs, &pending) {
+                Err(Stop::Pending) => deferred = true,
+                Err(other) => return Err(other),
+                Ok(answers) => {
+                    for (i, order, at) in answers {
+                        place(&pending[i], priority_value(&order, at), &mut own_rows, &mut foe_rows);
+                    }
+                }
+            }
+        }
+        // The Mega variant of a slot: its Pokemon alone, each move asked with the Mega Evolution this turn.
+        for entry in &actives {
+            let mut queue: Vec<_> = parts.iter().filter(|p| Some(p.0) == entry.slot && p.2).collect();
+            queue.sort_by_key(|p| p.1);
+            for part in queue {
+                let pending = [Pending {
+                    action: json!({"side": 0, "position": 0, "move": part.3, "mega": true}),
+                    own: Some((part.0, part.1, true)),
+                    foe: None,
+                }];
+                match ask_pending(self, &[&entry.fighter], &pending) {
+                    Err(Stop::Pending) => deferred = true,
+                    Err(other) => return Err(other),
+                    Ok(answers) => {
+                        for (i, order, at) in answers {
+                            place(&pending[i], priority_value(&order, at), &mut own_rows, &mut foe_rows);
+                        }
+                    }
+                }
+            }
+        }
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        own_rows.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+        foe_rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        Ok((
+            own_rows.into_iter().map(|r| r.3).collect(),
+            foe_rows.into_iter().map(|r| r.2).collect(),
+        ))
+    }
+}
+
+fn clone_order(order: &Order) -> Order {
+    match order {
+        Order::Answer(a) => Order::Answer(a.clone()),
+        Order::Unsupported(r) => Order::Unsupported(r.clone()),
+    }
+}
+
+/// File one action's priority value under its row.
+fn place(
+    pending: &Pending,
+    values: Map<String, Value>,
+    own_rows: &mut Vec<(usize, u64, bool, Value)>,
+    foe_rows: &mut Vec<(i64, String, Value)>,
+) {
+    if let Some((slot, index, mega)) = pending.own {
+        let base = keyed(&[("slot", json!(slot)), ("move", json!(index)), ("mega", json!(mega))]);
+        own_rows.push((slot, index, mega, merged(base, values)));
+    } else if let Some((loc, mv)) = &pending.foe {
+        let base = keyed(&[("foe", json!(loc)), ("move", json!(mv))]);
+        foe_rows.push((*loc, mv.clone(), merged(base, values)));
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the builders
+
+impl Pass<'_> {
+    /// The features of the request under `probe-damage/1` (`candidateFeaturesG`).
+    fn features_1(&mut self, hash: &str, candidates: &[String]) -> R<Value> {
+        self.foes = None;
+        let body = self.body;
+        let slots = array_of(&body["active"], "active")?.len();
+        let own = (0..slots).map(|slot| self.own_slot(slot, false)).collect::<R<Vec<_>>>()?;
+        let parsed = parsed_candidates(candidates, slots)?;
+        let rows = self.damage_rows(&own, &parsed)?;
+        Ok(json!({"feature_set": SET_1, "feature_set_hash": hash, "rows": rows}))
+    }
+
+    /// The features of the request under `probe-damage/2` (`buildArrays`).
+    fn features_2(&mut self, hash: &str, candidates: &[String]) -> R<Value> {
+        self.foes = None;
+        let body = self.body;
+        let side = object_of(&body["side"], "side")?;
+        let pokemon: Vec<Value> = array_of(side.get("pokemon").unwrap_or(&Value::Null), "side.pokemon")?.clone();
+        for member in &pokemon {
+            object_of(member, "a side Pokemon")?;
+        }
+        let slots = array_of(&body["active"], "active")?.len();
+        let parsed = parsed_candidates(candidates, slots)?;
+        self.foes_now()?; // every array but the rows needs the foes
+        let own = (0..slots).map(|slot| self.own_slot(slot, false)).collect::<R<Vec<_>>>()?;
+        let rows = self.damage_rows(&own, &parsed)?;
+
+        // The own Pokemon the arrays are about: the living actives and every benched Pokemon a `switch N` candidate names.
+        let mut entries: Vec<Entry> = Vec::new();
+        for (index, slot) in own.iter().enumerate() {
+            let member = pokemon.get(index).ok_or_else(|| damage_error("an active slot has no Pokemon"))?;
+            if !fainted(member)? {
+                entries.push(Entry {
+                    position: index,
+                    fighter: slot.fighter.clone(),
+                    slot: Some(index),
+                });
+            }
+        }
+        let mut benched: BTreeSet<u64> = BTreeSet::new();
+        for parts in &parsed {
+            for part in parts {
+                if let Part::Switch(to) = part {
+                    benched.insert(to - 1);
+                }
+            }
+        }
+        for position in benched {
+            let at = usize::try_from(position).unwrap_or(usize::MAX);
+            let member = pokemon
+                .get(at)
+                .ok_or_else(|| damage_error("a switch candidate names a Pokemon the request does not list"))?;
+            if !fainted(member)? {
+                let slot = self.own_slot(at, true)?;
+                entries.push(Entry {
+                    position: at,
+                    fighter: slot.fighter,
+                    slot: None,
+                });
+            }
+        }
+        entries.sort_by_key(|e| e.position);
+        // An own Mega variant exists for an active slot where some candidate Mega Evolves.
+        let mut megas: BTreeSet<usize> = BTreeSet::new();
+        for parts in &parsed {
+            for (slot, part) in parts.iter().enumerate() {
+                if matches!(part, Part::Move { mega: true, .. }) {
+                    megas.insert(slot);
+                }
+            }
+        }
+        // The parts are asked one after another, so a round holds the queries of every part the pass reaches.
+        let mut deferred = false;
+        let threats = defer(self.threats(&entries, &megas), &mut deferred)?;
+        let speeds = defer(self.speeds(&entries, &megas), &mut deferred)?;
+        let priorities = match self.priorities(&parsed, &entries) {
+            Err(Stop::Pending) => {
+                deferred = true;
+                None
+            }
+            Err(other) => return Err(other),
+            Ok(pair) => Some(pair),
+        };
+        if deferred {
+            return Err(Stop::Pending);
+        }
+        let (own_priorities, foe_priorities) = priorities.unwrap_or_default();
+        Ok(json!({
+            "feature_set": SET_2,
+            "feature_set_hash": hash,
+            "rows": rows,
+            "threats": threats.unwrap_or_default(),
+            "speeds": speeds.unwrap_or_default(),
+            "own_priorities": own_priorities,
+            "foe_priorities": foe_priorities,
+        }))
+    }
+}
+
+/// A part of the arrays: a query still to come is noted and the next part is reached too (their queries share the round).
+fn defer<T>(result: R<T>, deferred: &mut bool) -> R<Option<T>> {
+    match result {
+        Err(Stop::Pending) => {
+            *deferred = true;
+            Ok(None)
+        }
+        Err(other) => Err(other),
+        Ok(value) => Ok(Some(value)),
+    }
+}
+
+/// The reference's refusal a stop stands for (`refusing`: the baseline's fall-back signals become `FeatureBuildError`).
+fn refusal_of(stop: Stop) -> Result<Refusal, RowsError> {
+    match stop {
+        Stop::Refuse(refusal) => Ok(refusal),
+        Stop::Probe => Ok(build_error("probe_refused")),
+        Stop::Gap => Ok(build_error("reader_gap")),
+        Stop::Assumed => Ok(build_error("assumed_set")),
+        Stop::Fatal(error) => Err(error),
+        Stop::Pending => Err(RowsError::Data("a pass ended pending with no query".to_owned())),
+    }
+}
+
+/// How many rounds a request may take: a pass that asks a new query each round ends long before.
+const MAX_ROUNDS: usize = 100_000;
 
 /// Everything one game's builds share.
 pub struct Game<'g> {
@@ -72,21 +1447,188 @@ pub struct Game<'g> {
     pub source: &'g mut dyn Source,
     pub probe: &'g mut dyn Probe,
     pub exporter: &'g mut dyn Exporter,
+    /// `feature_set_hash` of each set (a run reads them once from its configuration).
     pub hashes: &'g BTreeMap<String, String>,
+    /// The candidates the engine enumerates, by the index of the request line.
     pub candidates: &'g BTreeMap<usize, Vec<String>>,
+    /// The probe's answers so far, by query hash.
     pub memo: HashMap<String, Reply>,
     pub pastes: HashMap<String, String>,
+    /// Rounds taken and queries asked of the probe, for the report.
     pub rounds: usize,
     pub asked: usize,
 }
 
+impl Game<'_> {
+    /// Both sets' features of one move request, as query rounds: `Ok(Err(refusal))` is the reference's refusal.
+    fn request(
+        &mut self,
+        index: usize,
+        team: &[Value],
+        state: &Value,
+        body: &Value,
+        actives: &[(char, MonFacts)],
+    ) -> Result<Result<Value, Refusal>, RowsError> {
+        let candidates = self
+            .candidates
+            .get(&index)
+            .ok_or_else(|| RowsError::Data(format!("no candidates for the request at line {index}")))?
+            .clone();
+        let hash_of = |set: &str| -> Result<String, RowsError> {
+            self.hashes
+                .get(set)
+                .cloned()
+                .ok_or_else(|| RowsError::Data(format!("no feature_set_hash for {set}")))
+        };
+        let (hash_1, hash_2) = (hash_of(SET_1)?, hash_of(SET_2)?);
+        for _ in 0..MAX_ROUNDS {
+            let mut pass = Pass {
+                env: self.env,
+                memo: &self.memo,
+                state,
+                body,
+                team,
+                data: self.data,
+                actives,
+                index,
+                cache: &mut *self.cache,
+                source: &mut *self.source,
+                exporter: &mut *self.exporter,
+                pastes: &mut self.pastes,
+                pending: Vec::new(),
+                foes: None,
+            };
+            let first = pass.features_1(&hash_1, &candidates);
+            let second = match &first {
+                Ok(_) | Err(Stop::Pending) => Some(pass.features_2(&hash_2, &candidates)),
+                Err(_) => None,
+            };
+            let pending = std::mem::take(&mut pass.pending);
+            drop(pass);
+            if !pending.is_empty() {
+                let replies = self.probe.answer(&pending).map_err(RowsError::Source)?;
+                if replies.len() != pending.len() {
+                    return Err(RowsError::Source("the probe answered another number of queries".to_owned()));
+                }
+                self.rounds += 1;
+                self.asked += pending.len();
+                for (query, reply) in pending.into_iter().zip(replies) {
+                    self.memo.insert(query.hash, reply);
+                }
+                continue;
+            }
+            return match (first, second) {
+                (Ok(one), Some(Ok(two))) => Ok(Ok(json!({SET_1: one, SET_2: two}))),
+                (Ok(_), Some(Err(stop))) | (Err(stop), _) => refusal_of(stop).map(Err),
+                (Ok(_), None) => Err(RowsError::Data("the second set was not built".to_owned())),
+            };
+        }
+        Err(RowsError::Data("a request did not settle in the rounds allowed".to_owned()))
+    }
+}
+
+fn render<F>(f: F) -> Result<String, RowsError>
+where
+    F: FnOnce(&mut JsonWriter<'_, String>) -> Result<(), WriteError>,
+{
+    let mut out = String::new();
+    let mut writer = JsonWriter::new(&mut out);
+    f(&mut writer).map_err(|e| RowsError::Data(format!("{e:?}")))?;
+    writer.finish().map_err(|e| RowsError::Data(format!("{e:?}")))?;
+    Ok(out)
+}
+
+fn record(index: usize, value: &Value) -> Result<Record, RowsError> {
+    let jcs = canonicalize(&json!({"index": index, "value": value}))
+        .map_err(|e| RowsError::Data(format!("{e:?}")))?;
+    Ok(Record { index, jcs })
+}
+
+/// The rows view of one channel for `seat`: at each `|request|` line that asks for a move, both sets' features, until the
+/// first refusal, which ends the stream as a record of its own (the reference's `rowRecords`).
+///
 /// # Errors
-/// Always: not built yet.
+/// [`RowsError`]: a line the public reader refuses, a missing table or answer, a probe that cannot answer. The caller falls
+/// back to the references.
 pub fn records(
-    _game: &mut Game<'_>,
-    _seat: &str,
-    _lines: &[String],
-    _team: &[Value],
+    game: &mut Game<'_>,
+    seat: &str,
+    lines: &[String],
+    team: &[Value],
 ) -> Result<Vec<Record>, RowsError> {
-    Err(RowsError("not built yet".to_owned()))
+    let player = match seat {
+        "p1" => 0,
+        "p2" => 1,
+        _ => return Err(RowsError::Reader("unsupported player".to_owned())),
+    };
+    let env = game.env;
+    env.public.with(|pd| channel(game, seat, player, lines, team, pd))
+}
+
+#[inline(never)]
+fn channel(
+    game: &mut Game<'_>,
+    seat: &str,
+    player: usize,
+    lines: &[String],
+    team: &[Value],
+    pd: &PublicData<'_>,
+) -> Result<Vec<Record>, RowsError> {
+    let Ok(mut reader) = PublicReader::new(player, pd) else {
+        return Err(RowsError::Reader("unsupported player".to_owned()));
+    };
+    let mut out = Vec::new();
+    let mut previous: Option<usize> = None;
+    for (index, line) in lines.iter().enumerate() {
+        let fed = if Line::new(line).kind() == Some("request") {
+            let body = Line::new(line).rest().unwrap_or("");
+            with_request(seat, body, |input| reader.feed(line, Some(&input)))
+                .map_err(|_| RowsError::Reader(SHAPE_MESSAGE.to_owned()))?
+        } else {
+            reader.feed(line, None)
+        };
+        if let Err(CoreError::Overflow(field)) = fed {
+            return Err(RowsError::Reader(format!("capacity {} at line {index}", field.name())));
+        }
+        if !line.starts_with("|request|") {
+            continue;
+        }
+        let since = previous.replace(index);
+        let body: Value = serde_json::from_str(line.strip_prefix("|request|").unwrap_or("")).unwrap_or(Value::Null);
+        // The phase (`request.ts`): exactly one marker, and it is `active`.
+        let markers = [
+            body["teamPreview"] == Value::Bool(true),
+            body["wait"] == Value::Bool(true),
+            body["forceSwitch"].is_array(),
+            body["active"].is_array(),
+        ];
+        if markers != [false, false, false, true] {
+            continue;
+        }
+        // `openRequest`: a line the reader could not take since the previous request makes the state untrustworthy.
+        let flagged = reader.flags().any(|(at, _)| since.is_none_or(|s| at > s));
+        let result = if flagged {
+            Err(build_error("reader_flagged"))
+        } else {
+            let state: Value = serde_json::from_str(&render(|w| reader.write_state(w))?)
+                .map_err(|e| RowsError::Data(e.to_string()))?;
+            let mut actives = Vec::new();
+            for (n, letter) in ('a'..='c').enumerate().take(POSITIONS) {
+                if let Some(mon) = reader.opponent_active(n).filter(|m| !m.fainted) {
+                    actives.push((letter, mon));
+                }
+            }
+            game.request(index, team, &state, &body, &actives)?
+        };
+        match result {
+            Ok(value) => out.push(record(index, &value)?),
+            Err(refusal) => {
+                let jcs = canonicalize(&json!({"index": index, "refusal": {"class": refusal.class, "line": null, "message": refusal.message}}))
+                    .map_err(|e| RowsError::Data(format!("{e:?}")))?;
+                out.push(Record { index, jcs });
+                return Ok(out);
+            }
+        }
+    }
+    Ok(out)
 }
