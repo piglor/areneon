@@ -3,8 +3,8 @@
 ``uv run --locked python -m scripts.native_rows_reference --out FILE`` encodes the committed
 corpora of the encoder-view gate with the Python ``Encoder`` and writes the whole-query digest of
 every decision (ADR-033 section 5.4, ``areneon_ml.model.query_digest``). The Rust test
-``crates/areneon-loop/tests/rows_gate.rs`` runs it in CI into ``$RUNNER_TEMP``, feeds the same
-channels through the loop's row path (``crates/areneon-loop/src/encode.rs``) and holds every digest
+of the loop crate (``tests/rows_gate.rs``) runs it in CI into ``$RUNNER_TEMP``, feeds the same
+channels through the loop's row path (its ``src/encode.rs``) and holds every digest
 equal. Nothing is committed: the reference is generated where it is compared.
 
 The file is ``{"data_class": "synthetic", "configs": {name: {job key: [[index, digest]]}}}``, a
