@@ -133,9 +133,7 @@ pub fn probe_cand_cat(arrays: bool, outcomes: bool) -> usize {
 /// own priority, with the outcomes the outcome numbers.
 #[must_use]
 pub fn probe_cand_num(arrays: bool, outcomes: bool) -> usize {
-    features::NUMBERS * SLOTS
-        + usize::from(arrays)
-        + usize::from(outcomes) * features::OUTCOME_NUMS
+    features::NUMBERS * SLOTS + usize::from(arrays) + usize::from(outcomes) * features::OUTCOME_NUMS
 }
 
 /// The categories of a threat row: its move and its kind and its foe move's priority kind.

@@ -317,7 +317,10 @@ impl Encoder<'_> {
                 .foe_cat
                 .get_mut(at * self.layout.foe_cat..(at + 1) * self.layout.foe_cat)
                 .ok_or(Fail::Crash)?;
-            fill(cat, [name, features::priority_category(row.answer, outcome)?]);
+            fill(
+                cat,
+                [name, features::priority_category(row.answer, outcome)?],
+            );
             *out.foe_num.get_mut(at).ok_or(Fail::Crash)? =
                 single(features::priority_number(row.answer));
         }

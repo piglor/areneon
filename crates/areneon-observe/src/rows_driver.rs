@@ -419,10 +419,7 @@ fn assumed_hp(percent: i64, max: i64, rounding: &str) -> R<i64> {
     let scaled = max.checked_mul(percent).ok_or(Stop::Assumed)?;
     let raw = match rounding {
         "floor" => scaled.div_euclid(100),
-        "ceil" => scaled
-            .checked_add(99)
-            .ok_or(Stop::Assumed)?
-            .div_euclid(100),
+        "ceil" => scaled.checked_add(99).ok_or(Stop::Assumed)?.div_euclid(100),
         _ => scaled
             .checked_mul(2)
             .and_then(|doubled| doubled.checked_add(100))
