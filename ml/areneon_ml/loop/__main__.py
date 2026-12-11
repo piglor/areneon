@@ -892,11 +892,11 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise LoopError(problem)
     engine_data = json.loads(args.engine_data.read_text(encoding="utf-8"))
     declared = routing_of(config) is not None
+    _check_native_wave(args, config.raw)
     if declared and args.backend_ledger is None:
         raise LoopError("the config declares generation.backends: give its root --backend-ledger")
     if args.journaled_heads is not None and not declared:
         raise LoopError("--journaled-heads: the run config declares no native battle backend")
-    _check_native_wave(args, config.raw)
     if args.backend_ledger is not None:
         if not declared:
             raise LoopError("--backend-ledger: the run config declares no native battle backend")
