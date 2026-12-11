@@ -29,12 +29,14 @@ from typing import Any, Protocol
 import torch
 
 from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.model.network import ROLES
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import rinv
 from areneon_ml.native_play.inference import BucketedInference
 
 HALVES = 2
 FLOAT_BYTES = 4
+SUM_TOLERANCE = 1e-3
 NO_REPORT = "0" * fp.HASH_LENGTH
 
 
@@ -99,7 +101,10 @@ class HostPort(Protocol):
     def advance(self, half: int) -> bool: ...
     def wait(self, half: int) -> WaitedView: ...
     def rows(self, half: int) -> Sequence[RowView]: ...
-    def answers(self, half: int) -> memoryview: ...
+    def answers(self, half: int) -> memoryview:
+        """A writable float32 (format ``f``) view of the first ``answer_len`` values."""
+        ...
+
     def buffer(self, half: int) -> BufferView: ...
     def apply(self, half: int) -> None: ...
     def take_records(self) -> list[Any]: ...
@@ -154,8 +159,14 @@ class NullRegistrar:
 
 
 class CudaHostRegistrar:  # pragma: no cover (needs a CUDA device)
-    """Pins the host's answer buffers once with the CUDA driver (gate G-0), so the probabilities'
-    device-to-host copy is a direct DMA into them."""
+    """Pins the host's answer buffers once with the CUDA driver (gate G-0).
+
+    Today the probabilities reach the buffer by a host-side copy from the replay's CPU tensors, so
+    the pinning is the precondition of a later direct device-to-host copy into it (a follow-up
+    that needs an inference API taking a destination), not a gain by itself. CUDA rounds a
+    registered range to whole pages and refuses a page registered twice, so the host must
+    allocate each answer buffer page-aligned and page-padded (a follow-up on ``host.rs``).
+    """
 
     def __init__(self) -> None:
         self._cudart: Any = torch.cuda.cudart()  # type: ignore[no-untyped-call]
@@ -195,10 +206,12 @@ class NativeDriver:
         inference: BucketedInference,
         source: QuerySource,
         registrar: PinnedRegistrar | None = None,
+        require_environment: bool = True,
     ) -> None:
         self.inference = inference
         self.source = source
         self.registrar = registrar if registrar is not None else make_registrar(inference.device)
+        self.require_environment = require_environment
         self.attempts = 0
         self._bucket_index = {b.max_candidates: i for i, b in enumerate(inference.buckets)}
         self._phase = "start"
@@ -209,6 +222,8 @@ class NativeDriver:
 
     def run_attempt(self, make_host: Callable[[], HostPort]) -> AttemptResult:
         """Play a host's whole plan; any failure is ``AttemptFailed`` and no records."""
+        if self.require_environment and self._verified is None:
+            raise EnvironmentChanged("run ensure_environment (R-inv and the fingerprint) first")
         self.attempts += 1
         self._phase, self._rows = "start", 0
         replays = self.inference.replays
@@ -222,7 +237,8 @@ class NativeDriver:
         except AttemptFailed:
             raise
         except Exception as exc:
-            raise AttemptFailed(self._phase, type(exc).__name__) from exc
+            message = str(exc) if isinstance(exc, DriverError) else type(exc).__name__
+            raise AttemptFailed(self._phase, message) from exc
         finally:
             self._release(registered, strict=succeeded)
         return AttemptResult(records, stats, self._rows, self.inference.replays - replays)
@@ -289,9 +305,11 @@ class NativeDriver:
         self._check_queries(rows, queries)
         self._phase = "answers"
         raw = host.answers(half)
-        if len(raw) < waited.answer_len:
-            raise DriverError("the answer buffer is shorter than the rows' candidates")
+        if raw.format != "f" or raw.readonly or raw.nbytes < waited.answer_len * FLOAT_BYTES:
+            raise DriverError("answers must be a writable float32 view of the rows' candidates")
         out = torch.frombuffer(raw, dtype=torch.float32, count=waited.answer_len)
+        # Forwards go by role then bucket (the order of ``plan_replays``), not the host's replay
+        # order; the answers do not depend on it because R-inv holds the rows independent.
         groups: dict[tuple[str, int], list[int]] = {}
         for position, row in enumerate(rows):
             groups.setdefault((row.role, self._bucket_index[row.bucket]), []).append(position)
@@ -307,15 +325,23 @@ class NativeDriver:
                     out[row.offset : row.offset + row.candidates] = probabilities[
                         row_number, : row.candidates
                     ]
-        if not bool(torch.isfinite(out).all()):
-            raise DriverError("non-finite probabilities")
+        if not bool(torch.isfinite(out).all()) or bool((out < 0).any()):
+            raise DriverError("probabilities must be finite and not negative")
+        for row in rows:
+            total = float(out[row.offset : row.offset + row.candidates].sum())
+            if abs(total - 1.0) > SUM_TOLERANCE:
+                raise DriverError("a row's probabilities do not sum to one")
         self._rows += len(rows)
 
     def _check_rows(self, rows: Sequence[RowView], waited: WaitedView) -> None:
         if len(rows) != waited.rows:
             raise DriverError("the rows do not match the wait")
         expected = 0
+        if len({(row.slot, row.seat) for row in rows}) != len(rows):
+            raise DriverError("two parked rows name the same slot and seat")
         for row in rows:
+            if row.role not in ROLES:
+                raise DriverError("a row names a role the inference does not hold")
             if row.offset != expected or row.candidates < 1:
                 raise DriverError("the rows' offsets are not contiguous")
             if row.bucket not in self._bucket_index or row.candidates > row.bucket:

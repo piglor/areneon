@@ -20,7 +20,7 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import gates, queries, rinv, setup
 from areneon_ml.native_play.fake_host import FakeHost, PoolQuerySource
-from areneon_ml.native_play.host import NativeDriver
+from areneon_ml.native_play.host import DriverError, NativeDriver
 from areneon_ml.native_play.inference import BucketedInference
 
 
@@ -131,12 +131,16 @@ def cmd_host_smoke(args: argparse.Namespace) -> int:
             pool, args.games, args.decisions, args.slots, args.seed, buckets=widths
         )
 
-    first, second = (driver.run_attempt(make) for _ in range(2))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            environment = driver.ensure_environment(Path(tmp), pool, args.checks, args.seed)
+        first, second = (driver.run_attempt(make) for _ in range(2))
+    except DriverError as exc:
+        _emit({"device": args.device, "failed": str(exc)}, args.out)
+        return 1
     identical = sorted(first.records, key=lambda r: r["plan_index"]) == sorted(
         second.records, key=lambda r: r["plan_index"]
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        environment = driver.ensure_environment(Path(tmp), pool, args.checks, args.seed)
     document = {
         "device": args.device,
         "games": len(first.records),

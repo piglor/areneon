@@ -59,7 +59,9 @@ def fake(slots: int = 4, games: int = 7, **kw: Any) -> FakeHost:
 
 
 def driver(registrar: Registrar | None = None) -> NativeDriver:
-    return NativeDriver(inference(), PoolQuerySource(queries()), registrar or NullRegistrar())
+    return NativeDriver(
+        inference(), PoolQuerySource(queries()), registrar or NullRegistrar(), False
+    )
 
 
 def sorted_records(records: Sequence[Any]) -> list[Any]:
@@ -77,7 +79,7 @@ def test_the_driver_follows_the_two_half_wave_order(monkeypatch: pytest.MonkeyPa
         return original(role, index, items)
 
     monkeypatch.setattr(inf, "forward_rows", spy)
-    result = NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar()).run_attempt(
+    result = NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar(), False).run_attempt(
         lambda: host
     )
     assert len(result.records) == 7
@@ -207,7 +209,9 @@ def test_nonfinite_probabilities_fail_before_they_reach_the_host(
     monkeypatch.setattr(inf, "forward_rows", nan)
     host = fake()
     with pytest.raises(AttemptFailed) as caught:
-        NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar()).run_attempt(lambda: host)
+        NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar(), False).run_attempt(
+            lambda: host
+        )
     assert caught.value.phase == "answers"
     assert "apply" not in [c for c, _ in host.calls]
 
@@ -251,7 +255,7 @@ def test_a_query_that_does_not_match_its_row_fails_the_attempt() -> None:
 
     for source in (Wrong(), Short()):
         with pytest.raises(AttemptFailed) as caught:
-            NativeDriver(inference(), source, NullRegistrar()).run_attempt(fake)
+            NativeDriver(inference(), source, NullRegistrar(), False).run_attempt(fake)
         assert caught.value.phase == "queries"
 
 
@@ -308,7 +312,7 @@ def test_registrars_on_the_cpu_twin() -> None:
 def test_every_row_is_answered_with_its_own_probabilities() -> None:
     inf = inference()
     host = fake(slots=2, games=2)
-    NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar()).run_attempt(lambda: host)
+    NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar(), False).run_attempt(lambda: host)
     assert host.applied_values > 0
     assert host.last_row_sums
     assert all(abs(s - 1.0) < 1e-3 for s in host.last_row_sums)
@@ -436,3 +440,118 @@ def test_the_host_smoke_command_runs_the_driver_twice_on_the_fake_host(
     assert document["games"] == 6
     assert document["fingerprint"]["r_inv"]["result"] == "passed"
     assert json.loads(capsys.readouterr().out)["identical_rerun"] is True
+
+
+def test_play_needs_the_environment_gate_by_default(tmp_path: Path) -> None:
+    gated = NativeDriver(inference(), PoolQuerySource(queries()), NullRegistrar())
+    with pytest.raises(EnvironmentChanged, match="ensure_environment"):
+        gated.run_attempt(fake)
+    assert gated.attempts == 0
+    (tmp_path / "g").mkdir()
+    gated.ensure_environment(tmp_path / "g", pool(), checks=20, seed=1)
+    assert len(gated.run_attempt(fake).records) == 7
+
+
+def test_a_failure_keeps_the_rule_that_broke_and_the_factory_runs_once() -> None:
+    built: list[int] = []
+
+    def make() -> Corrupt:
+        built.append(1)
+        host = Corrupt.from_pool(queries(), games=4, decisions=2, slots=4, seed=2, buckets=WIDTHS)
+        host.mode = "offset"
+        return host
+
+    with pytest.raises(AttemptFailed, match="offsets are not contiguous"):
+        driver().run_attempt(make)
+    assert built == [1]
+
+
+def test_duplicate_rows_and_unknown_roles_fail_the_attempt() -> None:
+    class Twice(Corrupt):
+        def rows(self, half: int) -> list[RowInfo]:
+            rows = FakeHost.rows(self, half)
+            if self.mode == "twice":
+                return [rows[0], dataclasses.replace(rows[0], offset=rows[0].candidates)]
+            return [dataclasses.replace(r, role="other") for r in rows]
+
+    for mode in ("twice", "role"):
+        host = Twice.from_pool(queries(), games=4, decisions=2, slots=4, seed=2, buckets=WIDTHS)
+        host.mode = mode
+        with pytest.raises(AttemptFailed) as caught:
+            driver().run_attempt(lambda h=host: h)
+        assert caught.value.phase == "rows"
+
+
+def test_an_unwritable_or_wrongly_typed_answer_view_fails_the_attempt() -> None:
+    class Bytes(FakeHost):
+        def answers(self, half: int) -> memoryview:
+            return super().answers(half).cast("B")
+
+    class Frozen(FakeHost):
+        def answers(self, half: int) -> memoryview:
+            return super().answers(half).toreadonly()
+
+    for cls in (Bytes, Frozen):
+        with pytest.raises(AttemptFailed, match="writable float32") as caught:
+            driver().run_attempt(
+                partial(
+                    cls.from_pool, queries(), games=4, decisions=2, slots=4, seed=1, buckets=WIDTHS
+                )
+            )
+        assert caught.value.phase == "answers"
+
+
+def test_probabilities_that_do_not_sum_to_one_fail_before_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inf = inference()
+    original = inf.forward_rows
+
+    def skewed(role: str, index: int, items: Sequence[EncodedQuery]) -> Any:
+        logits, value, probabilities = original(role, index, items)
+        return logits, value, probabilities * 0.5
+
+    monkeypatch.setattr(inf, "forward_rows", skewed)
+    host = fake()
+    with pytest.raises(AttemptFailed, match="sum to one"):
+        NativeDriver(inf, PoolQuerySource(queries()), NullRegistrar(), False).run_attempt(
+            lambda: host
+        )
+    assert "apply" not in [c for c, _ in host.calls]
+
+
+def test_a_failure_with_the_other_half_running_and_a_failing_release_keeps_the_cause() -> None:
+    class Bad(Registrar):
+        def unregister(self, address: int) -> None:
+            raise OSError("driver said no")
+
+    with pytest.raises(AttemptFailed) as caught:
+        driver(Bad()).run_attempt(partial(fake, fail_at=("advance", 2)))
+    assert caught.value.phase == "advance"
+    assert isinstance(caught.value.__cause__, FakeHostError)
+
+
+def test_the_smoke_command_reports_a_failed_environment_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rinv, "run_rinv", lambda *a, **k: rinv.RinvReport())
+    code = main(
+        [
+            "host-smoke",
+            "--device",
+            "cpu",
+            "--config",
+            str(tiny_config(tmp_path / "c.json")),
+            "--rows",
+            "2",
+            "--views",
+            "4",
+            "--games",
+            "2",
+            "--decisions",
+            "1",
+            "--slots",
+            "2",
+        ]
+    )
+    assert code == 1
