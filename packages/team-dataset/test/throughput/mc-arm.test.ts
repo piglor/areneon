@@ -55,6 +55,8 @@ describe("mcArm", () => {
     expect(report.arm).toEqual(arm.description.arm);
     expect(report.counts.decisions).toBe(70);
     expect(report.plan.plan_hash).toBe(hash);
+    expect(report.plan.pool_id).toBe("train-v1"); // the pool is the harness's (the baseline plays the same one), not the command's
+    expect(report.plan.pool_hash).toBe("7".repeat(64));
   });
 
   it("throws when the command left no report, and refuses a thread count that is not a positive integer", async () => {
