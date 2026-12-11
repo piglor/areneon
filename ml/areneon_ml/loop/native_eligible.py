@@ -29,7 +29,7 @@ def native_wave_refusals(
         why.append(f"the opponent_sheet encoder option{_TAIL}")
     named = _member(_member(options, "candidate_features"), "feature_set")
     if named is not None and named not in NATIVE_FEATURE_SETS:
-        why.append(f"the feature set {named} is not served natively (ADR-032 section 7)")
+        why.append("the candidate feature set is not served natively (ADR-032 section 7)")
     if _member(config, "sheet_regimes") is not None:
         why.append(f"sheet_regimes{_TAIL}")
     if _member(_member(config, "generation"), "search_labels") is not None:
