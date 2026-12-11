@@ -21,9 +21,16 @@
 //! and a wait have no rows in the reference either), a request the reference cannot classify is skipped, and the production
 //! [`Probe`] (`ninjask::declared`, with the TS probe service behind it for an abstention) is the loop's, not this file's.
 
-// `Value["key"]` of serde_json never panics (a missing key is `Null`), which is what the indexing lint cannot see.
+// `Value["key"]` of serde_json never panics (a missing key is `Null`), which is what the indexing lint cannot see. The
+// other allows are the pedantic lints this file trips (A5b narrowed the blanket `clippy::pedantic` to them): the reference's
+// own shapes (long builders, an `if` chain over a comparison, owned arguments of the round machine).
 #![allow(
+    clippy::comparison_chain,
+    clippy::needless_pass_by_value,
     clippy::result_large_err,
+    clippy::similar_names,
+    clippy::single_match_else,
+    clippy::too_many_lines,
     clippy::too_many_arguments,
     clippy::indexing_slicing
 )]
@@ -124,7 +131,7 @@ pub trait Probe {
     fn answer(&mut self, queries: &[Query]) -> Result<Vec<Reply>, String>;
 }
 
-/// The engine's PokePaste export of one own set (the legality service's `exportPaste`).
+/// The engine's `PokePaste` export of one own set (the legality service's `exportPaste`).
 pub trait Exporter {
     /// # Errors
     /// The exporter cannot answer.
