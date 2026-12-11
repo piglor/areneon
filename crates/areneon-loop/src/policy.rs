@@ -161,8 +161,20 @@ mod tests {
         );
         assert_eq!(
             (at(128), at(129), at(360), at(384), at(385)),
-            (Some(3), Some(4), Some(4), Some(4), None)
+            (Some(3), Some(4), Some(4), Some(4), Some(5))
         );
+    }
+
+    #[test]
+    fn a_doubles_request_above_384_candidates_has_a_bucket() {
+        // ADR-032 erratum A1 (E4, #1602): 450 candidates were observed in a doubles move request.
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 450), Some(5));
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 1024), Some(5));
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 1025), None);
+        let widths: Vec<u32> = DEFAULT_BUCKETS.iter().map(|b| b.max_candidates).collect();
+        assert_eq!(widths, [16, 32, 64, 128, 384, 1024]);
+        assert_eq!(DEFAULT_BUCKETS[5].rows, 128);
+        assert!(DEFAULT_BUCKETS[..5].iter().all(|b| b.rows == 512));
     }
 
     #[test]
