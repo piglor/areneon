@@ -183,6 +183,7 @@ jobs:
             exit 1
           fi
           cat rebind-out/e2e-refused.txt
+          grep -q "no approved rebind record binds it" rebind-out/e2e-refused.txt || { echo "the refusal is not the expected one" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dataset-rebind-${{ steps.ref.outputs.sha }}

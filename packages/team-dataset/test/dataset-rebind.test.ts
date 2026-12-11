@@ -164,6 +164,8 @@ describe("the reader gate", () => {
   it("refuses a record whose vocabulary binding does not move with the pin", () => {
     const same = approved(body(), (r) => (r.vocabulary.new_hash = r.vocabulary.old_hash));
     expect(read(dirWith(same))).toMatch(/vocabulary binding does not move with the pin/);
+    const unmoved = approved(body(), (r) => (r.vocabulary.new_engine_data_hash = r.vocabulary.old_engine_data_hash));
+    expect(read(dirWith(unmoved))).toMatch(/vocabulary binding does not move with the pin/);
     const engineOnly = approved(body(), (r) => (r.vocabulary.differing_fields = ["engine_data_hash"]));
     expect(read(dirWith(engineOnly))).toMatch(/vocabulary binding does not move with the pin/);
   });

@@ -140,7 +140,8 @@ export function approvedRebinds(dir: string, old: VersionManifest, current: Vers
       const { showdown_commit: oldCommit, ...oldRest } = record.old_version_manifest;
       const { showdown_commit: newCommit, ...newRest } = record.new_version_manifest;
       if (oldCommit === newCommit || jcs(oldRest as never) !== jcs(newRest as never)) bad("the rebind record's manifests differ in more than the Showdown commit");
-      if (record.vocabulary.old_hash === record.vocabulary.new_hash || !record.vocabulary.differing_fields.includes("showdown_commit")) bad("the rebind record's vocabulary binding does not move with the pin");
+      const moved = record.vocabulary.old_engine_data_hash !== record.vocabulary.new_engine_data_hash;
+      if (record.vocabulary.old_hash === record.vocabulary.new_hash || !record.vocabulary.differing_fields.includes("showdown_commit") || record.vocabulary.differing_fields.includes("engine_data_hash") !== moved) bad("the rebind record's vocabulary binding does not move with the pin");
       if (!claimsComplete(record)) bad("the rebind record does not claim a complete verification");
       if (!declaredDifferences(record)) bad("the rebind record does not declare every differing team");
       records.push(record);
