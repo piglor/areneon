@@ -1568,5 +1568,9 @@
     ],
     "differences_digest": "5c86451697315dc703f35923505bc1d026325fcd6d8753d8965291d376cd7c20",
     "corpus_digest": "240ff4ad3bbfe92d6abbf36d0ab8f93f68a8a8f751ee3593e5c9abad6bd8655b"
+  },
+  "approval": {
+    "journal": 24143,
+    "record_sha256": "19f1f77c57fe81b4795f6396341746b03a44763926258cac4c8caf9c9651ba72"
   }
 }
