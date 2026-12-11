@@ -264,6 +264,58 @@
     "a search candidate is refused for native-wave runs (ADR-032 section 7)",
     "a Team Preview solver is refused for native-wave runs (ADR-032 section 7)"
    ]
+  },
+  {
+   "name": "a null opponent_sheet is present, so refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "opponent_sheet": null
+      }
+     }
+    }
+   },
+   "refusals": [
+    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "a null feature_set is not a served set, so refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": null
+       }
+      }
+     }
+    }
+   },
+   "refusals": [
+    "the candidate feature set is not served natively (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "a null sheet_regimes and search_labels are present, so refused",
+   "config": {
+    "generation": {
+     "search_labels": null
+    },
+    "model": {
+     "encoder": {
+      "options": {}
+     }
+    },
+    "sheet_regimes": null
+   },
+   "refusals": [
+    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
+    "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
+   ]
   }
  ]
 }

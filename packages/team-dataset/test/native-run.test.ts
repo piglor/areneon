@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { scriptedHost } from "./support/fake-wave-host.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import type { GamePlan } from "@areneon/showdown-bridge";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -306,6 +307,23 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "[1]");
     await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
+  });
+
+  it("starts the host program of a valid command list with its arguments, and closes a host the runner could not use", async () => {
+    const script = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
+    vi.stubEnv("MODE", "ok");
+    const host = defaultWaveHost();
+    const entries = [{ game: 0, seed: `sodium,${"0".repeat(32)}`, teams: { p1: 0, p2: 1 } } as unknown as GamePlan];
+    const kinds: string[] = [];
+    for await (const event of host.play({ generation: 1, attempt: 1, ledger_hash: "ledger", policy_id: "policy:x", threads: 1, entries })) kinds.push(event.kind);
+    expect(kinds).toEqual(["record", "done"]);
+    await host.close();
+    // A missing forced-mode server variable fails before the first game, and the host the runner started is closed.
+    stub({ ARENEON_NINJASK_PYTHON: "", ARENEON_NINJASK_PYTHONPATH: "", ARENEON_NINJASK_DATA: "" });
+    const unused = fakeHost();
+    await expect(nativeRunnerWith({ wave_host: () => unused })(wave(withBackend, "x"))).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
+    expect(unused.closed).toBe(1);
   });
 
   it("plays a generation through the wave backend and puts the thread budget and the counters in the summary", async () => {

@@ -20,7 +20,7 @@ import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./nati
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
-import { nativeHost } from "./native-host.ts";
+import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
 import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
@@ -162,22 +162,26 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
   const budget = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
   const counters = new WaveCounters();
-  const host =
-    budget === undefined
-      ? nativeHost({ engine, command: command(), backend_commit: backend.backend_commit, format_id: config.format_id, teams: context.pool.teams, max_turns: config.generation.max_turns })
-      : waveBackend({
-          host: wave_host === undefined ? defaultWaveHost() : wave_host(budget),
-          engine,
-          format_id: config.format_id,
-          teams: context.pool.teams,
-          max_turns: config.generation.max_turns,
-          backend_commit: backend.backend_commit,
-          policy_id: context.policy_id,
-          threads: budget.rust,
-          forced: () => nativeBattleBackend(engine, { command: command(), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }),
-          counters,
-        });
+  // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
+  const waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
+  let host: NativeBackend | undefined;
   try {
+    // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
+    host =
+      budget === undefined || waveHost === undefined
+        ? nativeHost({ engine, command: command(), backend_commit: backend.backend_commit, format_id: config.format_id, teams: context.pool.teams, max_turns: config.generation.max_turns })
+        : waveBackend({
+            host: waveHost,
+            engine,
+            format_id: config.format_id,
+            teams: context.pool.teams,
+            max_turns: config.generation.max_turns,
+            backend_commit: backend.backend_commit,
+            policy_id: context.policy_id,
+            threads: budget.rust,
+            forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
+            counters,
+          });
     const ran = await playNativeGeneration({
       options: {
         engine,
@@ -204,7 +208,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: { routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot() } } };
   } finally {
-    await host.close();
+    await (host ?? waveHost)?.close();
   }
 };
 

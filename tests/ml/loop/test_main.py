@@ -492,5 +492,16 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     built = fake_node(monkeypatch)
     config, ledger = backend_config(tmp_path)
     wave = ("--backend-ledger", str(ledger), "--native-wave", "--native-routed", "2")
+    made: list[Any] = []
+    real = module.NativeRun
+
+    def record(*args: Any) -> Any:
+        made.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(module, "NativeRun", record)
     main(run(config, tmp_path / "r", 1, *wave))
     assert len(built) == 1
+    assert [(a[3], a[4]) for a in made] == [(True, 2)]
+    main(run(config, tmp_path / "r2", 1, "--backend-ledger", str(ledger), "--native-wave"))
+    assert [(a[3], a[4]) for a in made][1:] == [(True, None)]

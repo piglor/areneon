@@ -15,8 +15,12 @@ NATIVE_FEATURE_SETS = ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
 _TAIL = " is refused for native-wave runs (ADR-032 section 7)"
 
 
+_ABSENT: Any = object()
+
+
 def _member(value: Any, key: str) -> Any:
-    return value.get(key) if isinstance(value, dict) else None
+    """The member or ``_ABSENT``; a JSON ``null`` is present (as in the TypeScript twin)."""
+    return value.get(key, _ABSENT) if isinstance(value, dict) else _ABSENT
 
 
 def native_wave_refusals(
@@ -25,14 +29,14 @@ def native_wave_refusals(
     """Why a run cannot play ``native-wave``, in a fixed order; an empty list means it can."""
     why: list[str] = []
     options = _member(_member(_member(config, "model"), "encoder"), "options")
-    if _member(options, "opponent_sheet") is not None:
+    if _member(options, "opponent_sheet") is not _ABSENT:
         why.append(f"the opponent_sheet encoder option{_TAIL}")
     named = _member(_member(options, "candidate_features"), "feature_set")
-    if named is not None and named not in NATIVE_FEATURE_SETS:
+    if named is not _ABSENT and named not in NATIVE_FEATURE_SETS:
         why.append("the candidate feature set is not served natively (ADR-032 section 7)")
-    if _member(config, "sheet_regimes") is not None:
+    if _member(config, "sheet_regimes") is not _ABSENT:
         why.append(f"sheet_regimes{_TAIL}")
-    if _member(_member(config, "generation"), "search_labels") is not None:
+    if _member(_member(config, "generation"), "search_labels") is not _ABSENT:
         why.append(f"generation.search_labels{_TAIL}")
     if search:
         why.append(f"a search candidate{_TAIL}")
