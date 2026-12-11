@@ -172,6 +172,19 @@ pub struct Declared {
     pub encoder_versions: Option<Value>,
 }
 
+/// The corpus entry of the regression recipes (ADR-033 section 3): none until the first recipe exists, so the file is
+/// unchanged until then.
+fn regression_entry(recipes: &[CorpusFile]) -> Option<Value> {
+    if recipes.is_empty() {
+        return None;
+    }
+    let list: Vec<Value> = recipes
+        .iter()
+        .map(|f| json!({"path": f.path, "sha256": f.sha256}))
+        .collect();
+    Some(json!({"name": "regressions", "kind": "regression-recipes", "files": list}))
+}
+
 /// The identity document of the tree at `root`: corpora, sets, pins, crate tree hashes and file hashes.
 ///
 /// # Errors
@@ -192,6 +205,8 @@ pub fn build(root: &Path, git: &dyn Git, declared: &Declared) -> Result<Value, I
             .collect();
         corpora.push(json!({"name": spec.name, "kind": kind, "files": list}));
     }
+    let recipes = corpus::regressions(root).map_err(|e| IdentityError::Corpus(e.to_string()))?;
+    corpora.extend(regression_entry(&recipes));
     let mut crates = serde_json::Map::new();
     for name in CRATES {
         let tree = git.run(&["rev-parse", &format!("HEAD:{name}")])?;
@@ -500,6 +515,21 @@ mod tests {
             staleness(&base, &renamed),
             vec!["corpora list differs".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_regression_corpus_is_listed_from_its_first_recipe() {
+        assert!(regression_entry(&[]).is_none());
+        let recipe = CorpusFile {
+            corpus: "regressions",
+            kind: Kind::Channels,
+            path: "fixtures/native-observation/regressions/s.json".to_owned(),
+            sha256: "ab".repeat(32),
+        };
+        let entry = regression_entry(&[recipe]).unwrap();
+        assert_eq!(entry["name"], "regressions");
+        assert_eq!(entry["kind"], "regression-recipes");
+        assert_eq!(entry["files"][0]["sha256"], "ab".repeat(32));
     }
 
     #[test]

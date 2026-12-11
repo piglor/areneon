@@ -14,9 +14,10 @@
 //! [`HarnessError::NotPorted`], and the references are run against themselves.
 
 use std::fmt;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
 
 use areneon_observe_core::{CoreError, Stub, View};
 use serde_json::Value;
@@ -88,12 +89,41 @@ pub trait Driver {
 }
 
 /// A reference run as a child process: the job line on stdin, the records on stdout.
+///
+/// Two ways to run one. [`SubprocessDriver::new`] starts a child per job and reads it to its end. [`SubprocessDriver::serving`]
+/// keeps one child for every job (the reference is given `--serve`): a job is one line in, and the answer is its records
+/// followed by `{"done":true}`, or a single `{"error":"..."}` line when the reference cannot answer that job; the child
+/// lives on after either. A child that exits or breaks the framing is dropped and the next job starts a new one. The
+/// sweeps (#1591) need it: starting the Python reference imports torch, and a sweep has thousands of jobs.
 pub struct SubprocessDriver {
     name: String,
     program: String,
     args: Vec<String>,
     cwd: PathBuf,
+    serving: bool,
+    served: Mutex<Option<Served>>,
 }
+
+/// The child of a serving driver and its pipes.
+struct Served {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+/// What a serving child answered to one job.
+enum Reply {
+    Records(String),
+    /// The reference could not answer this job; the child is fine.
+    JobError(String),
+    /// The child is gone or spoke out of frame; it is dropped.
+    Lost(String),
+}
+
+/// The end of a served answer.
+const DONE: &str = "{\"done\":true}";
+/// The start of a served refusal to answer (a record never starts so: it starts with its `index`).
+const ERROR_PREFIX: &str = "{\"error\":";
 
 impl SubprocessDriver {
     #[must_use]
@@ -103,6 +133,111 @@ impl SubprocessDriver {
             program: program.to_owned(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             cwd,
+            serving: false,
+            served: Mutex::new(None),
+        }
+    }
+
+    /// A driver that keeps one child for all its jobs (see the type's documentation).
+    #[must_use]
+    pub fn serving(name: &str, program: &str, args: &[&str], cwd: PathBuf) -> Self {
+        let mut driver = Self::new(name, program, args, cwd);
+        driver.serving = true;
+        driver
+    }
+
+    fn driver_error(&self, why: &str) -> HarnessError {
+        HarnessError::Driver(format!("{}: {why}", self.name))
+    }
+
+    fn spawn_served(&self) -> Result<Served, HarnessError> {
+        let mut child = Command::new(&self.program)
+            .args(&self.args)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| HarnessError::Driver(format!("{}: {e}", self.program)))?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(self.driver_error("no pipes"));
+        };
+        Ok(Served {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+        })
+    }
+
+    fn exchange(served: &mut Served, root: &str, job: &Job) -> Reply {
+        let line = format!("{}\n", job.to_line(root));
+        if let Err(e) = served
+            .stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| served.stdin.flush())
+        {
+            return Reply::Lost(e.to_string());
+        }
+        let mut records = String::new();
+        loop {
+            let mut text = String::new();
+            match served.stdout.read_line(&mut text) {
+                Ok(0) => return Reply::Lost("the reference exited".to_owned()),
+                Err(e) => return Reply::Lost(e.to_string()),
+                Ok(_) => {}
+            }
+            let trimmed = text.trim_end();
+            if trimmed == DONE {
+                return Reply::Records(records);
+            }
+            if trimmed.starts_with(ERROR_PREFIX) {
+                let message = serde_json::from_str::<Value>(trimmed)
+                    .ok()
+                    .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
+                return match message {
+                    Some(message) => Reply::JobError(message),
+                    None => Reply::Lost("a malformed error line".to_owned()),
+                };
+            }
+            records.push_str(&text);
+        }
+    }
+
+    fn run_served(&self, job: &Job) -> Result<String, HarnessError> {
+        let mut guard = self
+            .served
+            .lock()
+            .map_err(|_| self.driver_error("its child's lock is poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(self.spawn_served()?);
+        }
+        let Some(served) = guard.as_mut() else {
+            return Err(self.driver_error("no child"));
+        };
+        match Self::exchange(served, &self.cwd.to_string_lossy(), job) {
+            Reply::Records(records) => Ok(records),
+            Reply::JobError(message) => Err(self.driver_error(&message)),
+            Reply::Lost(why) => {
+                if let Some(mut lost) = guard.take() {
+                    let _ = lost.child.kill();
+                    let _ = lost.child.wait();
+                }
+                Err(self.driver_error(&why))
+            }
+        }
+    }
+}
+
+impl Drop for SubprocessDriver {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.served.lock()
+            && let Some(mut served) = guard.take()
+        {
+            drop(served.stdin);
+            let _ = served.child.kill();
+            let _ = served.child.wait();
         }
     }
 }
@@ -113,6 +248,9 @@ impl Driver for SubprocessDriver {
     }
 
     fn run(&self, job: &Job) -> Result<String, HarnessError> {
+        if self.serving {
+            return self.run_served(job);
+        }
         let root = self.cwd.to_string_lossy().into_owned();
         let mut child = Command::new(&self.program)
             .args(&self.args)
@@ -791,6 +929,80 @@ mod tests {
             (Some("x.json"), Some("p1"), Some("random"))
         );
         assert_eq!(job(View::Rows).label(), "rows x.json p1");
+    }
+
+    #[test]
+    fn a_serving_driver_keeps_one_child_for_every_job_and_survives_a_job_error() {
+        let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        // The child counts its jobs: a new process per job would answer 1 every time.
+        let counting = SubprocessDriver::serving(
+            "sh-serve",
+            "sh",
+            &[
+                "-c",
+                "n=0; while read l; do n=$((n+1)); echo \"{\\\"index\\\":$n,\\\"value\\\":2}\"; echo '{\"done\":true}'; done",
+            ],
+            cwd.clone(),
+        );
+        assert_eq!(counting.name(), "sh-serve");
+        assert_eq!(
+            counting.run(&job(View::Reducer)).unwrap(),
+            "{\"index\":1,\"value\":2}\n"
+        );
+        assert_eq!(
+            counting.run(&job(View::Reducer)).unwrap(),
+            "{\"index\":2,\"value\":2}\n"
+        );
+        let refusing = SubprocessDriver::serving(
+            "sh-refuse",
+            "sh",
+            &[
+                "-c",
+                "while read l; do echo '{\"error\":\"no such view\"}'; done",
+            ],
+            cwd.clone(),
+        );
+        for _ in 0..2 {
+            let Err(HarnessError::Driver(why)) = refusing.run(&job(View::Reducer)) else {
+                panic!("answered")
+            };
+            assert!(
+                why.contains("sh-refuse") && why.contains("no such view"),
+                "{why}"
+            );
+        }
+        let malformed = SubprocessDriver::serving(
+            "sh-malformed",
+            "sh",
+            &["-c", "while read l; do echo '{\"error\":7}'; done"],
+            cwd,
+        );
+        let Err(HarnessError::Driver(why)) = malformed.run(&job(View::Reducer)) else {
+            panic!("answered")
+        };
+        assert!(why.contains("malformed error line"), "{why}");
+    }
+
+    #[test]
+    fn a_serving_child_that_exits_or_breaks_the_framing_is_dropped_and_replaced() {
+        let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut kinds = Vec::new();
+        for script in ["read l; exit 0", "read l; printf '\\377\\n'", "exit 0"] {
+            let driver = SubprocessDriver::serving("sh-lost", "sh", &["-c", script], cwd.clone());
+            // twice: the second job starts a new child instead of failing on the dead one's pipes
+            for _ in 0..2 {
+                kinds.push(matches!(
+                    driver.run(&job(View::Reducer)),
+                    Err(HarnessError::Driver(_))
+                ));
+            }
+        }
+        assert!(kinds.iter().all(|k| *k), "{kinds:?}");
+        let missing = SubprocessDriver::serving("nope", "/nonexistent/program", &[], cwd);
+        assert!(matches!(
+            missing.run(&job(View::Reducer)),
+            Err(HarnessError::Driver(_))
+        ));
     }
 
     #[test]
