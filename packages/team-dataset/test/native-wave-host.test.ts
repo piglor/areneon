@@ -7,6 +7,7 @@ import { fakeWaveHost, recordFor, scriptedHost, stepsFor } from "./support/fake-
 
 const CTX = { generation: 3, attempt: 2, ledger_hash: "ledger-hash" };
 const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => ({ game: game + 10, seed: `sodium,${String(game).padStart(32, "0")}`, teams: { p1: game, p2: game + 1 } }) as unknown as GamePlan);
+const goodRecord = (entry: GamePlan): Record<string, unknown> => recordFor(entry, CTX) as unknown as Record<string, unknown>;
 const record = (entry: GamePlan, change: Partial<NativeGameRecord> = {}): WaveEvent => ({ kind: "record", record: { ...recordFor(entry, CTX), ...change }, steps: stepsFor(entry) });
 const forfeit = (entry: GamePlan): NativeForfeit => ({ plan_index: entry.game, loser: "p1", winner: "p2", cause: "timeout", request_seq: 3, detail: "x", turns: 2 }) as unknown as NativeForfeit;
 const done = (games: number): WaveEvent => ({ kind: "done", games });
@@ -117,12 +118,13 @@ describe("parseWaveEvent", () => {
     const sample = { kind: "sample", dt_ms: 1, live: 2, slots: 3, busy: true };
     expect(parseWaveEvent(sample)).toEqual(sample);
     expect(parseWaveEvent({ kind: "done", games: 0 })).toEqual({ kind: "done", games: 0 });
-    expect(parseWaveEvent({ kind: "forfeit", forfeit: {} })).toEqual({ kind: "forfeit", forfeit: {} });
-    expect(parseWaveEvent({ kind: "record", record: {}, steps: [] })).toEqual({ kind: "record", record: {}, steps: [] });
+    const entry = entries(1)[0] as GamePlan;
+    expect(parseWaveEvent({ kind: "record", record: goodRecord(entry), steps: [] }).kind).toBe("record");
+    expect(parseWaveEvent({ kind: "forfeit", forfeit: forfeit(entry) }).kind).toBe("forfeit");
   });
 
   it("refuses everything else with a rule", () => {
-    for (const bad of [null, 5, [], "x", {}, { kind: "record" }, { kind: "record", record: {}, steps: 1 }, { kind: "forfeit" }, { kind: "sample", dt_ms: -1, live: 0, slots: 0, busy: true }, { kind: "sample", dt_ms: 1, live: 0, slots: 0, busy: 1 }, { kind: "done" }, { kind: "done", games: 1.5 }]) {
+    for (const bad of [null, 5, [], "x", {}, { kind: "record" }, { kind: "record", record: {}, steps: 1 }, { kind: "record", record: {}, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), team_indices: {} }, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), decisions: 1 }, steps: [] }, { kind: "forfeit" }, { kind: "forfeit", forfeit: {} }, { kind: "forfeit", forfeit: { ...forfeit(entries(1)[0] as GamePlan), loser: "p3" } }, { kind: "sample", dt_ms: -1, live: 0, slots: 0, busy: true }, { kind: "sample", dt_ms: 1, live: 0, slots: 0, busy: 1 }, { kind: "done" }, { kind: "done", games: 1.5 }]) {
       expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
     }
   });

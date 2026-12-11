@@ -2,7 +2,6 @@
 // loop-written fixture with the entry's own identity) and a fixed number of legality lookups; the host only decides WHEN a game finishes, through the
 // legality parking of `native-wave-parking.ts`, so what a game is can be told apart from when it ended.
 import { readFileSync } from "node:fs";
-import type { BattleStepOutput } from "@areneon/differential/battle";
 import type { GamePlan, NativeGameRecord } from "@areneon/showdown-bridge";
 import { type ParkMode, LegalityParking } from "../../src/native-wave-parking.ts";
 import type { WaveEvent, WaveHost, WaveRequest } from "../../src/native-wave-host.ts";
@@ -20,7 +19,7 @@ export const recordFor = (entry: Pick<GamePlan, "game" | "seed" | "teams">, ctx:
 });
 
 /** The recorded steps of a plan entry: a stand-in the shadow tests of the fake never read. */
-export const stepsFor = (entry: Pick<GamePlan, "game">): BattleStepOutput[] => [{ stub: entry.game } as unknown as BattleStepOutput];
+export const stepsFor = (entry: Pick<GamePlan, "game">): Extract<WaveEvent, { kind: "record" }>["steps"] => [{ stub: entry.game } as never];
 
 /** The legality lookups of a game, as keys: a few games share keys, so a cache has hits as well as misses. */
 export const lookupsOf = (game: number): string[] => Array.from({ length: 2 + (game % 3) }, (_, i) => `key-${(game + i) % 5}-${i}`);
