@@ -97,6 +97,8 @@ Scaling at 19 threads against one thread (reported): 0.17x loop-indexed, 0.18x t
 7,005 battle rows on random play, 15% in the 129 to 384 bucket), which the default buckets refuse as an attempt failure;
 widening them moves the pinned policy-id vector and is a separate change.
 
+**ADR-032 erratum A1 (= E4, #1583; owner decision 2026-12-01).** The wiki records the G-a rule above as an erratum to ADR-032 §8 (G-a is judged against the engine's own batch API on the same calls without a scheduler, the `raw` path, at 1, 6, 12 and 19 threads; at least 80% of the raw rate at each thread count; thread scaling reported, not gated; multi-process sharding is the default shape). It also requires ADR-032 §2's default candidate buckets to cover doubles requests above 384 candidates (450 observed; an L2 finding), with the policy-id vector updated; the bucket values stay configuration and the change itself is a separate ticket. The proposed errata E1 to E3 of ADR-032 are applied as ADR-010 erratum A10 (`policy-worker.md`) and ADR-030 and ADR-031 erratum A1 (`training-loop-learner.md`).
+
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 
 Not admitted: games with a `damage-aware@v3` seat stay routed to Showdown (`scripted_actor`, counted) until the admission
