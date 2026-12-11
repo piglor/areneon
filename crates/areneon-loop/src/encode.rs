@@ -436,12 +436,12 @@ pub struct RowOut<'o> {
     pub pending: &'o mut [f32],
 }
 
-fn part<T: Copy + Default>(
-    buffer: &mut [T],
+fn part<'a, T: Copy + Default>(
+    buffer: &'a mut [T],
     what: &'static str,
     start: usize,
     len: usize,
-) -> Result<&mut [T], EncodeError> {
+) -> Result<&'a mut [T], EncodeError> {
     let have = buffer.len();
     let found = buffer
         .get_mut(start..start + len)
@@ -454,12 +454,12 @@ fn part<T: Copy + Default>(
     Ok(found)
 }
 
-fn held<T: Copy>(
-    buffer: &[T],
+fn held<'a, T: Copy>(
+    buffer: &'a [T],
     what: &'static str,
     start: usize,
     len: usize,
-) -> Result<&[T], EncodeError> {
+) -> Result<&'a [T], EncodeError> {
     buffer.get(start..start + len).ok_or(EncodeError::Capacity {
         what,
         want: start + len,
@@ -1003,7 +1003,8 @@ mod tests {
         assert!(request_parts(&json!({"side": {}, "active": 3})).is_none());
         assert!(request_parts(&json!({"side": {}, "active": [{"moves": 3}]})).is_none());
         assert!(request_parts(&json!({"side": {}, "active": [{"moves": [{}]}]})).is_none());
-        let none = request_parts(&json!({"side": {}})).unwrap();
+        let bare = json!({"side": {}});
+        let none = request_parts(&bare).unwrap();
         assert!(none.0.is_empty() && none.1.is_empty());
     }
 }
