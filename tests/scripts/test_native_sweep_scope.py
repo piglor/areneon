@@ -55,7 +55,8 @@ def test_light_unless_documentation_and_heavy_when_the_pull_request_is_a_release
 
 
 def test_what_it_cannot_decide_it_runs() -> None:
-    for changed in (None, []):
+    unknown: list[list[str] | None] = [None, []]
+    for changed in unknown:
         assert scope.decide("pull_request", changed)["heavy"] == "true"
         assert scope.decide("pull_request", changed)["light"] == "true"
 
