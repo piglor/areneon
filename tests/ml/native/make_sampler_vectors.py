@@ -25,7 +25,10 @@ from tests.ml.native.sampler_reference import (
 OUT = Path(__file__).resolve().parents[3] / "fixtures" / "native-loop" / "sampler-vectors.json"
 
 FEATURES = "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512"
-BUCKETS = [{"max_candidates": m, "rows": 512} for m in (16, 32, 64, 128, 384)]
+BUCKETS = [
+    *({"max_candidates": m, "rows": 512} for m in (16, 32, 64, 128, 384)),
+    {"max_candidates": 1024, "rows": 128},  # the default buckets (ADR-032 erratum A1, #1602)
+]
 
 
 def native_wave(buckets: list[dict[str, int]] = BUCKETS) -> dict[str, Any]:
