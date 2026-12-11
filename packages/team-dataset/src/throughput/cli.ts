@@ -185,7 +185,9 @@ function mcSetup(values: Values, positionals: readonly string[], runId: string, 
   const baseline = values["no-baseline"] !== true;
   const shared = baseline ? loopCommon(values, repoRoot, makeIds) : undefined;
   const processes = baseline ? processCounts(values, "4,6") : [];
-  const pool = shared === undefined ? { poolId: values["pool-id"] ?? "unnamed", poolHash: values["pool-hash"] ?? null } : { poolId: shared.common.poolId, poolHash: shared.common.poolHash };
+  if (shared === undefined) need(values, "pool-id"); // without the baseline the plan's pool is named by hand
+  const pool = shared === undefined ? { poolId: need(values, "pool-id"), poolHash: values["pool-hash"] ?? null } : { poolId: shared.common.poolId, poolHash: shared.common.poolHash };
+  if (existsSync(outDir) && !statSync(outDir).isDirectory()) throw new UsageError("--out is not a directory");
   const reports = join(outDir, ".wave-reports");
   mkdirSync(reports, { recursive: true });
   const runs: Setup["runs"] = [];

@@ -57,11 +57,11 @@ describe("run --arm mc, the sweep alone", () => {
 
   it("counts the CPU of every process of the wave's tree and of a thread of the wave host", async () => {
     const out = join(tempDir(), "out");
-    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--", process.execPath, FAKE_ARM, "--native-wave", "--children", "2", "--burn-ms", "30", "--thread-burn-ms", "400", "--hold-ms", "120", "--decisions", "9", "--report", "{report}"]));
+    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--", process.execPath, FAKE_ARM, "--native-wave", "--children", "2", "--burn-ms", "200", "--thread-burn-ms", "400", "--hold-ms", "120", "--decisions", "9", "--report", "{report}"]));
     expect(run.code).toBe(0);
     const one = record(out, "mc-t1-r1");
     // three processes burn 30 ms each and the host's second thread burns 400 ms of CPU of its own: the tree's total holds all of it
-    expect(one.cpu.total_ms).toBeGreaterThanOrEqual(400 + 30);
+    expect(one.cpu.total_ms).toBeGreaterThanOrEqual(400 + 200);
     expect(one.cpu.processes_seen).toBeGreaterThanOrEqual(3);
     expect(one.cpu.survivors).toBe(0);
   });
@@ -98,6 +98,14 @@ describe("run --arm mc, the sweep alone", () => {
     expect(await bad(["--native-threads", "0", ...wave()])).toContain("--native-threads");
     expect(await bad(["--native-threads", "x", ...wave()])).toContain("--native-threads");
     expect(existsSync(join(out, "mc-t1-r1"))).toBe(false);
+    const file = join(tempDir(), "file");
+    writeFileSync(file, "");
+    const asFile = await cli(["run", "--arm", "mc", "--no-baseline", "--pool-id", "p", "--out", file, ...quick, ...wave()]);
+    expect(asFile.code).toBe(2);
+    expect(asFile.err).toContain("not a directory");
+    const noPool = await cli(["run", "--arm", "mc", "--no-baseline", "--out", out, ...quick, ...wave()]);
+    expect(noPool.code).toBe(2);
+    expect(noPool.err).toContain("--pool-id is required");
   });
 });
 
@@ -144,7 +152,7 @@ describe("run --arm mc, with the Showdown baseline", () => {
 describe("profile", () => {
   it("prints the phase split of records and run directories, the CPU by role, and refuses what it cannot read", async () => {
     const out = join(tempDir(), "out");
-    const make = await cli(["run", "--arm", "mc", "--no-baseline", "--out", out, "--run-id", "mc", "--mode", "non-idle", "--native-threads", "1,2", ...quick, ...wave()]);
+    const make = await cli(["run", "--arm", "mc", "--no-baseline", "--pool-id", "train-v1", "--out", out, "--run-id", "mc", "--mode", "non-idle", "--native-threads", "1,2", ...quick, ...wave()]);
     expect(make.code).toBe(0);
     const run = await cli(["profile", out]);
     expect(run.code).toBe(0);
