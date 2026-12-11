@@ -37,7 +37,7 @@ export function classifyMc(cmdline: readonly string[], comm: string): string {
 const substitute = (arg: string, values: Readonly<Record<string, string>>): string => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), arg);
 
 /**
- * The arm: the wave command with the thread count in its arguments and in the engine's environment (`RAYON_NUM_THREADS`). Its identity in the record is
+ * The arm: the wave command with the thread count in its arguments and in the engine's environment (`RAYON_NUM_THREADS`). Its identity and pool in the record are
  * the harness's (`native-wave`, `native_threads`), whatever the command's own report names, so the runs of a sweep are told apart by the harness alone.
  */
 export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescription } {
@@ -57,5 +57,10 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
     description,
     classify: classifyMc,
   });
-  return { ...own, description, collect: async (context) => ({ ...(await own.collect(context)), arm: description.arm }) };
+  return { ...own, description, collect: async (context) => {
+      const report = await own.collect(context);
+      // the arm and the pool are the harness's, so the sweep and the baseline are told apart and compared on the pool they were given; the plan and config hashes are the command's
+      return { ...report, arm: description.arm, plan: { ...report.plan, pool_id: description.plan.pool_id, pool_hash: description.plan.pool_hash } };
+    },
+  };
 }
