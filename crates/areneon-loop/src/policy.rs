@@ -12,8 +12,14 @@ use crate::engine::{Candidate, Request, Role, Slot};
 use crate::policy_id::Bucket;
 use crate::sampler::Player;
 
-/// The default buckets of ADR-032 section 2: candidate counts 16, 32, 64, 128 and 384, 512 rows each.
-pub const DEFAULT_BUCKETS: [Bucket; 5] = [
+/// The default buckets of ADR-032 section 2 and erratum A1 (E4, #1602): candidate counts 16, 32, 64, 128 and
+/// 384 with 512 rows each, and 1024 with 128 rows (the same candidate cells per replay, a quarter less).
+///
+/// A doubles move request lists at most the product of two slots' choices: per slot at most 4 moves times
+/// 3 targets times 2 for a Mega or Terastallization variant, plus 2 switches, so 26 and at most 676 joint
+/// choices, under 1024; 450 is the most seen (L2, PR #443). A request above 1024 stays an attempt failure
+/// (`AttemptError::NoBucket`), never a silent truncation.
+pub const DEFAULT_BUCKETS: [Bucket; 6] = [
     Bucket {
         max_candidates: 16,
         rows: 512,
@@ -33,6 +39,10 @@ pub const DEFAULT_BUCKETS: [Bucket; 5] = [
     Bucket {
         max_candidates: 384,
         rows: 512,
+    },
+    Bucket {
+        max_candidates: 1024,
+        rows: 128,
     },
 ];
 

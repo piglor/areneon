@@ -33,8 +33,8 @@ use `fake::FakeEngine` and `fake::FakePolicy`, and `crates/areneon-loop-ninjask`
   next entry in plan order, assigned by the driver thread when it submits the half's next step (`RunResult::assigned` is
   the plan's own order).
 - **Policy-row buffer**: each waiting policy seat is one row. Rows are grouped by role (Preview, Battle) and by candidate
-  bucket (`DEFAULT_BUCKETS` 16, 32, 64, 128, 384; 512 rows per replay), chunked per replay, padding counted in `Stats`.
-  A request wider than the widest bucket fails the attempt (`AttemptError::NoBucket`); see "Findings".
+  bucket (`DEFAULT_BUCKETS` 16, 32, 64, 128, 384 with 512 rows per replay and 1024 with 128), chunked per replay, padding counted in `Stats`.
+  A request wider than the widest bucket (1024) fails the attempt (`AttemptError::NoBucket`); see "Findings".
 - **Step**: `Half::advance` starts the games given and runs every game to its next policy row or its end (scripted seats
   answered inline by `Scripted::ActorRule`; a pending candidate the engine refuses is recorded with its `[Unavailable
   choice]` text and the game stays in its slot with `request_seq` + 1). `Half::apply` draws each choice with the L0
@@ -94,8 +94,8 @@ Scaling at 19 threads against one thread (reported): 0.17x loop-indexed, 0.18x t
 0.39x raw. Finding about the shape, not a gate: a 768-game generation (all in flight) does not feed 19 threads in one loop
 (83k decisions/s, load 9); S = threads / 4 loops run as threads of one process (`loop-sharded`) reached 414k to 430k at
 12 and 19 threads against 186k to 191k for the baseline. Battle requests can list more than 384 candidates (450 seen; 2 of
-7,005 battle rows on random play, 15% in the 129 to 384 bucket), which the default buckets refuse as an attempt failure;
-widening them moves the pinned policy-id vector and is a separate change.
+7,005 battle rows on random play, 15% in the 129 to 384 bucket), which the former default buckets refused as an attempt failure;
+the defaults now end at 1024 candidates with 128 rows (ADR-032 erratum A1, #1602), which moves the pinned policy-id vector.
 
 **ADR-032 erratum A1 (= E4, #1583; owner decision 2026-12-01).** The wiki records the G-a rule above as an erratum to ADR-032 §8 (G-a is judged against the engine's own batch API on the same calls without a scheduler, the `raw` path, at 1, 6, 12 and 19 threads; at least 80% of the raw rate at each thread count; thread scaling reported, not gated; multi-process sharding is the default shape). It also requires ADR-032 §2's default candidate buckets to cover doubles requests above 384 candidates (450 observed; an L2 finding), with the policy-id vector updated; the bucket values stay configuration and the change itself is a separate ticket. The proposed errata E1 to E3 of ADR-032 are applied as ADR-010 erratum A10 (`policy-worker.md`) and ADR-030 and ADR-031 erratum A1 (`training-loop-learner.md`).
 

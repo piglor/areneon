@@ -3,11 +3,12 @@
 
 #![allow(clippy::cast_possible_truncation)]
 
+use areneon_loop::policy::DEFAULT_BUCKETS;
 use areneon_loop::policy_id::{Bucket, Mode, NativeWave, PolicyId};
 use areneon_loop::sampler::{Player, Sampling, sample_u, select, truncate};
 use serde_json::Value;
 
-const ADR_VECTOR: &str = "policy:09f04d0dd6a87288b84efdcddd3fb0e2402b24eb7d3c9dcc71244288afad1a92";
+const ADR_VECTOR: &str = "policy:ad6d6706fe4b94540e8d5c24fb4b53b9e5ca5b97d71983e3b6f25bdae98a660f";
 
 fn fixture(path: &str) -> Value {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
@@ -108,6 +109,8 @@ fn policy_ids_equal_python() {
     let vectors = fixture("native-loop/sampler-vectors.json");
     let cases = vectors["policy_ids"].as_array().expect("ids");
     assert_eq!(cases[0]["id"], ADR_VECTOR);
+    // The ADR vector carries the default buckets (erratum A1, #1602): the two stay in step.
+    assert_eq!(wave(&cases[0]).buckets, DEFAULT_BUCKETS.to_vec());
     for case in cases {
         let id = PolicyId {
             preview: text(case, "preview"),

@@ -25,6 +25,7 @@ from areneon_ml.model.batch import Batch, collate
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import ROLES, PolicyNetwork
 from areneon_ml.native_play.buckets import (
+    DEFAULT_CANDIDATE_BUCKETS,
     Bucket,
     Replay,
     graph_config,
@@ -102,8 +103,8 @@ class BucketedInference:
         networks: Mapping[str, PolicyNetwork],
         fillers: Mapping[str, EncodedQuery],
         device: torch.device,
-        candidate_widths: Sequence[int] = (16, 32, 64, 128, 384),
-        rows: int = 512,
+        candidate_widths: Sequence[int] = DEFAULT_CANDIDATE_BUCKETS,
+        rows: int | None = None,
         temperature_ppm: int = FULL_TEMPERATURE_PPM,
         graphs: bool | None = None,
     ) -> None:
