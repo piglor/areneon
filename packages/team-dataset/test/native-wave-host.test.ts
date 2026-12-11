@@ -1,0 +1,129 @@
+// The native backend over a wave host (ADR-032 L5a): what crosses the port, in plan order, and every way the host can break its word, each ending the attempt.
+import type { GamePlan, NativeForfeit, NativeGameRecord } from "@areneon/showdown-bridge";
+import { describe, expect, it } from "vitest";
+import { WaveCounters } from "../src/native-wave-counters.ts";
+import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { fakeWaveHost, recordFor, scriptedHost, stepsFor } from "./support/fake-wave-host.ts";
+
+const CTX = { generation: 3, attempt: 2, ledger_hash: "ledger-hash" };
+const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => ({ game: game + 10, seed: `sodium,${String(game).padStart(32, "0")}`, teams: { p1: game, p2: game + 1 } }) as unknown as GamePlan);
+const record = (entry: GamePlan, change: Partial<NativeGameRecord> = {}): WaveEvent => ({ kind: "record", record: { ...recordFor(entry, CTX), ...change }, steps: stepsFor(entry) });
+const forfeit = (entry: GamePlan): NativeForfeit => ({ plan_index: entry.game, loser: "p1", winner: "p2", cause: "timeout", request_seq: 3, detail: "x", turns: 2 }) as unknown as NativeForfeit;
+const done = (games: number): WaveEvent => ({ kind: "done", games });
+const backendOf = (host: WaveHost, extra: Record<string, unknown> = {}) =>
+  waveBackend({ host, engine: null as never, format_id: "f", teams: [], max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 7, forced: () => null as never, ...extra });
+const collect = async (host: WaveHost, plan: GamePlan[], extra: Record<string, unknown> = {}): Promise<{ items: (NativeGameRecord | NativeForfeit)[]; backend: ReturnType<typeof backendOf> }> => {
+  const backend = backendOf(host, extra);
+  const items: (NativeGameRecord | NativeForfeit)[] = [];
+  for await (const item of backend.play(plan, null as never, CTX)) items.push(item);
+  return { items, backend };
+};
+
+describe("waveBackend", () => {
+  it("asks the host for the attempt's entries with the attempt's identity, and hands the records back in plan order whatever order the games ended in", async () => {
+    const plan = entries(4);
+    const host = scriptedHost((request) => [...request.entries].reverse().map((e) => record(e)).concat(done(4)));
+    const requests: unknown[] = [];
+    const watched: WaveHost = { play: (request) => (requests.push(request), host.play(request)), close: () => host.close() };
+    const { items, backend } = await collect(watched, plan);
+    expect(items.map((r) => (r as NativeGameRecord).plan_index)).toEqual([10, 11, 12, 13]);
+    expect(requests).toEqual([{ generation: 3, attempt: 2, ledger_hash: "ledger-hash", policy_id: "policy:x", threads: 7, entries: plan }]);
+    expect(backend.id(plan[0] as GamePlan)).toBe("game-10");
+    expect(backend.has("game-10")).toBe(true);
+    expect(backend.steps("game-11")).toEqual(stepsFor(plan[1] as GamePlan));
+    expect(backend.backend_commit).toBe("c".repeat(40));
+    backend.forget();
+    expect(backend.has("game-10")).toBe(false);
+  });
+
+  it("yields a forfeit as a forfeit, keeps no steps for it, and counts the samples and the writers' time", async () => {
+    const plan = entries(3);
+    const counters = new WaveCounters();
+    let t = 0;
+    const events: WaveEvent[] = [record(plan[0] as GamePlan), { kind: "sample", dt_ms: 4, live: 0, slots: 3, busy: false }, { kind: "forfeit", forfeit: forfeit(plan[1] as GamePlan) }, record(plan[2] as GamePlan), done(3)];
+    const { items, backend } = await collect(scriptedHost(events), plan, { counters, now_us: () => (t += 5) });
+    expect(items.map((i) => i.plan_index)).toEqual([10, 11, 12]);
+    expect("loser" in (items[1] as object)).toBe(true);
+    expect(backend.has("game-11")).toBe(false);
+    expect(counters.snapshot()).toMatchObject({ samples: 1, play_wall_ms: 4, tail_ms: 4, writer_records: 3, writer_decisions: 10, writer_us: 15 });
+  });
+
+  it("times the writers on the default clock too", async () => {
+    const counters = new WaveCounters();
+    await collect(fakeWaveHost({ mode: "off" }), entries(3), { counters });
+    expect(counters.snapshot()).toMatchObject({ writer_records: 3, samples: expect.any(Number) as number });
+  });
+
+  it("fails closed on a record or forfeit the plan did not ask for, or a game sent twice", async () => {
+    const plan = entries(2);
+    const stranger = { ...plan[0], game: 99 } as GamePlan;
+    await expect(collect(scriptedHost([record(stranger), done(2)]), plan)).rejects.toThrow(/did not ask for/);
+    await expect(collect(scriptedHost([{ kind: "forfeit", forfeit: forfeit(stranger) }, done(2)]), plan)).rejects.toThrow(/forfeit for a game/);
+    await expect(collect(scriptedHost([record(plan[0] as GamePlan), record(plan[0] as GamePlan), done(2)]), plan)).rejects.toThrow(/twice/);
+    await expect(collect(scriptedHost([record(plan[1] as GamePlan), { kind: "forfeit", forfeit: forfeit(plan[1] as GamePlan) }, done(2)]), plan)).rejects.toThrow(/twice/);
+    await expect(collect(scriptedHost([done(2)]), [plan[0] as GamePlan, plan[0] as GamePlan])).rejects.toThrow(/names a game twice/);
+  });
+
+  it("fails closed on a record of another attempt, ledger, seed or team indices", async () => {
+    const plan = entries(1);
+    const entry = plan[0] as GamePlan;
+    for (const change of [{ attempt: 1 }, { ledger_hash: "other" }] as Partial<NativeGameRecord>[]) {
+      await expect(collect(scriptedHost([record(entry, change), done(1)]), plan)).rejects.toThrow(/another attempt or ledger/);
+    }
+    const wrong: Partial<NativeGameRecord>[] = [{ seed: "other" }, { team_indices: { p1: 9, p2: 1 } }, { team_indices: { p1: 0, p2: 9 } }];
+    for (const change of wrong) await expect(collect(scriptedHost([record(entry, change), done(1)]), plan)).rejects.toThrow(/not its plan entry's game/);
+  });
+
+  it("fails closed on a stream that has no done line, a line after it, a wrong count, or a missing game", async () => {
+    const plan = entries(2);
+    const [a, b] = plan as [GamePlan, GamePlan];
+    await expect(collect(scriptedHost([record(a), record(b)]), plan)).rejects.toThrow(/without its done line/);
+    await expect(collect(scriptedHost([record(a), record(b), done(2), record(b)]), plan)).rejects.toThrow(/after its done line/);
+    await expect(collect(scriptedHost([record(a), record(b), done(3)]), plan)).rejects.toThrow(/game count/);
+    await expect(collect(scriptedHost([record(a), done(2)]), plan)).rejects.toThrow(/without all of the attempt's games/);
+    await expect(collect(scriptedHost([]), plan)).rejects.toThrow(WaveHostError);
+  });
+
+  it("hands on no record for a game the host did not finish: a host that fails after one game gives that game and then the failure", async () => {
+    const plan = entries(3);
+    const backend = backendOf(scriptedHost([record(plan[0] as GamePlan), record(plan[2] as GamePlan)], new WaveHostError("the wave host exited with code 3")));
+    const got: number[] = [];
+    await expect(
+      (async () => {
+        for await (const item of backend.play(plan, null as never, CTX)) got.push(item.plan_index);
+      })(),
+    ).rejects.toThrow(/exited with code 3/);
+    expect(got).toEqual([10]);
+    expect(backend.has("game-12")).toBe(false);
+  });
+
+  it("refuses a line that is not a wave event", async () => {
+    await expect(collect(scriptedHost([{ kind: "banana" } as never]), entries(1))).rejects.toThrow(/unknown kind/);
+  });
+
+  it("answers the shadow's questions about a game it did not play with a rule, and closes the host", async () => {
+    const host = scriptedHost([]);
+    const backend = backendOf(host);
+    expect(() => backend.steps("game-1")).toThrow(/did not play/);
+    await expect(backend.replay("game-1")).rejects.toThrow(WaveHostError);
+    await expect(backend.forced("game-1")).rejects.toThrow(WaveHostError);
+    await backend.close();
+    expect(host.closed).toBe(1);
+  });
+});
+
+describe("parseWaveEvent", () => {
+  it("passes the four kinds of line", () => {
+    const sample = { kind: "sample", dt_ms: 1, live: 2, slots: 3, busy: true };
+    expect(parseWaveEvent(sample)).toEqual(sample);
+    expect(parseWaveEvent({ kind: "done", games: 0 })).toEqual({ kind: "done", games: 0 });
+    expect(parseWaveEvent({ kind: "forfeit", forfeit: {} })).toEqual({ kind: "forfeit", forfeit: {} });
+    expect(parseWaveEvent({ kind: "record", record: {}, steps: [] })).toEqual({ kind: "record", record: {}, steps: [] });
+  });
+
+  it("refuses everything else with a rule", () => {
+    for (const bad of [null, 5, [], "x", {}, { kind: "record" }, { kind: "record", record: {}, steps: 1 }, { kind: "forfeit" }, { kind: "sample", dt_ms: -1, live: 0, slots: 0, busy: true }, { kind: "sample", dt_ms: 1, live: 0, slots: 0, busy: 1 }, { kind: "done" }, { kind: "done", games: 1.5 }]) {
+      expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
+    }
+  });
+});

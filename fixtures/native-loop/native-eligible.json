@@ -1,0 +1,269 @@
+{
+ "description": "Cases of the native-wave run-level predicate (ADR-032 section 7): TypeScript nativeWaveRefusals and Python native_wave_refusals must give these refusals, in this order.",
+ "cases": [
+  {
+   "name": "an option-less run is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {}
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "the ported options are eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_matchup": true,
+       "recent_history": true,
+       "history_facts": true
+      }
+     }
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "probe-damage/1 is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "probe-damage/2 is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage/2",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "probe-outcome/1 is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "the belief feature set is refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage-belief/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": [
+    "the feature set probe-damage-belief/1 is not served natively (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "probe-damage/3 is not served",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage/3",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": [
+    "the feature set probe-damage/3 is not served natively (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "the opponent sheet is refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "opponent_sheet": {
+        "feature_set": "opponent-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": [
+    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "sheet regimes are refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {}
+    },
+    "sheet_regimes": {
+     "open": {}
+    }
+   },
+   "refusals": [
+    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "search labels are refused",
+   "config": {
+    "generation": {
+     "search_labels": {
+      "start_generation": 3
+     }
+    },
+    "model": {
+     "encoder": {}
+    }
+   },
+   "refusals": [
+    "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "a search candidate is refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {}
+    }
+   },
+   "search": true,
+   "refusals": [
+    "a search candidate is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "a Team Preview solver is refused",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {}
+    }
+   },
+   "preview_solve": true,
+   "refusals": [
+    "a Team Preview solver is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "false switches refuse nothing",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {}
+    }
+   },
+   "search": false,
+   "preview_solve": false,
+   "refusals": []
+  },
+  {
+   "name": "every reason is listed, in a fixed order",
+   "config": {
+    "generation": {
+     "search_labels": {}
+    },
+    "model": {
+     "encoder": {
+      "options": {
+       "opponent_sheet": {
+        "feature_set": "opponent-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       },
+       "candidate_features": {
+        "feature_set": "probe-damage-belief/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    },
+    "sheet_regimes": {
+     "open": {}
+    }
+   },
+   "refusals": [
+    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
+    "the feature set probe-damage-belief/1 is not served natively (ADR-032 section 7)",
+    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
+    "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  },
+  {
+   "name": "all six together",
+   "config": {
+    "generation": {
+     "search_labels": {}
+    },
+    "model": {
+     "encoder": {
+      "options": {
+       "opponent_sheet": {},
+       "candidate_features": {
+        "feature_set": "x/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    },
+    "sheet_regimes": {}
+   },
+   "search": true,
+   "preview_solve": true,
+   "refusals": [
+    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
+    "the feature set x/1 is not served natively (ADR-032 section 7)",
+    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
+    "generation.search_labels is refused for native-wave runs (ADR-032 section 7)",
+    "a search candidate is refused for native-wave runs (ADR-032 section 7)",
+    "a Team Preview solver is refused for native-wave runs (ADR-032 section 7)"
+   ]
+  }
+ ]
+}
