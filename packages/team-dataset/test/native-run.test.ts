@@ -10,7 +10,9 @@ import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { scriptedHost } from "./support/fake-wave-host.ts";
+import type { GamePlan } from "@areneon/showdown-bridge";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -272,5 +274,81 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
     const route = { drain: () => ({ native: 1, ledger_routed: 0, abstained: 0, queries: 1, distinct: 1, by_kind: {}, by_reason: {} }), summary: () => ({ frames: 0, restarts: 0 }) } as never;
     const rows = { games: 64, episodes: 100, without_sidecar: 3, rows: 4000, differences: 2, ms: 1234 };
     expect(JSON.parse(probeStatsLine(route, rows).slice("native probe: ".length))).toMatchObject({ rows_shadow: rows });
+  });
+});
+
+describe("the native wave runner (ADR-032 L5a)", () => {
+  const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
+  const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number } = {}) => ({ ...context(config, out), native_wave });
+  const fakeHost = () => scriptedHost((request) => [{ kind: "sample", dt_ms: 2, live: 0, slots: 0, busy: true }, { kind: "done", games: request.entries.length }]);
+
+  it("refuses a run the predicate refuses, naming the rules, before any host is started", async () => {
+    stub();
+    const made: unknown[] = [];
+    const refused = { ...withBackend, sheet_regimes: {} } as never;
+    await expect(nativeRunnerWith({ wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/sheet_regimes is refused for native-wave runs/);
+    expect(made).toEqual([]);
+  });
+
+  it("refuses the native probe router beside the wave: two engines' answers to one query", async () => {
+    stub();
+    const both = { ...wave(withBackend, "x"), native_probe: { ledger: "ledger.jsonl" } };
+    await expect(nativeRunnerWith({ wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
+  });
+
+  it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
+    stub();
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "");
+    await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow("ARENEON_WAVE_HOST_COMMAND");
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "not json");
+    await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "[]");
+    await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "[1]");
+    await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
+  });
+
+  it("starts the host program of a valid command list with its arguments, and closes a host the runner could not use", async () => {
+    const script = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
+    vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
+    vi.stubEnv("MODE", "ok");
+    const host = defaultWaveHost();
+    const entries = [{ game: 0, seed: `sodium,${"0".repeat(32)}`, teams: { p1: 0, p2: 1 } } as unknown as GamePlan];
+    const kinds: string[] = [];
+    for await (const event of host.play({ generation: 1, attempt: 1, ledger_hash: "ledger", policy_id: "policy:x", threads: 1, entries })) kinds.push(event.kind);
+    expect(kinds).toEqual(["record", "done"]);
+    await host.close();
+    // A missing forced-mode server variable fails before the first game, and the host the runner started is closed.
+    stub({ ARENEON_NINJASK_PYTHON: "", ARENEON_NINJASK_PYTHONPATH: "", ARENEON_NINJASK_DATA: "" });
+    const unused = fakeHost();
+    await expect(nativeRunnerWith({ wave_host: () => unused })(wave(withBackend, "x"))).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
+    expect(unused.closed).toBe(1);
+  });
+
+  it("plays a generation through the wave backend and puts the thread budget and the counters in the summary", async () => {
+    stub();
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
+    dirs.push(out);
+    const host = fakeHost();
+    const ran = await nativeRunnerWith({ wave_host: () => host })(wave(withBackend, out, { routed: 2 }));
+    expect(ran.examples).toBeGreaterThan(0);
+    const summary = ran.summary as { committed_attempt: number; wave: { routed_processes: number; threads: { rust: number; routed_cores: number }; stats: { play_wall_ms: number } } };
+    expect(summary.committed_attempt).toBe(1);
+    expect(summary.wave.routed_processes).toBe(2);
+    expect(summary.wave.threads).toMatchObject({ rust: 24 - 2 - 2 - 3, routed_cores: 3 });
+    expect(host.closed).toBe(1);
+  });
+
+  it("budgets 4 routed processes when none is chosen, and a run that is not a wave has no wave record", async () => {
+    stub();
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
+    dirs.push(out);
+    const ran = await nativeRunnerWith({ wave_host: () => fakeHost() })(wave(withBackend, out));
+    expect((ran.summary as { wave: { routed_processes: number } }).wave.routed_processes).toBe(4);
+    const plain = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
+    dirs.push(plain);
+    const other = await nativeGenerationRunner(context(withBackend, plain));
+    expect((other.summary as { wave?: unknown }).wave).toBeUndefined();
   });
 });
