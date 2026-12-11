@@ -11,7 +11,7 @@ publish = false
 # fork has its own lock and toolchain. The pure logic (`core`) builds and tests without Python; the extension module is the
 # `python` feature, built by `make native-loop-py` (a copy of the cdylib, no PyPI tool). PyO3 is exactly the fork's
 # dependency (`pyo3 = "0.30"`, abi3-py312, extension-module) at the version the fork's Cargo.lock locks, which
-# `make native-loop-py-lock-check` holds equal.
+# `smoke/check_lock.py` holds equal (run by the `ninjask` CI job).
 [workspace]
 
 [lib]

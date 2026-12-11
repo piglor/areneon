@@ -7,6 +7,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use areneon_loop::encode::{Per, RowTensor};
 use areneon_loop::engine::{
     Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
 };
@@ -128,8 +129,29 @@ impl From<HostError> for SetupError {
 pub type PlanRow = (u32, String, u32, String, [usize; 2], [String; 2], [u8; 2]);
 
 /// A parked row, as the extension returns it: the role word, the bucket, the slot, the seat (0 is p1), the
-/// `request_seq`, the candidate count and the offset in the answer buffer.
-pub type RowTuple = (&'static str, u32, usize, usize, u32, usize, usize);
+/// `request_seq`, the candidate count, the offset in the answer buffer and the row's ordinal in the state
+/// tensors (`None` when the configuration encodes no rows).
+pub type RowTuple = (
+    &'static str,
+    u32,
+    usize,
+    usize,
+    u32,
+    usize,
+    usize,
+    Option<usize>,
+);
+
+/// A row buffer, as the extension returns it: the name, the dtype word, the address, the capacity in values, the
+/// values per block and how it is indexed (`row` or `candidate`).
+pub type TensorTuple = (
+    &'static str,
+    &'static str,
+    usize,
+    usize,
+    usize,
+    &'static str,
+);
 
 /// Everything a host is built from. Operational values (slots, threads) and the configuration of the generation
 /// (policy identity, sampling, buckets, record mode) are separate in meaning, as in `wave::Config`.
@@ -276,6 +298,24 @@ pub fn row_tuple(row: &RowInfo) -> RowTuple {
         row.request_seq,
         row.candidates,
         row.offset,
+        row.row.map(|r| r.ordinal),
+    )
+}
+
+/// A row buffer as a tuple of words and integers.
+#[must_use]
+pub const fn tensor_tuple(tensor: &RowTensor) -> TensorTuple {
+    let per = match tensor.per {
+        Per::Row => "row",
+        Per::Candidate => "candidate",
+    };
+    (
+        tensor.name,
+        tensor.dtype,
+        tensor.address,
+        tensor.capacity,
+        tensor.stride,
+        per,
     )
 }
 
@@ -485,13 +525,27 @@ mod tests {
             request_seq: 5,
             candidates: 9,
             offset: 40,
+            row: None,
         };
-        assert_eq!(row_tuple(&info), ("battle", 32, 3, 1, 5, 9, 40));
+        assert_eq!(row_tuple(&info), ("battle", 32, 3, 1, 5, 9, 40, None));
         let preview = RowInfo {
             role: Role::Preview,
             ..info
         };
         assert_eq!(row_tuple(&preview).0, "preview");
+        let tensor = |per| RowTensor {
+            name: "mon",
+            dtype: "int64",
+            address: 8,
+            capacity: 64,
+            stride: 4,
+            per,
+        };
+        assert_eq!(
+            tensor_tuple(&tensor(Per::Row)),
+            ("mon", "int64", 8, 64, 4, "row")
+        );
+        assert_eq!(tensor_tuple(&tensor(Per::Candidate)).5, "candidate");
         let stats = Stats {
             games_started: 4,
             ..Stats::default()

@@ -6,7 +6,10 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::core::{PlanRow, PortEngine, RowTuple, Setup, SetupError, row_tuple, stats_pairs};
+use crate::core::{
+    PlanRow, PortEngine, RowTuple, Setup, SetupError, TensorTuple, row_tuple, stats_pairs,
+    tensor_tuple,
+};
 
 create_exception!(
     areneon_loop_py,
@@ -88,6 +91,13 @@ impl PyHost {
     fn buffer(&self, half: usize) -> PyResult<(usize, usize)> {
         let handle = self.host.buffer(half).map_err(|e| failed(&e))?;
         Ok((handle.address, handle.capacity))
+    }
+
+    /// The row buffers of the half-wave (address, capacity, stride, indexing): fixed for the host's life; an error
+    /// when the configuration encodes no rows.
+    fn row_tensors(&self, half: usize) -> PyResult<Vec<TensorTuple>> {
+        let tensors = self.host.row_tensors(half).map_err(|e| failed(&e))?;
+        Ok(tensors.iter().map(tensor_tuple).collect())
     }
 
     fn apply(&mut self, half: usize) -> PyResult<()> {

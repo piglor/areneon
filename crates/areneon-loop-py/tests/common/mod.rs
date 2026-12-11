@@ -1,5 +1,5 @@
 //! The real engine's inputs for the tests that need it: the format export `make ninjask` wrote, and a pool of packed
-//! synthetic teams (`ARENEON_LOOP_TEAMS`, one per line, made by `smoke/make_teams.py` from the engine's own generator).
+//! synthetic teams (`ARENEON_LOOP_TEAMS`, one per line, made by `make native-loop-py-teams` from the committed fixtures, packed by the pinned Showdown).
 //! Absent inputs skip the test unless `ARENEON_REQUIRE_NINJASK=1`, which fails it (the `ninjask` CI job sets it).
 
 use std::fs;

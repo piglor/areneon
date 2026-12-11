@@ -19,7 +19,17 @@ GAMES = 6
 SLOTS = 4
 THREADS = 2
 SCRIPTED_EVERY = 3
-SURFACE = {"advance", "wait", "rows", "answers", "buffer", "apply", "take_records", "stats"}
+SURFACE = {
+    "advance",
+    "wait",
+    "rows",
+    "answers",
+    "buffer",
+    "row_tensors",
+    "apply",
+    "take_records",
+    "stats",
+}
 
 
 def make_plan(pool: int) -> list[tuple[int, str, int, str, list[int], list[str], list[int]]]:
@@ -37,7 +47,7 @@ def fill(host: native.Host, half: int) -> None:
     address, length = host.answers(half)
     assert address == host.buffer(half)[0], "answers and buffer name one address"
     out = (ctypes.c_float * length).from_address(address)
-    for _role, _bucket, _slot, _seat, _seq, candidates, offset in host.rows(half):
+    for _role, _bucket, _slot, _seat, _seq, candidates, offset, _row in host.rows(half):
         for i in range(candidates):
             out[offset + i] = 1.0 / candidates
 
@@ -78,6 +88,12 @@ def check_surface(dex: str, teams: list[str]) -> None:
         pass
     else:
         raise AssertionError("rows on an idle half-wave must be refused")
+    try:
+        host.row_tensors(0)
+    except native.HostError:
+        pass
+    else:
+        raise AssertionError("a null observation encodes no rows")
     try:
         native.Host(dex, [], make_plan(1), SLOTS, THREADS, "policy:smoke")
     except ValueError:
