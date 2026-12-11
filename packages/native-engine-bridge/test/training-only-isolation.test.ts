@@ -44,6 +44,8 @@ export const ALLOWED_USERS = new Set([
   // The training generation host and runner of the native backend (ADR-032), reached from the play script only.
   "packages/team-dataset/src/native-generation.ts",
   "packages/team-dataset/src/native-host.ts",
+  // The wave host port and the backend over it (ADR-032 L5a): the same reach as native-host.ts.
+  "packages/team-dataset/src/native-wave-host.ts",
   "packages/team-dataset/src/native-run.ts",
   // The driver's side of a native generation: it builds the standing and appends the events (it names the Node runner, imports no engine).
   "ml/areneon_ml/loop/__main__.py",
