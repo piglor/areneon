@@ -75,6 +75,11 @@ describe("checkStart (before the arm starts)", () => {
     expect(checkStart(sample({ gpu_util_pct: null, gpu_mem_used_mib: null }), [], idle)).toEqual([]);
   });
 
+  it("accepts the memory the owner's display holds outside WSL at low utilisation (#1539)", () => {
+    expect(checkStart(sample({ gpu_util_pct: 2, gpu_mem_used_mib: 2547 }), [], idle)).toEqual([]);
+    expect(checkStart(sample({ gpu_util_pct: 0, gpu_mem_used_mib: 24_000 }), [], idle)).toEqual([]);
+  });
+
   it("lists every failure at once", () => {
     const failures = checkStart(sample({ load1_centi: 500, mem_available_kib: GIB_KIB, cpu_busy_ppm: 500_000, gpu_util_pct: 90 }), ["pytest tests"], idle);
     expect(failures.map((f) => f.code).sort()).toEqual(["cpu_busy", "gpu_busy", "load", "memory_start", "other_run"]);
