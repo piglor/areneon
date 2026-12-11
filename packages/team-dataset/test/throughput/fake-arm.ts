@@ -1,8 +1,9 @@
 // A stand-in arm for the throughput harness tests: a process tree with a known amount of CPU burnt and known counts, run as
 //   node fake-arm.ts --children N --burn-ms M --hold-ms H --games G --decisions D [--report FILE] [--exit CODE] [--survivor]
-// Every process burns M ms of CPU (it spins until process.cpuUsage() says so), the root waits H ms without CPU, then writes an ArmReport.
+// --stages name=ms,... is the stage list the report carries (default burn=0). Every process burns M ms of CPU (it spins until process.cpuUsage() says so), the root waits H ms without CPU, then writes an ArmReport.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -18,6 +19,11 @@ const { values } = parseArgs({
     "survivor-file": { type: "string" },
     leaf: { type: "boolean", default: false },
     gpu: { type: "boolean", default: false },
+    // the wave arm's stand-ins: the command line a wave launcher is named by, the stages it reports (name=ms,...), a thread that burns CPU beside the main one, and the environment it was given
+    "native-wave": { type: "boolean", default: false },
+    stages: { type: "string", default: "burn=0" },
+    "thread-burn-ms": { type: "string", default: "0" },
+    "echo-env": { type: "string" },
   },
 });
 
@@ -42,8 +48,12 @@ if (values.survivor === true) {
   stray.unref();
   if (values["survivor-file"] !== undefined) writeFileSync(values["survivor-file"], String(stray.pid));
 }
+// a thread that spins until it has used that much CPU of its own (the GPU-issuing thread of a wave host): its CPU is part of the process's
+const threadBurnMs = Number(values["thread-burn-ms"]);
+const thread = threadBurnMs === 0 ? Promise.resolve() : new Promise<void>((resolve) => new Worker(`const end = ${threadBurnMs * 1000}; while (process.threadCpuUsage().user + process.threadCpuUsage().system < end) {}`, { eval: true }).on("exit", () => resolve()));
 burn(burnMs);
-await Promise.all(children);
+await Promise.all([...children, thread]);
+if (values["echo-env"] !== undefined) writeFileSync(values["echo-env"], JSON.stringify({ rayon: process.env.RAYON_NUM_THREADS, native: process.env.ARENEON_NATIVE_THREADS }));
 await sleep(Number(values["hold-ms"]));
 if (values.report !== undefined) {
   const hash = (c: string): string => c.repeat(64);
@@ -55,7 +65,10 @@ if (values.report !== undefined) {
       plan: { pool_id: "fake-pool", pool_hash: hash("1"), plan_hash: null, config_hash: null },
       counts: { games: Number(values.games), games_forfeited: 0, games_on_showdown: 0, decisions: Number(values.decisions), scripted_decisions: 0 },
       phases: [{ name: "play", kind: "play", wall_ms: Number(values["hold-ms"]), cpu_ms: null }],
-      stages: [{ name: "burn", ms: burnMs }],
+      stages: values.stages
+        .split(",")
+        .map((pair) => ({ name: pair.split("=")[0] as string, ms: Number(pair.split("=")[1]) }))
+        .sort((a, b) => (a.name < b.name ? -1 : 1)),
       gpu_used: values.gpu === true,
     }),
   );
