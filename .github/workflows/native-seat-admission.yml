@@ -1,0 +1,269 @@
+name: Native seat admission
+
+# The L4b admission run of the native damage-aware seat (ADR-032 L4b-2b-ii, ADR-031 `admission/1`, #1588; docs/architecture/native-loop.md).
+# Manual only. A plan job guards the ref and fixes its SHA; one record job per shard plays the TypeScript damage-aware@v3 actor over the
+# pinned probe and records a shard of the fresh corpus (`differential-native-seat.ts record --shard K/S`); the admission job builds the
+# native engine at that SHA, runs `native_seat_admission` over every shard and reads the record back (`verify`). The result is admitted
+# only with zero differences, equal counts and at least 200,000 decisions. The artifact `native-seat-admission-<ref sha short>` holds the
+# admission record (`seat-record.json`), the verify output, the inputs' identities (`RUN.json`) and SHA256SUMS; the record and the
+# routing flip are committed afterwards, by hand, never by this workflow. A run with fewer than 200,000 decisions in all is a smoke
+# run: it still must show zero differences, but its record carries `min_decisions: 1` and is not an admission (RUN.json says `full: false`). Retention 30 days. Synthetic data only.
+run-name: native seat admission @ ${{ inputs.ref }} (${{ inputs.shards }} x ${{ inputs.decisions }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The git ref (branch, tag or commit) of this repository to admit, with its submodules; the final fork commit for the real run
+        required: true
+        default: main
+        type: string
+      decisions:
+        description: Decisions per shard (the real run is 34000 over 6 shards)
+        required: true
+        default: "34000"
+        type: string
+      shards:
+        description: Number of shards (the real run is 6)
+        required: true
+        default: "6"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      # The ref is chosen by the caller, and the jobs run with main's cache scope: code from an untrusted ref (a fork's pull request
+      # head) could reach the runner's cache credential and plant an entry CI on main restores. So before any code of the ref is
+      # checked out (by this workflow's other jobs, which take the SHA this step resolves), the ref must resolve to a commit already
+      # on main or the head of a branch of this repository. The inputs reach the shell through env, never inline.
+      - name: the ref is on main or a branch of this repository
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "the ref has characters outside [A-Za-z0-9._/-]" >&2; exit 1; }
+          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref does not resolve to a commit" >&2; exit 1; }
+          on_main=$(gh api "repos/$REPO/compare/$sha...main" --jq '.status')
+          heads=$(gh api "repos/$REPO/commits/$sha/branches-where-head" --jq 'length')
+          if [[ "$on_main" != "ahead" && "$on_main" != "identical" && "$heads" == "0" ]]; then
+            echo "refused: $sha is neither on main nor the head of a branch of $REPO" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: the shard plan
+        id: plan
+        env:
+          DECISIONS: ${{ inputs.decisions }}
+          SHARDS: ${{ inputs.shards }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DECISIONS" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "decisions must be a positive integer of at most 7 digits" >&2; exit 1; }
+          [[ "$SHARDS" =~ ^[1-9][0-9]?$ ]] || { echo "shards must be a positive integer below 100" >&2; exit 1; }
+          (( SHARDS <= 32 )) || { echo "shards must be at most 32" >&2; exit 1; }
+          echo "matrix=$(seq 0 $((SHARDS - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "total=$((DECISIONS * SHARDS))" >> "$GITHUB_OUTPUT"
+
+  record:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # No step declared here saves a cache (restore only) and no local action runs (`uses: ./...` would be read from the ref), so
+      # the composite actions' steps are written out, with the keys CI uses. tests/scripts/test_workflow_cache_scope.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: record the shard (the TypeScript actor over the pinned probe; no native code runs here)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          DECISIONS: ${{ inputs.decisions }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p shards
+          node packages/team-dataset/scripts/differential-native-seat.ts record --backend-commit "$SHA" --shard "$SHARD/$SHARDS" --decisions "$DECISIONS" --out "shards/shard-$SHARD.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seat-shard-${{ matrix.shard }}
+          path: shards/shard-${{ matrix.shard }}.json
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
+  admission:
+    needs: [plan, record]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          submodules: true
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.9"
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - name: the fork's pinned Rust toolchain (read from its rust-toolchain.toml, never typed here)
+        id: toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' vendor/ninjask/rust-toolchain.toml)
+          [[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the fork's toolchain channel is not a version number: '$channel'" >&2; exit 1; }
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - run: make ninjask
+      - name: the build is of the pinned fork commit, from a clean checkout, and names the pinned Showdown
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p' packages/showdown-bridge/src/ninjask-pin.ts)
+          built=$(node -p "require('./.tmp/ninjask/build.json').fork_commit")
+          clean=$(node -p "require('./.tmp/ninjask/build.json').fork_clean")
+          echo "pinned $pinned, built $built, clean $clean"
+          test -n "$pinned" && test "$built" = "$pinned" && test "$clean" = "true"
+          showdown=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
+          test "$showdown" = "$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: seat-shard-*
+          path: shards
+          merge-multiple: true
+      - name: the shards are exactly the planned ones
+        env:
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          set -euo pipefail
+          for ((k = 0; k < SHARDS; k++)); do test -s "shards/shard-$k.json"; done
+          test "$(find shards -type f | wc -l)" -eq "$SHARDS"
+      - name: the admission run over every shard
+        id: run
+        env:
+          SHARDS: ${{ inputs.shards }}
+          TOTAL: ${{ needs.plan.outputs.total }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          ninjask=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          showdown=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          games=$(for ((k = 0; k < SHARDS; k++)); do printf 'shards/shard-%s.json,' "$k"; done)
+          games="${games%,}"
+          floor=()
+          full=true
+          if (( TOTAL < 200000 )); then floor=(--min-decisions 1); full=false; fi
+          mkdir -p out
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- \
+            --games "$games" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" \
+            --mechanics config/mechanics/gen9championsvgc2026regmc.json \
+            --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl \
+            --ninjask-commit "$ninjask" --showdown-commit "$showdown" --backend-commit "$SHA" --out out/seat-record.json ${floor[@]+"${floor[@]}"}
+          if [[ "$full" == true ]]; then
+            node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit "$SHA" --probe-commit "$ninjask" --showdown-commit "$showdown" \
+              --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --record out/seat-record.json | tee out/verify.txt
+          else
+            echo "smoke run (fewer than 200000 decisions): not an admission, verify skipped" | tee out/verify.txt
+          fi
+          node -e "process.stdout.write(JSON.stringify({monorepo_commit:process.env.SHA,ninjask_commit:process.argv[1],showdown_commit:process.argv[2],shards:Number(process.env.SHARDS),total_decisions:Number(process.env.TOTAL),full:process.argv[3]==='true'})+'\n')" "$ninjask" "$showdown" "$full" > out/RUN.json
+          (cd shards && sha256sum shard-*.json) > out/shards.sha256
+          (cd out && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+          echo "name=native-seat-admission-${SHA:0:8}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.run.outputs.name }}
+          path: out
+          retention-days: 30
+          if-no-files-found: error
+      # A failed run keeps its record (the differences are the evidence), under a name that cannot be taken for an admission.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-seat-admission-failed-${{ github.run_id }}
+          path: out
+          retention-days: 7
+          if-no-files-found: ignore

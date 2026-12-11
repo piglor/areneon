@@ -10,11 +10,14 @@ entry that CI on main restores. Two lines hold against that:
    `enable-cache` option, setup-node's package-manager cache off) and no local action runs
    (`uses: ./...` would be read from the ref).
 
-Any workflow whose checkout names a `ref:` from its inputs is held to both.
+Any workflow whose checkout names a `ref:` from its inputs, a step or a job it needs (a guard
+job's output) is held to both. `native-seat-admission.yml` (the L4b admission run, #1588) is one:
+its plan job guards the ref once and its record and admission jobs check out that SHA.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +42,9 @@ def uses_of(step: dict[str, Any]) -> str:
 def builds_a_caller_ref(doc: dict[str, Any]) -> bool:
     for step in steps_of(doc):
         ref = str((step.get("with") or {}).get("ref") or "")
-        if uses_of(step).startswith("actions/checkout@") and ("inputs." in ref or "steps." in ref):
+        if uses_of(step).startswith("actions/checkout@") and any(
+            m in ref for m in ("inputs.", "steps.", "needs.")
+        ):
             return True
     return False
 
@@ -68,8 +73,8 @@ def cache_scope_violations(doc: dict[str, Any]) -> list[str]:
             ref = str(options.get("ref") or "")
             if "inputs." in ref:
                 found.append("checks out the raw input ref")
-            if "steps." in ref and not guarded:
-                found.append("checks out a step output before the ref guard")
+            if ("steps." in ref or "needs." in ref) and not guarded:
+                found.append("checks out a guard output before the ref guard")
             checked_out = True
         if not checked_out and "branches-where-head" in str(step.get("run") or ""):
             guarded = True
@@ -91,6 +96,31 @@ def test_the_native_module_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-module.yml" in REF_BUILDERS
 
 
+def test_the_seat_admission_workflow_is_found_as_a_ref_builder() -> None:
+    assert ROOT / ".github/workflows/native-seat-admission.yml" in REF_BUILDERS
+
+
+@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+def test_a_ref_builder_has_read_only_permissions(path: Path) -> None:
+    doc = load(path)
+    assert doc.get("permissions") == {"contents": "read"}
+    assert all("permissions" not in job for job in doc["jobs"].values())
+
+
+@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+def test_a_ref_builder_pins_every_action_by_sha(path: Path) -> None:
+    for step in steps_of(load(path)):
+        target = str(step.get("uses") or "")
+        if target:
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", target), target
+
+
+@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+def test_a_ref_builder_never_inlines_an_input_into_a_script(path: Path) -> None:
+    for step in steps_of(load(path)):
+        assert "${{ inputs." not in str(step.get("run") or "")
+
+
 @pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
 def test_a_ref_builder_guards_the_ref_and_only_restores_caches(path: Path) -> None:
     assert cache_scope_violations(load(path)) == []
@@ -102,12 +132,14 @@ def composite_keys(name: str) -> list[str]:
     return [str(s["with"]["key"]) for s in steps if uses_of(s).startswith("actions/cache@")]
 
 
-def test_the_restored_keys_are_the_keys_ci_saves() -> None:
+@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+def test_the_restored_keys_are_the_keys_ci_saves(path: Path) -> None:
     restored = [
         str(s["with"]["key"])
-        for s in steps_of(load(ROOT / ".github/workflows/native-module.yml"))
+        for s in steps_of(load(path))
         if uses_of(s).startswith("actions/cache/restore@")
-    ]
+        and ("pnpm-store" in str(s["with"]["key"]) or "showdown" in str(s["with"]["key"]))
+    ][:2]
     pnpm = [k.replace("steps.store.", "steps.pnpm-store.") for k in composite_keys("pnpm-install")]
     showdown = [k.replace("steps.pin.", "steps.showdown-pin.") for k in composite_keys("showdown")]
     assert restored == pnpm + showdown
@@ -157,6 +189,16 @@ def test_local_actions_and_setup_node_defaults_are_caught() -> None:
     ]
 
 
+def test_a_job_output_checkout_is_held_to_the_guard() -> None:
+    needs = {"uses": "actions/checkout@0", "with": {"ref": "${{ needs.plan.outputs.sha }}"}}
+    assert builds_a_caller_ref(doc_of(needs))
+    assert cache_scope_violations(doc_of(needs)) == [
+        "checks out a guard output before the ref guard",
+        "has no ref guard before the checkout",
+    ]
+    assert cache_scope_violations(doc_of(GUARD, needs)) == []
+
+
 def test_an_unguarded_or_raw_ref_checkout_is_caught() -> None:
     raw = {"uses": "actions/checkout@0", "with": {"ref": "${{ inputs.ref }}"}}
     assert cache_scope_violations(doc_of(raw)) == [
@@ -164,6 +206,6 @@ def test_an_unguarded_or_raw_ref_checkout_is_caught() -> None:
         "has no ref guard before the checkout",
     ]
     assert cache_scope_violations(doc_of(CHECKOUT, GUARD)) == [
-        "checks out a step output before the ref guard",
+        "checks out a guard output before the ref guard",
         "has no ref guard before the checkout",
     ]
