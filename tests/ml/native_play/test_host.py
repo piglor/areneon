@@ -64,6 +64,10 @@ def driver(registrar: Registrar | None = None) -> NativeDriver:
     )
 
 
+def identity(host: FakeHost) -> FakeHost:
+    return host
+
+
 def sorted_records(records: Sequence[Any]) -> list[Any]:
     return sorted(records, key=lambda r: r["plan_index"])
 
@@ -478,7 +482,7 @@ def test_duplicate_rows_and_unknown_roles_fail_the_attempt() -> None:
         host = Twice.from_pool(queries(), games=4, decisions=2, slots=4, seed=2, buckets=WIDTHS)
         host.mode = mode
         with pytest.raises(AttemptFailed) as caught:
-            driver().run_attempt(lambda h=host: h)
+            driver().run_attempt(partial(identity, host))
         assert caught.value.phase == "rows"
 
 
