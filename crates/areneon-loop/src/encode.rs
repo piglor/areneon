@@ -943,7 +943,8 @@ mod tests {
 
     #[test]
     fn a_table_of_another_shape_is_a_typed_error_that_names_the_field() {
-        let breaks: [(&str, fn(&mut Value)); 10] = [
+        type Change = fn(&mut Value);
+        let breaks: [(&str, Change); 10] = [
             ("types is not a list", |t| {
                 t["types"] = json!(3);
             }),
