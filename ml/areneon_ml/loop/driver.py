@@ -598,7 +598,11 @@ class Loop:
             raise LoopError(str(error)) from error
         layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
-            state_path, directory / f".summary-g{generation:06d}.json", routed_policy_id_of(pair)
+            state_path,
+            directory / f".summary-g{generation:06d}.json",
+            routed_policy_id_of(pair),
+            self.native.wave,
+            self.native.routed,
         )
 
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:

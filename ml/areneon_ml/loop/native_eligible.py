@@ -1,0 +1,41 @@
+"""The run-level native-eligible predicate of ``native-wave`` (ADR-032 section 7).
+
+The batched native loop refuses the runs whose consumers need TypeScript belief, sheet or search
+code that the native observation path does not port. The reasons are rule sentences, never a value
+of the config. The TypeScript twin is ``nativeWaveRefusals``; both read
+``fixtures/native-loop/native-eligible.json``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+#: The candidate feature sets the native path serves (ADR-033 and the probes of N3 and N4).
+NATIVE_FEATURE_SETS = ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
+_TAIL = " is refused for native-wave runs (ADR-032 section 7)"
+
+
+def _member(value: Any, key: str) -> Any:
+    return value.get(key) if isinstance(value, dict) else None
+
+
+def native_wave_refusals(
+    config: Any, *, search: bool = False, preview_solve: bool = False
+) -> list[str]:
+    """Why a run cannot play ``native-wave``, in a fixed order; an empty list means it can."""
+    why: list[str] = []
+    options = _member(_member(_member(config, "model"), "encoder"), "options")
+    if _member(options, "opponent_sheet") is not None:
+        why.append(f"the opponent_sheet encoder option{_TAIL}")
+    named = _member(_member(options, "candidate_features"), "feature_set")
+    if named is not None and named not in NATIVE_FEATURE_SETS:
+        why.append(f"the feature set {named} is not served natively (ADR-032 section 7)")
+    if _member(config, "sheet_regimes") is not None:
+        why.append(f"sheet_regimes{_TAIL}")
+    if _member(_member(config, "generation"), "search_labels") is not None:
+        why.append(f"generation.search_labels{_TAIL}")
+    if search:
+        why.append(f"a search candidate{_TAIL}")
+    if preview_solve:
+        why.append(f"a Team Preview solver{_TAIL}")
+    return why

@@ -61,6 +61,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
+from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
@@ -107,6 +108,8 @@ from areneon_ml.report.dominated import progress_diagnostics
 from areneon_ml.report.situational import SituationalError
 from areneon_ml.report.situational_run import situational_generation
 
+#: The most routed Showdown game processes a native wave run budgets (ADR-032 section 1).
+MAX_ROUTED = 8
 EXIT_REFUSED = 3
 EXIT_PLAY = 4
 REPO = Path(__file__).resolve().parents[3]
@@ -235,6 +238,20 @@ def _add_run(commands: Any) -> None:
         default=None,
         help="the chain heads ({seq, hash} list, JSON) the owner journaled outside the run: "
         "required once the run log holds an owner clear of tainted generations",
+    )
+    run.add_argument(
+        "--native-wave",
+        action="store_true",
+        help="play the natively routed games of each generation with the batched wave loop "
+        "(ADR-032): needs the native battle backend and a run the loop's predicate admits "
+        "(no opponent sheet, belief features, sheet regimes, search labels)",
+    )
+    run.add_argument(
+        "--native-routed",
+        type=int,
+        default=None,
+        help="with --native-wave: the routed Showdown game processes budgeted beside the wave, "
+        "0 to 8 (operational; default: the play script's 4)",
     )
     run.add_argument(
         "--load-processes",
@@ -851,6 +868,19 @@ def gpu_flags_problem(
     return None
 
 
+def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
+    """The rules of ``--native-wave`` and ``--native-routed`` (ADR-032 sections 1 and 7)."""
+    if args.native_wave and args.backend_ledger is None:
+        raise LoopError("--native-wave needs the native battle backend: give --backend-ledger")
+    if args.native_routed is not None and not args.native_wave:
+        raise LoopError("--native-routed is for a --native-wave run")
+    if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
+        raise LoopError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
+    refused = native_wave_refusals(raw) if args.native_wave else []
+    if refused:
+        raise LoopError("; ".join(refused))
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
@@ -866,6 +896,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise LoopError("the config declares generation.backends: give its root --backend-ledger")
     if args.journaled_heads is not None and not declared:
         raise LoopError("--journaled-heads: the run config declares no native battle backend")
+    _check_native_wave(args, config.raw)
     if args.backend_ledger is not None:
         if not declared:
             raise LoopError("--backend-ledger: the run config declares no native battle backend")
@@ -878,6 +909,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             load_backend_ledger(config, args.backend_ledger, pin),
             routing_of(config) or {},
             args.journaled_heads,
+            args.native_wave,
+            args.native_routed,
         )
     else:
         native = None
