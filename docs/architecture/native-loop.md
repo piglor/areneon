@@ -99,6 +99,39 @@ the defaults now end at 1024 candidates with 128 rows (ADR-032 erratum A1, #1602
 
 **ADR-032 erratum A1 (= E4, #1583; owner decision 2026-12-01).** The wiki records the G-a rule above as an erratum to ADR-032 §8 (G-a is judged against the engine's own batch API on the same calls without a scheduler, the `raw` path, at 1, 6, 12 and 19 threads; at least 80% of the raw rate at each thread count; thread scaling reported, not gated; multi-process sharding is the default shape). It also requires ADR-032 §2's default candidate buckets to cover doubles requests above 384 candidates (450 observed; an L2 finding), with the policy-id vector updated; the bucket values stay configuration and the change itself is a separate ticket. The proposed errata E1 to E3 of ADR-032 are applied as ADR-010 erratum A10 (`policy-worker.md`) and ADR-030 and ADR-031 erratum A1 (`training-loop-learner.md`).
 
+## L3b: the Python host extension (`crates/areneon-loop-py`, ADR-032 section 3, #1538)
+
+Outside the root workspace like the adapter (it needs `make ninjask`). `core` is everything that is not Python: `Setup` (the
+format export, the pool of packed teams, the plan, slots, threads, the generation's configuration) builds a `Host` over a
+`PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation
+until the encoder crate lands (slice 2). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
+`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None)`,
+`advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count and
+offset; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
+buffer, one address for the host's life, which Python registers once and fills in place), `apply`, `take_records` (JCS JSON
+text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
+validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
+raises `ValueError` with a message that states the rule, never a path or a team.
+
+PyO3 is exactly the fork's dependency: `pyo3 = "0.30"`, `extension-module`, `abi3-py312`, and every `pyo3*` crate in the
+crate's `Cargo.lock` at the version and checksum of the fork's own lock (`smoke/check_lock.py`, run in the `ninjask` job). The
+module is built by `make native-loop-py`: a copy of the cdylib as `areneon_loop_py.abi3.so` under `.tmp/loop-py/python` (put it
+on `PYTHONPATH`; CPython 3.12 or later), with no PyPI build tool. `make native-loop-py-smoke` imports it and plays a plan on
+the real engine through the exported calls.
+
+**The #1593 producer rule.** A channel reaches the loop only through the `PlayerView` validator (`seat_log`). In the crates that
+link the engine, `clippy.toml` disallows the types `ninjask::battle::log::{Viewer, LogEntry}` and the methods that render the
+engine's per-viewer log or the secret half of a split line; `tests/producer_rule.rs` refuses an allow of these lints anywhere but
+in `seat_log`, any `#[expect]`, a crate-level allow of them, a blanket allow of the lint groups and a protocol line typed by hand,
+each with a planted negative control. `tests/swapped_viewer.rs` plays real battles with channels on and requires the validator to
+accept each seat's own stream and to refuse the other seat's stream and the omniscient log for either seat. `tests/surface.rs`
+holds the binding's methods to `EXPORTS` and keeps log, channel and candidate-text names out of it. `seat_log` is in
+`areneon-loop`, which does not link the engine, so the lint config lives in the two engine-linked crates and the existing scan of
+`areneon-loop/tests/surface.rs` keeps the names out of `areneon-loop` itself.
+
+CI: the `ninjask` job runs `native-loop-py-check` (fmt, clippy `-D warnings`, the crate's tests on the real engine with the format
+export `make ninjask` wrote and two packed synthetic teams of the committed fixtures) and then builds and imports the module.
+
 ## L3c: encoder rows in the wave (`encode`, ADR-032 section 5 item 4, ADR-033 sections 4 and 5.4, #1537 and #1538)
 
 A configuration whose `observer` is a `RowEncoder` (`Observer::rows`) encodes every parked policy request. Per game and

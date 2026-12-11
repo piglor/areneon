@@ -366,6 +366,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
           toolchain: 1.97.1
+          components: rustfmt, clippy
       - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -443,6 +444,24 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
           pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
+      - name: the extension's PyO3 is the fork's own pin (version requirement, stable-ABI feature, locked version and checksums)
+        run: python3 crates/areneon-loop-py/smoke/check_lock.py vendor/ninjask
+      - name: native loop Python host extension, fmt, clippy with the producer rule of 1593 and its tests on the real engine (ADR-032 L3b)
+        # The tests that play on the engine (host_on_ninjask, swapped_viewer) need the format export `make ninjask` wrote and a
+        # pool of packed synthetic teams from the committed fixtures; no skip here (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          make native-loop-py-teams
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          make native-loop-py-check
+      - name: native loop Python host extension, built and imported (CPython 3.12 abi3; a plain copy of the cdylib, no PyPI tool)
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          make native-loop-py native-loop-py-smoke
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
