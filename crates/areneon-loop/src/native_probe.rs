@@ -160,6 +160,20 @@ pub fn read_ko_blockers(config: &Path) -> Result<(Vec<String>, Vec<String>), Str
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Wake a parent blocked opening one of the probe's pipes, without ever blocking itself. On the output pipe a non-blocking write open
+/// succeeds exactly when a reader is waiting and fails at once otherwise.
+fn release_pending_opens(inp: &Path, outp: &Path) {
+    // a non-blocking read open always succeeds, and it wakes a writer blocked opening the input pipe
+    let _ = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(inp);
+    let _ = OpenOptions::new()
+        .write(true)
+        .custom_flags(O_NONBLOCK)
+        .open(outp);
+}
+
 /// Kill the child through its handle (never by pid: a recycled pid could be another process).
 fn kill(child: &Mutex<Child>) {
     if let Ok(mut child) = child.lock() {
@@ -246,26 +260,22 @@ impl ProbeProcess {
             stop: Arc::new(AtomicBool::new(false)),
             child: Arc::clone(&child),
         };
-        // a child that never connects must not hang the open of its output pipe: the guard kills it and opens the write end itself
+        // a child that never connects must not hang the open of its pipes: the guard kills it and opens the other ends itself
         let (done, waiting) = mpsc::channel::<()>();
-        let (guarded, doomed, start) = (outp.clone(), Arc::clone(&child), spec.start);
+        let (guarded_in, guarded_out, doomed, start) =
+            (inp.clone(), outp.clone(), Arc::clone(&child), spec.start);
+        let expired = Arc::new(AtomicBool::new(false));
+        let lapsed = Arc::clone(&expired);
         let guard = thread::spawn(move || {
             if waiting.recv_timeout(start) == Err(mpsc::RecvTimeoutError::Timeout) {
+                lapsed.store(true, Ordering::SeqCst);
                 kill(&doomed);
-                // The parent may be blocked opening the output pipe for reading, which returns only when a writer opens it. A
-                // non-blocking write open succeeds exactly when a reader is waiting (and fails at once otherwise), so retry it
-                // until the parent has moved on; it never blocks itself.
+                // The parent may be blocked opening a pipe, which returns only when the other end opens; retry until it has
+                // moved on.
                 while waiting.recv_timeout(Duration::from_millis(20))
                     == Err(mpsc::RecvTimeoutError::Timeout)
                 {
-                    if OpenOptions::new()
-                        .write(true)
-                        .custom_flags(O_NONBLOCK)
-                        .open(&guarded)
-                        .is_ok()
-                    {
-                        break;
-                    }
+                    release_pending_opens(&guarded_in, &guarded_out);
                 }
             }
         });
@@ -273,6 +283,10 @@ impl ProbeProcess {
         let _ = done.send(());
         let _ = guard.join();
         let (to, from) = opened?;
+        // the guard killed the child at the deadline and may have released the opens itself: that is not a start
+        if expired.load(Ordering::SeqCst) {
+            return Err("the native probe did not start in time".to_string());
+        }
         process.to = Some(to);
         process.from = Some(from);
         process.watch(spec.timeout);
@@ -1567,5 +1581,36 @@ while True:
         let began = Instant::now();
         assert!(ProbeProcess::start(&spec).is_err());
         assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_parent_blocked_opening_the_input_pipe_is_released() {
+        // The window that remains after the child's read end has gone: a blocking write open of a FIFO with no reader waits forever.
+        let dir = std::env::temp_dir().join(format!("areneon-release-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (inp, outp) = (dir.join("in"), dir.join("out"));
+        let made = Command::new("mkfifo")
+            .arg(&inp)
+            .arg(&outp)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (opened, blocked) = mpsc::channel();
+        let target = inp.clone();
+        thread::spawn(move || {
+            let _ = OpenOptions::new().write(true).open(&target);
+            let _ = opened.send(());
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut released = false;
+        while Instant::now() < until && !released {
+            release_pending_opens(&inp, &outp);
+            released = blocked.recv_timeout(Duration::from_millis(20)).is_ok();
+        }
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            released,
+            "a blocked open of the input pipe was never released"
+        );
     }
 }
