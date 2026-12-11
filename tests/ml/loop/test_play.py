@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from areneon_ml.loop.native_run import NativeRequest
 from areneon_ml.loop.play import (
     MemberPair,
     NodePlayer,
@@ -310,3 +311,32 @@ def test_the_profile_flag_is_passed_only_when_asked_and_its_line_is_kept(tmp_pat
     )
     again.play(request)
     assert again.last_profile == {}
+
+
+def test_a_native_wave_generation_passes_its_two_flags(tmp_path: Path) -> None:
+    out = tmp_path / "args.json"
+    script = f"import sys, json; open({str(out)!r}, 'w').write(json.dumps(sys.argv[1:]))"
+    state, summary = tmp_path / "s.json", tmp_path / "sum.json"
+    native = NativeRequest(state, summary, "policy:r", wave=True, routed=3)
+    player(tmp_path, "", script).play(
+        PlayRequest(1, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work", native)
+    )
+    argv = json.loads(out.read_text())
+    assert "--native-wave" in argv
+    assert argv[argv.index("--native-routed") + 1] == "3"
+    # a wave without a chosen R names none (the play script then budgets its default)
+    native = NativeRequest(state, summary, "policy:r", wave=True)
+    player(tmp_path, "", script).play(
+        PlayRequest(1, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work", native)
+    )
+    argv = json.loads(out.read_text())
+    assert "--native-wave" in argv
+    assert "--native-routed" not in argv
+    # a native generation that is not a wave names neither
+    native = NativeRequest(state, summary, "policy:r")
+    player(tmp_path, "", script).play(
+        PlayRequest(1, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work", native)
+    )
+    argv = json.loads(out.read_text())
+    assert "--native-wave" not in argv
+    assert "--native-routed" not in argv

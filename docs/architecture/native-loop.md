@@ -223,3 +223,13 @@ drops in later. `packages/team-dataset/src`:
 
 Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
 `playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host commits nothing).
+
+### L5a-2: `--native-wave` through the play script and the driver
+
+`play-generation.ts --native-state ... --native-wave [--native-routed R]` (operational flags, no hashed record carries them) plays the natively routed
+games with `waveBackend` over the host program named by `ARENEON_WAVE_HOST_COMMAND` (a JSON list: program, arguments); the forced-mode engine of the shadow
+check is still the Ninjask server. The runner refuses, before anything starts, a run the predicate refuses and the native probe router beside the wave. The
+thread budget (`R` defaults to 4) and the G-c/G-d counters are added to the generation's native summary as `wave` (outside every hash). The Python driver
+(`areneon_ml.loop run --native-wave [--native-routed R]`, needs `--backend-ledger`; `R` in 0 to 8) applies `native_wave_refusals` (the twin of the TypeScript
+predicate over `fixtures/native-loop/native-eligible.json`) and passes the flags on. R is a budget in this slice: the routed games still play in the one game process;
+choosing R from the previous generation's metrics (`chooseRouted`) and running the routed games in R processes come with the real host.
