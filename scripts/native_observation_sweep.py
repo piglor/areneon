@@ -209,8 +209,18 @@ def play_fresh(plan: Plan, report: Report, runner: Runner, left: Callable[[], fl
         report.verdict = "the fresh battles could not be played"
         message = played.output[-400:]
         report.fresh_failures.append({"seed": "-", "kind": "FreshScript", "message": message})
-    elif failures.is_file():
-        report.fresh_failures = json.loads(failures.read_text(encoding="utf-8"))
+    else:
+        listed: list[dict[str, str]] = (
+            json.loads(failures.read_text(encoding="utf-8")) if failures.is_file() else []
+        )
+        report.fresh_failures = listed
+        files = [p for p in (plan.out / "fresh").glob("*.json") if _SEED_FILE.match(p.stem)]
+        # Exit 1 is "a battle failed", and it names it; any other exit 1 is a crash of the script,
+        # and fewer battles than asked is a sweep of less than it claims: neither may pass.
+        if (played.code == 1 and not listed) or len(files) + len(listed) < plan.battles:
+            report.verdict = "the fresh battles could not be played"
+            note = "exit 1 without a failure list" if not listed else "fewer battles than asked"
+            report.fresh_failures.append({"seed": "-", "kind": "FreshScript", "message": note})
 
 
 def compare_views(plan: Plan, report: Report, runner: Runner, left: Callable[[], float]) -> None:

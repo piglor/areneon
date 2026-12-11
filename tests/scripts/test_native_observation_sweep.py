@@ -249,3 +249,18 @@ def test_reports_are_read_from_the_harness_output() -> None:
     assert sw.counts(text) == (12, 3, 4)
     assert sw.counts("nothing") == (0, 0, 0)
     assert sw.problem_files("equal 1 / differing or failed 0 / not ported 0\n") == []
+
+
+def test_a_fresh_script_that_crashed_or_played_less_than_asked_never_passes(out: str) -> None:
+    def crashed(name: str, argv: list[str], timeout: float) -> sw.RunResult:
+        if name == "fresh":
+            fresh_dir(argv).mkdir(parents=True)
+            return sw.RunResult(1, "TypeError")
+        return sw.RunResult(0, GOOD)
+
+    assert sweep(out, crashed) == sw.EXIT_FAILED
+    assert report(out)["verdict"] == "the fresh battles could not be played"
+    assert report(out)["views"] == {}
+    # two battle files cannot satisfy a sweep of three
+    assert sweep(out, runner(), "--battles", "3") == sw.EXIT_FAILED
+    assert report(out)["views"] == {}
