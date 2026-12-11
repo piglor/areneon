@@ -1,0 +1,1011 @@
+//! The encoder rows of the wave (ADR-032 step L3c, #1537 and #1538; ADR-033 sections 4 and 5.4).
+//!
+//! A policy seat's request is encoded where it is parked: [`SeatRows`] keeps the seat's own validated channel
+//! ([`SeatChannel`], the loop's only source of a seat's lines) and the native reducer over it, feeds only the lines
+//! that arrived since the last decision, and writes the tensors of one `EncodedQuery` into the half-wave's
+//! [`RowArena`] with the whole-query digest of ADR-033 section 5.4 (the digest `tensor_sha256` records).
+//!
+//! * **Player perspective only.** The only inputs are the seat's own channel lines, its own team (by the plan's team
+//!   index) and the engine-data tables of the format. The opponent's team, the battle seed and the engine's state
+//!   never reach this module: the channel is read through [`SeatChannel`], which refuses anything that is not a
+//!   player's own line.
+//! * **Bit equality.** The reducer, the encoder and the digest are those of `areneon-observe-core` and
+//!   `areneon-observe`, held equal to the Python `Encoder` by the encoder-view gate; `tests/rows_gate.rs` holds this
+//!   path (incremental feed, arena layout) equal to a fresh Python run in CI.
+//! * **Fail closed.** An option set outside the native predicate ([`EncodeError::Options`], from the encoder's own
+//!   refusal) and `candidate_features` ([`EncodeError::Features`]: the `probe-outcome/1` rows arrive with the probe
+//!   service, step L4b) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
+//!   request the encoder cannot read and an arena that is too small fail the attempt.
+//! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
+//!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
+//!   starting at its answer offset, so the arena holds the smaller of the candidate budget and the answer buffer's candidates. The reader of the arena (the
+//!   Python extension) pads them into its bucket rows from [`RowRef`]. [`RowArena::tensors`] gives each buffer's
+//!   address, which never changes.
+//!
+//! The one place the module differs from a plain use of the observation crates: the encoder is built once and leaked
+//! (`Box::leak`) so that per-game readers can hold it across waves; its vocabulary is a deep copy of the reducer
+//! data's, made once per run.
+
+#![allow(clippy::pedantic)]
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::Path;
+
+use areneon_observe::encoder_driver::EncoderData;
+use areneon_observe::player_view::Regime;
+use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
+use areneon_observe::reducer_driver::{feed_line, make_reducer};
+use areneon_observe_core::encoder::sha256::first4;
+use areneon_observe_core::encoder::{
+    Candidate as EncCandidate, Chart, Config, Encoder, Input, Layout, MAX_ROWS, Out,
+    Request as EncRequest, SLOTS,
+};
+use areneon_observe_core::history::{HistoryData, SlotCondition};
+use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
+use areneon_observe_core::reducer::{Reducer, Vocab};
+use serde_json::Value;
+
+use crate::engine::Request;
+use crate::policy::{NULL_DIGEST, Observer};
+use crate::sampler::Player;
+use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
+
+const REQUEST: &str = "|request|";
+
+/// Why a seat's request could not become a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EncodeError {
+    /// The engine-data table or the reducer data is missing or of another shape.
+    Data(String),
+    /// The encoder options are outside the native predicate (the encoder's own refusal).
+    Options(String),
+    /// `candidate_features` is set: the feature rows come with the probe service (step L4b), so no feature set is
+    /// served yet. Carries the set's id.
+    Features(&'static str),
+    /// The seat is not `p1` or `p2`.
+    Seat(String),
+    /// The plan names a team the pool lacks.
+    Team(usize),
+    /// A line is not a player's own (the validator's refusal) or not protocol text.
+    Channel(SeatLogError),
+    /// The reducer refused a line or the channel shrank. Carries the reader's record of the refusal.
+    Reader(String),
+    /// The seat's last request is missing or not one the encoder reads.
+    Request(&'static str),
+    /// The encoder refused the query.
+    Encoder(String),
+    /// The query has no digest (a NaN).
+    Digest(String),
+    /// The arena cannot hold the row.
+    Capacity {
+        what: &'static str,
+        want: usize,
+        have: usize,
+    },
+}
+
+impl fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Data(why) => write!(f, "rows: data: {why}"),
+            Self::Options(why) => write!(f, "rows: encoder options: {why}"),
+            Self::Features(set) => write!(f, "rows: feature set {set} is not wired into the loop"),
+            Self::Seat(seat) => write!(f, "rows: {seat:?} is not a seat"),
+            Self::Team(index) => write!(f, "rows: the pool has no team {index}"),
+            Self::Channel(error) => write!(f, "rows: {error}"),
+            Self::Reader(why) => write!(f, "rows: reader: {why}"),
+            Self::Request(why) => write!(f, "rows: request: {why}"),
+            Self::Encoder(why) => write!(f, "rows: encoder: {why}"),
+            Self::Digest(why) => write!(f, "rows: digest: {why}"),
+            Self::Capacity { what, want, have } => {
+                write!(f, "rows: {what}: {want} wanted, {have} held")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+fn data(why: &str) -> EncodeError {
+    EncodeError::Data(why.to_owned())
+}
+
+// ---- the leaked vocabulary and tables ----
+
+fn leak_str(text: &str) -> &'static str {
+    Box::leak(text.to_owned().into_boxed_str())
+}
+
+fn leak_list(list: &[&str]) -> &'static [&'static str] {
+    let owned: Vec<&'static str> = list.iter().map(|s| leak_str(s)).collect();
+    Box::leak(owned.into_boxed_slice())
+}
+
+fn leak_some(list: Option<&[&str]>) -> Option<&'static [&'static str]> {
+    list.map(leak_list)
+}
+
+fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
+    let conditions: Vec<SlotCondition<'static>> = h
+        .slot_conditions
+        .iter()
+        .map(|c| SlotCondition {
+            id: leak_str(c.id),
+            moves: leak_list(c.moves),
+            residual_turns: c.residual_turns,
+        })
+        .collect();
+    Box::leak(Box::new(HistoryData {
+        stall_moves: leak_list(h.stall_moves),
+        ally_side_moves: leak_list(h.ally_side_moves),
+        stall_counter: h.stall_counter,
+        action_source_ids: leak_list(h.action_source_ids),
+        external_action_source_ids: leak_list(h.external_action_source_ids),
+        eat_tags: leak_list(h.eat_tags),
+        steal_eat_tags: leak_list(h.steal_eat_tags),
+        gem_tags: leak_list(h.gem_tags),
+        direct_end_items: leak_list(h.direct_end_items),
+        eaten_berries: leak_list(h.eaten_berries),
+        last_item_restorer_ids: leak_list(h.last_item_restorer_ids),
+        last_item_taker_ids: leak_list(h.last_item_taker_ids),
+        item_use_source_ids: leak_list(h.item_use_source_ids),
+        slot_conditions: Box::leak(conditions.into_boxed_slice()),
+        null_cant_reasons: leak_list(h.null_cant_reasons),
+        protect_breaker_moves: leak_list(h.protect_breaker_moves),
+        volatile_not_copied: leak_list(h.volatile_not_copied),
+        shed_tail_copies: leak_list(h.shed_tail_copies),
+    }))
+}
+
+fn leak_vocab(v: &Vocab<'_>) -> &'static Vocab<'static> {
+    let species: Vec<(&'static str, &'static str)> = v
+        .species
+        .iter()
+        .map(|(id, base)| (leak_str(id), leak_str(base)))
+        .collect();
+    Box::leak(Box::new(Vocab {
+        species: Box::leak(species.into_boxed_slice()),
+        moves: leak_list(v.moves),
+        items: leak_list(v.items),
+        abilities: leak_list(v.abilities),
+        statuses: leak_list(v.statuses),
+        weathers: leak_list(v.weathers),
+        terrains: leak_list(v.terrains),
+        types: leak_list(v.types),
+        conditions: leak_some(v.conditions),
+        not_copied: leak_some(v.not_copied),
+        shed_tail_copies: leak_some(v.shed_tail_copies),
+        stall_moves: leak_some(v.stall_moves),
+        ally_side_moves: leak_list(v.ally_side_moves),
+        history: v.history.map(leak_history),
+    }))
+}
+
+/// What the encoder reads of the engine-data export besides its vocabularies: `move_base_pp` and, for
+/// `candidate_matchup`, the type chart and the types of the species and moves, aligned with the export's lists.
+#[derive(Debug, PartialEq, Eq)]
+struct Tables {
+    base_pp: Vec<i64>,
+    damage_taken: Vec<Vec<i64>>,
+    species_types: Vec<Vec<usize>>,
+    move_type: Vec<usize>,
+    move_status: Vec<bool>,
+}
+
+fn list<'v>(table: &'v Value, key: &str) -> Result<&'v Vec<Value>, EncodeError> {
+    table
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| EncodeError::Data(format!("engine data: {key} is not a list")))
+}
+
+fn text<'v>(entry: &'v Value, key: &str) -> Result<&'v str, EncodeError> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| EncodeError::Data(format!("engine data: {key} is not text")))
+}
+
+impl Tables {
+    fn load(table: &Value) -> Result<Self, EncodeError> {
+        let mut positions: Vec<&str> = Vec::new();
+        let mut damage_taken = Vec::new();
+        for entry in list(table, "types")? {
+            positions.push(text(entry, "id")?);
+            let row = entry
+                .get("damage_taken")
+                .and_then(Value::as_array)
+                .ok_or_else(|| data("engine data: damage_taken is not a list"))?
+                .iter()
+                .map(|code| code.as_i64().ok_or_else(|| data("engine data: a code")))
+                .collect::<Result<Vec<_>, _>>()?;
+            damage_taken.push(row);
+        }
+        let position = |id: &str| {
+            positions
+                .iter()
+                .position(|known| *known == id)
+                .ok_or_else(|| EncodeError::Data(format!("engine data: {id:?} is not a type")))
+        };
+        let mut species_types = Vec::new();
+        for entry in list(table, "species")? {
+            let names = entry
+                .get("types")
+                .and_then(Value::as_array)
+                .ok_or_else(|| data("engine data: types is not a list"))?;
+            let mut found = Vec::new();
+            for name in names {
+                found.push(position(
+                    name.as_str().ok_or_else(|| data("engine data: a type"))?,
+                )?);
+            }
+            species_types.push(found);
+        }
+        let (mut base_pp, mut move_type, mut move_status) = (Vec::new(), Vec::new(), Vec::new());
+        for entry in list(table, "moves")? {
+            base_pp.push(
+                entry
+                    .get("pp")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| data("engine data: a move pp is not an integer"))?,
+            );
+            move_type.push(position(text(entry, "type")?)?);
+            // "Status" is the export's own category name (the schema enum), not a rule value.
+            move_status.push(text(entry, "category")? == "Status");
+        }
+        Ok(Self {
+            base_pp,
+            damage_taken,
+            species_types,
+            move_type,
+            move_status,
+        })
+    }
+}
+
+fn leak_slice<T>(list: Vec<T>) -> &'static [T] {
+    Box::leak(list.into_boxed_slice())
+}
+
+// ---- the encoder ----
+
+/// The encoder, the teams of the pool and the regime of the format: what every game of a run shares. Built once;
+/// it is also the wave's [`Observer`], whose digest is the placeholder the row's digest replaces.
+pub struct RowEncoder {
+    encoder: &'static Encoder<'static>,
+    vocab: &'static Vocab<'static>,
+    teams: Vec<Vec<Value>>,
+    regime: Regime,
+    candidate_budget: usize,
+}
+
+impl RowEncoder {
+    /// An encoder over the committed engine data of `root`.
+    ///
+    /// `teams` is the pool the plan's team indices point into (each a list of sets); `candidate_budget` bounds the
+    /// candidates one half-wave's arena holds at once (the arena is allocated once, at the smaller of this and the
+    /// widest the half could need).
+    ///
+    /// # Errors
+    /// The data cannot be loaded, `config` sets `candidate_features` ([`EncodeError::Features`]) or an option the
+    /// native encoder refuses ([`EncodeError::Options`]).
+    pub fn load(
+        root: &Path,
+        config: Config,
+        teams: Vec<Vec<Value>>,
+        regime: Regime,
+        candidate_budget: usize,
+    ) -> Result<Self, EncodeError> {
+        if let Some(set) = &config.options.candidate_features {
+            return Err(EncodeError::Features(set.id.name()));
+        }
+        let loaded = EncoderData::load(root, config).map_err(EncodeError::Data)?;
+        let config = *loaded.config();
+        let vocab = loaded
+            .run(|encoder| leak_vocab(encoder.vocab()))
+            .map_err(EncodeError::Options)?;
+        let tables = Tables::load(loaded.table())?;
+        let mut ids: BTreeSet<&str> = BTreeSet::new();
+        for list in [vocab.moves, vocab.items, vocab.abilities] {
+            ids.extend(list.iter().copied());
+        }
+        ids.extend(vocab.conditions.unwrap_or(&[]).iter().copied());
+        ids.extend(PROTOCOL_VOLATILES);
+        // The hashes are an optimisation of the encoder (an id outside them is hashed when read).
+        let buckets: Vec<(&'static str, u32)> = ids
+            .into_iter()
+            .filter_map(|id| first4(id).map(|hash| (leak_str(id), hash)))
+            .collect();
+        let rows: Vec<&'static [i64]> = tables.damage_taken.into_iter().map(leak_slice).collect();
+        let species: Vec<&'static [usize]> =
+            tables.species_types.into_iter().map(leak_slice).collect();
+        let chart: &'static Chart<'static> = Box::leak(Box::new(Chart {
+            damage_taken: leak_slice(rows),
+            species_types: leak_slice(species),
+            move_type: leak_slice(tables.move_type),
+            move_status: leak_slice(tables.move_status),
+        }));
+        let encoder = Encoder::new(
+            vocab,
+            config,
+            leak_slice(tables.base_pp),
+            leak_slice(buckets),
+            Some(chart),
+        )
+        .map_err(|why| EncodeError::Options(why.0.to_owned()))?;
+        Ok(Self {
+            encoder: Box::leak(Box::new(encoder)),
+            vocab,
+            teams,
+            regime,
+            candidate_budget,
+        })
+    }
+
+    /// The widths of the tensors' columns.
+    #[must_use]
+    pub fn layout(&self) -> &Layout {
+        self.encoder.layout()
+    }
+
+    /// The encoder's configuration.
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        self.encoder.config()
+    }
+
+    /// The candidates one half-wave's arena may hold at most.
+    #[must_use]
+    pub const fn candidate_budget(&self) -> usize {
+        self.candidate_budget
+    }
+
+    /// The team the pool holds at `index`.
+    ///
+    /// # Errors
+    /// [`EncodeError::Team`] when there is none.
+    pub fn team(&self, index: usize) -> Result<&[Value], EncodeError> {
+        self.teams
+            .get(index)
+            .map(Vec::as_slice)
+            .ok_or(EncodeError::Team(index))
+    }
+}
+
+impl Observer for RowEncoder {
+    /// The placeholder a decision record carries until its row is encoded.
+    fn digest(&self, _request: &Request, _seat: Player) -> String {
+        NULL_DIGEST.to_owned()
+    }
+
+    fn rows(&self) -> Option<&RowEncoder> {
+        Some(self)
+    }
+}
+
+// ---- the arena ----
+
+/// How a tensor of the arena is indexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Per {
+    /// One block of `stride` values per row ordinal.
+    Row,
+    /// One block of `stride` values per candidate, a row's candidates starting at its answer offset.
+    Candidate,
+}
+
+/// One buffer of the arena: its address (stable for the arena's life), its capacity and how it is indexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowTensor {
+    pub name: &'static str,
+    /// `int64` or `float32`.
+    pub dtype: &'static str,
+    pub address: usize,
+    /// Capacity in values.
+    pub capacity: usize,
+    /// Values per row or per candidate.
+    pub stride: usize,
+    pub per: Per,
+}
+
+/// Where a parked row's tensors are in the arena and how much of them is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowRef {
+    /// The row's ordinal: the index of its state tensors.
+    pub ordinal: usize,
+    /// Where its candidates start (the answer buffer's offset).
+    pub offset: usize,
+    pub candidates: usize,
+    /// Token rows of `mon_*` written (own first), then zero padding to [`MAX_ROWS`].
+    pub mon_rows: usize,
+    /// How many of them are the player's own.
+    pub n_own: usize,
+    pub preview: bool,
+}
+
+/// The slices one row is written into.
+pub struct RowOut<'o> {
+    pub mon_cat: &'o mut [i64],
+    pub mon_num: &'o mut [f32],
+    pub field_cat: &'o mut [i64],
+    pub field_num: &'o mut [f32],
+    pub cand_cat: &'o mut [i64],
+    pub cand_tok: &'o mut [i64],
+    pub team_tok: &'o mut [i64],
+    pub pending: &'o mut [f32],
+}
+
+fn part<'a, T: Copy + Default>(
+    buffer: &'a mut [T],
+    what: &'static str,
+    start: usize,
+    len: usize,
+) -> Result<&'a mut [T], EncodeError> {
+    let have = buffer.len();
+    let found = buffer
+        .get_mut(start..start + len)
+        .ok_or(EncodeError::Capacity {
+            what,
+            want: start + len,
+            have,
+        })?;
+    found.fill(T::default());
+    Ok(found)
+}
+
+fn held<'a, T: Copy>(
+    buffer: &'a [T],
+    what: &'static str,
+    start: usize,
+    len: usize,
+) -> Result<&'a [T], EncodeError> {
+    buffer.get(start..start + len).ok_or(EncodeError::Capacity {
+        what,
+        want: start + len,
+        have: buffer.len(),
+    })
+}
+
+/// The pinned rows of one half-wave, allocated once and never reallocated.
+pub struct RowArena {
+    layout: Layout,
+    picks: usize,
+    rows: usize,
+    candidates: usize,
+    mon_cat: Vec<i64>,
+    mon_num: Vec<f32>,
+    field_cat: Vec<i64>,
+    field_num: Vec<f32>,
+    cand_cat: Vec<i64>,
+    cand_tok: Vec<i64>,
+    team_tok: Vec<i64>,
+    pending: Vec<f32>,
+}
+
+impl RowArena {
+    /// An arena for `rows` row ordinals and `candidates` candidates.
+    #[must_use]
+    pub fn new(encoder: &RowEncoder, rows: usize, candidates: usize) -> Self {
+        let layout = *encoder.layout();
+        let picks = encoder.config().max_picks;
+        Self {
+            layout,
+            picks,
+            rows,
+            candidates,
+            mon_cat: vec![0; rows * MAX_ROWS * layout.mon_cat],
+            mon_num: vec![0.0; rows * MAX_ROWS * layout.mon_num],
+            field_cat: vec![0; rows * layout.field_cat],
+            field_num: vec![0.0; rows * layout.field_num],
+            cand_cat: vec![0; candidates * SLOTS * layout.cand_cat],
+            cand_tok: vec![0; candidates * SLOTS * layout.cand_tok],
+            team_tok: vec![0; candidates * picks],
+            pending: vec![0.0; candidates],
+        }
+    }
+
+    /// The row ordinals the arena holds.
+    #[must_use]
+    pub const fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The candidates the arena holds.
+    #[must_use]
+    pub const fn candidates(&self) -> usize {
+        self.candidates
+    }
+
+    /// Every buffer's address, capacity and indexing.
+    #[must_use]
+    pub fn tensors(&self) -> Vec<RowTensor> {
+        let l = &self.layout;
+        let int = |name, buffer: &Vec<i64>, stride, per| RowTensor {
+            name,
+            dtype: "int64",
+            address: buffer.as_ptr() as usize,
+            capacity: buffer.len(),
+            stride,
+            per,
+        };
+        let float = |name, buffer: &Vec<f32>, stride, per| RowTensor {
+            name,
+            dtype: "float32",
+            address: buffer.as_ptr() as usize,
+            capacity: buffer.len(),
+            stride,
+            per,
+        };
+        vec![
+            int("mon_cat", &self.mon_cat, MAX_ROWS * l.mon_cat, Per::Row),
+            float("mon_num", &self.mon_num, MAX_ROWS * l.mon_num, Per::Row),
+            int("field_cat", &self.field_cat, l.field_cat, Per::Row),
+            float("field_num", &self.field_num, l.field_num, Per::Row),
+            int(
+                "cand_cat",
+                &self.cand_cat,
+                SLOTS * l.cand_cat,
+                Per::Candidate,
+            ),
+            int(
+                "cand_tok",
+                &self.cand_tok,
+                SLOTS * l.cand_tok,
+                Per::Candidate,
+            ),
+            int("team_tok", &self.team_tok, self.picks, Per::Candidate),
+            float("pending", &self.pending, 1, Per::Candidate),
+        ]
+    }
+
+    /// The row's slices, cleared. A row is written whole each time it is parked.
+    ///
+    /// # Errors
+    /// [`EncodeError::Capacity`] when the ordinal or the candidates do not fit.
+    pub fn slices(
+        &mut self,
+        ordinal: usize,
+        offset: usize,
+        candidates: usize,
+    ) -> Result<RowOut<'_>, EncodeError> {
+        let l = self.layout;
+        if ordinal >= self.rows {
+            return Err(EncodeError::Capacity {
+                what: "row ordinals",
+                want: ordinal + 1,
+                have: self.rows,
+            });
+        }
+        if offset + candidates > self.candidates {
+            return Err(EncodeError::Capacity {
+                what: "candidates",
+                want: offset + candidates,
+                have: self.candidates,
+            });
+        }
+        let (mc, mn) = (MAX_ROWS * l.mon_cat, MAX_ROWS * l.mon_num);
+        let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        Ok(RowOut {
+            mon_cat: part(&mut self.mon_cat, "mon_cat", ordinal * mc, mc)?,
+            mon_num: part(&mut self.mon_num, "mon_num", ordinal * mn, mn)?,
+            field_cat: part(
+                &mut self.field_cat,
+                "field_cat",
+                ordinal * l.field_cat,
+                l.field_cat,
+            )?,
+            field_num: part(
+                &mut self.field_num,
+                "field_num",
+                ordinal * l.field_num,
+                l.field_num,
+            )?,
+            cand_cat: part(&mut self.cand_cat, "cand_cat", offset * cc, candidates * cc)?,
+            cand_tok: part(&mut self.cand_tok, "cand_tok", offset * ct, candidates * ct)?,
+            team_tok: part(
+                &mut self.team_tok,
+                "team_tok",
+                offset * self.picks,
+                candidates * self.picks,
+            )?,
+            pending: part(&mut self.pending, "pending", offset, candidates)?,
+        })
+    }
+
+    /// The whole-query digest (ADR-033 section 5.4) of the unpadded tensors of `row`.
+    ///
+    /// # Errors
+    /// The row is not inside the arena, or a value is a NaN.
+    pub fn digest(&self, row: &RowRef) -> Result<String, EncodeError> {
+        let l = &self.layout;
+        let (n, offset, rows, ordinal) = (row.candidates, row.offset, row.mon_rows, row.ordinal);
+        let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let cand_cat = [n, SLOTS, l.cand_cat];
+        let cand_tok = [n, SLOTS, l.cand_tok];
+        let field_cat = [l.field_cat];
+        let field_num = [l.field_num];
+        let mon_cat = [rows, l.mon_cat];
+        let mon_num = [rows, l.mon_num];
+        let pending = [n];
+        let team_tok = [n, self.picks];
+        let tensors = [
+            Tensor {
+                name: "cand_cat",
+                shape: &cand_cat,
+                data: Data::I64(held(&self.cand_cat, "cand_cat", offset * cc, n * cc)?),
+            },
+            Tensor {
+                name: "cand_tok",
+                shape: &cand_tok,
+                data: Data::I64(held(&self.cand_tok, "cand_tok", offset * ct, n * ct)?),
+            },
+            Tensor {
+                name: "field_cat",
+                shape: &field_cat,
+                data: Data::I64(held(
+                    &self.field_cat,
+                    "field_cat",
+                    ordinal * l.field_cat,
+                    l.field_cat,
+                )?),
+            },
+            Tensor {
+                name: "field_num",
+                shape: &field_num,
+                data: Data::F32(held(
+                    &self.field_num,
+                    "field_num",
+                    ordinal * l.field_num,
+                    l.field_num,
+                )?),
+            },
+            Tensor {
+                name: "mon_cat",
+                shape: &mon_cat,
+                data: Data::I64(held(
+                    &self.mon_cat,
+                    "mon_cat",
+                    ordinal * MAX_ROWS * l.mon_cat,
+                    rows * l.mon_cat,
+                )?),
+            },
+            Tensor {
+                name: "mon_num",
+                shape: &mon_num,
+                data: Data::F32(held(
+                    &self.mon_num,
+                    "mon_num",
+                    ordinal * MAX_ROWS * l.mon_num,
+                    rows * l.mon_num,
+                )?),
+            },
+            Tensor {
+                name: "pending",
+                shape: &pending,
+                data: Data::F32(held(&self.pending, "pending", offset, n)?),
+            },
+            Tensor {
+                name: "team_tok",
+                shape: &team_tok,
+                data: Data::I64(held(
+                    &self.team_tok,
+                    "team_tok",
+                    offset * self.picks,
+                    n * self.picks,
+                )?),
+            },
+        ];
+        query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
+    }
+}
+
+// ---- the seat ----
+
+type Parts<'v> = (Vec<&'v str>, Vec<Vec<&'v str>>, Vec<Vec<Option<&'v str>>>);
+
+/// The ids of a request body the encoder reads: each `side.pokemon` ident, and per `active` entry its move ids and the
+/// target type of each move.
+fn request_parts(body: &Value) -> Option<Parts<'_>> {
+    let idents = body
+        .get("side")?
+        .get("pokemon")
+        .and_then(Value::as_array)
+        .map_or(Some(Vec::new()), |list| {
+            list.iter()
+                .map(|p| p.get("ident").and_then(Value::as_str))
+                .collect::<Option<Vec<_>>>()
+        })?;
+    let (mut moves, mut targets) = (Vec::new(), Vec::new());
+    if let Some(active) = body.get("active") {
+        for entry in active.as_array()? {
+            let listed = entry.get("moves")?.as_array()?;
+            moves.push(
+                listed
+                    .iter()
+                    .map(|m| m.get("id").and_then(Value::as_str))
+                    .collect::<Option<Vec<_>>>()?,
+            );
+            targets.push(
+                listed
+                    .iter()
+                    .map(|m| m.get("target").and_then(Value::as_str))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    Some((idents, moves, targets))
+}
+
+/// What one encoded row is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Encoded {
+    /// The whole-query digest, lowercase hex.
+    pub digest: String,
+    pub row: RowRef,
+}
+
+/// One seat's reader of its own channel: the validated lines and the reducer fed from them, kept for the game.
+pub struct SeatRows {
+    channel: SeatChannel,
+    reducer: Box<Reducer<'static>>,
+    player: String,
+    fed: usize,
+    last: Option<String>,
+}
+
+impl SeatRows {
+    /// A reader for `player` (`p1` or `p2`) with its own `team`.
+    ///
+    /// # Errors
+    /// The seat is not a seat, or the team is not one the reducer takes.
+    pub fn open(encoder: &RowEncoder, player: &str, team: &[Value]) -> Result<Self, EncodeError> {
+        let seat = match player {
+            "p1" => seat_of(Player::P1),
+            "p2" => seat_of(Player::P2),
+            _ => return Err(EncodeError::Seat(player.to_owned())),
+        };
+        let reducer = make_reducer(player, team, encoder.vocab)
+            .map_err(|record| EncodeError::Reader(record.jcs))?;
+        Ok(Self {
+            channel: SeatChannel::open(seat, encoder.regime),
+            reducer,
+            player: player.to_owned(),
+            fed: 0,
+            last: None,
+        })
+    }
+
+    /// A reader for the plan's `player` with the pool's team at `team_index`.
+    ///
+    /// # Errors
+    /// The pool has no such team, or [`SeatRows::open`] fails.
+    pub fn for_game(
+        encoder: &RowEncoder,
+        player: Player,
+        team_index: usize,
+    ) -> Result<Self, EncodeError> {
+        Self::open(encoder, player.wire(), encoder.team(team_index)?)
+    }
+
+    /// Take the lines of `lines` past those already fed: each goes through the validator, then to the reducer.
+    ///
+    /// # Errors
+    /// The channel shrank, the validator refused a line, or the reducer did.
+    pub fn sync(&mut self, lines: &[String]) -> Result<(), EncodeError> {
+        if lines.len() < self.fed {
+            return Err(EncodeError::Reader(
+                "the channel is shorter than it was".into(),
+            ));
+        }
+        for (at, line) in lines.iter().enumerate().skip(self.fed) {
+            self.channel.push(line).map_err(EncodeError::Channel)?;
+            feed_line(&mut self.reducer, &self.player, at, line)
+                .map_err(|record| EncodeError::Reader(record.jcs))?;
+            if line.starts_with(REQUEST) {
+                self.last = Some(line.clone());
+            }
+            self.fed = at + 1;
+        }
+        Ok(())
+    }
+
+    /// The number of lines taken.
+    #[must_use]
+    pub const fn fed(&self) -> usize {
+        self.fed
+    }
+
+    /// The kind of the last request: `preview` or `battle`.
+    ///
+    /// # Errors
+    /// There is none, or it is a wait request.
+    pub fn kind(&self) -> Result<&'static str, EncodeError> {
+        let raw = self
+            .last
+            .as_deref()
+            .ok_or(EncodeError::Request("the channel holds no request"))?;
+        areneon_observe::encoder_driver::decision_kind(raw)
+            .ok_or(EncodeError::Request("the last request is a wait"))
+    }
+
+    /// Encode the query the channel makes, with `candidates`, into `arena` at row `ordinal` and candidate `offset`.
+    ///
+    /// # Errors
+    /// The request is unreadable, the arena is too small, the encoder refuses or the digest does not exist.
+    pub fn encode(
+        &self,
+        encoder: &RowEncoder,
+        kind: &str,
+        candidates: &[EncCandidate<'_>],
+        arena: &mut RowArena,
+        ordinal: usize,
+        offset: usize,
+    ) -> Result<Encoded, EncodeError> {
+        let text = self
+            .last
+            .as_deref()
+            .and_then(|raw| raw.strip_prefix(REQUEST))
+            .ok_or(EncodeError::Request("the channel holds no request"))?;
+        let body: Value = serde_json::from_str(text)
+            .map_err(|_| EncodeError::Request("the request is not JSON"))?;
+        let (idents, moves, targets) = request_parts(&body).ok_or(EncodeError::Request(
+            "the request has a shape the encoder cannot read",
+        ))?;
+        let move_slices: Vec<&[&str]> = moves.iter().map(Vec::as_slice).collect();
+        let target_slices: Vec<&[Option<&str>]> = targets.iter().map(Vec::as_slice).collect();
+        let request = EncRequest {
+            idents: &idents,
+            moves: &move_slices,
+            targets: &target_slices,
+        };
+        let (state, sides) = self.reducer.view();
+        let input = Input {
+            state,
+            sides,
+            request: Some(&request),
+            kind,
+            candidates,
+            features_sent: false,
+            features: None,
+            sheet_sent: false,
+            value_only: false,
+            history: self.reducer.history(),
+        };
+        let shape = {
+            let slices = arena.slices(ordinal, offset, candidates.len())?;
+            let mut out = Out {
+                mon_cat: slices.mon_cat,
+                mon_num: slices.mon_num,
+                field_cat: slices.field_cat,
+                field_num: slices.field_num,
+                cand_cat: slices.cand_cat,
+                cand_tok: slices.cand_tok,
+                team_tok: slices.team_tok,
+                pending: slices.pending,
+                cand_num: &mut [],
+                thr_idx: &mut [],
+                thr_cat: &mut [],
+                thr_num: &mut [],
+                foe_idx: &mut [],
+                foe_cat: &mut [],
+                foe_num: &mut [],
+            };
+            encoder
+                .encoder
+                .encode(&input, &mut out)
+                .map_err(|fail| EncodeError::Encoder(format!("{fail:?}")))?
+        };
+        let row = RowRef {
+            ordinal,
+            offset,
+            candidates: shape.candidates,
+            mon_rows: shape.rows,
+            n_own: shape.n_own,
+            preview: shape.preview,
+        };
+        Ok(Encoded {
+            digest: arena.digest(&row)?,
+            row,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn table() -> Value {
+        json!({
+            "types": [
+                {"id": "a", "damage_taken": [0, 1]},
+                {"id": "b", "damage_taken": [2, 3]}
+            ],
+            "species": [{"types": ["a", "b"]}, {"types": ["a"]}],
+            "moves": [
+                {"pp": 10, "type": "a", "category": "Status"},
+                {"pp": 5, "type": "b", "category": "Physical"}
+            ]
+        })
+    }
+
+    #[test]
+    fn the_tables_are_read_aligned_with_the_export() {
+        let found = Tables::load(&table()).unwrap();
+        assert_eq!(found.base_pp, [10, 5]);
+        assert_eq!(found.damage_taken, [vec![0, 1], vec![2, 3]]);
+        assert_eq!(found.species_types, [vec![0, 1], vec![0]]);
+        assert_eq!(found.move_type, [0, 1]);
+        assert_eq!(found.move_status, [true, false]);
+    }
+
+    #[test]
+    fn a_table_of_another_shape_is_a_typed_error_that_names_the_field() {
+        type Change = fn(&mut Value);
+        let breaks: [(&str, Change); 10] = [
+            ("types is not a list", |t| {
+                t["types"] = json!(3);
+            }),
+            ("id is not text", |t| {
+                t["types"][0]["id"] = json!(3);
+            }),
+            ("damage_taken is not a list", |t| {
+                t["types"][0]["damage_taken"] = json!("x");
+            }),
+            ("a code", |t| {
+                t["types"][0]["damage_taken"] = json!(["x"]);
+            }),
+            ("types is not a list", |t| {
+                t["species"][0]["types"] = json!(3);
+            }),
+            ("a type", |t| {
+                t["species"][0]["types"] = json!([3]);
+            }),
+            ("\"c\" is not a type", |t| {
+                t["species"][0]["types"] = json!(["c"]);
+            }),
+            ("a move pp", |t| {
+                t["moves"][0]["pp"] = json!("x");
+            }),
+            ("\"c\" is not a type", |t| {
+                t["moves"][0]["type"] = json!("c");
+            }),
+            ("category is not text", |t| {
+                t["moves"][0]["category"] = json!(3);
+            }),
+        ];
+        for (named, change) in breaks {
+            let mut broken = table();
+            change(&mut broken);
+            let error = Tables::load(&broken).unwrap_err();
+            assert!(
+                matches!(&error, EncodeError::Data(why) if why.contains(named)),
+                "{named}: {error:?}"
+            );
+        }
+        let mut no_list = table();
+        no_list["moves"] = json!(null);
+        assert!(Tables::load(&no_list).is_err());
+    }
+
+    #[test]
+    fn a_request_the_encoder_cannot_read_has_no_parts() {
+        let body = json!({"side": {"pokemon": [{"ident": "p1: A"}]}, "active": [
+            {"moves": [{"id": "tackle", "target": "normal"}, {"id": "growl"}]}
+        ]});
+        let (idents, moves, targets) = request_parts(&body).unwrap();
+        assert_eq!(idents, ["p1: A"]);
+        assert_eq!(moves, [["tackle", "growl"]]);
+        assert_eq!(targets, [[Some("normal"), None]]);
+        assert!(request_parts(&json!({})).is_none());
+        assert!(request_parts(&json!({"side": {"pokemon": [{}]}})).is_none());
+        assert!(request_parts(&json!({"side": {}, "active": 3})).is_none());
+        assert!(request_parts(&json!({"side": {}, "active": [{"moves": 3}]})).is_none());
+        assert!(request_parts(&json!({"side": {}, "active": [{"moves": [{}]}]})).is_none());
+        let bare = json!({"side": {}});
+        let none = request_parts(&bare).unwrap();
+        assert!(none.0.is_empty() && none.1.is_empty());
+    }
+}
