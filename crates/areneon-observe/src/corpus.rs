@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use areneon_observe_core::View;
 use sha2::{Digest, Sha256};
@@ -209,6 +209,95 @@ pub fn list(root: &Path) -> Result<Vec<CorpusFile>, CorpusError> {
     Ok(out)
 }
 
+/// Where the regression recipes of ADR-033 section 3 live: one `<seed>.json` per fresh battle that once failed a comparison.
+pub const REGRESSIONS_DIR: &str = "fixtures/native-observation/regressions";
+
+/// The sorted names of the `.json` files of a directory.
+fn json_names(dir: &Path) -> Result<Vec<String>, CorpusError> {
+    let entries =
+        fs::read_dir(dir).map_err(|e| CorpusError::Io(format!("{}: {e}", dir.display())))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| CorpusError::Io(e.to_string()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if Path::new(&name).extension().is_some_and(|e| e == "json") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The recipe files of the regression corpus (none when the directory does not exist yet), with their SHA-256.
+///
+/// The recipes are replayed by the fresh-battle script, not read by a reference, so they are listed for the release
+/// identity only: the corpus file names every one.
+///
+/// # Errors
+/// [`CorpusError::Io`] when the directory exists and cannot be read.
+pub fn regressions(root: &Path) -> Result<Vec<CorpusFile>, CorpusError> {
+    let dir = root.join(REGRESSIONS_DIR);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for name in json_names(&dir)? {
+        let path = format!("{REGRESSIONS_DIR}/{name}");
+        let sha256 = file_sha256(&root.join(&path))?;
+        out.push(CorpusFile {
+            corpus: "regressions",
+            kind: Kind::Channels,
+            path,
+            sha256,
+        });
+    }
+    Ok(out)
+}
+
+/// The battle files of a directory inside the repository (the fresh battles of a sweep), as the corpus `fresh`.
+///
+/// `relative` is a path below `root` with no `..` and no root of its own, so a job's `file` stays inside the repository.
+///
+/// # Errors
+/// [`CorpusError::Io`] for a path that is not below the root or a directory that cannot be read, and
+/// [`CorpusError::Empty`] for a directory with no `.json` file: a sweep of nothing never passes.
+pub fn list_dir(root: &Path, relative: &str) -> Result<Vec<CorpusFile>, CorpusError> {
+    let mut parts: Vec<String> = Vec::new();
+    for component in Path::new(relative).components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => {
+                return Err(CorpusError::Io(
+                    "a fresh directory is a path below the repository root".to_owned(),
+                ));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err(CorpusError::Io(
+            "a fresh directory is a path below the repository root".to_owned(),
+        ));
+    }
+    let relative = parts.join("/");
+    let names = json_names(&root.join(&relative))?;
+    if names.is_empty() {
+        return Err(CorpusError::Empty("fresh"));
+    }
+    let mut out = Vec::new();
+    for name in names {
+        let path = format!("{relative}/{name}");
+        let sha256 = file_sha256(&root.join(&path))?;
+        out.push(CorpusFile {
+            corpus: "fresh",
+            kind: Kind::Channels,
+            path,
+            sha256,
+        });
+    }
+    Ok(out)
+}
+
 /// The jobs of `files` for `views`, at most `per_corpus` files of each corpus (all when None).
 #[must_use]
 pub fn jobs(files: &[CorpusFile], views: &[View], per_corpus: Option<usize>) -> Vec<Job> {
@@ -365,6 +454,69 @@ mod tests {
                 .to_string()
                 .starts_with("corpus: ")
         );
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_fresh_directory_is_listed_sorted_and_must_be_inside_the_repository() {
+        let scratch = root().join(format!("target/observe-fresh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        let relative = format!("target/observe-fresh-{}", std::process::id());
+        assert!(matches!(
+            list_dir(&root(), &relative),
+            Err(CorpusError::Io(_))
+        ));
+        fs::create_dir_all(&scratch).unwrap();
+        assert!(matches!(
+            list_dir(&root(), &relative),
+            Err(CorpusError::Empty("fresh"))
+        ));
+        fs::write(scratch.join("b2.json"), "{}").unwrap();
+        fs::write(scratch.join("b1.json"), "{}").unwrap();
+        fs::write(scratch.join("notes.txt"), "x").unwrap();
+        let files = list_dir(&root(), &format!("./{relative}/")).unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                format!("{relative}/b1.json").as_str(),
+                format!("{relative}/b2.json").as_str()
+            ]
+        );
+        assert!(
+            files
+                .iter()
+                .all(|f| f.corpus == "fresh" && f.sha256.len() == 64)
+        );
+        for bad in ["", "..", "../x", "/etc", "a/../b"] {
+            assert!(
+                matches!(list_dir(&root(), bad), Err(CorpusError::Io(_))),
+                "{bad}"
+            );
+        }
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn the_regression_recipes_are_listed_when_the_directory_exists() {
+        let scratch = std::env::temp_dir().join(format!("observe-regress-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        assert!(regressions(&scratch).unwrap().is_empty());
+        let dir = scratch.join(REGRESSIONS_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("seed-b.json"), "{}").unwrap();
+        fs::write(dir.join("seed-a.json"), "{}").unwrap();
+        fs::write(dir.join("README.md"), "x").unwrap();
+        let files = regressions(&scratch).unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "fixtures/native-observation/regressions/seed-a.json",
+                "fixtures/native-observation/regressions/seed-b.json"
+            ]
+        );
+        assert!(files.iter().all(|f| f.corpus == "regressions"));
         let _ = fs::remove_dir_all(&scratch);
     }
 
