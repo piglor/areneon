@@ -28,6 +28,32 @@ export interface DatasetRebind {
     ruleset_hash: Sha256;
     showdown_commit: string;
   };
+  /**
+   * The team vocabulary (ADR-013 section 2) the dataset was drawn from, bound across the pin bump. A dataset's manifest names the hash of the vocabulary of its generation pin; that hash carries the Showdown commit and the engine-data hash, so it moves with the pin. The verifier exports the vocabulary under both pins and proves they differ only in those engine-bound fields (`differing_fields`): the roster, abilities, move pools, natures, items, required items and rule values are all equal, which `unchanged_hash` (the RFC 8785 SHA-256 of the vocabulary without the engine-bound fields) records. The reader accepts the old vocabulary hash only through an approved record that names both hashes and whose unchanged_hash is the one of the vocabulary it is given.
+   */
+  vocabulary: {
+    /**
+     * The vocabulary hash the dataset's manifest names (the vocabulary of the old pin).
+     */
+    old_hash: string;
+    /**
+     * The vocabulary hash of the pin the dataset is read under.
+     */
+    new_hash: string;
+    old_engine_data_hash: Sha256;
+    new_engine_data_hash: Sha256;
+    /**
+     * The vocabulary fields that differ between the pins, sorted: only engine-bound ones, and always the Showdown commit.
+     *
+     * @minItems 1
+     * @maxItems 2
+     */
+    differing_fields: ["engine_data_hash" | "showdown_commit", ...("engine_data_hash" | "showdown_commit")[]];
+    /**
+     * SHA-256 of the RFC 8785 JCS bytes of the vocabulary without showdown_commit and engine_data_hash: equal under both pins.
+     */
+    unchanged_hash: string;
+  };
   verification: {
     /**
      * One entry per split read. Every count but `differing` is out of `teams`.

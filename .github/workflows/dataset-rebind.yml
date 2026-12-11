@@ -20,6 +20,9 @@ on:
       - packages/team-dataset/scripts/verify-dataset-rebind.ts
       - packages/team-dataset/src/dataset-rebind.ts
       - packages/team-dataset/src/dataset-rebind-verify.ts
+      - packages/team-dataset/src/dataset-reader.ts
+      - packages/team-dataset/src/dataset-hash.ts
+      - packages/team-dataset/scripts/dataset-hash.ts
       - config/identity/dataset-rebind-*.json
   workflow_dispatch:
     inputs:
@@ -159,6 +162,27 @@ jobs:
             [[ -e "$committed" ]] || continue
             node packages/team-dataset/scripts/verify-dataset-rebind.ts check --record rebind-out/record.json --committed "$committed" | tee -a rebind-out/summary.txt
           done
+      - name: end to end, the real dataset read at the new pin through this run's record (approved in a temporary directory only)
+        env:
+          DIR: ${{ steps.data.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The record of this run, approved with a placeholder in a temp directory the reader is pointed at. That is a test seam, not
+          # the owner's approval: the committed record stays unapproved and this directory is never committed or uploaded.
+          approved="$RUNNER_TEMP/rebind-approved"
+          node packages/team-dataset/scripts/verify-dataset-rebind.ts approve-for-test --record rebind-out/record.json --out-dir "$approved"
+          # Every team, the manifest and every identity it binds (vocabulary, config, label set, reference pool) are read by the pinned
+          # engine: the output must be exactly the dataset hash.
+          got=$(node packages/team-dataset/scripts/dataset-hash.ts --dir "$DIR" --format "$FORMAT_ID" --rebind-dir "$approved")
+          echo "e2e dataset-hash at the new pin: $got" | tee rebind-out/e2e.txt
+          [[ "$got" == "$DATASET_HASH" ]] || { echo "the dataset read at the new pin is not the dataset hash $DATASET_HASH" >&2; exit 1; }
+          # Negative: without the record (the committed one is unapproved) the same read refuses.
+          if node packages/team-dataset/scripts/dataset-hash.ts --dir "$DIR" --format "$FORMAT_ID" --rebind-dir "$RUNNER_TEMP/no-records" 2> rebind-out/e2e-refused.txt; then
+            echo "the read without an approved record must refuse" >&2
+            exit 1
+          fi
+          cat rebind-out/e2e-refused.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dataset-rebind-${{ steps.ref.outputs.sha }}

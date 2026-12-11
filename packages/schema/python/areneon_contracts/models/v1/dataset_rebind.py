@@ -80,6 +80,37 @@ class NewVersionManifest(BaseModel):
     showdown_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
 
 
+class Vocabulary(BaseModel):
+    """
+    The team vocabulary (ADR-013 section 2) the dataset was drawn from, bound across the pin bump. A dataset's manifest names the hash of the vocabulary of its generation pin; that hash carries the Showdown commit and the engine-data hash, so it moves with the pin. The verifier exports the vocabulary under both pins and proves they differ only in those engine-bound fields (`differing_fields`): the roster, abilities, move pools, natures, items, required items and rule values are all equal, which `unchanged_hash` (the RFC 8785 SHA-256 of the vocabulary without the engine-bound fields) records. The reader accepts the old vocabulary hash only through an approved record that names both hashes and whose unchanged_hash is the one of the vocabulary it is given.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    old_hash: Sha256
+    """
+    The vocabulary hash the dataset's manifest names (the vocabulary of the old pin).
+    """
+    new_hash: Sha256
+    """
+    The vocabulary hash of the pin the dataset is read under.
+    """
+    old_engine_data_hash: Sha256
+    new_engine_data_hash: Sha256
+    differing_fields: Annotated[
+        list[Literal["engine_data_hash", "showdown_commit"]],
+        Field(max_length=2, min_length=1),
+    ]
+    """
+    The vocabulary fields that differ between the pins, sorted: only engine-bound ones, and always the Showdown commit.
+    """
+    unchanged_hash: Sha256
+    """
+    SHA-256 of the RFC 8785 JCS bytes of the vocabulary without showdown_commit and engine_data_hash: equal under both pins.
+    """
+
+
 class Verification(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -122,6 +153,10 @@ class DatasetRebind(BaseModel):
     dataset_hash: Sha256
     old_version_manifest: OldVersionManifest
     new_version_manifest: NewVersionManifest
+    vocabulary: Vocabulary
+    """
+    The team vocabulary (ADR-013 section 2) the dataset was drawn from, bound across the pin bump. A dataset's manifest names the hash of the vocabulary of its generation pin; that hash carries the Showdown commit and the engine-data hash, so it moves with the pin. The verifier exports the vocabulary under both pins and proves they differ only in those engine-bound fields (`differing_fields`): the roster, abilities, move pools, natures, items, required items and rule values are all equal, which `unchanged_hash` (the RFC 8785 SHA-256 of the vocabulary without the engine-bound fields) records. The reader accepts the old vocabulary hash only through an approved record that names both hashes and whose unchanged_hash is the one of the vocabulary it is given.
+    """
     verification: Verification
     approval: Approval | MISSING = MISSING
     """

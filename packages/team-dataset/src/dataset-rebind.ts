@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatasetRebind } from "@areneon/schema/types/v1/dataset-rebind.ts";
-import { jcs, type VersionManifest } from "@areneon/showdown-bridge";
+import { jcs, type TeamVocabulary, teamVocabularyHash, type VersionManifest } from "@areneon/showdown-bridge";
 
 export class DatasetRebindError extends Error {
   override name = "DatasetRebindError";
@@ -42,6 +42,20 @@ export function rebindSha256(record: object): string {
   return createHash("sha256").update(jcs(content as never), "utf8").digest("hex");
 }
 
+/** The vocabulary fields that name the engine: the only ones that may differ between two pins' vocabularies. */
+export const ENGINE_BOUND_FIELDS = ["engine_data_hash", "showdown_commit"] as const;
+export type VocabularyBinding = DatasetRebind["vocabulary"];
+
+/** SHA-256 of the vocabulary's JCS bytes without its engine-bound fields: what two pins' vocabularies share. */
+export function vocabularyUnchangedHash(vocabulary: TeamVocabulary): string {
+  const { engine_data_hash: _e, showdown_commit: _c, ...rest } = vocabulary;
+  return createHash("sha256").update(jcs(rest as never), "utf8").digest("hex");
+}
+
+/** Whether `binding` names a manifest's vocabulary hash (`old`) and the vocabulary the reader was given (`given`). */
+export const bindsVocabulary = (binding: VocabularyBinding, old: string, given: TeamVocabulary): boolean =>
+  binding.old_hash === old && binding.new_hash === teamVocabularyHash(given) && binding.unchanged_hash === vocabularyUnchangedHash(given) && binding.new_engine_data_hash === given.engine_data_hash;
+
 const HEX = /^[0-9a-f]{64}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -57,13 +71,22 @@ function manifestOf(value: unknown, what: string): VersionManifest {
 /** The structure of a record, fail closed: closed objects, integers and strings only. The approval is read apart. */
 export function readDatasetRebind(value: unknown): DatasetRebind {
   if (!isObject(value)) return bad("the rebind record is not an object");
-  const allowed = ["schema_version", "format_id", "dataset_id", "dataset_hash", "old_version_manifest", "new_version_manifest", "verification", "approval"];
+  const allowed = ["schema_version", "format_id", "dataset_id", "dataset_hash", "old_version_manifest", "new_version_manifest", "vocabulary", "verification", "approval"];
   for (const key of Object.keys(value)) if (!allowed.includes(key)) bad(`the rebind record has an unknown field ${key}`);
   if (value.schema_version !== 1) bad("the rebind record is not schema version 1");
   if (typeof value.format_id !== "string" || typeof value.dataset_id !== "string") bad("the rebind record names no format or dataset");
   if (typeof value.dataset_hash !== "string" || !HEX.test(value.dataset_hash)) bad("the rebind record's dataset_hash is not a SHA-256");
   manifestOf(value.old_version_manifest, "old_version_manifest");
   manifestOf(value.new_version_manifest, "new_version_manifest");
+  const b = value.vocabulary;
+  const names = ["old_hash", "new_hash", "old_engine_data_hash", "new_engine_data_hash", "differing_fields", "unchanged_hash"];
+  if (!isObject(b) || Object.keys(b).sort().join() !== [...names].sort().join()) bad("the rebind record's vocabulary binding is malformed");
+  const binding = b as Record<string, unknown>;
+  for (const key of names.filter((k) => k !== "differing_fields")) if (typeof binding[key] !== "string" || !HEX.test(binding[key] as string)) bad(`the vocabulary binding's ${key} is not a SHA-256`);
+  const fields = binding.differing_fields;
+  if (!Array.isArray(fields) || fields.length < 1 || fields.length > 2 || fields.join() !== [...new Set(fields)].sort().join() || !fields.every((f) => (ENGINE_BOUND_FIELDS as readonly unknown[]).includes(f))) {
+    bad("the vocabulary binding's differing_fields are not engine-bound fields");
+  }
   const v = value.verification;
   if (!isObject(v) || !Array.isArray(v.splits) || !Array.isArray(v.differences) || !isObject(v.negative_control) || typeof v.digest !== "string" || !HEX.test(v.digest)) {
     return bad("the rebind record's verification is malformed");
@@ -117,6 +140,7 @@ export function approvedRebinds(dir: string, old: VersionManifest, current: Vers
       const { showdown_commit: oldCommit, ...oldRest } = record.old_version_manifest;
       const { showdown_commit: newCommit, ...newRest } = record.new_version_manifest;
       if (oldCommit === newCommit || jcs(oldRest as never) !== jcs(newRest as never)) bad("the rebind record's manifests differ in more than the Showdown commit");
+      if (record.vocabulary.old_hash === record.vocabulary.new_hash || !record.vocabulary.differing_fields.includes("showdown_commit")) bad("the rebind record's vocabulary binding does not move with the pin");
       if (!claimsComplete(record)) bad("the rebind record does not claim a complete verification");
       if (!declaredDifferences(record)) bad("the rebind record does not declare every differing team");
       records.push(record);

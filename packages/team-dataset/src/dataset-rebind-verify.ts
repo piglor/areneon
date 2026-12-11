@@ -15,6 +15,7 @@ import {
   canonicalTeamHash,
   type Engine,
   exportPaste,
+  exportTeamVocabulary,
   importPaste,
   jcs,
   type PokemonSet,
@@ -25,12 +26,14 @@ import {
   type TeamLabelSet,
   type TeamRecord,
   teamHash,
+  type TeamVocabulary,
+  teamVocabularyHash,
   validateTeam,
   type VersionManifest,
 } from "@areneon/showdown-bridge";
 import { eachLine, recordsFile } from "./dataset-io.ts";
 import { MANIFEST_FILE, teamsFile } from "./dataset-reader.ts";
-import { type DatasetRebind, DatasetRebindError, REBIND_SPLITS, type RebindSplit, type SplitCounts } from "./dataset-rebind.ts";
+import { type DatasetRebind, DatasetRebindError, ENGINE_BOUND_FIELDS, REBIND_SPLITS, type RebindSplit, type SplitCounts, vocabularyUnchangedHash } from "./dataset-rebind.ts";
 import { labelTeam } from "./labeller.ts";
 
 const bad = (message: string): never => {
@@ -72,6 +75,10 @@ export interface PinFacts {
   dataset_manifest: VersionManifest;
   dataset_id: string;
   dataset_hash: string;
+  /** The vocabulary hash the dataset's manifest names. */
+  dataset_vocabulary_hash: string;
+  /** The vocabulary this engine exports for the format. */
+  vocabulary: TeamVocabulary;
   splits: Partial<Record<RebindSplit, TeamFact[]>>;
   negative_control: NegativeControl;
 }
@@ -153,7 +160,7 @@ function splitFile(dir: string, split: RebindSplit, generated: boolean): string 
 /** Re-read every team of the dataset in `dir` under `engine`. */
 export function collectPinFacts(engine: Engine, dir: string, formatId: string, labelSet: TeamLabelSet): PinFacts {
   const format = resolveFormat(engine, formatId);
-  const manifest = JSON.parse(readFileSync(join(dir, MANIFEST_FILE), "utf8")) as { dataset_id: string; generator: { manifest: VersionManifest } };
+  const manifest = JSON.parse(readFileSync(join(dir, MANIFEST_FILE), "utf8")) as { dataset_id: string; generator: { manifest: VersionManifest; vocabulary_hash: string } };
   const generated = existsSync(join(dir, recordsFile("dev")));
   const splits: PinFacts["splits"] = {};
   let sample: string | undefined;
@@ -176,6 +183,8 @@ export function collectPinFacts(engine: Engine, dir: string, formatId: string, l
     dataset_manifest: manifest.generator.manifest,
     dataset_id: manifest.dataset_id,
     dataset_hash,
+    dataset_vocabulary_hash: manifest.generator.vocabulary_hash,
+    vocabulary: exportTeamVocabulary(engine, formatId),
     splits,
     negative_control: negativeControl(engine, format, labelSet, sample as string),
   };
@@ -188,6 +197,31 @@ export interface CompareOptions {
   declareDifferences?: boolean;
   /** The dataset hash the caller expects (the release's). */
   datasetHash?: string;
+}
+
+/**
+ * The vocabulary binding: the dataset was drawn from the old pin's vocabulary (its manifest names that hash), and the two
+ * pins' vocabularies differ only in the engine-bound fields. A changed roster entry, move pool, item, nature or rule value
+ * refuses: such a dataset is not the same dataset under the new pin.
+ */
+export function compareVocabularies(old: PinFacts, next: PinFacts): DatasetRebind["vocabulary"] {
+  const [a, b] = [old.vocabulary, next.vocabulary];
+  if (teamVocabularyHash(a) !== old.dataset_vocabulary_hash) bad("the old pin's vocabulary is not the one the dataset's manifest names");
+  if (a.showdown_commit !== old.pin || b.showdown_commit !== next.pin) bad("a pin's vocabulary names another commit than its engine");
+  if (next.dataset_vocabulary_hash !== old.dataset_vocabulary_hash) bad("the two pins read different dataset manifests");
+  const bound = new Set<string>(ENGINE_BOUND_FIELDS);
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+  const differing = keys.filter((k) => jcs(((a as never)[k] ?? null) as never) !== jcs(((b as never)[k] ?? null) as never));
+  const beyond = differing.filter((k) => !bound.has(k));
+  if (beyond.length > 0) bad(`the two pins' vocabularies differ in more than the engine-bound fields: ${beyond.join(", ")}`);
+  return {
+    old_hash: teamVocabularyHash(a),
+    new_hash: teamVocabularyHash(b),
+    old_engine_data_hash: a.engine_data_hash,
+    new_engine_data_hash: b.engine_data_hash,
+    differing_fields: differing as DatasetRebind["vocabulary"]["differing_fields"],
+    unchanged_hash: vocabularyUnchangedHash(a),
+  };
 }
 
 /**
@@ -204,6 +238,7 @@ export function compareFacts(old: PinFacts, next: PinFacts, options: CompareOpti
   const { showdown_commit: _a, ...oldRest } = old.format_manifest;
   const { showdown_commit: _b, ...newRest } = next.format_manifest;
   if (jcs(oldRest as never) !== jcs(newRest as never)) bad("the two pins differ in more than the Showdown commit (format, ruleset or format rules)");
+  const vocabulary = compareVocabularies(old, next);
   for (const [name, control] of [["old", old.negative_control], ["new", next.negative_control]] as const) {
     if (control.tampered < 1 || control.illegal < 1 || control.tampered_caught !== control.tampered || control.illegal_caught !== control.illegal) {
       bad(`the negative control is not fully caught under the ${name} pin`);
@@ -260,6 +295,7 @@ export function compareFacts(old: PinFacts, next: PinFacts, options: CompareOpti
     dataset_hash: next.dataset_hash,
     old_version_manifest: old.format_manifest,
     new_version_manifest: next.format_manifest,
+    vocabulary,
     verification: { splits: [first, ...others], differences, negative_control: next.negative_control, digest },
   };
 }

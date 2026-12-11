@@ -43,7 +43,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
 import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
-import { approvedRebinds, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
+import { approvedRebinds, bindsVocabulary, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
 import { checkRecord } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
@@ -223,7 +223,13 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
     if (found.records.length === 0) bad(`the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record binds it (${found.reasons.join("; ")})`);
     candidates = found.records;
   }
-  if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) bad("vocabulary_hash is not the hash of the given vocabulary");
+  if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) {
+    // The vocabulary hash carries the Showdown commit and the engine-data hash, so a dataset of another pin names another one.
+    // It is accepted only through an approved record that names both hashes and proves the two vocabularies differ only there.
+    const vocabulary = manifest.generator.vocabulary_hash;
+    candidates = candidates.filter((c) => bindsVocabulary(c.vocabulary, vocabulary, context.vocabulary));
+    if (candidates.length === 0) bad(other ? "vocabulary_hash is not the hash of the given vocabulary, and no approved rebind record names both vocabulary hashes" : "vocabulary_hash is not the hash of the given vocabulary");
+  }
   const referenceHashes = context.referenceHashes ?? readReferenceHashes(dir);
   if (manifest.reference_pool_hash !== referencePoolHash(sortedUnique([...referenceHashes]))) bad("reference_pool_hash is not the hash of the given reference hashes");
   const references = new Set(referenceHashes);

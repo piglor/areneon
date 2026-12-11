@@ -1,13 +1,15 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordHash } from "@areneon/showdown-bridge";
+import { recordHash, teamVocabularyHash } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { collectPinFacts, compareFacts, type PinFacts, rebindFileName, teamFact } from "../src/dataset-rebind-verify.ts";
 import { approvedRebinds, REBIND_DIR, REBIND_FILE, type DatasetRebind, DatasetRebindError, readDatasetRebind, rebindSha256 } from "../src/dataset-rebind.ts";
+import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { datasetHash, DatasetReadError, HASHES_FILE, MANIFEST_FILE, readDataset, type VerifiedDataset } from "../src/dataset-reader.ts";
 import { DATASETS_DIR, loadFixtureInputs } from "../src/fixtures.ts";
 import { engine, FORMAT, format, labelSet } from "./support.ts";
+import { vocabularyUnchangedHash } from "../src/dataset-rebind.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -18,6 +20,8 @@ const scratch = mkdtempSync(join(tmpdir(), "dataset-rebind-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const oldManifest = { ...format.manifest, showdown_commit: OLD };
+/** The vocabulary of the old pin: the pin's own, with the two fields that name the engine moved. */
+const oldVocabulary = { ...inputs.vocabulary, showdown_commit: OLD, engine_data_hash: "a".repeat(64) };
 const json = (path: string): Json => JSON.parse(readFileSync(path, "utf8"));
 
 let n = 0;
@@ -27,6 +31,7 @@ const generatedUnderOld = ((): string => {
   cpSync(SOURCE, dir, { recursive: true });
   const manifest = json(join(dir, MANIFEST_FILE));
   manifest.generator.manifest = oldManifest;
+  manifest.generator.vocabulary_hash = teamVocabularyHash(oldVocabulary);
   writeFileSync(join(dir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
   const hashes = json(join(dir, HASHES_FILE));
   hashes.manifest_hash = recordHash(json(join(dir, MANIFEST_FILE)));
@@ -36,9 +41,11 @@ const generatedUnderOld = ((): string => {
 const verified = readDataset(SOURCE, inputs);
 const OLD_DATASET_HASH = datasetHash({ ...verified, manifest: json(join(generatedUnderOld, MANIFEST_FILE)) } as VerifiedDataset);
 
+// The facts under the pinned engine, collected once (the vocabulary export is the slow part); each caller gets copies.
+const collected = collectPinFacts(engine, generatedUnderOld, FORMAT, labelSet);
 const pins = (): { old: PinFacts; next: PinFacts } => {
-  const next = collectPinFacts(engine, generatedUnderOld, FORMAT, labelSet);
-  const old: PinFacts = { ...structuredClone(next), pin: OLD, format_manifest: oldManifest };
+  const next = structuredClone(collected);
+  const old: PinFacts = { ...structuredClone(collected), pin: OLD, format_manifest: oldManifest, vocabulary: structuredClone(oldVocabulary) };
   return { old, next };
 };
 const body = (): DatasetRebind => {
@@ -78,6 +85,34 @@ describe("the reader gate", () => {
     expect(record.dataset_hash).toBe(OLD_DATASET_HASH);
     const dataset = readDataset(generatedUnderOld, { ...inputs, rebindDir: dirWith(approved(record)) });
     expect(datasetHash(dataset)).toBe(OLD_DATASET_HASH);
+  });
+
+  it("reads a dataset generated under another pin end to end: its manifest names the old vocabulary hash, the record binds it", () => {
+    const record = approved(body());
+    expect(json(join(generatedUnderOld, MANIFEST_FILE)).generator.vocabulary_hash).toBe(record.vocabulary.old_hash);
+    expect(record.vocabulary.old_hash).not.toBe(teamVocabularyHash(inputs.vocabulary));
+    expect(record.vocabulary).toMatchObject({ new_hash: teamVocabularyHash(inputs.vocabulary), unchanged_hash: vocabularyUnchangedHash(inputs.vocabulary), differing_fields: ["engine_data_hash", "showdown_commit"] });
+    // The record without the vocabulary binding would leave the old hash unnamed: every field of it is needed.
+    for (const field of ["old_hash", "new_hash", "unchanged_hash", "new_engine_data_hash"] as const) {
+      const other = approved(record, (r) => (r.vocabulary[field] = "9".repeat(64)));
+      expect(read(dirWith(other))).toMatch(/vocabulary_hash is not the hash of the given vocabulary, and no approved rebind record names both vocabulary hashes/);
+    }
+    expect(datasetHash(readDataset(generatedUnderOld, { ...inputs, rebindDir: dirWith(record) }))).toBe(OLD_DATASET_HASH);
+  });
+
+  it("hashes it through the CLI's path (verifiedDatasetHash) with the approved record's directory, and not without", () => {
+    expect(verifiedDatasetHash(engine, generatedUnderOld, FORMAT, dirWith(approved(body())))).toBe(OLD_DATASET_HASH);
+    expect(() => verifiedDatasetHash(engine, generatedUnderOld, FORMAT, dirWith(body()))).toThrow(/carries no approval/);
+    expect(verifiedDatasetHash(engine, SOURCE, FORMAT)).toBe(datasetHash(verified));
+  });
+
+  it("refuses a vocabulary hash that differs without any rebind at the pin's own manifest", () => {
+    const dir = join(scratch, `own${n++}`);
+    cpSync(SOURCE, dir, { recursive: true });
+    const manifest = json(join(dir, MANIFEST_FILE));
+    manifest.generator.vocabulary_hash = "9".repeat(64);
+    writeFileSync(join(dir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
+    expect(read(dirWith(approved(body())), dir)).toMatch(/^[^,]*vocabulary_hash is not the hash of the given vocabulary$/);
   });
 
   it("still accepts a dataset of the pin's own manifest without any record", () => {
@@ -124,6 +159,13 @@ describe("the reader gate", () => {
     expect(approvedRebinds(dirWith(rules), rules.old_version_manifest, rules.new_version_manifest).reasons.join()).toMatch(/more than the Showdown commit/);
     const same = approved(body(), (r) => (r.old_version_manifest = structuredClone(r.new_version_manifest)));
     expect(approvedRebinds(dirWith(same), same.old_version_manifest, same.new_version_manifest).reasons.join()).toMatch(/more than the Showdown commit/);
+  });
+
+  it("refuses a record whose vocabulary binding does not move with the pin", () => {
+    const same = approved(body(), (r) => (r.vocabulary.new_hash = r.vocabulary.old_hash));
+    expect(read(dirWith(same))).toMatch(/vocabulary binding does not move with the pin/);
+    const engineOnly = approved(body(), (r) => (r.vocabulary.differing_fields = ["engine_data_hash"]));
+    expect(read(dirWith(engineOnly))).toMatch(/vocabulary binding does not move with the pin/);
   });
 
   it("refuses a record that claims less than a complete verification or other split sizes", () => {
@@ -175,6 +217,11 @@ describe("the record", () => {
     ["a manifest that is not an object", (r) => (r.old_version_manifest = 1), /old_version_manifest is not an object/],
     ["a manifest with another shape", (r) => delete r.new_version_manifest.regulation, /exactly the version manifest's fields/],
     ["a manifest field that is not text", (r) => (r.new_version_manifest.regulation = 1), /non-string field/],
+    ["a missing vocabulary binding", (r) => delete r.vocabulary, /vocabulary binding is malformed/],
+    ["a vocabulary binding with another shape", (r) => (r.vocabulary.note = "x"), /vocabulary binding is malformed/],
+    ["a vocabulary hash that is not one", (r) => (r.vocabulary.unchanged_hash = "abc"), /unchanged_hash is not a SHA-256/],
+    ["a vocabulary difference in the roster", (r) => (r.vocabulary.differing_fields = ["roster"]), /not engine-bound fields/],
+    ["no vocabulary difference", (r) => (r.vocabulary.differing_fields = []), /not engine-bound fields/],
     ["a malformed verification", (r) => delete r.verification.digest, /verification is malformed/],
     ["a split that is not one", (r) => (r.verification.splits[0].split = "test"), /split is malformed/],
     ["a fractional count", (r) => (r.verification.splits[0].teams = 1.5), /teams is not a count/],
@@ -204,6 +251,8 @@ describe("the committed records", () => {
     const record = readDatasetRebind(json(join(REBIND_DIR, file)));
     expect(file).toBe(rebindFileName(record));
     expect(record.verification.differences).toEqual([]);
+    expect(record.vocabulary.differing_fields).toEqual(["engine_data_hash", "showdown_commit"]);
+    expect(record.vocabulary.old_hash).not.toBe(record.vocabulary.new_hash);
     for (const s of record.verification.splits) {
       expect(s).toMatchObject({ round_trip: s.teams, valid: s.teams, team_hash: s.teams, canonical_team_hash: s.teams, labels: s.teams, record_set: s.teams, differing: 0 });
     }
@@ -278,6 +327,56 @@ describe("the verifier", () => {
     const differs = pins();
     differs.next.negative_control = { tampered: 3, tampered_caught: 3, illegal: 2, illegal_caught: 2 };
     expect(() => compareFacts(differs.old, differs.next)).toThrow(/control differs/);
+  });
+
+  it("proves the two vocabularies differ only in the engine-bound fields, and records both hashes", () => {
+    const { old, next } = pins();
+    const record = compareFacts(old, next);
+    expect(record.vocabulary).toEqual({
+      old_hash: teamVocabularyHash(oldVocabulary),
+      new_hash: teamVocabularyHash(next.vocabulary),
+      old_engine_data_hash: "a".repeat(64),
+      new_engine_data_hash: next.vocabulary.engine_data_hash,
+      differing_fields: ["engine_data_hash", "showdown_commit"],
+      unchanged_hash: vocabularyUnchangedHash(next.vocabulary),
+    });
+  });
+
+  it("refuses vocabularies that differ in more than the engine-bound fields (negative control: a changed roster entry)", () => {
+    const refuse = (change: (v: Json) => void): void => {
+      const { old, next } = pins();
+      change(old.vocabulary);
+      // The dataset was drawn from that (changed) vocabulary, so only the vocabulary comparison can refuse it.
+      old.dataset_vocabulary_hash = teamVocabularyHash(old.vocabulary);
+      next.dataset_vocabulary_hash = old.dataset_vocabulary_hash;
+      expect(() => compareFacts(old, next)).toThrow(/differ in more than the engine-bound fields: /);
+    };
+    refuse((v) => (v.roster[0].id = "zzzzzz"));
+    refuse((v) => v.roster[0].moves.push("zzzzzz"));
+    refuse((v) => (v.roster[0].abilities = ["zzzzzz"]));
+    refuse((v) => (v.roster[0].required_item = "zzzzzz"));
+    refuse((v) => v.items.push("zzzzzz"));
+    refuse((v) => v.natures.pop());
+    refuse((v) => (v.rules.ev_limit += 1));
+    refuse((v) => (v.mod = "other"));
+  });
+
+  it("refuses vocabulary facts that do not belong to the dataset or the pins", () => {
+    const run = (change: (p: { old: PinFacts; next: PinFacts }) => void): string => {
+      const p = pins();
+      change(p);
+      try {
+        compareFacts(p.old, p.next);
+      } catch (error) {
+        expect(error).toBeInstanceOf(DatasetRebindError);
+        return (error as Error).message;
+      }
+      return "";
+    };
+    expect(run((p) => (p.old.dataset_vocabulary_hash = "1".repeat(64)))).toMatch(/not the one the dataset's manifest names/);
+    expect(run((p) => (p.old.vocabulary.showdown_commit = "c".repeat(40)))).toMatch(/not the one the dataset's manifest names|another commit than its engine/);
+    expect(run((p) => (p.next.vocabulary.showdown_commit = "c".repeat(40)))).toMatch(/names another commit than its engine/);
+    expect(run((p) => (p.next.dataset_vocabulary_hash = "1".repeat(64)))).toMatch(/different dataset manifests/);
   });
 
   it("fails when the facts do not belong together", () => {

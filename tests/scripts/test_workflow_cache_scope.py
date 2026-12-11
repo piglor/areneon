@@ -140,6 +140,13 @@ def test_the_dataset_rebind_job_checks_the_release_before_it_trusts_it() -> None
     assert text.count("verify-dataset-rebind.ts facts") == 2
     assert "verify-dataset-rebind.ts compare" in text
     assert "--dataset-hash" in text
+    # After compare, the real dataset is read at the new pin through this run's record.
+    assert (
+        text.index("verify-dataset-rebind.ts compare")
+        < text.index("approve-for-test")
+        < text.index("dataset-hash.ts --dir")
+    )
+    assert "--rebind-dir" in text
 
 
 GUARD = {"name": "guard", "id": "ref", "run": "gh api repos/x/commits/$sha/branches-where-head"}
