@@ -1833,14 +1833,25 @@ mod tests {
         }
         let boxed: Box<dyn std::error::Error> = Box::new(RowsError::Data("d".to_owned()));
         assert!(boxed.to_string().contains('d'));
-        for code in ["reader_flagged", "reader_gap", "assumed_set", "probe_refused"] {
+        for code in [
+            "reader_flagged",
+            "reader_gap",
+            "assumed_set",
+            "probe_refused",
+        ] {
             let refusal = build_error(code);
             assert_eq!(refusal.class, "FeatureBuildError");
             assert!(!refusal.message.is_empty());
         }
-        assert_eq!(refusal_of(Stop::Probe).unwrap(), build_error("probe_refused"));
+        assert_eq!(
+            refusal_of(Stop::Probe).unwrap(),
+            build_error("probe_refused")
+        );
         assert_eq!(refusal_of(Stop::Gap).unwrap(), build_error("reader_gap"));
-        assert_eq!(refusal_of(Stop::Assumed).unwrap(), build_error("assumed_set"));
+        assert_eq!(
+            refusal_of(Stop::Assumed).unwrap(),
+            build_error("assumed_set")
+        );
         assert_eq!(
             refusal_of(damage_error("x")).unwrap(),
             refusal("DamageAwareError", "x")
@@ -1893,11 +1904,12 @@ mod tests {
 
     #[test]
     fn a_damage_answer_becomes_integers_or_the_probes_closed_reason() {
-        let computed = |ko: Value, rolls: Vec<i64>, hp: i64| {
-            json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": rolls, "hp_current": hp, "ko": ko}})
-        };
-        let counts = json!({"kind": "counts", "ohko_no_crit": 3, "ohko_crit": 4, "thko_no_crit": 5});
-        let got = damage_values(&computed(counts, vec![10; 16], 100)).ok().unwrap();
+        let computed = |ko: Value, rolls: Vec<i64>, hp: i64| json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": rolls, "hp_current": hp, "ko": ko}});
+        let counts =
+            json!({"kind": "counts", "ohko_no_crit": 3, "ohko_crit": 4, "thko_no_crit": 5});
+        let got = damage_values(&computed(counts, vec![10; 16], 100))
+            .ok()
+            .unwrap();
         assert_eq!(got["mean_ppm"], 100_000);
         assert_eq!(got["ohko_rolls"], 3);
         let got = damage_values(&computed(json!({"kind": "unsupported"}), vec![10; 16], 100))
@@ -1905,7 +1917,10 @@ mod tests {
             .unwrap();
         assert!(got["ohko_rolls"].is_null());
         let unsupported = json!({"kind": "unsupported", "reason": "random_effect"});
-        assert_eq!(damage_values(&unsupported).ok().unwrap()["reason"], "random_effect");
+        assert_eq!(
+            damage_values(&unsupported).ok().unwrap()["reason"],
+            "random_effect"
+        );
         let unknown = json!({"kind": "unsupported", "reason": "history_unknown"});
         assert!(damage_values(&unknown).is_err());
         assert!(damage_values(&json!({"kind": "computed", "answer": {"kind": "stats"}})).is_err());
@@ -1914,7 +1929,9 @@ mod tests {
 
     #[test]
     fn candidates_are_parsed_per_slot_or_refused() {
-        let ok = parsed_candidates(&["move 1 1, switch 3".to_owned()], 2).ok().unwrap();
+        let ok = parsed_candidates(&["move 1 1, switch 3".to_owned()], 2)
+            .ok()
+            .unwrap();
         assert_eq!(ok[0].len(), 2);
         assert!(parsed_candidates(&["move 1 1".to_owned()], 2).is_err());
         assert!(parsed_candidates(&["dance".to_owned()], 1).is_err());
@@ -1922,7 +1939,8 @@ mod tests {
 
     #[test]
     fn a_tie_group_and_the_switch_actions_are_what_the_reference_reads() {
-        let answer = json!({"groups": [[0], [1, 2]], "actions": [{"priority": 1}, {"priority": -1}]});
+        let answer =
+            json!({"groups": [[0], [1, 2]], "actions": [{"priority": 1}, {"priority": -1}]});
         assert_eq!(group(&answer, 0), Some(0));
         assert_eq!(group(&answer, 2), Some(1));
         assert_eq!(group(&answer, 5), None);
@@ -1932,8 +1950,14 @@ mod tests {
         assert_eq!(computed["priority"], -1);
         let refused = priority_value(&Order::Unsupported("unqueueable".to_owned()), 0);
         assert_eq!(refused["reason"], "unqueueable");
-        assert!(matches!(clone_order(&Order::Unsupported("x".to_owned())), Order::Unsupported(_)));
-        assert!(matches!(clone_order(&Order::Answer(json!(1))), Order::Answer(_)));
+        assert!(matches!(
+            clone_order(&Order::Unsupported("x".to_owned())),
+            Order::Unsupported(_)
+        ));
+        assert!(matches!(
+            clone_order(&Order::Answer(json!(1))),
+            Order::Answer(_)
+        ));
         assert!(fainted(&json!({"condition": "0 fnt"})).ok().unwrap());
         assert!(!fainted(&json!({"condition": "5/9"})).ok().unwrap());
         assert!(fainted(&json!({})).is_err());
@@ -1953,7 +1977,8 @@ mod tests {
         assert_eq!(field["sides"][1]["tailwind"], true);
         let field = field_of(&env, &state, false);
         assert_eq!(field["sides"][0]["tailwind"], true);
-        let shown = json!({"own": {}, "opponent": {}, "terrain": "mistyterrain", "field_conditions": []});
+        let shown =
+            json!({"own": {}, "opponent": {}, "terrain": "mistyterrain", "field_conditions": []});
         assert_eq!(field_of(&env, &shown, true)["terrain"], "mistyterrain");
     }
 
