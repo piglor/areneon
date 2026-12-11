@@ -431,11 +431,89 @@ fn a_seat_with_no_channel_fails_the_attempt() {
     assert!(
         matches!(
             error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Reader(_)))
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().starts_with("rows: reader"));
+}
+
+/// A script whose channel runs a line past the request, or whose requests name the other kind.
+enum Fault {
+    Trailing,
+    WrongKind,
+}
+
+struct Faulty(Script, Fault);
+
+impl Engine for Faulty {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.0.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.0.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        let mut out = self.0.requests(which)?;
+        if matches!(self.1, Fault::WrongKind) {
+            for request in &mut out {
+                request.role = if request.role == Role::Preview {
+                    Role::Battle
+                } else {
+                    Role::Preview
+                };
+            }
+        }
+        Ok(out)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.0.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.0.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        let mut channel = self.0.channel(slot, seat)?;
+        if matches!(self.1, Fault::Trailing) {
+            channel.lines.push("|upkeep".into());
+        }
+        Ok(channel)
+    }
+}
+
+fn faulty_error(fault: fn() -> Fault) -> HostError {
+    let games = Arc::new(recorded(1));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let made = games.clone();
+    let mut h = Host::new(pool(), &cfg, vec![entry(0)], 1, move |n| {
+        Faulty(Script::new(&made, n), fault())
+    })
+    .unwrap();
+    run_with_policy(&mut h, &mut NullPolicy).unwrap_err()
+}
+
+#[test]
+fn a_channel_running_past_its_request_fails_the_attempt() {
+    let error = faulty_error(|| Fault::Trailing);
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Reader(_)))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_request_of_another_kind_than_the_channels_fails_the_attempt() {
+    let error = faulty_error(|| Fault::WrongKind);
+    assert!(
+        matches!(
+            error,
             HostError::Attempt(AttemptError::Rows(EncodeError::Request(_)))
         ),
         "{error:?}"
     );
-    assert!(error.to_string().starts_with("rows: request"));
 }
 
 #[test]

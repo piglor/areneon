@@ -18,7 +18,7 @@
 //!   request the encoder cannot read and an arena that is too small fail the attempt.
 //! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
 //!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
-//!   starting at its answer offset, so the arena is as long as the answer buffer. The reader of the arena (the
+//!   starting at its answer offset, so the arena holds the smaller of the candidate budget and the answer buffer's candidates. The reader of the arena (the
 //!   Python extension) pads them into its bucket rows from [`RowRef`]. [`RowArena::tensors`] gives each buffer's
 //!   address, which never changes.
 //!

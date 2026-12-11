@@ -564,8 +564,28 @@ impl<E: Engine> Half<E> {
                     (Some(encoder), Some(arena), Some(reader)) => {
                         // A parked seat's channel ends in its request: nothing moves until it is answered.
                         let channel = self.engine.channel(slot, seat)?;
+                        if !channel
+                            .lines
+                            .last()
+                            .is_some_and(|l| l.starts_with("|request|"))
+                        {
+                            return Err(EncodeError::Reader(
+                                "the channel does not end in the seat's request".into(),
+                            )
+                            .into());
+                        }
                         reader.sync(&channel.lines)?;
                         let kind = reader.kind()?;
+                        let want = match request.role {
+                            Role::Preview => "preview",
+                            Role::Battle => "battle",
+                        };
+                        if kind != want {
+                            return Err(EncodeError::Request(
+                                "the channel's request and the engine's request differ in kind",
+                            )
+                            .into());
+                        }
                         let listed: Vec<EncCandidate<'_>> = request
                             .candidates
                             .iter()
@@ -576,13 +596,14 @@ impl<E: Engine> Half<E> {
                             .collect();
                         let done = reader.encode(encoder, kind, &listed, arena, ordinal, offset)?;
                         ordinal += 1;
-                        if let Some(d) = decisions
+                        decisions
                             .iter_mut()
                             .rev()
                             .find(|d| d.player == seat && d.request_seq == request.request_seq)
-                        {
-                            d.tensor_sha256 = done.digest;
-                        }
+                            .ok_or(EncodeError::Request(
+                                "no decision record for the parked row",
+                            ))?
+                            .tensor_sha256 = done.digest;
                         Some(done.row)
                     }
                     (None, _, _) => None,

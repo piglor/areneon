@@ -117,9 +117,9 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   written (`mon_rows`, `n_own`, `preview`); the Python side pads into its bucket rows from that. A row is cleared and
   rewritten each time it is parked.
 - **Fail closed.** `RowEncoder::load` refuses an option set outside the native predicate (the encoder's own refusal:
-  `opponent_sheet`, `probe-damage-belief/1`, `probe-damage/3`, unported options) and, for now, any `candidate_features`
-  (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
-  here. A line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
+  `opponent_sheet`, `probe-damage/3`, unported options) and, for now, any `candidate_features` including
+  `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
+  here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
   too small fails the attempt (`AttemptError::Rows`).
 - **No new native build input.** The encoder is built once and leaked (`Box::leak`; a deep copy of the reducer data's
   vocabulary) so that per-game readers can hold it across waves; nothing in `areneon-observe*` changed.
