@@ -1812,3 +1812,155 @@ fn channel(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> RowsEnv {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        RowsEnv::load(&root).unwrap()
+    }
+
+    #[test]
+    fn the_errors_and_refusals_have_the_references_words() {
+        for error in [
+            RowsError::Reader("r".to_owned()),
+            RowsError::Data("d".to_owned()),
+            RowsError::Source("s".to_owned()),
+        ] {
+            assert!(error.to_string().starts_with("rows "));
+        }
+        let boxed: Box<dyn std::error::Error> = Box::new(RowsError::Data("d".to_owned()));
+        assert!(boxed.to_string().contains('d'));
+        for code in ["reader_flagged", "reader_gap", "assumed_set", "probe_refused"] {
+            let refusal = build_error(code);
+            assert_eq!(refusal.class, "FeatureBuildError");
+            assert!(!refusal.message.is_empty());
+        }
+        assert_eq!(refusal_of(Stop::Probe).unwrap(), build_error("probe_refused"));
+        assert_eq!(refusal_of(Stop::Gap).unwrap(), build_error("reader_gap"));
+        assert_eq!(refusal_of(Stop::Assumed).unwrap(), build_error("assumed_set"));
+        assert_eq!(
+            refusal_of(damage_error("x")).unwrap(),
+            refusal("DamageAwareError", "x")
+        );
+        assert!(refusal_of(Stop::Pending).is_err());
+        assert!(refusal_of(Stop::Fatal(RowsError::Data("d".to_owned()))).is_err());
+        assert!(fatal::<()>("why").is_err());
+    }
+
+    #[test]
+    fn a_condition_is_hit_points_and_maybe_a_status() {
+        assert_eq!(condition("139/139"), Some((139, Some(139), None)));
+        assert_eq!(condition("50/139 par"), Some((50, Some(139), Some("par"))));
+        assert_eq!(condition("0 fnt"), Some((0, None, Some("fnt"))));
+        assert_eq!(condition("7"), Some((7, None, None)));
+        for bad in ["", "a/1", "1/", "1/2/3", "1 PAR", "1 ", "1 par x"] {
+            assert_eq!(condition(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_shown_percentage_rounds_as_the_record_states() {
+        let hp = |p, m, r| match assumed_hp(p, m, r) {
+            Ok(n) => Some(n),
+            Err(_) => None,
+        };
+        assert_eq!(hp(50, 101, "floor"), Some(50));
+        assert_eq!(hp(50, 101, "ceil"), Some(51));
+        assert_eq!(hp(50, 101, "nearest"), Some(51));
+        assert_eq!(hp(1, 10, "floor"), Some(1));
+        assert_eq!(hp(100, 7, "ceil"), Some(7));
+        assert_eq!(hp(0, 7, "floor"), Some(0));
+        assert_eq!(hp(101, 7, "floor"), None);
+        assert_eq!(hp(-1, 7, "floor"), None);
+        assert_eq!(hp(5, 0, "floor"), None);
+    }
+
+    #[test]
+    fn ids_and_texts_are_read_as_the_references_read_them() {
+        assert_eq!(to_id("Mr. Mime-Galar"), "mrmimegalar");
+        let value = json!({"a": "x", "b": 1, "c": [1], "d": {}});
+        assert!(text_of(&value["a"], "a").is_ok());
+        assert!(text_of(&value["b"], "b").is_err());
+        assert!(array_of(&value["c"], "c").is_ok());
+        assert!(array_of(&value["a"], "a").is_err());
+        assert!(object_of(&value["d"], "d").is_ok());
+        assert!(object_of(&value["c"], "c").is_err());
+        assert!(string_of(&value["b"], "b").is_err());
+    }
+
+    #[test]
+    fn a_damage_answer_becomes_integers_or_the_probes_closed_reason() {
+        let computed = |ko: Value, rolls: Vec<i64>, hp: i64| {
+            json!({"kind": "computed", "answer": {"kind": "damage", "no_crit": rolls, "hp_current": hp, "ko": ko}})
+        };
+        let counts = json!({"kind": "counts", "ohko_no_crit": 3, "ohko_crit": 4, "thko_no_crit": 5});
+        let got = damage_values(&computed(counts, vec![10; 16], 100)).ok().unwrap();
+        assert_eq!(got["mean_ppm"], 100_000);
+        assert_eq!(got["ohko_rolls"], 3);
+        let got = damage_values(&computed(json!({"kind": "unsupported"}), vec![10; 16], 100))
+            .ok()
+            .unwrap();
+        assert!(got["ohko_rolls"].is_null());
+        let unsupported = json!({"kind": "unsupported", "reason": "random_effect"});
+        assert_eq!(damage_values(&unsupported).ok().unwrap()["reason"], "random_effect");
+        let unknown = json!({"kind": "unsupported", "reason": "history_unknown"});
+        assert!(damage_values(&unknown).is_err());
+        assert!(damage_values(&json!({"kind": "computed", "answer": {"kind": "stats"}})).is_err());
+        assert!(damage_values(&computed(json!(null), vec![1; 15], 10)).is_err());
+    }
+
+    #[test]
+    fn candidates_are_parsed_per_slot_or_refused() {
+        let ok = parsed_candidates(&["move 1 1, switch 3".to_owned()], 2).ok().unwrap();
+        assert_eq!(ok[0].len(), 2);
+        assert!(parsed_candidates(&["move 1 1".to_owned()], 2).is_err());
+        assert!(parsed_candidates(&["dance".to_owned()], 1).is_err());
+    }
+
+    #[test]
+    fn a_tie_group_and_the_switch_actions_are_what_the_reference_reads() {
+        let answer = json!({"groups": [[0], [1, 2]], "actions": [{"priority": 1}, {"priority": -1}]});
+        assert_eq!(group(&answer, 0), Some(0));
+        assert_eq!(group(&answer, 2), Some(1));
+        assert_eq!(group(&answer, 5), None);
+        assert_eq!(group(&json!({}), 0), None);
+        assert_eq!(switch_actions(2, 1).len(), 3);
+        let computed = priority_value(&Order::Answer(answer), 1);
+        assert_eq!(computed["priority"], -1);
+        let refused = priority_value(&Order::Unsupported("unqueueable".to_owned()), 0);
+        assert_eq!(refused["reason"], "unqueueable");
+        assert!(matches!(clone_order(&Order::Unsupported("x".to_owned())), Order::Unsupported(_)));
+        assert!(matches!(clone_order(&Order::Answer(json!(1))), Order::Answer(_)));
+        assert!(fainted(&json!({"condition": "0 fnt"})).ok().unwrap());
+        assert!(!fainted(&json!({"condition": "5/9"})).ok().unwrap());
+        assert!(fainted(&json!({})).is_err());
+    }
+
+    #[test]
+    fn the_declared_field_falls_back_to_the_terrain_condition() {
+        let env = env();
+        let state = json!({
+            "own": {"conditions": {"reflect": 5}}, "opponent": {"conditions": {"tailwind": 3}},
+            "weather": "raindance", "terrain": null, "field_conditions": ["trickroom", "grassyterrain"],
+        });
+        let field = field_of(&env, &state, true);
+        assert_eq!(field["terrain"], "grassyterrain");
+        assert_eq!(field["trick_room"], true);
+        assert_eq!(field["sides"][0]["reflect"], true);
+        assert_eq!(field["sides"][1]["tailwind"], true);
+        let field = field_of(&env, &state, false);
+        assert_eq!(field["sides"][0]["tailwind"], true);
+        let shown = json!({"own": {}, "opponent": {}, "terrain": "mistyterrain", "field_conditions": []});
+        assert_eq!(field_of(&env, &shown, true)["terrain"], "mistyterrain");
+    }
+
+    #[test]
+    fn the_tables_are_missing_files_are_data_errors() {
+        let error = RowsEnv::load(std::path::Path::new("/nonexistent")).unwrap_err();
+        assert!(matches!(error, RowsError::Data(_)));
+        assert!(env().moves.contains_key("tackle"));
+    }
+}
