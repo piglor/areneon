@@ -1,0 +1,19 @@
+# The producer rule of ADR-033 section 2 (#1593): a channel reaches the loop only through the PlayerView validator
+# (`areneon_loop::seat_log`), so nothing here may ask the engine for its per-viewer log or its omniscient view, or
+# touch the split entries. The only module that may allow these is `areneon_loop::seat_log`, which does not link the
+# engine; tests/producer_rule.rs refuses any other allow, any `#[expect]` and any crate-level allow of them.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+
+disallowed-types = [
+    { path = "ninjask::battle::log::Viewer", reason = "a viewer of the engine's log is the validator's input only (seat_log)" },
+    { path = "ninjask::battle::log::LogEntry", reason = "a split log entry holds the secret half (seat_log)" },
+]
+
+disallowed-methods = [
+    { path = "ninjask::battle::log::LogEntry::render", reason = "renders a split entry for a viewer; only the validated channel is read" },
+    { path = "ninjask::battle::Battle::log_lines", reason = "the engine's per-viewer log; read channels through the batch API and seat_log" },
+    { path = "ninjask::battle::log::secret_health", reason = "the secret half of a split health line" },
+]
