@@ -12,7 +12,7 @@ use crate::harness::{Driver, HarnessError, Job, SubprocessDriver};
 /// The Python reference (the reducer view and the encoder), run in the locked environment.
 #[must_use]
 pub fn python(root: &Path) -> SubprocessDriver {
-    SubprocessDriver::new(
+    SubprocessDriver::serving(
         "python-reference",
         "uv",
         &[
@@ -21,6 +21,7 @@ pub fn python(root: &Path) -> SubprocessDriver {
             "python",
             "-m",
             "scripts.native_observation_ref",
+            "--serve",
         ],
         root.to_path_buf(),
     )
@@ -29,10 +30,13 @@ pub fn python(root: &Path) -> SubprocessDriver {
 /// The TypeScript reference (the public view, the facts, the assumed sets and the rows).
 #[must_use]
 pub fn node(root: &Path) -> SubprocessDriver {
-    SubprocessDriver::new(
+    SubprocessDriver::serving(
         "ts-reference",
         "node",
-        &["packages/showdown-bridge/scripts/native-observation-ref.ts"],
+        &[
+            "packages/showdown-bridge/scripts/native-observation-ref.ts",
+            "--serve",
+        ],
         root.to_path_buf(),
     )
 }
