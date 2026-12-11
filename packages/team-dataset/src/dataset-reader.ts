@@ -43,6 +43,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
 import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
+import { approvedRebinds, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
 import { checkRecord } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
@@ -92,6 +93,8 @@ export interface DatasetContext {
    * file, so a changed list is refused. A dataset with no reference pool has neither.
    */
   referenceHashes?: readonly string[];
+  /** Where the dataset rebind records are looked for (default: config/identity of this repository). */
+  rebindDir?: string;
 }
 
 /** A dataset that `readDataset` returned. Only such an object is accepted by `trainingPool`. */
@@ -211,7 +214,15 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
     if (error instanceof DatasetReadError) throw error;
     return bad(`${MANIFEST_FILE}: ${(error as Error).message}`);
   }
-  if (jcs(manifest.generator.manifest as never) !== jcs(context.format.manifest as never)) bad("the dataset was generated under another version manifest than the pinned engine's");
+  // A manifest of another Showdown commit is read only through an approved dataset rebind record that names it (checked
+  // against the dataset hash once the records are read); every team is still read and validated by the pinned engine.
+  const other = jcs(manifest.generator.manifest as never) !== jcs(context.format.manifest as never);
+  let candidates: DatasetRebind[] = [];
+  if (other) {
+    const found = approvedRebinds(context.rebindDir ?? REBIND_DIR, manifest.generator.manifest, context.format.manifest);
+    if (found.records.length === 0) bad(`the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record binds it (${found.reasons.join("; ")})`);
+    candidates = found.records;
+  }
   if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) bad("vocabulary_hash is not the hash of the given vocabulary");
   const referenceHashes = context.referenceHashes ?? readReferenceHashes(dir);
   if (manifest.reference_pool_hash !== referencePoolHash(sortedUnique([...referenceHashes]))) bad("reference_pool_hash is not the hash of the given reference hashes");
@@ -233,6 +244,9 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   const recomputed = hashIndex(manifest, splits);
   const hashes = generated ? recomputed : readHashIndex(readJson(dir, HASHES_FILE), recomputed);
   const verified = { manifest, manifest_hash: hashes.manifest_hash, splits, training, hashes } as VerifiedDataset;
+  if (other && !candidates.some((c) => c.dataset_id === manifest.dataset_id && c.format_id === context.format.formatId && c.dataset_hash === datasetHash(verified))) {
+    bad("the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record names this dataset");
+  }
   verifiedDatasets.add(verified);
   return verified;
 }
