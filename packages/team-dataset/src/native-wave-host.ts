@@ -42,7 +42,13 @@ export interface WaveHost {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const isSeat = (value: unknown): boolean => value === "p1" || value === "p2";
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+const recordShapeOk = (r: Record<string, unknown>): boolean =>
+  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
+const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
 
 /** The checked form of one line of a host's answer, or a `WaveHostError`. */
 export function parseWaveEvent(value: unknown): WaveEvent {
@@ -50,9 +56,11 @@ export function parseWaveEvent(value: unknown): WaveEvent {
   switch (value.kind) {
     case "record":
       if (!isObject(value.record) || !Array.isArray(value.steps)) throw new WaveHostError("a wave host record line needs a record and its steps");
+      if (!recordShapeOk(value.record)) throw new WaveHostError("a wave host record is malformed");
       return value as unknown as WaveEvent;
     case "forfeit":
       if (!isObject(value.forfeit)) throw new WaveHostError("a wave host forfeit line needs a forfeit");
+      if (!forfeitShapeOk(value.forfeit)) throw new WaveHostError("a wave host forfeit is malformed");
       return value as unknown as WaveEvent;
     case "sample":
       if (!isCount(value.dt_ms) || !isCount(value.live) || !isCount(value.slots) || typeof value.busy !== "boolean") throw new WaveHostError("a wave host sample line is malformed");

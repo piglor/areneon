@@ -94,7 +94,7 @@
     }
    },
    "refusals": [
-    "the feature set probe-damage-belief/1 is not served natively (ADR-032 section 7)"
+    "the candidate feature set is not served natively (ADR-032 section 7)"
    ]
   },
   {
@@ -113,7 +113,7 @@
     }
    },
    "refusals": [
-    "the feature set probe-damage/3 is not served natively (ADR-032 section 7)"
+    "the candidate feature set is not served natively (ADR-032 section 7)"
    ]
   },
   {
@@ -230,7 +230,7 @@
    },
    "refusals": [
     "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
-    "the feature set probe-damage-belief/1 is not served natively (ADR-032 section 7)",
+    "the candidate feature set is not served natively (ADR-032 section 7)",
     "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
    ]
@@ -258,7 +258,7 @@
    "preview_solve": true,
    "refusals": [
     "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
-    "the feature set x/1 is not served natively (ADR-032 section 7)",
+    "the candidate feature set is not served natively (ADR-032 section 7)",
     "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)",
     "a search candidate is refused for native-wave runs (ADR-032 section 7)",

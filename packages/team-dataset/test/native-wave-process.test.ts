@@ -29,7 +29,6 @@ describe("processWaveHost", () => {
     expect(got.map((e) => e.kind)).toEqual(["record", "record", "done"]);
     const first = got[0] as Extract<WaveEvent, { kind: "record" }>;
     expect(first.record).toEqual(recordFor((request(2).entries[0] as GamePlan), { attempt: 1, ledger_hash: "ledger" }));
-    await hostFor("ok").close();
   });
 
   it("gives the child's stderr to onStderr, and drops it when there is none", async () => {
