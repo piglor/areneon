@@ -32,16 +32,12 @@ fn root() -> PathBuf {
 
 /// The reference directory, or `None` when the gate is not asked for here.
 fn reference_dir() -> Option<PathBuf> {
-    match std::env::var_os("ARENEON_ROWS_REF") {
-        Some(dir) => Some(PathBuf::from(dir)),
-        None => {
-            assert!(
-                std::env::var_os("ARENEON_REQUIRE_ROWS_REF").is_none(),
-                "ARENEON_REQUIRE_ROWS_REF is set but ARENEON_ROWS_REF is not"
-            );
-            None
-        }
-    }
+    let dir = std::env::var_os("ARENEON_ROWS_REF").map(PathBuf::from);
+    assert!(
+        dir.is_some() || std::env::var_os("ARENEON_REQUIRE_ROWS_REF").is_none(),
+        "ARENEON_REQUIRE_ROWS_REF is set but ARENEON_ROWS_REF is not"
+    );
+    dir
 }
 
 /// The probe's recorded answers; counts what was asked.
@@ -111,7 +107,11 @@ fn fixtures(dir: &Path) -> Vec<Fixture> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.ends_with(".json"))
+        .filter(|n| {
+            Path::new(n)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        })
         .collect();
     names.sort();
     assert!(!names.is_empty(), "the reference directory is empty");
