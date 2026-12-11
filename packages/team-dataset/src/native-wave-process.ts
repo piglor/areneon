@@ -13,6 +13,8 @@ export interface ProcessWaveHostOptions {
   onStderr?: (line: string) => void;
 }
 
+const ignore = (): void => undefined;
+
 export function processWaveHost(options: ProcessWaveHostOptions): WaveHost {
   const children = new Set<ChildProcess>();
   return {
@@ -23,8 +25,8 @@ export function processWaveHost(options: ProcessWaveHostOptions): WaveHost {
         child.once("error", () => reject(new WaveHostError("the wave host process could not be started")));
         child.once("close", (code, signal) => resolve({ code, signal }));
       });
-      ended.catch(() => undefined); // read below; an unread rejection must not end the process
-      child.stdin.on("error", () => undefined); // a child that exits before reading its request: its exit says why
+      ended.catch(ignore); // read below; an unread rejection must not end the process
+      child.stdin.on("error", ignore); // a child that exits before reading its request: its exit says why
       createInterface({ input: child.stderr }).on("line", (line) => options.onStderr?.(line));
       child.stdin.end(`${JSON.stringify(request)}\n`);
       try {
