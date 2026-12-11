@@ -125,3 +125,35 @@ def test_jobs_it_cannot_answer_fail_the_process_not_the_comparison(
         assert code == 2
         assert records == []
     assert "native_observation_ref" in capsys.readouterr().err
+
+
+def test_serve_answers_every_job_line_in_one_process_and_frames_each_answer() -> None:
+    good = job("reducer", "baton-pass", battle("baton-pass"), "p1")
+    lines = [
+        json.dumps(good),
+        "   ",
+        json.dumps(job("rows", "baton-pass", battle("baton-pass"), "p1")),
+        "not json",
+        json.dumps(good),
+    ]
+    out = io.StringIO()
+    assert ref.serve(io.StringIO("\n".join(lines) + "\n"), out) == 0
+    answers = out.getvalue().splitlines()
+    done = answers.index('{"done":true}')
+    one_shot_code, one_shot = run(good)
+    assert one_shot_code == 0
+    assert [json.loads(line) for line in answers[:done]] == one_shot
+    errors = [json.loads(line) for line in answers[done + 1 :] if line.startswith('{"error"')]
+    assert len(errors) == 2
+    assert "does not answer rows" in errors[0]["error"]
+    assert errors[1]["error"].startswith("JSONDecodeError")
+    assert answers[-1] == '{"done":true}'
+    assert answers.count('{"done":true}') == 2
+
+
+def test_the_command_line_serves_only_with_the_serve_flag() -> None:
+    request = json.dumps(job("reducer", "baton-pass", battle("baton-pass"), "p1")) + "\n"
+    served, single = io.StringIO(), io.StringIO()
+    assert ref.cli(["--serve"], io.StringIO(request), served) == 0
+    assert ref.cli([], io.StringIO(request), single) == 0
+    assert served.getvalue() == single.getvalue() + '{"done":true}\n'
