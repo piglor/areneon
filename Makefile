@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-loop-ninjask native-loop-py native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -71,6 +71,35 @@ check: python ts guards rust
 # (`make ninjask`) at 63b78909 or later, the batch API (gitlink bump #447): build it once after that bump.
 native-loop-ninjask:
 	cargo build --release --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --examples
+
+# The Python host extension of the native loop (ADR-032 L3b, `crates/areneon-loop-py`; outside the root workspace like the
+# adapter, and it needs `make ninjask` first). `native-loop-py-check` is fmt, clippy (the producer rule of #1593 is its
+# clippy.toml) and the crate's tests; the tests that play on the real engine need the format export and a team pool
+# (`make ninjask native-loop-py-teams`, then ARENEON_NINJASK_DATA and ARENEON_LOOP_TEAMS) and fail without them when
+# ARENEON_REQUIRE_NINJASK=1. `native-loop-py` builds the extension module, a plain copy of the cdylib as
+# `areneon_loop_py.abi3.so` under .tmp/loop-py/python (put it on PYTHONPATH; CPython 3.12 or later, no PyPI tool),
+# and `native-loop-py-smoke` imports it and plays a plan through the exported calls.
+LOOP_PY_OUT ?= $(CURDIR)/.tmp/loop-py
+LOOP_PY_MANIFEST = crates/areneon-loop-py/Cargo.toml
+
+native-loop-py-check:
+	cargo fmt --manifest-path $(LOOP_PY_MANIFEST) --check
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo clippy --locked --manifest-path $(LOOP_PY_MANIFEST) --all-targets --features python -- -D warnings
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --manifest-path $(LOOP_PY_MANIFEST)
+
+native-loop-py:
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --features python
+	rm -rf $(LOOP_PY_OUT)/python
+	mkdir -p $(LOOP_PY_OUT)/python
+	cp $(LOOP_PY_OUT)/target/release/libareneon_loop_py.so $(LOOP_PY_OUT)/python/areneon_loop_py.abi3.so
+
+# Two synthetic teams of the committed fixtures, packed by the pinned Showdown's own `Teams.pack` (`make showdown` first).
+native-loop-py-teams:
+	mkdir -p $(LOOP_PY_OUT)
+	node -e 'const {Teams}=require("./vendor/pokemon-showdown/dist/sim");const fs=require("fs");const d="fixtures/teams/gen9championsvgc2026regmc/";fs.writeFileSync(process.argv[1],["legal-synthetic.txt","legal-opponent.txt"].map((f)=>Teams.pack(Teams.import(fs.readFileSync(d+f,"utf8")))).join("\n")+"\n")' $(LOOP_PY_OUT)/teams.txt
+
+native-loop-py-smoke:
+	PYTHONPATH=$(LOOP_PY_OUT)/python python3 crates/areneon-loop-py/smoke/smoke.py $(NINJASK_OUT)/data/format/gen9championsvgc2026regmc.json $(LOOP_PY_OUT)/teams.txt
 
 # The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
 # rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against

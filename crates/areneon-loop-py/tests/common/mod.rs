@@ -1,0 +1,48 @@
+//! The real engine's inputs for the tests that need it: the format export `make ninjask` wrote, and a pool of packed
+//! synthetic teams (`ARENEON_LOOP_TEAMS`, one per line, made by `smoke/make_teams.py` from the engine's own generator).
+//! Absent inputs skip the test unless `ARENEON_REQUIRE_NINJASK=1`, which fails it (the `ninjask` CI job sets it).
+
+use std::fs;
+use std::path::PathBuf;
+
+pub const FORMAT: &str = "gen9championsvgc2026regmc";
+
+pub struct Inputs {
+    pub dex_path: String,
+    pub teams: Vec<String>,
+}
+
+pub fn inputs() -> Option<Inputs> {
+    let required = std::env::var("ARENEON_REQUIRE_NINJASK").is_ok_and(|v| v == "1");
+    let found = (|| {
+        let data = PathBuf::from(std::env::var("ARENEON_NINJASK_DATA").ok()?);
+        let dex = data.join("format").join(format!("{FORMAT}.json"));
+        let teams = fs::read_to_string(std::env::var("ARENEON_LOOP_TEAMS").ok()?).ok()?;
+        let teams: Vec<String> = teams
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        dex.is_file().then(|| Inputs {
+            dex_path: dex.to_string_lossy().into_owned(),
+            teams,
+        })
+    })();
+    assert!(
+        found.is_some() || !required,
+        "ARENEON_NINJASK_DATA and ARENEON_LOOP_TEAMS are required here"
+    );
+    if found.is_none() {
+        eprintln!(
+            "skipped: no engine export or team pool (ARENEON_NINJASK_DATA, ARENEON_LOOP_TEAMS)"
+        );
+    }
+    found
+}
+
+pub fn seed(index: u32) -> String {
+    format!(
+        "sodium,{:032x}",
+        u128::from(index) * 0x9E37_79B9_7F4A_7C15 + 1
+    )
+}
