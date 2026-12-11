@@ -160,6 +160,7 @@ fn expected(file: &Value) -> Vec<(usize, String)> {
         .collect()
 }
 
+#[derive(Debug)]
 struct Run {
     records: Vec<(usize, String)>,
     used: BTreeSet<String>,
