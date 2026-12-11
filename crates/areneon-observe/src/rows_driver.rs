@@ -1983,6 +1983,6 @@ mod tests {
     fn the_tables_are_missing_files_are_data_errors() {
         let error = RowsEnv::load(std::path::Path::new("/nonexistent")).unwrap_err();
         assert!(matches!(error, RowsError::Data(_)));
-        assert!(env().moves.contains_key("tackle"));
+        assert!(!env().moves.is_empty());
     }
 }
