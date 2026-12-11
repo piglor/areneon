@@ -153,9 +153,9 @@ fn with_rows(mut queries: Vec<OwnedQuery>, rows: &Value, set: &str) -> Vec<Owned
     queries
 }
 
-/// Every job of the feature gate under the feature set `set` in `mode`: the channel corpora (`channels`) and the jobs
+/// Every job of the feature gate under the feature set `feature_set` in `mode`: the channel corpora (`channels`) and the jobs
 /// with queries of their own.
-fn run_jobs(config: Config, set: &str, mode: Mode, channels: bool, queries: bool) -> Jobs {
+fn run_jobs(config: Config, feature_set: &str, mode: Mode, channels: bool, queries: bool) -> Jobs {
     let files = corpus::list(&root()).unwrap();
     let data = EncoderData::load(&root(), config).unwrap();
     let mut jobs: Jobs = Vec::new();
@@ -184,7 +184,7 @@ fn run_jobs(config: Config, set: &str, mode: Mode, channels: bool, queries: bool
         let forms = with_rows(
             pair_queries(&pairs, side).unwrap(),
             &rows[format!("pairs-{side}")],
-            set,
+            feature_set,
         );
         jobs.push((
             format!("{pairs_path}|{side}"),
@@ -198,13 +198,13 @@ fn run_jobs(config: Config, set: &str, mode: Mode, channels: bool, queries: bool
         let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();
         let stem = name.strip_suffix(".json").unwrap();
-        let forms = with_rows(vec![query], &rows[format!("choice-{stem}")], set);
+        let forms = with_rows(vec![query], &rows[format!("choice-{stem}")], feature_set);
         jobs.push((
             format!("{path}|{seat}"),
             queries_records(&data, &forms, mode).unwrap(),
         ));
     }
-    let (cases_dir, case_count) = if set == OUTCOME_SET {
+    let (cases_dir, case_count) = if feature_set == OUTCOME_SET {
         ("cases", FEATURE_CASES)
     } else {
         ("cases-damage", DAMAGE_CASES)

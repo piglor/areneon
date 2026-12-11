@@ -174,7 +174,9 @@ def test_the_damage_case_count_is_the_rust_one() -> None:
 
 def test_a_damage_set_reads_the_outcome_rows_of_the_query() -> None:
     document = gate._read(features.FEATURES_DIR / "rows.json")
-    found = next(item for v in document["rows"].values() for item in v if item["outcomes"])
+    found: dict[str, Any] = next(
+        item for v in document["rows"].values() for item in v if item["outcomes"]
+    )
     assert features.for_set(found, features.SET) is found
     assert features.for_set(None, features.DAMAGE_1) is None
     one = features.for_set(found, features.DAMAGE_1)
