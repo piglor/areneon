@@ -2,12 +2,14 @@
 //!
 //! Rows are grouped by role and by candidate count into fixed buckets; each (role, bucket) has a fixed
 //! row count per graph replay, and unused rows are padding. The loop gives the policy one
-//! [`Replay`] at a time; what a row holds beyond its candidates (the observation) is a later step (L3).
+//! [`Replay`] at a time; what a row holds beyond its candidates (the observation) is in the half-wave's arena
+//! ([`crate::encode`], step L3c).
 
 use std::fmt::{self, Write};
 
 use sha2::{Digest, Sha256};
 
+use crate::encode::RowEncoder;
 use crate::engine::{Candidate, Request, Role, Slot};
 use crate::policy_id::Bucket;
 use crate::sampler::Player;
@@ -126,10 +128,17 @@ impl Policy for NullPolicy {
     }
 }
 
-/// The digest of what the policy was shown, recorded per decision (`tensor_sha256`). The real
-/// observation is L3's; the null observation digests nothing.
+/// The digest of what the policy was shown, recorded per decision (`tensor_sha256`). The null observation
+/// digests nothing; [`crate::encode::RowEncoder`] is the real one (step L3c).
 pub trait Observer: Send + Sync {
     fn digest(&self, request: &Request, seat: Player) -> String;
+
+    /// The encoder of the rows (ADR-032 step L3c) when this observer encodes them: the wave then encodes each
+    /// parked policy request into the half-wave's arena and records the row's whole-query digest in place of
+    /// [`Observer::digest`]'s. `None` (the default) leaves the wave without rows.
+    fn rows(&self) -> Option<&RowEncoder> {
+        None
+    }
 }
 
 /// SHA-256 of the empty string, hex: the digest of a null observation.
