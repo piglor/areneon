@@ -78,7 +78,7 @@ describe("parseFreshArgs", () => {
     [["--commit", "nope", "--battles", "1", "--out", "o", "--regressions", "r"], "--commit is 40"],
     [["--commit", COMMIT, "--battles", "0", "--out", "o", "--regressions", "r"], "at least 1"],
     [["--commit", COMMIT, "--battles", "x", "--out", "o", "--regressions", "r"], "whole number"],
-    [["--commit", COMMIT, "--out", "o", "--regressions", "r"], "--battles is a whole number"],
+    [["--commit", COMMIT, "--out", "o", "--regressions", "r"], "--battles is required"],
   ])("refuses %j", (argv, message) => {
     expect(() => parseFreshArgs(argv)).toThrow(message);
   });
