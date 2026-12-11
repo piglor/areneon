@@ -12,8 +12,14 @@ use crate::engine::{Candidate, Request, Role, Slot};
 use crate::policy_id::Bucket;
 use crate::sampler::Player;
 
-/// The default buckets of ADR-032 section 2: candidate counts 16, 32, 64, 128 and 384, 512 rows each.
-pub const DEFAULT_BUCKETS: [Bucket; 5] = [
+/// The default buckets of ADR-032 section 2 and erratum A1 (E4, #1602): candidate counts 16, 32, 64, 128 and
+/// 384 with 512 rows each, and 1024 with 128 rows (the same candidate cells per replay, a quarter less).
+///
+/// A doubles move request lists at most the product of two slots' choices: per slot at most 4 moves times
+/// 3 targets times 2 for a Mega or Terastallization variant, plus 2 switches, so 26 and at most 676 joint
+/// choices, under 1024; 450 is the most seen (L2, PR #443). A request above 1024 stays an attempt failure
+/// (`AttemptError::NoBucket`), never a silent truncation.
+pub const DEFAULT_BUCKETS: [Bucket; 6] = [
     Bucket {
         max_candidates: 16,
         rows: 512,
@@ -33,6 +39,10 @@ pub const DEFAULT_BUCKETS: [Bucket; 5] = [
     Bucket {
         max_candidates: 384,
         rows: 512,
+    },
+    Bucket {
+        max_candidates: 1024,
+        rows: 128,
     },
 ];
 
@@ -161,8 +171,20 @@ mod tests {
         );
         assert_eq!(
             (at(128), at(129), at(360), at(384), at(385)),
-            (Some(3), Some(4), Some(4), Some(4), None)
+            (Some(3), Some(4), Some(4), Some(4), Some(5))
         );
+    }
+
+    #[test]
+    fn a_doubles_request_above_384_candidates_has_a_bucket() {
+        // ADR-032 erratum A1 (E4, #1602): 450 candidates were observed in a doubles move request.
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 450), Some(5));
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 1024), Some(5));
+        assert_eq!(bucket_for(&DEFAULT_BUCKETS, 1025), None);
+        let widths: Vec<u32> = DEFAULT_BUCKETS.iter().map(|b| b.max_candidates).collect();
+        assert_eq!(widths, [16, 32, 64, 128, 384, 1024]);
+        assert_eq!(DEFAULT_BUCKETS[5].rows, 128);
+        assert!(DEFAULT_BUCKETS[..5].iter().all(|b| b.rows == 512));
     }
 
     #[test]

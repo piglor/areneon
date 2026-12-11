@@ -100,7 +100,7 @@ def cmd_gb(args: argparse.Namespace) -> int:  # pragma: no cover
         sample[(role, n)] = encoder.encode({**view, "candidates": pool[:n]})
     result = gates.graph_rate(inference, sample, mix, args.seconds, args.seed)
     result["mix"] = sorted({f"{r}:{n}" for r, n in mix})
-    result["rows"] = args.rows
+    result["rows"] = [b.rows for b in inference.buckets]
     result["fingerprint"] = fp.fingerprint(
         inference.config_hash, fp.r_inv_entry(False, 0, "0" * 64)
     )
@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     common.add_argument("--config", default=str(setup.MAIN_CONFIG))
-    common.add_argument("--rows", type=int, default=512)
+    common.add_argument("--rows", type=int, default=None)
     common.add_argument("--temperature-ppm", type=int, default=1_000_000)
     common.add_argument("--seed", type=int, default=1)
     common.add_argument("--out")

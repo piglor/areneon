@@ -3,7 +3,7 @@
   {
    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "features": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512",
-   "id": "policy:09f04d0dd6a87288b84efdcddd3fb0e2402b24eb7d3c9dcc71244288afad1a92",
+   "id": "policy:ad6d6706fe4b94540e8d5c24fb4b53b9e5ca5b97d71983e3b6f25bdae98a660f",
    "inference": {
     "buckets": [
      {
@@ -25,6 +25,10 @@
      {
       "max_candidates": 384,
       "rows": 512
+     },
+     {
+      "max_candidates": 1024,
+      "rows": 128
      }
     ],
     "device": "cuda",
@@ -41,7 +45,7 @@
   },
   {
    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-   "id": "policy:fe37bf252460e59ba381e2999572c3b9578ebae97d25a4754a831fb8946e7094",
+   "id": "policy:2a9dbc3cc34c19301b0dadd6f41fd898989f096e61e8b4e1351fc2410209bb5e",
    "inference": {
     "buckets": [
      {
@@ -63,6 +67,10 @@
      {
       "max_candidates": 384,
       "rows": 512
+     },
+     {
+      "max_candidates": 1024,
+      "rows": 128
      }
     ],
     "device": "cuda",
@@ -103,7 +111,7 @@
   {
    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "features": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512",
-   "id": "policy:568dba7b136cb475206fb7574c26b10fc5b50aab1c443a3bba52242abb30dc6a",
+   "id": "policy:15cd7c91923c631b739888db58ae13c948f8cb307d97a616d91fbe0bd2db6c5b",
    "inference": {
     "buckets": [
      {
@@ -125,6 +133,10 @@
      {
       "max_candidates": 384,
       "rows": 512
+     },
+     {
+      "max_candidates": 1024,
+      "rows": 128
      }
     ],
     "device": "cuda",
@@ -142,7 +154,7 @@
   },
   {
    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-   "id": "policy:0425f355c1a213453717b60ebafdcba4a08ebf0e355bb2c527906219093ec69a",
+   "id": "policy:624cdfe33e9480a936b255c90bc5ac149dd2e9359ed4fc17f2fdba1392517a3c",
    "inference": {
     "buckets": [
      {
@@ -164,6 +176,10 @@
      {
       "max_candidates": 384,
       "rows": 512
+     },
+     {
+      "max_candidates": 1024,
+      "rows": 128
      }
     ],
     "device": "cuda",
@@ -185,7 +201,7 @@
   {
    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "features": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512",
-   "id": "policy:89604703ee02c330f2e4904dc32503787cdcab925883b68a173e4b8497e46a6f",
+   "id": "policy:782bf6e331b92ec0921d203b12cc033c4bc9b38b2b4b83943b9a7644a19f7f0e",
    "inference": {
     "buckets": [
      {
@@ -207,6 +223,10 @@
      {
       "max_candidates": 384,
       "rows": 512
+     },
+     {
+      "max_candidates": 1024,
+      "rows": 128
      }
     ],
     "device": "cuda",
