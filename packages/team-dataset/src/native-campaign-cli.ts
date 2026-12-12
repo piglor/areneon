@@ -26,7 +26,7 @@ import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity } from "./native-campaign-pair.ts";
+import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
 import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableVerifier, unplayableWord, type UnplayableBattle } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -55,6 +55,12 @@ const OPTIONS = {
   "pair-member": { type: "string" },
   "pair-python": { type: "string" },
   "pair-engine-data": { type: "string" },
+  // The pair's identity as a file (what `areneon_ml.loop.pair_identity` prints): the source of a shard of scripted battles, with no run directory and no worker.
+  "pair-identity": { type: "string" },
+  // Where the approved feature-set rebind records are read from (default config/identity): a pair named for the old pin's feature set runs at this pin only through one (#1636). A test or a smoke points it at a temporary directory.
+  "feature-rebind-dir": { type: "string" },
+  // Where the approved encoder rebind records are read from for the pair's identity (default config/identity; a test points it at a temporary directory).
+  "encoder-rebind-dir": { type: "string" },
 } as const;
 
 /** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
@@ -257,21 +263,25 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const pairDir = values["pair-run-dir"];
   // The generation and the member are named, never "the newest": a run that advances must not change what a resumed shard was drawn from.
   if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-member"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation, --pair-member and --pair-python");
-  const pair = pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string);
+  const identityFile = values["pair-identity"];
+  if (identityFile !== undefined && pairDir !== undefined) throw new CampaignUsageError("--pair-identity or --pair-run-dir, not both");
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
     if (parts.length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
+    // No worker, so no pair battle: battle i takes mix i mod 4, and a shard K/S with S a multiple of 4 holds the mix K mod 4 alone.
+    if (identityFile !== undefined && (s % PAIR_MIXES.length !== 0 || k % PAIR_MIXES.length === PAIR_MIXES.length - 1)) throw new CampaignUsageError(`--pair-identity (no worker) takes only shards of scripted battles: --shard K/S with S a multiple of ${PAIR_MIXES.length} and K mod ${PAIR_MIXES.length} not ${PAIR_MIXES.length - 1}`);
     const seed = campaignSeed({ backend_commit: fork });
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
-    // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the pair mix starts none.
+    // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the run directory (the identity from a file) starts none.
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
-      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
+      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
       const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out);
       return { written };
@@ -290,7 +300,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (fresh.some((b) => isUnplayable(b) && b.index < battles)) {
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
-      worker = pair === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair);
+      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
       reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker).record);
     } finally {
       await worker?.close();
@@ -322,10 +332,10 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
 }
 
 /** The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. */
-export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
+export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity, rebindDir?: string): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
   const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
   const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
-  const setup = pairFeatureSetup(engine, config);
+  const setup = pairFeatureSetup(engine, config, undefined, undefined, rebindDir);
   const client = frozenPairClient({
     python,
     runDir,

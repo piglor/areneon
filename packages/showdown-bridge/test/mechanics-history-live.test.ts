@@ -207,7 +207,7 @@ describe("the history the probe declares equals the live engine's fields", () =>
 
   it("at every request of the Baton Pass, Fling and revival battles", async () => {
     const all: string[] = [];
-    for (const dir of ["baton-pass", "baton-pass-volatiles", "fling", "revival"].filter((d) => existsSync(join(GOLDEN_DIR, d, "battle.json")))) all.push(...(await replay(single(dir))));
+    for (const dir of ["baton-pass", "baton-pass-volatiles", "fling", "revival", "revival-attacked"].filter((d) => existsSync(join(GOLDEN_DIR, d, "battle.json")))) all.push(...(await replay(single(dir))));
     expect(all).toEqual([]);
   }, 600_000);
 

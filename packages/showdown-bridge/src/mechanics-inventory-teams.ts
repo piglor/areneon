@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Engine } from "./engine.ts";
 import { GOLDEN_FORMAT, TEAMS_DIR } from "./golden.ts";
+import { supersededRecords } from "./superseded-records.ts";
 import { importPaste } from "./teams.ts";
 import { type TeamMember } from "./mechanics-inventory-weights.ts";
 
@@ -45,7 +46,8 @@ export const USAGE_DIR = fileURLToPath(new URL(`../../../config/teams/${GOLDEN_F
 
 /** The latest committed usage weight table of the format (the last `<month>-<cutoff>.json` by name). */
 export function latestUsage(dir: string = USAGE_DIR): { file: string; value: unknown } {
-  const file = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d+\.json$/.test(f)).sort().at(-1);
+  const history = supersededRecords();
+  const file = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d+(\.[0-9a-f]{8})?\.json$/.test(f) && !history.has(join(dir, f))).sort().at(-1);
   if (file === undefined) throw new InventoryTeamsError("no usage weight table is committed");
   return { file, value: JSON.parse(readFileSync(join(dir, file), "utf8")) };
 }

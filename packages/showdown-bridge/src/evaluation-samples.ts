@@ -92,7 +92,7 @@ export function evaluationFixtures(): EvaluationFixtures {
     a2_matches_min: 10,
     harness_commit: "c".repeat(40),
     report_template_hash: hexOf("d"),
-    showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    showdown_commit: "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
     format_id: "gen9championsvgc2026regmc",
     format_rules_hash: hexOf("e"),
   };
@@ -248,7 +248,7 @@ function sealedSetManifestSample(commitment: SealedSetCommitment): SealedTeamSet
       label_set_hash: hexOf("b"),
       vocabulary_hash: hexOf("c"),
       manifest: {
-        showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+        showdown_commit: "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
         format_id: "gen9championsvgc2026regmc",
         regulation: "M-C",
         ruleset_hash: hexOf("d"),

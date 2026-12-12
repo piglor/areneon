@@ -169,9 +169,11 @@ describe("a Mega forme's entities are routed on (the Shadow Tag gap), against th
   // unadmitted (19 exercising steps, under the threshold of 20, with no difference), as the provisional ledger had it; Shadow Tag is
   // also taken out by hand so the gap holds whichever ledger is committed: Mega Gengar's species admitted and only its ability not,
   // so the refusal below is for the ability alone.
+  // The committed form is history of the pin it was built at (7244fe8e): the live pin refuses it (see native-campaign-routing-form-commit.test.ts), so it is read here at its own.
+  const LEDGER_PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
   const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
   const forms = readFormTable(JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
-  const committed = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
+  const committed = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl"), "utf8"), { showdown_commit: LEDGER_PIN }));
   const view = { ...committed, admitted: new Set([...committed.admitted].filter((id) => id !== "ability:shadowtag")) };
   const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
   it("has Mega Gengar admitted and Shadow Tag not; the committed full ledger leaves Shadow Tag out", () => {

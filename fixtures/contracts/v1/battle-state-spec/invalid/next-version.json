@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "format_id": "gen9championsvgc2026regmc",
-  "engine_data_hash": "3cb5be9054d0b32b8ac80f0dce4acbeb60cdc0813a614d48466413cbd513afe8",
-  "vocabulary_hash": "5fdd31126208dbb46948ddaca14dfc9c28b70c14b147318fc6ba74e50843cab2",
+  "engine_data_hash": "2399406d358a737a3dd95c6dc749867712c6c58aaa9f3b2a5642023c6cc1fd23",
+  "vocabulary_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433",
   "dims": [
     {
       "kind": "count",

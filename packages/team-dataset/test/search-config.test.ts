@@ -7,7 +7,7 @@ import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { createBeliefWorlds } from "../src/damage-aware-worlds.ts";
 import { engine, FORMAT } from "./support.ts";
 
-describe("config/search/rerank-1.v1.json", () => {
+describe("config/search/rerank-1.v1.27c735b6.json", () => {
   it("names the belief identity hash of the committed belief (a new record when the reader or the pin moves it)", () => {
     const vocabulary = goldenTeamVocabulary();
     const manifest = resolveFormat(engine, FORMAT, loadRulesSnapshot(engine.commit)).manifest;

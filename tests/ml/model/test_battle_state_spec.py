@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FORMAT = "gen9championsvgc2026regmc"
 FORMAT_DIR = ROOT / "fixtures" / "showdown" / FORMAT
 SPEC_DIR = ROOT / "config" / "engine-state" / FORMAT
-SPEC_PATH = SPEC_DIR / "battle-state-spec.v1.json"
+SPEC_PATH = SPEC_DIR / "battle-state-spec.v1.27c735b6.json"
 # Record v2 (#1464, the projection's record) beside v1, which stays as it was.
 VERSIONS = ("v1", "v2")
 TABLE: dict[str, Any] = json.loads((FORMAT_DIR / "engine-data-2.json").read_text())
@@ -64,7 +64,7 @@ EMPTY: tuple[Any, ...] = (None, {}, [], False, 0)
 
 def spec(version: str = "v1") -> dict[str, Any]:
     loaded: dict[str, Any] = json.loads(
-        (SPEC_DIR / f"battle-state-spec.{version}.json").read_text()
+        (SPEC_DIR / f"battle-state-spec.{version}.27c735b6.json").read_text()
     )
     return loaded
 

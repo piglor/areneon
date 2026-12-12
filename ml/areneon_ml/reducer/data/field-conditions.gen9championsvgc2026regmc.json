@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "sources": [
     {
@@ -41,7 +41,7 @@
     },
     {
       "path": "sim/battle.ts",
-      "sha256": "3eb941313832729ee043407c39ced894b4338301fed5d29a45ae8b36e49a09f2"
+      "sha256": "eb931b6e705521203793ac01f003d7889759f3e99cf7196506b6056b2dffa951"
     },
     {
       "path": "sim/field.ts",
@@ -49,7 +49,7 @@
     },
     {
       "path": "sim/side.ts",
-      "sha256": "a18946aefe31018162956b1c708a9cce27bb33fe0f098cb58c44d8521d53b1f1"
+      "sha256": "da451fdca4073d60d6e6cf27415b13aeb8c4dd94e691d67656a8bf0498c14ca7"
     }
   ],
   "side_conditions": [
@@ -88,5 +88,5 @@
     "watersport",
     "wonderroom"
   ],
-  "field_conditions_hash": "a148039da260995437d6a663fce6fe732b716c3bfe07c98b1a14f012bd1c50ed"
+  "field_conditions_hash": "fe797772bd3010f9328ee50451b72617923b4f1a907ddd59a20230fe27df20af"
 }

@@ -1,6 +1,6 @@
 {
   "dataset_id": "fixtures-v1",
-  "manifest_hash": "2bb547f30aa494d969fa78e5881c49c506ae6f6c2db0a581462934449f271545",
+  "manifest_hash": "660ae93546e1902608af116396b98efae97c1c1b1cdc0ffdd19be74535874708",
   "schema_version": 1,
   "splits": {
     "dev": {

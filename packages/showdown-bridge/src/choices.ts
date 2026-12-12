@@ -229,10 +229,13 @@ function previewCandidates(request: JsonObject, team: Mon[]): Candidate[] {
 /**
  * A Revival Blessing request (`side.pokemon[i].reviving`, pinned
  * sim/side.ts `chooseSwitch`): the one flagged slot names a fainted Pokémon
- * of the side by position, active slots included. As for any forced switch
- * it may pass only when no living bench Pokémon could switch in
- * (`forcedPassesLeft`, sim/side.ts `clearChoice`). The engine's two
- * counters interact by slot order when a second slot is flagged, and each
+ * of the side by position, active slots included. The reviving slot never
+ * passes, whatever the bench: the engine refuses `pass` there (fork commit
+ * 27c735b6, sim/side.ts `chooseSwitch`: Revival Blessing fails without a
+ * fainted party member, so there is always one to choose); the pin before it
+ * accepted a pass on a fully fainted bench, which later crashed `makeRequest`
+ * (`Choices are done immediately after a request`). The other slot is not
+ * flagged and passes. Each
  * switch request is made right after the action that flagged it, so exactly
  * one flagged slot, the reviving one, is expected: anything else fails
  * closed. The engine judges every candidate (a test and the corpus).
@@ -253,7 +256,6 @@ function revivalCandidates(flags: boolean[], team: Mon[]): Candidate[] {
   if (options.length === 0) {
     throw new EnumerationError("Revival Blessing request with no fainted Pokémon to revive");
   }
-  if (benchSlots(team).length === 0) options.push(PASS);
   const perSlot = flags.map((flag): SlotOption[] => (flag ? options : [PASS]));
   return joint(perSlot[0] as SlotOption[], perSlot[1] as SlotOption[]);
 }

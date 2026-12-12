@@ -23,7 +23,7 @@ from areneon_contracts.backend_admission import (
 
 SAMPLES = Path(__file__).resolve().parents[2] / "fixtures/contracts"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
-PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
 DIR = "v1/backend-admission"
 
 
@@ -201,11 +201,15 @@ KERNEL_LEDGER = (
     / "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl"
 )
 KERNEL_ADMISSION_HASH = "11a5f2767cd644b9bb322e9761ff4c56d61eaeb53504860a0d4f5198a3d74fe9"
+# The kernel ledger is history of the Showdown pin it was built at; the live pin refuses it (#1636).
+KERNEL_LEDGER_PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 
 
 def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
-    ledger = read_backend_admission_lines(text, PIN)
+    with pytest.raises(AdmissionError, match="another pinned engine"):
+        read_backend_admission_lines(text, PIN)
+    ledger = read_backend_admission_lines(text, KERNEL_LEDGER_PIN)
     assert backend_admission_lines(ledger) == text
     assert admission_hash(ledger) == KERNEL_ADMISSION_HASH
     assert ledger["backend"]["kind"] == "damage-kernel"

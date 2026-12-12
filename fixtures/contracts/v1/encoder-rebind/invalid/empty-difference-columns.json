@@ -1,0 +1,1570 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "old_showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "new_showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "old_history_facts_format": "history-facts/2",
+  "new_history_facts_format": "history-facts/3",
+  "tables": [
+    {
+      "table": "engine-data",
+      "old": {
+        "engine_data_hash": "6f3d19f02b0e8464d813f4bbdced99c6f88140099818f5f225776ac43fa5590e",
+        "table_file": "fixtures/showdown/gen9championsvgc2026regmc/history/engine-data.7244fe8e.json",
+        "table_sha256": "68d565b850b74aa81a2fa5d8dbce481008aa9e347260cf9389d265f0826dc759"
+      },
+      "new": {
+        "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc"
+      }
+    },
+    {
+      "table": "engine-data-2",
+      "old": {
+        "engine_data_hash": "3cb5be9054d0b32b8ac80f0dce4acbeb60cdc0813a614d48466413cbd513afe8",
+        "table_file": "fixtures/showdown/gen9championsvgc2026regmc/history/engine-data-2.7244fe8e.json",
+        "table_sha256": "25ee4335be7b6f6107c469605124ee7b6681fc38a10fccdda4e5e28369cb88eb"
+      },
+      "new": {
+        "engine_data_hash": "2399406d358a737a3dd95c6dc749867712c6c58aaa9f3b2a5642023c6cc1fd23"
+      }
+    }
+  ],
+  "history_files": [
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-history.history-facts-2.py.txt",
+      "sha256": "347c3c8c2d3bb8527fd4fa888d5c5ef03aaf08ce9c8e4c561ac24c4ad4f703b4"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/field-conditions.gen9championsvgc2026regmc.json",
+      "sha256": "fa84de9ca62b42aff7202076e3d34a61d2a044ef2fa9cf5fa9876831d6ed4bbf"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/history-facts.gen9championsvgc2026regmc.json",
+      "sha256": "ad80030d5b94360e8434c7e6e15e2ef1e59be03469b7d0ce6a4372f3619f929f"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/stall-moves.gen9championsvgc2026regmc.json",
+      "sha256": "6bda502093299d0babc2e22449ddc6b31514b391a92c1907c2ace543f531f2c4"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/volatile-copy.gen9championsvgc2026regmc.json",
+      "sha256": "51be44aa4fd7157d97cb3497fb461608ab118d8d2e3cbaa9bae1e0b212b3647a"
+    }
+  ],
+  "verification": {
+    "corpus": "native-observation-encoder-gate",
+    "option_sets": [
+      {
+        "name": "harness",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:cec125199e5fc0b05a2a1d694ee38064851d1a4494ac4b571b3fccd6bc3f41dd",
+            "new_encoder_version": "enc1:efe7a6f0d0db9d8bfb110f92c0ac5a468548842f5ec403c15b123e3ee6a6003c",
+            "jobs": 557,
+            "records": 8701,
+            "corpus_digest": "e0238ca7eac1c2186830e730ad862f14fbe5adb1543eabd12b21612abd4f6640"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:071051f907dce3b0cd13b39f71be0efdd5447fe8282df48f85adfb39ce4325c6",
+            "new_encoder_version": "enc1:8fda5176b58c6682917a74fd988e3068b32eaa09e44f1f392c1e18346a8e4ead",
+            "jobs": 557,
+            "records": 8701,
+            "corpus_digest": "e0238ca7eac1c2186830e730ad862f14fbe5adb1543eabd12b21612abd4f6640"
+          }
+        ]
+      },
+      {
+        "name": "matchup-target-recent",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_matchup\":true,\"candidate_target\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:8029616082f3eeeb8672c63f1448cd66d3d7d59e31234bf8eefbb75447361ae4",
+            "new_encoder_version": "enc1:eeb87bb6b4888111bfcf8817d257629607d835e91b3f829d12bb1e5f970c51c7",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "142e0b140075212cbe80798a5e5e79d2d3ac1fe03504bc56ffeec605db18ba31"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:524101b2fdf775e950c4210ffaebe2d0d493d27303c06cd48f2dc8dd66a6ffc6",
+            "new_encoder_version": "enc1:450a1178ad6b211a715ddc284698a6d8ad6ea1056e4a4842a3efd9a7501ca0c3",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "142e0b140075212cbe80798a5e5e79d2d3ac1fe03504bc56ffeec605db18ba31"
+          }
+        ]
+      },
+      {
+        "name": "history",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"history_facts\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:91dd3401f090bd7d6f649142e33466dc0fe8735415593f7a67a33afda6dddf7e",
+            "new_encoder_version": "enc1:e1b60a8299730ace43f46d667bdcf2208a2250cb15c2fc466c3a77ed625b4ed7",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "407cf8baa9a40be2bb724554250c7a429a1bf6d9e6a5ef278c535b7bda73046e"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:cfc5872de088b67fe67b199569b94496da70ff95651f8fea189edad553f08b63",
+            "new_encoder_version": "enc1:09f44840bf886accaec1908262051d79e3683b2fcf8f7fdb2f74e66b1f57df45",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "407cf8baa9a40be2bb724554250c7a429a1bf6d9e6a5ef278c535b7bda73046e"
+          }
+        ]
+      },
+      {
+        "name": "matchup-recent-history",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_matchup\":true,\"history_facts\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:dd54ce9091007fa7a57f411f61d6f2af356e8b35f730b248898a687846e87b1d",
+            "new_encoder_version": "enc1:64f49fb9c2334fff4be861422a76f2dbf09263ee75668a77a45977778645c89f",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "9dc713c1a9b5c15ea3e85faa58e8b4a8c65e94268a908ae8c9f0a28759674bfc"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:51b4659579012b86f1a8bfbad4e496d6a213e1559c4db1a5fdcdd6791005cd69",
+            "new_encoder_version": "enc1:fc98e88c58db3d62b2831d300bd9a5b61ba6736bbc335b82dc59507d99d4d3ea",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "9dc713c1a9b5c15ea3e85faa58e8b4a8c65e94268a908ae8c9f0a28759674bfc"
+          }
+        ]
+      },
+      {
+        "name": "matchup-target-recent-history",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_matchup\":true,\"candidate_target\":true,\"history_facts\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:a677ab5d7530641eada7520bf06c57d7637c5a67ef69536c8ec6f7efab284555",
+            "new_encoder_version": "enc1:83ac2b108b4a6b8b6adaf6ac47bbe2d9fc2c10a37ca57b0a208ff5a1ef47a930",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "57d634afcc228dff0a21177f4d746e6d292a974d651f6009291c26541b3397d9"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:5e18fba143344023d9fefd8c6d3efb1fdbf02a5d32e080ea0d2f87f533af5185",
+            "new_encoder_version": "enc1:54c607da0034db96b7174e25f18d2b9bce4e1d3af958750922f438cd37a05400",
+            "jobs": 565,
+            "records": 8759,
+            "corpus_digest": "57d634afcc228dff0a21177f4d746e6d292a974d651f6009291c26541b3397d9"
+          }
+        ]
+      },
+      {
+        "name": "outcome",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_features\":{\"feature_set\":\"probe-outcome/1\",\"feature_set_hash\":\"c0ba696100000000000000000000000000000000000000000000000000000000\"}},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "c0ba696100000000000000000000000000000000000000000000000000000000",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:f433cdddb185540c3116234a887e7d3121310968b2041049995db69f66362453",
+            "new_encoder_version": "enc1:aafe3fd7a419e79ae0fa6976bb4f50a76cc33f7751fd9fc0dbb8ecaef914dd79",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "4a9b79b3a78d2aadcc53623476b42ec665cf2ae63c8182de66573c4b5710044e"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:95de771726f5972cd5881a3db89bb7062619ca8f46f904d978e020c747a4cff5",
+            "new_encoder_version": "enc1:1b55f75556b9eefdb3e8e644d8bbc5b427cfb981eec01c29d1301e602df5fa2a",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "4a9b79b3a78d2aadcc53623476b42ec665cf2ae63c8182de66573c4b5710044e"
+          }
+        ]
+      },
+      {
+        "name": "matchup-recent-history-outcome",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_features\":{\"feature_set\":\"probe-outcome/1\",\"feature_set_hash\":\"c0ba696100000000000000000000000000000000000000000000000000000000\"},\"candidate_matchup\":true,\"history_facts\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "c0ba696100000000000000000000000000000000000000000000000000000000",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:f67ec3148339a5ef7dd975dcbbe996bd6a17831d13235de9ef2badec061690dc",
+            "new_encoder_version": "enc1:ef17f1a4a41c0276c2b5b903350f6b599261e5188fb03a39e244c3ef330cf997",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "543d71f4837983a9d73fbd49d80a279d4569bc6d91c6ae7fee2844ce897f4bc8"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:84a969eebbb773abd49b4aafeb845bc17ec16906c7268ab57fd0431cb84b9fa0",
+            "new_encoder_version": "enc1:bad55328b2838cea8d4fb97da64299547fb155a7ca57dad7e84316cbcf44286f",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "543d71f4837983a9d73fbd49d80a279d4569bc6d91c6ae7fee2844ce897f4bc8"
+          }
+        ]
+      },
+      {
+        "name": "matchup-target-recent-history-outcome",
+        "config": "{\"condition_buckets\":4,\"max_moves\":4,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_features\":{\"feature_set\":\"probe-outcome/1\",\"feature_set_hash\":\"c0ba696100000000000000000000000000000000000000000000000000000000\"},\"candidate_matchup\":true,\"candidate_target\":true,\"history_facts\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":4}",
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "c0ba696100000000000000000000000000000000000000000000000000000000",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:60310fc6a74797809ee377d40331810bd088703ceb27f8bee53c3020dae9631e",
+            "new_encoder_version": "enc1:744cd52a7fefa827bf834bd1843364209ba09df85da440cbee128ec310548acc",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "08f12b62afa03e639fab278fb0cc5d34f2aa7f8e19bd52166597e2c05093a981"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:430db2c8f6dc21c865d1365c2829799ae2a5a790915afa707ba7071fdfd989ef",
+            "new_encoder_version": "enc1:a1b8b8f4ff1727f6fdec3aea3f009f8cf03d37bbb4243385c6d1914d66c7b904",
+            "jobs": 547,
+            "records": 8700,
+            "corpus_digest": "08f12b62afa03e639fab278fb0cc5d34f2aa7f8e19bd52166597e2c05093a981"
+          }
+        ]
+      },
+      {
+        "name": "lineage",
+        "config": "{\"condition_buckets\":64,\"max_moves\":8,\"max_picks\":4,\"max_team\":6,\"options\":{\"candidate_features\":{\"feature_set\":\"probe-outcome/1\",\"feature_set_hash\":\"c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512\"},\"candidate_matchup\":true,\"history_facts\":true,\"recent_history\":true},\"stat_scale\":500,\"turn_scale\":100,\"volatile_buckets\":64}",
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512",
+        "versions": [
+          {
+            "table": "engine-data",
+            "old_encoder_version": "enc1:cbfa9c34e19edbab691d36b303e8b9446962bab4e5b602a4b1b8b261f47ef19a",
+            "new_encoder_version": "enc1:544c3a14b3e45e106da97fa19f50edd7dcd0b3e819e11a5210b1acfb8458036d",
+            "jobs": 547,
+            "records": 8736,
+            "corpus_digest": "7d6c0e15755c9114f11b2005fd6b9c515ddbe1835d49fee58634af52de0bc3b7"
+          },
+          {
+            "table": "engine-data-2",
+            "old_encoder_version": "enc1:a577eb663d74000b3cf2855b3293bbe5cdf333dd1ae9b840d0bff5f1c4de8fde",
+            "new_encoder_version": "enc1:87047d569ee0cab6b26e0e6aaf055c7a4b947cb7a720fb268a2b627ee4c83ccc",
+            "jobs": 547,
+            "records": 8736,
+            "corpus_digest": "7d6c0e15755c9114f11b2005fd6b9c515ddbe1835d49fee58634af52de0bc3b7"
+          }
+        ]
+      }
+    ],
+    "jobs": 10010,
+    "records": 157146,
+    "differing_records": 144,
+    "differing_share_ppm": 916,
+    "table_fields_differing": [
+      "showdown_commit"
+    ],
+    "differences": [
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": []
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|matchup-target-recent-history-outcome|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p1|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|318",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|330",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival/battle.json|p2|344",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p1|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|163",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|177",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      },
+      {
+        "record": "engine-data-2|lineage|fixtures/showdown/gen9championsvgc2026regmc/revival-attacked/battle.json|p2|195",
+        "tensors": [
+          "mon_num"
+        ],
+        "columns": [
+          "mon_num.hist_times_attacked"
+        ]
+      }
+    ],
+    "differences_digest": "5c86451697315dc703f35923505bc1d026325fcd6d8753d8965291d376cd7c20",
+    "corpus_digest": "240ff4ad3bbfe92d6abbf36d0ab8f93f68a8a8f751ee3593e5c9abad6bd8655b"
+  }
+}

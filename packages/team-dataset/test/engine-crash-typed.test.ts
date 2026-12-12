@@ -1,13 +1,39 @@
-// The pinned engine's own internal throw (#1636), on the battle that makes it throw (unplayable-case.ts): the harness types it, so every
-// loop that plays a game (a training generation, a progress evaluation) sees an incident of a known class, never an untyped Error.
-import { EngineCrashError, loadEngine, playGame, runBattle } from "@areneon/showdown-bridge";
+// The pinned engine's own internal throw (#1636): the harness types it, so every loop that plays a game (a training generation, a progress
+// evaluation) sees an incident of a known class, never an untyped Error. The throw was reached by battle 172218 (unplayable-case.ts) on upstream
+// Showdown 7244fe8e; the pinned fork refuses the pass that led to it, so the throw is injected here into the engine's omniscient stream.
+import { EngineCrashError, type Engine, loadEngine, playGame, runBattle } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { scripted, UNPLAYABLE_CHOICES, UNPLAYABLE_SEED, UNPLAYABLE_TEAMS } from "./unplayable-case.ts";
 
 const ENGINE_ERROR = "Choices are done immediately after a request";
-const engine = loadEngine();
-const options = (over: { p2?: ReturnType<typeof scripted> | (() => never) } = {}) => ({
-  engine,
+const real = loadEngine();
+/** The pinned engine whose omniscient stream carries `Choices are done immediately after a request` out after its first chunk. */
+const engine: Engine = {
+  ...real,
+  sim: {
+    ...real.sim,
+    getPlayerStreams: (battleStream) => {
+      const streams = real.sim.getPlayerStreams(battleStream);
+      const omniscient = new Proxy(streams.omniscient, {
+        get(target, key) {
+          if (key === Symbol.asyncIterator) {
+            return async function* () {
+              for await (const chunk of target) {
+                yield chunk;
+                throw new Error(ENGINE_ERROR);
+              }
+            };
+          }
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return { ...streams, omniscient };
+    },
+  },
+};
+const options = (over: { p2?: ReturnType<typeof scripted> | (() => never); engine?: Engine } = {}) => ({
+  engine: over.engine ?? engine,
   formatId: "gen9championsvgc2026regmc",
   seed: UNPLAYABLE_SEED,
   teams: UNPLAYABLE_TEAMS,
@@ -31,7 +57,7 @@ describe("the engine's own throw in a game", () => {
     const boom = (): never => {
       throw new Error("an actor broke");
     };
-    const played = await playGame(options({ p2: boom }));
+    const played = await playGame(options({ p2: boom, engine: real }));
     expect(played.outcome).toMatchObject({ kind: "incident", incident: "unclassified" });
   }, 120_000);
 });

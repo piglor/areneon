@@ -17,7 +17,7 @@ const table = exportEngineData(engine, GOLDEN_FORMAT);
 const vocabulary = readTeamVocabulary(JSON.parse(readFileSync(join(GOLDEN_DIR, TEAM_VOCABULARY_FILE), "utf8")), table);
 const config = readTeamGeneratorConfig(JSON.parse(readFileSync(join(ROOT, "config", "teams", GOLDEN_FORMAT, "generator.json"), "utf8")), table);
 const COMMIT = "b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2";
-const COMMITTED = join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, `generator-matched.${config.config_id}.json`);
+const COMMITTED = join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, `generator-matched.${config.config_id}.27c735b6.json`);
 const shows = megaPreviewSpecies(engine, vocabulary, table);
 const holders = megaHolderAbilities(engine, vocabulary, shows);
 const derive = (over: Partial<Parameters<typeof deriveGeneratorPrior>[0]> = {}) => deriveGeneratorPrior({ vocabulary, config, generator_commit: COMMIT, shows_as: shows, holder_abilities: holders, ...over });

@@ -97,6 +97,25 @@ fn ledger_path() -> PathBuf {
 
 /// The committed ledger of the vendored fork, verified against its commit and the pinned engine. With `ARENEON_REQUIRE_NINJASK=1`
 /// the two commits must be given (the `ninjask` CI job does); without them the ledger is left out (a local skip).
+///
+/// Since #1636 the committed ledger is history of the pins before the Areneon Showdown fork (no ledger is rebuilt there: a 200,000-battle
+/// campaign), so it is verified against the pins its own header names, not the live ones: the live pins are refused by the TypeScript
+/// readers (`native-ledger-commit.test.ts`), and this test only holds the routing (which queries go native) over its admissions.
+fn ledger_pins(path: &Path) -> (String, String) {
+    let text = fs::read_to_string(path).expect("the ledger");
+    let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    (
+        header["header"]["backend"]["backend_commit"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+        header["header"]["showdown_commit"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    )
+}
+
 fn ledger(path: &Path) -> Option<LedgerAdmission> {
     let (commit, engine) = (
         std::env::var("ARENEON_NINJASK_COMMIT"),
@@ -109,6 +128,8 @@ fn ledger(path: &Path) -> Option<LedgerAdmission> {
         );
         return None;
     };
+    let _ = (commit, engine);
+    let (commit, engine) = ledger_pins(path);
     Some(
         LedgerAdmission::read(path, &commit, &engine)
             .expect("the committed ledger for the vendored fork"),
@@ -259,10 +280,7 @@ fn a_ledger_that_admits_the_content_sends_it_native_and_one_without_a_kind_does_
         if ledger(&path).is_none() {
             return;
         }
-        let (commit, engine) = (
-            std::env::var("ARENEON_NINJASK_COMMIT").unwrap(),
-            std::env::var("ARENEON_SHOWDOWN_COMMIT").unwrap(),
-        );
+        let (commit, engine) = ledger_pins(&path);
         let text = admitting_ledger(&path);
         let dir = std::env::temp_dir().join(format!("areneon-admitting-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("a directory");

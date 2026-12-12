@@ -43,6 +43,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
 import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
+import { approvedRebinds, bindsVocabulary, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
 import { checkRecord } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
@@ -92,6 +93,8 @@ export interface DatasetContext {
    * file, so a changed list is refused. A dataset with no reference pool has neither.
    */
   referenceHashes?: readonly string[];
+  /** Where the dataset rebind records are looked for (default: config/identity of this repository). */
+  rebindDir?: string;
 }
 
 /** A dataset that `readDataset` returned. Only such an object is accepted by `trainingPool`. */
@@ -211,8 +214,22 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
     if (error instanceof DatasetReadError) throw error;
     return bad(`${MANIFEST_FILE}: ${(error as Error).message}`);
   }
-  if (jcs(manifest.generator.manifest as never) !== jcs(context.format.manifest as never)) bad("the dataset was generated under another version manifest than the pinned engine's");
-  if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) bad("vocabulary_hash is not the hash of the given vocabulary");
+  // A manifest of another Showdown commit is read only through an approved dataset rebind record that names it (checked
+  // against the dataset hash once the records are read); every team is still read and validated by the pinned engine.
+  const other = jcs(manifest.generator.manifest as never) !== jcs(context.format.manifest as never);
+  let candidates: DatasetRebind[] = [];
+  if (other) {
+    const found = approvedRebinds(context.rebindDir ?? REBIND_DIR, manifest.generator.manifest, context.format.manifest);
+    if (found.records.length === 0) bad(`the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record binds it (${found.reasons.join("; ")})`);
+    candidates = found.records;
+  }
+  if (manifest.generator.vocabulary_hash !== teamVocabularyHash(context.vocabulary)) {
+    // The vocabulary hash carries the Showdown commit and the engine-data hash, so a dataset of another pin names another one.
+    // It is accepted only through an approved record that names both hashes and proves the two vocabularies differ only there.
+    const vocabulary = manifest.generator.vocabulary_hash;
+    candidates = candidates.filter((c) => bindsVocabulary(c.vocabulary, vocabulary, context.vocabulary));
+    if (candidates.length === 0) bad(other ? "vocabulary_hash is not the hash of the given vocabulary, and no approved rebind record names both vocabulary hashes" : "vocabulary_hash is not the hash of the given vocabulary");
+  }
   const referenceHashes = context.referenceHashes ?? readReferenceHashes(dir);
   if (manifest.reference_pool_hash !== referencePoolHash(sortedUnique([...referenceHashes]))) bad("reference_pool_hash is not the hash of the given reference hashes");
   const references = new Set(referenceHashes);
@@ -233,8 +250,18 @@ export function readDataset(dir: string, context: DatasetContext): VerifiedDatas
   const recomputed = hashIndex(manifest, splits);
   const hashes = generated ? recomputed : readHashIndex(readJson(dir, HASHES_FILE), recomputed);
   const verified = { manifest, manifest_hash: hashes.manifest_hash, splits, training, hashes } as VerifiedDataset;
+  if (other && !candidates.some((c) => c.dataset_id === manifest.dataset_id && c.format_id === context.format.formatId && c.dataset_hash === datasetHash(verified) && sizesMatch(c, verified))) {
+    bad("the dataset was generated under another version manifest than the pinned engine's, and no approved rebind record names this dataset");
+  }
   verifiedDatasets.add(verified);
   return verified;
+}
+
+/** The record's verified teams per split are the splits the reader read. */
+function sizesMatch(record: DatasetRebind, dataset: VerifiedDataset): boolean {
+  const held: Record<string, number> = { dev: dataset.splits.dev.length, validation: dataset.splits.validation.length, training: dataset.training?.length ?? 0 };
+  const listed = record.verification.splits;
+  return listed.length === (dataset.training === null ? 2 : 3) && listed.every((x) => held[x.split] === x.teams);
 }
 
 /** The dataset's own `reference-hashes.txt`: sorted, unique, 64-hex lines (an absent file is an empty pool). */

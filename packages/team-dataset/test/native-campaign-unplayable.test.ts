@@ -1,5 +1,6 @@
 // The referee-unplayable battle of the native campaign (#1539): the pinned engine throws `Choices are done immediately after a request`
-// while RECORDING a battle (battle 172218 of the train-v1 campaign: Revival Blessing with a fully fainted bench), so no replay exists.
+// while RECORDING a battle (battle 172218 of the train-v1 campaign: Revival Blessing with a fully fainted bench), so no replay exists. (Fixed in the
+// pinned engine since #1636: see the last block.)
 // The shard keeps the index as an `unplayable` line, the ledger lists it, a verifier re-records it, and nothing counts it as compared.
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,9 +11,8 @@ import { NATIVE_BATTLE_FORMAT } from "@areneon/native-engine-bridge";
 import { loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, traceOf } from "../src/differential-battle.ts";
-import { armPool, armPoolDetail } from "../src/native-engine-arm-cli.ts";
+import { armPool } from "../src/native-engine-arm-cli.ts";
 import { type CampaignBattle, CampaignError, campaignLedger, campaignSeed, type CampaignSource, reRecordAll, reRecordUnplayable, type UnplayableBattle, unplayableBattles, unplayableVerifier } from "../src/native-campaign.ts";
-import { PAIR_MIXES } from "../src/native-campaign-pair.ts";
 import { poolHash } from "../src/differential-battle.ts";
 import { readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { scripted, UNPLAYABLE_CHOICES, UNPLAYABLE_SEED, UNPLAYABLE_TEAMS } from "./unplayable-case.ts";
@@ -184,7 +184,7 @@ describe("the ledger with unplayable battles", () => {
   const unplayable = (index: number): UnplayableBattle => ({ source, index, unplayable: { phase: "record", engine_error: "choices-done-after-request" } });
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: COMMIT };
   const audits = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
-  const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+  const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
   const input = (fresh: (CampaignBattle | UnplayableBattle)[], battles: number, extra: object = {}) => ({ backend, showdown_commit: PIN, fresh, battles, pool_hash: "9".repeat(64), classes, audits, verify: () => undefined, verifyUnplayable: () => undefined, ...extra });
   const all = (n: number, bad: number[]) => Array.from({ length: n }, (_, i) => (bad.includes(i) ? unplayable(i) : fake(i)));
 
@@ -233,38 +233,19 @@ describe("the ledger with unplayable battles", () => {
 });
 
 // Battle 172218, hand-built (test/unplayable-case.ts): its teams, seed and choices recorded on the pinned engine, with no dataset.
-describe("battle 172218 replayed by script on the pinned engine", () => {
+// The pinned engine is the fork 27c735b6 since #1636: it refuses the `pass` that the referee before it accepted on a Revival Blessing revive request with
+// the whole bench fainted, so the battle below no longer reaches `makeRequest`'s crash. The shard's `unplayable` path stays (a referee bug of another
+// kind would reach it) and is held by the injected-error tests above; here the scripted battle shows the refusal, and that the shard does NOT swallow it.
+describe("battle 172218 replayed by script on the pinned engine (the fork refuses the pass)", () => {
   const spec = () => ({ battle_id: "fresh/pending-first/172218", format_id: FORMAT, seed: UNPLAYABLE_SEED, teams: UNPLAYABLE_TEAMS, actors: { p1: scripted(UNPLAYABLE_CHOICES.p1), p2: scripted(UNPLAYABLE_CHOICES.p2) }, max_turns: 100 });
-  it("makes the unmodified engine throw exactly the referee's error, while recording", async () => {
-    await expect(traceOf(engine, spec())).rejects.toThrow(new RegExp(`^${ENGINE_ERROR}$`));
+  const REFUSAL = /Can't pass: You need to choose a fainted Pok.mon to revive/;
+  it("is refused at the pass the old referee accepted, not by the engine error the campaign used to record as unplayable", async () => {
+    await expect(traceOf(engine, spec())).rejects.toThrow(REFUSAL);
+    await expect(traceOf(engine, spec())).rejects.not.toThrow(new RegExp(ENGINE_ERROR));
   }, 120_000);
-  it("is an unplayable line in a shard, with the turn and request_seq of the last finished step, and the check re-records it", async () => {
-    const seen: { turn?: number; request_seq?: number }[] = [];
-    let last: { turn?: number; request_seq?: number } = {};
-    const record = async () => {
-      last = {};
-      const fresh = spec();
-      return { trace: await traceOf(engine, fresh, { onProgress: (p) => void (last = p) }), ms: 1 };
-    };
+  it("is no unplayable line in a shard: only that exact engine message is caught, any other error crashes the shard", async () => {
+    const record = async () => ({ trace: await traceOf(engine, spec()), ms: 1 });
     const out = join(tmp(), "s.jsonl");
-    await runShard({ ...ports({ record }), progress: () => (seen.push(last), last) }, [0, 1], 1, out);
-    expect(readShard(out)).toEqual([{ source, index: 0, unplayable: { phase: "record", engine_error: "choices-done-after-request", turn: 10, request_seq: 16 } }]);
-    await expect(reRecordUnplayable(readShard(out)[0] as UnplayableBattle, record)).resolves.toBeUndefined();
+    await expect(runShard(ports({ record }), [0, 1], 1, out)).rejects.toThrow(REFUSAL);
   }, 120_000);
-});
-
-// The 172218 regression: the real pool, so it runs where AREN_TRAIN_V1_DIR names the dataset (the owner's machine), not in CI.
-// The pool is named by AREN_TRAIN_V1_DIR (a verified train-v1 dataset directory); unset, the test is skipped.
-const TRAIN = process.env.AREN_TRAIN_V1_DIR ?? "";
-describe.skipIf(TRAIN === "" || !existsSync(TRAIN))("battle 172218 of the train-v1 campaign (fork 10f88a12)", () => {
-  it("rebuilt through the fresh corpus spec is unplayable: the pinned engine throws while recording it", async () => {
-    const fork = "10f88a127830f30d96995f2f7cd431b4658529be";
-    const { pool: real } = armPoolDetail(engine, TRAIN);
-    const src: CampaignSource = { fork_commit: fork, pool_hash: poolHash(real), format_id: FORMAT, max_turns: 100, actor_mix: undefined as never };
-    delete (src as { actor_mix?: unknown }).actor_mix;
-    const record = async (index: number) => ({ trace: await traceOf(engine, freshSpec(campaignSeed({ backend_commit: fork }), real, index, FORMAT, 100, PAIR_MIXES)), ms: 1 });
-    const out = join(tmp(), "s.jsonl");
-    await runShard({ ...ports({ record }), source: src }, [172218, 172219], 172219, out);
-    expect(readShard(out)).toEqual([{ source: src, index: 172218, unplayable: { phase: "record", engine_error: "choices-done-after-request" } }]);
-  }, 600_000);
 });

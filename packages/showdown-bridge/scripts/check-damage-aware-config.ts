@@ -63,7 +63,7 @@ for (const file of files) {
       // The belief record names the prior and the belief config by hash: the committed files must be those.
       const record = loadDamageAwareConfigV2(vocabulary);
       const dir = join(DAMAGE_AWARE_CONFIG_DIR, "..", "opponent-model", record.format_id);
-      const prior = readUsagePrior(JSON.parse(readFileSync(join(dir, "generator-matched.uniform-v1.json"), "utf8")), vocabulary);
+      const prior = readUsagePrior(JSON.parse(readFileSync(join(dir, "generator-matched.uniform-v1.27c735b6.json"), "utf8")), vocabulary);
       const belief = readBeliefConfig(JSON.parse(readFileSync(join(dir, "belief.v1.json"), "utf8")), vocabulary);
       if (usagePriorHash(prior) !== record.assumed_set.prior_hash) throw new Error("the committed usage prior is not the one the record names");
       if (beliefConfigHash(belief) !== record.assumed_set.belief_config_hash) throw new Error("the committed belief config is not the one the record names");

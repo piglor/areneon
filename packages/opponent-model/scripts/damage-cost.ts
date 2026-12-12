@@ -29,7 +29,7 @@ const arg = (name: string, fallback: string): string => {
 };
 const every = Number(arg("--every", "4"));
 const offset = Number(arg("--offset", "0"));
-const file = arg("--prior", "usage-prior.2026-09-1630.v2.json");
+const file = arg("--prior", "usage-prior.2026-09-1630.v2.27c735b6.json");
 const dir = join(ROOT, "config", "opponent-model", GOLDEN_FORMAT);
 const prior = JSON.parse(readFileSync(join(dir, file), "utf8")) as UsagePrior;
 const base = readBeliefConfig(JSON.parse(readFileSync(join(dir, "belief.damage-v1.json"), "utf8")), realVocabulary);

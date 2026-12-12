@@ -120,7 +120,7 @@ describe("the teams port and the worlds port share one identity", () => {
     const model = join(scratch, name);
     cpSync(files.model_dir, model, { recursive: true });
     writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
-    const f = { ...files, model_dir: model, generator_prior_file: join(model, "generator-matched.uniform-v1.json"), role_sets_prior_file: join(model, "role-sets.fill-uniform-v1.json") };
+    const f = { ...files, model_dir: model, generator_prior_file: join(model, "generator-matched.uniform-v1.27c735b6.json"), role_sets_prior_file: join(model, "role-sets.fill-uniform-v1.27c735b6.json") };
     const teams = createOpponentTeams(context, { files: f });
     const worlds = createSearchWorlds(context, f);
     expect(teams.identity_hash).toBe(worlds.identity_hash);

@@ -21,7 +21,7 @@ from scripts.native_encoder_options import HASH, PORTED_SETS, config_with, width
 from scripts.native_encoder_subset import HARNESS_CONFIG, empty_features, feature_shape_ok
 
 # The SHA-256 of expected.json as step A3a wrote it: A3b leaves the option-less rows alone.
-A3A_EXPECTED_SHA256 = "94c04cbba05bdd873be789f8ee0e9fb121008aa44f34a15cee58433dbf5f74b2"
+A3A_EXPECTED_SHA256 = "1ae8c91e5679289080bc2c489cd28be30f44125aa5e3b3c669bb96d8786bb643"
 
 
 def _committed(name: str) -> Any:

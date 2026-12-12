@@ -53,7 +53,7 @@ BASIS = (
     "erratum E-9.2; aggregate statistics only"
 )
 DEFAULT_FORMAT = "gen9championsvgc2026regmc"
-DEFAULT_PREVIEW_MAP = "generator-matched.uniform-v1.json"
+DEFAULT_PREVIEW_MAP = "generator-matched.uniform-v1.27c735b6.json"
 BASE_URL = "https://www.smogon.com"
 RETRYABLE = frozenset({429, 500, 502, 503, 504})
 MAX_RETRY_AFTER_S = 120.0

@@ -1,8 +1,8 @@
 {
- "engine_data_sha256": "25ee4335be7b6f6107c469605124ee7b6681fc38a10fccdda4e5e28369cb88eb",
+ "engine_data_sha256": "ad14ed029d3337a412aa919b393936202cfd289be298f4d34afcc114a326c062",
  "history_data": {
   "schema_version": 1,
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "stall_counter": {
    "start": 3,

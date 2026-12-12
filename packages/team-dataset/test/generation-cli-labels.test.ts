@@ -34,7 +34,7 @@ function configFile(): string {
   raw.generation.baseline_games = [];
   raw.generation.max_turns = 4;
   const labels = raw.generation.search_labels as Record<string, unknown>;
-  labels.search_config_hash = searchConfigHash(loadSearchConfig(FORMAT, "rerank-1-label.v1"));
+  labels.search_config_hash = searchConfigHash(loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6"));
   labels.label_share_ppm = 500_000;
   labels.start_generation = 3;
   const file = join(dir, "config.json");

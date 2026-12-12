@@ -1,0 +1,197 @@
+name: Dataset rebind
+
+# Re-reads every team of the synthetic dataset train-v1 under BOTH Showdown pins (the one it was generated under, built from
+# the submodule's history, and the repository's pin) and proves the two reads byte-identical: paste round trip, validator
+# verdict, team and canonical hashes, labels and the record set, per split, with a negative control (a tampered record and a
+# team the validator refuses, which must be caught under each pin). The artifact holds both pins' facts and the record body
+# `config/identity/dataset-rebind-*.json` is written from (Redmine #1636). The owner's approval is never written here.
+# Manual only; the dataset is the GitHub Release asset below (synthetic, CC0, public keys), its tarball SHA-256 and its dataset
+# hash are pinned in this file and checked before anything reads it. Same hardening as native-module.yml: the ref is guarded
+# before checkout, the guarded commit is checked out, actions are pinned by SHA, contents: read, caches are restored only.
+run-name: dataset rebind @ ${{ inputs.ref || github.ref_name }}
+
+on:
+  # A workflow dispatch finds a workflow only once it is on main, so a push to any other branch that changes this workflow or
+  # the verifier runs it too, on that branch's own head (and cache scope). The same ref guard applies.
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/dataset-rebind.yml
+      - packages/team-dataset/scripts/verify-dataset-rebind.ts
+      - packages/team-dataset/src/dataset-rebind.ts
+      - packages/team-dataset/src/dataset-rebind-verify.ts
+      - packages/team-dataset/src/dataset-reader.ts
+      - packages/team-dataset/src/dataset-hash.ts
+      - packages/team-dataset/scripts/dataset-hash.ts
+      - config/identity/dataset-rebind-*.json
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The git ref (branch, tag or commit) of this repository to verify with, with its submodule
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DATASET_TAG: dataset-train-v1-40016f7f1036
+  DATASET_TARBALL_SHA256: f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2
+  DATASET_HASH: 40016f7f10364fa3359236c6f548072b9029ad8a778a91b7b0b64885626a7144
+  FORMAT_ID: gen9championsvgc2026regmc
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      # See native-module.yml: the ref is chosen by the caller and the job runs with main's cache scope, so before any code of
+      # the ref is checked out it must resolve to a commit already on main or the head of a branch of this repository.
+      - name: the ref is on main or a branch of this repository
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "the ref has characters outside [A-Za-z0-9._/-]" >&2; exit 1; }
+          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref does not resolve to a commit" >&2; exit 1; }
+          on_main=$(gh api "repos/$REPO/compare/$sha...main" --jq '.status')
+          heads=$(gh api "repos/$REPO/commits/$sha/branches-where-head" --jq 'length')
+          if [[ "$on_main" != "ahead" && "$on_main" != "identical" && "$heads" == "0" ]]; then
+            echo "refused: $sha is neither on main nor the head of a branch of $REPO" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          submodules: false
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - name: the Showdown submodule (the pinned commit and the history the old pin is fetched from)
+        run: git submodule update --init vendor/pokemon-showdown
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the dataset, from the release, checked before it is read
+        id: data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/dataset-download"
+          mkdir -p "$dl"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-v1.tar.gz --pattern SHA256SUMS
+          # The workflow pins the tarball's hash; the release's own SHA256SUMS must agree with it.
+          echo "$DATASET_TARBALL_SHA256  train-v1.tar.gz" > "$dl/pinned.sha256"
+          (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
+          # Only train-v1/<regular file> entries: no absolute path, no "..", no link, nothing else.
+          tar -tzf "$dl/train-v1.tar.gz" | grep -Ev '^train-v1/?$|^train-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          out="$RUNNER_TEMP/dataset"
+          mkdir -p "$out"
+          tar -xzf "$dl/train-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          echo "dir=$out/train-v1" >> "$GITHUB_OUTPUT"
+      - name: the manifest is synthetic and names the old pin
+        id: old
+        env:
+          DIR: ${{ steps.data.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(node -p "require('$DIR/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          old=$(node -p "require('$DIR/manifest.json').generator.manifest.showdown_commit")
+          [[ "$old" =~ ^[0-9a-f]{40}$ ]] || { echo "the manifest's Showdown commit is not a commit" >&2; exit 1; }
+          echo "commit=$old" >> "$GITHUB_OUTPUT"
+      - name: Showdown at the old pin, built beside the pinned one
+        env:
+          OLD: ${{ steps.old.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C vendor/pokemon-showdown fetch --no-tags --depth=1 origin "$OLD"
+          git -C vendor/pokemon-showdown worktree add --detach "$RUNNER_TEMP/showdown-old" "$OLD"
+          test "$(git -C "$RUNNER_TEMP/showdown-old" rev-parse HEAD)" = "$OLD"
+          (cd "$RUNNER_TEMP/showdown-old" && npm ci --ignore-scripts --no-audit --no-fund && node build)
+          test -f "$RUNNER_TEMP/showdown-old/dist/sim/index.js"
+      - name: every team re-read under the old pin and under the pinned one, the two proven identical
+        env:
+          DIR: ${{ steps.data.outputs.dir }}
+          OLD: ${{ steps.old.outputs.commit }}
+          NEW: ${{ steps.showdown-pin.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rebind-out
+          node packages/team-dataset/scripts/verify-dataset-rebind.ts facts --dir "$DIR" --format "$FORMAT_ID" --showdown "$RUNNER_TEMP/showdown-old" --commit "$OLD" --out rebind-out/facts-old.json
+          node packages/team-dataset/scripts/verify-dataset-rebind.ts facts --dir "$DIR" --format "$FORMAT_ID" --showdown vendor/pokemon-showdown --commit "$NEW" --out rebind-out/facts-new.json
+          node packages/team-dataset/scripts/verify-dataset-rebind.ts compare --old rebind-out/facts-old.json --new rebind-out/facts-new.json --dataset-hash "$DATASET_HASH" --out rebind-out/record.json | tee rebind-out/summary.txt
+      - name: end to end, the real dataset read at the new pin through this run's record (approved in a temporary directory only)
+        env:
+          DIR: ${{ steps.data.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The record of this run, approved with a placeholder in a temp directory the reader is pointed at. That is a test seam, not
+          # the owner's approval: the committed record stays unapproved and this directory is never committed or uploaded.
+          approved="$RUNNER_TEMP/rebind-approved"
+          node packages/team-dataset/scripts/verify-dataset-rebind.ts approve-for-test --record rebind-out/record.json --out-dir "$approved"
+          # Every team, the manifest and every identity it binds (vocabulary, config, label set, reference pool) are read by the pinned
+          # engine: the output must be exactly the dataset hash.
+          got=$(node packages/team-dataset/scripts/dataset-hash.ts --dir "$DIR" --format "$FORMAT_ID" --rebind-dir "$approved")
+          echo "e2e dataset-hash at the new pin: $got" | tee rebind-out/e2e.txt
+          [[ "$got" == "$DATASET_HASH" ]] || { echo "the dataset read at the new pin is not the dataset hash $DATASET_HASH" >&2; exit 1; }
+          # Negative: without the record (the committed one is unapproved) the same read refuses.
+          if node packages/team-dataset/scripts/dataset-hash.ts --dir "$DIR" --format "$FORMAT_ID" --rebind-dir "$RUNNER_TEMP/no-records" 2> rebind-out/e2e-refused.txt; then
+            echo "the read without an approved record must refuse" >&2
+            exit 1
+          fi
+          cat rebind-out/e2e-refused.txt
+          grep -q "no approved rebind record binds it" rebind-out/e2e-refused.txt || { echo "the refusal is not the expected one" >&2; exit 1; }
+      - name: a committed record is this verification's, in everything but its approval
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A committed record must be this verification's, in everything but its approval.
+          for committed in config/identity/dataset-rebind-"${DATASET_HASH:0:12}"-*.json; do
+            [[ -e "$committed" ]] || continue
+            node packages/team-dataset/scripts/verify-dataset-rebind.ts check --record rebind-out/record.json --committed "$committed" | tee -a rebind-out/summary.txt
+          done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dataset-rebind-${{ steps.ref.outputs.sha }}
+          path: rebind-out
+          retention-days: 30
+          if-no-files-found: error

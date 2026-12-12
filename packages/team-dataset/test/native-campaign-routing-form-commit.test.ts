@@ -6,20 +6,29 @@ import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts"
 import { assetLocation } from "../src/native-campaign-ledger-asset.ts";
 
 // Always runs (no engine, no build, no download): the committed routing form of the full-tier native-battle ledger (ADR-031 erratum
-// E31-1, item 6) is for the vendored fork's commit, names the full ledger by the hash of its report.
+// E31-1, item 6) names the full ledger by the hash of its report. It is history of the pins it was built at (fork 10f88a12, Showdown
+// 7244fe8e): the Showdown pin moved to the fork 27c735b6 and the fork gitlink to 0f453037 (#1636) and no ledger is rebuilt there (200,000
+// battles are a campaign), so the reader refuses it at the live pin and no native backend is admitted from it until a new one is committed.
 // The full ledger is a Release asset: `native-campaign-ledger-asset-cli.test.ts` holds the writer, the reader and the hash check.
 const DIR = new URL("../../../config/backends/", import.meta.url);
 const FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.jsonl", DIR);
 const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report.json", DIR);
 
 describe("the committed routing form of the full-tier native-battle ledger", () => {
-  const form = readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT });
+  const FORM_SHOWDOWN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+  const FORM_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";
+  const form = readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: FORM_SHOWDOWN });
   const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; tier: string; revoked: number; fresh: { differences: number; battles: number; first_differences: { battle_id: string }[] } };
 
-  // The form is the 200,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at the vendored fork commit with the
-  // learned pair among the actors.
-  it("is for the vendored fork's commit, the report's ledger, at the full tier, from a corpus that a learned pair played", () => {
-    expect(form.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
+  // The form is the 200,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at fork 10f88a12 with the learned pair
+  // among the actors.
+  it("is refused at the live pins: history of the fork and Showdown commits before #1636", () => {
+    expect(() => readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT })).toThrow("another pinned engine");
+    expect(PINNED_SHOWDOWN_COMMIT).not.toBe(FORM_SHOWDOWN);
+    expect(PINNED_NINJASK_COMMIT).not.toBe(FORM_FORK);
+  });
+  it("is for the fork commit it was built at, the report's ledger, at the full tier, from a corpus that a learned pair played", () => {
+    expect(form.backend.backend_commit).toBe(FORM_FORK);
     expect(form.admission_hash).toBe(report.admission_hash);
     expect(form.tier).toBe(report.tier);
     expect(form.tier).toBe("full");

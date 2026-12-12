@@ -175,7 +175,7 @@ export function kernelLedger(h: KernelHarness, runs: readonly KernelCorpusRun[])
  * mechanics config the envelope reads, and its data.
  */
 export const KERNEL_INPUTS: readonly string[] = [
-  "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.json",
+  "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
   "config/mechanics/gen9championsvgc2026regmc.json",
   "fixtures/showdown/gen9championsvgc2026regmc/mechanics-inventory.json",
   "packages/showdown-bridge/src/canonical-json.ts",

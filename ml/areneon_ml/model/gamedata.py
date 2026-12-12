@@ -17,6 +17,7 @@ import ctypes
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -124,7 +125,7 @@ class GameData:
         return _tensor_digest(self.species_attributes, self.move_attributes, self.item_attributes)
 
     @classmethod
-    def from_table(cls, table: Mapping[str, Any]) -> GameData:
+    def from_table(cls, table: Mapping[str, Any], data_dir: Path | None = None) -> GameData:
         """Validate the export against its contract (version 1 or 2), then index it.
 
         A version 2 table adds `conditions` and changes nothing else: every other field is what a
@@ -166,7 +167,7 @@ class GameData:
             engine_data_hash=sha256_hex(jcs(table)),
             showdown_commit=table["showdown_commit"],
             format_id=table["format_id"],
-            vocabulary=Vocabulary.from_engine_data(table),
+            vocabulary=Vocabulary.from_engine_data(table, data_dir),
             types=types,
             species=IdVocab.of("species", [s["id"] for s in table["species"]]),
             moves=IdVocab.of("move", [m["id"] for m in table["moves"]]),
