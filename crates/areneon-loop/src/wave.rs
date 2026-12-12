@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 use areneon_observe::player_view::Regime;
 use rayon::prelude::*;
@@ -28,7 +29,7 @@ use rayon::prelude::*;
 use areneon_observe_core::encoder::Candidate as EncCandidate;
 
 use crate::encode::{EncodeError, RowArena, RowRef, SeatRows};
-use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
+use crate::engine::{Candidate, Engine, EngineError, Picked, Request, Role, Slot, Start};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
@@ -178,6 +179,18 @@ pub struct Stats {
     pub total_slots: u64,
     /// Advances that ended with fewer than a quarter of the half's slots live.
     pub advances_under_quarter: u64,
+    /// Wall-clock nanoseconds summed over jobs and half-waves: the engine's start, requests, choose and
+    /// channel work. Timers never enter a record or any hashed output.
+    pub engine_ns: u64,
+    /// Nanoseconds in `build_rows` (reducer and encoder).
+    pub reducer_encoder_ns: u64,
+    /// Nanoseconds applying the policy's draw (the sampler).
+    pub sampler_ns: u64,
+}
+
+/// Nanoseconds since `start`, saturating.
+fn elapsed_ns(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 impl Stats {
@@ -192,6 +205,11 @@ impl Stats {
         self.live_slots += other.live_slots;
         self.total_slots += other.total_slots;
         self.advances_under_quarter += other.advances_under_quarter;
+        self.engine_ns = self.engine_ns.saturating_add(other.engine_ns);
+        self.reducer_encoder_ns = self
+            .reducer_encoder_ns
+            .saturating_add(other.reducer_encoder_ns);
+        self.sampler_ns = self.sampler_ns.saturating_add(other.sampler_ns);
         for (key, stat) in &other.replays {
             let mine = self.replays.entry(*key).or_default();
             mine.replays += stat.replays;
@@ -421,7 +439,10 @@ impl<E: Engine> Half<E> {
                 .iter()
                 .map(|(slot, entry)| Start { slot: *slot, entry })
                 .collect();
-            self.engine.start(&list)?;
+            let t = Instant::now();
+            let started = self.engine.start(&list);
+            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+            started?;
             for (slot, entry) in starts {
                 let seats = self.open_seats(entry)?;
                 self.games[*slot] = Some(Game {
@@ -436,6 +457,7 @@ impl<E: Engine> Half<E> {
             self.stats.games_started += starts.len() as u64;
         }
         loop {
+            let t = Instant::now();
             let pending: Vec<(Slot, Player)> = self
                 .engine
                 .pending()
@@ -446,10 +468,14 @@ impl<E: Engine> Half<E> {
                         .is_some_and(|g| g.parked[seat.index()].is_none())
                 })
                 .collect();
+            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
             if pending.is_empty() {
                 break;
             }
-            let requests = self.engine.requests(&pending)?;
+            let t = Instant::now();
+            let requests = self.engine.requests(&pending);
+            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+            let requests = requests?;
             if requests.len() != pending.len() {
                 return Err(short("requests", pending.len(), requests.len()));
             }
@@ -491,7 +517,7 @@ impl<E: Engine> Half<E> {
             if picks.is_empty() {
                 break;
             }
-            let picked = self.engine.choose(&picks)?;
+            let picked = self.timed_choose(&picks)?;
             if picked.len() != picks.len() {
                 return Err(short("choose", picks.len(), picked.len()));
             }
@@ -502,7 +528,13 @@ impl<E: Engine> Half<E> {
             }
             self.finish_ended(picks.iter().map(|p| p.0))?;
         }
-        self.build_rows()?;
+        let t = Instant::now();
+        let built = self.build_rows();
+        self.stats.reducer_encoder_ns = self
+            .stats
+            .reducer_encoder_ns
+            .saturating_add(elapsed_ns(t));
+        built?;
         let live = self.live() as u64;
         self.stats.advances += 1;
         self.stats.live_slots += live;
@@ -514,6 +546,17 @@ impl<E: Engine> Half<E> {
             return Err(AttemptError::Stalled);
         }
         Ok(())
+    }
+
+    /// `engine.choose`, timed into `engine_ns`.
+    fn timed_choose(
+        &mut self,
+        picks: &[(Slot, Player, usize)],
+    ) -> Result<Vec<Picked>, AttemptError> {
+        let t = Instant::now();
+        let picked = self.engine.choose(picks);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(picked?)
     }
 
     fn record_choice(
@@ -647,6 +690,7 @@ impl<E: Engine> Half<E> {
                 got: answers.len(),
             });
         }
+        let t = Instant::now();
         let cfg = &self.cfg;
         let games = &self.games;
         let indices: Result<Vec<usize>, SamplerError> = self
@@ -676,6 +720,7 @@ impl<E: Engine> Half<E> {
                 select(probabilities, sampling)
             })
             .collect();
+        self.stats.sampler_ns = self.stats.sampler_ns.saturating_add(elapsed_ns(t));
         let indices = indices?;
         let picks: Vec<(Slot, Player, usize)> = self
             .rows
@@ -683,7 +728,7 @@ impl<E: Engine> Half<E> {
             .zip(&indices)
             .map(|(row, index)| (row.slot, row.seat, *index))
             .collect();
-        let picked = self.engine.choose(&picks)?;
+        let picked = self.timed_choose(&picks)?;
         if picked.len() != picks.len() {
             return Err(short("choose", picks.len(), picked.len()));
         }
