@@ -126,6 +126,11 @@ describe("native tensor audit", () => {
     await expect(auditNativeTensors(dup, "p1", episode, async (o) => digestOf(o.identity.request_seq))).rejects.toThrowError(NativeRecordError);
   });
 
+  it("refuses a recorded decision the Episode has no observation for", async () => {
+    const extra = { ...native, decisions: [...native.decisions, { player: "p1" as const, request_seq: 9999, rows: null, tensor_sha256: digestOf(9999) }] };
+    await expect(auditNativeTensors(extra, "p1", episode, async (o) => digestOf(o.identity.request_seq))).rejects.toThrowError(NativeRecordError);
+  });
+
   it("names the decisions whose digest differs or that the record lacks", async () => {
     const changed = { ...native, decisions: native.decisions.slice(1).map((d, i) => (i === 0 ? { ...d, tensor_sha256: "f".repeat(64) } : d)) };
     const report = await auditNativeTensors(changed, "p1", episode, async (o) => digestOf(o.identity.request_seq));
