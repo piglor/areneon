@@ -109,6 +109,25 @@ def test_a_real_wave_plays_and_is_repeatable(tmp_path: Path) -> None:
     assert [e for e in runs[1] if e["kind"] == "record"] == first[:4]
 
 
+def test_the_requests_max_turns_stops_the_games_on_the_real_engine(tmp_path: Path) -> None:
+    def turns(limit: int | None) -> list[int]:
+        document = request(tmp_path / "inference-env.json", games=6)
+        for entry in document["entries"]:
+            entry["seats"]["p2"] = wh.SEAT_RANDOM_LEGAL
+            entry["baseline_seed"] = 11 + entry["game"]
+        if limit is not None:
+            document["max_turns"] = limit
+        code, events, err = play(tmp_path / "inference-env.json", document)
+        assert code == 0, err
+        return [e["record"]["turns"] for e in events if e["kind"] == "record"]
+
+    short = turns(3)
+    assert len(short) == 6
+    assert max(short) <= 3, short
+    # A request without the field plays the default limit, as before: its games run past turn 3.
+    assert max(turns(None)) > 3
+
+
 def test_a_random_legal_seat_plays_on_the_real_engine(tmp_path: Path) -> None:
     document = request(tmp_path / "inference-env.json")
     for entry in document["entries"]:

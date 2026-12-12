@@ -49,6 +49,7 @@ fn setup(inputs: &common::Inputs, games: u32, record: &str) -> Setup {
         plan: plan(games, inputs.teams.len()),
         slots: 4,
         threads: 2,
+        max_turns: 100,
         policy_id: "policy:test".to_owned(),
         record: record.to_owned(),
         argmax: true,
@@ -120,6 +121,31 @@ fn seat_code_two_plays_legal_choices_deterministically_from_its_seed() {
     assert_eq!(get("policy_decisions"), Some(0), "no seat asks the policy");
     assert!(get("scripted_decisions").unwrap() > 0);
     assert_eq!(get("games_finished"), Some(6));
+}
+
+#[test]
+fn the_setups_max_turns_stops_a_game_as_a_tie() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let turns = |max_turns: u32| -> Vec<u32> {
+        let mut host = Setup {
+            plan: random_plan(6, inputs.teams.len(), 1000),
+            max_turns,
+            ..setup(&inputs, 6, "closed")
+        }
+        .build()
+        .unwrap();
+        let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+        records.iter().map(|r| r.turns).collect()
+    };
+    let short = turns(3);
+    assert_eq!(short.len(), 6, "every game ends");
+    assert!(short.iter().all(|t| *t <= 3), "{short:?}");
+    assert!(
+        turns(100).iter().any(|t| *t > 3),
+        "the same plan plays past turn 3 under the default limit"
+    );
 }
 
 /// The requests of a seat's channel, in order, each as `true` when it is a wait request.

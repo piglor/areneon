@@ -48,7 +48,8 @@ describe("waveBackend", () => {
     const watched: WaveHost = { play: (request) => (requests.push(request), host.play(request)), close: () => host.close() };
     const { items, backend } = await collect(watched, plan);
     expect(items.map((r) => (r as NativeGameRecord).plan_index)).toEqual([10, 11, 12, 13]);
-    expect(requests).toEqual([requestOf(plan, CTX, 7)]);
+    // The run config's max_turns is the one the request carries to the host.
+    expect(requests).toEqual([{ ...requestOf(plan, CTX, 7), max_turns: 100 }]);
     expect(backend.id(plan[0] as GamePlan)).toBe("game-10");
     expect(backend.has("game-10")).toBe(true);
     expect(backend.steps("game-11")).toEqual(stepsFor(plan[1] as GamePlan));

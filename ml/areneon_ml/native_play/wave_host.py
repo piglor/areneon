@@ -66,6 +66,8 @@ EXIT_FAILURE = 1
 HALVES = 2
 SEATS = ("p1", "p2")
 MAX_BASELINE_SEED = 0xFFFFFFFF
+# What a request without ``max_turns`` plays: the limit of requests written before the field.
+DEFAULT_MAX_TURNS = 100
 MAX_TEMPERATURE_PPM = 1_000_000
 MAX_TRUNCATION_PPM = 999_999
 
@@ -113,6 +115,7 @@ class WaveRequest:
     policy_id: str
     threads: int
     sampling: Sampling
+    max_turns: int
     inference_env_path: str
     teams: tuple[Team, ...]
     entries: tuple[Entry, ...]
@@ -195,7 +198,7 @@ def parse_request(text: str) -> WaveRequest:
         value = json.loads(text)
     except ValueError as exc:
         raise WaveRequestError("the wave request is one JSON object on one line") from exc
-    keys = (
+    keys = [
         "request_format",
         "generation",
         "attempt",
@@ -206,7 +209,9 @@ def parse_request(text: str) -> WaveRequest:
         "inference_env_path",
         "teams",
         "entries",
-    )
+    ]
+    if isinstance(value, dict) and "max_turns" in value:
+        keys.append("max_turns")  # optional: absent, the request is what it was before the field
     if isinstance(value, dict) and value.get("request_format") != REQUEST_FORMAT:
         raise WaveRequestError(f"the request_format of a wave request is {REQUEST_FORMAT}")
     found = _closed("a wave request", value, keys)
@@ -220,6 +225,9 @@ def parse_request(text: str) -> WaveRequest:
         raise WaveRequestError("the ledger_hash, the policy_id and the inference_env_path are text")
     if not _count(found["threads"]) or found["threads"] < 1:
         raise WaveRequestError("the threads are a whole number of at least 1")
+    max_turns = found.get("max_turns", DEFAULT_MAX_TURNS)
+    if not _count(max_turns) or max_turns < 1:
+        raise WaveRequestError("the max_turns are a whole number of at least 1")
     if not isinstance(found["teams"], list) or not isinstance(found["entries"], list):
         raise WaveRequestError("a wave request carries its teams and its entries as lists")
     teams = tuple(_team(t) for t in found["teams"])
@@ -238,6 +246,7 @@ def parse_request(text: str) -> WaveRequest:
         found["policy_id"],
         found["threads"],
         _sampling(found["sampling"]),
+        max_turns,
         found["inference_env_path"],
         teams,
         entries,
@@ -328,6 +337,7 @@ def native_port(request: WaveRequest, context: PortContext) -> tuple[HostPort, Q
         plan,
         context.slots,
         request.threads,
+        request.max_turns,
         request.policy_id,
         context.regime,
         sampling.mode == "argmax",

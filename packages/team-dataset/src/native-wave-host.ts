@@ -223,7 +223,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         seen.add(game);
         return entry;
       };
-      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path });
+      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns });
       for await (const raw of options.host.play(request)) {
         const event = parseWaveEvent(raw);
         if (done) throw new WaveHostError("the wave host sent a line after its done line");

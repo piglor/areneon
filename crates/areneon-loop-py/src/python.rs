@@ -40,7 +40,7 @@ struct PyHost {
 #[pymethods]
 impl PyHost {
     #[new]
-    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None))]
+    #[pyo3(signature = (dex_path, teams, plan, slots, threads, max_turns, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         dex_path: String,
@@ -48,6 +48,7 @@ impl PyHost {
         plan: Vec<PlanRow>,
         slots: usize,
         threads: usize,
+        max_turns: u32,
         policy_id: String,
         record: &str,
         argmax: bool,
@@ -61,6 +62,7 @@ impl PyHost {
             plan,
             slots,
             threads,
+            max_turns,
             policy_id,
             record: record.to_owned(),
             argmax,
