@@ -1,6 +1,7 @@
 // A generation whose native games are played by a wave host (ADR-032 L5a): the attempt machine, the L4 writers and the shadow check over `waveBackend`,
 // with the pinned Showdown standing in for the wave host's engine (no native module needed). The host answers in the reverse of the plan order, so the
 // backend's ordering is in the path; a corrupted attempt is voided and rerun, and a crashed host commits nothing.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ function resimulated(corrupt: () => boolean): BattleBackend {
 }
 
 /** The wave host's engine, played by the pinned Showdown: the games of a request answered last game first, the steps of attempts `corrupt` names with their draws dropped. */
-function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false): { backend: NativeBackend; counters: WaveCounters } {
+function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false, digests?: (player: string, seq: number, game: number) => string): { backend: NativeBackend; counters: WaveCounters } {
   let tools: NativeTools | undefined;
   let planned: readonly GamePlan[] = [];
   let attemptNow = 0;
@@ -83,6 +84,11 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
           ledger_hash: request.ledger_hash,
           max_turns: config.generation.max_turns,
         });
+        // The decisions the host's rows would record: the digest of each policy decision of a seat, by its request number.
+        if (played.record !== null && digests !== undefined) {
+          const seen = new Set<string>();
+          played.record.decisions = played.record.choices.filter((c) => !seen.has(`${c.player}${c.request_seq}`) && seen.add(`${c.player}${c.request_seq}`)).map((c) => ({ player: c.player, request_seq: c.request_seq, rows: null, tensor_sha256: digests(c.player, c.request_seq, entry.game) }));
+        }
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
         else if (replayed) events.push({ kind: "record", record: played.record });
         else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
@@ -180,4 +186,59 @@ describe("a generation whose native games are played by a wave host", () => {
     expect(existsSync(join(out, "training-set.json"))).toBe(false);
     await backend.close();
   }, 300_000);
+
+  describe("the tensor audit (ADR-032 section 5.4)", () => {
+    // The recorded digest of a decision, and the audit's recomputation of it from the observation, are one function of the seat and the request.
+    const H = (player: string, seq: number): string => createHash("sha256").update(`${player}:${seq}`).digest("hex");
+    const recompute = (calls: string[]) => (o: { player: string; identity: { request_seq: number } }): Promise<string> => (calls.push(`${o.player}:${o.identity.request_seq}`), Promise.resolve(H(o.player, o.identity.request_seq)));
+
+    it("has no mismatch on a clean record: every decision of every native game is checked and the attempt commits", async () => {
+      const out = join(dir, "audit-clean");
+      mkdirSync(out, { recursive: true });
+      const decisions: number[] = [];
+      const { backend } = wave(() => false, undefined, false, (p, s, game) => (decisions.push(game), H(p, s)));
+      const calls: string[] = [];
+      const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "full", digest: recompute(calls) } });
+      expect(run.summary.committed_attempt).toBe(1);
+      expect(run.summary.tensor_audit).toMatchObject({ mode: "full", checked: decisions.length, mismatched: 0 });
+      expect(decisions.length).toBeGreaterThan(0);
+      expect(calls).toHaveLength(decisions.length);
+      await backend.close();
+    }, 300_000);
+
+    it("catches a flipped tensor_sha256: the attempt is voided, nothing of it is written and native play halts", async () => {
+      const out = join(dir, "audit-flipped");
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false, undefined, false, (p, s) => (s === 2 ? "f".repeat(64) : H(p, s)));
+      const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "full", digest: recompute([]) } });
+      expect(run.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
+      expect(run.standing.mode).toBe("showdown");
+      expect(existsSync(join(out, "attempts"))).toBe(false);
+      const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { native: Record<string, number> };
+      expect(record.native.native_games).toBe(0);
+      await backend.close();
+    }, 300_000);
+
+    it("audits exactly the decisions of the sampled games, the same ones on every run of the plan", async () => {
+      const perGame = new Map<number, number>();
+      const sampled = async (name: string): Promise<{ checked: number; calls: string[] }> => {
+        const out = join(dir, name);
+        mkdirSync(out, { recursive: true });
+        perGame.clear();
+        const { backend } = wave(() => false, undefined, false, (p, s, game) => (perGame.set(game, (perGame.get(game) ?? 0) + 1), H(p, s)));
+        const calls: string[] = [];
+        const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "sampled", stride: 4, digest: recompute(calls) } });
+        await backend.close();
+        return { checked: run.summary.tensor_audit.checked, calls };
+      };
+      const first = await sampled("audit-sampled-1");
+      const expected = [...perGame].filter(([game]) => game % 4 === 0).reduce((n, [, count]) => n + count, 0);
+      expect(expected).toBeGreaterThan(0);
+      expect(first.checked).toBe(expected);
+      expect(first.calls).toHaveLength(expected);
+      const second = await sampled("audit-sampled-2");
+      expect(second.calls.sort()).toEqual(first.calls.sort());
+      expect(first.checked).toBeLessThan([...perGame].reduce((n, [, count]) => n + count, 0));
+    }, 300_000);
+  });
 });

@@ -1,0 +1,177 @@
+"""The tensor audit's digest service (ADR-032 section 5.4, ADR-033 section 5.4).
+
+The whole-query digest of a decision, recomputed by the Python reference encoder from the seat's
+own channel and team."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.loop import digest_service
+from areneon_ml.loop.digest_service import DigestRefused, DigestService
+from areneon_ml.model.query_digest import query_digest
+
+from tests.ml.model.support import FORMAT_DIR, encoder, sample
+
+
+def query_of(name: str) -> dict[str, Any]:
+    """The audit's view of a committed policy query: own observation and the candidates."""
+    full = sample(f"policy-query/valid/{name}.json")
+    o = full["observation"]
+    return {
+        "observation": {k: o[k] for k in ("kind", "player", "log", "team")},
+        "candidates": full["candidates"][:12],
+    }
+
+
+def test_the_digest_is_the_reference_encoders_whole_query_digest() -> None:
+    service = DigestService(encoder())
+    for name in ("preview", "battle", "battle-a2"):
+        query = query_of(name)
+        assert service.digest(query) == query_digest(encoder().encode(query))
+
+
+def test_an_audit_of_a_clean_record_has_no_mismatch_and_a_flipped_digest_is_caught() -> None:
+    service = DigestService(encoder())
+    queries = [query_of(n) for n in ("preview", "battle")]
+    recorded = [query_digest(encoder().encode(q)) for q in queries]
+    assert [service.digest(q) for q in queries] == recorded
+    flipped = recorded[1][:-1] + ("0" if recorded[1][-1] != "0" else "1")
+    assert service.digest(queries[1]) != flipped
+
+
+def test_the_service_refuses_what_is_not_the_seats_own_view() -> None:
+    service = DigestService(encoder())
+    clean = query_of("battle")
+    assert service.digest(clean)
+    # The negative control: the very same query with a field the audit never reads is refused,
+    # whatever it carries (the opponent's team above all).
+    with pytest.raises(DigestRefused, match="the audit query holds only"):
+        service.digest({**clean, "opponent_team": [{"species": "x"}]})
+    with pytest.raises(DigestRefused, match="the observation holds only"):
+        service.digest({**clean, "observation": {**clean["observation"], "opponent": {"team": []}}})
+    with pytest.raises(DigestRefused, match="the team holds only"):
+        service.digest(
+            {**clean, "observation": {**clean["observation"], "team": {"team": [], "foe": []}}}
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "arena"},
+        {"player": "p3"},
+        {"log": []},
+        {"log": [1]},
+    ],
+)
+def test_a_malformed_observation_is_refused_by_rule(change: dict[str, Any]) -> None:
+    clean = query_of("battle")
+    with pytest.raises(DigestRefused):
+        DigestService(encoder()).digest(
+            {**clean, "observation": {**clean["observation"], **change}}
+        )
+
+
+def test_a_malformed_candidate_list_is_refused() -> None:
+    clean = query_of("battle")
+    service = DigestService(encoder())
+    for bad in (
+        "x",
+        [{"choice": 1, "pending": False}],
+        [{"choice": "a"}],
+        [{"choice": "a", "pending": 0}],
+    ):
+        with pytest.raises(DigestRefused):
+            service.digest({**clean, "candidates": bad})
+
+
+def test_a_query_the_encoder_refuses_is_a_typed_refusal_that_names_no_value() -> None:
+    clean = query_of("battle")
+    broken = {**clean, "observation": {**clean["observation"], "log": ["|request|{"]}}
+    with pytest.raises(DigestRefused) as caught:
+        DigestService(encoder()).digest(broken)
+    assert "|request|" not in str(caught.value)
+
+
+def frames(*lines: dict[str, Any] | str) -> io.StringIO:
+    return io.StringIO("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines))
+
+
+def test_serve_says_ready_then_answers_each_line_in_order() -> None:
+    service = DigestService(encoder())
+    q1, q2 = query_of("preview"), query_of("battle")
+    out = io.StringIO()
+    code = digest_service.serve(
+        service, frames({"id": 1, "query": q1}, {"id": 2, "query": q2}), out
+    )
+    assert code == 0
+    ready, a, b = (json.loads(line) for line in out.getvalue().splitlines())
+    assert ready == {"kind": "ready", "encoder_version": service.version}
+    assert a == {"id": 1, "digest": service.digest(q1)}
+    assert b == {"id": 2, "digest": service.digest(q2)}
+
+
+def test_serve_answers_a_refused_query_with_its_rule_and_goes_on() -> None:
+    service = DigestService(encoder())
+    out = io.StringIO()
+    bad = {**query_of("battle"), "opponent_team": []}
+    digest_service.serve(
+        service, frames({"id": 7, "query": bad}, {"id": 8, "query": query_of("preview")}), out
+    )
+    _, refused, fine = (json.loads(line) for line in out.getvalue().splitlines())
+    assert refused["id"] == 7
+    assert "digest" not in refused
+    assert "the audit query holds only" in refused["error"]
+    assert fine["id"] == 8
+    assert "digest" in fine
+
+
+@pytest.mark.parametrize("line", ["not json", "[]", '{"id": "x", "query": {}}', '{"id": 1}'])
+def test_serve_ends_on_a_frame_it_cannot_read(line: str) -> None:
+    out = io.StringIO()
+    assert digest_service.serve(DigestService(encoder()), frames(line), out) == 2
+    assert len(out.getvalue().splitlines()) == 1  # only the ready line
+
+
+def test_main_builds_the_encoder_of_the_run_config(tmp_path: Path) -> None:
+    config = tmp_path / "config.json"
+    raw = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / "fixtures/contracts/v1/training-run-config/valid/tiny.json"
+        ).read_text()
+    )
+    config.write_text(json.dumps(raw))
+    out = io.StringIO()
+    code = digest_service.main(
+        ["--config", str(config), "--engine-data", str(FORMAT_DIR / "engine-data.json")],
+        stdin=frames({"id": 1, "query": query_of("preview")}),
+        stdout=out,
+    )
+    assert code == 0
+    ready, answer = (json.loads(line) for line in out.getvalue().splitlines())
+    assert ready["kind"] == "ready"
+    # The tiny run config's encoder is the tests' own tiny one.
+    assert answer["digest"] == DigestService(encoder()).digest(query_of("preview"))
+
+
+def test_main_refuses_an_unreadable_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = digest_service.main(
+        [
+            "--config",
+            str(tmp_path / "none.json"),
+            "--engine-data",
+            str(FORMAT_DIR / "engine-data.json"),
+        ],
+        stdin=frames(),
+        stdout=io.StringIO(),
+    )
+    assert code == 2
+    assert "digest-service" in capsys.readouterr().err

@@ -14,6 +14,7 @@ import { scriptedHost } from "./support/fake-wave-host.ts";
 import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
+import type { DigestPort } from "../src/native-audit-port.ts";
 import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, waveSampling, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
@@ -283,20 +284,23 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
   const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number } = {}) => ({ ...context(config, out), native_wave });
+  /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
+  const closes: number[] = [];
+  const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
   const fakeHost = () => scriptedHost((request) => [{ kind: "sample", dt_ms: 2, live: 0, slots: 0, busy: true }, { kind: "done", games: request.entries.length }]);
 
   it("refuses a run the predicate refuses, naming the rules, before any host is started", async () => {
     stub();
     const made: unknown[] = [];
     const refused = { ...withBackend, sheet_regimes: {} } as never;
-    await expect(nativeRunnerWith({ wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/sheet_regimes is refused for native-wave runs/);
+    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/sheet_regimes is refused for native-wave runs/);
     expect(made).toEqual([]);
   });
 
   it("refuses the native probe router beside the wave: two engines' answers to one query", async () => {
     stub();
     const both = { ...wave(withBackend, "x"), native_probe: { ledger: "ledger.jsonl" } };
-    await expect(nativeRunnerWith({ wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
+    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
   });
 
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
@@ -324,7 +328,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     // A missing forced-mode server variable fails before the first game, and the host the runner started is closed.
     stub({ ARENEON_NINJASK_PYTHON: "", ARENEON_NINJASK_PYTHONPATH: "", ARENEON_NINJASK_DATA: "" });
     const unused = fakeHost();
-    await expect(nativeRunnerWith({ wave_host: () => unused })(wave(withBackend, "x"))).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
+    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => unused })(wave(withBackend, "x"))).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
     expect(unused.closed).toBe(1);
   });
 
@@ -333,7 +337,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
     dirs.push(out);
     const host = fakeHost();
-    const ran = await nativeRunnerWith({ wave_host: () => host })(wave(withBackend, out, { routed: 2 }));
+    const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => host })(wave(withBackend, out, { routed: 2 }));
     expect(ran.examples).toBeGreaterThan(0);
     const summary = ran.summary as { committed_attempt: number; wave: { routed_processes: number; threads: { rust: number; routed_cores: number }; stats: { play_wall_ms: number } } };
     expect(summary.committed_attempt).toBe(1);
@@ -367,7 +371,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const run = async (threads?: number) => {
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
-      return nativeRunnerWith({ wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
+      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
     };
     const base = await run();
     const over = await run(5);
@@ -383,11 +387,50 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     stub();
     const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
     dirs.push(out);
-    const ran = await nativeRunnerWith({ wave_host: () => fakeHost() })(wave(withBackend, out));
+    const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })(wave(withBackend, out));
     expect((ran.summary as { wave: { routed_processes: number } }).wave.routed_processes).toBe(4);
     const plain = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
     dirs.push(plain);
     const other = await nativeGenerationRunner(context(withBackend, plain));
     expect((other.summary as { wave?: unknown }).wave).toBeUndefined();
+  });
+
+  describe("the tensor audit of the wave path (ADR-032 section 5.4)", () => {
+    const play = async (env: Record<string, string>, ports: Parameters<typeof nativeRunnerWith>[0] = {}) => {
+      stub();
+      Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
+      const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
+      dirs.push(out);
+      closes.length = 0;
+      return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })(wave(withBackend, out, { routed: 2 }));
+    };
+
+    it("audits in full by default and closes the digest port", async () => {
+      const ran = await play({});
+      expect((ran.summary as { tensor_audit: unknown }).tensor_audit).toEqual({ mode: "full", checked: 0, mismatched: 0, ms: 0 });
+      expect(closes).toEqual([1]);
+    });
+
+    it("audits a sample when the setting names a stride", async () => {
+      const ran = await play({ ARENEON_NATIVE_AUDIT: "sampled:3" });
+      expect((ran.summary as { tensor_audit: { mode: string } }).tensor_audit.mode).toBe("sampled");
+    });
+
+    it("refuses a run with no audit, before any host is started", async () => {
+      const made: unknown[] = [];
+      await expect(play({ ARENEON_NATIVE_AUDIT: "off" }, { wave_host: () => (made.push(1), fakeHost()) })).rejects.toThrow(/audited, full or sampled/);
+      expect(made).toEqual([]);
+    });
+
+    it("names the audit command it needs when no port is given, before any host is started", async () => {
+      const made: unknown[] = [];
+      await expect(play({ ARENEON_AUDIT_COMMAND: "" }, { audit: undefined, wave_host: () => (made.push(1), fakeHost()) })).rejects.toThrow("ARENEON_AUDIT_COMMAND");
+      expect(made).toEqual([]);
+    });
+
+    it("closes the digest port when the host cannot be used", async () => {
+      await expect(play({ ARENEON_NINJASK_PYTHON: "" })).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
+      expect(closes).toEqual([1]);
+    });
   });
 });
