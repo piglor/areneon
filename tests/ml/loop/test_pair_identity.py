@@ -219,15 +219,23 @@ def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_o
     config = read_run_config(layout.read_json(FIXTURE / "run-config.json"))
     current = encoder_version(game, config.model.encoder)
     assert stored != current
-    # The committed encoder rebind is unapproved until the owner binds it: nothing rebinds.
-    with pytest.raises(PairIdentityError, match=r"rebind does not hold: .*carries no approval"):
-        pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
-    # Through a directory that holds the record with a test approval, the fixture pair is rebound.
-    records = tmp_path / "records"
-    records.mkdir()
+    # The committed encoder rebind carries the owner's approval (journal 24261): it rebinds.
+    assert pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)["encoder_version"] == current
     committed = json.loads(
         (Path(__file__).resolve().parents[3] / "config/identity" / RECORD_FILE).read_text()
     )
+    # The same record without its approval rebinds nothing.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / RECORD_FILE).write_text(
+        json.dumps({k: v for k, v in committed.items() if k != "approval"})
+    )
+    with pytest.raises(PairIdentityError, match=r"rebind does not hold: .*carries no approval"):
+        pair_identity(FIXTURE, 2, "m0", ENGINE_DATA, bare)
+    # Through a directory that holds the record with a test approval, the fixture pair is rebound.
+    records = tmp_path / "records"
+    records.mkdir()
+    del committed["approval"]
     committed["approval"] = {"journal": 1, "record_sha256": record_sha256(committed)}
     (records / RECORD_FILE).write_text(json.dumps(committed))
     found = pair_identity(FIXTURE, 2, "m0", ENGINE_DATA, records)

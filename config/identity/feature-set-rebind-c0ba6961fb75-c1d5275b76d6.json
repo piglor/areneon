@@ -58,5 +58,9 @@
       "tampered": 3,
       "tampered_caught": 3
     }
+  },
+  "approval": {
+    "journal": 24261,
+    "record_sha256": "a859185aa825bb28ec6474f26eb23e98e41c9892ff3d4fab6132fb2e573776c6"
   }
 }

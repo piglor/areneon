@@ -89,7 +89,7 @@ describe("the committed record and the test approval", () => {
 });
 
 describe("the committed record (#1636)", () => {
-  it("is well formed, names l1's old hash and this pin's, and is unapproved until the owner's journal is bound", async () => {
+  it("is well formed, names l1's old hash and this pin's, and carries the owner's approval (journal 24261)", async () => {
     const { readFileSync } = await import("node:fs");
     const { fileURLToPath } = await import("node:url");
     const path = fileURLToPath(new URL("../../../config/identity/feature-set-rebind-c0ba6961fb75-c1d5275b76d6.json", import.meta.url));
@@ -97,6 +97,7 @@ describe("the committed record (#1636)", () => {
     expect(record.old.feature_set_hash.startsWith("c0ba6961fb75")).toBe(true);
     expect(record.new.feature_set_hash.startsWith("c1d5275b76d6")).toBe(true);
     expect(record.identity.differing_fields).toEqual([...ALLOWED_DIFFERING_FIELDS]);
-    expect(record.approval === undefined || record.approval.record_sha256 === featureSetRebindSha256(record)).toBe(true);
+    expect(record.approval?.journal).toBe(24261);
+    expect(record.approval?.record_sha256).toBe(featureSetRebindSha256(record));
   });
 });

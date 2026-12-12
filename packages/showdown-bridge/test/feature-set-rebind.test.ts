@@ -121,10 +121,15 @@ describe("the gate", () => {
 });
 
 describe("featureSetup at the new pin", () => {
-  it("refuses the old hash with no approved record (the committed one is unapproved) and says what it computes", () => {
-    expect(() => featureSetup(engine, withSet(OLD))).toThrow(GenerationError);
-    expect(() => featureSetup(engine, withSet(OLD))).toThrow(/which this checkout computes as [0-9a-f]{64}/);
+  it("refuses the old hash with no approved record and says what it computes", () => {
+    expect(() => featureSetup(engine, withSet(OLD), undefined, undefined, tmp())).toThrow(GenerationError);
+    expect(() => featureSetup(engine, withSet(OLD), undefined, undefined, tmp())).toThrow(/which this checkout computes as [0-9a-f]{64}/);
     expect(() => featureSetup(engine, withSet(OLD), undefined, undefined, dirWith(record()))).toThrow(/rebind record carries no approval/);
+  });
+  it("accepts it through the committed record, which the owner approved (journal 24261)", () => {
+    const setup = featureSetup(engine, withSet(OLD)) as NonNullable<ReturnType<typeof featureSetup>>;
+    expect(setup.statement).toEqual({ feature_set: FEATURE_SET_OUTCOME, feature_set_hash: OLD });
+    expect(setup.configs.rebound).toEqual({ from: NEW, to: OLD });
   });
   it("accepts it through an approved record: the statement is the hash the run names and the rows carry it", () => {
     const setup = featureSetup(engine, withSet(OLD), undefined, undefined, dirWith(approve(record()))) as NonNullable<ReturnType<typeof featureSetup>>;
