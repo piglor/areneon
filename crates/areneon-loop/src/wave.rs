@@ -238,6 +238,14 @@ struct Game {
     rng: [u32; 2],
 }
 
+/// Each seat's stream state at the start of a game: the scripted actor's, else unused zero.
+fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
+    Player::BOTH.map(|p| match entry.kind(p) {
+        SeatKind::Scripted(actor) => actor.initial_state(),
+        SeatKind::Policy => 0,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct RowMeta {
     slot: Slot,
@@ -416,13 +424,9 @@ impl<E: Engine> Half<E> {
             self.engine.start(&list)?;
             for (slot, entry) in starts {
                 let seats = self.open_seats(entry)?;
-                let rng = Player::BOTH.map(|p| match entry.kind(p) {
-                    SeatKind::Scripted(actor) => actor.initial_state(),
-                    SeatKind::Policy => 0,
-                });
                 self.games[*slot] = Some(Game {
                     entry: entry.clone(),
-                    rng,
+                    rng: scripted_streams(entry),
                     parked: [None, None],
                     choices: Vec::new(),
                     decisions: Vec::new(),

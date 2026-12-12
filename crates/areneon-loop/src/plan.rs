@@ -68,8 +68,8 @@ impl Scripted {
 #[must_use]
 pub const fn mulberry32(state: u32) -> (u32, u32) {
     let next = state.wrapping_add(0x6d2b_79f5);
-    let mut t = (next ^ (next >> 15)).wrapping_mul(next | 1);
-    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+    let mut t = (next ^ (next >> 15)).wrapping_mul(next | 0x1);
+    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 0x3d));
     (next, t ^ (t >> 14))
 }
 
