@@ -72,6 +72,16 @@ describe("runWaveLauncher: the report", () => {
     expect(calls[0]?.args.slice(calls[0].args.indexOf("--threads"))).toEqual(["--threads", "3"]);
   });
 
+  it("gives the play the tensor audit's digest command from the run config and the engine data, unless the environment names one", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(argv(dir), io());
+    const seen = (): { audit: string } => JSON.parse(readFileSync(join(dir, "work", "play", "flags.json"), "utf8")) as { audit: string };
+    expect(JSON.parse(seen().audit)).toEqual(["/repo/.venv/bin/python", "-m", "areneon_ml.loop.digest_service", "--config", join(dir, "config.json"), "--engine-data", "/repo/engine-data.json"]);
+    await runWaveLauncher(argv(dir), { ...io(), env: { ARENEON_AUDIT_COMMAND: '["audit","--mine"]' } });
+    expect(JSON.parse(seen().audit)).toEqual(["audit", "--mine"]);
+  });
+
   it("takes the host command from the environment when no flag gives it, and the process is named a wave host by the harness", async () => {
     const dir = tempDir();
     withConfig(dir);
@@ -94,7 +104,7 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await voided({ FAKE_BAD_STAGE: "1" }, "engine_ns");
     await voided({ FAKE_NO_LEAGUE: "1" }, "league-run.json");
     await voided({ FAKE_HASH: "x" }, "run config hash");
-    await voided({ FAKE_EXIT: "3" }, "exited with code 3");
+    await voided({ FAKE_EXIT: "3" }, "exited with code 3 (play-generation: the fake play stopped by rule): the run is void");
   });
 
   it("refuses a missing or malformed wave host command, a bad thread count and a play that fails, as usage or void errors", async () => {

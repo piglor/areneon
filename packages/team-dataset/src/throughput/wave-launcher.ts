@@ -122,6 +122,9 @@ export function parseHostCommand(text: string | undefined): string {
   return text;
 }
 
+/** The tensor audit's digest process as `ARENEON_AUDIT_COMMAND` takes it: the Python package's `digest_service` over the run config and the engine data (a JSON list of strings). */
+export const auditCommandOf = (python: string, config: string, engineData: string): string => JSON.stringify([python, "-m", "areneon_ml.loop.digest_service", "--config", config, "--engine-data", engineData]);
+
 export interface WaveLauncherIo {
   repoRoot: string;
   env: Readonly<Record<string, string | undefined>>;
@@ -142,14 +145,25 @@ const whole = (name: string, text: string | undefined, min: number, max: number)
   return Number(text);
 };
 
-/** Runs the play and returns its exit code; the stdout goes to `stdoutPath`. */
-function play(command: string, args: readonly string[], cwd: string, env: Record<string, string | undefined>, stdoutPath: string): Promise<number> {
+/** What the play's stderr ended with: its last non-empty line (a rule sentence the play script prints), at most this many characters. */
+const TAIL_CHARS = 300;
+
+/** Runs the play and returns its exit code and the last line of its stderr (also passed on to this process's stderr); the stdout goes to `stdoutPath`. */
+function play(command: string, args: readonly string[], cwd: string, env: Record<string, string | undefined>, stdoutPath: string): Promise<{ code: number; reason: string }> {
   const fd = openSync(stdoutPath, "w");
-  return new Promise((done, fail) => {
-    const child = spawn(command, [...args], { cwd, env, stdio: ["ignore", fd, "inherit"] });
+  return new Promise<{ code: number; reason: string }>((done, fail) => {
+    const child = spawn(command, [...args], { cwd, env, stdio: ["ignore", fd, "pipe"] });
+    let tail = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      process.stderr.write(chunk);
+      tail = (tail + chunk.toString("utf8")).slice(-4 * TAIL_CHARS);
+    });
     child.on("error", (error) => fail(new WaveLauncherError(`cannot start the wave play: ${error.message}`)));
-    child.on("close", (code) => done(code ?? 1));
-  }).finally(() => closeSync(fd)) as Promise<number>;
+    child.on("close", (code) => {
+      const lines = tail.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+      done({ code: code ?? 1, reason: (lines.at(-1) ?? "").slice(0, TAIL_CHARS) });
+    });
+  }).finally(() => closeSync(fd));
 }
 
 /** `native-wave-arm.ts`: the whole launch. Resolves when the ArmReport is written; throws (and writes none) when the run is void. */
@@ -207,8 +221,10 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
   const at = base.args.indexOf("--policy-workers");
   const args = [...base.args.slice(0, at), "--native-state", values.standing === undefined ? statePath : resolve(values.standing), "--native-wave", "--native-threads", String(threads), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
   const started = Date.now();
-  const code = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
-  if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}: the run is void`);
+  // The wave path refuses to start without the tensor audit's digest process: by default the run's own config and engine data through the Python package (an `ARENEON_AUDIT_COMMAND` of the environment wins).
+  const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(values["ids-python"] ?? need("worker-python"), config, resolve(need("engine-data")));
+  const { code, reason } = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
+  if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}${reason === "" ? "" : ` (${reason})`}: the run is void`);
   const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true });
   try {
     readArmReport(report);
