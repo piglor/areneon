@@ -3,8 +3,9 @@
 //! The adapter adds no mechanics and no legality: candidates are the fork's own enumeration in its fixed
 //! reference order, a choice is submitted by index, and a refusal is the engine's `[Unavailable choice]`.
 //! Without channels (the G-a measurement) a seat's `request_seq` is a count of the requests the loop was
-//! shown, which equals the channel's numbering only while no seat waits; the real numbering comes from the
-//! channel the observation crate reads (L3).
+//! shown, which equals the channel's numbering only while no seat waits. With channels it is the channel's
+//! own numbering: the number of `|request|` lines of the seat's channel (a wait request counts), which is
+//! what an Episode's decisions name.
 
 use std::sync::Arc;
 
@@ -22,6 +23,10 @@ pub const UNAVAILABLE: &str = "[Unavailable choice]";
 
 /// The turn after which a native game is stopped as a tie (`max_turns` of the run configs).
 pub const MAX_TURNS: u32 = 100;
+
+/// The seats' names in the channels' `|player|` lines: the seat ids themselves, as the Showdown path's runner and the native battle server
+/// (`names=("p1", "p2")`) name them, so a replayed channel equals the one the wave recorded.
+pub const SEAT_NAMES: [&str; 2] = ["p1", "p2"];
 
 fn err(message: impl Into<String>) -> EngineError {
     EngineError(message.into())
@@ -48,6 +53,7 @@ impl NinjaskEngine {
         channels: bool,
     ) -> Result<Self, EngineError> {
         let options = BatchOptions {
+            names: SEAT_NAMES.map(String::from),
             channels,
             ..BatchOptions::default()
         };
@@ -188,11 +194,15 @@ impl NinjaskEngine {
                     pending: c.pending,
                 })
                 .collect();
-            let seq = &mut self.seen[*slot][seat.index()];
-            *seq += 1;
+            // The channel's numbering, wait requests included: a seat that waited for the other's forced switch
+            // was sent a request the loop never showed it.
+            let lines = self.batch.channel(*slot, seat.index(), 0).map_err(err)?;
+            let requests = lines.iter().filter(|l| is_request_line(l)).count();
+            let seq = u32::try_from(requests).map_err(|_| err("too many requests in a channel"))?;
+            self.seen[*slot][seat.index()] = seq;
             out.push(Request {
                 role: role_of(&candidates),
-                request_seq: *seq,
+                request_seq: seq,
                 candidates,
             });
         }
@@ -335,4 +345,11 @@ impl Engine for IndexedEngine {
     fn channel(&mut self, _slot: Slot, _seat: Player) -> Result<Channel, EngineError> {
         Ok(Channel::default())
     }
+}
+
+/// Whether a channel line is a request line: its first protocol field is `request`. The line comes from the
+/// engine; nothing here formats one (the producer rule forbids a typed protocol line).
+fn is_request_line(line: &str) -> bool {
+    let mut fields = line.splitn(3, '|');
+    fields.next() == Some("") && fields.next() == Some("request") && fields.next().is_some()
 }

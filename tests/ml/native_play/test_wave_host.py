@@ -309,12 +309,14 @@ def test_the_plan_row_of_an_entry() -> None:
         [0, 1],
         [f"{0:064x}", f"{1:064x}"],
         [0, 0],
+        None,
     )
     document = request(1)
     document["entries"][0]["seats"]["p2"] = 2
+    document["entries"][0]["baseline_seed"] = 77
     random_legal = wh.parse_request(json.dumps(document))
-    with pytest.raises(wh.WaveHostError):
-        wh.plan_row(random_legal, random_legal.entries[0], {0: 0, 1: 1})
+    row = wh.plan_row(random_legal, random_legal.entries[0], {0: 0, 1: 1})
+    assert row[6:] == ([0, 2], 77)
 
 
 class FakeNative(types.ModuleType):

@@ -87,6 +87,8 @@ pub enum SetupError {
     TeamIndex { plan_index: u32 },
     /// A plan entry names a seat kind that does not exist.
     SeatKind { plan_index: u32, code: u8 },
+    /// A plan entry's baseline seed is missing for a random-legal seat, or given with none.
+    BaselineSeed { plan_index: u32 },
     /// The record mode is not `null`, `closed` or `open`.
     RecordMode,
     /// The thread count is zero or the pool cannot be built.
@@ -111,9 +113,13 @@ impl fmt::Display for SetupError {
             Self::SeatKind { plan_index, code } => {
                 write!(
                     f,
-                    "plan entry {plan_index} has seat kind {code}: 0 or 1 expected"
+                    "plan entry {plan_index} has seat kind {code}: 0, 1 or 2 expected"
                 )
             }
+            Self::BaselineSeed { plan_index } => write!(
+                f,
+                "plan entry {plan_index}: a baseline seed is given exactly when a seat is 2 (random-legal)"
+            ),
             Self::RecordMode => f.write_str("record mode is null, closed or open"),
             Self::Threads => f.write_str("the thread pool needs at least one thread"),
             Self::Buckets => f.write_str("buckets are strictly ascending with rows"),
@@ -132,8 +138,18 @@ impl From<HostError> for SetupError {
 }
 
 /// A plan entry as the extension takes it: the index, the battle seed, the attempt, the ledger hash, the team
-/// indices into the pool, the team hashes and the seat kinds (0 policy, 1 the scripted actor rule).
-pub type PlanRow = (u32, String, u32, String, [usize; 2], [String; 2], [u8; 2]);
+/// indices into the pool, the team hashes, the seat kinds (0 policy, 1 the scripted actor rule, 2 the random-legal
+/// seat) and the entry's baseline seed: given exactly when a seat is 2, and the stream of every such seat.
+pub type PlanRow = (
+    u32,
+    String,
+    u32,
+    String,
+    [usize; 2],
+    [String; 2],
+    [u8; 2],
+    Option<u32>,
+);
 
 /// Where a parked row is in the row buffers: its ordinal in the state tensors, the written token rows
 /// (`mon_rows`), the own mons among them (`n_own`) and whether it is a Team Preview row (`RowRef`).
@@ -234,21 +250,43 @@ pub fn buckets_of(pairs: Option<&[(u32, u32)]>) -> Result<Vec<Bucket>, SetupErro
         .collect())
 }
 
+fn is_random_legal(kind: SeatKind) -> bool {
+    matches!(kind, SeatKind::Scripted(Scripted::RandomLegal { .. }))
+}
+
 /// The plan's entries, checked against the pool.
 ///
 /// # Errors
-/// A team index outside the pool, or a seat kind that does not exist.
+/// A team index outside the pool, a seat kind that does not exist, or a baseline seed that does not fit the seats.
 pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, SetupError> {
-    let kind = |plan_index: u32, code: u8| match code {
-        0 => Ok(SeatKind::Policy),
-        1 => Ok(SeatKind::Scripted(Scripted::ActorRule)),
+    let kind = |plan_index: u32, code: u8, seed: Option<u32>| match (code, seed) {
+        (0, _) => Ok(SeatKind::Policy),
+        (1, _) => Ok(SeatKind::Scripted(Scripted::ActorRule)),
+        (2, Some(seed)) => Ok(SeatKind::Scripted(Scripted::RandomLegal { seed })),
+        (2, None) => Err(SetupError::BaselineSeed { plan_index }),
         _ => Err(SetupError::SeatKind { plan_index, code }),
     };
     rows.into_iter()
         .map(
-            |(index, seed, attempt, ledger_hash, team_indices, team_hashes, seats)| {
+            |(
+                index,
+                seed,
+                attempt,
+                ledger_hash,
+                team_indices,
+                team_hashes,
+                seats,
+                baseline_seed,
+            )| {
                 if team_indices.iter().any(|&t| t >= pool) {
                     return Err(SetupError::TeamIndex { plan_index: index });
+                }
+                let seats = [
+                    kind(index, seats[0], baseline_seed)?,
+                    kind(index, seats[1], baseline_seed)?,
+                ];
+                if baseline_seed.is_some() && !seats.iter().copied().any(is_random_legal) {
+                    return Err(SetupError::BaselineSeed { plan_index: index });
                 }
                 Ok(Arc::new(PlanEntry {
                     index,
@@ -257,7 +295,7 @@ pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, S
                     ledger_hash,
                     team_indices,
                     team_hashes,
-                    seats: [kind(index, seats[0])?, kind(index, seats[1])?],
+                    seats,
                 }))
             },
         )
@@ -463,7 +501,7 @@ pub const fn tensor_tuple(tensor: &RowTensor) -> TensorTuple {
     )
 }
 
-/// The counts of the retired half-waves, by name.
+/// The counts of the retired half-waves, by name; the last three are wall-clock nanoseconds (operational, never hashed).
 #[must_use]
 pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
     vec![
@@ -476,6 +514,9 @@ pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
         ("live_slots", stats.live_slots),
         ("total_slots", stats.total_slots),
         ("advances_under_quarter", stats.advances_under_quarter),
+        ("engine_ns", stats.engine_ns),
+        ("reducer_encoder_ns", stats.reducer_encoder_ns),
+        ("sampler_ns", stats.sampler_ns),
     ]
 }
 
@@ -515,7 +556,14 @@ mod tests {
             teams,
             ["a".to_owned(), "b".to_owned()],
             seats,
+            None,
         )
+    }
+
+    fn row_with_seed(seats: [u8; 2], baseline_seed: Option<u32>) -> PlanRow {
+        let mut entry = row(seats, [0, 1]);
+        entry.7 = baseline_seed;
+        entry
     }
 
     #[test]
@@ -576,6 +624,37 @@ mod tests {
             }
         );
         assert!(err.to_string().contains("seat kind 9"));
+        assert!(err.to_string().contains("0, 1 or 2 expected"));
+    }
+
+    #[test]
+    fn seat_code_two_is_random_legal_from_the_entry_baseline_seed() {
+        let plan = plan_of(vec![row_with_seed([0, 2], Some(77))], 2).unwrap();
+        assert_eq!(plan[0].seats[0], SeatKind::Policy);
+        assert_eq!(
+            plan[0].seats[1],
+            SeatKind::Scripted(Scripted::RandomLegal { seed: 77 })
+        );
+        // both seats random-legal share the entry's seed; a zero seed is a seed
+        let both = plan_of(vec![row_with_seed([2, 2], Some(0))], 2).unwrap();
+        assert_eq!(
+            both[0].seats,
+            [SeatKind::Scripted(Scripted::RandomLegal { seed: 0 }); 2]
+        );
+    }
+
+    #[test]
+    fn a_missing_or_extra_baseline_seed_is_refused() {
+        let missing = plan_of(vec![row_with_seed([0, 2], None)], 2).unwrap_err();
+        assert_eq!(missing, SetupError::BaselineSeed { plan_index: 7 });
+        let extra = plan_of(vec![row_with_seed([0, 1], Some(5))], 2).unwrap_err();
+        assert_eq!(extra, SetupError::BaselineSeed { plan_index: 7 });
+        let policy = plan_of(vec![row_with_seed([0, 0], Some(5))], 2).unwrap_err();
+        assert_eq!(policy, SetupError::BaselineSeed { plan_index: 7 });
+        assert!(missing.to_string().contains("exactly when a seat is 2"));
+        // an unknown code is named before the seed is judged
+        let unknown = plan_of(vec![row_with_seed([0, 9], Some(5))], 2).unwrap_err();
+        assert!(matches!(unknown, SetupError::SeatKind { code: 9, .. }));
     }
 
     fn setup() -> Setup {
@@ -671,8 +750,9 @@ mod tests {
             SetupError::TeamIndex { plan_index: 1 },
             SetupError::SeatKind {
                 plan_index: 1,
-                code: 2,
+                code: 3,
             },
+            SetupError::BaselineSeed { plan_index: 1 },
             SetupError::RecordMode,
             SetupError::Threads,
             SetupError::Buckets,
@@ -733,7 +813,22 @@ mod tests {
         };
         let pairs = stats_pairs(&stats);
         assert_eq!(pairs[0], ("games_started", 4));
-        assert_eq!(pairs.len(), 9);
+        assert_eq!(pairs.len(), 12);
+        let timed = Stats {
+            engine_ns: 11,
+            reducer_encoder_ns: 12,
+            sampler_ns: 13,
+            ..Stats::default()
+        };
+        let named: std::collections::BTreeMap<_, _> = stats_pairs(&timed).into_iter().collect();
+        assert_eq!(
+            [
+                named["engine_ns"],
+                named["reducer_encoder_ns"],
+                named["sampler_ns"]
+            ],
+            [11, 12, 13]
+        );
     }
 
     #[test]
