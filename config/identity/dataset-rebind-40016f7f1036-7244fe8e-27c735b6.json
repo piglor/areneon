@@ -72,5 +72,9 @@
       "illegal_caught": 2
     },
     "digest": "c9ce6917f7246b856fb00e16f49dac6a22ddcd43207595babb4cd23879503e0e"
+  },
+  "approval": {
+    "journal": 24224,
+    "record_sha256": "0ed4c4cd7378ef43dd47432002d4cffc8af6aadad34a3e933559757576b392a1"
   }
 }
