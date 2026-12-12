@@ -33,8 +33,10 @@ pedantic = { level = "warn", priority = -1 }
 areneon-loop = { path = "../areneon-loop" }
 areneon-loop-ninjask = { path = "../areneon-loop-ninjask" }
 areneon-observe = { path = "../areneon-observe", version = "=0.0.0" }
+areneon-observe-core = { path = "../areneon-observe-core", version = "=0.0.0" }
 ninjask = { path = "../../vendor/ninjask" }
 rayon = "=1.12.0"
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"], optional = true }
 
 # The fork's own release profile, like the adapter.

@@ -103,11 +103,11 @@ the defaults now end at 1024 candidates with 128 rows (ADR-032 erratum A1, #1602
 
 Outside the root workspace like the adapter (it needs `make ninjask`). `core` is everything that is not Python: `Setup` (the
 format export, the pool of packed teams, the plan, slots, threads, the generation's configuration) builds a `Host` over a
-`PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation
-until the encoder crate lands (slice 2). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
-`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None)`,
-`advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count and
-offset; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
+`PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation,
+or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c below). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
+`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
+`advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
+offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
 buffer, one address for the host's life, which Python registers once and fills in place), `apply`, `take_records` (JCS JSON
 text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
 validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
@@ -154,6 +154,17 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
   here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
   too small fails the attempt (`AttemptError::Rows`).
+- **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
+  `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
+  `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
+  `team_sets_json` is one array of Showdown sets per team of the pool, in the pool's order. The record must be `closed` or
+  `open` (rows are read from validated channels). A `candidate_features` set, any other option the native encoder refuses,
+  malformed JSON, a team count that is not the pool's or unreadable engine data raises `ValueError` with a message that
+  states the rule (the engine-data message names no path). `RowEncoder::load` leaks the encoder's tables once (`Box::leak`):
+  one host lives per attempt process, so the leak is bounded by the process. `rows` tuples end in
+  `(ordinal, mon_rows, n_own, preview)`, the `RowRef` the Python side reads the arena by. Gate: `tests/host_rows_on_ninjask.rs`
+  (8 buffers, a place per parked row, digests equal to the observation crates' for the engine's own channels and candidates,
+  `candidate_features` refused).
 - **No new native build input.** The encoder is built once and leaked (`Box::leak`; a deep copy of the reducer data's
   vocabulary) so that per-game readers can hold it across waves; nothing in `areneon-observe*` changed.
 - **Gate** (`tests/rows_gate.rs`, `scripts/native_rows_reference.py`, in the `rust` job with the Python environment): the

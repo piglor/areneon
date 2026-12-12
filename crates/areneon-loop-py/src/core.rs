@@ -7,18 +7,21 @@
 use std::fmt;
 use std::sync::Arc;
 
-use areneon_loop::encode::{Per, RowTensor};
+use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
 use areneon_loop::engine::{
     Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
 };
 use areneon_loop::host::{Host, HostError, RowInfo};
 use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
-use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver};
+use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, Observer};
 use areneon_loop::policy_id::Bucket;
 use areneon_loop::sampler::Player;
 use areneon_loop::wave::{Config, RecordMode, SamplingMode, Stats};
+use areneon_observe::encoder_options::config_with;
 use areneon_observe::player_view::Regime;
+use areneon_observe_core::encoder::Config as EncoderConfig;
 use ninjask::Dex;
+use serde_json::Value;
 
 /// The Ninjask engine port with its construction result kept: [`Host::new`] builds the engines with an infallible
 /// closure, so a failure is held here and every call answers it as the attempt's engine error.
@@ -90,6 +93,9 @@ pub enum SetupError {
     Threads,
     /// The buckets are empty, not strictly ascending, or hold a bucket without rows.
     Buckets,
+    /// The encoder cannot be built: its configuration, the team sets, the engine data, or a record mode that
+    /// validates no channels. Carries the rule, never a path or a team.
+    Encoder(String),
     /// The host refused the configuration.
     Host(HostError),
 }
@@ -111,6 +117,7 @@ impl fmt::Display for SetupError {
             Self::RecordMode => f.write_str("record mode is null, closed or open"),
             Self::Threads => f.write_str("the thread pool needs at least one thread"),
             Self::Buckets => f.write_str("buckets are strictly ascending with rows"),
+            Self::Encoder(why) => write!(f, "the encoder cannot be built: {why}"),
             Self::Host(e) => e.fmt(f),
         }
     }
@@ -128,9 +135,13 @@ impl From<HostError> for SetupError {
 /// indices into the pool, the team hashes and the seat kinds (0 policy, 1 the scripted actor rule).
 pub type PlanRow = (u32, String, u32, String, [usize; 2], [String; 2], [u8; 2]);
 
+/// Where a parked row is in the row buffers: its ordinal in the state tensors, the written token rows
+/// (`mon_rows`), the own mons among them (`n_own`) and whether it is a Team Preview row (`RowRef`).
+pub type RowPlace = (usize, usize, usize, bool);
+
 /// A parked row, as the extension returns it: the role word, the bucket, the slot, the seat (0 is p1), the
-/// `request_seq`, the candidate count, the offset in the answer buffer and the row's ordinal in the state
-/// tensors (`None` when the configuration encodes no rows).
+/// `request_seq`, the candidate count, the offset in the answer buffer and its place in the row buffers (`None`
+/// when the configuration encodes no rows).
 pub type RowTuple = (
     &'static str,
     u32,
@@ -139,7 +150,7 @@ pub type RowTuple = (
     u32,
     usize,
     usize,
-    Option<usize>,
+    Option<RowPlace>,
 );
 
 /// A row buffer, as the extension returns it: the name, the dtype word, the address, the capacity in values, the
@@ -152,6 +163,20 @@ pub type TensorTuple = (
     usize,
     &'static str,
 );
+
+/// What the host's encoder is built from: the committed engine data, the encoder's configuration and the pool's
+/// teams as sets, so a parked policy request becomes a row of the half-wave's arena (ADR-032 L3c).
+pub struct EncoderSetup {
+    /// The root holding the committed engine data (`RowEncoder::load`).
+    pub root: String,
+    /// The `EncoderConfig` as JSON: `volatile_buckets`, `condition_buckets`, `max_moves`, `max_team`, `max_picks`,
+    /// `stat_scale` and `turn_scale`, and optionally `options` (as `read_options`); no other key.
+    pub config: String,
+    /// The pool's teams as Showdown set JSON: an array with one array of sets per team of the pool, in its order.
+    pub team_sets: String,
+    /// The candidates one half-wave's arena holds at most.
+    pub candidate_budget: usize,
+}
 
 /// Everything a host is built from. Operational values (slots, threads) and the configuration of the generation
 /// (policy identity, sampling, buckets, record mode) are separate in meaning, as in `wave::Config`.
@@ -170,6 +195,9 @@ pub struct Setup {
     pub truncation_min_ppm: Option<u32>,
     /// `(max_candidates, rows)` ascending; `None` is the default buckets.
     pub buckets: Option<Vec<(u32, u32)>>,
+    /// `None` encodes no rows (the null observation); `Some` builds a [`RowEncoder`], which needs a `closed` or
+    /// `open` record.
+    pub encoder: Option<EncoderSetup>,
 }
 
 /// The record mode of a word.
@@ -236,6 +264,113 @@ pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, S
         .collect()
 }
 
+/// The encoder setup of the binding's tuple: the root, the config JSON, the team sets JSON and the budget.
+#[must_use]
+pub fn encoder_setup(
+    (root, config, team_sets, candidate_budget): (String, String, String, usize),
+) -> EncoderSetup {
+    EncoderSetup {
+        root,
+        config,
+        team_sets,
+        candidate_budget,
+    }
+}
+
+fn encoder_error(error: &EncodeError) -> SetupError {
+    // the data error names a file; every other message states a rule
+    SetupError::Encoder(match error {
+        EncodeError::Data(_) => "the engine data cannot be loaded".to_owned(),
+        other => other.to_string(),
+    })
+}
+
+fn refuse(why: &str) -> SetupError {
+    SetupError::Encoder(why.to_owned())
+}
+
+fn count(value: &Value, key: &str) -> Result<usize, SetupError> {
+    value
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| SetupError::Encoder(format!("config {key} is a non-negative integer")))
+}
+
+fn scale(value: &Value, key: &str) -> Result<f64, SetupError> {
+    value
+        .get(key)
+        .and_then(Value::as_f64)
+        .ok_or_else(|| SetupError::Encoder(format!("config {key} is a number")))
+}
+
+const CONFIG_KEYS: [&str; 8] = [
+    "volatile_buckets",
+    "condition_buckets",
+    "max_moves",
+    "max_team",
+    "max_picks",
+    "stat_scale",
+    "turn_scale",
+    "options",
+];
+
+/// The encoder configuration of its JSON.
+///
+/// # Errors
+/// [`SetupError::Encoder`] for text that is not an object of exactly the known keys, a value outside the
+/// encoder's limits, or an option set the native encoder does not take.
+pub fn encoder_config(text: &str) -> Result<EncoderConfig, SetupError> {
+    let value: Value = serde_json::from_str(text).map_err(|_| refuse("config is not JSON"))?;
+    let Value::Object(map) = &value else {
+        return Err(refuse("config is an object"));
+    };
+    if map.keys().any(|key| !CONFIG_KEYS.contains(&key.as_str())) {
+        return Err(refuse("config holds an unknown key"));
+    }
+    let base = EncoderConfig::new(
+        count(&value, "volatile_buckets")?,
+        count(&value, "condition_buckets")?,
+        count(&value, "max_moves")?,
+        count(&value, "max_team")?,
+        count(&value, "max_picks")?,
+        scale(&value, "stat_scale")?,
+        scale(&value, "turn_scale")?,
+    )
+    .map_err(|e| SetupError::Encoder(format!("config {} is outside the encoder's limits", e.0)))?;
+    match map.get("options") {
+        None => Ok(base),
+        Some(options) => config_with(base, options).map_err(|r| SetupError::Encoder(r.message)),
+    }
+}
+
+/// The row encoder of a setup, for a pool of `pool` teams. It is built once per host and leaks (`Box::leak`)
+/// its tables, as `RowEncoder::load` documents: one host lives per attempt process, so the leak is bounded.
+///
+/// # Errors
+/// [`SetupError::Encoder`]: a configuration or option set the encoder refuses (`candidate_features` among them),
+/// team sets that are not one array of sets per team of the pool, or engine data that cannot be loaded.
+pub fn row_encoder(
+    setup: &EncoderSetup,
+    regime: Regime,
+    pool: usize,
+) -> Result<RowEncoder, SetupError> {
+    let config = encoder_config(&setup.config)?;
+    let teams: Vec<Vec<Value>> = serde_json::from_str(&setup.team_sets)
+        .map_err(|_| refuse("team sets are an array of arrays of sets"))?;
+    if teams.len() != pool {
+        return Err(refuse("team sets are one team per team of the pool"));
+    }
+    RowEncoder::load(
+        std::path::Path::new(&setup.root),
+        config,
+        teams,
+        regime,
+        setup.candidate_budget,
+    )
+    .map_err(|e| encoder_error(&e))
+}
+
 impl Setup {
     /// Check the setup, read the format export and build the host. Nothing runs until `advance`.
     ///
@@ -252,6 +387,15 @@ impl Setup {
         if self.threads == 0 {
             return Err(SetupError::Threads);
         }
+        let observer: Arc<dyn Observer> = match &self.encoder {
+            None => Arc::new(NullObserver),
+            Some(spec) => {
+                let RecordMode::Branded(regime) = record else {
+                    return Err(refuse("rows need a closed or open record"));
+                };
+                Arc::new(row_encoder(spec, regime, self.teams.len())?)
+            }
+        };
         let text = std::fs::read_to_string(&self.dex_path)
             .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
         let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
@@ -273,7 +417,7 @@ impl Setup {
             sampling,
             buckets,
             record,
-            observer: Arc::new(NullObserver),
+            observer,
         });
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
@@ -298,7 +442,7 @@ pub fn row_tuple(row: &RowInfo) -> RowTuple {
         row.request_seq,
         row.candidates,
         row.offset,
-        row.row.map(|r| r.ordinal),
+        row.row.map(|r| (r.ordinal, r.mon_rows, r.n_own, r.preview)),
     )
 }
 
@@ -338,6 +482,29 @@ pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use areneon_loop::encode::RowRef;
+
+    const CONFIG: &str = r#"{"volatile_buckets":4,"condition_buckets":4,"max_moves":4,"max_team":6,"max_picks":4,"stat_scale":500.0,"turn_scale":100.0}"#;
+
+    fn root() -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../..").to_owned()
+    }
+
+    fn spec(config: &str, team_sets: &str) -> EncoderSetup {
+        EncoderSetup {
+            root: root(),
+            config: config.to_owned(),
+            team_sets: team_sets.to_owned(),
+            candidate_budget: 100,
+        }
+    }
+
+    fn refused(setup: &EncoderSetup, pool: usize) -> String {
+        match row_encoder(setup, Regime::Closed, pool) {
+            Err(SetupError::Encoder(why)) => why,
+            other => panic!("a refusal expected: {:?}", other.err()),
+        }
+    }
 
     fn row(seats: [u8; 2], teams: [usize; 2]) -> PlanRow {
         (
@@ -423,6 +590,7 @@ mod tests {
             argmax: true,
             truncation_min_ppm: None,
             buckets: None,
+            encoder: None,
         }
     }
 
@@ -508,6 +676,7 @@ mod tests {
             SetupError::RecordMode,
             SetupError::Threads,
             SetupError::Buckets,
+            SetupError::Encoder("x".into()),
             SetupError::from(HostError::Unbranded),
         ];
         for e in &all {
@@ -528,6 +697,18 @@ mod tests {
             row: None,
         };
         assert_eq!(row_tuple(&info), ("battle", 32, 3, 1, 5, 9, 40, None));
+        let placed = RowInfo {
+            row: Some(RowRef {
+                ordinal: 2,
+                offset: 40,
+                candidates: 9,
+                mon_rows: 12,
+                n_own: 6,
+                preview: true,
+            }),
+            ..info
+        };
+        assert_eq!(row_tuple(&placed).7, Some((2, 12, 6, true)));
         let preview = RowInfo {
             role: Role::Preview,
             ..info
@@ -553,5 +734,93 @@ mod tests {
         let pairs = stats_pairs(&stats);
         assert_eq!(pairs[0], ("games_started", 4));
         assert_eq!(pairs.len(), 9);
+    }
+
+    #[test]
+    fn the_binding_tuple_is_the_encoder_setup() {
+        let made = encoder_setup(("r".into(), "c".into(), "t".into(), 7));
+        assert_eq!(
+            (
+                made.root.as_str(),
+                made.config.as_str(),
+                made.team_sets.as_str()
+            ),
+            ("r", "c", "t")
+        );
+        assert_eq!(made.candidate_budget, 7);
+    }
+
+    #[test]
+    fn an_encoder_config_is_the_known_keys_within_the_limits() {
+        let config = encoder_config(CONFIG).unwrap();
+        assert_eq!((config.max_moves, config.max_team), (4, 6));
+        let options = CONFIG.replace('}', r#","options":{"candidate_matchup":true}}"#);
+        assert!(encoder_config(&options).unwrap().options.candidate_matchup);
+        let bad = |text: &str| match encoder_config(text) {
+            Err(SetupError::Encoder(why)) => why,
+            other => panic!("a refusal expected: {other:?}"),
+        };
+        assert_eq!(bad("{"), "config is not JSON");
+        assert_eq!(bad("[]"), "config is an object");
+        assert_eq!(
+            bad(&CONFIG.replace('}', r#","extra":1}"#)),
+            "config holds an unknown key"
+        );
+        assert!(bad(&CONFIG.replace("\"max_moves\":4,", "")).contains("max_moves"));
+        assert!(bad(&CONFIG.replace("\"stat_scale\":500.0,", "")).contains("stat_scale"));
+        assert!(bad(&CONFIG.replace("\"max_moves\":4", "\"max_moves\":0")).contains("limits"));
+        let unknown = CONFIG.replace('}', r#","options":{"nope":true}}"#);
+        assert!(bad(&unknown).contains("unknown encoder option"));
+    }
+
+    #[test]
+    fn the_row_encoder_takes_the_pools_sets_and_refuses_the_rest() {
+        let sets = r"[[],[]]";
+        let encoder = row_encoder(&spec(CONFIG, sets), Regime::Closed, 2).unwrap();
+        assert_eq!(encoder.candidate_budget(), 100);
+        assert!(encoder.team(1).unwrap().is_empty());
+        assert_eq!(
+            refused(&spec(CONFIG, "{}"), 2),
+            "team sets are an array of arrays of sets"
+        );
+        assert_eq!(
+            refused(&spec(CONFIG, sets), 3),
+            "team sets are one team per team of the pool"
+        );
+        let hash = "0".repeat(64);
+        let features = CONFIG.replace(
+            '}',
+            &format!(
+                r#","options":{{"candidate_features":{{"feature_set":"probe-outcome/1","feature_set_hash":"{hash}"}}}}}}"#
+            ),
+        );
+        assert!(refused(&spec(&features, sets), 2).contains("probe-outcome/1"));
+        let nowhere = EncoderSetup {
+            root: format!("{}/no/such/root", root()),
+            ..spec(CONFIG, sets)
+        };
+        let why = refused(&nowhere, 2);
+        assert_eq!(why, "the engine data cannot be loaded");
+        assert!(!why.contains("no/such"));
+    }
+
+    #[test]
+    fn rows_need_a_branded_record_and_the_encoder_is_built_before_the_export_is_read() {
+        let with = |record: &str, config: &str| Setup {
+            record: record.to_owned(),
+            encoder: Some(spec(config, "[[]]")),
+            ..setup()
+        };
+        let null = with("null", CONFIG).build().err().expect("a setup error");
+        assert_eq!(
+            null,
+            SetupError::Encoder("rows need a closed or open record".to_owned())
+        );
+        assert!(null.to_string().starts_with("the encoder cannot be built"));
+        let bad = with("closed", "{").build().err().expect("a setup error");
+        assert!(matches!(bad, SetupError::Encoder(_)));
+        // a good encoder reaches the export, which is missing here
+        let reached = with("open", CONFIG).build().err().expect("a setup error");
+        assert!(matches!(reached, SetupError::Dex(_)), "{reached:?}");
     }
 }

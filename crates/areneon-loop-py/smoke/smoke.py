@@ -52,8 +52,12 @@ def fill(host: native.Host, half: int) -> None:
             out[offset + i] = 1.0 / candidates
 
 
-def play(dex: str, teams: list[str], record: str) -> list[str]:
-    host = native.Host(dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", record)
+def play(
+    dex: str, teams: list[str], record: str, encoder: tuple[str, str, str, int] | None = None
+) -> list[str]:
+    host = native.Host(
+        dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", record, encoder=encoder
+    )
     addresses = [host.buffer(half)[0] for half in (0, 1)]
     retired = [False, False]
     for half in (0, 1):
@@ -102,10 +106,62 @@ def check_surface(dex: str, teams: list[str]) -> None:
         raise AssertionError("an empty team pool must be refused")
 
 
+ENCODER_CONFIG = (
+    '{"volatile_buckets":4,"condition_buckets":4,"max_moves":4,"max_team":6,"max_picks":4,'
+    '"stat_scale":500.0,"turn_scale":100.0}'
+)
+ROW_BUFFERS = 8
+NULL_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def check_rows(dex: str, teams: list[str], sets: str) -> None:
+    """An encoder gives 8 row buffers, a place per parked row and row digests in the records."""
+    root = str(Path(__file__).resolve().parents[3])
+    encoder = (root, ENCODER_CONFIG, sets, 40_000)
+    host = native.Host(
+        dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", "closed", encoder=encoder
+    )
+    assert len(host.row_tensors(0)) == ROW_BUFFERS
+    assert host.advance(0)
+    host.wait(0)
+    for *_head, place in host.rows(0):
+        _ordinal, mon_rows, n_own, preview = place
+        assert mon_rows > 0
+        assert n_own > 0
+        assert preview
+    features = ENCODER_CONFIG.replace(
+        "}",
+        ',"options":{"candidate_features":{"feature_set":"probe-outcome/1",'
+        f'"feature_set_hash":"{"0" * 64}"}}}}}}',
+    )
+    try:
+        native.Host(
+            dex,
+            teams,
+            make_plan(1),
+            SLOTS,
+            THREADS,
+            "policy:smoke",
+            "closed",
+            encoder=(root, features, sets, 1),
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a candidate_features config must be refused")
+    records = play(dex, teams, "closed", encoder)
+    digests = [d["tensor_sha256"] for r in records for d in json.loads(r)["decisions"]]
+    assert digests
+    assert NULL_DIGEST not in digests
+    assert records == play(dex, teams, "closed", encoder), "same plan, same bytes"
+
+
 def main() -> None:
     dex = sys.argv[1]
     teams = [t for t in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines() if t]
+    sets = Path(sys.argv[2]).with_name("team-sets.json").read_text(encoding="utf-8")
     check_surface(dex, teams)
+    check_rows(dex, teams, sets)
     first = play(dex, teams, "closed")
     assert len(first) == GAMES
     for i, text in enumerate(first):
