@@ -56,6 +56,9 @@ export function defaultWaveHost(): WaveHost {
   return processWaveHost({ command: list[0] as string, args: list.slice(1) as string[] });
 }
 
+/** The seats the audit checks: the run's own policy seats (an Episode's `behaviour_policy_id` is the run's policy id or its routed one), the decisions it trains on. */
+export const auditedSeat = (policy_id: string, routed_policy_id?: string): ((side: string) => boolean) => (side) => side === policy_id || (routed_policy_id !== undefined && side === routed_policy_id);
+
 /** Wall-clock seconds, the generation's event clock. */
 export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
@@ -227,7 +230,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
-      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: (observation: Parameters<DigestPort["digest"]>[0]) => auditPort.digest(observation), seat: (side: string) => side === context.policy_id || side === context.routed_policy_id } }),
+      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: (observation: Parameters<DigestPort["digest"]>[0]) => auditPort.digest(observation), seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };

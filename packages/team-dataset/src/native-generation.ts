@@ -40,6 +40,14 @@ import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 
+/** A full tensor audit of a generation with native games checked no decision. */
+export class NativeAuditEmptyError extends Error {
+  override name = "NativeAuditEmptyError";
+  constructor() {
+    super("a full tensor audit checked no decision although native games were played: the audited seats or the recorded decisions are missing");
+  }
+}
+
 export type AuditMode = "full" | "sampled" | "off";
 
 export interface NativeAuditInput {
@@ -192,6 +200,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       }
       // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
       const shadowed = natives.filter((g) => backend.has(g.id));
+      // A full audit that compared nothing although native games were played (no seat accepted, no decision recorded) proves nothing: fail closed, the attempt's files go.
+      if (audit.mode === "full" && kept.written !== undefined && shadowed.length > 0 && checked === 0) {
+        rmSync(dir, { recursive: true, force: true });
+        throw new NativeAuditEmptyError();
+      }
       if (options.features !== undefined && kept.written !== undefined) {
         const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
         // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.

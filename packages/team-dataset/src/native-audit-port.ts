@@ -64,6 +64,8 @@ export interface ProcessDigestPortOptions {
 
 interface Session {
   child: ChildProcess;
+  /** Settles when the child has exited (or could not start). */
+  ended: Promise<string>;
   next(): Promise<string>;
 }
 
@@ -75,9 +77,13 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
   let counter = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
-  const stop = (): void => {
-    if (session !== undefined && session.child.exitCode === null && session.child.signalCode === null) session.child.kill("SIGKILL");
+  /** Kill the child and wait for it to be gone. */
+  const stop = async (): Promise<void> => {
+    const old = session;
     session = undefined;
+    if (old === undefined) return;
+    if (old.child.exitCode === null && old.child.signalCode === null) old.child.kill("SIGKILL");
+    await old.ended;
   };
 
   const start = async (): Promise<Session> => {
@@ -90,6 +96,7 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     const opened: Session = {
       child,
+      ended,
       async next() {
         const { done, value } = await lines.next();
         if (done === true) throw new AuditPortError(await ended);
@@ -121,7 +128,8 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
       throw new AuditPortError("a line of the audit digest process is not JSON");
     }
     if (reply === null || typeof reply !== "object" || reply.id !== id) throw new AuditPortError("the audit digest process answers another request than the one asked");
-    if (typeof reply.error === "string") throw new AuditPortError(`the audit digest process refused the query: ${reply.error}`);
+    // The child's own words are not repeated: the rule is that it refused (its reason is in its code, never a value of the query).
+    if (reply.error !== undefined) throw new AuditPortError("the audit digest process refused the query");
     if (typeof reply.digest !== "string" || !/^[0-9a-f]{64}$/.test(reply.digest)) throw new AuditPortError("the audit digest process answered with neither a digest nor a rule");
     return reply.digest;
   };
@@ -133,9 +141,9 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
       queue = answered.catch(() => stop());
       return answered;
     },
-    close() {
-      stop();
-      return Promise.resolve();
+    async close() {
+      await queue;
+      await stop();
     },
   };
 }

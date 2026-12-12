@@ -206,6 +206,21 @@ describe("a generation whose native games are played by a wave host", () => {
       await backend.close();
     }, 300_000);
 
+    it("audits the run's own policy seats by their real side ids, and a full audit that checks nothing fails closed", async () => {
+      const own = (side: string): boolean => side === POLICY || side === ROUTED;
+      const out = join(dir, "audit-seat");
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false, undefined, false, (p, s) => H(p, s));
+      const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "full", seat: own, digest: recompute([]) } });
+      expect(run.summary.tensor_audit.checked).toBeGreaterThan(0);
+      await backend.close();
+      const none = join(dir, "audit-none");
+      mkdirSync(none, { recursive: true });
+      const again = wave(() => false, undefined, false, (p, s) => H(p, s));
+      await expect(playNativeGeneration({ ...input(none, newStanding(ledger), again.backend), audit: { mode: "full", seat: () => false, digest: recompute([]) } })).rejects.toThrow(/full tensor audit checked no decision/);
+      await again.backend.close();
+    }, 300_000);
+
     it("catches a flipped tensor_sha256: the attempt is voided, nothing of it is written and native play halts", async () => {
       const out = join(dir, "audit-flipped");
       mkdirSync(out, { recursive: true });

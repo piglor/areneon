@@ -15,7 +15,7 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, waveSampling, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -405,6 +405,12 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       closes.length = 0;
       return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })(wave(withBackend, out, { routed: 2 }));
     };
+
+    it("audits the run's own policy seats and no other", () => {
+      const seat = auditedSeat("policy:a", "policy:r");
+      expect([seat("policy:a"), seat("policy:r"), seat("policy:other"), seat("random-legal@v1")]).toEqual([true, true, false, false]);
+      expect(auditedSeat("policy:a")("undefined")).toBe(false);
+    });
 
     it("audits in full by default and closes the digest port", async () => {
       const ran = await play({});

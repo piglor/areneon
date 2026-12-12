@@ -40,13 +40,29 @@ def test_the_digest_is_the_reference_encoders_whole_query_digest() -> None:
         assert service.digest(query) == query_digest(encoder().encode(query))
 
 
-def test_an_audit_of_a_clean_record_has_no_mismatch_and_a_flipped_digest_is_caught() -> None:
+AUDIT_QUERIES = Path(__file__).resolve().parents[3] / "fixtures/native-loop/audit-queries.json"
+
+
+def test_the_queries_the_node_port_builds_digest_to_the_recorded_value() -> None:
+    """The shared fixture is the TS ``auditQuery`` output (the Node test holds it equal) with the
+    digest the reference encoder gives it, the value a record's ``tensor_sha256`` must be."""
+    document = json.loads(AUDIT_QUERIES.read_text(encoding="utf-8"))
     service = DigestService(encoder())
-    queries = [query_of(n) for n in ("preview", "battle")]
-    recorded = [query_digest(encoder().encode(q)) for q in queries]
-    assert [service.digest(q) for q in queries] == recorded
-    flipped = recorded[1][:-1] + ("0" if recorded[1][-1] != "0" else "1")
-    assert service.digest(queries[1]) != flipped
+    assert document["queries"]
+    for item in document["queries"]:
+        assert service.digest(item["query"]) == item["digest"]
+        # the full enumerated candidate list is encoded, not a prefix of it
+        assert len(item["query"]["candidates"]) > 12
+
+
+def test_a_flipped_recorded_digest_differs_from_the_recomputation() -> None:
+    document = json.loads(AUDIT_QUERIES.read_text(encoding="utf-8"))
+    item = document["queries"][1]
+    recorded = item["digest"]
+    flipped = recorded[:-1] + ("0" if recorded[-1] != "0" else "1")
+    assert flipped != recorded
+    assert DigestService(encoder()).digest(item["query"]) == recorded
+    assert DigestService(encoder()).digest(item["query"]) != flipped
 
 
 def test_the_service_refuses_what_is_not_the_seats_own_view() -> None:

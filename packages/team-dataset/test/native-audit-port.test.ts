@@ -40,6 +40,16 @@ describe("the audit query", () => {
     expect(JSON.stringify(query)).not.toMatch(/opponent|foe|seed|manifest/);
   });
 
+  it("builds the committed shared queries the Python service digests (fixtures/native-loop/audit-queries.json)", () => {
+    const shared = JSON.parse(readFileSync(root("fixtures/native-loop/audit-queries.json"), "utf8")) as { queries: { name: string; query: unknown }[] };
+    const names = ["preview", "battle", "battle-a2"];
+    expect(shared.queries.map((q) => q.name)).toEqual(names);
+    for (const [index, name] of names.entries()) {
+      const o = (JSON.parse(readFileSync(root(`fixtures/contracts/v1/policy-query/valid/${name}.json`), "utf8")) as { observation: Observation }).observation;
+      expect(auditQuery(o)).toEqual((shared.queries[index] as { query: unknown }).query);
+    }
+  });
+
   it("refuses an observation whose last line is not a request", () => {
     const o = observations[0] as Observation;
     expect(() => auditQuery({ ...o, log: ["|turn|1"] } as never)).toThrow(AuditPortError);
@@ -74,7 +84,7 @@ describe("the digest port over a process", () => {
   });
 
   it.each([
-    ["refuse", /the audit query holds only/],
+    ["refuse", /refused the query$/],
     ["die", /exited with code 3/],
     ["noready", /exited with code 4|ready/],
     ["garbage", /not JSON/],
@@ -85,6 +95,10 @@ describe("the digest port over a process", () => {
     await expect(p.digest(observations[0] as Observation)).rejects.toThrow(AuditPortError);
     await expect(port(mode).digest(observations[0] as Observation)).rejects.toThrow(message);
     await p.close();
+  });
+
+  it("does not repeat the child's own words when it refuses a query", async () => {
+    await expect(port("refuse").digest(observations[0] as Observation)).rejects.not.toThrow(/holds only/);
   });
 
   it("a program that cannot start is a typed failure", async () => {
