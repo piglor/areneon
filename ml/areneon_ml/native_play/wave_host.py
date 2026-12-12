@@ -226,8 +226,8 @@ def parse_request(text: str) -> WaveRequest:
     if not _count(found["threads"]) or found["threads"] < 1:
         raise WaveRequestError("the threads are a whole number of at least 1")
     max_turns = found.get("max_turns", DEFAULT_MAX_TURNS)
-    if not _count(max_turns) or max_turns < 1:
-        raise WaveRequestError("the max_turns are a whole number of at least 1")
+    if not _count(max_turns) or not 1 <= max_turns <= MAX_BASELINE_SEED:
+        raise WaveRequestError("the max_turns are a 32-bit whole number of at least 1")
     if not isinstance(found["teams"], list) or not isinstance(found["entries"], list):
         raise WaveRequestError("a wave request carries its teams and its entries as lists")
     teams = tuple(_team(t) for t in found["teams"])

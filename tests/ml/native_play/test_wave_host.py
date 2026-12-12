@@ -122,7 +122,7 @@ def test_a_request_names_the_limit_it_plays() -> None:
     assert wh.parse_request(json.dumps(document)).max_turns == 6
 
 
-@pytest.mark.parametrize("bad", [0, -1, 1.5, "6", None, True])
+@pytest.mark.parametrize("bad", [0, -1, 1.5, "6", None, True, 2**32])
 def test_a_max_turns_that_is_not_a_positive_whole_number_is_refused(bad: Any) -> None:
     document = copy.deepcopy(EXAMPLE)
     document["max_turns"] = bad

@@ -47,7 +47,7 @@ describe("the wave request", () => {
     expect("max_turns" in parseWaveRequest(base)).toBe(false);
     expect(JSON.stringify(parseWaveRequest(base))).toBe(JSON.stringify(JSON.parse(text)));
     expect(parseWaveRequest({ ...base, max_turns: 6 }).max_turns).toBe(6);
-    for (const bad of [0, -1, 1.5, "6", null]) expect(() => parseWaveRequest({ ...base, max_turns: bad })).toThrow(/max_turns/);
+    for (const bad of [0, -1, 1.5, "6", null, 2 ** 32]) expect(() => parseWaveRequest({ ...base, max_turns: bad })).toThrow(/max_turns/);
     const common = { engine: stubEngine, teams: stubTeams, team_hashes: stubHashes, ctx: { generation: 1, attempt: 1, ledger_hash: "l" }, policy_id: "p", threads: 1, sampling: SAMPLING, inference_env_path: "e.json", plan: [selfEntry(0)] };
     expect(buildWaveRequest({ ...common, max_turns: 6 }).max_turns).toBe(6);
     expect("max_turns" in buildWaveRequest(common)).toBe(false);

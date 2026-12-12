@@ -103,7 +103,7 @@ export function parseWaveRequest(value: unknown): WaveRequest {
   if (!isText(value.ledger_hash) || !isText(value.policy_id)) throw new WaveRequestError("the ledger_hash and the policy_id of a wave request are text");
   if (!isCount(value.threads) || value.threads < 1) throw new WaveRequestError("the threads of a wave request are a whole number of at least 1");
   if (!isText(value.inference_env_path)) throw new WaveRequestError("the inference_env_path of a wave request is a path");
-  if (value.max_turns !== undefined && (!isCount(value.max_turns) || value.max_turns < 1)) throw new WaveRequestError("the max_turns of a wave request is a whole number of at least 1");
+  if (value.max_turns !== undefined && (!isCount(value.max_turns) || value.max_turns < 1 || value.max_turns > 0xffffffff)) throw new WaveRequestError("the max_turns of a wave request is a 32-bit whole number of at least 1");
   const sampling = samplingOf(value.sampling);
   if (!Array.isArray(value.teams) || !Array.isArray(value.entries)) throw new WaveRequestError("a wave request carries the teams its entries use, and its entries");
   if (value.teams.length === 0 && value.entries.length > 0) throw new WaveRequestError("a wave request carries the teams its entries use");
