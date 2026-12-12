@@ -174,8 +174,12 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   whole-query digests, a planted flipped digest is found, and nothing is committed. `tests/rows_wave.rs` plays recorded
   channels through the wave and the host and holds each decision's digest to the observation crates' for the same channel
   and candidates.
-- **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
-  throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
+- **Parallel rows.** `build_rows` places the rows serially (slot, then seat: ordinals and answer offsets), asks the engine for
+  each seat's channel in that order, then encodes one job per game on the host's pool (`rayon`, the `threads` setting).
+  `RowArena::split` cuts the arena into per-row slices with the safe `split_at_mut`, so every job writes slices no other job
+  holds; no `unsafe`. The places, offsets, arena content, decision digests and the first error (in row order) are those of
+  one worker, whatever the thread count (`tests/rows_wave.rs`).
+- **Not here.** The padding into bucket rows and the CUDA registration are the Python side's.
 
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 

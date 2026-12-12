@@ -616,8 +616,15 @@ fn rows_written_into_split_slices_equal_rows_written_one_after_the_other() {
     let mut offset = 0;
     for (ordinal, list) in lists.iter().enumerate() {
         want.push(
-            seat.encode(&encoder, kind, &candidates(list), &mut serial, ordinal, offset)
-                .unwrap(),
+            seat.encode(
+                &encoder,
+                kind,
+                &candidates(list),
+                &mut serial,
+                ordinal,
+                offset,
+            )
+            .unwrap(),
         );
         offset += list.len();
     }
@@ -625,31 +632,17 @@ fn rows_written_into_split_slices_equal_rows_written_one_after_the_other() {
     let outs = split.split(&counts).unwrap();
     assert_eq!(outs.len(), counts.len());
     let mut found = Vec::new();
-    let mut offset = 0;
-    // the slices are disjoint, so the rows may be written in any order, and from other threads
-    let mut jobs: Vec<_> = outs.into_iter().enumerate().collect();
-    jobs.reverse();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = jobs
-            .into_iter()
-            .map(|(ordinal, out)| {
-                let (seat, encoder) = (&seat, &encoder);
-                let list = &lists[ordinal];
-                let at = counts[..ordinal].iter().sum::<usize>();
-                scope.spawn(move || {
-                    (
-                        ordinal,
-                        seat.encode_into(encoder, kind, &candidates(list), out, ordinal, at)
-                            .unwrap(),
-                    )
-                })
-            })
-            .collect();
-        for handle in handles {
-            found.push(handle.join().unwrap());
-        }
-    });
+    // the slices are disjoint, so the rows may be written in any order
+    for (ordinal, out) in outs.into_iter().enumerate().rev() {
+        let at = counts[..ordinal].iter().sum::<usize>();
+        let list = candidates(&lists[ordinal]);
+        let got = seat
+            .encode_into(&encoder, kind, &list, out, ordinal, at)
+            .unwrap();
+        found.push((ordinal, got));
+    }
     found.sort_by_key(|(ordinal, _)| *ordinal);
+    let mut offset = 0;
     for ((ordinal, got), wanted) in found.iter().zip(&want) {
         assert_eq!(got, wanted, "row {ordinal}");
         offset += got.row.candidates;

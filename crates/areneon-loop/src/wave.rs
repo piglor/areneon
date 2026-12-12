@@ -27,8 +27,8 @@ use rayon::prelude::*;
 
 use areneon_observe_core::encoder::Candidate as EncCandidate;
 
-use crate::encode::{EncodeError, RowArena, RowRef, SeatRows};
-use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
+use crate::encode::{EncodeError, RowArena, RowEncoder, RowOut, RowRef, SeatRows};
+use crate::engine::{Candidate, Channel, Engine, EngineError, Request, Role, Slot, Start};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
@@ -244,6 +244,94 @@ fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
         SeatKind::Scripted(actor) => actor.initial_state(),
         SeatKind::Policy => 0,
     })
+}
+
+/// One parked seat's row: everything its encoding reads or writes, so that a worker needs nothing of the half-wave.
+struct SeatJob<'a> {
+    seat: Player,
+    request: &'a Request,
+    /// `None` when the seat has no reader (and then no channel was asked for).
+    reader: Option<&'a mut SeatRows>,
+    channel: Option<Result<Channel, EngineError>>,
+    out: RowOut<'a>,
+    ordinal: usize,
+    offset: usize,
+}
+
+/// The rows of one game, in seat order, and the decision records their digests go to.
+struct GameJob<'a> {
+    decisions: &'a mut Vec<DecisionRecord>,
+    seats: Vec<SeatJob<'a>>,
+}
+
+/// Encode the game's rows in seat order; the first error ends the game's rows.
+fn encode_game(encoder: &RowEncoder, job: GameJob<'_>) -> Result<Vec<RowRef>, AttemptError> {
+    let GameJob { decisions, seats } = job;
+    seats
+        .into_iter()
+        .map(|seat| encode_seat(encoder, seat, decisions))
+        .collect()
+}
+
+/// One parked row: sync the seat's reader to its channel, check the request, encode into the row's slices and put the
+/// digest in the decision record.
+fn encode_seat(
+    encoder: &RowEncoder,
+    job: SeatJob<'_>,
+    decisions: &mut [DecisionRecord],
+) -> Result<RowRef, AttemptError> {
+    let SeatJob {
+        seat,
+        request,
+        reader,
+        channel,
+        out,
+        ordinal,
+        offset,
+    } = job;
+    let (Some(reader), Some(channel)) = (reader, channel) else {
+        return Err(EncodeError::Request("a policy seat has no rows to fill").into());
+    };
+    let channel = channel?;
+    if !channel
+        .lines
+        .last()
+        .is_some_and(|l| l.starts_with("|request|"))
+    {
+        return Err(
+            EncodeError::Reader("the channel does not end in the seat's request".into()).into(),
+        );
+    }
+    reader.sync(&channel.lines)?;
+    let kind = reader.kind()?;
+    let want = match request.role {
+        Role::Preview => "preview",
+        Role::Battle => "battle",
+    };
+    if kind != want {
+        return Err(EncodeError::Request(
+            "the channel's request and the engine's request differ in kind",
+        )
+        .into());
+    }
+    let listed: Vec<EncCandidate<'_>> = request
+        .candidates
+        .iter()
+        .map(|c| EncCandidate {
+            choice: &c.choice,
+            pending: c.pending,
+        })
+        .collect();
+    let done = reader.encode_into(encoder, kind, &listed, out, ordinal, offset)?;
+    decisions
+        .iter_mut()
+        .rev()
+        .find(|d| d.player == seat && d.request_seq == request.request_seq)
+        .ok_or(EncodeError::Request(
+            "no decision record for the parked row",
+        ))?
+        .tensor_sha256 = done.digest;
+    Ok(done.row)
 }
 
 #[derive(Clone, Copy)]
@@ -552,78 +640,31 @@ impl<E: Engine> Half<E> {
         Ok(seats)
     }
 
+    /// Place every parked row, then encode them on the pool's workers: one job per game, each into slices of the
+    /// arena no other job holds. The places, the answer offsets and every written value are those of encoding the
+    /// rows one after the other in slot order, whatever the number of workers; the first error in that order is
+    /// the attempt's.
     fn build_rows(&mut self) -> Result<(), AttemptError> {
         self.rows.clear();
         let cfg = self.cfg.clone();
         let encoder = cfg.observer.rows();
-        let (mut offset, mut ordinal) = (0, 0);
-        for (slot, game) in self.games.iter_mut().enumerate() {
+        let mut channels = Vec::new();
+        let mut offset = 0;
+        for (slot, game) in self.games.iter().enumerate() {
             let Some(game) = game else { continue };
             for seat in Player::BOTH {
-                let Game {
-                    parked,
-                    decisions,
-                    seats,
-                    ..
-                } = &mut *game;
-                let Some(request) = &parked[seat.index()] else {
+                let Some(request) = &game.parked[seat.index()] else {
                     continue;
                 };
                 let n = request.candidates.len();
                 let bucket = bucket_for(&cfg.buckets, n).expect("checked when parked");
-                let row = match (encoder, self.arena.as_mut(), seats[seat.index()].as_mut()) {
-                    (Some(encoder), Some(arena), Some(reader)) => {
-                        // A parked seat's channel ends in its request: nothing moves until it is answered.
-                        let channel = self.engine.channel(slot, seat)?;
-                        if !channel
-                            .lines
-                            .last()
-                            .is_some_and(|l| l.starts_with("|request|"))
-                        {
-                            return Err(EncodeError::Reader(
-                                "the channel does not end in the seat's request".into(),
-                            )
-                            .into());
-                        }
-                        reader.sync(&channel.lines)?;
-                        let kind = reader.kind()?;
-                        let want = match request.role {
-                            Role::Preview => "preview",
-                            Role::Battle => "battle",
-                        };
-                        if kind != want {
-                            return Err(EncodeError::Request(
-                                "the channel's request and the engine's request differ in kind",
-                            )
-                            .into());
-                        }
-                        let listed: Vec<EncCandidate<'_>> = request
-                            .candidates
-                            .iter()
-                            .map(|c| EncCandidate {
-                                choice: &c.choice,
-                                pending: c.pending,
-                            })
-                            .collect();
-                        let done = reader.encode(encoder, kind, &listed, arena, ordinal, offset)?;
-                        ordinal += 1;
-                        decisions
-                            .iter_mut()
-                            .rev()
-                            .find(|d| d.player == seat && d.request_seq == request.request_seq)
-                            .ok_or(EncodeError::Request(
-                                "no decision record for the parked row",
-                            ))?
-                            .tensor_sha256 = done.digest;
-                        Some(done.row)
-                    }
-                    (None, _, _) => None,
-                    _ => {
-                        return Err(
-                            EncodeError::Request("a policy seat has no rows to fill").into()
-                        );
-                    }
-                };
+                // A parked seat's channel ends in its request: nothing moves until it is answered. The engine is
+                // asked here, in row order; what it said is judged with the row.
+                let reader = game.seats[seat.index()].is_some();
+                channels.push(
+                    (encoder.is_some() && self.arena.is_some() && reader)
+                        .then(|| self.engine.channel(slot, seat)),
+                );
                 self.rows.push(RowMeta {
                     slot,
                     seat,
@@ -631,9 +672,62 @@ impl<E: Engine> Half<E> {
                     bucket,
                     offset,
                     n,
-                    row,
+                    row: None,
                 });
                 offset += n;
+            }
+        }
+        let Some(encoder) = encoder else {
+            return Ok(());
+        };
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let no_rows = EncodeError::Request("a policy seat has no rows to fill");
+        let arena = self.arena.as_mut().ok_or(no_rows)?;
+        let counts: Vec<usize> = self.rows.iter().map(|r| r.n).collect();
+        let mut outs = arena.split(&counts)?.into_iter();
+        let mut channels = channels.into_iter();
+        let (mut jobs, mut ordinal, mut offset) = (Vec::new(), 0, 0);
+        for game in self.games.iter_mut().flatten() {
+            let Game {
+                parked,
+                decisions,
+                seats,
+                ..
+            } = game;
+            let [first, second] = seats;
+            let mut readers = [first.as_mut(), second.as_mut()];
+            let mut job = GameJob {
+                decisions,
+                seats: Vec::new(),
+            };
+            for seat in Player::BOTH {
+                let Some(request) = &parked[seat.index()] else {
+                    continue;
+                };
+                job.seats.push(SeatJob {
+                    seat,
+                    request,
+                    reader: readers[seat.index()].take(),
+                    channel: channels.next().expect("a channel per row"),
+                    out: outs.next().expect("a slice per row"),
+                    ordinal,
+                    offset,
+                });
+                ordinal += 1;
+                offset += request.candidates.len();
+            }
+            jobs.push(job);
+        }
+        let done: Vec<Result<Vec<RowRef>, AttemptError>> = jobs
+            .into_par_iter()
+            .map(|job| encode_game(encoder, job))
+            .collect();
+        let mut places = self.rows.iter_mut();
+        for game in done {
+            for row in game? {
+                places.next().expect("a place per row").row = Some(row);
             }
         }
         Ok(())
