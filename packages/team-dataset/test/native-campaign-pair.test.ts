@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
-import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity } from "../src/native-campaign-pair.ts";
+import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity, readPairIdentityFile } from "../src/native-campaign-pair.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
@@ -156,6 +156,58 @@ describe("the shards record the actor mix", () => {
     await runShard(ports(plain), [0, 1], 1, bare);
     expect(Object.keys(readShard(bare)[0]?.source ?? {})).toEqual(["fork_commit", "pool_hash", "format_id", "max_turns"]);
   }, 300_000);
+});
+
+describe("the pair's identity from a file (a scripted shard needs the corpus's source, not the worker)", () => {
+  const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "e", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+  const file = (value: unknown): string => {
+    const path = join(tmp(), "pair-identity.json");
+    writeFileSync(path, typeof value === "string" ? value : `${JSON.stringify(value)}\n`);
+    return path;
+  };
+  const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+  const seams = { native: stand as never, regression_limit: 2 };
+
+  it("reads a well formed identity and refuses a file that is missing, not JSON, or not an identity (a rule, never the path)", () => {
+    expect(readPairIdentityFile(file(identity))).toEqual(identity);
+    expect(readPairIdentityFile(file({ ...identity, member: null }))).toEqual({ ...identity, member: null });
+    expect(() => readPairIdentityFile("/nonexistent/pair-identity.json")).toThrow(new PairError("the pair identity file cannot be read"));
+    expect(() => readPairIdentityFile(file("{not json"))).toThrow(new PairError("the pair identity file is not JSON"));
+    for (const bad of [null, 3, [], { ...identity, generation: "2" }, { ...identity, checkpoints: { preview: "x", battle: "b".repeat(64) } }, { ...identity, policy_id: "policy:x" }, { ...identity, mode: "argmax" }, { ...identity, member: 1 }]) {
+      expect(() => readPairIdentityFile(file(bad)), JSON.stringify(bad)).toThrow(new PairError("the pair identity file is not well formed"));
+    }
+  });
+
+  it("records the actor mix without a worker: shards of the three scripted mixes, and a ledger over them, name the pair as the file does", async () => {
+    const fork = fakeFork();
+    const d = tmp();
+    const head = ["--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", file(identity)];
+    for (const k of [0, 1, 2]) {
+      const out = (await runCampaign(["shard", ...head, "--shard", `${k}/4`, "--battles", "3", "--out", join(d, `s${k}.jsonl`)], ROOT, undefined, seams)) as { written: number };
+      expect(out.written).toBe(1);
+    }
+    const lines = [0, 1, 2].flatMap((k) => readShard(join(d, `s${k}.jsonl`)) as CampaignBattle[]);
+    expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first"]);
+    expect(lines.every((b) => JSON.stringify(b.source.actor_mix) === JSON.stringify({ mixes: [...PAIR_MIXES], pair: identity }))).toBe(true);
+    const ledger = (...extra: string[]): string[] => ["ledger", ...head, ...extra, "--shards", [0, 1, 2].map((k) => join(d, `s${k}.jsonl`)).join(","), "--battles", "3", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const report = (await runCampaign(ledger(), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
+    expect(report.fresh.battles).toBe(3);
+    expect(report.fresh.differences).toBe(0);
+    const written = readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit });
+    expect(written.corpora.find((c) => c.kind === "fresh")?.actor_mix).toEqual(["pending-first", identity.policy_id, "random-legal", "uniform-all"].sort());
+    // Another pair is another corpus, for the ledger.
+    const other = join(tmp(), "other.json");
+    writeFileSync(other, `${JSON.stringify({ ...identity, policy_id: `policy:${"f".repeat(64)}` })}\n`);
+    await expect(runCampaign(["ledger", "--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", other, "--shards", [0, 1, 2].map((k) => join(d, `s${k}.jsonl`)).join(","), "--battles", "3", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+  }, 300_000);
+
+  it("refuses a shard that holds a pair battle (it has no worker), and refuses the file together with the run directory", async () => {
+    const base = (shard: string): string[] => ["shard", "--fork-commit", COMMIT, "--pair-identity", file(identity), "--shard", shard, "--battles", "8", "--out", join(tmp(), "s.jsonl")];
+    // S a multiple of the mix count keeps one mix in a shard; only K mod 4 = 3 is the pair's.
+    for (const shard of ["3/4", "7/8", "0/3", "0/1", "1/6"]) await expect(runCampaign(base(shard), ROOT, undefined, seams), shard).rejects.toThrow(new CampaignUsageError("--pair-identity (no worker) takes only shards of scripted battles: --shard K/S with S a multiple of 4 and K mod 4 not 3"));
+    await expect(runCampaign([...base("0/4"), "--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", PYTHON], ROOT, undefined, seams)).rejects.toThrow(new CampaignUsageError("--pair-identity or --pair-run-dir, not both"));
+    await expect(runCampaign([...base("0/4"), "--pair-generation", "2"], ROOT, undefined, seams)).rejects.toThrow("go with --pair-run-dir");
+  }, 120_000);
 });
 
 describe("reading the pair's identity from the interpreter's output", () => {

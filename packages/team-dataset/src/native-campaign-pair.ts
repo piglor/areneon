@@ -2,6 +2,7 @@
 // asks for the main lineage's play in the full-tier corpus). A run's named generation and member are read by the progress evaluation's
 // rules (verified, read only), its pair is played in sample mode behind a worker by `policyActor`, and the mix is recorded in the shards' source.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import {
   type Actor,
   type Engine,
@@ -62,24 +63,51 @@ export function readPairIdentity(runDir: string, generation: number, member: str
     const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
     throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);
   }
-  let found: PairIdentity;
+  let found: unknown;
   try {
-    found = JSON.parse(out) as PairIdentity;
+    found = JSON.parse(out);
   } catch {
     throw new PairError("the pair identity the run gave is not JSON");
   }
-  const ok =
-    typeof found === "object" &&
-    found !== null &&
-    typeof found.generation === "number" &&
-    found.generation === generation &&
-    HEX64.test(found.checkpoints?.battle ?? "") &&
-    HEX64.test(found.checkpoints?.preview ?? "") &&
-    typeof found.encoder_version === "string" &&
-    /^policy:[0-9a-f]{64}$/.test(found.policy_id) &&
-    found.mode === "sample" &&
-    (found.member ?? null) === member;
-  if (!ok) throw new PairError("the pair identity the run gave is not well formed");
+  if (!wellFormed(found) || found.generation !== generation || (found.member ?? null) !== member) throw new PairError("the pair identity the run gave is not well formed");
+  return found;
+}
+
+/** The shape of an identity: what a run's `pair_identity` module prints, whoever hands it over. */
+function wellFormed(found: unknown): found is PairIdentity {
+  const f = found as PairIdentity | null;
+  return (
+    typeof f === "object" &&
+    f !== null &&
+    typeof f.generation === "number" &&
+    HEX64.test(f.checkpoints?.battle ?? "") &&
+    HEX64.test(f.checkpoints?.preview ?? "") &&
+    typeof f.encoder_version === "string" &&
+    /^policy:[0-9a-f]{64}$/.test(f.policy_id) &&
+    f.mode === "sample" &&
+    (f.member === null || typeof f.member === "string")
+  );
+}
+
+/**
+ * The identity a run's `pair_identity` module printed, kept in a file (hashes only, no weight and no path): a scripted shard records
+ * the corpus's `source`, which names the pair, without the run directory or the worker. The ledger holds every line to the identity
+ * it is given, so a file that is not the run's makes another corpus and is refused there, never read as the run's.
+ */
+export function readPairIdentityFile(path: string): PairIdentity {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    throw new PairError("the pair identity file cannot be read");
+  }
+  let found: unknown;
+  try {
+    found = JSON.parse(text);
+  } catch {
+    throw new PairError("the pair identity file is not JSON");
+  }
+  if (!wellFormed(found)) throw new PairError("the pair identity file is not well formed");
   return found;
 }
 
