@@ -462,6 +462,24 @@ jobs:
           set -euo pipefail
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           make native-loop-py native-loop-py-smoke
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: the wave host on the real module and the real engine (CPU torch; MC-8)
+        # `python -m areneon_ml.native_play.wave_host` over the built extension: the Python test calls it in process, the
+        # TypeScript test spawns it as the generation's wave host process. No skip here (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          uv sync --locked
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
+          pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
