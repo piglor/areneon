@@ -468,6 +468,7 @@ impl<E: Engine> Half<E> {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn advance_now(&mut self, starts: &[(Slot, Arc<PlanEntry>)]) -> Result<(), AttemptError> {
         if !starts.is_empty() {
             let list: Vec<Start<'_>> = starts
