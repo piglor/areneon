@@ -26,6 +26,7 @@ import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
 import { type WaveHost, waveBackend } from "./native-wave-host.ts";
 import { processWaveHost } from "./native-wave-process.ts";
+import type { WaveSampling } from "./native-wave-request.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -145,6 +146,15 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
   }
 };
 
+/** The wave block of a generation's native summary (outside every hash): the thread budget, the G-c/G-d counters and what the host reported (`host_stats`, `stages` in ns). */
+export const waveSummary = (budget: ThreadBudget, counters: WaveCounters) => ({ routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot(), ...counters.hostReport() });
+
+/** How the policy seats choose, from the run config: a generation samples, at the config's temperature and truncation (ADR-023 section 1). */
+const waveSampling = (config: TrainingRunConfig): WaveSampling => {
+  const play = config.generation.play as { temperature_ppm?: number; truncation?: { min_ppm: number } } | undefined;
+  return { mode: "sample", temperature_ppm: play?.temperature_ppm ?? 1_000_000, truncation_min_ppm: play?.truncation?.min_ppm ?? 0 };
+};
+
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
@@ -160,7 +170,9 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const writers = state.writers ?? 2;
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
-  const budget = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
+  const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
+  // `--native-threads` replaces the Rust pool's share of the budget. Operational: no hashed record or identity reads it (the budget enters the summary's wave block only).
+  const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();
   // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
   const waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
@@ -179,6 +191,9 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             backend_commit: backend.backend_commit,
             policy_id: context.policy_id,
             threads: budget.rust,
+            team_hashes: context.pool.hashes,
+            sampling: waveSampling(config),
+            inference_env_path: join(out, "inference-env.json"),
             forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
             counters,
           });
@@ -206,7 +221,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       last_committed: state.last_committed,
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
-    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: { routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot() } } };
+    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
   } finally {
     await (host ?? waveHost)?.close();
   }

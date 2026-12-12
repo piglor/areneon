@@ -18,28 +18,32 @@ import { REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
 import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
+import { buildWaveRequest, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
 
 export class WaveHostError extends Error {
   override name = "WaveHostError";
 }
 
-/** What an attempt asks of the wave host: the natively routed plan entries, in plan order, and what the attempt is. */
-export interface WaveRequest {
-  generation: number;
-  attempt: number;
-  ledger_hash: string;
-  policy_id: string;
-  /** Rust engine threads the thread budget leaves the wave. */
-  threads: number;
-  entries: readonly GamePlan[];
-}
+export type { WaveRequest } from "./native-wave-request.ts";
 
 /** One line of a wave host's answer. `steps` are the start output and each step's merged output, what the shadow check compares. */
 export type WaveEvent =
   | { kind: "record"; record: NativeGameRecord; steps: BattleStepOutput[] }
   | { kind: "forfeit"; forfeit: NativeForfeit }
   | ({ kind: "sample" } & WaveSample)
-  | { kind: "done"; games: number };
+  | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages };
+
+/** Counters the host reports at its end (integers; names are the host's, lowercase words with underscores). Operational: they enter the summary only. */
+export type WaveHostStats = Record<string, number>;
+/** Time the host spent per stage, in nanoseconds (integers). */
+export interface WaveStages {
+  engine_ns: number;
+  reducer_encoder_ns: number;
+  policy_ns: number;
+  sampler_ns: number;
+}
+export const STAGE_KEYS = ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"] as const;
+const MAX_STATS = 64;
 
 export interface WaveHost {
   play(request: WaveRequest): AsyncIterable<WaveEvent>;
@@ -72,6 +76,15 @@ export function parseWaveEvent(value: unknown): WaveEvent {
       return value as unknown as WaveEvent;
     case "done":
       if (!isCount(value.games)) throw new WaveHostError("a wave host done line needs a game count");
+      for (const key of Object.keys(value)) if (!["kind", "games", "stats", "stages"].includes(key)) throw new WaveHostError("a wave host done line has an unknown field");
+      if (value.stats !== undefined) {
+        const names = isObject(value.stats) ? Object.keys(value.stats) : [];
+        if (!isObject(value.stats) || names.length > MAX_STATS || !names.every((name) => /^[a-z][a-z0-9_]*$/.test(name) && isCount((value.stats as Record<string, unknown>)[name]))) throw new WaveHostError("a wave host done line's stats are whole numbers under lowercase names");
+      }
+      if (value.stages !== undefined) {
+        const stages = value.stages;
+        if (!isObject(stages) || Object.keys(stages).length !== STAGE_KEYS.length || !STAGE_KEYS.every((key) => isCount(stages[key]))) throw new WaveHostError("a wave host done line's stages are the whole nanoseconds of engine, reducer_encoder, policy and sampler");
+      }
       return value as unknown as WaveEvent;
     default:
       throw new WaveHostError("a wave host line has an unknown kind");
@@ -83,6 +96,12 @@ export interface WaveBackendOptions {
   engine: Engine;
   format_id: string;
   teams: readonly (readonly PokemonSet[])[];
+  /** The pool's team hashes, in pool order (the request names each team it carries by index and hash). */
+  team_hashes: readonly string[];
+  /** How the policy seats choose, from the run config. */
+  sampling: WaveSampling;
+  /** Where the host writes `inference-env.json`, inside the generation. */
+  inference_env_path: string;
   max_turns: number;
   backend_commit: string;
   policy_id: string;
@@ -144,7 +163,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         seen.add(game);
         return entry;
       };
-      const request: WaveRequest = { generation: ctx.generation, attempt: ctx.attempt, ledger_hash: ctx.ledger_hash, policy_id: options.policy_id, threads: options.threads, entries };
+      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path });
       for await (const raw of options.host.play(request)) {
         const event = parseWaveEvent(raw);
         if (done) throw new WaveHostError("the wave host sent a line after its done line");
@@ -152,6 +171,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           options.counters?.sample(event);
         } else if (event.kind === "done") {
           if (event.games !== entries.length) throw new WaveHostError("the wave host's game count is not the plan's");
+          options.counters?.host(event.stats, event.stages);
           done = true;
         } else if (event.kind === "forfeit") {
           take(event.forfeit.plan_index, "forfeit");

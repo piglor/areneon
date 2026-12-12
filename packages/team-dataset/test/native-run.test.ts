@@ -11,8 +11,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { scriptedHost } from "./support/fake-wave-host.ts";
-import type { GamePlan } from "@areneon/showdown-bridge";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { requestOf, selfEntry } from "./support/wave-pool.ts";
+import { WaveCounters } from "../src/native-wave-counters.ts";
+import { threadBudget } from "../src/native-wave-budget.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -314,9 +316,9 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
     const host = defaultWaveHost();
-    const entries = [{ game: 0, seed: `sodium,${"0".repeat(32)}`, teams: { p1: 0, p2: 1 } } as unknown as GamePlan];
+    const entries = [selfEntry(0, { p1: 0, p2: 1 })];
     const kinds: string[] = [];
-    for await (const event of host.play({ generation: 1, attempt: 1, ledger_hash: "ledger", policy_id: "policy:x", threads: 1, entries })) kinds.push(event.kind);
+    for await (const event of host.play(requestOf(entries, undefined, 1))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "done"]);
     await host.close();
     // A missing forced-mode server variable fails before the first game, and the host the runner started is closed.
@@ -340,35 +342,31 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(host.closed).toBe(1);
   });
 
-  it("puts the host's stats and per-stage times in the summary's wave block", async () => {
-    stub();
-    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
-    dirs.push(out);
-    const host = scriptedHost((request) => [{ kind: "done", games: request.entries.length, stats: { cycles: 7, forwards: 3 }, stages: { engine_ns: 11, reducer_encoder_ns: 22, policy_ns: 33, sampler_ns: 44 } }]);
-    const ran = await nativeRunnerWith({ wave_host: () => host })(wave(withBackend, out));
-    const block = (ran.summary as { wave: { host_stats?: unknown; stages?: unknown } }).wave;
-    expect(block.host_stats).toEqual({ cycles: 7, forwards: 3 });
-    expect(block.stages).toEqual({ engine_ns: 11, reducer_encoder_ns: 22, policy_ns: 33, sampler_ns: 44 });
-    const plain = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
-    dirs.push(plain);
-    const bare = await nativeRunnerWith({ wave_host: () => fakeHost() })(wave(withBackend, plain));
-    expect((bare.summary as { wave: Record<string, unknown> }).wave).not.toHaveProperty("stages");
-    expect((bare.summary as { wave: Record<string, unknown> }).wave).not.toHaveProperty("host_stats");
+  it("puts the host's stats and per-stage times in the summary's wave block", () => {
+    const budget = threadBudget({ writers: 2, routed: 2 });
+    const counters = new WaveCounters();
+    expect(waveSummary(budget, counters)).not.toHaveProperty("stages");
+    expect(waveSummary(budget, counters)).not.toHaveProperty("host_stats");
+    counters.host({ cycles: 7, forwards: 3 }, { engine_ns: 11, reducer_encoder_ns: 22, policy_ns: 33, sampler_ns: 44 });
+    counters.host({ cycles: 1 }, { engine_ns: 1, reducer_encoder_ns: 1, policy_ns: 1, sampler_ns: 1 });
+    const block = waveSummary(budget, counters) as { host_stats?: unknown; stages?: unknown; threads: unknown };
+    expect(block.host_stats).toEqual({ cycles: 8, forwards: 3 });
+    expect(block.stages).toEqual({ engine_ns: 12, reducer_encoder_ns: 23, policy_ns: 34, sampler_ns: 45 });
+    expect(block.threads).toEqual(budget);
   });
 
-  it("--native-threads reaches request.threads and the summary, and moves no identity", async () => {
+  it("--native-threads replaces the Rust share of the budget handed to the host and the summary, and moves no identity", async () => {
     stub();
     const seen: number[] = [];
-    const host = () => scriptedHost((request) => (seen.push(request.threads), [{ kind: "done", games: request.entries.length }]));
     const run = async (threads?: number) => {
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
-      return nativeRunnerWith({ wave_host: host })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
+      return nativeRunnerWith({ wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
     };
     const base = await run();
     const over = await run(5);
     expect(seen).toEqual([24 - 2 - 2 - 3, 5]);
-    expect((over.summary as { wave: { threads: { rust: number } } }).wave.threads.rust).toBe(5);
+    expect((over.summary as { wave: { threads: { rust: number; routed_cores: number } } }).wave.threads).toMatchObject({ rust: 5, routed_cores: 3 });
     expect(over.training_set_hash).toBe(base.training_set_hash);
     expect(over.examples).toBe(base.examples);
     const strip = (summary: unknown): unknown => ({ ...(summary as object), wave: undefined });

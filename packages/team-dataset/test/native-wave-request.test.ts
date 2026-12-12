@@ -4,13 +4,14 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadEngine, type GamePlan, trainingTeamPool } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { buildWaveRequest, parseWaveRequest, WAVE_REQUEST_FORMAT, WaveRequestError, type WaveRequest } from "../src/native-wave-request.ts";
+import { selfEntry, stubEngine, stubHashes, stubTeams, SAMPLING } from "./support/wave-pool.ts";
+import { buildWaveRequest, parseWaveRequest, seatCodes, WAVE_REQUEST_FORMAT, WaveRequestError, type WaveRequest } from "../src/native-wave-request.ts";
 
 const FIXTURE = fileURLToPath(new URL("../../../fixtures/native-loop/wave-request.json", import.meta.url));
 const fixture = (): Record<string, unknown> => JSON.parse(readFileSync(FIXTURE, "utf8")) as Record<string, unknown>;
 const engine = loadEngine();
 
-const plan = (pool: { teams: unknown[] }): GamePlan[] => [
+const plan = (pool: { teams: readonly unknown[] }): GamePlan[] => [
   { game: 0, seed: `sodium,${"0".repeat(31)}1`, teams: { p1: 0, p2: 1 }, opponent: "self", policy_seat: "both", baseline_seed: 0 },
   { game: 1, seed: `sodium,${"0".repeat(31)}2`, teams: { p1: 2, p2: 0 }, opponent: { actor: "actor-rule", policy_id: "baseline:actor-rule" }, policy_seat: "p2", baseline_seed: 4_000_000_001 },
   { game: 2, seed: `sodium,${"0".repeat(31)}3`, teams: { p1: 1, p2: pool.teams.length > 3 ? 3 : 2 }, opponent: { actor: "random-legal", policy_id: "baseline:random-legal" }, policy_seat: "p1", baseline_seed: 17 },
@@ -72,5 +73,29 @@ describe("the wave request", () => {
     expect(() => parseWaveRequest({ ...base, sampling: { mode: "argmax", temperature_ppm: 500_000, truncation_min_ppm: 0 } })).toThrow(/sampling/);
     expect(() => parseWaveRequest({ ...base, inference_env_path: "" })).toThrow(/inference_env_path/);
     expect(() => parseWaveRequest(null)).toThrow(WaveRequestError);
+  });
+
+  it("refuses what a plan entry or a request has no way to say", () => {
+    const base = fixture() as unknown as WaveRequest;
+    const common = { engine: stubEngine, teams: stubTeams, team_hashes: stubHashes, ctx: { generation: 1, attempt: 1, ledger_hash: "l" }, policy_id: "p", threads: 1, sampling: SAMPLING, inference_env_path: "e.json" };
+    const baseline = { actor: "actor-rule" as const, policy_id: "x" };
+    expect(() => buildWaveRequest({ ...common, plan: [selfEntry(0, { p1: 0, p2: 1000 })] })).toThrow(/outside the pool/);
+    expect(() => buildWaveRequest({ ...common, plan: [{ ...selfEntry(0), opponent: baseline, policy_seat: "both" }] })).toThrow(/one seat/);
+    expect(seatCodes({ ...selfEntry(0), opponent: baseline, policy_seat: "p1" })).toEqual({ p1: 0, p2: 1 });
+    expect(buildWaveRequest({ ...common, plan: [] }).teams).toEqual([]);
+    expect(() => parseWaveRequest({ ...base, teams: [], entries: base.entries })).toThrow(/carries the teams/);
+    expect(() => parseWaveRequest({ ...base, entries: "x" })).toThrow(/entries/);
+    expect(() => parseWaveRequest({ ...base, generation: -1 })).toThrow(/generation/);
+    expect(() => parseWaveRequest({ ...base, ledger_hash: "" })).toThrow(/ledger_hash/);
+    expect(() => parseWaveRequest({ ...base, sampling: 3 })).toThrow(/sampling/);
+    expect(() => parseWaveRequest({ ...base, sampling: { ...base.sampling, extra: 1 } })).toThrow(/unknown field/);
+    const team = base.teams[0] as WaveRequest["teams"][number];
+    expect(() => parseWaveRequest({ ...base, teams: [3, ...base.teams.slice(1)] })).toThrow(/team/);
+    expect(() => parseWaveRequest({ ...base, teams: [{ ...team, sets: [] }, ...base.teams.slice(1)] })).toThrow(/team/);
+    expect(() => parseWaveRequest({ ...base, teams: [team, team] })).toThrow(/sorted/);
+    const entry = base.entries[0] as WaveRequest["entries"][number];
+    for (const bad of [4, { ...entry, game: -1 }, { ...entry, baseline_seed: 2 ** 32 }, { ...entry, teams: 1 }, { ...entry, teams: { ...entry.teams, p1: 99 } }, { ...entry, seats: { p1: 0 } }]) {
+      expect(() => parseWaveRequest({ ...base, entries: [bad] })).toThrow(WaveRequestError);
+    }
   });
 });
