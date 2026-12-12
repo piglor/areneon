@@ -436,6 +436,44 @@ pub struct RowOut<'o> {
     pub pending: &'o mut [f32],
 }
 
+impl RowOut<'_> {
+    /// Zero every slice: a row is written whole each time it is parked.
+    fn clear(&mut self) {
+        self.mon_cat.fill(0);
+        self.mon_num.fill(0.0);
+        self.field_cat.fill(0);
+        self.field_num.fill(0.0);
+        self.cand_cat.fill(0);
+        self.cand_tok.fill(0);
+        self.team_tok.fill(0);
+        self.pending.fill(0.0);
+    }
+}
+
+/// Cut `buffer` into consecutive pieces of the given sizes, with the safe split of a slice: the pieces are disjoint,
+/// so each can be written from another thread.
+fn carve<'a, T>(
+    buffer: &'a mut [T],
+    what: &'static str,
+    sizes: impl Iterator<Item = usize>,
+) -> Result<Vec<&'a mut [T]>, EncodeError> {
+    let (mut rest, mut pieces) = (buffer, Vec::new());
+    for size in sizes {
+        let have = rest.len();
+        let (piece, tail) =
+            std::mem::take(&mut rest)
+                .split_at_mut_checked(size)
+                .ok_or(EncodeError::Capacity {
+                    what,
+                    want: size,
+                    have,
+                })?;
+        pieces.push(piece);
+        rest = tail;
+    }
+    Ok(pieces)
+}
+
 fn part<'a, T: Copy + Default>(
     buffer: &'a mut [T],
     what: &'static str,
@@ -613,6 +651,62 @@ impl RowArena {
         })
     }
 
+    /// The slices of the first `candidates.len()` row ordinals, row `i` with `candidates[i]` candidates starting
+    /// where the rows before it end: the places [`RowArena::slices`] gives for those ordinals and offsets, but all
+    /// at once and disjoint, so rows may be written from several threads. The slices are not cleared;
+    /// [`SeatRows::encode_into`] clears the row it writes.
+    ///
+    /// # Errors
+    /// [`EncodeError::Capacity`] when the rows or their candidates do not fit.
+    pub fn split(&mut self, candidates: &[usize]) -> Result<Vec<RowOut<'_>>, EncodeError> {
+        let l = self.layout;
+        let (mc, mn) = (MAX_ROWS * l.mon_cat, MAX_ROWS * l.mon_num);
+        let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let picks = self.picks;
+        let each = move |size: usize| candidates.iter().map(move |_| size);
+        let per = move |size: usize| candidates.iter().map(move |n| n * size);
+        let mut mon_cat = carve(&mut self.mon_cat, "mon_cat", each(mc))?.into_iter();
+        let mut mon_num = carve(&mut self.mon_num, "mon_num", each(mn))?.into_iter();
+        let mut field_cat = carve(&mut self.field_cat, "field_cat", each(l.field_cat))?.into_iter();
+        let mut field_num = carve(&mut self.field_num, "field_num", each(l.field_num))?.into_iter();
+        let mut cand_cat = carve(&mut self.cand_cat, "cand_cat", per(cc))?.into_iter();
+        let mut cand_tok = carve(&mut self.cand_tok, "cand_tok", per(ct))?.into_iter();
+        let mut team_tok = carve(&mut self.team_tok, "team_tok", per(picks))?.into_iter();
+        let mut pending = carve(&mut self.pending, "pending", per(1))?.into_iter();
+        let mut out = Vec::with_capacity(candidates.len());
+        while let (
+            Some(mon_cat),
+            Some(mon_num),
+            Some(field_cat),
+            Some(field_num),
+            Some(cand_cat),
+            Some(cand_tok),
+            Some(team_tok),
+            Some(pending),
+        ) = (
+            mon_cat.next(),
+            mon_num.next(),
+            field_cat.next(),
+            field_num.next(),
+            cand_cat.next(),
+            cand_tok.next(),
+            team_tok.next(),
+            pending.next(),
+        ) {
+            out.push(RowOut {
+                mon_cat,
+                mon_num,
+                field_cat,
+                field_num,
+                cand_cat,
+                cand_tok,
+                team_tok,
+                pending,
+            });
+        }
+        Ok(out)
+    }
+
     /// The whole-query digest (ADR-033 section 5.4) of the unpadded tensors of `row`.
     ///
     /// # Errors
@@ -621,83 +715,116 @@ impl RowArena {
         let l = &self.layout;
         let (n, offset, rows, ordinal) = (row.candidates, row.offset, row.mon_rows, row.ordinal);
         let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
-        let cand_cat = [n, SLOTS, l.cand_cat];
-        let cand_tok = [n, SLOTS, l.cand_tok];
-        let field_cat = [l.field_cat];
-        let field_num = [l.field_num];
-        let mon_cat = [rows, l.mon_cat];
-        let mon_num = [rows, l.mon_num];
-        let pending = [n];
-        let team_tok = [n, self.picks];
-        let tensors = [
-            Tensor {
-                name: "cand_cat",
-                shape: &cand_cat,
-                data: Data::I64(held(&self.cand_cat, "cand_cat", offset * cc, n * cc)?),
-            },
-            Tensor {
-                name: "cand_tok",
-                shape: &cand_tok,
-                data: Data::I64(held(&self.cand_tok, "cand_tok", offset * ct, n * ct)?),
-            },
-            Tensor {
-                name: "field_cat",
-                shape: &field_cat,
-                data: Data::I64(held(
-                    &self.field_cat,
-                    "field_cat",
-                    ordinal * l.field_cat,
-                    l.field_cat,
-                )?),
-            },
-            Tensor {
-                name: "field_num",
-                shape: &field_num,
-                data: Data::F32(held(
-                    &self.field_num,
-                    "field_num",
-                    ordinal * l.field_num,
-                    l.field_num,
-                )?),
-            },
-            Tensor {
-                name: "mon_cat",
-                shape: &mon_cat,
-                data: Data::I64(held(
-                    &self.mon_cat,
-                    "mon_cat",
-                    ordinal * MAX_ROWS * l.mon_cat,
-                    rows * l.mon_cat,
-                )?),
-            },
-            Tensor {
-                name: "mon_num",
-                shape: &mon_num,
-                data: Data::F32(held(
-                    &self.mon_num,
-                    "mon_num",
-                    ordinal * MAX_ROWS * l.mon_num,
-                    rows * l.mon_num,
-                )?),
-            },
-            Tensor {
-                name: "pending",
-                shape: &pending,
-                data: Data::F32(held(&self.pending, "pending", offset, n)?),
-            },
-            Tensor {
-                name: "team_tok",
-                shape: &team_tok,
-                data: Data::I64(held(
-                    &self.team_tok,
-                    "team_tok",
-                    offset * self.picks,
-                    n * self.picks,
-                )?),
-            },
-        ];
-        query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
+        let held_row = RowTensors {
+            cand_cat: held(&self.cand_cat, "cand_cat", offset * cc, n * cc)?,
+            cand_tok: held(&self.cand_tok, "cand_tok", offset * ct, n * ct)?,
+            field_cat: held(
+                &self.field_cat,
+                "field_cat",
+                ordinal * l.field_cat,
+                l.field_cat,
+            )?,
+            field_num: held(
+                &self.field_num,
+                "field_num",
+                ordinal * l.field_num,
+                l.field_num,
+            )?,
+            mon_cat: held(
+                &self.mon_cat,
+                "mon_cat",
+                ordinal * MAX_ROWS * l.mon_cat,
+                rows * l.mon_cat,
+            )?,
+            mon_num: held(
+                &self.mon_num,
+                "mon_num",
+                ordinal * MAX_ROWS * l.mon_num,
+                rows * l.mon_num,
+            )?,
+            pending: held(&self.pending, "pending", offset, n)?,
+            team_tok: held(
+                &self.team_tok,
+                "team_tok",
+                offset * self.picks,
+                n * self.picks,
+            )?,
+        };
+        digest_row(l, self.picks, row, &held_row)
     }
+}
+
+/// One row's tensors, each starting at the row's first value (what the digest reads).
+struct RowTensors<'a> {
+    cand_cat: &'a [i64],
+    cand_tok: &'a [i64],
+    field_cat: &'a [i64],
+    field_num: &'a [f32],
+    mon_cat: &'a [i64],
+    mon_num: &'a [f32],
+    pending: &'a [f32],
+    team_tok: &'a [i64],
+}
+
+/// The whole-query digest of `row` over its own tensors.
+fn digest_row(
+    l: &Layout,
+    picks: usize,
+    row: &RowRef,
+    held_row: &RowTensors<'_>,
+) -> Result<String, EncodeError> {
+    let (n, rows) = (row.candidates, row.mon_rows);
+    let cand_cat = [n, SLOTS, l.cand_cat];
+    let cand_tok = [n, SLOTS, l.cand_tok];
+    let field_cat = [l.field_cat];
+    let field_num = [l.field_num];
+    let mon_cat = [rows, l.mon_cat];
+    let mon_num = [rows, l.mon_num];
+    let pending = [n];
+    let team_tok = [n, picks];
+    let tensors = [
+        Tensor {
+            name: "cand_cat",
+            shape: &cand_cat,
+            data: Data::I64(held_row.cand_cat),
+        },
+        Tensor {
+            name: "cand_tok",
+            shape: &cand_tok,
+            data: Data::I64(held_row.cand_tok),
+        },
+        Tensor {
+            name: "field_cat",
+            shape: &field_cat,
+            data: Data::I64(held_row.field_cat),
+        },
+        Tensor {
+            name: "field_num",
+            shape: &field_num,
+            data: Data::F32(held_row.field_num),
+        },
+        Tensor {
+            name: "mon_cat",
+            shape: &mon_cat,
+            data: Data::I64(held_row.mon_cat),
+        },
+        Tensor {
+            name: "mon_num",
+            shape: &mon_num,
+            data: Data::F32(held_row.mon_num),
+        },
+        Tensor {
+            name: "pending",
+            shape: &pending,
+            data: Data::F32(held_row.pending),
+        },
+        Tensor {
+            name: "team_tok",
+            shape: &team_tok,
+            data: Data::I64(held_row.team_tok),
+        },
+    ];
+    query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
 }
 
 // ---- the seat ----
@@ -842,6 +969,24 @@ impl SeatRows {
         ordinal: usize,
         offset: usize,
     ) -> Result<Encoded, EncodeError> {
+        let out = arena.slices(ordinal, offset, candidates.len())?;
+        self.encode_into(encoder, kind, candidates, out, ordinal, offset)
+    }
+
+    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
+    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    ///
+    /// # Errors
+    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    pub fn encode_into(
+        &self,
+        encoder: &RowEncoder,
+        kind: &str,
+        candidates: &[EncCandidate<'_>],
+        mut out: RowOut<'_>,
+        ordinal: usize,
+        offset: usize,
+    ) -> Result<Encoded, EncodeError> {
         let text = self
             .last
             .as_deref()
@@ -872,17 +1017,17 @@ impl SeatRows {
             value_only: false,
             history: self.reducer.history(),
         };
+        out.clear();
         let shape = {
-            let slices = arena.slices(ordinal, offset, candidates.len())?;
-            let mut out = Out {
-                mon_cat: slices.mon_cat,
-                mon_num: slices.mon_num,
-                field_cat: slices.field_cat,
-                field_num: slices.field_num,
-                cand_cat: slices.cand_cat,
-                cand_tok: slices.cand_tok,
-                team_tok: slices.team_tok,
-                pending: slices.pending,
+            let mut sink = Out {
+                mon_cat: &mut *out.mon_cat,
+                mon_num: &mut *out.mon_num,
+                field_cat: &mut *out.field_cat,
+                field_num: &mut *out.field_num,
+                cand_cat: &mut *out.cand_cat,
+                cand_tok: &mut *out.cand_tok,
+                team_tok: &mut *out.team_tok,
+                pending: &mut *out.pending,
                 cand_num: &mut [],
                 thr_idx: &mut [],
                 thr_cat: &mut [],
@@ -893,7 +1038,7 @@ impl SeatRows {
             };
             encoder
                 .encoder
-                .encode(&input, &mut out)
+                .encode(&input, &mut sink)
                 .map_err(|fail| EncodeError::Encoder(format!("{fail:?}")))?
         };
         let row = RowRef {
@@ -904,8 +1049,26 @@ impl SeatRows {
             n_own: shape.n_own,
             preview: shape.preview,
         };
+        let l = encoder.layout();
+        let (n, rows) = (row.candidates, row.mon_rows);
+        let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let tensors = RowTensors {
+            cand_cat: held(&*out.cand_cat, "cand_cat", 0, n * cc)?,
+            cand_tok: held(&*out.cand_tok, "cand_tok", 0, n * ct)?,
+            field_cat: held(&*out.field_cat, "field_cat", 0, l.field_cat)?,
+            field_num: held(&*out.field_num, "field_num", 0, l.field_num)?,
+            mon_cat: held(&*out.mon_cat, "mon_cat", 0, rows * l.mon_cat)?,
+            mon_num: held(&*out.mon_num, "mon_num", 0, rows * l.mon_num)?,
+            pending: held(&*out.pending, "pending", 0, n)?,
+            team_tok: held(
+                &*out.team_tok,
+                "team_tok",
+                0,
+                n * encoder.config().max_picks,
+            )?,
+        };
         Ok(Encoded {
-            digest: arena.digest(&row)?,
+            digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,
             row,
         })
     }
