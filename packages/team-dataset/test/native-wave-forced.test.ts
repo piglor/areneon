@@ -7,15 +7,16 @@ import { scriptedHost, recordFor, stepsFor } from "./support/fake-wave-host.ts";
 const compare = vi.hoisted(() => vi.fn());
 vi.mock("@areneon/differential/battle", async (original) => ({ ...(await original<object>()), compareBattles: compare }));
 vi.mock("@areneon/showdown-bridge", async (original) => ({ ...(await original<object>()), recordBattleTrace: vi.fn(async () => ({ trace: { battle_id: "game-10" } })), replayActor: vi.fn(() => ({})) }));
+import { waveDefaults } from "./support/wave-pool.ts";
 const { waveBackend } = await import("../src/native-wave-host.ts");
 
 const CTX = { generation: 1, attempt: 1, ledger_hash: "ledger" };
-const entry = { game: 10, seed: `sodium,${"0".repeat(32)}`, teams: { p1: 0, p2: 1 } } as unknown as GamePlan;
+const entry = { game: 10, seed: `sodium,${"0".repeat(32)}`, teams: { p1: 0, p2: 1 }, opponent: "self", policy_seat: "both", baseline_seed: 0 } as unknown as GamePlan;
 
 const played = async (closeAndWait: () => Promise<void>) => {
   const built = vi.fn(() => ({ closeAndWait }) as never);
   const host = scriptedHost([{ kind: "record", record: recordFor(entry, CTX), steps: stepsFor(entry) }, { kind: "done", games: 1 }]);
-  const backend = waveBackend({ host, engine: null as never, format_id: "f", teams: [[], []], max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 1, forced: built });
+  const backend = waveBackend({ host, format_id: "f", ...waveDefaults, max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 1, forced: built });
   for await (const _ of backend.play([entry], null as never, CTX)) void _;
   return { backend, built };
 };

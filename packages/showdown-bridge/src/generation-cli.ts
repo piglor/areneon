@@ -56,7 +56,7 @@ export interface NativeGenerationContext {
   /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
-  native_wave?: { routed?: number };
+  native_wave?: { routed?: number; threads?: number };
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
 }
@@ -139,9 +139,11 @@ const FLAGS = {
   // Operational (ADR-032 section 7, L5a), only with --native-state: play the native games with the wave host, and the routed Showdown processes (0 to 8) budgeted beside it.
   "native-wave": { type: "boolean" },
   "native-routed": { type: "string" },
+  // Operational, only with --native-wave: the Rust pool's threads, replacing the budget's share. No hashed record or identity carries it.
+  "native-threads": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-wave", "native-routed", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-wave", "native-routed", "native-threads", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a population run gives per member instead. */
 const PER_MEMBER: readonly (keyof typeof FLAGS)[] = ["preview", "battle", "policy-id"];
 
@@ -249,7 +251,11 @@ export async function runGenerationCli(
   if (wave && values["native-state"] === undefined) throw new UsageError("--native-wave is for a native generation (--native-state)");
   if (routedText !== undefined && !wave) throw new UsageError("--native-routed is for a --native-wave generation");
   if (routedText !== undefined && !/^[0-8]$/.test(routedText)) throw new UsageError("--native-routed is a whole number from 0 to 8");
-  const nativeWave = wave ? (routedText === undefined ? {} : { routed: Number(routedText) }) : undefined;
+  const threadsText = values["native-threads"];
+  if (threadsText !== undefined && !wave) throw new UsageError("--native-threads is for a --native-wave generation");
+  if (threadsText !== undefined && !/^[1-9][0-9]{0,3}$/.test(threadsText)) throw new UsageError("--native-threads is a whole number from 1 to 1024");
+  if (threadsText !== undefined && Number(threadsText) > 1024) throw new UsageError("--native-threads is a whole number from 1 to 1024");
+  const nativeWave = wave ? { ...(routedText === undefined ? {} : { routed: Number(routedText) }), ...(threadsText === undefined ? {} : { threads: Number(threadsText) }) } : undefined;
   const nativeProbe = probeLedger === undefined ? undefined : { ledger: probeLedger, ...(probeHash === undefined ? {} : { admission_hash: probeHash }) };
   const config = readTrainingRunConfig(JSON.parse(readFileSync(need("config"), "utf8")));
   if (config.seeds.run_key.startsWith("CHANGE-ME")) throw new UsageError("seeds.run_key is still the CHANGE-ME placeholder: give the run its own name");

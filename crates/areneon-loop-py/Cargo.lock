@@ -29,9 +29,11 @@ dependencies = [
  "areneon-loop",
  "areneon-loop-ninjask",
  "areneon-observe",
+ "areneon-observe-core",
  "ninjask",
  "pyo3",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

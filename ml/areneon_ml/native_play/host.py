@@ -133,6 +133,13 @@ class RowInfo:
     request_seq: int
     candidates: int
     offset: int
+    # The arena fields of a row the binding encoded (``None``/0 when the host encodes no rows):
+    # the ordinal of its state tensors, the token rows written, the player's own among them and
+    # whether it is a Team Preview row. Defaults keep every fake-host construction unchanged.
+    ordinal: int | None = None
+    mon_rows: int = 0
+    n_own: int = 0
+    preview: bool = False
 
 
 @dataclass(frozen=True)
