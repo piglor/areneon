@@ -138,6 +138,9 @@ export const ALLOWED = new Set([
   "crates/areneon-loop-py/Cargo.toml",
   // The test of the script that downloads the CI-built module (it names the artifact layout `ninjask/`).
   "tests/scripts/test_fetch_native_module.py",
+  // The CI scope map and its test name the `ninjask` CI job (a job name, not the engine): they build and import nothing.
+  "scripts/ci_scope.py",
+  "tests/scripts/test_ci_job_scope.py",
 ]);
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);

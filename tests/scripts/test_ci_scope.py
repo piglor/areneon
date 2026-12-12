@@ -90,9 +90,14 @@ def test_python_runs_when_a_read_package_or_a_test_changes(monkeypatch: pytest.M
 
 
 def test_inert_changes_run_nothing() -> None:
-    result = pr(["README.md", ".github/ISSUE_TEMPLATE/bug.md", ".github/CODEOWNERS"])
+    result = pr(["README.md", ".github/ISSUE_TEMPLATE/bug.md"])
     assert (result["full"], result["ts"], result["py"]) == ("false", "false", "false")
     assert result["reason"] == "no test affected by this change"
+
+
+def test_a_code_owners_change_runs_everything() -> None:
+    # ninjask-pin.test.ts reads CODEOWNERS (the vendored engine stays owned): not inert.
+    assert pr([".github/CODEOWNERS"])["full"] == "true"
 
 
 def test_real_workspace_graph_has_the_known_edges() -> None:
@@ -108,7 +113,12 @@ def test_python_reads_matches_the_packages_the_python_tests_name() -> None:
     named: set[str] = set()
     for base in ("tests", "scripts", "ml"):
         for path in (ci_scope.ROOT / base).rglob("*.py"):
-            if path.name in {"ci_scope.py", "test_ci_scope.py"}:
+            if path.name in {
+                "ci_scope.py",
+                "test_ci_scope.py",
+                "test_ci_job_scope.py",
+                "test_native_sweep_scope.py",
+            }:
                 continue
             named |= set(re.findall(r"packages/([a-z][a-z-]*)", path.read_text(errors="replace")))
     named &= set(graph)
