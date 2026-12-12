@@ -25,12 +25,12 @@ export interface McArmOptions {
   gpu: boolean;
 }
 
-/** The roles of the wave's processes: the launcher, the native engine's server and the policy worker; any other process is named by its program. */
+/** The roles of the wave's processes: the launcher and the wave host (`areneon_ml.native_play`, the Python process that issues the GPU work), the native engine's server and the policy worker; any other process is named by its program. */
 export function classifyMc(cmdline: readonly string[], comm: string): string {
   const text = cmdline.join(" ");
   if (text.includes("battle_server.py")) return "native_server";
   if (text.includes("areneon_ml.worker")) return "policy_worker";
-  if (text.includes("--native-wave")) return "wave_host";
+  if (text.includes("--native-wave") || text.includes("areneon_ml.native_play")) return "wave_host";
   return defaultClassifier(cmdline, comm);
 }
 
