@@ -94,6 +94,19 @@ describe("runArm on a fake arm", () => {
     expect(existsSync(join(dir, "run"))).toBe(false);
   });
 
+  it("starts beside the display's GPU memory, and refuses when a WSL process holds the GPU or its answer is unreadable (#1539)", async () => {
+    const display = { util: 1, memMib: 2547 };
+    const ok = setup(["--burn-ms", "10", "--decisions", "5", "--games", "1"]);
+    const started = await runArm(ok.arm, ok.options, fakeDeps({ gpuOnce: display }));
+    expect(started.record.conditions.start).toMatchObject({ gpu_util_pct: 1, gpu_mem_used_mib: 2547 }); // the reviewer sees what the guard saw
+    for (const gpuApps of [2, null]) {
+      const { dir, arm, options } = setup(["--burn-ms", "10"]);
+      const error = await runArm(arm, options, fakeDeps({ gpuOnce: display, gpuApps })).catch((e: unknown) => e);
+      expect((error as ConditionsNotMet).failures.map((f) => f.code)).toEqual(["gpu_busy"]);
+      expect(existsSync(join(dir, "run"))).toBe(false);
+    }
+  });
+
   it("refuses an output directory that already exists", async () => {
     const { dir, arm, options } = setup(["--burn-ms", "10"]);
     await runArm(arm, options, fakeDeps());

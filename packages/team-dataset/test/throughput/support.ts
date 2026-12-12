@@ -28,6 +28,8 @@ export interface Script {
   available?: (n: number) => number;
   /** The other runs found at the n-th look (0 is the look before the start). */
   others?: (n: number) => string[];
+  /** The compute processes nvidia-smi lists at the start (default none; null: unreadable). */
+  gpuApps?: number | null;
   gpuOnce?: { util: number; memMib: number } | null;
   gpuReadings?: { util: number; memMib: number }[];
 }
@@ -47,6 +49,7 @@ export function fakeDeps(script: Script = {}): Deps {
     },
     gpu: {
       once: async () => script.gpuOnce ?? null,
+      apps: async () => (script.gpuApps === undefined ? 0 : script.gpuApps),
       monitor: () => {
         const list = script.gpuReadings ?? [];
         return { latest: () => list[list.length - 1] ?? null, readings: () => list, stop: async () => ({ ticks: 7 }) };

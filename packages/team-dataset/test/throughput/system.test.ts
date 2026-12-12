@@ -1,9 +1,13 @@
 // The real machine behind the runner: git, /proc, the clock and the process look-alike scan.
 import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { UsageError } from "../../src/throughput/errors.ts";
+import { NvidiaSmi } from "../../src/throughput/monitor.ts";
 import { defaultDeps } from "../../src/throughput/system.ts";
 
 const REPO = new URL("../../../..", import.meta.url).pathname;
@@ -55,4 +59,27 @@ describe("defaultDeps", () => {
     expect(deps.mono() - before).toBeGreaterThanOrEqual(15);
     expect(Math.abs(deps.now() - Date.now())).toBeLessThan(1000);
   });
+});
+
+describe("the WSL GPU holders (#1539: nvidia-smi lists no compute apps under WSL2, a CUDA process holds /dev/dxg)", () => {
+  const root = mkdtempSync(join(tmpdir(), "fake-proc-dxg-"));
+  const smi = join(root, "fake-smi.mjs");
+  const process_ = (pid: number, links: Record<string, string>): void => {
+    mkdirSync(join(root, String(pid), "fd"), { recursive: true });
+    for (const [fd, target] of Object.entries(links)) symlinkSync(target, join(root, String(pid), "fd", fd));
+  };
+  const depsFor = (proc: string, smiMode: string) => defaultDeps(REPO, [], { procRoot: proc, smi: new NvidiaSmi(process.execPath, [smi], { FAKE_SMI: smiMode }) });
+
+  it("counts the processes with an fd linked to /dev/dxg, except the excluded ones, and skips what it cannot read", async () => {
+    writeFileSync(smi, "if (process.env.FAKE_SMI === 'fail') process.exit(9);\n"); // an empty answer: no compute apps
+    process_(10, { "0": "/dev/null", "3": "/dev/dxg" }); // a CUDA process
+    process_(11, { "0": "/dev/null" }); // not a holder
+    process_(12, { "5": "/dev/dxg" }); // the harness's own lineage
+    mkdirSync(join(root, "13")); // no fd directory: an exiting process, or another user's
+    expect(await depsFor(root, "ok").gpu.apps(new Set([12]))).toBe(1);
+    expect(await depsFor(root, "ok").gpu.apps(new Set([10, 12]))).toBe(0); // negative control: no holder passes
+    expect(await depsFor(root, "fail").gpu.apps(new Set([10, 12]))).toBeNull(); // nvidia-smi unreadable and nothing found: fail closed
+    expect(await depsFor(root, "fail").gpu.apps(new Set([12]))).toBe(1); // either source is enough
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
 });
