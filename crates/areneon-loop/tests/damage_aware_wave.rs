@@ -731,6 +731,7 @@ fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_ch
 // ---------------------------------------------------------------------------------------------------------------------------
 
 /// The probe process and the committed ledger under the pinned engine, or `None` where there is none (a skip) and none is required.
+#[allow(clippy::type_complexity)]
 fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmission)> {
     let var = |name: &str| std::env::var(name).ok();
     let (Some(bin), Some(data), Some(commit), Some(engine)) = (

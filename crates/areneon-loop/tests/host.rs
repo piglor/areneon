@@ -106,6 +106,7 @@ fn the_host_plays_the_same_records_as_the_wave_loop() {
                 "slots {slots} {mode:?}"
             );
             assert_eq!(h.stats().games_finished, plan.len() as u64, "slots {slots}");
+            assert!(h.seat_reports().is_empty(), "no damage-aware seat is seated");
             assert!(h.stats().policy_decisions > 0);
             assert!(!h.stats().replays.is_empty());
         }
@@ -263,7 +264,8 @@ fn the_export_list_is_the_documented_one() {
             "row_tensors",
             "apply",
             "take_records",
-            "stats"
+            "stats",
+            "seat_reports"
         ]
     );
 }
