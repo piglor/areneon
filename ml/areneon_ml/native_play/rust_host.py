@@ -16,9 +16,36 @@ from __future__ import annotations
 import ctypes
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Waited
+
+SEAT_POLICY = 0
+SEAT_ACTOR_RULE = 1
+SEAT_RANDOM_LEGAL = 2
+SEAT_DAMAGE_AWARE = 3
+SEATS = 2
+SEAT_CODES = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL, SEAT_DAMAGE_AWARE)
+
+# The names ``stats()`` of the binding returns, in order (``stats_pairs`` of ``core.rs``):
+# counts, then the phase timers in nanoseconds.
+STATS_FIELDS = (
+    "games_started",
+    "games_finished",
+    "policy_decisions",
+    "scripted_decisions",
+    "refusals",
+    "advances",
+    "live_slots",
+    "total_slots",
+    "advances_under_quarter",
+    "engine_ns",
+    "reducer_encoder_ns",
+    "sampler_ns",
+)
+
+PlanRow = tuple[int, str, int, str, list[int], list[str], list[int], int | None]
 
 ROW_FIELDS = 8
 PLACE_FIELDS = 4
@@ -104,6 +131,46 @@ def seat_report(text: str) -> SeatReport:
     }
 
 
+class PlanError(DriverError):
+    """A plan entry the binding would refuse: an unknown seat code or a misfit baseline seed."""
+
+
+@dataclass(frozen=True)
+class PlanEntry:
+    """A plan entry before it is handed to the binding."""
+
+    index: int
+    seed: str
+    attempt: int
+    ledger_hash: str
+    team_indices: Sequence[int]
+    team_hashes: Sequence[str]
+    seats: Sequence[int]
+    baseline_seed: int | None = None
+
+
+def plan_row(entry: PlanEntry) -> PlanRow:
+    """One plan entry as the binding's eight-tuple, refusing what ``plan_of`` refuses."""
+    seats = entry.seats
+    if len(seats) != SEATS or any(code not in SEAT_CODES for code in seats):
+        raise PlanError("a seat code is 0, 1, 2 or 3")
+    seed = entry.baseline_seed
+    if (SEAT_RANDOM_LEGAL in seats) != (seed is not None):
+        raise PlanError("a baseline seed is given exactly when a seat is 2 (random-legal)")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**32):
+        raise PlanError("a baseline seed is an unsigned 32-bit integer")
+    return (
+        entry.index,
+        entry.seed,
+        entry.attempt,
+        entry.ledger_hash,
+        list(entry.team_indices),
+        list(entry.team_hashes),
+        list(seats),
+        seed,
+    )
+
+
 def row_info(row: Sequence[Any]) -> RowInfo:
     """One ``RowTuple`` of the binding as the driver's ``RowInfo``."""
     if len(row) != ROW_FIELDS:
@@ -176,7 +243,12 @@ class RustHostPort:
         return list(self.host.take_records())
 
     def stats(self) -> dict[str, int]:
-        return dict(self.host.stats())
+        found = list(self.host.stats())
+        if [name for name, _ in found] != list(STATS_FIELDS):
+            raise BindingShapeError("stats do not hold the documented fields in order")
+        if any(type(value) is not int or value < 0 for _, value in found):
+            raise BindingShapeError("a stats field is not a non-negative whole number")
+        return dict(found)
 
     def seat_reports(self) -> list[SeatReport]:
         """The native damage-aware seats of the finished games, once both half-waves retired."""
