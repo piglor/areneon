@@ -126,7 +126,7 @@ jobs:
             battle)
               (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
               [[ -n "$PAIR" ]] || { echo "battle needs the pair's identity (pair_identity)" >&2; exit 1; }
-              # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is a path (absolute, relative, home, drive or backslash).
+              # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is an absolute, home, parent-relative, drive or backslash path.
               echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$"))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
               # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
               for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done ;;
