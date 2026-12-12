@@ -24,6 +24,10 @@ pub const UNAVAILABLE: &str = "[Unavailable choice]";
 /// The turn after which a native game is stopped as a tie (`max_turns` of the run configs).
 pub const MAX_TURNS: u32 = 100;
 
+/// The seats' names in the channels' `|player|` lines: the seat ids themselves, as the Showdown path's runner and the native battle server
+/// (`names=("p1", "p2")`) name them, so a replayed channel equals the one the wave recorded.
+pub const SEAT_NAMES: [&str; 2] = ["p1", "p2"];
+
 fn err(message: impl Into<String>) -> EngineError {
     EngineError(message.into())
 }
@@ -49,6 +53,7 @@ impl NinjaskEngine {
         channels: bool,
     ) -> Result<Self, EngineError> {
         let options = BatchOptions {
+            names: SEAT_NAMES.map(String::from),
             channels,
             ..BatchOptions::default()
         };

@@ -147,7 +147,8 @@ export function firstReplayDifference(record: Pick<NativeGameRecord, "channels" 
       const [x, y] = [a[i] ?? "", b[i] ?? ""];
       let at = 0;
       while (at < x.length && at < y.length && x[at] === y[at]) at++;
-      return `${seat} channel line ${i} of ${a.length} recorded and ${b.length} replayed lines: recorded ${tokenOf(a[i])}, replayed ${tokenOf(b[i])}, first difference at character ${at}`;
+      const differing = Array.from({ length: Math.max(a.length, b.length) }, (_, k) => k).filter((k) => a[k] !== b[k]).length;
+      return `${seat} channel line ${i} of ${a.length} recorded and ${b.length} replayed lines: recorded ${tokenOf(a[i])}, replayed ${tokenOf(b[i])}, first difference at character ${at}, ${differing} lines differ`;
     }
     const [c, d] = [record.request_hashes?.[seat] ?? [], replayed.request_hashes?.[seat] ?? []];
     for (let i = 0; i < Math.max(c.length, d.length); i++) if (c[i] !== d[i]) return `${seat} request hash ${i} of ${c.length} recorded and ${d.length} replayed`;
