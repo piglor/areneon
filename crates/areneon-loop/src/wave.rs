@@ -531,10 +531,7 @@ impl<E: Engine> Half<E> {
         }
         let t = Instant::now();
         let built = self.build_rows();
-        self.stats.reducer_encoder_ns = self
-            .stats
-            .reducer_encoder_ns
-            .saturating_add(elapsed_ns(t));
+        self.stats.reducer_encoder_ns = self.stats.reducer_encoder_ns.saturating_add(elapsed_ns(t));
         built?;
         let live = self.live() as u64;
         self.stats.advances += 1;

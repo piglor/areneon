@@ -964,7 +964,10 @@ fn phase_timers_merge_across_both_halves() {
         ..Stats::default()
     };
     a.merge(&b);
-    assert_eq!((a.engine_ns, a.reducer_encoder_ns, a.sampler_ns), (6, 9, 14));
+    assert_eq!(
+        (a.engine_ns, a.reducer_encoder_ns, a.sampler_ns),
+        (6, 9, 14)
+    );
     let max = Stats {
         engine_ns: u64::MAX,
         ..Stats::default()
