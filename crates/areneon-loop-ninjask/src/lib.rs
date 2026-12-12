@@ -25,6 +25,17 @@ pub const UNAVAILABLE: &str = "[Unavailable choice]";
 /// (`names=("p1", "p2")`) name them, so a replayed channel equals the one the wave recorded.
 pub const SEAT_NAMES: [&str; 2] = ["p1", "p2"];
 
+/// What the pinned engine's `>forcetie` writes to every channel (a blank line, then the tie): the engine's own turn limit stops a battle
+/// without writing it, so the adapter writes the same two lines when a battle is stopped by the limit, and the channel ends as the Showdown
+/// runner's does at its turn cap.
+pub const LIMIT_TIE_LINES: [&str; 2] = ["|", "|tie"];
+
+/// The engine's `turn_limit` for a run's `max_turns`: the runner forces the tie as soon as it reads a `|turn|` past `max_turns`, and the
+/// engine stops a battle once its turn counter reaches the limit, so the limit is the turn after the last one that is played.
+fn engine_limit(max_turns: u32) -> u32 {
+    max_turns.saturating_add(1)
+}
+
 fn err(message: impl Into<String>) -> EngineError {
     EngineError(message.into())
 }
@@ -57,7 +68,7 @@ impl NinjaskEngine {
             ..BatchOptions::default()
         };
         let mut batch = Batch::with_options(dex, slots, options).map_err(err)?;
-        batch.turn_limit = max_turns;
+        batch.turn_limit = engine_limit(max_turns);
         Ok(Self {
             batch,
             pool,
@@ -170,7 +181,14 @@ impl Engine for NinjaskEngine {
         if !self.channels {
             return Ok(Channel::default());
         }
-        let lines = self.batch.channel(slot, seat.index(), 0).map_err(err)?;
+        let mut lines = self.batch.channel(slot, seat.index(), 0).map_err(err)?;
+        let stopped = self
+            .batch
+            .battle(slot)
+            .is_some_and(|b| !b.ended && self.batch.done(slot));
+        if stopped {
+            lines.extend(LIMIT_TIE_LINES.map(String::from));
+        }
         Ok(Channel {
             lines,
             request_hashes: Vec::new(),
@@ -242,7 +260,7 @@ impl IndexedEngine {
         max_turns: u32,
     ) -> Result<Self, EngineError> {
         let mut batch = Batch::with_options(dex, slots, BatchOptions::default()).map_err(err)?;
-        batch.turn_limit = max_turns;
+        batch.turn_limit = engine_limit(max_turns);
         Ok(Self {
             batch,
             pool,

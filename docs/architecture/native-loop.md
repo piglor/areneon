@@ -302,7 +302,7 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
 - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
 - `max_turns` (optional): the turn after which the engine stops a game as a tie, the run config's `generation.max_turns`; the request builder always sends it, so the
   config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; no Rust constant holds it). A request without the field is byte for byte
-  a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused.
+  a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. A game the limit stops ends as the Showdown runner's cap does: the engine's `turn_limit` is `max_turns + 1` (it stops a battle when its turn counter reaches the limit, the runner forces the tie at the first `|turn|` past `max_turns`), the adapter writes the `|` and `|tie` lines the engine's `>forcetie` writes, and the record's `turns` is `max_turns + 1`.
 - `threads`: the Rust pool's threads (see below).
 
 Player perspective only: the request is what the host plays, the two seats' teams as the engine's input. It holds no observation, log, verdict or battle seed

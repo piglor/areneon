@@ -123,9 +123,10 @@ def test_the_requests_max_turns_stops_the_games_on_the_real_engine(tmp_path: Pat
 
     short = turns(3)
     assert len(short) == 6
-    assert max(short) <= 3, short
-    # A request without the field plays the default limit, as before: its games run past turn 3.
-    assert max(turns(None)) > 3
+    # The runner forces the tie at the `|turn|` past the limit, and so does the engine's.
+    assert max(short) == 4, short
+    # A request without the field plays the default limit, as before: its games run past turn 4.
+    assert max(turns(None)) > 4
 
 
 def test_a_random_legal_seat_plays_on_the_real_engine(tmp_path: Path) -> None:
