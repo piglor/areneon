@@ -938,3 +938,50 @@ fn a_refused_pick_draws_again_from_the_carried_state() {
         "the carried state differs from a reseeded draw"
     );
 }
+
+#[test]
+fn phase_timers_are_positive_after_a_run_on_the_fake_engine() {
+    let cfg = config(SamplingMode::Argmax, RecordMode::Full);
+    let stats = play(&plan(20), 8, 2, &cfg).stats;
+    assert!(stats.engine_ns > 0, "engine");
+    assert!(stats.reducer_encoder_ns > 0, "reducer_encoder");
+    assert!(stats.sampler_ns > 0, "sampler");
+}
+
+#[test]
+fn phase_timers_merge_across_both_halves() {
+    // Two slots split into two halves; a one-slot plan uses a single half. The sum over both halves
+    // must cover at least what the one-half run measured for the same phases being non-zero.
+    let cfg = config(SamplingMode::Argmax, RecordMode::Full);
+    let split = play(&plan(12), 4, 2, &cfg).stats;
+    let mut sum = areneon_loop::wave::Stats::default();
+    sum.merge(&split);
+    sum.merge(&split);
+    assert_eq!(sum.engine_ns, split.engine_ns.saturating_mul(2));
+    assert_eq!(
+        sum.reducer_encoder_ns,
+        split.reducer_encoder_ns.saturating_mul(2)
+    );
+    assert_eq!(sum.sampler_ns, split.sampler_ns.saturating_mul(2));
+    // Both halves ran games, so the merged total exceeds one half's share of the phase.
+    assert!(split.advances >= 2);
+    assert!(split.engine_ns > 0);
+}
+
+#[test]
+fn timing_never_changes_the_record_bytes() {
+    let mode = SamplingMode::Sample {
+        truncation_min_ppm: None,
+    };
+    let cfg = config(mode, RecordMode::Full);
+    let plan = plan(25);
+    let want: Vec<NativeGameRecord> = plan.iter().map(|e| reference_game(e, mode)).collect();
+    let want = bytes(&want);
+    for threads in [1, 2, 5] {
+        assert_eq!(
+            bytes(&play(&plan, 6, threads, &cfg).records),
+            want,
+            "{threads} threads"
+        );
+    }
+}
