@@ -85,6 +85,9 @@ def test_the_service_refuses_what_is_not_the_seats_own_view() -> None:
     "change",
     [
         {"kind": "arena"},
+        {"kind": []},
+        {"player": {}},
+        {"team": {"team": [1]}},
         {"player": "p3"},
         {"log": []},
         {"log": [1]},

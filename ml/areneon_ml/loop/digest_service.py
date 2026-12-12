@@ -65,9 +65,9 @@ def _checked(query: object) -> Mapping[str, Any]:
     if not isinstance(observation, Mapping):
         raise DigestRefused("the observation is an object")
     _only(observation, _OBSERVATION_KEYS, "observation")
-    if observation["kind"] not in _KINDS:
+    if not isinstance(observation["kind"], str) or observation["kind"] not in _KINDS:
         raise DigestRefused("the observation kind is preview or battle")
-    if observation["player"] not in _PLAYERS:
+    if not isinstance(observation["player"], str) or observation["player"] not in _PLAYERS:
         raise DigestRefused("the observation player is p1 or p2")
     log = observation["log"]
     if not isinstance(log, list) or not log or not all(isinstance(line, str) for line in log):
@@ -102,7 +102,15 @@ class DigestService:
         checked = _checked(query)
         try:
             return query_digest(self._encoder.encode(checked))
-        except (EncodingError, ReducerError, DigestError, KeyError, ValueError) as error:
+        except (
+            EncodingError,
+            ReducerError,
+            DigestError,
+            KeyError,
+            ValueError,
+            TypeError,
+            IndexError,
+        ) as error:
             # The encoder's own message may quote the channel: only the rule's class is kept.
             raise DigestRefused(
                 f"the encoder refused the query ({type(error).__name__})"

@@ -230,7 +230,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
-      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: (observation: Parameters<DigestPort["digest"]>[0]) => auditPort.digest(observation), seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
+      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
