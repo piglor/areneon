@@ -1,6 +1,6 @@
 // The shadow steps of the wave path by native re-simulation (ADR-032 erratum proposed in docs/architecture/native-loop.md): a wave record without steps is
 // replayed on the native engine in natural mode from its choices, only for a game the shadow samples, and the replayed channels must equal the record's.
-import type { BattleBackend } from "@areneon/differential/battle";
+import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
 import { teamEntities } from "@areneon/differential/battle";
 import { playBackendGame, runShadow } from "@areneon/native-engine-bridge";
 import { type Actor, actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, type NativeGameRecord, type PokemonSet, readTrainingRunConfig, recordBattleTrace, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
@@ -22,7 +22,7 @@ beforeAll(async () => {
   played = await playBackendGame({ engine, backend: showdown(), battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: entry.seed, teams: { p1: pool.teams[2] as PokemonSet[], p2: pool.teams[3] as PokemonSet[] }, actors: { p1: first, p2: first }, plan_index: 4, team_indices: { p1: 2, p2: 3 }, attempt: 1, ledger_hash: CTX.ledger_hash, max_turns: 300 });
 }, 120_000);
 
-const hostOf = (record: NativeGameRecord, steps?: WaveEvent extends infer E ? (E extends { kind: "record" } ? E["steps"] : never) : never): WaveHost => ({
+const hostOf = (record: NativeGameRecord, steps?: BattleStepOutput[]): WaveHost => ({
   async *play(): AsyncGenerator<WaveEvent> {
     yield { kind: "record", record, ...(steps === undefined ? {} : { steps }) } as WaveEvent;
     yield { kind: "done", games: 1 };

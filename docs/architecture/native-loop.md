@@ -235,7 +235,7 @@ The orchestration side of ADR-032 section 7, behind a small port so the real hos
 drops in later. `packages/team-dataset/src`:
 
 - **`native-wave-host.ts`**: `WaveHost.play(request)` answers one attempt's natively routed plan entries as JSON-line events (`record` with
-  its recorded steps, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
+  its recorded steps when it has them, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
   existing L4 writers under the attempt machine (#531), the shadow sample and forced replay are the existing ones, and routed games stay on
   Showdown. Records are handed on in plan order whatever order the games finished in. Fail closed (`WaveHostError`): a record or forfeit the
   plan did not ask for, a game twice, a record of another attempt, ledger, seed or team pair, a stream without its `done` line, with a wrong
@@ -292,3 +292,24 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+### L5a-4: shadow steps by native re-simulation (M-C MC-9; proposed ADR-032 erratum, owner acknowledgement needed)
+
+The ADR-031 shadow check compares, for each sampled game, the native engine's steps (channels, requests and draws per step) with the pinned Showdown's replay of the
+same choices. The Rust wave records only each seat's channels, the choices and the request hashes, no steps. So `steps` is optional in the wave `record` event, and a
+record without steps is shadow-checked as follows (`waveBackend`, option `natural`; `native-run.ts` builds it as the Ninjask server in natural mode, as the forced one):
+
+- The shadow replays a sampled game on Showdown (`replay`) before it reads the game's steps (`steps`). At that point, and only then, the backend plays the record's
+  choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
+  non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
+  not replayed is a `WaveHostError`.
+- The replayed channels must equal the record's channels for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
+  `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the attempt machine's existing path for an
+  error applies.
+- A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
+
+**What this changes in the claim.** ADR-032 and ADR-031 read as if the shadow compared the wave's own engine output with Showdown. It does not. The steps the
+shadow compares come from a second, sequential native run over the recorded choices; the wave's own run is tied to them only by channel equality (what each seat saw, which
+is also what the Episode is written from). Draws, requests and the state hash of the wave's own run are therefore not compared with Showdown. The shadow still proves
+that the native engine, given those teams, seed and choices, matches Showdown at the five ADR-028 items; channel equality proves the wave produced the same player-visible
+game as that run. A wave-only divergence that leaves both seats' channels unchanged (for example a different draw that no line shows) is not detected. Proposed erratum
+to ADR-032 section 7 (wiki not edited here): the shadow of the wave path is by native re-simulation with channel equality, not by the wave's own steps.
