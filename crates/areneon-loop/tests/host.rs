@@ -177,6 +177,29 @@ fn the_exported_calls_drive_a_game_by_hand_with_a_pinned_buffer() {
 }
 
 #[test]
+fn the_answer_buffers_are_whole_pages_that_never_share_a_page_and_never_move() {
+    const PAGE: usize = areneon_loop::host::PAGE_BYTES;
+    assert_eq!(PAGE, 4096);
+    let cfg = config(SamplingMode::Argmax);
+    let plan = plan(12);
+    let (a, b) = (pool(2), pool(2));
+    let reference = run_split([&*a, &*b], &cfg, &plan, 6, FakeEngine::new, &mut FakePolicy).unwrap();
+    let mut h = host(&plan, 6, &cfg);
+    let handles = [h.buffer(0).unwrap(), h.buffer(1).unwrap()];
+    for handle in handles {
+        assert_eq!(handle.address % PAGE, 0);
+        assert_eq!(handle.capacity * 4 % PAGE, 0);
+        assert!(handle.capacity > 0);
+    }
+    let span = |x: areneon_loop::host::BufferHandle| (x.address, x.address + x.capacity * 4);
+    let (first, second) = (span(handles[0]), span(handles[1]));
+    assert!(first.1 <= second.0 || second.1 <= first.0, "the halves share a page");
+    let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
+    assert_eq!([h.buffer(0).unwrap(), h.buffer(1).unwrap()], handles);
+    assert_eq!(bytes(&records), bytes(&reference.records));
+}
+
+#[test]
 fn calls_out_of_order_are_typed_errors_that_leave_the_half_wave_as_it_was() {
     let cfg = config(SamplingMode::Argmax);
     let plan = plan(4);
