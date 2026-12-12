@@ -72,13 +72,14 @@ const seat = (over: Partial<SeatAdmission> = {}): string => {
   return `${JSON.stringify({ record, record_hash: sha256Jcs(record as unknown as Json) })}\n`;
 };
 
+const CONFIG = { generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
 const facts = (over: Partial<Facts> = {}): Facts => ({
   git: { branch: "main", clean: true, head: "f".repeat(40), subjects: PLAN.slices.map((s) => `feat: slice ${s.id} (#${s.pr})`), showdown_gitlink: PIN, ninjask_gitlink: NINJASK, seat_backend_is_ancestor: true },
   pinned: { showdown: PIN, ninjask: NINJASK },
   module_build: { fork_commit: NINJASK, fork_clean: true }, wave_extension: true,
   battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat_record: seat(),
   guard: { code: 0, detail: "idle: every condition holds" }, l1_pid: 4242, l1_alive: false, game_processes: 0, mem_available_kib: 20 * 1024 * 1024, other_runs: [],
-  run_config: { generation: { games: 2048 }, model: { encoder: { options: {} } } }, audit_mode: undefined, ...over,
+  run_config: CONFIG, audit_mode: undefined, ...over,
 });
 const failed = (over: Partial<Facts>): string[] => checkPreconditions(PLAN, facts(over)).filter((c) => !c.ok).map((c) => c.name);
 
@@ -144,11 +145,13 @@ describe("checkPreconditions", () => {
     expect(failed({ other_runs: ["python -m areneon_ml.loop run"] })).toEqual(["no other work"]);
   });
   it("refuses a config that is too small, not a config, or turns features on (the baseline is features-off)", () => {
-    expect(failed({ run_config: { generation: { games: 1999 } } })).toEqual(["run config"]);
+    expect(failed({ run_config: { generation: { games: 1999, baseline_games: CONFIG.generation.baseline_games } } })).toEqual(["run config"]);
     expect(failed({ run_config: null })).toEqual(["run config"]);
-    const on = checkPreconditions(PLAN, facts({ run_config: { generation: { games: 2048 }, model: { encoder: { options: { candidate_features: { feature_set: "probe-outcome/1" } } } } } })).find((c) => c.name === "run config");
+    const noDa = checkPreconditions(PLAN, facts({ run_config: { generation: { games: 2048, baseline_games: [{ actor: "random-legal", policy_id: "random-legal@v1", games: 64 }] } } })).find((c) => c.name === "run config");
+    expect(noDa).toMatchObject({ ok: false, detail: expect.stringContaining("lack damage-aware@v3") });
+    const on = checkPreconditions(PLAN, facts({ run_config: { generation: CONFIG.generation, model: { encoder: { options: { candidate_features: { feature_set: "probe-outcome/1" } } } } } })).find((c) => c.name === "run config");
     expect(on).toMatchObject({ ok: false, detail: expect.stringContaining("features-off") });
-    expect(failed({ run_config: { generation: { games: 2048 }, model: { encoder: { options: { opponent_sheet: {} } } } } })).toEqual(["run config"]);
+    expect(failed({ run_config: { generation: CONFIG.generation, model: { encoder: { options: { opponent_sheet: {} } } } } })).toEqual(["run config"]);
   });
   it("takes the audit mode full by default, sampled with a stride, and refuses off", () => {
     expect(checkPreconditions(PLAN, facts({ audit_mode: "sampled:50" })).find((c) => c.name === "audit mode")?.detail).toContain("sampled:50");
@@ -193,7 +196,7 @@ describe("evaluateWindow", () => {
     expect(verdict.ratio_by_baseline_permille).toEqual([{ game_processes: 4, ratio_permille: 21_050 }, { game_processes: 6, ratio_permille: 19_998 }]);
     const text = renderVerdict(verdict, PLAN);
     expect(text).toContain("**GO**");
-    expect(text).toContain("20.00x");
+    expect(text).toContain("19.998x");
     expect(text).not.toContain("target met");
     expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("(target met)");
   });
@@ -226,12 +229,15 @@ describe("evaluateWindow", () => {
     expect(evaluateWindow(PLAN, []).reasons).toHaveLength(PLAN.game_processes.length + PLAN.native_threads.length);
     expect(evaluateWindow(PLAN, []).status).toBe("incomplete");
   });
-  it("gives no ratio for a baseline that measured nothing, and shows n/a rates", () => {
+  it("is void for a run that measured nothing and for a point outside the plan", () => {
     const zero = evaluateWindow(PLAN, [...PLAN.game_processes.flatMap((gp) => [1, 2, 3].map((n) => run("showdown", gp, 0, n))), ...window((t) => t * 50_000).filter((r) => r.report.arm.id === "native-wave")]);
-    expect(zero.ratio_permille).toBeNull();
-    expect(zero.status).toBe("no-go");
-    expect(renderVerdict(zero, PLAN)).toContain("n/a");
+    expect(zero.status).toBe("void");
+    expect(zero.reasons[0]).toMatch(/not a measurement/);
+    const off = evaluateWindow(PLAN, [...window((t) => t * 50_000), run("native-wave", 3, 150_000, 1), run("showdown", 5, 20_000, 1)]);
+    expect(off.status).toBe("void");
+    expect(off.reasons).toEqual(["native-wave-3-r1: native_threads 3 is not a point of the plan", "showdown-5-r1: game_processes 5 is not a point of the plan"]);
     expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("7,000,002");
     expect(renderVerdict(evaluateWindow(PLAN, []), PLAN)).toContain("| 1 | 0 | n/a | n/a |");
+    expect(renderVerdict(evaluateWindow(PLAN, [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 200_018, n)))]), PLAN)).toContain("9.999x");
   });
 });

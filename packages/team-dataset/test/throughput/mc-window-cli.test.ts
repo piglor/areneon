@@ -51,7 +51,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record, record_hash: sha256Jcs(record as unknown as Json) })}\n`);
   writeFileSync(join(dir, "ledger.jsonl"), admissionLines(LEDGER));
   writeFileSync(join(dir, "form.jsonl"), routingFormLines(routingForm(LEDGER)));
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048 }, model: { encoder: { options: {} } } }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
   mkdirSync(join(dir, "ninjask"));
   mkdirSync(join(dir, "loop-py"));
   writeFileSync(join(dir, "loop-py", "areneon_loop_py.abi3.so"), "");

@@ -184,10 +184,19 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const games = at(facts.run_config, "generation", "games");
   const options = at(facts.run_config, "model", "encoder", "options");
   const featureKeys = isObject(options) ? ["candidate_features", "opponent_sheet"].filter((key) => key in options) : [];
+  const baselines = at(facts.run_config, "generation", "baseline_games");
+  const damageAware = Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3");
   checks.push(
-    isObject(facts.run_config) && typeof games === "number" && games >= plan.min_games && featureKeys.length === 0
-      ? pass("run config", `generation.games ${games} (at least ${plan.min_games}), features off`)
-      : fail("run config", featureKeys.length > 0 ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off` : `generation.games is not a number of at least ${plan.min_games}`),
+    isObject(facts.run_config) && typeof games === "number" && games >= plan.min_games && featureKeys.length === 0 && damageAware
+      ? pass("run config", `generation.games ${games} (at least ${plan.min_games}), features off, damage-aware@v3 among the baseline games`)
+      : fail(
+          "run config",
+          featureKeys.length > 0
+            ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off`
+            : typeof games === "number" && games >= plan.min_games
+              ? "the baseline games lack damage-aware@v3: the first window includes the damage-aware seat"
+              : `generation.games is not a number of at least ${plan.min_games}`,
+        ),
   );
   checks.push(attempt("audit mode", "", () => `ARENEON_NATIVE_AUDIT is ${auditModeOf(facts.audit_mode)}`));
   return checks;
@@ -246,6 +255,12 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   identity("config_hash", (r) => String(r.report.plan.config_hash));
   identity("commit", (r) => r.code.commit);
   identity("engine_pin", (r) => r.code.engine_pin);
+  for (const r of records) {
+    const name = r.report.arm.id === "showdown" ? "game_processes" : r.report.arm.id === "native-wave" ? "native_threads" : null;
+    const allowed = r.report.arm.id === "showdown" ? plan.game_processes : plan.native_threads;
+    if (name !== null && !allowed.includes(param(r, name) ?? -1)) reasons.push(`${r.run_id}: ${name} ${param(r, name) ?? "none"} is not a point of the plan`);
+    else if (r.valid && r.rates.decisions_per_core_hour <= 0) reasons.push(`${r.run_id}: a rate of ${r.rates.decisions_per_core_hour} decisions per host-core-hour is not a measurement`);
+  }
   const point = (group: readonly ThroughputRecord[], name: string, value: number): ArmPoint => {
     const own = group.filter((r) => r.valid && param(r, name) === value);
     return { value, runs: own.length, rate_median: medianInt(own.map((r) => r.rates.decisions_per_core_hour)), gpu_rate_median: medianInt(own.flatMap((r) => (r.rates.decisions_per_gpu_hour === null ? [] : [r.rates.decisions_per_gpu_hour]))) };
@@ -276,7 +291,7 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   };
 }
 
-const x = (permille: number | null): string => (permille === null ? "n/a" : `${(permille / 1000).toFixed(2)}x`);
+const x = (permille: number | null): string => (permille === null ? "n/a" : `${Math.floor(permille / 1000)}.${String(permille % 1000).padStart(3, "0")}x`);
 const num = (value: number | null): string => (value === null ? "n/a" : value.toLocaleString("en-US"));
 
 /** The journal text of a verdict. */
