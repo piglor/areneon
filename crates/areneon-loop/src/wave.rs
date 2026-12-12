@@ -161,7 +161,8 @@ pub struct ReplayStat {
     pub padding: u64,
 }
 
-/// Counts of a run: integers only, reported per generation.
+/// Counts of a run: integers only, reported per generation. The `*_ns` timers are measurements, not
+/// deterministic: never compare two `Stats` for equality across runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub games_started: u64,
@@ -179,10 +180,10 @@ pub struct Stats {
     pub total_slots: u64,
     /// Advances that ended with fewer than a quarter of the half's slots live.
     pub advances_under_quarter: u64,
-    /// Wall-clock nanoseconds summed over jobs and half-waves: the engine's start, requests, choose and
-    /// channel work. Timers never enter a record or any hashed output.
+    /// Wall-clock nanoseconds summed over jobs and half-waves: the engine's start, pending, requests and
+    /// choose, and the end-of-game outcome, channel validation and record (`finish_ended`). Timers never enter a record or any hashed output.
     pub engine_ns: u64,
-    /// Nanoseconds in `build_rows` (reducer and encoder).
+    /// Nanoseconds in `build_rows` (reducer and encoder, including its `engine.channel` reads).
     pub reducer_encoder_ns: u64,
     /// Nanoseconds applying the policy's draw (the sampler).
     pub sampler_ns: u64,
@@ -752,7 +753,19 @@ impl<E: Engine> Half<E> {
         self.finish_ended(rows.iter().map(|r| r.slot))
     }
 
+    /// `finish_ended_untimed`, timed into `engine_ns` (outcome and channel reads, the channel check and the
+    /// record).
     fn finish_ended(&mut self, slots: impl Iterator<Item = Slot>) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let done = self.finish_ended_untimed(slots);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        done
+    }
+
+    fn finish_ended_untimed(
+        &mut self,
+        slots: impl Iterator<Item = Slot>,
+    ) -> Result<(), AttemptError> {
         for slot in slots {
             if self.games[slot].is_none() {
                 continue;
