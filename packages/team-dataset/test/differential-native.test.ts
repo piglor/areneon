@@ -288,8 +288,10 @@ describe("5. the ledger and the isolation of the native backend", () => {
     const files = readdirSync(join(root, ".github/workflows")).map((f) => join(root, ".github/workflows", f));
     // The one job that builds the fork's probe process runs the native backend's tests; every other job and workflow must not name it.
     const withoutNinjaskJob = (text: string): string => text.replace(/\n {2}ninjask:\n[\s\S]*?(?=\n {2}[a-z][a-z-]*:\n)/, "");
-    // The seat admission workflow (#1588) is the one other that runs them: it names the shard script and the probe ledger it admits.
-    for (const f of files.filter((p) => !p.endsWith("/native-seat-admission.yml"))) expect(withoutNinjaskJob(readFileSync(f, "utf8")), f).not.toMatch(/differential-native|native-probe-/);
+    // The seat admission workflow (#1588) and the ledger campaign workflow (#1636) are the others that run them: they name the
+    // shard and ledger scripts of the probe ledger they build or admit.
+    const admitting = ["/native-seat-admission.yml", "/native-campaign.yml"];
+    for (const f of files.filter((p) => !admitting.some((a) => p.endsWith(a)))) expect(withoutNinjaskJob(readFileSync(f, "utf8")), f).not.toMatch(/differential-native|native-probe-/);
     const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
     expect(ci.length - withoutNinjaskJob(ci).length, "the ninjask job must be found").toBeGreaterThan(500);
     expect(ci).toMatch(/ARENEON_REQUIRE_NINJASK: "1"[\s\S]*native-probe-backend\.test\.ts/);
