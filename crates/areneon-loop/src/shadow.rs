@@ -131,7 +131,7 @@ pub struct ShadowedSeat<'t, 's, P, R> {
     primary: DamageAwareSeat<'t, P>,
     reference: DamageAwareSeat<'t, R>,
     reference_cache: LegalityCache,
-    reference_source: Box<dyn Source + 's>,
+    reference_source: Box<dyn Source + Send + 's>,
     policy: ShadowPolicy,
     game: u64,
     report: ShadowReport,
@@ -142,7 +142,7 @@ impl<'t, 's, P: Probe, R: Probe> ShadowedSeat<'t, 's, P, R> {
     pub fn new(
         primary: DamageAwareSeat<'t, P>,
         reference: DamageAwareSeat<'t, R>,
-        reference_backing: (LegalityCache, Box<dyn Source + 's>),
+        reference_backing: (LegalityCache, Box<dyn Source + Send + 's>),
         policy: ShadowPolicy,
         game: u64,
     ) -> Self {

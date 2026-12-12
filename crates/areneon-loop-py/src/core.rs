@@ -6,16 +6,27 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
+use areneon_loop::damage_seat::{
+    AdmissionExpect, DamageAwareError, LazyLine, LazyService, NativeSeatMaker, SeatAdmission,
+    SeatMaker, SeatParts, Seated, SharedSource, SharedTransport, pinned_probe,
+};
 use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
 use areneon_loop::engine::{
     Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
 };
 use areneon_loop::host::{Host, HostError, RowInfo};
+use areneon_loop::native_port::NativeProbe;
+use areneon_loop::native_probe::{
+    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
+};
+use areneon_loop::observed::SeatTables;
 use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, Observer};
 use areneon_loop::policy_id::Bucket;
 use areneon_loop::sampler::Player;
+use areneon_loop::shadow::ShadowPolicy;
 use areneon_loop::wave::{Config, RecordMode, SamplingMode, Stats};
 use areneon_observe::encoder_options::config_with;
 use areneon_observe::player_view::Regime;
@@ -96,6 +107,10 @@ pub enum SetupError {
     /// The encoder cannot be built: its configuration, the team sets, the engine data, or a record mode that
     /// validates no channels. Carries the rule, never a path or a team.
     Encoder(String),
+    /// The native damage-aware seat is not admitted or cannot be built (`MissingAdmission` first among them).
+    DamageAware(DamageAwareError),
+    /// The damage-aware configuration is not what the seat is built from. Carries the rule, never a path.
+    DamageAwareConfig(String),
     /// The host refused the configuration.
     Host(HostError),
 }
@@ -111,13 +126,17 @@ impl fmt::Display for SetupError {
             Self::SeatKind { plan_index, code } => {
                 write!(
                     f,
-                    "plan entry {plan_index} has seat kind {code}: 0 or 1 expected"
+                    "plan entry {plan_index} has seat kind {code}: 0, 1 or 3 expected"
                 )
             }
             Self::RecordMode => f.write_str("record mode is null, closed or open"),
             Self::Threads => f.write_str("the thread pool needs at least one thread"),
             Self::Buckets => f.write_str("buckets are strictly ascending with rows"),
             Self::Encoder(why) => write!(f, "the encoder cannot be built: {why}"),
+            Self::DamageAware(e) => e.fmt(f),
+            Self::DamageAwareConfig(why) => {
+                write!(f, "the damage-aware seat's configuration: {why}")
+            }
             Self::Host(e) => e.fmt(f),
         }
     }
@@ -132,7 +151,8 @@ impl From<HostError> for SetupError {
 }
 
 /// A plan entry as the extension takes it: the index, the battle seed, the attempt, the ledger hash, the team
-/// indices into the pool, the team hashes and the seat kinds (0 policy, 1 the scripted actor rule).
+/// indices into the pool, the team hashes and the seat kinds (0 policy, 1 the scripted actor rule, 3 the native
+/// `damage-aware@v3` seat).
 pub type PlanRow = (u32, String, u32, String, [usize; 2], [String; 2], [u8; 2]);
 
 /// Where a parked row is in the row buffers: its ordinal in the state tensors, the written token rows
@@ -242,6 +262,7 @@ pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, S
     let kind = |plan_index: u32, code: u8| match code {
         0 => Ok(SeatKind::Policy),
         1 => Ok(SeatKind::Scripted(Scripted::ActorRule)),
+        3 => Ok(SeatKind::DamageAware),
         _ => Err(SetupError::SeatKind { plan_index, code }),
     };
     rows.into_iter()
@@ -371,6 +392,168 @@ pub fn row_encoder(
     .map_err(|e| encoder_error(&e))
 }
 
+const DAMAGE_AWARE_KEYS: [&str; 12] = [
+    "root",
+    "backend_commit",
+    "probe_commit",
+    "showdown_commit",
+    "probe_bin",
+    "probe_dex",
+    "mechanics",
+    "ledger",
+    "admission",
+    "pinned",
+    "legality",
+    "team_sets",
+];
+
+/// The seconds a native probe request, a pinned probe call or a legality batch may take.
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn config_error(rule: &str) -> SetupError {
+    SetupError::DamageAwareConfig(rule.to_owned())
+}
+
+fn config_text<'v>(value: &'v Value, key: &str) -> Result<&'v str, SetupError> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| SetupError::DamageAwareConfig(format!("{key} is a string")))
+}
+
+fn config_service(value: &Value, key: &str) -> Result<(String, Vec<String>), SetupError> {
+    let service = value
+        .get(key)
+        .filter(|v| v.is_object())
+        .ok_or_else(|| SetupError::DamageAwareConfig(format!("{key} is an object")))?;
+    let args = service
+        .get("args")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SetupError::DamageAwareConfig(format!("{key}.args is a list of strings")))?
+        .iter()
+        .map(|a| a.as_str().map(str::to_owned))
+        .collect::<Option<Vec<String>>>()
+        .ok_or_else(|| SetupError::DamageAwareConfig(format!("{key}.args is a list of strings")))?;
+    Ok((config_text(service, "program")?.to_owned(), args))
+}
+
+/// The seat maker of a damage-aware configuration (a JSON object of exactly `DAMAGE_AWARE_KEYS`, plus the optional shadow
+/// settings `shadow_seed` and `shadow_rate_ppm`, default every decision): the repository root, the backend version (the ninjask
+/// fork's commit, the pinned engine's, this repository's), the probe process and the format export it reads, the mechanics
+/// config, the ledger in force and the admission record, the pinned probe and legality services (programs and arguments), and the
+/// pool's teams as sets.
+///
+/// **Fails closed**: a configuration without the admission record, or with one that does not exist, is
+/// `DamageAwareError::MissingAdmission`; a record that does not admit is `AdmissionRefused`. Nothing else is read first.
+///
+/// # Errors
+/// [`SetupError::DamageAware`] for the admission, [`SetupError::DamageAwareConfig`] for anything else (a rule, never a path).
+#[allow(clippy::too_many_lines)]
+pub fn damage_maker(
+    text: &str,
+    regime: Regime,
+    pool: usize,
+) -> Result<Arc<dyn SeatMaker>, SetupError> {
+    let value: Value = serde_json::from_str(text).map_err(|_| config_error("config is JSON"))?;
+    let Value::Object(map) = &value else {
+        return Err(config_error("config is an object"));
+    };
+    let optional = ["shadow_seed", "shadow_rate_ppm"];
+    if map
+        .keys()
+        .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !optional.contains(&k.as_str()))
+    {
+        return Err(config_error("config holds an unknown key"));
+    }
+    // the first thing a run that seats the damage-aware native needs is its admission
+    let Some(admission) = value.get("admission").and_then(Value::as_str) else {
+        return Err(SetupError::DamageAware(DamageAwareError::MissingAdmission));
+    };
+    let root = std::path::Path::new(config_text(&value, "root")?);
+    let (backend, probe, engine) = (
+        config_text(&value, "backend_commit")?,
+        config_text(&value, "probe_commit")?,
+        config_text(&value, "showdown_commit")?,
+    );
+    let ledger = LedgerAdmission::read(
+        std::path::Path::new(config_text(&value, "ledger")?),
+        probe,
+        engine,
+    )
+    .map_err(|_| {
+        config_error("the ledger does not verify for the fork's commit and the pinned engine")
+    })?;
+    let record = SeatAdmission::read(
+        std::path::Path::new(admission),
+        &AdmissionExpect {
+            backend_commit: backend,
+            probe_commit: probe,
+            showdown_commit: engine,
+            ledger_sha256: ledger.sha256(),
+        },
+    )
+    .map_err(SetupError::DamageAware)?;
+    let teams: Vec<Vec<Value>> = serde_json::from_value(
+        value
+            .get("team_sets")
+            .cloned()
+            .ok_or_else(|| config_error("team_sets is an array of arrays of sets"))?,
+    )
+    .map_err(|_| config_error("team_sets is an array of arrays of sets"))?;
+    if teams.len() != pool {
+        return Err(config_error("team_sets is one team per team of the pool"));
+    }
+    let blockers = read_ko_blockers(std::path::Path::new(config_text(&value, "mechanics")?))
+        .map_err(|_| config_error("the mechanics config cannot be read"))?;
+    let spec = ProcessSpec {
+        bin: config_text(&value, "probe_bin")?.into(),
+        prefix: Vec::new(),
+        dex: config_text(&value, "probe_dex")?.into(),
+        timeout: SERVICE_TIMEOUT,
+        start: START_TIMEOUT,
+    };
+    let (program, args) = config_service(&value, "pinned")?;
+    let pinned = SharedTransport::new(Box::new(LazyLine::new(program, args)));
+    let (program, args) = config_service(&value, "legality")?;
+    let source = SharedSource::new(Box::new(LazyService::new(
+        program,
+        args,
+        root.to_path_buf(),
+        SERVICE_TIMEOUT,
+    )));
+    let seed = map.get("shadow_seed").map_or(Some("00"), Value::as_str);
+    let rate = map
+        .get("shadow_rate_ppm")
+        .map_or(Some(1_000_000), Value::as_u64);
+    let (Some(seed), Some(rate)) = (seed, rate) else {
+        return Err(config_error(
+            "shadow_seed is a string and shadow_rate_ppm an integer",
+        ));
+    };
+    let shadow = ShadowPolicy::new(seed, rate).map_err(|_| {
+        config_error("the shadow seed is lower-case hex and the rate at most 1000000 ppm")
+    })?;
+    let tables = SeatTables::shared(root)
+        .map_err(|_| config_error("the seat tables cannot be loaded from the root"))?;
+    let parts = SeatParts {
+        tables,
+        teams,
+        regime,
+        admission: Arc::new(ledger),
+        native: Box::new(move || -> Box<dyn NativeProbe + Send> {
+            Box::new(NativeProbeProcess::new(spec.clone(), blockers.clone()))
+        }),
+        pinned: Box::new(move || pinned_probe(pinned.clone())),
+        source: Box::new(move || -> Box<dyn areneon_observe::cache::Source + Send> {
+            Box::new(source.clone())
+        }),
+        shadow,
+    };
+    Ok(Arc::new(
+        NativeSeatMaker::new(parts, Some(&record)).map_err(SetupError::DamageAware)?,
+    ))
+}
+
 impl Setup {
     /// Check the setup, read the format export and build the host. Nothing runs until `advance`.
     ///
@@ -378,6 +561,16 @@ impl Setup {
     /// [`SetupError`]: a malformed plan, record mode, bucket list or thread count, an export that cannot be
     /// loaded, or a configuration the host refuses.
     pub fn build(self) -> Result<Host<PortEngine>, SetupError> {
+        self.build_with(None)
+    }
+
+    /// [`Setup::build`] with the native damage-aware seat's configuration (`damage_maker`): the plan may then seat it (seat
+    /// kind 3). A plan that seats it without the configuration is refused by the host.
+    ///
+    /// # Errors
+    /// As [`Setup::build`], and [`SetupError::DamageAware`] / [`SetupError::DamageAwareConfig`] for the seat: the admission
+    /// record is the first thing checked.
+    pub fn build_with(self, damage_aware: Option<&str>) -> Result<Host<PortEngine>, SetupError> {
         if self.teams.is_empty() {
             return Err(SetupError::NoTeams);
         }
@@ -387,7 +580,7 @@ impl Setup {
         if self.threads == 0 {
             return Err(SetupError::Threads);
         }
-        let observer: Arc<dyn Observer> = match &self.encoder {
+        let mut observer: Arc<dyn Observer> = match &self.encoder {
             None => Arc::new(NullObserver),
             Some(spec) => {
                 let RecordMode::Branded(regime) = record else {
@@ -396,6 +589,17 @@ impl Setup {
                 Arc::new(row_encoder(spec, regime, self.teams.len())?)
             }
         };
+        if let Some(text) = damage_aware {
+            let RecordMode::Branded(regime) = record else {
+                return Err(config_error(
+                    "a damage-aware seat needs a closed or open record",
+                ));
+            };
+            observer = Arc::new(Seated::new(
+                observer,
+                damage_maker(text, regime, self.teams.len())?,
+            ));
+        }
         let text = std::fs::read_to_string(&self.dex_path)
             .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
         let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
@@ -802,6 +1006,99 @@ mod tests {
         let why = refused(&nowhere, 2);
         assert_eq!(why, "the engine data cannot be loaded");
         assert!(!why.contains("no/such"));
+    }
+
+    fn damage_config(mend: impl FnOnce(&mut Value)) -> String {
+        let mut config = serde_json::json!({
+            "root": root(),
+            "backend_commit": "a".repeat(40),
+            "probe_commit": "b".repeat(40),
+            "showdown_commit": "c".repeat(40),
+            "probe_bin": "no/such/ninjask-probe",
+            "probe_dex": "no/such/format.json",
+            "mechanics": "no/such/mechanics.json",
+            "ledger": "no/such/ledger.jsonl",
+            "admission": "no/such/admission.json",
+            "pinned": {"program": "no/such/pinned", "args": []},
+            "legality": {"program": "no/such/legality", "args": []},
+            "team_sets": [[]],
+        });
+        mend(&mut config);
+        config.to_string()
+    }
+
+    fn damage_error(config: &str, record: &str) -> SetupError {
+        Setup {
+            record: record.to_owned(),
+            ..setup()
+        }
+        .build_with(Some(config))
+        .err()
+        .expect("a setup error")
+    }
+
+    #[test]
+    fn seat_kind_three_is_the_native_damage_aware_seat() {
+        let plan = plan_of(vec![row([0, 3], [0, 1]), row([3, 3], [0, 1])], 2).unwrap();
+        assert_eq!(plan[0].seats, [SeatKind::Policy, SeatKind::DamageAware]);
+        assert_eq!(plan[1].seats, [SeatKind::DamageAware; 2]);
+        assert!(
+            SetupError::SeatKind {
+                plan_index: 1,
+                code: 2
+            }
+            .to_string()
+            .contains("0, 1 or 3 expected")
+        );
+    }
+
+    #[test]
+    fn a_damage_aware_run_without_its_admission_fails_closed_before_anything_else_is_read() {
+        let absent = damage_config(|c| {
+            c.as_object_mut().unwrap().remove("admission");
+        });
+        let error = damage_error(&absent, "closed");
+        assert_eq!(
+            error,
+            SetupError::DamageAware(DamageAwareError::MissingAdmission)
+        );
+        assert!(error.to_string().contains("admission"));
+        // even a configuration that is wrong in every other way names the admission first
+        let bare = damage_error("{\"root\":1}", "closed");
+        assert_eq!(
+            bare,
+            SetupError::DamageAware(DamageAwareError::MissingAdmission)
+        );
+        let null = damage_config(|c| c["admission"] = Value::Null);
+        assert_eq!(
+            damage_error(&null, "closed"),
+            SetupError::DamageAware(DamageAwareError::MissingAdmission)
+        );
+    }
+
+    #[test]
+    fn a_damage_aware_configuration_states_the_rule_it_breaks() {
+        let rule = |config: &str, record: &str| match damage_error(config, record) {
+            SetupError::DamageAwareConfig(rule) => rule,
+            other => panic!("a configuration error expected: {other:?}"),
+        };
+        let good = damage_config(|_| {});
+        assert!(rule("not json", "closed").contains("JSON"));
+        assert!(rule("[]", "closed").contains("object"));
+        let unknown = damage_config(|c| c["extra"] = 1.into());
+        assert!(rule(&unknown, "closed").contains("unknown key"));
+        // rows of a null record keep no channel for the seat to read
+        assert!(rule(&good, "null").contains("closed or open record"));
+        let no_root = damage_config(|c| {
+            c.as_object_mut().unwrap().remove("root");
+        });
+        assert!(rule(&no_root, "closed").contains("root is a string"));
+        // nothing names a path
+        for config in [&good, &no_root] {
+            assert!(!rule(config, "closed").contains("no/such"));
+        }
+        // the ledger is the next thing read: it does not verify
+        assert!(rule(&good, "closed").contains("ledger does not verify"));
     }
 
     #[test]

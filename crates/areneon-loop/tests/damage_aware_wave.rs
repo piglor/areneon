@@ -396,7 +396,10 @@ fn entry(k: usize, game: usize, seat: Player, opponent: usize) -> Arc<PlanEntry>
         attempt: 0,
         ledger_hash: game.to_string(),
         team_indices,
-        team_hashes: [format!("t{}", team_indices[0]), format!("t{}", team_indices[1])],
+        team_hashes: [
+            format!("t{}", team_indices[0]),
+            format!("t{}", team_indices[1]),
+        ],
         seats,
     })
 }
@@ -646,7 +649,8 @@ fn a_plan_that_seats_the_damage_aware_without_an_admitted_seat_fails_closed_at_i
 /// The invariance and its controls: the seat reads its own channel, its own team and the legal set, and nothing the plan or the
 /// opponent knows.
 #[test]
-fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_channel_stops_the_attempt() {
+fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_channel_stops_the_attempt()
+ {
     on_a_worker(|| {
         let record = fixture();
         let games = Arc::new(recorded(record));
@@ -713,7 +717,10 @@ fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_ch
         // negative control: a channel that carries the other seat's request is not a player's own view; the attempt fails
         let forged = play(&games, &cfg, &plan(&games, &[0]), 1, 1, true).unwrap_err();
         assert!(
-            matches!(forged, AttemptError::DamageAware(DamageAwareError::Channel(_))),
+            matches!(
+                forged,
+                AttemptError::DamageAware(DamageAwareError::Channel(_))
+            ),
             "{forged:?}"
         );
     });
@@ -772,9 +779,11 @@ fn with_the_real_native_probe_the_wave_seat_still_equals_the_typescript_actor() 
             Box::new(move || -> Box<dyn NativeProbe + Send> {
                 Box::new(NativeProbeProcess::new(spec.clone(), blockers.clone()))
             });
-        let maker =
-            NativeSeatMaker::new(parts(record, native, Arc::new(ledger)), Some(&admission(&sha)))
-                .unwrap();
+        let maker = NativeSeatMaker::new(
+            parts(record, native, Arc::new(ledger)),
+            Some(&admission(&sha)),
+        )
+        .unwrap();
         let (native, unadmitted, abstained, runs) =
             check_every_game(&games, &config(Arc::new(maker)));
         eprintln!(

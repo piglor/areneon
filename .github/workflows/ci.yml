@@ -427,6 +427,7 @@ jobs:
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
+          cargo test --locked -p areneon-loop --test damage_aware_wave -- --nocapture
           cargo test --locked -p areneon-loop --test damage_aware_observed the_big_stack -- --nocapture
           node packages/team-dataset/scripts/differential-native-seat.ts record --backend-commit "$(git rev-parse HEAD)" --shard 0/1 --decisions 200 --out "$RUNNER_TEMP/smoke.json"
           ARENEON_NATIVE_SEAT_GAMES="$RUNNER_TEMP/smoke.json" cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture

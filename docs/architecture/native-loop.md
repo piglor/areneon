@@ -238,6 +238,29 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   (either combatant's, or the own action's in a speed order) is never routed native. `verify` reads it back.
   Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
+- **MC-DA (`damage_seat`, #1588, #1538)**: the seat as a scripted seat of the wave. The plan has a seat kind `DamageAware`; the run's
+  `Observer` hands the wave a `SeatMaker` (`Observer::damage_aware`, default none), which opens one `ShadowedSeat` per game and seat
+  (`DamageAwareSeat` over `Routed(NativeProbeProcess, pinned probe, ledger)`, the ADR-031 shadow check on the decisions
+  `ShadowPolicy` samples, every one when the rate is 10^6 ppm). The wave gives the seat its own channel lines (validated through
+  `SeatChannel`, so a line that is not a player's own view fails the attempt), the request's legal set split into non-pending and
+  pending candidates, and its own team's index; the plan entry, the opponent's team and the battle seed never reach it (`SeatOpen`
+  holds the game number, the seat and its own team). The answer must be one of the candidates. Its decisions count as scripted
+  decisions. Each finished game adds a `GameReport` per seat to `Stats::damage_aware` (plan index, seat, the scorer's counts, the
+  routing counts of the probe by native / not admitted by the ledger / abstained by entity, the shadow report), sorted by plan index
+  and merged across half-waves, so the reports are equal for any slot and thread count. When the ledger refuses the pin every probe
+  query goes to the pinned probe and is counted `unadmitted`.
+  One pinned probe service and one legality service serve the whole run (`SharedTransport`, `SharedSource`: both are functions of the
+  query alone; the legality source memoises by set key across games); the native probe is a process per game, started on its first
+  query. **Fail closed**: a `NativeSeatMaker` exists only for a verified admission record (`SeatAdmission`, the one line
+  `native_seat_admission` writes, read back under the floors of `readSeatAdmission`: hash, rule, backend version, ledger and engine,
+  zero differences, 200,000 decisions, evidence that the native probe took part). Without the record `NativeSeatMaker::new` fails with
+  `DamageAwareError::MissingAdmission`; a plan that seats the damage-aware in a run with no maker fails with `NotConfigured`
+  (`check_plan`, in `wave::run_split` and `Host::new`) before any engine is built. The TypeScript reader still checks the fresh corpus
+  and the ledger's evidence when the routing is flipped. `tests/damage_aware_wave.rs` plays the committed games of the TypeScript actor
+  through the wave on a recorded engine: choices and the ten counts equal at every request, routing counted, shadow clean, records
+  equal for 1 to 4 threads and 4 to 40 slots, fail closed, the invariance across opponents that differ in everything the plan knows
+  (and across the pairs of the corpus) and a forged channel as the negative control; the `ninjask` job also plays them with the
+  real probe process under the committed ledger.
 - **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).
 
 ## L5a: the wave loop as the generation's native play backend, against a fake host (#1538, #1596)

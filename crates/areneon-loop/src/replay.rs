@@ -418,7 +418,7 @@ pub fn play_game_shadowed<P: Probe, R: Probe>(
             Limits::default(),
         )
         .map_err(|e| e.to_string())?,
-        Box::new(Verdicts::new(record)?) as Box<dyn Source + '_>,
+        Box::new(Verdicts::new(record)?) as Box<dyn Source + Send + '_>,
     );
     let mut shadowed = ShadowedSeat::new(primary, reference, backing, policy, game_number);
     let mut out = Vec::new();

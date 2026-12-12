@@ -20,13 +20,14 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use areneon_observe::player_view::Regime;
 use rayon::prelude::*;
 
 use areneon_observe_core::encoder::Candidate as EncCandidate;
 
+use crate::damage_seat::{self, DamageAwareError, GameReport, GameSeat, SeatOpen};
 use crate::encode::{EncodeError, RowArena, RowRef, SeatRows};
 use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
 use crate::plan::{PlanEntry, SeatKind};
@@ -100,6 +101,8 @@ pub enum AttemptError {
     },
     /// A policy seat's request could not be encoded into a row (ADR-032 step L3c): fail closed.
     Rows(EncodeError),
+    /// The native `damage-aware@v3` seat is not set up or met a defect (ADR-032 L4b): fail closed.
+    DamageAware(DamageAwareError),
 }
 
 impl fmt::Display for AttemptError {
@@ -118,6 +121,7 @@ impl fmt::Display for AttemptError {
             }
             Self::Channel { player, error } => write!(f, "{} channel: {error}", player.wire()),
             Self::Rows(e) => e.fmt(f),
+            Self::DamageAware(e) => e.fmt(f),
         }
     }
 }
@@ -127,6 +131,12 @@ impl std::error::Error for AttemptError {}
 impl From<EngineError> for AttemptError {
     fn from(e: EngineError) -> Self {
         Self::Engine(e)
+    }
+}
+
+impl From<DamageAwareError> for AttemptError {
+    fn from(e: DamageAwareError) -> Self {
+        Self::DamageAware(e)
     }
 }
 
@@ -178,6 +188,8 @@ pub struct Stats {
     pub total_slots: u64,
     /// Advances that ended with fewer than a quarter of the half's slots live.
     pub advances_under_quarter: u64,
+    /// Each finished game's damage-aware seat: its nine counts, probe routing and shadow check, by plan index and seat.
+    pub damage_aware: Vec<GameReport>,
 }
 
 impl Stats {
@@ -192,6 +204,9 @@ impl Stats {
         self.live_slots += other.live_slots;
         self.total_slots += other.total_slots;
         self.advances_under_quarter += other.advances_under_quarter;
+        self.damage_aware.extend(other.damage_aware.iter().cloned());
+        self.damage_aware
+            .sort_by_key(|r| (r.plan_index, r.seat.index()));
         for (key, stat) in &other.replays {
             let mine = self.replays.entry(*key).or_default();
             mine.replays += stat.replays;
@@ -236,13 +251,15 @@ struct Game {
     seats: [Option<SeatRows>; 2],
     /// Each scripted seat's stream state (random-legal); a refused pick draws again from it.
     rng: [u32; 2],
+    /// Each damage-aware seat's own reader and probe; locked only by the job that holds the half.
+    damage: [Option<Mutex<Box<dyn GameSeat>>>; 2],
 }
 
 /// Each seat's stream state at the start of a game: the scripted actor's, else unused zero.
 fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
     Player::BOTH.map(|p| match entry.kind(p) {
         SeatKind::Scripted(actor) => actor.initial_state(),
-        SeatKind::Policy => 0,
+        SeatKind::Policy | SeatKind::DamageAware => 0,
     })
 }
 
@@ -424,6 +441,7 @@ impl<E: Engine> Half<E> {
             self.engine.start(&list)?;
             for (slot, entry) in starts {
                 let seats = self.open_seats(entry)?;
+                let damage = self.open_damage(entry)?;
                 self.games[*slot] = Some(Game {
                     entry: entry.clone(),
                     rng: scripted_streams(entry),
@@ -431,6 +449,7 @@ impl<E: Engine> Half<E> {
                     choices: Vec::new(),
                     decisions: Vec::new(),
                     seats,
+                    damage,
                 });
             }
             self.stats.games_started += starts.len() as u64;
@@ -483,6 +502,37 @@ impl<E: Engine> Half<E> {
                             request.request_seq,
                             request.candidates[index].choice.clone(),
                         ));
+                        picks.push((slot, seat, index));
+                        self.stats.scripted_decisions += 1;
+                    }
+                    SeatKind::DamageAware => {
+                        // the seat reads its own channel and the request's legal set, nothing else
+                        let channel = self.engine.channel(slot, seat)?;
+                        let split = |pending: bool| -> Vec<String> {
+                            request
+                                .candidates
+                                .iter()
+                                .filter(|c| c.pending == pending)
+                                .map(|c| c.choice.clone())
+                                .collect()
+                        };
+                        let chosen = game.damage[seat.index()]
+                            .as_mut()
+                            .ok_or(DamageAwareError::NotConfigured)?
+                            .get_mut()
+                            .map_err(|_| AttemptError::Panic)?
+                            .decide(
+                                request.request_seq,
+                                &channel.lines,
+                                &split(false),
+                                &split(true),
+                            )?;
+                        let index = request
+                            .candidates
+                            .iter()
+                            .position(|c| c.choice == chosen)
+                            .ok_or(DamageAwareError::NotACandidate)?;
+                        notes.push((request.request_seq, chosen));
                         picks.push((slot, seat, index));
                         self.stats.scripted_decisions += 1;
                     }
@@ -547,6 +597,30 @@ impl<E: Engine> Half<E> {
             if matches!(entry.kind(player), SeatKind::Policy) {
                 let team = entry.team_indices[player.index()];
                 seats[player.index()] = Some(SeatRows::for_game(encoder, player, team)?);
+            }
+        }
+        Ok(seats)
+    }
+
+    /// The damage-aware seats of a game: each is opened from its own team's index only.
+    #[allow(clippy::type_complexity)]
+    fn open_damage(
+        &self,
+        entry: &PlanEntry,
+    ) -> Result<[Option<Mutex<Box<dyn GameSeat>>>; 2], AttemptError> {
+        let mut seats = [None, None];
+        for player in Player::BOTH {
+            if matches!(entry.kind(player), SeatKind::DamageAware) {
+                let maker = self
+                    .cfg
+                    .observer
+                    .damage_aware()
+                    .ok_or(DamageAwareError::NotConfigured)?;
+                seats[player.index()] = Some(Mutex::new(maker.open(&SeatOpen {
+                    game: entry.index,
+                    player,
+                    team: entry.team_indices[player.index()],
+                })?));
             }
         }
         Ok(seats)
@@ -715,7 +789,17 @@ impl<E: Engine> Half<E> {
             let Some(outcome) = self.engine.outcome(slot) else {
                 continue;
             };
-            let game = self.games[slot].take().expect("checked above");
+            let mut game = self.games[slot].take().expect("checked above");
+            for player in Player::BOTH {
+                if let Some(seat) = game.damage[player.index()].take() {
+                    let seat = seat.into_inner().map_err(|_| AttemptError::Panic)?;
+                    self.stats.damage_aware.push(GameReport {
+                        plan_index: game.entry.index,
+                        seat: player,
+                        report: seat.report(),
+                    });
+                }
+            }
             let (channels, request_hashes) = match self.cfg.record {
                 RecordMode::Full => {
                     let p1 = self.engine.channel(slot, Player::P1)?;
@@ -830,6 +914,7 @@ pub fn run_split<E: Engine>(
     make_engine: impl Fn(usize) -> E,
     policy: &mut dyn Policy,
 ) -> Result<RunResult, AttemptError> {
+    damage_seat::check_plan(cfg.observer.damage_aware().is_some(), plan)?;
     let total = slots.min(plan.len());
     let sizes = [total.div_ceil(2), total / 2];
     let mut cursor = 0;

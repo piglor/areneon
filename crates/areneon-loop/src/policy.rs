@@ -9,6 +9,7 @@ use std::fmt::{self, Write};
 
 use sha2::{Digest, Sha256};
 
+use crate::damage_seat::SeatMaker;
 use crate::encode::RowEncoder;
 use crate::engine::{Candidate, Request, Role, Slot};
 use crate::policy_id::Bucket;
@@ -137,6 +138,12 @@ pub trait Observer: Send + Sync {
     /// parked policy request into the half-wave's arena and records the row's whole-query digest in place of
     /// [`Observer::digest`]'s. `None` (the default) leaves the wave without rows.
     fn rows(&self) -> Option<&RowEncoder> {
+        None
+    }
+
+    /// The maker of the native `damage-aware@v3` seat (ADR-032 L4b, #1588) when this run seats it. `None` (the default) means no
+    /// plan entry may: a plan that seats it fails closed at its start (`damage_seat::check_plan`).
+    fn damage_aware(&self) -> Option<&dyn SeatMaker> {
         None
     }
 }
