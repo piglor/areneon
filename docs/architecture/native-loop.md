@@ -109,7 +109,7 @@ or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c b
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
 offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
 buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
-text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
+text) and `stats`. A plan entry is `(index, seed, attempt, ledger_hash, team_indices, team_hashes, seats, baseline_seed)`: a seat code is 0 policy, 1 actor-rule or 2 random-legal (MC-3), any other code is a `ValueError`, and `baseline_seed` (an unsigned 32-bit integer or `None`) is given exactly when a seat is 2 (the stream of each such seat), a missing or extra one is a `ValueError`. `stats` is a list of `(name, whole number)` pairs: `games_started`, `games_finished`, `policy_decisions`, `scripted_decisions`, `refusals`, `advances`, `live_slots`, `total_slots`, `advances_under_quarter` and the phase timers `engine_ns`, `reducer_encoder_ns`, `sampler_ns` (wall-clock nanoseconds summed over jobs and half-waves, saturating; operational, outside every hash; `policy_ns` is the Python driver's). Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
 validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
 raises `ValueError` with a message that states the rule, never a path or a team.
 
@@ -176,6 +176,12 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   and candidates.
 - **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
   throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
+
+- **Phase timers** (#1538). `Stats` carries `engine_ns` (engine start, pending, requests, choose, and the end-of-game outcome, channel check and record in `finish_ended`),
+  `reducer_encoder_ns` (`build_rows`, with its channel reads) and `sampler_ns` (applying the policy's draw), `u64` nanoseconds from
+  `std::time::Instant`, summed over jobs and merged across half-waves like the counts. They are measurements only: they
+  never enter a record or a hashed output, so record bytes do not depend on them or on the thread count. The jobs of
+  a half overlap with the policy's inference, so the sum is CPU-side time per phase, not wall-clock of the wave.
 
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 
