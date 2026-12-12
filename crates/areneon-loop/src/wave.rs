@@ -546,10 +546,7 @@ impl<E: Engine> Half<E> {
     }
 
     /// `engine.requests`, timed into `engine_ns`.
-    fn timed_requests(
-        &mut self,
-        pending: &[(Slot, Player)],
-    ) -> Result<Vec<Request>, AttemptError> {
+    fn timed_requests(&mut self, pending: &[(Slot, Player)]) -> Result<Vec<Request>, AttemptError> {
         let t = Instant::now();
         let requests = self.engine.requests(pending);
         self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
