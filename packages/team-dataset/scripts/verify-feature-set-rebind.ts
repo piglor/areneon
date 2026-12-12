@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as bridge from "@areneon/showdown-bridge";
 import { loadEngine } from "@areneon/showdown-bridge";
-import type { Engine, FeatureConfigs } from "@areneon/showdown-bridge";
+import type { Engine, FeatureConfigs, TrainingRunConfig } from "@areneon/showdown-bridge";
 import { collectFacts, type PinFacts } from "../src/feature-set-rebind-facts.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -28,7 +28,7 @@ const need = <T>(value: T | undefined, name: string): T => {
 };
 
 // The old pin's checkout has no unchecked read, but it computes the hash the run names, so its checked read is the set.
-function setupReader(): (engine: Engine, config: never) => { configs: FeatureConfigs } | undefined {
+function setupReader(): (engine: Engine, config: TrainingRunConfig) => { configs: FeatureConfigs } | undefined {
   const b = bridge as unknown as { computedFeatureSetup?: (e: Engine, c: unknown) => { configs: FeatureConfigs } | undefined; featureSetup(e: Engine, c: unknown): { configs: FeatureConfigs } };
   return b.computedFeatureSetup !== undefined ? (e, c) => b.computedFeatureSetup?.(e, c) : (e, c) => b.featureSetup(e, c);
 }

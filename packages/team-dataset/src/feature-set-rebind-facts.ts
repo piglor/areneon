@@ -7,13 +7,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as bridge from "@areneon/showdown-bridge";
-import type { Engine, FeatureConfigs, Player, PokemonSet, RandomBattleFile } from "@areneon/showdown-bridge";
+import type { Engine, FeatureConfigs, Player, PokemonSet, RandomBattleFile, TrainingRunConfig } from "@areneon/showdown-bridge";
 
 const BATTLE_FILE = /^b\d+\.json$/;
 const FORMAT = "gen9championsvgc2026regmc";
 
 /** How a checkout reads the set a run config names, without checking its hash (the old pin's checkout reads it with its checked read). */
-export type SetupReader = (engine: Engine, config: never) => { configs: FeatureConfigs } | undefined;
+export type SetupReader = (engine: Engine, config: TrainingRunConfig) => { configs: FeatureConfigs } | undefined;
 
 /** One pin's facts. `decisions` is in corpus order; a refused build is its error code (it must refuse alike under both pins). */
 export interface PinFacts {

@@ -94,7 +94,7 @@ export function compareFacts(old: PinFacts, now: PinFacts): FeatureSetRebind {
     new: { showdown_commit: now.showdown_commit, engine_data_hash: now.engine_data_hash, feature_set_hash: now.computed_hash },
     identity: { differing_fields: fields as FeatureSetRebind["identity"]["differing_fields"], unchanged_hash: unchanged },
     verification: {
-      corpus: found.corpus,
+      corpus: found.corpus as FeatureSetRebind["verification"]["corpus"],
       corpus_digest: old.corpus_digest,
       decisions,
       differing,
