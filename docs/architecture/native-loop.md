@@ -177,6 +177,12 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
   throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
 
+- **Phase timers** (#1538). `Stats` carries `engine_ns` (engine start, pending, requests, choose, and the end-of-game outcome, channel check and record in `finish_ended`),
+  `reducer_encoder_ns` (`build_rows`, with its channel reads) and `sampler_ns` (applying the policy's draw), `u64` nanoseconds from
+  `std::time::Instant`, summed over jobs and merged across half-waves like the counts. They are measurements only: they
+  never enter a record or a hashed output, so record bytes do not depend on them or on the thread count. The jobs of
+  a half overlap with the policy's inference, so the sum is CPU-side time per phase, not wall-clock of the wave.
+
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 
 Not admitted: games with a `damage-aware@v3` seat stay routed to Showdown (`scripted_actor`, counted) until the admission
