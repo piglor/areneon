@@ -1599,3 +1599,112 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 ```
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
+
+#### The M-C measurement window (runbook, #1539, #1538)
+
+The window measures the native wave play against the Showdown baseline on one idle machine, then judges the ratio against the ADR-031 floor. Run it from the main checkout on `main` (fast-forwarded), as the owner: it needs the owner's machine (the native module, the wave host's Python extension, the GPU) and the owner's go. Every step below is a command; the two gates are scripts that read and refuse, never fix (`packages/team-dataset/scripts/mc-window.ts`, `src/throughput/mc-window.ts`, the window's reviewed data in `config/throughput/mc-window.json`).
+
+**Owner decisions encoded here (2026-12-12, #1539):**
+- **Baseline.** The go/no-go baseline is features off on Showdown, the same policy as today's loop, compared like for like (the `showdown` arm of `--arm mc`, same config, plan and pool). The speed-up is decisions per host-core-hour (the gate) with the decisions per GPU-allocated-hour the ArmReport defines reported beside it; there is no per-GPU-hour figure for the CPU baseline.
+- **Damage-aware.** The first window includes the damage-aware seat, so the native damage-aware seat (MC-DA, PR #665) must be admitted first: a 200,000-decision admission (`native-seat-admission.yml`, 6 shards of 34,000) at the new pin, after the new native probe ledger. The preconditions refuse to start without that admission record.
+- **Audit mode.** Not decided by the owner yet. The default is `full` (every decision of every native game); the parameter is `ARENEON_NATIVE_AUDIT` (`full` or `sampled:<stride>`; `off` is refused). Do not choose a stride without the owner.
+- **Shadow.** By native re-simulation (the accepted ADR-032 erratum, "L5a-4" in `docs/architecture/native-loop.md`): the replay compares both seats' channels and request hashes, so a divergence visible in neither seat's channel is not seen by it.
+- **Floor.** `10x` decisions per host-core-hour over the baseline is the M-C floor and `20x` the target (ADR-031, restated in ADR-032 section 8, K1 and gate G-e: "M-C floor 10x, target 20x"; below the floor after two optimisation rounds is kill criterion K1). The number is data in `config/throughput/mc-window.json` (`floor_permille` 10,000).
+
+**Proposed for the owner to confirm (not in the ADRs or the harness docs as a value):** the sweep is `--native-threads 1,2,4,6,8` (the ticket's protocol; the harness default is 1 to 8), the baseline `--game-processes 4,6`, 3 repeats, at least 2,000 games (28,000 decisions) per run; and the reference baseline of the ratio is the faster of the two baseline medians (the strictest reading). A different choice is an edit of `mc-window.json`, reviewed, before the window.
+
+**1. Preconditions.** In this order; each is checked by the gate in step 1.6, which lists every failure and exits 1 (it starts nothing).
+
+1.1 Stop l1 by PID, never by name (no `pgrep -f`, no `pkill -f`). The l1 queue's PID is in `.tmp/l1/queue.pid`; stop the queue and then each training process it left, each by its own PID, and wait until they are gone:
+
+```bash
+cat .tmp/l1/queue.pid                                     # the queue's PID: L1PID
+ps -eo pid,ppid,etime,cmd --sort=start_time | grep -E 'areneon_ml|play-generation|queue-l1'   # read the list; the PIDs of l1's own processes
+kill -TERM <pid> ...                                       # each, by number; then repeat the ps until none is left
+```
+
+1.2 Main at a commit with every M-C slice, the pins as ledgers and admissions name them, the module and the wave host's extension built from them:
+
+```bash
+git pull --ff-only && git status --short && git submodule status      # clean; vendor/pokemon-showdown and vendor/ninjask at the pins
+make showdown                                                         # the pinned Showdown build
+scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq); its build.json names the pinned fork commit, clean
+make native-loop-py                                                   # .tmp/loop-py/python/areneon_loop_py.abi3.so (a local Rust build, the owner's machine only; no CI artifact carries it yet)
+```
+
+1.3 The ledgers and the damage-aware admission, for those pins: the full-tier battle ledger from the Release asset (held to the committed routing form), the committed native probe ledger, and the admission record of the damage-aware seat (`seat-record.json` of the `native-seat-admission-<sha8>` artifact of the 200,000-decision run, kept at `.tmp/mc/seat-record.json`):
+
+```bash
+node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
+```
+
+1.4 The run config and the generation-0 checkpoints, as in the M-A section above, with these differences: features off (no `candidate_features` or `opponent_sheet` in `model.encoder.options`), `generation.games` of at least 2,000, and the baseline games include the damage-aware seat (`{"actor": "damage-aware", "policy_id": "damage-aware@v3", "games": N}` beside the random-legal and actor-rule entries), the `backends` entry of the ledger of step 1.3. The checkpoints P and B are printed by the generation-0 `run` of the M-A section; the same config, plan and pool go to both arms. Put them at `.tmp/mc/config.json` and `.tmp/mc/run`.
+
+1.5 The machine: nothing else running, the GPU yours (display memory is allowed, no process of WSL may hold the GPU, utilisation at most 5%, the #637 rule), at most 6 game processes, at least 3 GB of RAM free (the harness's own start gate is stricter: 8 GiB, load average at most 1.0, no swap growth). Export the audit mode in the shell that will also start the harness, so the gate and the arms see the same value:
+
+```bash
+export ARENEON_NATIVE_AUDIT=full        # the default; sampled:<stride> only on the owner's word
+```
+
+1.6 The gate. It refuses (exit 1, each failure printed, nothing started) unless: the checkout is clean `main` with every slice of the plan in its history; the submodules equal the pinned Showdown and fork commits; `.tmp/ninjask/build.json` names the pinned fork commit, clean; the wave extension is built; the battle routing form and the full ledger are of the full tier at those pins and equal each other; the probe ledger is at those pins; the damage-aware admission record verifies (`readSeatAdmission`: hash, ledger, both pins, zero differences, 200,000 decisions, the native probe took part) and its backend commit is in the checkout's history; `throughput-bench.ts guard` passes; the l1 PID is gone; at most 6 game processes; at least 3 GB free; no other run, training, test or benchmark process (the harness's busy patterns); the config is features-off with enough games; the audit mode is valid.
+
+```bash
+node packages/team-dataset/scripts/mc-window.ts preconditions --config .tmp/mc/config.json --battle-ledger .tmp/native-ledger.jsonl \
+  --seat-admission .tmp/mc/seat-record.json --l1-pid <L1PID>      # exit 0 only if every check says ok; the last line is JSON for the journal
+```
+
+Journal the output, `uptime`, `/proc/meminfo` and `nvidia-smi` before the first arm.
+
+**2. Standing preparation, outside the measured tree.** The standing and the policy ids are processes whose CPU would be counted in the arm and would scale with the thread count, so they are made first, once per thread count (`--prepare-only`), and the arms receive them as `--standing` and the two ids:
+
+```bash
+ED=fixtures/showdown/gen9championsvgc2026regmc/engine-data.json
+P=<preview id>; B=<battle id>                                # from the generation-0 run
+IDS=$(PYTHONPATH=$PWD/ml:$PWD/packages/schema/python:$PWD .venv/bin/python -s -P -m areneon_ml.loop.play_ids --config .tmp/mc/config.json --engine-data $ED --preview $P --battle $B)
+POLICY=$(echo "$IDS" | jq -r .policy_id); ENC=$(echo "$IDS" | jq -r .encoder_version)
+for T in 1 2 4 6 8; do
+  node packages/team-dataset/scripts/native-wave-arm.ts --prepare-only --native-wave --native-threads $T --work-dir .tmp/mc/work/$T \
+    --config .tmp/mc/config.json --run-dir .tmp/mc/run --preview $P --battle $B --engine-data $ED --worker-python .venv/bin/python --ids-python .venv/bin/python \
+    --backend-ledger .tmp/native-ledger.jsonl --policy-id "$POLICY" --encoder-version "$ENC"
+done
+```
+
+**3. The arms.** A smoke first (a few minutes, beside nothing else, to see both arms valid and to time them): the same command with `generation.games` 24 and `--repeats 1 --mode non-idle --nice 19 --native-threads 2 --game-processes 4 --out .tmp/mc/smoke` (the gate of step 1.6 refuses a smoke config: for the smoke, rely on the harness's own `guard`). The window itself is one harness invocation: the features-off Showdown baseline arm (`mc-gp4-rN`, `mc-gp6-rN`) and the M-C native-wave arm (`mc-t1-rN` to `mc-t8-rN`, the sweep), 3 repeats, interleaved so that round r runs the baseline then the sweep and round r + 1 the sweep then the baseline. That is 7 points of 3 runs each: 21 runs. The run time is not measured yet (M-A took about 55 minutes an arm at one game process; the smoke gives the native figure): size the window from the smoke and tell the owner before starting.
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/mc/out --run-id mc --repeats 3 --wait-idle-minutes 10 --gpu \
+  --native-threads 1,2,4,6,8 --game-processes 4,6 \
+  --config .tmp/mc/config.json --run-dir .tmp/mc/run --preview $P --battle $B --engine-data $ED \
+  --worker-python .venv/bin/python --ids-python .venv/bin/python \
+  -- node packages/team-dataset/scripts/native-wave-arm.ts --native-wave --native-threads {threads} --arm-report {report} --work-dir .tmp/mc/work/{threads} \
+  --standing .tmp/mc/work/{threads}/native-state.json --policy-id "$POLICY" --encoder-version "$ENC" \
+  --config .tmp/mc/config.json --run-dir .tmp/mc/run --preview $P --battle $B --engine-data $ED --worker-python .venv/bin/python --ids-python .venv/bin/python \
+  --backend-ledger .tmp/native-ledger.jsonl --gpu \
+  --wave-host-command '["env","PYTHONPATH=<repo>/.tmp/loop-py/python",".venv/bin/python","-m","areneon_ml.native_play.wave_host","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json"]'
+```
+
+`<repo>`, `<P>` and `<B>` are written out (the host command is a JSON list, not expanded by the shell). `ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_DATA` and `ARENEON_NINJASK_PYTHONPATH` are exported as in the M-A command (the play inherits them); the audit's digest process is the launcher's default (`ARENEON_AUDIT_COMMAND` is built from `--ids-python`, the config and the engine data). The harness refuses to start unless the guard passes (exit 3) and waits up to 10 minutes for it. The host takes the GPU by default (`--device cuda`); its R-inv environment gate writes `inference-env.json` per attempt.
+
+*Open before the window (flag to the coordinator, not guessed here):* the wave request still refuses a damage-aware seat ("a damage-aware baseline is not a wave seat"), and the routing flip and the host flag that hands MC-DA's admission record to the wave host are not on `main` yet. Until they are, a config with a damage-aware baseline cannot play natively, and the window cannot include it; the preconditions check the admission, not that wiring.
+
+**4. Collecting the ArmReports and the ratio.** Each arm leaves its `record.json` under `.tmp/mc/out/<run id>/`; the native arm's ArmReport (the launcher's) is read into it. The gate reads them all:
+
+```bash
+node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mc/out       # median and range per arm and point, void runs listed apart
+node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/mc/out         # the phase split: engine, probes, reducer and encoder, policy, sampler
+node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out                # the ratio and the verdict; exit 0 go, 1 no-go, 3 void or incomplete
+```
+
+`verdict` takes the best native point (the thread count with the highest median decisions per host-core-hour), divides it by the faster of the two baseline medians (`--game-processes` 4 and 6), and compares the quotient with the floor 10x and the target 20x of `config/throughput/mc-window.json`. It also prints the ratio against each baseline and the native and baseline decisions per GPU-hour where the records carry one (reported, not gated). A **go** is at or above 10.00x; a **no-go** is below it (then the owner re-decides under K1 after two optimisation rounds, from the phase split); neither is given for a void or incomplete window.
+
+**5. Voids.** A window is void, and no verdict is given, when any run of it is void or breaks the protocol: a guard failure (at the start the harness exits 3; during a run a memory, swap or other-run breach voids that run), **any tensor audit mismatch** (the attempt is voided and the generation takes the canary path, so no first attempt commits and the launcher leaves no report), **any shadow divergence** (the launcher refuses to write a report), a crash or non-zero exit, an aborted run, a process left behind, a run under 2,000 games or 28,000 decisions, a non-idle run, or runs that differ in pool, config, commit or engine pin. A point with fewer than 3 valid runs makes the window incomplete. Recording a void: do not delete anything; rename the output directory (`mv .tmp/mc/out .tmp/mc/out-void-<n>`), journal on #1539 the `verdict` text (it lists each run and its reason, e.g. `mc-t4-r2: void (arm_failed)`), the guard output, the audit mode and what you suspect; fix the cause (a mismatch is a bug to file against the native path, not a reason to loosen the audit) and start again from step 1 on a fresh `--out`.
+
+**6. Afterwards.** Restart l1 (it resumes from its last committed generation; the queue is the owner's local script):
+
+```bash
+cd /home/arceushui/Projects/areneon && setsid nohup bash .tmp/l1/queue-l1.sh > .tmp/l1/queue.out 2>&1 &   # then check .tmp/exp-status.log for "l1 ..." lines
+```
+
+Journal on #1539, as one note: the `preconditions` output, the `verdict` text, `summarise` and `profile`, the machine state (`uptime`, `/proc/meminfo`, `nvidia-smi`), the commit and both pins, the ledger and admission hashes, the audit mode, the config's file SHA-256 and `run_config_hash`, the thread and process counts, and any void windows with their reasons. The raw records stay under `.tmp/mc/out` (local; weights, runs and logs are never published).

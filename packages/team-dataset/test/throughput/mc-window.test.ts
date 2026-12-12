@@ -1,0 +1,237 @@
+// The M-C window's gates: the plan reader, every precondition (pass and refuse), and the verdict (go, no-go, void, incomplete).
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { admissionLines, buildLedger, freshSeed, routingForm, routingFormLines, sha256Jcs, type Json } from "@areneon/differential";
+import type { ThroughputRecord } from "@areneon/showdown-bridge";
+import { describe, expect, it } from "vitest";
+import { FRESH, PIN, tallyOf } from "../../../differential/test/support.ts";
+import { ADMISSION_FLOOR, NATIVE_SEAT_FORMAT, type SeatAdmission, seatFresh } from "../../src/differential-native-seat.ts";
+import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, readWindowPlan, renderVerdict, WindowPlanError } from "../../src/throughput/mc-window.ts";
+
+const root = new URL("../../../../", import.meta.url);
+const PLAN_TEXT = readFileSync(new URL("config/throughput/mc-window.json", root), "utf8");
+const PLAN = readWindowPlan(PLAN_TEXT);
+
+describe("the committed window plan", () => {
+  it("is the ADR-031 floor and target, 3 repeats of at least 2,000 games, and every M-C slice", () => {
+    expect(PLAN).toMatchObject({ floor_permille: 10_000, target_permille: 20_000, repeats: 3, min_games: 2000, max_game_processes: 6, min_free_ram_gib: 3, game_processes: [4, 6] });
+    expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-5", "MC-9", "MC-10", "MC-11", "MC-12", "MC-DA"]));
+  });
+  it("is closed: a missing or extra field, a bad number, a floor above the target, another format are refused", () => {
+    const edit = (change: (plan: Record<string, unknown>) => void): string => {
+      const plan = JSON.parse(PLAN_TEXT) as Record<string, unknown>;
+      change(plan);
+      return JSON.stringify(plan);
+    };
+    expect(() => readWindowPlan("{")).toThrow(WindowPlanError);
+    expect(() => readWindowPlan("[]")).toThrow(/an object/);
+    expect(() => readWindowPlan(edit((p) => { p.extra = 1; }))).toThrow(/exactly its fields/);
+    expect(() => readWindowPlan(edit((p) => { delete p.repeats; }))).toThrow(/exactly its fields/);
+    expect(() => readWindowPlan(edit((p) => { p.format = "mc-window/2"; }))).toThrow(/unknown format/);
+    expect(() => readWindowPlan(edit((p) => { p.repeats = 1.5; }))).toThrow(/whole numbers/);
+    expect(() => readWindowPlan(edit((p) => { p.native_threads = [1, 1]; }))).toThrow(/whole numbers/);
+    expect(() => readWindowPlan(edit((p) => { p.slices = [{ id: "MC-1" }]; }))).toThrow(/whole numbers/);
+    expect(() => readWindowPlan(edit((p) => { p.floor_permille = 30_000; }))).toThrow(/floor is above/);
+  });
+});
+
+describe("auditModeOf", () => {
+  it("defaults to full, takes sampled:<stride>, refuses off and anything else", () => {
+    expect(auditModeOf(undefined)).toBe("full");
+    expect(auditModeOf("")).toBe("full");
+    expect(auditModeOf("full")).toBe("full");
+    expect(auditModeOf("sampled:20")).toBe("sampled:20");
+    for (const bad of ["off", "sampled:0", "sampled:", "sampled:x", "FULL"]) expect(() => auditModeOf(bad)).toThrow(/never off/);
+  });
+});
+
+// A coherent world: a small full-tier battle ledger, the real probe ledger, a seat record over it, all at one pair of pins.
+const PROBE = readFileSync(new URL("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", root), "utf8");
+const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
+const NINJASK = probeHeader.backend.backend_commit;
+const SHOWDOWN = probeHeader.showdown_commit;
+const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
+const groups = [{ count: 22, entities: ["move:p", "move:q"], reads: ["move:p"] }, { count: 60, entities: ["move:p"] }, { count: 60, entities: ["move:q"] }];
+const backendOf = (commit: string) => ({ kind: "battle-native", backend_format: 1, backend_commit: commit });
+const battle = (commit: string = NINJASK, tier: "full" | "provisional" = "full", more: typeof groups = []) =>
+  buildLedger({ level: "battle-step", backend: backendOf(commit), showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, seed: freshSeed(backendOf(commit)), battles: tier === "full" ? 200_000 : 20_000, actor_mix: [`policy:${"a".repeat(64)}`, "uniform-all"] }, [...groups, ...more])] });
+const LEDGER = battle();
+const LEDGER_TEXT = admissionLines(LEDGER);
+const FORM_TEXT = routingFormLines(routingForm(LEDGER));
+const SEAT_BACKEND = "a".repeat(40);
+const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+const seat = (over: Partial<SeatAdmission> = {}): string => {
+  const record: SeatAdmission = {
+    schema_version: 1, kind: "native-seat-admission", rule: "admission/1", policy_id: "damage-aware@v3",
+    backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: SEAT_BACKEND, probe_commit: NINJASK },
+    ledger_sha256: sha(PROBE), showdown_commit: SHOWDOWN, fresh: seatFresh(SEAT_BACKEND, "c".repeat(64)), games: 10, decisions: ADMISSION_FLOOR,
+    scored_decisions: 5, choice_differences: 0, count_differences: 0, query_sequence_differences: 0, structure_differences: 0, examples: [],
+    queries: { compared: 5, abstained: 1, differing: 0, differing_key_hashes: [] }, routing: { native: 5, unadmitted: 2, abstained: { "move:x": 1 } },
+    shadow: { rate_ppm: 10_000, sampled: 3, equal: 3, differences: 0, reference_errors: 0 }, min_decisions: ADMISSION_FLOOR, admitted: true, ...over,
+  };
+  return `${JSON.stringify({ record, record_hash: sha256Jcs(record as unknown as Json) })}\n`;
+};
+
+const facts = (over: Partial<Facts> = {}): Facts => ({
+  git: { branch: "main", clean: true, head: "f".repeat(40), subjects: PLAN.slices.map((s) => `feat: slice ${s.id} (#${s.pr})`), showdown_gitlink: PIN, ninjask_gitlink: NINJASK, seat_backend_is_ancestor: true },
+  pinned: { showdown: PIN, ninjask: NINJASK },
+  module_build: { fork_commit: NINJASK, fork_clean: true }, wave_extension: true,
+  battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat_record: seat(),
+  guard: { code: 0, detail: "idle: every condition holds" }, l1_pid: 4242, l1_alive: false, game_processes: 0, mem_available_kib: 20 * 1024 * 1024, other_runs: [],
+  run_config: { generation: { games: 2048 }, model: { encoder: { options: {} } } }, audit_mode: undefined, ...over,
+});
+const failed = (over: Partial<Facts>): string[] => checkPreconditions(PLAN, facts(over)).filter((c) => !c.ok).map((c) => c.name);
+
+describe("checkPreconditions", () => {
+  it("passes a coherent window, every check once, in the runbook's order", () => {
+    const checks = checkPreconditions(PLAN, facts());
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+    expect(checks.map((c) => c.name)).toEqual(["branch", "clean tree", "slices", "pins", "module build", "wave extension", "battle ledger", "probe ledger", "damage-aware admission", "idle guard", "l1 stopped", "game processes", "free RAM", "no other work", "run config", "audit mode"]);
+  });
+  it("refuses a checkout off main, dirty, or without a slice", () => {
+    expect(failed({ git: { ...facts().git, branch: "feature" } })).toEqual(["branch"]);
+    expect(failed({ git: { ...facts().git, branch: null } })).toEqual(["branch"]);
+    expect(failed({ git: { ...facts().git, clean: false } })).toEqual(["clean tree"]);
+    const without = facts().git.subjects.filter((s) => !s.includes("(#665)"));
+    const checks = checkPreconditions(PLAN, facts({ git: { ...facts().git, subjects: without } }));
+    expect(checks.find((c) => c.name === "slices")).toMatchObject({ ok: false, detail: expect.stringContaining("MC-DA (#665)") });
+  });
+  it("refuses pins that differ between the submodules, the constants, the module and the ledgers", () => {
+    expect(failed({ git: { ...facts().git, ninjask_gitlink: "9".repeat(40) } })).toEqual(["pins"]);
+    expect(failed({ git: { ...facts().git, showdown_gitlink: "9".repeat(40) } })).toEqual(["pins"]);
+    expect(failed({ wave_extension: false })).toEqual(["wave extension"]);
+    expect(failed({ module_build: null })).toEqual(["module build"]);
+    expect(failed({ module_build: { fork_commit: "9".repeat(40), fork_clean: true } })).toEqual(["module build"]);
+    expect(failed({ module_build: { fork_commit: NINJASK, fork_clean: false } })).toEqual(["module build"]);
+    // every artifact names the old pin while the checkout moved to a new one: the ledgers, the seat and the pins check all refuse
+    const moved = failed({ pinned: { showdown: PIN, ninjask: "9".repeat(40) }, git: { ...facts().git, ninjask_gitlink: "9".repeat(40) } });
+    expect(moved).toEqual(expect.arrayContaining(["battle ledger", "probe ledger", "damage-aware admission"]));
+    expect(failed({ pinned: { showdown: "8".repeat(40), ninjask: NINJASK }, git: { ...facts().git, showdown_gitlink: "8".repeat(40) } })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger", "damage-aware admission"]));
+  });
+  it("refuses a missing, provisional, foreign or doctored battle ledger", () => {
+    expect(failed({ battle_form: null })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: null })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: routingFormLines(routingForm(battle(NINJASK, "provisional"))), battle_ledger: admissionLines(battle(NINJASK, "provisional")) })).toEqual(["battle ledger"]);
+    const other = battle("c".repeat(40));
+    expect(checkPreconditions(PLAN, facts({ battle_form: routingFormLines(routingForm(other)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/fork commit cccccccc/);
+    // the full ledger is of the pins but is not the one the form names (a form from another tally)
+    const mismatched = routingFormLines(routingForm(battle(NINJASK, "full", [{ count: 5, entities: ["move:r"] }])));
+    expect(failed({ battle_form: mismatched })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: LEDGER_TEXT.replace('"admitted":true', '"admitted":false') })).toEqual(["battle ledger"]);
+  });
+  it("refuses a missing or foreign probe ledger", () => {
+    expect(failed({ probe_ledger: null })).toEqual(["probe ledger", "damage-aware admission"]);
+    expect(failed({ probe_ledger: `${PROBE}x` })).toEqual(["probe ledger", "damage-aware admission"]);
+  });
+  it("refuses a damage-aware admission that is missing, smoke-sized, differing, at other pins or outside this history", () => {
+    expect(failed({ seat_record: null })).toEqual(["damage-aware admission"]);
+    expect(failed({ seat_record: "{}\n" })).toEqual(["damage-aware admission"]);
+    expect(failed({ seat_record: "not json\n" })).toEqual(["damage-aware admission"]);
+    expect(failed({ seat_record: seat({ decisions: 200, min_decisions: 200, admitted: false }) })).toEqual(["damage-aware admission"]);
+    expect(failed({ seat_record: seat({ choice_differences: 1, admitted: false }) })).toEqual(["damage-aware admission"]);
+    expect(failed({ seat_record: seat({ backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: SEAT_BACKEND, probe_commit: "9".repeat(40) } }) })).toEqual(["damage-aware admission"]);
+    expect(failed({ git: { ...facts().git, seat_backend_is_ancestor: false } })).toEqual(["damage-aware admission"]);
+    expect(failed({ git: { ...facts().git, seat_backend_is_ancestor: null } })).toEqual(["damage-aware admission"]);
+  });
+  it("refuses a busy GPU or machine, a live l1, too many game processes, too little RAM, other work", () => {
+    expect(checkPreconditions(PLAN, facts({ guard: { code: 3, detail: "not idle: 1 process(es) hold the GPU inside WSL" } })).find((c) => c.name === "idle guard")?.detail).toMatch(/exited 3.*GPU/);
+    expect(failed({ l1_pid: null, l1_alive: null })).toEqual(["l1 stopped"]);
+    expect(failed({ l1_alive: true })).toEqual(["l1 stopped"]);
+    expect(failed({ game_processes: 7 })).toEqual(["game processes"]);
+    expect(failed({ game_processes: 6 })).toEqual([]);
+    expect(failed({ mem_available_kib: 3 * 1024 * 1024 - 1 })).toEqual(["free RAM"]);
+    expect(failed({ mem_available_kib: 3 * 1024 * 1024 })).toEqual([]);
+    expect(failed({ other_runs: ["python -m areneon_ml.loop run"] })).toEqual(["no other work"]);
+  });
+  it("refuses a config that is too small, not a config, or turns features on (the baseline is features-off)", () => {
+    expect(failed({ run_config: { generation: { games: 1999 } } })).toEqual(["run config"]);
+    expect(failed({ run_config: null })).toEqual(["run config"]);
+    const on = checkPreconditions(PLAN, facts({ run_config: { generation: { games: 2048 }, model: { encoder: { options: { candidate_features: { feature_set: "probe-outcome/1" } } } } } })).find((c) => c.name === "run config");
+    expect(on).toMatchObject({ ok: false, detail: expect.stringContaining("features-off") });
+    expect(failed({ run_config: { generation: { games: 2048 }, model: { encoder: { options: { opponent_sheet: {} } } } } })).toEqual(["run config"]);
+  });
+  it("takes the audit mode full by default, sampled with a stride, and refuses off", () => {
+    expect(checkPreconditions(PLAN, facts({ audit_mode: "sampled:50" })).find((c) => c.name === "audit mode")?.detail).toContain("sampled:50");
+    expect(checkPreconditions(PLAN, facts()).find((c) => c.name === "audit mode")?.detail).toContain("full");
+    expect(failed({ audit_mode: "off" })).toEqual(["audit mode"]);
+  });
+  it("lists every failure, not just the first", () => {
+    expect(failed({ l1_alive: true, game_processes: 9, mem_available_kib: 0 })).toEqual(["l1 stopped", "game processes", "free RAM"]);
+  });
+});
+
+const SAMPLE = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
+interface RunOver { valid?: boolean; mode?: "idle" | "non-idle"; games?: number; decisions?: number; commit?: string; gpuRate?: number | null; voidReasons?: string[]; arm?: string; pool?: string }
+const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: number, over: RunOver = {}): ThroughputRecord => ({
+  ...SAMPLE,
+  run_id: `${arm}-${point}-r${n}`,
+  valid: over.valid ?? true,
+  void_reasons: (over.voidReasons ?? []) as ThroughputRecord["void_reasons"],
+  code: { ...SAMPLE.code, commit: over.commit ?? SAMPLE.code.commit },
+  conditions: { ...SAMPLE.conditions, mode: over.mode ?? "idle" },
+  report: {
+    ...SAMPLE.report,
+    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [{ name: arm === "showdown" ? "game_processes" : "native_threads", value: point }] },
+    plan: { ...SAMPLE.report.plan, pool_hash: over.pool ?? SAMPLE.report.plan.pool_hash },
+    counts: { ...SAMPLE.report.counts, games: over.games ?? 2048, decisions: over.decisions ?? 79_000 },
+  },
+  rates: { ...SAMPLE.rates, decisions_per_core_hour: rate, decisions_per_gpu_hour: over.gpuRate === undefined ? null : over.gpuRate },
+});
+/** The whole window: baseline at 4 and 6 processes, native at each thread count, three repeats each. */
+const window = (nativeRate: (threads: number) => number, baseline: (gp: number) => number = () => 20_000): ThroughputRecord[] => [
+  ...PLAN.game_processes.flatMap((gp) => [1, 2, 3].map((n) => run("showdown", gp, baseline(gp) + n, n))),
+  ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, nativeRate(t) + n, n, { gpuRate: 7_000_000 + n }))),
+];
+
+describe("evaluateWindow", () => {
+  it("is a go at or above the floor, against the faster baseline, and reports the target", () => {
+    const verdict = evaluateWindow(PLAN, window((t) => t * 50_000, (gp) => (gp === 6 ? 20_000 : 19_000)));
+    // the best point is 8 threads at a median of 400,002 over the 6-process baseline median of 20,002
+    expect(verdict).toMatchObject({ status: "go", reasons: [], ratio_permille: 19_998, floor_permille: 10_000 });
+    expect(verdict.best_native).toMatchObject({ value: 8, runs: 3, rate_median: 400_002, gpu_rate_median: 7_000_002 });
+    expect(verdict.reference).toMatchObject({ value: 6, rate_median: 20_002 });
+    expect(verdict.ratio_by_baseline_permille).toEqual([{ game_processes: 4, ratio_permille: 21_050 }, { game_processes: 6, ratio_permille: 19_998 }]);
+    const text = renderVerdict(verdict, PLAN);
+    expect(text).toContain("**GO**");
+    expect(text).toContain("20.00x");
+    expect(text).not.toContain("target met");
+    expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("(target met)");
+  });
+  it("is exactly a go at the floor and a no-go one below it", () => {
+    const at = evaluateWindow(PLAN, [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 200_020, n)))]);
+    expect(at).toMatchObject({ status: "go", ratio_permille: 10_000 });
+    const below = evaluateWindow(PLAN, [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 200_018, n)))]);
+    expect(below).toMatchObject({ status: "no-go", ratio_permille: 9999 });
+    expect(renderVerdict(below, PLAN)).toContain("**NO-GO**");
+  });
+  it("is void, with a reason per run, when any run is void, non-idle, undersized, stray, or not comparable", () => {
+    const base = window((t) => t * 50_000);
+    const swap = (index: number, record: ThroughputRecord): ThroughputRecord[] => base.map((r, i) => (i === index ? record : r));
+    const voided = evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { valid: false, voidReasons: ["memory_run"] })));
+    expect(voided.status).toBe("void");
+    expect(voided.reasons).toEqual(["showdown-4-r1: void (memory_run)"]);
+    expect(renderVerdict(voided, PLAN)).toContain("**WINDOW VOID**");
+    expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { mode: "non-idle" }))).reasons[0]).toMatch(/non-idle mode, never a gate figure/);
+    expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { games: 100 }))).reasons[0]).toMatch(/100 games.*below the protocol's 2000/);
+    expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { decisions: 10 }))).reasons[0]).toMatch(/below the protocol/);
+    expect(evaluateWindow(PLAN, [...base, run("native-wave", 1, 1, 9, { arm: "native-loop" })]).reasons).toEqual(["native-wave-1-r9: arm native-loop is not part of the M-C window"]);
+    expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { commit: "c".repeat(40) }))).reasons).toEqual(["the runs differ in commit: not comparable"]);
+    expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { pool: "d".repeat(64) }))).reasons).toEqual(["the runs differ in pool_hash: not comparable"]);
+  });
+  it("is incomplete while a point has fewer valid runs than the repeats, and with no records", () => {
+    const short = window((t) => t * 50_000).filter((r) => r.run_id !== "native-wave-8-r3");
+    const verdict = evaluateWindow(PLAN, short);
+    expect(verdict).toMatchObject({ status: "incomplete", reasons: ["native-wave native_threads 8: 2 valid runs of 3"] });
+    expect(renderVerdict(verdict, PLAN)).toContain("**INCOMPLETE**");
+    expect(evaluateWindow(PLAN, []).reasons).toHaveLength(PLAN.game_processes.length + PLAN.native_threads.length);
+    expect(evaluateWindow(PLAN, []).status).toBe("incomplete");
+  });
+  it("gives no ratio for a baseline that measured nothing, and shows n/a rates", () => {
+    const zero = evaluateWindow(PLAN, [...PLAN.game_processes.flatMap((gp) => [1, 2, 3].map((n) => run("showdown", gp, 0, n))), ...window((t) => t * 50_000).filter((r) => r.report.arm.id === "native-wave")]);
+    expect(zero.ratio_permille).toBeNull();
+    expect(zero.status).toBe("no-go");
+    expect(renderVerdict(zero, PLAN)).toContain("n/a");
+    expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("7,000,002");
+    expect(renderVerdict(evaluateWindow(PLAN, []), PLAN)).toContain("| 1 | 0 | n/a | n/a |");
+  });
+});
