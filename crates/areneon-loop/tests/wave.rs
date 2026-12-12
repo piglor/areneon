@@ -898,7 +898,7 @@ fn a_random_legal_seat_plays_different_choices_than_the_actor_rule() {
             let mut e = (**e).clone();
             e.seats = e.seats.map(|s| match s {
                 SeatKind::Scripted(_) => SeatKind::Scripted(Scripted::ActorRule),
-                p => p,
+                SeatKind::Policy => SeatKind::Policy,
             });
             Arc::new(e)
         })
