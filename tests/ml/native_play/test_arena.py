@@ -279,8 +279,8 @@ class StubBinding:
 
 
 def test_rust_host_port_converts_the_binding_shapes() -> None:
-    base = ("battle", 16, 1, 0, 3, 3, 0, 5)
-    stub = StubBinding([(*base, 7, 4, False), ("preview", 384, 2, 1, 1, 3, 3, None)])
+    base = ("battle", 16, 1, 0, 3, 3, 0)
+    stub = StubBinding([(*base, (5, 7, 4, False)), ("preview", 384, 2, 1, 1, 3, 3, None)])
     port = RustHostPort(stub)
     assert port.advance(0) is True
     assert port.advance(1) is False
@@ -308,4 +308,6 @@ def test_rust_host_port_converts_the_binding_shapes() -> None:
 def test_row_tuple_of_another_shape_is_refused() -> None:
     with pytest.raises(BindingShapeError):
         row_info(("battle", 16, 1, 0, 3, 3, 0))
-    assert row_info(("preview", 16, 1, 1, 3, 3, 0, 2, 1, 1, True)).preview is True
+    with pytest.raises(BindingShapeError):
+        row_info(("battle", 16, 1, 0, 3, 3, 0, (1, 2, 3)))
+    assert row_info(("preview", 16, 1, 1, 3, 3, 0, (2, 1, 1, True))).preview is True
