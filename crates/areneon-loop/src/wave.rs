@@ -257,7 +257,7 @@ struct Game {
 
 /// The damage-aware seat's pick for a request: the seat reads its own channel and the request's legal set, nothing else.
 fn damage_choice<E: Engine>(
-    engine: &E,
+    engine: &mut E,
     slot: Slot,
     seat: Player,
     request: &Request,
@@ -543,7 +543,7 @@ impl<E: Engine> Half<E> {
                     }
                     SeatKind::DamageAware => {
                         let (chosen, index) =
-                            damage_choice(&self.engine, slot, seat, &request, game)?;
+                            damage_choice(&mut self.engine, slot, seat, &request, game)?;
                         notes.push((request.request_seq, chosen));
                         picks.push((slot, seat, index));
                         self.stats.scripted_decisions += 1;
