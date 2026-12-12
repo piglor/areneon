@@ -15,8 +15,8 @@ use std::path::Path;
 
 use areneon_observe_core::encoder::features::{self, MAX_FOE_PRIORITIES, MAX_THREATS, Reason};
 use areneon_observe_core::encoder::{
-    self, BadConfig, Candidate, Chart, Config, Encoder, Fail, FeatureSet, Input, Layout,
-    MAX_CANDIDATES, MAX_ROWS, Out, Request, SLOTS,
+    self, BadConfig, Candidate, Chart, Config, Encoder, Fail, FeatureSet, FeatureSetId, Input,
+    Layout, MAX_CANDIDATES, MAX_ROWS, Out, Request, SLOTS,
 };
 use areneon_observe_core::history::{self, HistoryData};
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
@@ -288,7 +288,10 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
             mon_cat.push(json!([name, kind]));
         }
     }
-    if options.candidate_features.is_some() {
+    let named = options.candidate_features.map(|found| found.id);
+    let arrays = named.is_some_and(FeatureSetId::reads_arrays);
+    let outcomes = named.is_some_and(FeatureSetId::reads_outcomes);
+    if arrays {
         for loc in 1..=SLOTS {
             mon_cat.push(json!([format!("speed_{loc}"), "speed_relation"]));
         }
@@ -438,35 +441,43 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
         for loc in 1..=SLOTS {
             cand_cat.push(json!([format!("feature_kind_{loc}"), "feature_kind"]));
         }
-        cand_cat.push(json!(["own_priority_kind", "probe_kind"]));
-        for loc in 1..=SLOTS {
-            cand_cat.push(json!([format!("speed_mega_{loc}"), "speed_relation"]));
+        if arrays {
+            cand_cat.push(json!(["own_priority_kind", "probe_kind"]));
+            for loc in 1..=SLOTS {
+                cand_cat.push(json!([format!("speed_mega_{loc}"), "speed_relation"]));
+            }
         }
-        for loc in 1..=SLOTS {
-            cand_cat.push(json!([format!("outcome_kind_{loc}"), "outcome_kind"]));
-            cand_cat.push(json!([format!("outcome_pre_{loc}"), "outcome_pre"]));
-        }
-        for branch in 0..features::MAX_BRANCHES {
-            cand_cat.push(json!([
-                format!("outcome_branch_kind_{branch}"),
-                "outcome_branch_kind"
-            ]));
-            cand_cat.push(json!([format!("outcome_branch_move_{branch}"), "move"]));
+        if outcomes {
+            for loc in 1..=SLOTS {
+                cand_cat.push(json!([format!("outcome_kind_{loc}"), "outcome_kind"]));
+                cand_cat.push(json!([format!("outcome_pre_{loc}"), "outcome_pre"]));
+            }
+            for branch in 0..features::MAX_BRANCHES {
+                cand_cat.push(json!([
+                    format!("outcome_branch_kind_{branch}"),
+                    "outcome_branch_kind"
+                ]));
+                cand_cat.push(json!([format!("outcome_branch_move_{branch}"), "move"]));
+            }
         }
         for loc in 1..=SLOTS {
             for number in DAMAGE_NUMBERS {
                 cand_num.push(format!("feature_{number}_{loc}"));
             }
         }
-        cand_num.push("own_priority".to_owned());
-        for loc in 1..=SLOTS {
-            for number in ["mean", "min", "known"] {
-                cand_num.push(format!("outcome_{number}_{loc}"));
-            }
+        if arrays {
+            cand_num.push("own_priority".to_owned());
         }
-        for branch in 0..features::MAX_BRANCHES {
-            for number in ["success", "assumed"] {
-                cand_num.push(format!("outcome_branch_{number}_{branch}"));
+        if outcomes {
+            for loc in 1..=SLOTS {
+                for number in ["mean", "min", "known"] {
+                    cand_num.push(format!("outcome_{number}_{loc}"));
+                }
+            }
+            for branch in 0..features::MAX_BRANCHES {
+                for number in ["success", "assumed"] {
+                    cand_num.push(format!("outcome_branch_{number}_{branch}"));
+                }
             }
         }
     }
@@ -496,6 +507,9 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
     if !cand_num.is_empty() {
         // Absent without the option, so the layout bytes of every other set stay.
         set(&mut out, "cand_num", json!(cand_num));
+    }
+    if arrays {
+        // The rows of the threats and the foe priorities: only the sets with the four arrays have them.
         set(
             &mut out,
             "thr_cat",
@@ -541,22 +555,29 @@ fn reason_name(reason: Reason) -> &'static str {
         .unwrap_or("")
 }
 
-/// The words of `probe-outcome/1` the `encoder_version` hashes (`features` of the reference's constants).
-fn feature_constants() -> Value {
-    let damage = [
+/// The words of the feature set the `encoder_version` hashes (`features` of the reference's constants): the damage
+/// rows' kinds and numbers for every set, the arrays' kinds with `/2`, and with `probe-outcome/1` the extra reason
+/// `history_unknown` in every kind and the outcomes' own words.
+fn feature_constants(id: FeatureSetId) -> Value {
+    let outcome = id.reads_outcomes();
+    let damage: Vec<Reason> = [
         Reason::QueryKind,
         Reason::RandomEffect,
         Reason::ScenarioRuleTable,
-        Reason::HistoryUnknown,
-    ];
-    let all = [
+    ]
+    .into_iter()
+    .chain(outcome.then_some(Reason::HistoryUnknown))
+    .collect();
+    let all: Vec<Reason> = [
         Reason::QueryKind,
         Reason::RandomEffect,
         Reason::ScenarioRuleTable,
         Reason::Unqueueable,
         Reason::FractionalPriority,
-        Reason::HistoryUnknown,
-    ];
+    ]
+    .into_iter()
+    .chain(outcome.then_some(Reason::HistoryUnknown))
+    .collect();
     let mut speed: Vec<String> = ["own_first", "tie", "foe_first"]
         .iter()
         .map(|s| (*s).to_owned())
@@ -565,53 +586,68 @@ fn feature_constants() -> Value {
         all.iter()
             .map(|r| format!("unsupported:{}", reason_name(*r))),
     );
-    let mut branch: Vec<String> = ["passes", "fails", "chance"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    branch.extend(
-        damage
-            .iter()
-            .map(|r| format!("unsupported:{}", reason_name(*r))),
-    );
-    json!({
+    let mut constants = json!({
         "reserved": encoder::RESERVED,
         "kinds": kinds(&damage),
         "numbers": DAMAGE_NUMBERS,
         "ppm": 1_000_000,
         "ohko_rolls": 16,
         "foe_locations": SLOTS,
-        "arrays": {
+    });
+    if id.reads_arrays() {
+        let mut arrays = json!({
             "probe_kinds": kinds(&all),
             "speed_kinds": speed,
             "priority_scale": features::PRIORITY_SCALE,
-            "outcomes": {
-                "kinds": kinds(&damage),
-                "preconditions": ["passes", "fails", "chance"],
-                "branch_kinds": branch,
-                "max_branches": features::MAX_BRANCHES,
-                "pooled": ["mean", "min", "known"],
-                "branch_numbers": ["success", "assumed"],
-                "pooling": "over the computed branches of the part: mean and minimum of success_ppm / ppm and a known flag; precondition passes when all computed branches pass, fails when all fail, else chance, none without a computed branch; kind computed when every branch is, else the first unsupported reason; the foe is the part's target location, else the lowest living foe",
-            },
-        },
-    })
+        });
+        if outcome {
+            let mut branch: Vec<String> = ["passes", "fails", "chance"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            branch.extend(
+                damage
+                    .iter()
+                    .map(|r| format!("unsupported:{}", reason_name(*r))),
+            );
+            set(
+                &mut arrays,
+                "outcomes",
+                json!({
+                    "kinds": kinds(&damage),
+                    "preconditions": ["passes", "fails", "chance"],
+                    "branch_kinds": branch,
+                    "max_branches": features::MAX_BRANCHES,
+                    "pooled": ["mean", "min", "known"],
+                    "branch_numbers": ["success", "assumed"],
+                    "pooling": "over the computed branches of the part: mean and minimum of success_ppm / ppm and a known flag; precondition passes when all computed branches pass, fails when all fail, else chance, none without a computed branch; kind computed when every branch is, else the first unsupported reason; the foe is the part's target location, else the lowest living foe",
+                }),
+            );
+        }
+        set(&mut constants, "arrays", arrays);
+    }
+    constants
 }
 
-/// The `candidate_features` of a query with no candidates under `set`: no rows and every array empty (what a channel
-/// job of the gate carries when the encoder reads a feature set).
+/// The `candidate_features` of a query with no candidates under `set`: no rows and every array the set carries empty
+/// (what a channel job of the gate carries when the encoder reads a feature set): the rows alone under
+/// `probe-damage/1`, with the four arrays under `/2`, and the outcomes under `probe-outcome/1`.
 #[must_use]
-pub fn empty_features(set: &FeatureSet) -> Value {
-    json!({
-        "feature_set": set.id.name(),
-        "feature_set_hash": std::str::from_utf8(&set.hash).unwrap_or(""),
+pub fn empty_features(named: &FeatureSet) -> Value {
+    let mut out = json!({
+        "feature_set": named.id.name(),
+        "feature_set_hash": std::str::from_utf8(&named.hash).unwrap_or(""),
         "rows": [],
-        "threats": [],
-        "speeds": [],
-        "own_priorities": [],
-        "foe_priorities": [],
-        "outcomes": [],
-    })
+    });
+    if named.id.reads_arrays() {
+        for name in ["threats", "speeds", "own_priorities", "foe_priorities"] {
+            set(&mut out, name, json!([]));
+        }
+    }
+    if named.id.reads_outcomes() {
+        set(&mut out, "outcomes", json!([]));
+    }
+    out
 }
 
 /// `value[key] = item` of a JSON object.
@@ -743,8 +779,8 @@ pub fn encoder_version(
         });
         set(&mut constants, "history_facts", facts);
     }
-    if options.candidate_features.is_some() {
-        set(&mut constants, "features", feature_constants());
+    if let Some(named) = &options.candidate_features {
+        set(&mut constants, "features", feature_constants(named.id));
     }
     let body = json!({
         "encoder_format": ENCODER_FORMAT,
@@ -1339,57 +1375,60 @@ impl<'a> Session<'a> {
             ("pending", vec![n], Data::F32(pending_data)),
             ("team_tok", vec![n, picks], Data::I64(team_tok_data)),
         ];
-        if config.options.candidate_features.is_some() {
-            // The tensors only a feature set has: the slots' numbers and the threat and foe priority rows.
+        if let Some(named) = &config.options.candidate_features {
+            // The tensors only a feature set has: the slots' numbers and, for the sets with the four arrays, the
+            // threat and foe priority rows.
             let (threats, foes) = (shape.threats, shape.foes);
             let cand_num = layout.cand_num;
-            found.extend([
-                (
-                    "cand_num",
-                    vec![n, SLOTS, cand_num],
-                    Data::F32(buffers.cand_num.get(..n * SLOTS * cand_num).unwrap_or(&[])),
-                ),
-                (
-                    "thr_idx",
-                    vec![threats, 3],
-                    Data::I64(buffers.thr_idx.get(..threats * 3).unwrap_or(&[])),
-                ),
-                (
-                    "thr_cat",
-                    vec![threats, layout.thr_cat],
-                    Data::I64(
-                        buffers
-                            .thr_cat
-                            .get(..threats * layout.thr_cat)
-                            .unwrap_or(&[]),
+            found.push((
+                "cand_num",
+                vec![n, SLOTS, cand_num],
+                Data::F32(buffers.cand_num.get(..n * SLOTS * cand_num).unwrap_or(&[])),
+            ));
+            if named.id.reads_arrays() {
+                found.extend([
+                    (
+                        "thr_idx",
+                        vec![threats, 3],
+                        Data::I64(buffers.thr_idx.get(..threats * 3).unwrap_or(&[])),
                     ),
-                ),
-                (
-                    "thr_num",
-                    vec![threats, layout.thr_num],
-                    Data::F32(
-                        buffers
-                            .thr_num
-                            .get(..threats * layout.thr_num)
-                            .unwrap_or(&[]),
+                    (
+                        "thr_cat",
+                        vec![threats, layout.thr_cat],
+                        Data::I64(
+                            buffers
+                                .thr_cat
+                                .get(..threats * layout.thr_cat)
+                                .unwrap_or(&[]),
+                        ),
                     ),
-                ),
-                (
-                    "foe_idx",
-                    vec![foes, 1],
-                    Data::I64(buffers.foe_idx.get(..foes).unwrap_or(&[])),
-                ),
-                (
-                    "foe_cat",
-                    vec![foes, layout.foe_cat],
-                    Data::I64(buffers.foe_cat.get(..foes * layout.foe_cat).unwrap_or(&[])),
-                ),
-                (
-                    "foe_num",
-                    vec![foes, layout.foe_num],
-                    Data::F32(buffers.foe_num.get(..foes * layout.foe_num).unwrap_or(&[])),
-                ),
-            ]);
+                    (
+                        "thr_num",
+                        vec![threats, layout.thr_num],
+                        Data::F32(
+                            buffers
+                                .thr_num
+                                .get(..threats * layout.thr_num)
+                                .unwrap_or(&[]),
+                        ),
+                    ),
+                    (
+                        "foe_idx",
+                        vec![foes, 1],
+                        Data::I64(buffers.foe_idx.get(..foes).unwrap_or(&[])),
+                    ),
+                    (
+                        "foe_cat",
+                        vec![foes, layout.foe_cat],
+                        Data::I64(buffers.foe_cat.get(..foes * layout.foe_cat).unwrap_or(&[])),
+                    ),
+                    (
+                        "foe_num",
+                        vec![foes, layout.foe_num],
+                        Data::F32(buffers.foe_num.get(..foes * layout.foe_num).unwrap_or(&[])),
+                    ),
+                ]);
+            }
         }
         let mut tensors = Map::new();
         for (name, dims, data) in &found {

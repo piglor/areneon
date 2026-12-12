@@ -21,7 +21,8 @@ Option sets are another module's subset (``scripts/native_encoder_options.py``):
 reads the option-less configuration, and a ``Mode`` reads each query as ``value_only`` and adds the
 whole-query digest to a record.
 
-Under the ``candidate_features`` option (``probe-outcome/1``, step A6) the query's
+Under the ``candidate_features`` option (``probe-outcome/1``, step A6; ``probe-damage/1`` and
+``/2``, step A5b) the query's
 ``candidate_features`` must have the closed shape of the contract (``feature_shape_ok``: every field
 and no other, each of its type and range, every array within its bound, no ``probe-damage/3``
 array); any other shape is the crash refusal ``CRASH``, checked after the lines are fed and before
@@ -52,6 +53,7 @@ from areneon_ml.model.encoder import (
     EncoderConfig,
     EncodingError,
 )
+from areneon_ml.model.features import array_names
 from areneon_ml.model.gamedata import GameDataError
 from areneon_ml.model.options import feature_set
 from areneon_ml.model.query_digest import query_digest
@@ -222,13 +224,15 @@ def feature_shape_ok(features: Any) -> bool:  # noqa: PLR0911
 
 def empty_features(options: Any) -> dict[str, Any]:
     """The ``candidate_features`` of a query that has no candidates, under an encoder with the
-    option: no rows and every array empty."""
+    option: no rows and every array the set carries empty (``probe-damage/1``: the rows alone;
+    ``/2``: and the four arrays; ``probe-outcome/1``: and the outcomes)."""
     named = feature_set(options)
     assert named is not None
     return {
         "feature_set": named.feature_set,
         "feature_set_hash": named.feature_set_hash,
-        **{name: [] for name in FEATURE_ARRAYS},
+        "rows": [],
+        **{name: [] for name in array_names(named.feature_set)},
     }
 
 

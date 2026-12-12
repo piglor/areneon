@@ -3,17 +3,17 @@ states them.
 
 The native encoder reads the option-less configuration and, since steps A3c and A3d, the options
 ``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``, and since
-step A6 ``candidate_features`` with ``probe-outcome/1``. Every other option set is refused when the
+step A6 ``candidate_features`` with ``probe-outcome/1`` and, since step A5b, with ``probe-damage/1``
+and ``/2``. Every other option set is refused when the
 encoder is built, never when a query is read, with a
 ``BadConfig`` record ``{"class", "message"}`` that Rust and this module give the same. The reasons:
 
 * ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
   set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
   belief's threats); none is ported;
-* every other option (``exact_volatiles``, ``candidate_features`` with ``probe-damage/1`` or
-  ``/2``) changes the layout, and its columns arrive in a later slice: it is refused as not ported
-  yet. The first refused option by name
-  decides the message; a ported option never refuses.
+* every other option (``exact_volatiles``) changes the layout, and its columns arrive in a later
+  slice: it is refused as not ported yet. The first refused option by name decides the message; a
+  ported option never refuses.
 
 A value that does not parse is the reference's own ``OptionError`` (``ml/areneon_ml/model/
 options.py``), with its message. Where that message prints a Python ``repr`` of a JSON value that is
@@ -45,6 +45,8 @@ BELIEF_REFUSED = (
 NOT_SERVED = "feature set probe-damage/3 is not served natively"
 # The options whose columns the native encoder writes (steps A3c and A3d).
 PORTED = ("candidate_matchup", "candidate_target", "history_facts", "recent_history")
+# The feature sets ``candidate_features`` may name (steps A5b and A6).
+PORTED_FEATURE_SETS = ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
 OUTSIDE = "an option value outside the native subset"
 INT_LIMIT = 2**63
 PRINTABLE = frozenset(map(chr, range(0x20, 0x7F)))
@@ -82,6 +84,16 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
         },
     ),
     (
+        "lineage-combination-damage-2",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "history_facts": True,
+            "recent_history": True,
+            **_features("probe-damage/2"),
+        },
+    ),
+    (
         "candidate_matchup+candidate_target",
         {"candidate_matchup": True, "candidate_target": True},
     ),
@@ -111,7 +123,7 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
     ),
     (
         "a-refused-before-a-ported-by-name",
-        {**_features("probe-damage/1"), "candidate_matchup": True},
+        {**_features("probe-damage/3"), "candidate_matchup": True},
     ),
     (
         "a-ported-before-a-refused-by-name",
@@ -212,7 +224,7 @@ def native_refusal(options: Options) -> str | None:
                 return BELIEF_REFUSED
             if named.feature_set == "probe-damage/3":
                 return NOT_SERVED
-            if named.feature_set == "probe-outcome/1":
+            if named.feature_set in PORTED_FEATURE_SETS:
                 continue
         if name in PORTED:
             continue
