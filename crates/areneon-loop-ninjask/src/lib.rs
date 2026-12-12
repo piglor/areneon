@@ -192,7 +192,7 @@ impl NinjaskEngine {
             // The channel's numbering, wait requests included: a seat that waited for the other's forced switch
             // was sent a request the loop never showed it.
             let lines = self.batch.channel(*slot, seat.index(), 0).map_err(err)?;
-            let requests = lines.iter().filter(|l| l.starts_with("|request|")).count();
+            let requests = lines.iter().filter(|l| is_request_line(l)).count();
             let seq = u32::try_from(requests).map_err(|_| err("too many requests in a channel"))?;
             self.seen[*slot][seat.index()] = seq;
             out.push(Request {
@@ -340,4 +340,11 @@ impl Engine for IndexedEngine {
     fn channel(&mut self, _slot: Slot, _seat: Player) -> Result<Channel, EngineError> {
         Ok(Channel::default())
     }
+}
+
+/// Whether a channel line is a request line: its first protocol field is `request`. The line comes from the
+/// engine; nothing here formats one (the producer rule forbids a typed protocol line).
+fn is_request_line(line: &str) -> bool {
+    let mut fields = line.splitn(3, '|');
+    fields.next() == Some("") && fields.next() == Some("request") && fields.next().is_some()
 }
