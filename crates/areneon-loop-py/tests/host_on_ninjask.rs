@@ -38,6 +38,7 @@ fn setup(inputs: &common::Inputs, games: u32, record: &str) -> Setup {
         argmax: true,
         truncation_min_ppm: None,
         buckets: None,
+        encoder: None,
     }
 }
 

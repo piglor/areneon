@@ -93,10 +93,11 @@ native-loop-py:
 	mkdir -p $(LOOP_PY_OUT)/python
 	cp $(LOOP_PY_OUT)/target/release/libareneon_loop_py.so $(LOOP_PY_OUT)/python/areneon_loop_py.abi3.so
 
-# Two synthetic teams of the committed fixtures, packed by the pinned Showdown's own `Teams.pack` (`make showdown` first).
+# Two synthetic teams of the committed fixtures, packed by the pinned Showdown's own `Teams.pack` (`teams.txt`) and as its
+# set JSON (`team-sets.json`, the encoder's input) (`make showdown` first).
 native-loop-py-teams:
 	mkdir -p $(LOOP_PY_OUT)
-	node -e 'const {Teams}=require("./vendor/pokemon-showdown/dist/sim");const fs=require("fs");const d="fixtures/teams/gen9championsvgc2026regmc/";fs.writeFileSync(process.argv[1],["legal-synthetic.txt","legal-opponent.txt"].map((f)=>Teams.pack(Teams.import(fs.readFileSync(d+f,"utf8")))).join("\n")+"\n")' $(LOOP_PY_OUT)/teams.txt
+	node -e 'const {Teams}=require("./vendor/pokemon-showdown/dist/sim");const fs=require("fs");const d="fixtures/teams/gen9championsvgc2026regmc/";const t=["legal-synthetic.txt","legal-opponent.txt"].map((f)=>Teams.import(fs.readFileSync(d+f,"utf8")));fs.writeFileSync(process.argv[1],t.map((s)=>Teams.pack(s)).join("\n")+"\n");fs.writeFileSync(process.argv[2],JSON.stringify(t))' $(LOOP_PY_OUT)/teams.txt $(LOOP_PY_OUT)/team-sets.json
 
 native-loop-py-smoke:
 	PYTHONPATH=$(LOOP_PY_OUT)/python python3 crates/areneon-loop-py/smoke/smoke.py $(NINJASK_OUT)/data/format/gen9championsvgc2026regmc.json $(LOOP_PY_OUT)/teams.txt
