@@ -754,7 +754,7 @@ mod tests {
     fn an_encoder_config_is_the_known_keys_within_the_limits() {
         let config = encoder_config(CONFIG).unwrap();
         assert_eq!((config.max_moves, config.max_team), (4, 6));
-        let options = CONFIG.replace("}", r#","options":{"candidate_matchup":true}}"#);
+        let options = CONFIG.replace('}', r#","options":{"candidate_matchup":true}}"#);
         assert!(encoder_config(&options).unwrap().options.candidate_matchup);
         let bad = |text: &str| match encoder_config(text) {
             Err(SetupError::Encoder(why)) => why,
@@ -763,19 +763,19 @@ mod tests {
         assert_eq!(bad("{"), "config is not JSON");
         assert_eq!(bad("[]"), "config is an object");
         assert_eq!(
-            bad(&CONFIG.replace("}", r#","extra":1}"#)),
+            bad(&CONFIG.replace('}', r#","extra":1}"#)),
             "config holds an unknown key"
         );
         assert!(bad(&CONFIG.replace("\"max_moves\":4,", "")).contains("max_moves"));
         assert!(bad(&CONFIG.replace("\"stat_scale\":500.0,", "")).contains("stat_scale"));
         assert!(bad(&CONFIG.replace("\"max_moves\":4", "\"max_moves\":0")).contains("limits"));
-        let unknown = CONFIG.replace("}", r#","options":{"nope":true}}"#);
+        let unknown = CONFIG.replace('}', r#","options":{"nope":true}}"#);
         assert!(bad(&unknown).contains("unknown encoder option"));
     }
 
     #[test]
     fn the_row_encoder_takes_the_pools_sets_and_refuses_the_rest() {
-        let sets = r#"[[],[]]"#;
+        let sets = r"[[],[]]";
         let encoder = row_encoder(&spec(CONFIG, sets), Regime::Closed, 2).unwrap();
         assert_eq!(encoder.candidate_budget(), 100);
         assert!(encoder.team(1).unwrap().is_empty());
@@ -789,7 +789,7 @@ mod tests {
         );
         let hash = "0".repeat(64);
         let features = CONFIG.replace(
-            "}",
+            '}',
             &format!(
                 r#","options":{{"candidate_features":{{"feature_set":"probe-outcome/1","feature_set_hash":"{hash}"}}}}}}"#
             ),

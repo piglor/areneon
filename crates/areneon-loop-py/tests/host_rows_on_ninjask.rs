@@ -9,9 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use areneon_loop::engine::{
-    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
-};
+use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
 use areneon_loop::host::{Host, run_with_policy};
 use areneon_loop::plan::PlanEntry;
 use areneon_loop::policy::{DEFAULT_BUCKETS, NULL_DIGEST, NullPolicy};
