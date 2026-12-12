@@ -79,13 +79,8 @@ describe("runWaveLauncher: the cases that void the run", () => {
   const voided = async (env: Record<string, string>, message: string): Promise<void> => {
     const dir = tempDir();
     withConfig(dir);
-    for (const [name, value] of Object.entries(env)) process.env[name] = value;
-    try {
-      await expect(runWaveLauncher(argv(dir), io())).rejects.toThrow(message);
-      await expect(runWaveLauncher(argv(dir), io())).rejects.toBeInstanceOf(WaveLauncherError);
-    } finally {
-      for (const name of Object.keys(env)) Reflect.deleteProperty(process.env, name);
-    }
+    await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toThrow(message);
+    await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toBeInstanceOf(WaveLauncherError);
     expect(existsSync(join(dir, "report.json"))).toBe(false);
   };
 
@@ -94,6 +89,11 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await voided({ FAKE_NO_WAVE: "1" }, "wave block");
     await voided({ FAKE_NO_STAGES: "1" }, "stages");
     await voided({ FAKE_ATTEMPTS: "2" }, "first attempt");
+    await voided({ FAKE_DIVERGENCES: "1" }, "shadow check");
+    await voided({ FAKE_BAD_STAGE: "1" }, "engine_ns");
+    await voided({ FAKE_NO_LEAGUE: "1" }, "league-run.json");
+    await voided({ FAKE_HASH: "x" }, "run config hash");
+    await voided({ FAKE_EXIT: "3" }, "exited with code 3");
   });
 
   it("refuses a missing or malformed wave host command, a bad thread count and a play that fails, as usage or void errors", async () => {
@@ -105,5 +105,33 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await expect(runWaveLauncher(argv(dir, ["--wave-host-command", "not json"]), io())).rejects.toThrow("JSON list");
     await expect(runWaveLauncher(argv(dir, ["--native-threads", "0"]), io())).rejects.toBeInstanceOf(UsageError);
     await expect(runWaveLauncher(argv(dir, ["--play-script", "/no/such/script.ts"]), io())).rejects.toBeInstanceOf(WaveLauncherError);
+  });
+});
+
+describe("runWaveLauncher: the inputs", () => {
+  it("asks the Python package for the policy ids when they are not given, and refuses what it cannot use", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    const flags = argv(dir);
+    flags.splice(flags.indexOf("--policy-id"), 4);
+    const run: WaveLauncherIo["run"] = (_command, args) => (args.includes("areneon_ml.loop.play_ids") ? JSON.stringify({ policy_id: POLICY, encoder_version: "enc1:abc" }) : JSON.stringify({ state: args[args.indexOf("--state-out") + 1] }));
+    await runWaveLauncher(flags, { ...io(), run });
+    expect(existsSync(join(dir, "report.json"))).toBe(true);
+    await expect(runWaveLauncher(argv(dir, ["--bogus"]), io())).rejects.toBeInstanceOf(UsageError);
+    await expect(runWaveLauncher(argv(dir).filter((a) => a !== "--native-wave"), io())).rejects.toThrow("--native-wave");
+    await expect(runWaveLauncher(argv(dir, ["--config", join(dir, "absent.json")]), io())).rejects.toThrow("--config");
+    await expect(runWaveLauncher(argv(dir, ["--wave-host-command", "[]"]), io())).rejects.toThrow("JSON list");
+    await expect(runWaveLauncher(argv(dir, ["--node", "/no/such/node"]), io())).rejects.toThrow("cannot start");
+    await expect(runWaveLauncher(argv(dir, ["--run-dir", ""]), io())).rejects.toThrow("--run-dir is required");
+  });
+
+  it("reports no phases for a play that printed no profile, names one thread in the singular, and passes the writers and a pool through", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ team_dataset: { path: "/data/pool-v1/", dataset_hash: "7".repeat(64) } }));
+    await runWaveLauncher(argv(dir, ["--native-threads", "1", "--writers", "2"]), { ...io(), env: { FAKE_NO_PROFILE: "1" } });
+    const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
+    expect(report.phases).toEqual([]);
+    expect(report.arm.label).toContain("1 native thread");
+    expect(report.plan).toMatchObject({ pool_id: "pool-v1", pool_hash: "7".repeat(64) });
   });
 });
