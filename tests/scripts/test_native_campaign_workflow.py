@@ -113,6 +113,8 @@ def test_the_plan_accepts_a_pair_identity() -> None:
         pair(extra="x"),
         pair(lineage_id="/home/someone/run"),
         pair(lineage_id="C:\\runs\\one"),
+        pair(lineage_id="../run"),
+        pair(features_hash="~/f"),
         pair(checkpoints={"preview": HASH, "battle": HASH, "path": "x"}),
         pair(play={"temperature_ppm": 1, "weights": "x"}),
         pair(mode="argmax"),

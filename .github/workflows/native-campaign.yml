@@ -126,7 +126,8 @@ jobs:
             battle)
               (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
               [[ -n "$PAIR" ]] || { echo "battle needs the pair's identity (pair_identity)" >&2; exit 1; }
-              echo "$PAIR" | jq -e '(.mode == "sample") and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$"))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
+              # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is a path (absolute, relative, home, drive or backslash).
+              echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$"))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
               # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
               for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done ;;
             probe | kernel)
@@ -135,6 +136,9 @@ jobs:
           esac
           g=$GROUPS_IN
           (( g <= ${#ids[@]} )) || g=${#ids[@]}
+          # A group runs its shards as parallel processes on one runner (memory): at most 3 each.
+          per=$(( (${#ids[@]} + g - 1) / g ))
+          (( per <= 3 )) || { echo "refused: $per shards per job exceeds 3 (${#ids[@]} shards over $g jobs); raise groups (up to 10)" >&2; exit 1; }
           matrix=$(for ((j = 0; j < g; j++)); do
             list=""
             for ((i = j; i < ${#ids[@]}; i += g)); do list="$list ${ids[$i]}"; done
@@ -368,6 +372,8 @@ jobs:
             exit 1
           fi
       # Zero differences is the bar: a battle line with a difference, or an unplayable one, stops the run, naming the battle id and seed.
+      # An unplayable battle stops it too (the coordinator decides what to do with one): the Revival Blessing case is fixed at this
+      # pin, so an unplayable battle here is unexpected.
       - name: no battle of this group differs
         if: ${{ inputs.campaign == 'battle' }}
         run: |
@@ -387,13 +393,15 @@ jobs:
             console.log(`${lines} battles, ${bad} with a difference or unplayable`);
             if (bad > 0) process.exit(1);
           '
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Also when the run failed: a difference keeps its evidence.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.campaign }}-shards-${{ matrix.group }}
           path: shards
           overwrite: true
           retention-days: 30
-          if-no-files-found: error
+          if-no-files-found: ignore
       - if: always()
         run: |
           mkdir -p logs-tail
@@ -484,6 +492,7 @@ jobs:
           out="$RUNNER_TEMP/dataset"
           mkdir -p "$out"
           tar -xzf "$dl/train-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
           echo "dir=$out/train-v1" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -497,11 +506,16 @@ jobs:
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(find shards -type f | wc -l)" -eq "$S"
-          list=$(for ((k = 0; k < S; k++)); do test -s "shards/shard-$k.jsonl"; printf 'shards/shard-%s.jsonl,' "$k"; done)
-          list="${list%,}"
+          [[ "$(find shards -type f | wc -l)" -eq "$S" ]] || { echo "the shard count is not $S" >&2; exit 1; }
+          list=""
+          for ((k = 0; k < S; k++)); do
+            [[ -s "shards/shard-$k.jsonl" ]] || { echo "shard $k is missing or empty" >&2; exit 1; }
+            list="$list,shards/shard-$k.jsonl"
+          done
+          list="${list#,}"
           mkdir -p out
           if [[ "$CAMPAIGN" == probe ]]; then
             export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
@@ -522,6 +536,17 @@ jobs:
           overwrite: true
           retention-days: 30
           if-no-files-found: error
+      # The ledger scripts exit 0 and only revoke or leave entities unadmitted: the bar (zero fresh differences, zero count mismatches,
+      # nothing revoked) is checked here, after the evidence is uploaded.
+      - name: the fresh corpus has no difference
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '(.fresh.differences == 0) and (.fresh.count_mismatches == 0) and (.revoked == 0)' out/report.json > /dev/null || {
+            jq -c '{differences: .fresh.differences, count_mismatches: .fresh.count_mismatches, revoked: .revoked}' out/report.json >&2
+            echo "the fresh corpus differs, or an entity is revoked (report.json in the ledger artifact)" >&2
+            exit 1
+          }
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
