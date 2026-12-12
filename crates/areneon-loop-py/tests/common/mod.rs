@@ -10,6 +10,9 @@ pub const FORMAT: &str = "gen9championsvgc2026regmc";
 pub struct Inputs {
     pub dex_path: String,
     pub teams: Vec<String>,
+    /// The teams of the pool as Showdown set JSON (an array of teams, each an array of sets), the file
+    /// `team-sets.json` beside the packed teams (`make native-loop-py-teams` writes both).
+    pub team_sets: String,
 }
 
 pub fn inputs() -> Option<Inputs> {
@@ -17,7 +20,9 @@ pub fn inputs() -> Option<Inputs> {
     let found = (|| {
         let data = PathBuf::from(std::env::var("ARENEON_NINJASK_DATA").ok()?);
         let dex = data.join("format").join(format!("{FORMAT}.json"));
-        let teams = fs::read_to_string(std::env::var("ARENEON_LOOP_TEAMS").ok()?).ok()?;
+        let teams_path = PathBuf::from(std::env::var("ARENEON_LOOP_TEAMS").ok()?);
+        let teams = fs::read_to_string(&teams_path).ok()?;
+        let team_sets = fs::read_to_string(teams_path.with_file_name("team-sets.json")).ok()?;
         let teams: Vec<String> = teams
             .lines()
             .filter(|l| !l.is_empty())
@@ -26,6 +31,7 @@ pub fn inputs() -> Option<Inputs> {
         dex.is_file().then(|| Inputs {
             dex_path: dex.to_string_lossy().into_owned(),
             teams,
+            team_sets,
         })
     })();
     assert!(
