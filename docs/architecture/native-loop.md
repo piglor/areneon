@@ -108,7 +108,7 @@ until the encoder crate lands (slice 2). `python` (feature `python`) is the thin
 `Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None)`,
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count and
 offset; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
-buffer, one address for the host's life, which Python registers once and fills in place), `apply`, `take_records` (JCS JSON
+buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
 text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
 validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
 raises `ValueError` with a message that states the rule, never a path or a team.
