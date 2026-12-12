@@ -1,0 +1,3283 @@
+{
+ "data_class": "synthetic",
+ "below": [
+  {
+   "n": 1,
+   "state": 0,
+   "value": 0,
+   "next": 1831565813
+  },
+  {
+   "n": 1,
+   "state": 1,
+   "value": 0,
+   "next": 1831565814
+  },
+  {
+   "n": 1,
+   "state": 2,
+   "value": 0,
+   "next": 1831565815
+  },
+  {
+   "n": 1,
+   "state": 42,
+   "value": 0,
+   "next": 1831565855
+  },
+  {
+   "n": 1,
+   "state": 1000,
+   "value": 0,
+   "next": 1831566813
+  },
+  {
+   "n": 1,
+   "state": 123456789,
+   "value": 0,
+   "next": 1955022602
+  },
+  {
+   "n": 1,
+   "state": 1831565813,
+   "value": 0,
+   "next": 3663131626
+  },
+  {
+   "n": 1,
+   "state": 2147483647,
+   "value": 0,
+   "next": 3979049460
+  },
+  {
+   "n": 1,
+   "state": 2147483648,
+   "value": 0,
+   "next": 3979049461
+  },
+  {
+   "n": 1,
+   "state": 3735928559,
+   "value": 0,
+   "next": 1272527076
+  },
+  {
+   "n": 1,
+   "state": 4294967294,
+   "value": 0,
+   "next": 1831565811
+  },
+  {
+   "n": 1,
+   "state": 4294967295,
+   "value": 0,
+   "next": 1831565812
+  },
+  {
+   "n": 2,
+   "state": 0,
+   "value": 0,
+   "next": 1831565813
+  },
+  {
+   "n": 2,
+   "state": 1,
+   "value": 1,
+   "next": 1831565814
+  },
+  {
+   "n": 2,
+   "state": 2,
+   "value": 1,
+   "next": 1831565815
+  },
+  {
+   "n": 2,
+   "state": 42,
+   "value": 0,
+   "next": 1831565855
+  },
+  {
+   "n": 2,
+   "state": 1000,
+   "value": 1,
+   "next": 1831566813
+  },
+  {
+   "n": 2,
+   "state": 123456789,
+   "value": 0,
+   "next": 1955022602
+  },
+  {
+   "n": 2,
+   "state": 1831565813,
+   "value": 1,
+   "next": 3663131626
+  },
+  {
+   "n": 2,
+   "state": 2147483647,
+   "value": 1,
+   "next": 3979049460
+  },
+  {
+   "n": 2,
+   "state": 2147483648,
+   "value": 0,
+   "next": 3979049461
+  },
+  {
+   "n": 2,
+   "state": 3735928559,
+   "value": 0,
+   "next": 1272527076
+  },
+  {
+   "n": 2,
+   "state": 4294967294,
+   "value": 0,
+   "next": 1831565811
+  },
+  {
+   "n": 2,
+   "state": 4294967295,
+   "value": 1,
+   "next": 1831565812
+  },
+  {
+   "n": 3,
+   "state": 0,
+   "value": 2,
+   "next": 1831565813
+  },
+  {
+   "n": 3,
+   "state": 1,
+   "value": 1,
+   "next": 1831565814
+  },
+  {
+   "n": 3,
+   "state": 2,
+   "value": 2,
+   "next": 1831565815
+  },
+  {
+   "n": 3,
+   "state": 42,
+   "value": 0,
+   "next": 1831565855
+  },
+  {
+   "n": 3,
+   "state": 1000,
+   "value": 0,
+   "next": 1831566813
+  },
+  {
+   "n": 3,
+   "state": 123456789,
+   "value": 2,
+   "next": 1955022602
+  },
+  {
+   "n": 3,
+   "state": 1831565813,
+   "value": 1,
+   "next": 3663131626
+  },
+  {
+   "n": 3,
+   "state": 2147483647,
+   "value": 1,
+   "next": 3979049460
+  },
+  {
+   "n": 3,
+   "state": 2147483648,
+   "value": 0,
+   "next": 3979049461
+  },
+  {
+   "n": 3,
+   "state": 3735928559,
+   "value": 1,
+   "next": 1272527076
+  },
+  {
+   "n": 3,
+   "state": 4294967294,
+   "value": 1,
+   "next": 1831565811
+  },
+  {
+   "n": 3,
+   "state": 4294967295,
+   "value": 2,
+   "next": 1831565812
+  },
+  {
+   "n": 5,
+   "state": 0,
+   "value": 3,
+   "next": 1831565813
+  },
+  {
+   "n": 5,
+   "state": 1,
+   "value": 2,
+   "next": 1831565814
+  },
+  {
+   "n": 5,
+   "state": 2,
+   "value": 3,
+   "next": 1831565815
+  },
+  {
+   "n": 5,
+   "state": 42,
+   "value": 1,
+   "next": 1831565855
+  },
+  {
+   "n": 5,
+   "state": 1000,
+   "value": 4,
+   "next": 1831566813
+  },
+  {
+   "n": 5,
+   "state": 123456789,
+   "value": 4,
+   "next": 1955022602
+  },
+  {
+   "n": 5,
+   "state": 1831565813,
+   "value": 2,
+   "next": 3663131626
+  },
+  {
+   "n": 5,
+   "state": 2147483647,
+   "value": 2,
+   "next": 3979049460
+  },
+  {
+   "n": 5,
+   "state": 2147483648,
+   "value": 3,
+   "next": 3979049461
+  },
+  {
+   "n": 5,
+   "state": 3735928559,
+   "value": 1,
+   "next": 1272527076
+  },
+  {
+   "n": 5,
+   "state": 4294967294,
+   "value": 2,
+   "next": 1831565811
+  },
+  {
+   "n": 5,
+   "state": 4294967295,
+   "value": 1,
+   "next": 1831565812
+  },
+  {
+   "n": 6,
+   "state": 0,
+   "value": 2,
+   "next": 1831565813
+  },
+  {
+   "n": 6,
+   "state": 1,
+   "value": 1,
+   "next": 1831565814
+  },
+  {
+   "n": 6,
+   "state": 2,
+   "value": 5,
+   "next": 1831565815
+  },
+  {
+   "n": 6,
+   "state": 42,
+   "value": 0,
+   "next": 1831565855
+  },
+  {
+   "n": 6,
+   "state": 1000,
+   "value": 3,
+   "next": 1831566813
+  },
+  {
+   "n": 6,
+   "state": 123456789,
+   "value": 2,
+   "next": 1955022602
+  },
+  {
+   "n": 6,
+   "state": 1831565813,
+   "value": 1,
+   "next": 3663131626
+  },
+  {
+   "n": 6,
+   "state": 2147483647,
+   "value": 1,
+   "next": 3979049460
+  },
+  {
+   "n": 6,
+   "state": 2147483648,
+   "value": 0,
+   "next": 3979049461
+  },
+  {
+   "n": 6,
+   "state": 3735928559,
+   "value": 4,
+   "next": 1272527076
+  },
+  {
+   "n": 6,
+   "state": 4294967294,
+   "value": 4,
+   "next": 1831565811
+  },
+  {
+   "n": 6,
+   "state": 4294967295,
+   "value": 5,
+   "next": 1831565812
+  },
+  {
+   "n": 16,
+   "state": 0,
+   "value": 2,
+   "next": 1831565813
+  },
+  {
+   "n": 16,
+   "state": 1,
+   "value": 3,
+   "next": 1831565814
+  },
+  {
+   "n": 16,
+   "state": 2,
+   "value": 1,
+   "next": 1831565815
+  },
+  {
+   "n": 16,
+   "state": 42,
+   "value": 12,
+   "next": 1831565855
+  },
+  {
+   "n": 16,
+   "state": 1000,
+   "value": 7,
+   "next": 1831566813
+  },
+  {
+   "n": 16,
+   "state": 123456789,
+   "value": 14,
+   "next": 1955022602
+  },
+  {
+   "n": 16,
+   "state": 1831565813,
+   "value": 7,
+   "next": 3663131626
+  },
+  {
+   "n": 16,
+   "state": 2147483647,
+   "value": 1,
+   "next": 3979049460
+  },
+  {
+   "n": 16,
+   "state": 2147483648,
+   "value": 12,
+   "next": 3979049461
+  },
+  {
+   "n": 16,
+   "state": 3735928559,
+   "value": 10,
+   "next": 1272527076
+  },
+  {
+   "n": 16,
+   "state": 4294967294,
+   "value": 12,
+   "next": 1831565811
+  },
+  {
+   "n": 16,
+   "state": 4294967295,
+   "value": 3,
+   "next": 1831565812
+  },
+  {
+   "n": 100,
+   "state": 0,
+   "value": 38,
+   "next": 1831565813
+  },
+  {
+   "n": 100,
+   "state": 1,
+   "value": 67,
+   "next": 1831565814
+  },
+  {
+   "n": 100,
+   "state": 2,
+   "value": 93,
+   "next": 1831565815
+  },
+  {
+   "n": 100,
+   "state": 42,
+   "value": 56,
+   "next": 1831565855
+  },
+  {
+   "n": 100,
+   "state": 1000,
+   "value": 19,
+   "next": 1831566813
+  },
+  {
+   "n": 100,
+   "state": 123456789,
+   "value": 14,
+   "next": 1955022602
+  },
+  {
+   "n": 100,
+   "state": 1831565813,
+   "value": 47,
+   "next": 3663131626
+  },
+  {
+   "n": 100,
+   "state": 2147483647,
+   "value": 57,
+   "next": 3979049460
+  },
+  {
+   "n": 100,
+   "state": 2147483648,
+   "value": 88,
+   "next": 3979049461
+  },
+  {
+   "n": 100,
+   "state": 3735928559,
+   "value": 6,
+   "next": 1272527076
+  },
+  {
+   "n": 100,
+   "state": 4294967294,
+   "value": 32,
+   "next": 1831565811
+  },
+  {
+   "n": 100,
+   "state": 4294967295,
+   "value": 11,
+   "next": 1831565812
+  },
+  {
+   "n": 384,
+   "state": 0,
+   "value": 98,
+   "next": 1831565813
+  },
+  {
+   "n": 384,
+   "state": 1,
+   "value": 115,
+   "next": 1831565814
+  },
+  {
+   "n": 384,
+   "state": 2,
+   "value": 305,
+   "next": 1831565815
+  },
+  {
+   "n": 384,
+   "state": 42,
+   "value": 252,
+   "next": 1831565855
+  },
+  {
+   "n": 384,
+   "state": 1000,
+   "value": 183,
+   "next": 1831566813
+  },
+  {
+   "n": 384,
+   "state": 123456789,
+   "value": 254,
+   "next": 1955022602
+  },
+  {
+   "n": 384,
+   "state": 1831565813,
+   "value": 55,
+   "next": 3663131626
+  },
+  {
+   "n": 384,
+   "state": 2147483647,
+   "value": 337,
+   "next": 3979049460
+  },
+  {
+   "n": 384,
+   "state": 2147483648,
+   "value": 252,
+   "next": 3979049461
+  },
+  {
+   "n": 384,
+   "state": 3735928559,
+   "value": 346,
+   "next": 1272527076
+  },
+  {
+   "n": 384,
+   "state": 4294967294,
+   "value": 364,
+   "next": 1831565811
+  },
+  {
+   "n": 384,
+   "state": 4294967295,
+   "value": 83,
+   "next": 1831565812
+  },
+  {
+   "n": 3000000000,
+   "state": 0,
+   "value": 1144304738,
+   "next": 1831565813
+  },
+  {
+   "n": 3000000000,
+   "state": 1,
+   "value": 2693262067,
+   "next": 1831565814
+  },
+  {
+   "n": 3000000000,
+   "state": 2,
+   "value": 1395857638,
+   "next": 3663131628
+  },
+  {
+   "n": 3000000000,
+   "state": 42,
+   "value": 2581720956,
+   "next": 1831565855
+  },
+  {
+   "n": 3000000000,
+   "state": 1000,
+   "value": 2970039059,
+   "next": 1199731143
+  },
+  {
+   "n": 3000000000,
+   "state": 123456789,
+   "value": 1107202814,
+   "next": 1955022602
+  },
+  {
+   "n": 3000000000,
+   "state": 1831565813,
+   "value": 1416247,
+   "next": 3663131626
+  },
+  {
+   "n": 3000000000,
+   "state": 2147483647,
+   "value": 1842962257,
+   "next": 3979049460
+  },
+  {
+   "n": 3000000000,
+   "state": 2147483648,
+   "value": 1924613307,
+   "next": 1515647978
+  },
+  {
+   "n": 3000000000,
+   "state": 3735928559,
+   "value": 1147597007,
+   "next": 3104092889
+  },
+  {
+   "n": 3000000000,
+   "state": 4294967294,
+   "value": 677713132,
+   "next": 1831565811
+  },
+  {
+   "n": 3000000000,
+   "state": 4294967295,
+   "value": 813802916,
+   "next": 3663131625
+  },
+  {
+   "n": 4294967295,
+   "state": 0,
+   "value": 1144304738,
+   "next": 1831565813
+  },
+  {
+   "n": 4294967295,
+   "state": 1,
+   "value": 2693262067,
+   "next": 1831565814
+  },
+  {
+   "n": 4294967295,
+   "state": 2,
+   "value": 3153583793,
+   "next": 1831565815
+  },
+  {
+   "n": 4294967295,
+   "state": 42,
+   "value": 2581720956,
+   "next": 1831565855
+  },
+  {
+   "n": 4294967295,
+   "state": 1000,
+   "value": 3415336119,
+   "next": 1831566813
+  },
+  {
+   "n": 4294967295,
+   "state": 123456789,
+   "value": 1107202814,
+   "next": 1955022602
+  },
+  {
+   "n": 4294967295,
+   "state": 1831565813,
+   "value": 1416247,
+   "next": 3663131626
+  },
+  {
+   "n": 4294967295,
+   "state": 2147483647,
+   "value": 1842962257,
+   "next": 3979049460
+  },
+  {
+   "n": 4294967295,
+   "state": 2147483648,
+   "value": 3524353788,
+   "next": 3979049461
+  },
+  {
+   "n": 4294967295,
+   "state": 3735928559,
+   "value": 4043151706,
+   "next": 1272527076
+  },
+  {
+   "n": 4294967295,
+   "state": 4294967294,
+   "value": 677713132,
+   "next": 1831565811
+  },
+  {
+   "n": 4294967295,
+   "state": 4294967295,
+   "value": 3850105811,
+   "next": 1831565812
+  },
+  {
+   "n": 4294967296,
+   "state": 0,
+   "value": 1144304738,
+   "next": 1831565813
+  },
+  {
+   "n": 4294967296,
+   "state": 1,
+   "value": 2693262067,
+   "next": 1831565814
+  },
+  {
+   "n": 4294967296,
+   "state": 2,
+   "value": 3153583793,
+   "next": 1831565815
+  },
+  {
+   "n": 4294967296,
+   "state": 42,
+   "value": 2581720956,
+   "next": 1831565855
+  },
+  {
+   "n": 4294967296,
+   "state": 1000,
+   "value": 3415336119,
+   "next": 1831566813
+  },
+  {
+   "n": 4294967296,
+   "state": 123456789,
+   "value": 1107202814,
+   "next": 1955022602
+  },
+  {
+   "n": 4294967296,
+   "state": 1831565813,
+   "value": 1416247,
+   "next": 3663131626
+  },
+  {
+   "n": 4294967296,
+   "state": 2147483647,
+   "value": 1842962257,
+   "next": 3979049460
+  },
+  {
+   "n": 4294967296,
+   "state": 2147483648,
+   "value": 3524353788,
+   "next": 3979049461
+  },
+  {
+   "n": 4294967296,
+   "state": 3735928559,
+   "value": 4043151706,
+   "next": 1272527076
+  },
+  {
+   "n": 4294967296,
+   "state": 4294967294,
+   "value": 677713132,
+   "next": 1831565811
+  },
+  {
+   "n": 4294967296,
+   "state": 4294967295,
+   "value": 3850105811,
+   "next": 1831565812
+  }
+ ],
+ "pick": [
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 0,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565813
+    },
+    {
+     "choice": "only",
+     "state": 3663131626
+    },
+    {
+     "choice": "only",
+     "state": 1199730143
+    },
+    {
+     "choice": "only",
+     "state": 3031295956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 1,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565814
+    },
+    {
+     "choice": "only",
+     "state": 3663131627
+    },
+    {
+     "choice": "only",
+     "state": 1199730144
+    },
+    {
+     "choice": "only",
+     "state": 3031295957
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 2,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565815
+    },
+    {
+     "choice": "only",
+     "state": 3663131628
+    },
+    {
+     "choice": "only",
+     "state": 1199730145
+    },
+    {
+     "choice": "only",
+     "state": 3031295958
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 42,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565855
+    },
+    {
+     "choice": "only",
+     "state": 3663131668
+    },
+    {
+     "choice": "only",
+     "state": 1199730185
+    },
+    {
+     "choice": "only",
+     "state": 3031295998
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 1000,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831566813
+    },
+    {
+     "choice": "only",
+     "state": 3663132626
+    },
+    {
+     "choice": "only",
+     "state": 1199731143
+    },
+    {
+     "choice": "only",
+     "state": 3031296956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 123456789,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1955022602
+    },
+    {
+     "choice": "only",
+     "state": 3786588415
+    },
+    {
+     "choice": "only",
+     "state": 1323186932
+    },
+    {
+     "choice": "only",
+     "state": 3154752745
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 1831565813,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 3663131626
+    },
+    {
+     "choice": "only",
+     "state": 1199730143
+    },
+    {
+     "choice": "only",
+     "state": 3031295956
+    },
+    {
+     "choice": "only",
+     "state": 567894473
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 2147483647,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 3979049460
+    },
+    {
+     "choice": "only",
+     "state": 1515647977
+    },
+    {
+     "choice": "only",
+     "state": 3347213790
+    },
+    {
+     "choice": "only",
+     "state": 883812307
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 2147483648,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 3979049461
+    },
+    {
+     "choice": "only",
+     "state": 1515647978
+    },
+    {
+     "choice": "only",
+     "state": 3347213791
+    },
+    {
+     "choice": "only",
+     "state": 883812308
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 3735928559,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1272527076
+    },
+    {
+     "choice": "only",
+     "state": 3104092889
+    },
+    {
+     "choice": "only",
+     "state": 640691406
+    },
+    {
+     "choice": "only",
+     "state": 2472257219
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 4294967294,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565811
+    },
+    {
+     "choice": "only",
+     "state": 3663131624
+    },
+    {
+     "choice": "only",
+     "state": 1199730141
+    },
+    {
+     "choice": "only",
+     "state": 3031295954
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "only",
+     "pending": false
+    }
+   ],
+   "seed": 4294967295,
+   "picks": [
+    {
+     "choice": "only",
+     "state": 1831565812
+    },
+    {
+     "choice": "only",
+     "state": 3663131625
+    },
+    {
+     "choice": "only",
+     "state": 1199730142
+    },
+    {
+     "choice": "only",
+     "state": 3031295955
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 0,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565813
+    },
+    {
+     "choice": "b",
+     "state": 3663131626
+    },
+    {
+     "choice": "b",
+     "state": 1199730143
+    },
+    {
+     "choice": "a",
+     "state": 3031295956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 1,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831565814
+    },
+    {
+     "choice": "a",
+     "state": 3663131627
+    },
+    {
+     "choice": "c",
+     "state": 1199730144
+    },
+    {
+     "choice": "c",
+     "state": 3031295957
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 2,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565815
+    },
+    {
+     "choice": "b",
+     "state": 3663131628
+    },
+    {
+     "choice": "b",
+     "state": 1199730145
+    },
+    {
+     "choice": "c",
+     "state": 3031295958
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 42,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 1831565855
+    },
+    {
+     "choice": "b",
+     "state": 3663131668
+    },
+    {
+     "choice": "a",
+     "state": 1199730185
+    },
+    {
+     "choice": "c",
+     "state": 3031295998
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 1000,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 1831566813
+    },
+    {
+     "choice": "b",
+     "state": 3663132626
+    },
+    {
+     "choice": "c",
+     "state": 1199731143
+    },
+    {
+     "choice": "b",
+     "state": 3031296956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 123456789,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1955022602
+    },
+    {
+     "choice": "b",
+     "state": 3786588415
+    },
+    {
+     "choice": "b",
+     "state": 1323186932
+    },
+    {
+     "choice": "b",
+     "state": 3154752745
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 1831565813,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 3663131626
+    },
+    {
+     "choice": "b",
+     "state": 1199730143
+    },
+    {
+     "choice": "a",
+     "state": 3031295956
+    },
+    {
+     "choice": "a",
+     "state": 567894473
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 2147483647,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 3979049460
+    },
+    {
+     "choice": "b",
+     "state": 1515647977
+    },
+    {
+     "choice": "c",
+     "state": 3347213790
+    },
+    {
+     "choice": "a",
+     "state": 883812307
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 2147483648,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 3979049461
+    },
+    {
+     "choice": "a",
+     "state": 1515647978
+    },
+    {
+     "choice": "c",
+     "state": 3347213791
+    },
+    {
+     "choice": "b",
+     "state": 883812308
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 3735928559,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1272527076
+    },
+    {
+     "choice": "c",
+     "state": 3104092889
+    },
+    {
+     "choice": "b",
+     "state": 640691406
+    },
+    {
+     "choice": "b",
+     "state": 2472257219
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 4294967294,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831565811
+    },
+    {
+     "choice": "c",
+     "state": 3663131624
+    },
+    {
+     "choice": "c",
+     "state": 1199730141
+    },
+    {
+     "choice": "b",
+     "state": 3031295954
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": false
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": false
+    }
+   ],
+   "seed": 4294967295,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565812
+    },
+    {
+     "choice": "c",
+     "state": 3663131625
+    },
+    {
+     "choice": "c",
+     "state": 1199730142
+    },
+    {
+     "choice": "a",
+     "state": 3031295955
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 0,
+   "picks": [
+    {
+     "choice": "e",
+     "state": 1831565813
+    },
+    {
+     "choice": "d",
+     "state": 3663131626
+    },
+    {
+     "choice": "d",
+     "state": 1199730143
+    },
+    {
+     "choice": "b",
+     "state": 3031295956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 1,
+   "picks": [
+    {
+     "choice": "d",
+     "state": 1831565814
+    },
+    {
+     "choice": "b",
+     "state": 3663131627
+    },
+    {
+     "choice": "e",
+     "state": 1199730144
+    },
+    {
+     "choice": "e",
+     "state": 3031295957
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 2,
+   "picks": [
+    {
+     "choice": "e",
+     "state": 1831565815
+    },
+    {
+     "choice": "d",
+     "state": 3663131628
+    },
+    {
+     "choice": "d",
+     "state": 1199730145
+    },
+    {
+     "choice": "e",
+     "state": 3031295958
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 42,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831565855
+    },
+    {
+     "choice": "d",
+     "state": 3663131668
+    },
+    {
+     "choice": "b",
+     "state": 1199730185
+    },
+    {
+     "choice": "e",
+     "state": 3031295998
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 1000,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831566813
+    },
+    {
+     "choice": "d",
+     "state": 3663132626
+    },
+    {
+     "choice": "e",
+     "state": 1199731143
+    },
+    {
+     "choice": "d",
+     "state": 3031296956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 123456789,
+   "picks": [
+    {
+     "choice": "e",
+     "state": 1955022602
+    },
+    {
+     "choice": "d",
+     "state": 3786588415
+    },
+    {
+     "choice": "d",
+     "state": 1323186932
+    },
+    {
+     "choice": "d",
+     "state": 3154752745
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 1831565813,
+   "picks": [
+    {
+     "choice": "d",
+     "state": 3663131626
+    },
+    {
+     "choice": "d",
+     "state": 1199730143
+    },
+    {
+     "choice": "b",
+     "state": 3031295956
+    },
+    {
+     "choice": "b",
+     "state": 567894473
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 2147483647,
+   "picks": [
+    {
+     "choice": "d",
+     "state": 3979049460
+    },
+    {
+     "choice": "d",
+     "state": 1515647977
+    },
+    {
+     "choice": "e",
+     "state": 3347213790
+    },
+    {
+     "choice": "b",
+     "state": 883812307
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 2147483648,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 3979049461
+    },
+    {
+     "choice": "b",
+     "state": 1515647978
+    },
+    {
+     "choice": "e",
+     "state": 3347213791
+    },
+    {
+     "choice": "d",
+     "state": 883812308
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 3735928559,
+   "picks": [
+    {
+     "choice": "d",
+     "state": 1272527076
+    },
+    {
+     "choice": "e",
+     "state": 3104092889
+    },
+    {
+     "choice": "d",
+     "state": 640691406
+    },
+    {
+     "choice": "d",
+     "state": 2472257219
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 4294967294,
+   "picks": [
+    {
+     "choice": "d",
+     "state": 1831565811
+    },
+    {
+     "choice": "e",
+     "state": 3663131624
+    },
+    {
+     "choice": "e",
+     "state": 1199730141
+    },
+    {
+     "choice": "d",
+     "state": 3031295954
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": false
+    },
+    {
+     "choice": "c",
+     "pending": true
+    },
+    {
+     "choice": "d",
+     "pending": false
+    },
+    {
+     "choice": "e",
+     "pending": false
+    }
+   ],
+   "seed": 4294967295,
+   "picks": [
+    {
+     "choice": "e",
+     "state": 1831565812
+    },
+    {
+     "choice": "e",
+     "state": 3663131625
+    },
+    {
+     "choice": "e",
+     "state": 1199730142
+    },
+    {
+     "choice": "b",
+     "state": 3031295955
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 0,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565813
+    },
+    {
+     "choice": "b",
+     "state": 3663131626
+    },
+    {
+     "choice": "b",
+     "state": 1199730143
+    },
+    {
+     "choice": "a",
+     "state": 3031295956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 1,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831565814
+    },
+    {
+     "choice": "a",
+     "state": 3663131627
+    },
+    {
+     "choice": "c",
+     "state": 1199730144
+    },
+    {
+     "choice": "c",
+     "state": 3031295957
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 2,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565815
+    },
+    {
+     "choice": "b",
+     "state": 3663131628
+    },
+    {
+     "choice": "b",
+     "state": 1199730145
+    },
+    {
+     "choice": "c",
+     "state": 3031295958
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 42,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 1831565855
+    },
+    {
+     "choice": "b",
+     "state": 3663131668
+    },
+    {
+     "choice": "a",
+     "state": 1199730185
+    },
+    {
+     "choice": "c",
+     "state": 3031295998
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 1000,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 1831566813
+    },
+    {
+     "choice": "b",
+     "state": 3663132626
+    },
+    {
+     "choice": "c",
+     "state": 1199731143
+    },
+    {
+     "choice": "b",
+     "state": 3031296956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 123456789,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1955022602
+    },
+    {
+     "choice": "b",
+     "state": 3786588415
+    },
+    {
+     "choice": "b",
+     "state": 1323186932
+    },
+    {
+     "choice": "b",
+     "state": 3154752745
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 1831565813,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 3663131626
+    },
+    {
+     "choice": "b",
+     "state": 1199730143
+    },
+    {
+     "choice": "a",
+     "state": 3031295956
+    },
+    {
+     "choice": "a",
+     "state": 567894473
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 2147483647,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 3979049460
+    },
+    {
+     "choice": "b",
+     "state": 1515647977
+    },
+    {
+     "choice": "c",
+     "state": 3347213790
+    },
+    {
+     "choice": "a",
+     "state": 883812307
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 2147483648,
+   "picks": [
+    {
+     "choice": "a",
+     "state": 3979049461
+    },
+    {
+     "choice": "a",
+     "state": 1515647978
+    },
+    {
+     "choice": "c",
+     "state": 3347213791
+    },
+    {
+     "choice": "b",
+     "state": 883812308
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 3735928559,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1272527076
+    },
+    {
+     "choice": "c",
+     "state": 3104092889
+    },
+    {
+     "choice": "b",
+     "state": 640691406
+    },
+    {
+     "choice": "b",
+     "state": 2472257219
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 4294967294,
+   "picks": [
+    {
+     "choice": "b",
+     "state": 1831565811
+    },
+    {
+     "choice": "c",
+     "state": 3663131624
+    },
+    {
+     "choice": "c",
+     "state": 1199730141
+    },
+    {
+     "choice": "b",
+     "state": 3031295954
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "a",
+     "pending": true
+    },
+    {
+     "choice": "b",
+     "pending": true
+    },
+    {
+     "choice": "c",
+     "pending": true
+    }
+   ],
+   "seed": 4294967295,
+   "picks": [
+    {
+     "choice": "c",
+     "state": 1831565812
+    },
+    {
+     "choice": "c",
+     "state": 3663131625
+    },
+    {
+     "choice": "c",
+     "state": 1199730142
+    },
+    {
+     "choice": "a",
+     "state": 3031295955
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 0,
+   "picks": [
+    {
+     "choice": "m3",
+     "state": 1831565813
+    },
+    {
+     "choice": "m10",
+     "state": 3663131626
+    },
+    {
+     "choice": "m1",
+     "state": 1199730143
+    },
+    {
+     "choice": "m6",
+     "state": 3031295956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 1,
+   "picks": [
+    {
+     "choice": "m5",
+     "state": 1831565814
+    },
+    {
+     "choice": "m2",
+     "state": 3663131627
+    },
+    {
+     "choice": "m5",
+     "state": 1199730144
+    },
+    {
+     "choice": "m7",
+     "state": 3031295957
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 2,
+   "picks": [
+    {
+     "choice": "m2",
+     "state": 1831565815
+    },
+    {
+     "choice": "m9",
+     "state": 3663131628
+    },
+    {
+     "choice": "m5",
+     "state": 1199730145
+    },
+    {
+     "choice": "m1",
+     "state": 3031295958
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 42,
+   "picks": [
+    {
+     "choice": "m6",
+     "state": 1831565855
+    },
+    {
+     "choice": "m3",
+     "state": 3663131668
+    },
+    {
+     "choice": "m1",
+     "state": 1199730185
+    },
+    {
+     "choice": "m7",
+     "state": 3031295998
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 1000,
+   "picks": [
+    {
+     "choice": "m10",
+     "state": 1831566813
+    },
+    {
+     "choice": "m1",
+     "state": 3663132626
+    },
+    {
+     "choice": "m5",
+     "state": 1199731143
+    },
+    {
+     "choice": "m5",
+     "state": 3031296956
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 123456789,
+   "picks": [
+    {
+     "choice": "m9",
+     "state": 1955022602
+    },
+    {
+     "choice": "m10",
+     "state": 3786588415
+    },
+    {
+     "choice": "m3",
+     "state": 1323186932
+    },
+    {
+     "choice": "m1",
+     "state": 3154752745
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 1831565813,
+   "picks": [
+    {
+     "choice": "m10",
+     "state": 3663131626
+    },
+    {
+     "choice": "m1",
+     "state": 1199730143
+    },
+    {
+     "choice": "m6",
+     "state": 3031295956
+    },
+    {
+     "choice": "m6",
+     "state": 567894473
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 2147483647,
+   "picks": [
+    {
+     "choice": "m2",
+     "state": 3979049460
+    },
+    {
+     "choice": "m6",
+     "state": 1515647977
+    },
+    {
+     "choice": "m10",
+     "state": 3347213790
+    },
+    {
+     "choice": "m7",
+     "state": 883812307
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 2147483648,
+   "picks": [
+    {
+     "choice": "m6",
+     "state": 3979049461
+    },
+    {
+     "choice": "m5",
+     "state": 1515647978
+    },
+    {
+     "choice": "m6",
+     "state": 3347213791
+    },
+    {
+     "choice": "m7",
+     "state": 883812308
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 3735928559,
+   "picks": [
+    {
+     "choice": "m3",
+     "state": 1272527076
+    },
+    {
+     "choice": "m10",
+     "state": 3104092889
+    },
+    {
+     "choice": "m9",
+     "state": 640691406
+    },
+    {
+     "choice": "m1",
+     "state": 2472257219
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 4294967294,
+   "picks": [
+    {
+     "choice": "m6",
+     "state": 1831565811
+    },
+    {
+     "choice": "m7",
+     "state": 3663131624
+    },
+    {
+     "choice": "m2",
+     "state": 1199730141
+    },
+    {
+     "choice": "m7",
+     "state": 3031295954
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "choice": "m0",
+     "pending": true
+    },
+    {
+     "choice": "m1",
+     "pending": false
+    },
+    {
+     "choice": "m2",
+     "pending": false
+    },
+    {
+     "choice": "m3",
+     "pending": false
+    },
+    {
+     "choice": "m4",
+     "pending": true
+    },
+    {
+     "choice": "m5",
+     "pending": false
+    },
+    {
+     "choice": "m6",
+     "pending": false
+    },
+    {
+     "choice": "m7",
+     "pending": false
+    },
+    {
+     "choice": "m8",
+     "pending": true
+    },
+    {
+     "choice": "m9",
+     "pending": false
+    },
+    {
+     "choice": "m10",
+     "pending": false
+    }
+   ],
+   "seed": 4294967295,
+   "picks": [
+    {
+     "choice": "m5",
+     "state": 1831565812
+    },
+    {
+     "choice": "m6",
+     "state": 3663131625
+    },
+    {
+     "choice": "m1",
+     "state": 1199730142
+    },
+    {
+     "choice": "m6",
+     "state": 3031295955
+    }
+   ]
+  }
+ ]
+}
