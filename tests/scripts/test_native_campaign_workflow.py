@@ -1,0 +1,199 @@
+"""The native campaign workflow (#1636): the plan bound, pair allow-list and report bar."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+
+ROOT = Path(__file__).resolve().parents[2]
+PATH = ROOT / ".github/workflows/native-campaign.yml"
+needs_tools = pytest.mark.skipif(
+    shutil.which("jq") is None or shutil.which("bash") is None, reason="needs jq and bash"
+)
+
+
+def doc() -> dict[str, Any]:
+    loaded = yaml.safe_load(PATH.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def step(job: str, name_part: str) -> dict[str, Any]:
+    for s in doc()["jobs"][job]["steps"]:
+        if name_part in s.get("name", ""):
+            assert isinstance(s, dict)
+            return s
+    raise AssertionError(name_part)
+
+
+HASH = "a" * 64
+
+
+def pair(**over: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "lineage_id": "lineage-1",
+        "run_config_hash": HASH,
+        "generation": 3,
+        "member": None,
+        "checkpoints": {"preview": HASH, "battle": "b" * 64},
+        "encoder_version": "enc/1",
+        "features_hash": HASH,
+        "play": None,
+        "policy_id": "policy:" + "c" * 64,
+        "mode": "sample",
+    }
+    base.update(over)
+    return base
+
+
+def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    out = Path(tempfile.mkdtemp()) / "github-output"
+    out.write_text("")
+    full = {
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "CAMPAIGN": "probe",
+        "SHARDS": "8",
+        "GROUPS_IN": "6",
+        "COUNT": "1000",
+        "LEDGER_SIZE": "100",
+        "COMMIT": "",
+        "SHA": "0" * 40,
+        "PAIR": "",
+        "GITHUB_OUTPUT": str(out),
+    }
+    full.update(env)
+    script = step("plan", "the shard plan")["run"]
+    return subprocess.run(
+        ["bash", "-c", script], env=full, capture_output=True, text=True, check=False
+    )
+
+
+@needs_tools
+def test_the_plan_refuses_more_than_three_shards_per_job() -> None:
+    result = plan({"SHARDS": "8", "GROUPS_IN": "2"})
+    assert result.returncode != 0
+    assert "raise groups" in result.stderr
+
+
+@needs_tools
+def test_the_plan_accepts_three_shards_per_job() -> None:
+    result = plan({"SHARDS": "8", "GROUPS_IN": "3"})
+    assert result.returncode == 0, result.stderr
+
+
+@needs_tools
+def test_the_plan_bound_counts_the_battle_shards_without_the_pairs() -> None:
+    # 24 shards, 18 scripted: 6 groups of 3 pass, 5 groups of 4 do not.
+    ok = plan({"CAMPAIGN": "battle", "SHARDS": "24", "GROUPS_IN": "6", "PAIR": json.dumps(pair())})
+    assert ok.returncode == 0, ok.stderr
+    bad = plan({"CAMPAIGN": "battle", "SHARDS": "24", "GROUPS_IN": "5", "PAIR": json.dumps(pair())})
+    assert bad.returncode != 0
+    assert "raise groups" in bad.stderr
+
+
+@needs_tools
+def test_the_plan_accepts_a_pair_identity() -> None:
+    result = plan(
+        {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pair(extra="x"),
+        pair(lineage_id="/home/someone/run"),
+        pair(lineage_id="C:\\runs\\one"),
+        pair(lineage_id="../run"),
+        pair(features_hash="~/f"),
+        pair(checkpoints={"preview": HASH, "battle": HASH, "path": "x"}),
+        pair(play={"temperature_ppm": 1, "weights": "x"}),
+        pair(mode="argmax"),
+        {k: v for k, v in pair().items() if k != "policy_id"},
+    ],
+)
+@needs_tools
+def test_the_plan_refuses_a_pair_identity_that_is_not_the_allow_list(bad: dict[str, Any]) -> None:
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(bad)})
+    assert result.returncode != 0
+    assert "not a pair identity" in result.stderr
+
+
+def report_check(report: dict[str, Any], tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "report.json").write_text(json.dumps(report))
+    script = step("ledger", "no difference")["run"]
+    return subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+
+
+def clean() -> dict[str, Any]:
+    return {"fresh": {"differences": 0, "count_mismatches": 0}, "revoked": 0}
+
+
+@needs_tools
+def test_a_clean_report_passes(tmp_path: Path) -> None:
+    assert report_check(clean(), tmp_path).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r["fresh"].update(differences=1),
+        lambda r: r["fresh"].update(count_mismatches=2),
+        lambda r: r.update(revoked=1),
+        lambda r: r.pop("revoked"),
+        lambda r: r["fresh"].pop("differences"),
+    ],
+)
+@needs_tools
+def test_any_fresh_difference_mismatch_revocation_or_missing_field_fails(
+    mutate: Any, tmp_path: Path
+) -> None:
+    report = clean()
+    mutate(report)
+    assert report_check(report, tmp_path).returncode != 0
+
+
+def test_the_report_check_runs_after_the_ledger_artifact_is_uploaded() -> None:
+    steps = doc()["jobs"]["ledger"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    check = names.index(next(n for n in names if "no difference" in n))
+    uploads = [
+        i
+        for i, s in enumerate(steps)
+        if str(s.get("uses", "")).startswith("actions/upload-artifact")
+    ]
+    assert uploads[0] < check
+
+
+def test_the_shard_upload_keeps_the_evidence_of_a_failed_run() -> None:
+    uploads = [
+        s
+        for s in doc()["jobs"]["shard"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/upload-artifact")
+    ]
+    shards = next(s for s in uploads if "-shards-" in s["with"]["name"])
+    assert shards["if"] == "always()"
+
+
+def test_the_ledger_step_aborts_on_an_empty_shard_in_bash() -> None:
+    ledger = step("ledger", "the ledger from the shards")
+    assert ledger["shell"] == "bash"
+    assert re.search(r"\[\[ -s .* \]\] \|\| \{.*exit 1", ledger["run"])
+
+
+def test_every_dataset_download_checks_the_manifest_is_synthetic() -> None:
+    for job in ("shard", "ledger"):
+        data = step(job, "the dataset train-v1")
+        assert 'data_class")" == "synthetic"' in data["run"], job

@@ -96,6 +96,10 @@ def test_the_native_module_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-module.yml" in REF_BUILDERS
 
 
+def test_the_native_campaign_workflow_is_found_as_a_ref_builder() -> None:
+    assert ROOT / ".github/workflows/native-campaign.yml" in REF_BUILDERS
+
+
 def test_the_seat_admission_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-seat-admission.yml" in REF_BUILDERS
 
