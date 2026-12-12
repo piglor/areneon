@@ -922,7 +922,7 @@ fn pool_of(candidates: &[areneon_loop::engine::Candidate]) -> Vec<usize> {
 #[test]
 fn a_refused_pick_draws_again_from_the_carried_state() {
     let mut refusals_checked = 0;
-    for index in 0..120 {
+    for index in 0..120_u32 {
         let seed = index.wrapping_mul(2_654_435_761).wrapping_add(9);
         let actor = Scripted::RandomLegal { seed };
         let e = entry(
