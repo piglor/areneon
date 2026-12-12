@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use areneon_observe::cache::{Key, LegalityCache, LegalityError, Limits, Outcome, Source};
+use areneon_observe::feature_rows;
 use areneon_observe::jcs::canonicalize;
 use areneon_observe::rows_driver::{Exporter, Game, Probe, Query, Reply, RowsEnv, records};
 use serde_json::Value;
@@ -293,6 +294,12 @@ fn the_rows_equal_the_references_on_every_committed_battle() {
     let mut total_records = 0;
     let mut total_queries = 0;
     let mut total_rounds = 0;
+    // The paths the gate must exercise: records that are the reference's refusals, probe refusals the builders turn
+    // into `unsupported` rows, and the records of a request the engine could not enumerate (held to nothing, counted).
+    let mut refused_records = 0;
+    let mut refused_answers = 0;
+    let mut skipped = 0;
+    let mut read = 0;
     for fixture in fixtures(&dir) {
         let got = run(&env, &fixture.file).unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
         let want = expected(&fixture.file);
@@ -309,6 +316,29 @@ fn the_rows_equal_the_references_on_every_committed_battle() {
                 fixture.name, need.0
             );
         }
+        // The encoder consumes these records (step A5b): its reader takes each set's object in the contract's closed
+        // shape, and the object names the set it is under.
+        for (index, jcs) in &got.records {
+            let record: Value = serde_json::from_str(jcs).unwrap();
+            let Some(value) = record.get("value") else {
+                continue;
+            };
+            for set in ["probe-damage/1", "probe-damage/2"] {
+                let parsed = feature_rows::parse(&value[set]).unwrap_or_else(|e| {
+                    panic!(
+                        "{}: line {index}, {set}: the encoder's reader refuses: {e}",
+                        fixture.name
+                    )
+                });
+                assert_eq!(
+                    parsed.features().feature_set,
+                    set,
+                    "{}: line {index}",
+                    fixture.name
+                );
+                read += 1;
+            }
+        }
         let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
         assert_eq!(
             got.used, table,
@@ -324,10 +354,33 @@ fn the_rows_equal_the_references_on_every_committed_battle() {
         total_records += got.records.len();
         total_queries += got.asked;
         total_rounds += got.rounds;
+        refused_records += want
+            .iter()
+            .filter(|(_, jcs)| jcs.contains("\"refusal\""))
+            .count();
+        refused_answers += fixture.file["answers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a.get("refused").is_some())
+            .count();
+        skipped += usize::from(unenumerated(&fixture.file).is_some());
     }
-    assert!(total_records > 0 && total_queries > 0);
     println!(
-        "rows gate: {total_records} records, {total_queries} queries in {total_rounds} rounds"
+        "rows gate: {total_records} records ({refused_records} refusals; {skipped} files end in a request the \
+         engine could not enumerate and are held to the records before it), {total_queries} queries in \
+         {total_rounds} rounds ({refused_answers} of them refused by the probe); the encoder's reader took {read} \
+         feature objects"
+    );
+    assert!(read > 0, "no feature object reached the encoder's reader");
+    assert!(total_records > 0 && total_queries > 0);
+    assert!(
+        refused_records > 0,
+        "no record of the corpora is the reference's refusal: the refusal path is not exercised"
+    );
+    assert!(
+        refused_answers > 0,
+        "no probe answer of the corpora is a refusal: the #1246 rule is not exercised"
     );
 }
 

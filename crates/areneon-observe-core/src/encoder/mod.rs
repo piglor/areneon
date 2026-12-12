@@ -121,12 +121,21 @@ pub const COUNT_SCALE: f64 = 8.0;
 /// The stat names of the `stats` object, in the order of `stat_*` (`STAT_NAMES`).
 pub const STAT_NAMES: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
 
-/// The categories `probe-outcome/1` adds to a candidate slot: the row kind per foe location, the own priority kind
-/// and the Mega variant's speed relation per foe location, then the outcome columns.
-pub const PROBE_CAND_CAT: usize = SLOTS + 1 + SLOTS + features::OUTCOME_CATS;
-/// The numbers `probe-outcome/1` gives a candidate slot: the five damage numbers per foe location, the own priority
-/// and the outcome numbers.
-pub const PROBE_CAND_NUM: usize = features::NUMBERS * SLOTS + 1 + features::OUTCOME_NUMS;
+/// The categories a feature set adds to a candidate slot: the row kind per foe location (`probe-damage/1`), with the
+/// four arrays (`/2`) the own priority kind and the Mega variant's speed relation per foe location, with the outcomes
+/// (`probe-outcome/1`) the outcome columns.
+#[must_use]
+pub fn probe_cand_cat(arrays: bool, outcomes: bool) -> usize {
+    SLOTS + usize::from(arrays) * (1 + SLOTS) + usize::from(outcomes) * features::OUTCOME_CATS
+}
+
+/// The numbers a feature set gives a candidate slot: the five damage numbers per foe location, with the arrays the
+/// own priority, with the outcomes the outcome numbers.
+#[must_use]
+pub fn probe_cand_num(arrays: bool, outcomes: bool) -> usize {
+    features::NUMBERS * SLOTS + usize::from(arrays) + usize::from(outcomes) * features::OUTCOME_NUMS
+}
+
 /// The categories of a threat row: its move and its kind and its foe move's priority kind.
 pub const THREAT_CAT: usize = 3;
 /// The categories of a foe priority row: its move and its kind.
@@ -304,10 +313,10 @@ pub struct Layout {
     pub cand_cat: usize,
     pub cand_num: usize,
     pub cand_tok: usize,
-    /// The rows of the threats (`probe-outcome/1` only): their categories and numbers.
+    /// The rows of the threats (the sets with the four arrays only): their categories and numbers.
     pub thr_cat: usize,
     pub thr_num: usize,
-    /// The rows of the foe priorities (`probe-outcome/1` only).
+    /// The rows of the foe priorities (the sets with the four arrays only).
     pub foe_cat: usize,
     pub foe_num: usize,
 }
@@ -332,12 +341,15 @@ impl Layout {
             (_, found) => found.unwrap_or(0),
         };
         let probe = config.options.candidate_features.is_some();
+        let set = config.options.candidate_features.map(|set| set.id);
+        let arrays = set.is_some_and(FeatureSetId::reads_arrays);
+        let outcomes = set.is_some_and(FeatureSetId::reads_outcomes);
         Ok(Layout {
             mon_cat: MON_CAT_BASE
                 + config.max_moves
                 + usize::from(recent)
                 + if history { HISTORY_MON_CAT } else { 0 }
-                + if probe { SLOTS } else { 0 },
+                + if arrays { SLOTS } else { 0 },
             mon_num: MON_NUM_BASE
                 + config.max_moves
                 + config.volatile_buckets
@@ -366,13 +378,21 @@ impl Layout {
                 } else {
                     0
                 }
-                + if probe { PROBE_CAND_CAT } else { 0 },
-            cand_num: if probe { PROBE_CAND_NUM } else { 0 },
+                + if probe {
+                    probe_cand_cat(arrays, outcomes)
+                } else {
+                    0
+                },
+            cand_num: if probe {
+                probe_cand_num(arrays, outcomes)
+            } else {
+                0
+            },
             cand_tok: CAND_TOK + usize::from(config.options.candidate_target),
-            thr_cat: if probe { THREAT_CAT } else { 0 },
-            thr_num: if probe { features::THREAT_NUMBERS } else { 0 },
-            foe_cat: if probe { FOE_CAT } else { 0 },
-            foe_num: if probe { FOE_NUM } else { 0 },
+            thr_cat: if arrays { THREAT_CAT } else { 0 },
+            thr_num: if arrays { features::THREAT_NUMBERS } else { 0 },
+            foe_cat: if arrays { FOE_CAT } else { 0 },
+            foe_num: if arrays { FOE_NUM } else { 0 },
         })
     }
 }
@@ -686,7 +706,15 @@ impl<'a> Encoder<'a> {
     /// The reference's refusal in its order, or a capacity.
     pub fn encode(&self, input: &Input<'_>, out: &mut Out<'_>) -> Res<Shape> {
         precheck(input)?;
-        if input.value_only && self.config.options.candidate_features.is_some() {
+        // `Layout.value_reads_candidates`: the sets with the four arrays put their rows on the tokens, so a value-only
+        // query is refused; `probe-damage/1` has the rows on the candidates alone, which a value-only query lacks.
+        if input.value_only
+            && self
+                .config
+                .options
+                .candidate_features
+                .is_some_and(|set| set.id.reads_arrays())
+        {
             return refuse(
                 Class::Encoding,
                 format_args!(
@@ -721,7 +749,12 @@ impl<'a> Encoder<'a> {
         }
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let asked = self.request(own, input.request)?;
-        let rows = self.feature_rows(input)?;
+        // A value-only query reads no rows (`probe-damage/1`, the one set that takes it).
+        let rows = if input.value_only {
+            None
+        } else {
+            self.feature_rows(input)?
+        };
         if input.sheet_sent {
             return refuse(
                 Class::Encoding,
@@ -1319,7 +1352,12 @@ impl<'a> Encoder<'a> {
                 }
             }
         }
-        if self.config.options.candidate_features.is_some() {
+        if self
+            .config
+            .options
+            .candidate_features
+            .is_some_and(|set| set.id.reads_arrays())
+        {
             // The speed relation of each own token to each foe location; a foe token and a location with no row hold
             // NONE.
             let first = cat_width - SLOTS;
