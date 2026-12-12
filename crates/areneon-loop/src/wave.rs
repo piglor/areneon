@@ -440,10 +440,7 @@ impl<E: Engine> Half<E> {
                 .iter()
                 .map(|(slot, entry)| Start { slot: *slot, entry })
                 .collect();
-            let t = Instant::now();
-            let started = self.engine.start(&list);
-            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
-            started?;
+            self.timed_start(&list)?;
             for (slot, entry) in starts {
                 let seats = self.open_seats(entry)?;
                 self.games[*slot] = Some(Game {
@@ -473,10 +470,7 @@ impl<E: Engine> Half<E> {
             if pending.is_empty() {
                 break;
             }
-            let t = Instant::now();
-            let requests = self.engine.requests(&pending);
-            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
-            let requests = requests?;
+            let requests = self.timed_requests(&pending)?;
             if requests.len() != pending.len() {
                 return Err(short("requests", pending.len(), requests.len()));
             }
@@ -529,10 +523,7 @@ impl<E: Engine> Half<E> {
             }
             self.finish_ended(picks.iter().map(|p| p.0))?;
         }
-        let t = Instant::now();
-        let built = self.build_rows();
-        self.stats.reducer_encoder_ns = self.stats.reducer_encoder_ns.saturating_add(elapsed_ns(t));
-        built?;
+        self.timed_build_rows()?;
         let live = self.live() as u64;
         self.stats.advances += 1;
         self.stats.live_slots += live;
@@ -544,6 +535,33 @@ impl<E: Engine> Half<E> {
             return Err(AttemptError::Stalled);
         }
         Ok(())
+    }
+
+    /// `engine.start`, timed into `engine_ns`.
+    fn timed_start(&mut self, list: &[Start<'_>]) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let started = self.engine.start(list);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(started?)
+    }
+
+    /// `engine.requests`, timed into `engine_ns`.
+    fn timed_requests(
+        &mut self,
+        pending: &[(Slot, Player)],
+    ) -> Result<Vec<Request>, AttemptError> {
+        let t = Instant::now();
+        let requests = self.engine.requests(pending);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(requests?)
+    }
+
+    /// `build_rows`, timed into `reducer_encoder_ns`.
+    fn timed_build_rows(&mut self) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let built = self.build_rows();
+        self.stats.reducer_encoder_ns = self.stats.reducer_encoder_ns.saturating_add(elapsed_ns(t));
+        built
     }
 
     /// `engine.choose`, timed into `engine_ns`.
