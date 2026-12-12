@@ -31,6 +31,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::damage_seat::GameReport;
 use crate::encode::{RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
 use crate::plan::PlanEntry;
@@ -41,7 +42,7 @@ use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_h
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
-pub const EXPORTS: [&str; 10] = [
+pub const EXPORTS: [&str; 11] = [
     "new",
     "advance",
     "wait",
@@ -52,6 +53,7 @@ pub const EXPORTS: [&str; 10] = [
     "apply",
     "take_records",
     "stats",
+    "seat_reports",
 ];
 
 /// Why a call on the host failed.
@@ -232,6 +234,8 @@ impl<E: Engine> Host<E> {
         if matches!(cfg.record, RecordMode::Full) {
             return Err(HostError::Unbranded);
         }
+        crate::damage_seat::check_plan(cfg.observer.damage_aware().is_some(), &plan)
+            .map_err(|e| HostError::Attempt(e.into()))?;
         let total = slots.min(plan.len());
         let sizes = [total.div_ceil(2), total / 2];
         let widest = cfg
@@ -460,6 +464,13 @@ impl<E: Engine> Host<E> {
     #[must_use]
     pub const fn stats(&self) -> &Stats {
         &self.stats
+    }
+
+    /// The damage-aware seats of the retired half-waves' finished games: their counts, probe routing and shadow check, by plan
+    /// index and seat (ADR-032 L4b).
+    #[must_use]
+    pub fn seat_reports(&self) -> &[GameReport] {
+        &self.stats.damage_aware
     }
 
     fn is_retired(&self, half: usize) -> bool {

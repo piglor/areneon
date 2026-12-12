@@ -14,8 +14,9 @@ otherwise (``RowTuple`` of the MC-2 binding). Any other shape is refused.
 from __future__ import annotations
 
 import ctypes
-from collections.abc import Sequence
-from typing import Any
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any, TypedDict
 
 from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Waited
 
@@ -24,8 +25,83 @@ PLACE_FIELDS = 4
 WAITED_FIELDS = 3
 
 
+SEAT_REPORT_KEYS = frozenset({"plan_index", "seat", "counts", "routing", "shadow"})
+SEAT_COUNT_KEYS = frozenset(
+    {
+        "decisions",
+        "preview_decisions",
+        "scored_decisions",
+        "queries",
+        "probe_runs",
+        "unsupported_queries",
+        "reader_fallbacks",
+        "assumed_set_fallbacks",
+        "epsilon_plays",
+        "probe_refusals",
+    }
+)
+SEAT_ROUTING_KEYS = frozenset({"native", "unadmitted", "abstained"})
+SEAT_SHADOW_KEYS = frozenset({"decisions", "sampled", "equal", "reference_errors", "differences"})
+
+
 class BindingShapeError(DriverError):
     """The binding returned a tuple of another shape than ``core.rs`` documents."""
+
+
+class SeatRouting(TypedDict):
+    """How a seat's routed probe answered: native, not admitted by the ledger, abstained."""
+
+    native: int
+    unadmitted: int
+    abstained: dict[str, int]
+
+
+class SeatReport(TypedDict):
+    """One game's native damage-aware seat (``GameReport::to_json``): integers and words only.
+
+    ``counts`` are the scorer's counts, ``shadow`` the ADR-031 shadow check (differences by number).
+    """
+
+    plan_index: int
+    seat: str
+    counts: dict[str, int]
+    routing: SeatRouting
+    shadow: dict[str, int]
+
+
+def _int_map(value: Any, keys: frozenset[str] | None) -> dict[str, int]:
+    if not isinstance(value, Mapping) or (keys is not None and set(value) != keys):
+        raise BindingShapeError("a seat report holds an object of another shape")
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in value.values()):
+        raise BindingShapeError("a seat report holds a count that is not a non-negative integer")
+    return {str(k): v for k, v in value.items()}
+
+
+def seat_report(text: str) -> SeatReport:
+    """One ``seat_reports`` entry of the binding as a typed report; any other shape is refused."""
+    try:
+        found = json.loads(text)
+    except ValueError as error:
+        raise BindingShapeError("a seat report is not JSON") from error
+    if not isinstance(found, Mapping) or set(found) != SEAT_REPORT_KEYS:
+        raise BindingShapeError("a seat report has an unknown set of fields")
+    routing = found["routing"]
+    if not isinstance(routing, Mapping) or set(routing) != SEAT_ROUTING_KEYS:
+        raise BindingShapeError("a seat report's routing has an unknown set of fields")
+    plan_index, seat = found["plan_index"], found["seat"]
+    if not isinstance(plan_index, int) or isinstance(plan_index, bool) or seat not in ("p1", "p2"):
+        raise BindingShapeError("a seat report names no plan index or seat")
+    return {
+        "plan_index": plan_index,
+        "seat": seat,
+        "counts": _int_map(found["counts"], SEAT_COUNT_KEYS),
+        "routing": {
+            "native": _int_map({"n": routing["native"]}, None)["n"],
+            "unadmitted": _int_map({"n": routing["unadmitted"]}, None)["n"],
+            "abstained": _int_map(routing["abstained"], None),
+        },
+        "shadow": _int_map(found["shadow"], SEAT_SHADOW_KEYS),
+    }
 
 
 def row_info(row: Sequence[Any]) -> RowInfo:
@@ -101,3 +177,7 @@ class RustHostPort:
 
     def stats(self) -> dict[str, int]:
         return dict(self.host.stats())
+
+    def seat_reports(self) -> list[SeatReport]:
+        """The native damage-aware seats of the finished games, once both half-waves retired."""
+        return [seat_report(text) for text in self.host.seat_reports()]

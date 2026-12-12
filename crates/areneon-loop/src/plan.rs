@@ -93,6 +93,9 @@ pub enum SeatKind {
     Policy,
     /// A scripted actor, answered inline.
     Scripted(Scripted),
+    /// The native `damage-aware@v3` seat (ADR-032 L4b, #1588), answered inline from the seat's own channel by the seat the
+    /// run's `Observer::damage_aware` opens. It has no stream state of its own in the plan: the seat is built per game.
+    DamageAware,
 }
 
 /// One game of the generation's plan.

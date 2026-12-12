@@ -137,6 +137,9 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
                 SeatKind::Scripted(actor) => actor
                     .choose(&request.candidates, &mut rng[seat.index()])
                     .unwrap(),
+                SeatKind::DamageAware => {
+                    unreachable!("no plan of this reference seats the damage-aware")
+                }
                 SeatKind::Policy => {
                     decisions.push(DecisionRecord {
                         player: seat,
@@ -270,7 +273,7 @@ fn counts_are_exact() {
             let mine = record.choices.iter().filter(|c| c.player == seat).count() as u64;
             match entry.kind(seat) {
                 SeatKind::Policy => policy += mine,
-                SeatKind::Scripted(_) => scripted += mine,
+                SeatKind::Scripted(_) | SeatKind::DamageAware => scripted += mine,
             }
         }
         refusals += record
@@ -899,6 +902,7 @@ fn a_random_legal_seat_plays_different_choices_than_the_actor_rule() {
             e.seats = e.seats.map(|s| match s {
                 SeatKind::Scripted(_) => SeatKind::Scripted(Scripted::ActorRule),
                 SeatKind::Policy => SeatKind::Policy,
+                SeatKind::DamageAware => SeatKind::DamageAware,
             });
             Arc::new(e)
         })
