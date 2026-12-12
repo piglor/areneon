@@ -57,6 +57,7 @@ fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
                 [a, b],
                 [format!("team-{a}"), format!("team-{b}")],
                 [0, 0],
+                None,
             )
         })
         .collect()

@@ -20,7 +20,13 @@ from areneon_ml.native_play.arena import (
     expected_strides,
 )
 from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Waited
-from areneon_ml.native_play.rust_host import BindingShapeError, RustHostPort, float_view, row_info
+from areneon_ml.native_play.rust_host import (
+    STATS_FIELDS,
+    BindingShapeError,
+    RustHostPort,
+    float_view,
+    row_info,
+)
 
 from tests.ml.model.support import TINY_ENCODER, game
 from tests.ml.native_play.support import pool
@@ -275,7 +281,7 @@ class StubBinding:
         return ["{}"]
 
     def stats(self) -> list[tuple[str, int]]:
-        return [("games_started", 2), ("advances", 5)]
+        return [(name, i) for i, name in enumerate(STATS_FIELDS)]
 
 
 def test_rust_host_port_converts_the_binding_shapes() -> None:
@@ -302,7 +308,7 @@ def test_rust_host_port_converts_the_binding_shapes() -> None:
     port.apply(1)
     assert stub.calls[-1] == ("apply", 1)
     assert port.take_records() == ["{}"]
-    assert port.stats() == {"games_started": 2, "advances": 5}
+    assert port.stats() == dict(zip(STATS_FIELDS, range(len(STATS_FIELDS)), strict=True))
 
 
 def test_row_tuple_of_another_shape_is_refused() -> None:

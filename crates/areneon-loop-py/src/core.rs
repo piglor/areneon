@@ -515,7 +515,14 @@ mod tests {
             teams,
             ["a".to_owned(), "b".to_owned()],
             seats,
+            None,
         )
+    }
+
+    fn row_with_seed(seats: [u8; 2], baseline_seed: Option<u32>) -> PlanRow {
+        let mut entry = row(seats, [0, 1]);
+        entry.7 = baseline_seed;
+        entry
     }
 
     #[test]
@@ -576,6 +583,37 @@ mod tests {
             }
         );
         assert!(err.to_string().contains("seat kind 9"));
+        assert!(err.to_string().contains("0, 1 or 2 expected"));
+    }
+
+    #[test]
+    fn seat_code_two_is_random_legal_from_the_entry_baseline_seed() {
+        let plan = plan_of(vec![row_with_seed([0, 2], Some(77))], 2).unwrap();
+        assert_eq!(plan[0].seats[0], SeatKind::Policy);
+        assert_eq!(
+            plan[0].seats[1],
+            SeatKind::Scripted(Scripted::RandomLegal { seed: 77 })
+        );
+        // both seats random-legal share the entry's seed; a zero seed is a seed
+        let both = plan_of(vec![row_with_seed([2, 2], Some(0))], 2).unwrap();
+        assert_eq!(
+            both[0].seats,
+            [SeatKind::Scripted(Scripted::RandomLegal { seed: 0 }); 2]
+        );
+    }
+
+    #[test]
+    fn a_missing_or_extra_baseline_seed_is_refused() {
+        let missing = plan_of(vec![row_with_seed([0, 2], None)], 2).unwrap_err();
+        assert_eq!(missing, SetupError::BaselineSeed { plan_index: 7 });
+        let extra = plan_of(vec![row_with_seed([0, 1], Some(5))], 2).unwrap_err();
+        assert_eq!(extra, SetupError::BaselineSeed { plan_index: 7 });
+        let policy = plan_of(vec![row_with_seed([0, 0], Some(5))], 2).unwrap_err();
+        assert_eq!(policy, SetupError::BaselineSeed { plan_index: 7 });
+        assert!(missing.to_string().contains("exactly when a seat is 2"));
+        // an unknown code is named before the seed is judged
+        let unknown = plan_of(vec![row_with_seed([0, 9], Some(5))], 2).unwrap_err();
+        assert!(matches!(unknown, SetupError::SeatKind { code: 9, .. }));
     }
 
     fn setup() -> Setup {
@@ -671,8 +709,9 @@ mod tests {
             SetupError::TeamIndex { plan_index: 1 },
             SetupError::SeatKind {
                 plan_index: 1,
-                code: 2,
+                code: 3,
             },
+            SetupError::BaselineSeed { plan_index: 1 },
             SetupError::RecordMode,
             SetupError::Threads,
             SetupError::Buckets,
@@ -733,7 +772,22 @@ mod tests {
         };
         let pairs = stats_pairs(&stats);
         assert_eq!(pairs[0], ("games_started", 4));
-        assert_eq!(pairs.len(), 9);
+        assert_eq!(pairs.len(), 12);
+        let timed = Stats {
+            engine_ns: 11,
+            reducer_encoder_ns: 12,
+            sampler_ns: 13,
+            ..Stats::default()
+        };
+        let named: std::collections::BTreeMap<_, _> = stats_pairs(&timed).into_iter().collect();
+        assert_eq!(
+            [
+                named["engine_ns"],
+                named["reducer_encoder_ns"],
+                named["sampler_ns"]
+            ],
+            [11, 12, 13]
+        );
     }
 
     #[test]
