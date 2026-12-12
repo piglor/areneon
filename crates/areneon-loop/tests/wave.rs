@@ -51,6 +51,32 @@ fn plan(n: u32) -> Vec<Arc<PlanEntry>> {
         .collect()
 }
 
+/// The plan above with random-legal seats too (MC-3): one against the policy, one on each seat of a game, and
+/// a stream seeded from the game's index.
+fn random_plan(n: u32) -> Vec<Arc<PlanEntry>> {
+    let random = |i: u32, k: u32| {
+        SeatKind::Scripted(Scripted::RandomLegal {
+            seed: i.wrapping_mul(2_654_435_761).wrapping_add(k),
+        })
+    };
+    (0..n)
+        .map(|i| {
+            entry(
+                i,
+                match i % 4 {
+                    0 => [SeatKind::Policy, random(i, 1)],
+                    1 => [random(i, 2), SeatKind::Policy],
+                    2 => [random(i, 3), random(i, 4)],
+                    _ => [
+                        SeatKind::Scripted(Scripted::ActorRule),
+                        random(i, 5),
+                    ],
+                },
+            )
+        })
+        .collect()
+}
+
 fn config(sampling: SamplingMode, record: RecordMode) -> Arc<Config> {
     Arc::new(Config {
         policy_id: POLICY_ID.to_owned(),
@@ -89,6 +115,13 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
     let mut engine = FakeEngine::new(1);
     engine.start(&[Start { slot: 0, entry }]).unwrap();
     let (mut choices, mut decisions) = (Vec::new(), Vec::new());
+    // A scripted seat's own stream, carried across its requests (a refusal draws again).
+    let mut rng = [0_u32; 2];
+    for seat in Player::BOTH {
+        if let SeatKind::Scripted(actor) = entry.kind(seat) {
+            rng[seat.index()] = actor.initial_state();
+        }
+    }
     while engine.outcome(0).is_none() {
         // Scripted seats answer before the policy's seats are asked, as the loop's advance does.
         let pending = engine.pending();
@@ -104,7 +137,9 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
         } {
             let request: Request = engine.requests(&[(slot, seat)]).unwrap().remove(0);
             let index = match entry.kind(seat) {
-                SeatKind::Scripted(actor) => actor.choose(&request.candidates).unwrap(),
+                SeatKind::Scripted(actor) => actor
+                    .choose(&request.candidates, &mut rng[seat.index()])
+                    .unwrap(),
                 SeatKind::Policy => {
                     decisions.push(DecisionRecord {
                         player: seat,
@@ -810,4 +845,59 @@ fn a_policy_panic_fails_the_attempt() {
     let cfg = config(SamplingMode::Argmax, RecordMode::Null);
     let err = run(&pool(1), &cfg, &plan(2), 2, FakeEngine::new, &mut Panics).unwrap_err();
     assert!(matches!(err, AttemptError::Policy(_)));
+}
+
+#[test]
+fn a_random_legal_seat_equals_the_sequential_reference() {
+    let plan = random_plan(40);
+    for mode in [
+        SamplingMode::Argmax,
+        SamplingMode::Sample {
+            truncation_min_ppm: None,
+        },
+    ] {
+        let result = play(&plan, 8, 3, &config(mode, RecordMode::Full));
+        let want: Vec<NativeGameRecord> = plan.iter().map(|e| reference_game(e, mode)).collect();
+        assert_eq!(bytes(&result.records), bytes(&want));
+    }
+}
+
+#[test]
+fn random_legal_records_are_byte_identical_for_any_slot_and_thread_count() {
+    let plan = random_plan(37);
+    let cfg = config(
+        SamplingMode::Sample {
+            truncation_min_ppm: None,
+        },
+        RecordMode::Full,
+    );
+    let first = bytes(&play(&plan, 64, 1, &cfg).records);
+    for slots in [1, 3, 16, 37] {
+        for threads in [1, 2, 5] {
+            assert_eq!(
+                bytes(&play(&plan, slots, threads, &cfg).records),
+                first,
+                "G {slots}, {threads} threads"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_random_legal_seat_plays_different_choices_than_the_actor_rule() {
+    // Not a degenerate stream: over the plan the seats differ from the first-candidate rule somewhere.
+    let random = bytes(&play(&random_plan(20), 4, 2, &config(SamplingMode::Argmax, RecordMode::Full)).records);
+    let rule: Vec<_> = random_plan(20)
+        .iter()
+        .map(|e| {
+            let mut e = (**e).clone();
+            e.seats = e.seats.map(|s| match s {
+                SeatKind::Scripted(_) => SeatKind::Scripted(Scripted::ActorRule),
+                p => p,
+            });
+            Arc::new(e)
+        })
+        .collect();
+    let ruled = bytes(&play(&rule, 4, 2, &config(SamplingMode::Argmax, RecordMode::Full)).records);
+    assert_ne!(random, ruled);
 }
