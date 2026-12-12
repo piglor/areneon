@@ -122,6 +122,52 @@ fn seat_code_two_plays_legal_choices_deterministically_from_its_seed() {
     assert_eq!(get("games_finished"), Some(6));
 }
 
+/// The requests of a seat's channel, in order, each as `true` when it is a wait request.
+fn waits_of(record: &serde_json::Value, player: &str) -> Vec<bool> {
+    record["channels"][player]
+        .as_array()
+        .expect("a branded record carries channels")
+        .iter()
+        .filter_map(|line| line.as_str()?.strip_prefix("|request|"))
+        .map(|body| {
+            let request: serde_json::Value = serde_json::from_str(body).expect("a request is JSON");
+            request["wait"] == true
+        })
+        .collect()
+}
+
+#[test]
+fn a_recorded_request_seq_is_the_channels_numbering_after_a_wait_request() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let (records, _) = play_random(&inputs, 12, 31);
+    let mut waited = 0;
+    for text in &records {
+        let record: serde_json::Value = serde_json::from_str(text).unwrap();
+        for player in ["p1", "p2"] {
+            let waits = waits_of(&record, player);
+            waited += waits.iter().filter(|w| **w).count();
+            for choice in record["choices"].as_array().unwrap() {
+                if choice["player"] != player {
+                    continue;
+                }
+                let seq = usize::try_from(choice["request_seq"].as_u64().unwrap()).unwrap();
+                // The request a choice answers is the seat's seq-th request line, and a wait request is answered by nothing.
+                assert!(
+                    (1..=waits.len()).contains(&seq) && !waits[seq - 1],
+                    "a choice of {player} names request {seq} of {}: a wait or none",
+                    waits.len()
+                );
+            }
+        }
+    }
+    assert!(
+        waited > 0,
+        "the games hold a seat that waited, or the check proves nothing"
+    );
+}
+
 #[test]
 fn stats_carry_the_phase_timers_in_nanoseconds() {
     let Some(inputs) = common::inputs() else {

@@ -71,8 +71,8 @@ two-pool and S-shard variants. The numbers and the machine load are on ticket #1
 
 Real-engine limits to carry to L3 and L4 (`NinjaskEngine`, `IndexedEngine`): `refused` is the bare `[Unavailable choice]`
 string (the batch API reports that a pick was refused, not the line); `request_hashes` are empty and channels exist only
-with channels on; `request_seq` counts the requests the loop was shown, which drifts from the channel's numbering after a
-wait request. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
+with channels on; `request_seq` counts the requests the loop was shown on the channel-less measurement path (it drifts from the channel's numbering after a
+wait request); with channels (a record that can become an Episode) it is the channel's own numbering, wait requests included. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
 adapter and harness with `make native-loop-ninjask` (needs `vendor/ninjask` at 63b78909 or later; build it once after the
 gitlink bump, #447).
 
