@@ -1,4 +1,5 @@
-//! The `candidate_features` gate of ADR-033 step A6: the Rust encoder under `probe-outcome/1` against the Python
+//! The `candidate_features` gate of ADR-033 steps A6 and A5b: the Rust encoder under `probe-outcome/1` and
+//! `probe-damage/1` and `/2` against the Python
 //! `Encoder` (through `scripts/native_encoder_subset.py`), bit for bit, on every decision of every channel corpus
 //! (a query with no candidates and empty rows), the A1 and A2 pairs and the golden choice corpus (each with the rows of
 //! `features/rows.json`, which `scripts/native_encoder_features.py` builds from the query's own channel) and the
@@ -29,14 +30,22 @@ use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/encoder-view";
 const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
-/// The hand-written cases of `features/cases/`: a new case is an edit to this count and to the fixtures.
+/// The hand-written cases of `features/cases/` (the `probe-outcome/1` sets): a new case is an edit to this count and
+/// to the fixtures.
 const FEATURE_CASES: usize = 32;
+/// The hand-written cases of `features/cases-damage/` (the `probe-damage/1` and `/2` sets).
+const DAMAGE_CASES: usize = 16;
 /// The sets of `features/`: a new set is an edit to this list and to the fixtures.
-const FEATURE_SETS: [&str; 3] = [
+const FEATURE_SETS: [&str; 6] = [
+    "damage-1",
+    "damage-2",
     "matchup-recent-history-outcome",
+    "matchup-target-recent-history-damage-2",
     "matchup-target-recent-history-outcome",
     "outcome",
 ];
+const OUTCOME_SET: &str = "probe-outcome/1";
+const ARRAYS: [&str; 4] = ["threats", "speeds", "own_priorities", "foe_priorities"];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -93,21 +102,60 @@ fn lists(value: &Value) -> Digests {
         .collect()
 }
 
-/// `queries` with the rows of `rows` (a list with a null for a query the reference has no rows for).
-fn with_rows(mut queries: Vec<OwnedQuery>, rows: &Value) -> Vec<OwnedQuery> {
+/// A row with the reason `history_unknown` (which the damage sets lack) given `random_effect`.
+fn without_history_unknown(row: &Value) -> Value {
+    let mut row = row.clone();
+    if row["reason"] == "history_unknown" {
+        row["reason"] = Value::from("random_effect");
+    }
+    row
+}
+
+/// `for_set` of `scripts/native_encoder_features.py`: the `probe-outcome/1` object of a query as the object of the
+/// feature set `set` (`probe-damage/1`: the rows; `/2`: and the four arrays; neither has outcomes).
+fn for_set(features: &Value, set: &str) -> Value {
+    if set == OUTCOME_SET || features.is_null() {
+        return features.clone();
+    }
+    let rows_of = |name: &str| -> Value {
+        Value::from(
+            features[name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(without_history_unknown)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut out = serde_json::json!({
+        "feature_set": set,
+        "feature_set_hash": features["feature_set_hash"],
+        "rows": rows_of("rows"),
+    });
+    if set == "probe-damage/2" {
+        for name in ARRAYS {
+            out[name] = rows_of(name);
+        }
+    }
+    out
+}
+
+/// `queries` with the rows of `rows` under `set` (a list with a null for a query the reference has no rows for).
+fn with_rows(mut queries: Vec<OwnedQuery>, rows: &Value, set: &str) -> Vec<OwnedQuery> {
     let rows = rows.as_array().unwrap();
     assert_eq!(queries.len(), rows.len());
     for (query, found) in queries.iter_mut().zip(rows) {
         if !found.is_null() {
             query.features_sent = true;
-            query.features = Some(found.clone());
+            query.features = Some(for_set(found, set));
         }
     }
     queries
 }
 
-/// Every job of the feature gate in `mode`: the channel corpora (`channels`) and the jobs with queries of their own.
-fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
+/// Every job of the feature gate under the feature set `feature_set` in `mode`: the channel corpora (`channels`) and the jobs
+/// with queries of their own.
+fn run_jobs(config: Config, feature_set: &str, mode: Mode, channels: bool, queries: bool) -> Jobs {
     let files = corpus::list(&root()).unwrap();
     let data = EncoderData::load(&root(), config).unwrap();
     let mut jobs: Jobs = Vec::new();
@@ -136,6 +184,7 @@ fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
         let forms = with_rows(
             pair_queries(&pairs, side).unwrap(),
             &rows[format!("pairs-{side}")],
+            feature_set,
         );
         jobs.push((
             format!("{pairs_path}|{side}"),
@@ -149,20 +198,25 @@ fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
         let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();
         let stem = name.strip_suffix(".json").unwrap();
-        let forms = with_rows(vec![query], &rows[format!("choice-{stem}")]);
+        let forms = with_rows(vec![query], &rows[format!("choice-{stem}")], feature_set);
         jobs.push((
             format!("{path}|{seat}"),
             queries_records(&data, &forms, mode).unwrap(),
         ));
     }
-    let case_files = json_files(&format!("{GATE}/features/cases"));
+    let (cases_dir, case_count) = if feature_set == OUTCOME_SET {
+        ("cases", FEATURE_CASES)
+    } else {
+        ("cases-damage", DAMAGE_CASES)
+    };
+    let case_files = json_files(&format!("{GATE}/features/{cases_dir}"));
     assert_eq!(
         case_files.len(),
-        FEATURE_CASES,
+        case_count,
         "the cases of the feature sets are in the gate"
     );
     for name in &case_files {
-        let path = format!("{GATE}/features/cases/{name}");
+        let path = format!("{GATE}/features/{cases_dir}/{name}");
         let cases = case_queries(&read(&path)).unwrap();
         jobs.push((
             format!("{path}|q"),
@@ -199,6 +253,14 @@ fn mismatches(jobs: &Jobs, want: &Digests) -> Vec<String> {
         }
     }
     found
+}
+
+/// The feature set a set of the gate names.
+fn set_name(set: &Value) -> String {
+    set["options"]["candidate_features"]["feature_set"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn sets() -> Vec<(String, Value)> {
@@ -264,25 +326,32 @@ fn every_feature_set_equals_the_reference_on_every_job() {
     let mut found = Vec::new();
     for (name, set) in sets() {
         let config = config_with(harness(), &set["options"]).unwrap();
-        let jobs = run_jobs(config, plain, true, true);
+        let feature_set = set_name(&set);
+        let jobs = run_jobs(config, &feature_set, plain, true, true);
         compared += jobs.iter().map(|(_, got)| got.len()).sum::<usize>();
         found.extend(
             mismatches(&jobs, &lists(&set["records"]))
                 .into_iter()
                 .map(|m| format!("{name}: {m}")),
         );
-        let jobs = run_jobs(config, only, false, true);
+        let jobs = run_jobs(config, &feature_set, only, false, true);
         compared += jobs.iter().map(|(_, got)| got.len()).sum::<usize>();
         found.extend(
             mismatches(&jobs, &lists(&set["value_only"]))
                 .into_iter()
                 .map(|m| format!("{name} value-only: {m}")),
         );
-        // A value-only query under the option is refused by the reference's message, for every query with rows.
+        // A value-only query under the option is refused by the reference's message, for every query with rows: the
+        // sets with the four arrays put rows on the tokens, `probe-damage/1` refuses the rows it carries.
+        let message = if feature_set == "probe-damage/1" {
+            "a value-only query carries no candidates, candidate_features or opponent_sheet"
+        } else {
+            "this encoder fills token or field columns from candidate_features or opponent_sheet"
+        };
         assert!(
-            jobs.iter().flat_map(|(_, got)| got).any(|r| r.jcs.contains(
-                "this encoder fills token or field columns from candidate_features or opponent_sheet"
-            )),
+            jobs.iter()
+                .flat_map(|(_, got)| got)
+                .any(|r| r.jcs.contains(message)),
             "{name}: a value-only query under candidate_features is refused"
         );
     }
@@ -304,7 +373,7 @@ fn a_planted_difference_in_a_feature_record_is_caught() {
         value_only: false,
         query_digest: true,
     };
-    let jobs = run_jobs(config, mode, false, true);
+    let jobs = run_jobs(config, &set_name(&set), mode, false, true);
     let mut want = lists(&set["records"]);
     want.retain(|key, _| jobs.iter().any(|(job, _)| job == key));
     assert!(mismatches(&jobs, &want).is_empty());
@@ -324,7 +393,10 @@ fn a_planted_difference_in_a_feature_record_is_caught() {
 fn the_rows_are_read_only_under_the_option() {
     let case = read(&format!("{GATE}/features/cases/the-synthesized-rows.json"));
     let queries = case_queries(&case).unwrap();
-    let (_, set) = sets().remove(0);
+    let (_, set) = sets()
+        .into_iter()
+        .find(|(name, _)| name == "outcome")
+        .unwrap();
     let with =
         EncoderData::load(&root(), config_with(harness(), &set["options"]).unwrap()).unwrap();
     let records = queries_records(&with, &queries, Mode::default()).unwrap();

@@ -1,5 +1,5 @@
-//! The `candidate_features` rows of `probe-outcome/1` as the encoder reads them (`ml/areneon_ml/model/features.py`,
-//! ADR-033 step A6). The rows are values the TS probe service computed on the assumed opponent sets; this module
+//! The `candidate_features` rows of `probe-damage/1`, `/2` and `probe-outcome/1` as the encoder reads them
+//! (`ml/areneon_ml/model/features.py`, ADR-033 steps A5b and A6). The rows are values the TS probe service computed on the assumed opponent sets; this module
 //! only turns them into the columns the reference writes, with the reference's refusals in its order. A row that the
 //! probe could not answer carries its closed reason, never a guess; no game rule is written here: which move parts
 //! need a row is decided by the engine data's move categories and the request's target types.
@@ -84,27 +84,33 @@ impl Reason {
         }
     }
 
-    /// The position among all six reasons (`ALL_REASONS_OUTCOME.index`).
-    const fn all_index(self) -> i64 {
-        match self {
-            Reason::QueryKind => 0,
-            Reason::RandomEffect => 1,
-            Reason::ScenarioRuleTable => 2,
-            Reason::Unqueueable => 3,
-            Reason::FractionalPriority => 4,
-            Reason::HistoryUnknown => 5,
-        }
-    }
-
-    /// The position among the four reasons of a damage row and an outcome (`REASONS_OUTCOME.index`): the reference
-    /// raises a `RowError` for another (a crash), which the contract's enums rule out.
-    fn damage_index(self) -> Res<i64> {
+    /// The position among all six reasons (`ALL_REASONS_OUTCOME.index`), or among the five of the damage sets
+    /// (`ALL_REASONS.index`, `outcome` false): `history_unknown` is `probe-outcome/1`'s alone, and the reference
+    /// raises a `RowError` for it under another set (a crash).
+    fn all_index(self, outcome: bool) -> Res<i64> {
         match self {
             Reason::QueryKind => Ok(0),
             Reason::RandomEffect => Ok(1),
             Reason::ScenarioRuleTable => Ok(2),
-            Reason::HistoryUnknown => Ok(3),
-            Reason::Unqueueable | Reason::FractionalPriority => Err(Fail::Crash),
+            Reason::Unqueueable => Ok(3),
+            Reason::FractionalPriority => Ok(4),
+            Reason::HistoryUnknown if outcome => Ok(5),
+            Reason::HistoryUnknown => Err(Fail::Crash),
+        }
+    }
+
+    /// The position among the four reasons of a damage row and an outcome (`REASONS_OUTCOME.index`), or among the
+    /// three of the damage sets (`REASONS.index`, `outcome` false): the reference raises a `RowError` for another
+    /// (a crash), which the contract's enums rule out.
+    fn damage_index(self, outcome: bool) -> Res<i64> {
+        match self {
+            Reason::QueryKind => Ok(0),
+            Reason::RandomEffect => Ok(1),
+            Reason::ScenarioRuleTable => Ok(2),
+            Reason::HistoryUnknown if outcome => Ok(3),
+            Reason::HistoryUnknown | Reason::Unqueueable | Reason::FractionalPriority => {
+                Err(Fail::Crash)
+            }
         }
     }
 }
@@ -321,44 +327,51 @@ pub fn damage_numbers(damage: Damage) -> [f64; NUMBERS] {
     ]
 }
 
-/// `rows_of.category(row, outcome=True)`: NONE for no row, computed, or the reason's learned category.
+/// `rows_of.category(row, outcome)`: NONE for no row, computed, or the reason's learned category. `outcome` is
+/// whether the set is `probe-outcome/1`, the only one with the reason `history_unknown`.
 ///
 /// # Errors
-/// [`Fail::Crash`] for a reason a damage row cannot have (the reference's `RowError`).
-pub fn category(row: Option<&DamageRow>) -> Res<i64> {
+/// [`Fail::Crash`] for a reason the set's damage row cannot have (the reference's `RowError`).
+pub fn category(row: Option<&DamageRow>, outcome: bool) -> Res<i64> {
     match row.map(|r| r.answer) {
         None => Ok(NONE),
         Some(Answer::Computed(_)) => Ok(RESERVED),
-        Some(Answer::Unsupported(reason)) => Ok(RESERVED + 1 + reason.damage_index()?),
+        Some(Answer::Unsupported(reason)) => Ok(RESERVED + 1 + reason.damage_index(outcome)?),
     }
 }
 
-/// `rows_of.probe_category(row, outcome=True)` of a threat or priority answer.
-fn probe_category<T>(answer: Answer<T>) -> i64 {
+/// `rows_of.probe_category(row, outcome)` of a threat or priority answer.
+fn probe_category<T>(answer: Answer<T>, outcome: bool) -> Res<i64> {
     match answer {
-        Answer::Computed(_) => RESERVED,
-        Answer::Unsupported(reason) => RESERVED + 1 + reason.all_index(),
+        Answer::Computed(_) => Ok(RESERVED),
+        Answer::Unsupported(reason) => Ok(RESERVED + 1 + reason.all_index(outcome)?),
     }
 }
 
 /// The learned category of a threat row.
-#[must_use]
-pub fn threat_category(row: &ThreatRow<'_>) -> i64 {
-    probe_category(row.answer)
+///
+/// # Errors
+/// [`Fail::Crash`] for the reason `history_unknown` outside `probe-outcome/1` (the reference's `RowError`).
+pub fn threat_category(row: &ThreatRow<'_>, outcome: bool) -> Res<i64> {
+    probe_category(row.answer, outcome)
 }
 
 /// The learned category of an own or foe priority row.
-#[must_use]
-pub fn priority_category(answer: Answer<i64>) -> i64 {
-    probe_category(answer)
+///
+/// # Errors
+/// [`Fail::Crash`] as [`threat_category`].
+pub fn priority_category(answer: Answer<i64>, outcome: bool) -> Res<i64> {
+    probe_category(answer, outcome)
 }
 
-/// `rows_of.speed_category(row, outcome=True)`: one of the relations or the reason's category.
-#[must_use]
-pub fn speed_category(row: &SpeedRow) -> i64 {
+/// `rows_of.speed_category(row, outcome)`: one of the relations or the reason's category.
+///
+/// # Errors
+/// [`Fail::Crash`] as [`threat_category`].
+pub fn speed_category(row: &SpeedRow, outcome: bool) -> Res<i64> {
     match row.answer {
-        Answer::Computed(relation) => RESERVED + relation.index(),
-        Answer::Unsupported(reason) => RESERVED + 3 + reason.all_index(),
+        Answer::Computed(relation) => Ok(RESERVED + relation.index()),
+        Answer::Unsupported(reason) => Ok(RESERVED + 3 + reason.all_index(outcome)?),
     }
 }
 
@@ -395,7 +408,8 @@ fn unique<T>(rows: &[T], same: impl Fn(&T, &T) -> bool) -> Res {
 /// The rows of one move part's branches, as indices into the outcomes (the switch branch first).
 pub type Block = FixedVec<usize, MAX_BRANCHES>;
 
-/// The five arrays of a `probe-outcome/1` query, checked as `Arrays.of` checks them.
+/// The arrays of a `probe-damage/2` or `probe-outcome/1` query (the four, and the outcomes of the latter), checked as
+/// `Arrays.of` checks them.
 #[derive(Clone, Copy, Debug)]
 pub struct Arrays<'a> {
     pub threats: &'a [ThreatRow<'a>],
@@ -408,11 +422,12 @@ pub struct Arrays<'a> {
 }
 
 impl<'a> Arrays<'a> {
-    /// `Arrays.of(features)`: every array present, no row twice.
+    /// `Arrays.of(features)`: every array the set carries present (`outcomes` only for `probe-outcome/1`, where
+    /// `with_outcomes` is true), no row twice.
     ///
     /// # Errors
     /// `EncodingError` with the reference's message for a missing array or a row listed twice.
-    pub fn of(features: &Features<'a>) -> Res<Self> {
+    pub fn of(features: &Features<'a>, with_outcomes: bool) -> Res<Self> {
         let lacks = |name: &str| -> Fail {
             refuse::<()>(
                 Class::Encoding,
@@ -429,7 +444,11 @@ impl<'a> Arrays<'a> {
         let foe_priorities = features
             .foe_priorities
             .ok_or_else(|| lacks("foe_priorities"))?;
-        let outcomes = features.outcomes.ok_or_else(|| lacks("outcomes"))?;
+        let outcomes = if with_outcomes {
+            features.outcomes.ok_or_else(|| lacks("outcomes"))?
+        } else {
+            &[]
+        };
         unique(speeds, |a, b| {
             (a.own, a.mega, a.foe) == (b.own, b.mega, b.foe)
         })?;
@@ -584,7 +603,7 @@ fn pooled_kind<'o, 'a: 'o>(mut group: impl Iterator<Item = &'o OutcomeRow<'a>>) 
     });
     match unsupported {
         None => Ok(RESERVED),
-        Some(reason) => Ok(RESERVED + 1 + reason.damage_index()?),
+        Some(reason) => Ok(RESERVED + 1 + reason.damage_index(true)?),
     }
 }
 
@@ -607,7 +626,7 @@ fn pooled_precondition(computed: &[Success]) -> i64 {
 fn branch_kind(row: &OutcomeRow<'_>) -> Res<i64> {
     match row.answer {
         Answer::Computed(success) => Ok(RESERVED + success.precondition.index()),
-        Answer::Unsupported(reason) => Ok(RESERVED + 3 + reason.damage_index()?),
+        Answer::Unsupported(reason) => Ok(RESERVED + 3 + reason.damage_index(true)?),
     }
 }
 
