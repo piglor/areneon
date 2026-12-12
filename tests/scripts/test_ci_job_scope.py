@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 import yaml  # type: ignore[import-untyped]
 
-from scripts import ci_scope, native_sweep_scope
+from scripts import check_cuda_separation, ci_scope, native_sweep_scope
 
 ROOT = ci_scope.ROOT
 CI = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -124,7 +124,8 @@ ALL = set(ci_scope.JOBS)
     ("changed", "expected"),
     [
         (["README.md"], set()),
-        (["CONTRIBUTING.md", ".github/CODEOWNERS"], set()),
+        (["CONTRIBUTING.md"], set()),
+        ([".github/CODEOWNERS"], ALL),
         (["docs/architecture/x.md"], set()),
         (["crates/areneon-loop/src/lib.rs"], {"rust", "ninjask"}),
         (["Cargo.lock"], {"rust", "ninjask"}),
@@ -298,3 +299,31 @@ def test_ci_fails_on_a_scope_output_that_is_neither_true_nor_false() -> None:
 
 def test_ci_accepts_a_pull_request_that_skips_everything_it_may() -> None:
     assert run_ci(dict.fromkeys(ON, "false")) == 0
+
+
+RECIPE_NAMES = (
+    "Dockerfile",
+    "Dockerfile.importer",
+    "importer.dockerfile",
+    "Containerfile",
+    "Containerfile.gpu",
+    "x.containerfile",
+    "compose.yaml",
+    "compose.yml",
+    "compose.override.yaml",
+    "compose.prod.yml",
+    "docker-compose.yml",
+    "docker-compose.override.yml",
+    "COMPOSE.YAML",
+    "README.md",
+    "composer.json",
+    "decompose.yaml.txt",
+    "values.yaml",
+)
+
+
+@pytest.mark.parametrize("name", RECIPE_NAMES)
+def test_every_recipe_the_licences_guard_reads_runs_licences(name: str) -> None:
+    if check_cuda_separation._is_image_recipe(name):
+        assert ci_scope.is_image_recipe(name), name
+        assert "licences" in ci_scope.path_jobs(f"ml/gpu-env/{name}", ci_scope.workspace()), name

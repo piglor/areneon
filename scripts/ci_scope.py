@@ -96,7 +96,6 @@ SHARED_FILES = frozenset(
 # Paths no test reads and no gate runs on: a change to only these runs nothing extra.
 INERT_FILES = frozenset(
     {
-        ".github/CODEOWNERS",
         "AGENTS.md",
         "CLAUDE.md",
         "CONTEXT.md",
@@ -239,14 +238,24 @@ DIR_JOBS: dict[str, frozenset[str]] = {
 # and the scripts the jobs call.
 ALL_DIRS = frozenset({".github", "vendor", "scripts"})
 LICENCE_MANIFESTS = frozenset({"package.json", "pyproject.toml", "uv.lock", "pnpm-lock.yaml"})
-TS_SUFFIXES = (".ts", ".tsx", ".js", ".cjs", ".mjs")
+TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".cjs", ".mjs")
+
+
+_COMPOSE = re.compile(r"(docker-)?compose(\..+)?\.ya?ml", re.IGNORECASE)
 
 
 def is_image_recipe(name: str) -> bool:
-    """A file the CUDA separation guard of `make licences` reads."""
+    """A file the CUDA separation guard of `make licences` reads.
+
+    The same rule as `check_cuda_separation._is_image_recipe`, widened to every name that
+    starts like a recipe (a test holds the two together): a recipe it misses would skip
+    `licences` on a pull request.
+    """
     lower = name.lower()
-    return lower.startswith(("dockerfile", "containerfile")) or lower.endswith(
-        (".dockerfile", "compose.yaml", "compose.yml")
+    return (
+        lower.startswith(("dockerfile", "containerfile"))
+        or lower.endswith((".dockerfile", ".containerfile"))
+        or bool(_COMPOSE.fullmatch(name))
     )
 
 
