@@ -11,7 +11,7 @@ dev = [
     "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "hypothesis==6.170.28",
     "pre-commit>=4",
     "datamodel-code-generator==0.108.0",
