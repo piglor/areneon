@@ -33,6 +33,13 @@ jobs:
       py: ${{ steps.scope.outputs.py }}
       ts_args: ${{ steps.scope.outputs.ts_args }}
       ts_cov: ${{ steps.scope.outputs.ts_cov }}
+      ts_static: ${{ steps.scope.outputs.ts_static }}
+      py_static: ${{ steps.scope.outputs.py_static }}
+      rust: ${{ steps.scope.outputs.rust }}
+      ninjask: ${{ steps.scope.outputs.ninjask }}
+      database: ${{ steps.scope.outputs.database }}
+      importer: ${{ steps.scope.outputs.importer }}
+      licences: ${{ steps.scope.outputs.licences }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +63,10 @@ jobs:
           fi
           # -I: isolated mode, so a file a pull request adds to scripts/ (json.py, subprocess.py) cannot shadow the standard library.
           python3 -I scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
+          # A base whose script predates a job flag (#1530) does not write it: that job runs.
+          for flag in ts_static py_static rust ninjask database importer licences; do
+            grep -q "^${flag}=" "$GITHUB_OUTPUT" || echo "${flag}=true" >> "$GITHUB_OUTPUT"
+          done
 
   # Which native observation sweeps this run needs (#1591, ADR-033 section 3): the light one on every run but a
   # documentation-only pull request, the heavy one on a release pull request. The decision script is the BASE branch's
@@ -73,6 +84,7 @@ jobs:
       - id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -98,6 +110,8 @@ jobs:
       mode: heavy
 
   python-static:
+    needs: scope
+    if: needs.scope.outputs.py_static == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,6 +195,8 @@ jobs:
 
   # Lint, types and the checks that read the pinned engine or the committed records: one job, always.
   ts-static:
+    needs: scope
+    if: needs.scope.outputs.ts_static == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -343,6 +359,8 @@ jobs:
   # runs the pin and isolation tests, all with ARENEON_REQUIRE_NINJASK=1, so an absent submodule or an absent build fails
   # there instead of skipping.
   ninjask:
+    needs: scope
+    if: needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -467,6 +485,8 @@ jobs:
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
   # digest together, deliberately, never by following "latest"). No CUDA, torch or network crate is in the lock.
   rust:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -541,6 +561,8 @@ jobs:
       - run: make team-guard
 
   licences:
+    needs: scope
+    if: needs.scope.outputs.licences == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -557,6 +579,8 @@ jobs:
         run: make licences-selftest
 
   database:
+    needs: scope
+    if: needs.scope.outputs.database == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -577,6 +601,8 @@ jobs:
     # Builds the rules importer image and imports the recorded releases into a
     # fresh Postgres 18 twice: a real commit, then a no-op (ADR-007, #768).
     # The e2e target's stand-in gh replays recorded GitHub answers; no token.
+    needs: scope
+    if: needs.scope.outputs.importer == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -677,7 +703,8 @@ jobs:
           exit $missing
 
   # The single required check. A job the scope skipped counts as passed only when the scope said not to run it; any
-  # other skip, failure or cancellation fails. (dco is skipped by design outside pull requests and for Dependabot.)
+  # other skip, failure or cancellation fails. Skipping is for ordinary pull requests: every other event, and the merge
+  # queue's test pull requests, get every flag "true" from scripts/ci_scope.py. (dco is skipped by design outside pull requests and for Dependabot.)
   ci:
     if: always()
     needs:
@@ -707,6 +734,13 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           SCOPE_TS: ${{ needs.scope.outputs.ts }}
           SCOPE_PY: ${{ needs.scope.outputs.py }}
+          SCOPE_TS_STATIC: ${{ needs.scope.outputs.ts_static }}
+          SCOPE_PY_STATIC: ${{ needs.scope.outputs.py_static }}
+          SCOPE_RUST: ${{ needs.scope.outputs.rust }}
+          SCOPE_NINJASK: ${{ needs.scope.outputs.ninjask }}
+          SCOPE_DATABASE: ${{ needs.scope.outputs.database }}
+          SCOPE_IMPORTER: ${{ needs.scope.outputs.importer }}
+          SCOPE_LICENCES: ${{ needs.scope.outputs.licences }}
           SWEEP_LIGHT: ${{ needs.sweep-scope.outputs.light }}
           SWEEP_HEAVY: ${{ needs.sweep-scope.outputs.heavy }}
         run: |
@@ -733,6 +767,15 @@ jobs:
           test "$(result sweep-scope)" = success
           want native-sweep-light "$SWEEP_LIGHT"
           want native-sweep-heavy "$SWEEP_HEAVY"
-          for job in python-static ts-static ninjask rust database importer-image team-guard licences gitleaks osv; do
+          # The jobs a pull request may skip (#1530): each one has a flag from the scope, and only that flag lets it be skipped.
+          want python-static "$SCOPE_PY_STATIC"
+          want ts-static "$SCOPE_TS_STATIC"
+          want ninjask "$SCOPE_NINJASK"
+          want rust "$SCOPE_RUST"
+          want database "$SCOPE_DATABASE"
+          want importer-image "$SCOPE_IMPORTER"
+          want licences "$SCOPE_LICENCES"
+          # These read the whole tree and always run.
+          for job in team-guard gitleaks osv; do
             test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
           done

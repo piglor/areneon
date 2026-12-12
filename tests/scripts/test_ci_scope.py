@@ -108,7 +108,12 @@ def test_python_reads_matches_the_packages_the_python_tests_name() -> None:
     named: set[str] = set()
     for base in ("tests", "scripts", "ml"):
         for path in (ci_scope.ROOT / base).rglob("*.py"):
-            if path.name in {"ci_scope.py", "test_ci_scope.py"}:
+            if path.name in {
+                "ci_scope.py",
+                "test_ci_scope.py",
+                "test_ci_job_scope.py",
+                "test_native_sweep_scope.py",
+            }:
                 continue
             named |= set(re.findall(r"packages/([a-z][a-z-]*)", path.read_text(errors="replace")))
     named &= set(graph)
