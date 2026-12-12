@@ -15,7 +15,8 @@
 //! attempt if any line is not a player's own, or [`crate::wave::RecordMode::Null`], which records none.
 //!
 //! **Pinned answer buffers.** Each half-wave has one answer buffer, allocated once at its largest possible size
-//! and never reallocated, so its address is stable and the Python side can register it with the CUDA driver once
+//! and never reallocated, page-aligned and padded to whole pages (4096 bytes) so no two buffers share a page,
+//! so its address is stable and the Python side can register it with the CUDA driver once
 //! (`cudaHostRegister`, ADR-032 section 3, gate G-0). The policy writes the row probabilities into it in place
 //! ([`Host::answers`]); [`Host::apply`] reads them from there. The registration itself, and the observation
 //! rows that fill the policy's input buffers, are the Python side's.
@@ -127,6 +128,50 @@ pub struct Waited {
     pub live: usize,
 }
 
+/// The page size the answer buffers are aligned and padded to, in bytes. CUDA registers whole pages and refuses a
+/// page registered twice, so each buffer starts on a page boundary and owns every page it touches. 4096 is the
+/// page size of every platform the host runs on (x86-64 and aarch64 Linux with 4 KiB pages); it is a named
+/// constant rather than a query because the crate takes no `unsafe` and no libc dependency.
+const PAGE_BYTES: usize = 4096;
+
+const PAGE_VALUES: usize = PAGE_BYTES / std::mem::size_of::<f32>();
+
+/// A zeroed `f32` buffer whose usable slice starts on a page boundary and spans whole pages, in safe code: the
+/// `Vec` is over-allocated by one page and the slice starts at the first aligned offset. The `Vec` is never
+/// resized, so the address is fixed for the buffer's life.
+struct PageBuffer {
+    storage: Vec<f32>,
+    start: usize,
+    len: usize,
+}
+
+impl PageBuffer {
+    /// At least one page, so even an empty half-wave has a page of its own to register.
+    fn new(values: usize) -> Self {
+        let len = values.div_ceil(PAGE_VALUES).max(1) * PAGE_VALUES;
+        let storage = vec![0.0_f32; len + PAGE_VALUES];
+        let start = (PAGE_BYTES - storage.as_ptr() as usize % PAGE_BYTES) % PAGE_BYTES
+            / std::mem::size_of::<f32>();
+        Self {
+            storage,
+            start,
+            len,
+        }
+    }
+
+    fn slice(&self) -> &[f32] {
+        self.storage
+            .get(self.start..self.start + self.len)
+            .unwrap_or(&[])
+    }
+
+    fn slice_mut(&mut self) -> &mut [f32] {
+        self.storage
+            .get_mut(self.start..self.start + self.len)
+            .unwrap_or_default()
+    }
+}
+
 /// The address and capacity of a half-wave's answer buffer, for registering it once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferHandle {
@@ -166,7 +211,7 @@ pub struct Host<E: Engine> {
     plan: Vec<Arc<PlanEntry>>,
     cursor: usize,
     halves: [Phase<E>; 2],
-    buffers: [Vec<f32>; 2],
+    buffers: [PageBuffer; 2],
     records: Vec<NativeGameRecord>,
     stats: Stats,
 }
@@ -208,8 +253,8 @@ impl<E: Engine> Host<E> {
             cursor: 0,
             halves: [phase(sizes[0]), phase(sizes[1])],
             buffers: [
-                vec![0.0; sizes[0] * 2 * widest],
-                vec![0.0; sizes[1] * 2 * widest],
+                PageBuffer::new(sizes[0] * 2 * widest),
+                PageBuffer::new(sizes[1] * 2 * widest),
             ],
             records: Vec::new(),
             stats: Stats::default(),
@@ -337,7 +382,7 @@ impl<E: Engine> Host<E> {
             return Err(self.state(half, call));
         };
         let want = parked.answer_len();
-        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        let capacity = self.buffers.get(half).map_or(0, |b| b.len);
         if want > capacity {
             return Err(HostError::Buffer { want, capacity });
         }
@@ -351,10 +396,10 @@ impl<E: Engine> Host<E> {
     /// The half-wave has no parked rows.
     pub fn answers(&mut self, half: usize) -> Result<&mut [f32], HostError> {
         let want = self.answer_len(half, "answers")?;
-        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        let capacity = self.buffers.get(half).map_or(0, |b| b.len);
         self.buffers
             .get_mut(half)
-            .and_then(|b| b.get_mut(..want))
+            .and_then(|b| b.slice_mut().get_mut(..want))
             .ok_or(HostError::Buffer { want, capacity })
     }
 
@@ -365,8 +410,8 @@ impl<E: Engine> Host<E> {
     pub fn buffer(&self, half: usize) -> Result<BufferHandle, HostError> {
         let buffer = self.buffers.get(half).ok_or(HostError::NoHalf(half))?;
         Ok(BufferHandle {
-            address: buffer.as_ptr() as usize,
-            capacity: buffer.len(),
+            address: buffer.slice().as_ptr() as usize,
+            capacity: buffer.len,
         })
     }
 
@@ -391,11 +436,11 @@ impl<E: Engine> Host<E> {
     /// The half-wave has no parked rows.
     pub fn apply(&mut self, half: usize) -> Result<(), HostError> {
         let want = self.answer_len(half, "apply")?;
-        let capacity = self.buffers.get(half).map_or(0, Vec::len);
+        let capacity = self.buffers.get(half).map_or(0, |b| b.len);
         let answers = self
             .buffers
             .get(half)
-            .and_then(|b| b.get(..want))
+            .and_then(|b| b.slice().get(..want))
             .map(<[f32]>::to_vec)
             .ok_or(HostError::Buffer { want, capacity })?;
         let Phase::Parked(parked) = self.take(half)? else {
