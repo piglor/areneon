@@ -78,6 +78,20 @@ missing or empty, when the base branch has no scope script, or when a changed pa
 `packages/schema/`. Only licence, readme-style files and issue templates change nothing. `ci` accepts a skipped test job
 only when the scope said not to run it, so a skipped suite cannot pass by accident.
 
+The same script also decides which of the other jobs a pull request needs (#1530), from the changed paths alone: `python-static`
+(`py_static`), `ts-static`, `rust`, `ninjask`, `database`, `importer-image` and `licences`. Each has a flag in the `scope`
+outputs and a job condition on it. The map is `ROOT_FILE_JOBS`, `DIR_JOBS` and `package_jobs` in `scripts/ci_scope.py`: Rust and
+Ninjask run for `crates/`, the Cargo files, `config/`, `fixtures/`, `ml/` and the packages the native references depend on; the
+database jobs for `db/`, `rules/`, `fixtures/rules-releases/` and the rules packages; the Python static job for Python files,
+`tests/`, `ml/` and `packages/schema/`; the TypeScript static job for `packages/`, `config/`, `fixtures/`, `rules/` and
+`evaluation/`; the licence job for any manifest or lockfile. `.github/`, `vendor/`, `scripts/`, the Makefile, the toolchain files,
+the lockfiles and any path the map does not list run every job, so a new top-level directory runs everything until it is mapped
+(`tests/scripts/test_ci_job_scope.py` fails until it is). The secret scan, osv, the PokePaste guard and DCO read the whole tree and
+always run. The light native sweep skips a pull request that changes only documentation, `db/`, `tests/`, `evaluation/` or the
+packages the sweep does not read (`scripts/native_sweep_scope.py`). Only an ordinary pull request skips anything: pushes to
+`main`, manual runs, the merge queue and Trunk's test pull requests get every flag `true`. A base whose script predates a flag
+runs that job, and `ci` fails on a job that was skipped without its flag saying so.
+
 A change to a shared root is checked on the whole suite before it merges. Every merge is also checked on the whole suite
 on `main` and in the merge queue, where the thresholds apply to the full run; that is where a regression that an
 affected-only pull request could not see would surface. The merge queue itself (Trunk or

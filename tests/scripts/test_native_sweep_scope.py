@@ -117,3 +117,28 @@ def test_main_writes_the_outputs_and_fails_closed(
     monkeypatch.setenv("EVENT_NAME", "push")
     assert scope.main() == 0
     assert "light=true" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("changed", "light"),
+    [
+        (["db/migrations/a.sql"], "false"),
+        (["tests/ml/test_a.py", "evaluation/a.json"], "false"),
+        (["packages/bot-client/src/a.ts", "README.md"], "false"),
+        (["packages/rules-store/test/a.test.ts"], "false"),
+        (["packages/rules-store/package.json"], "true"),
+        (["packages/showdown-bridge/src/a.ts"], "true"),
+        (["packages/a-new-package/src/a.ts"], "true"),
+        (["packages/bot-client/src/a.ts", "crates/areneon-observe/src/lib.rs"], "true"),
+        (["config/x.json"], "true"),
+        (["ml/areneon_ml/x.py"], "true"),
+    ],
+)
+def test_the_light_sweep_skips_only_what_it_cannot_read(changed: list[str], light: str) -> None:
+    assert scope.decide("pull_request", changed)["light"] == light
+
+
+def test_a_merge_queue_test_pull_request_runs_the_light_sweep() -> None:
+    decision = scope.decide("pull_request", ["docs/a.md"], "trunk-merge/pr-1/abc")
+    assert (decision["light"], decision["heavy"]) == ("true", "false")
+    assert scope.decide("pull_request", ["docs/a.md"], "feature")["light"] == "false"

@@ -11,6 +11,12 @@ and, when GITHUB_OUTPUT is set, writes it there. Outputs:
   ts_cov    affected-only: the coverage include globs of the changed packages, else empty
   reason    one line saying why
 
+and one flag per job that used to run on every pull request (#1530), "true" when this run
+needs it: `ts_static`, `py_static`, `rust`, `ninjask`, `database`, `importer`, `licences`.
+They are decided from the paths alone, apart from the test scope above: a shared root can
+run the whole test suite and still leave the Rust jobs out. The jobs with no flag (the
+secret scan, osv, the PokePaste guard, DCO) read the whole tree and run every time.
+
 Fail closed: anything that is not clearly a small, understood pull request change is
 `full`. That is: a push, a manual run, a merge queue run (merge_group, or a pull request
 from a `trunk-merge/*` branch), a changed-file list that cannot be had or is empty, a
@@ -162,6 +168,144 @@ def dependents(changed: set[str], graph: dict[str, set[str]]) -> set[str]:
     return out
 
 
+# The jobs that a pull request can skip (#1530); `ci` in ci.yml reads the same names from the scope
+# outputs.
+JOBS = ("ts_static", "py_static", "rust", "ninjask", "database", "importer", "licences")
+ALL_JOBS = frozenset(JOBS)
+
+# The workspace packages the native jobs (the root Cargo workspace, the Ninjask job and the native
+# sweep) read: the TypeScript references they run and the packages the crates name, plus everything
+# those depend on (not what depends on them). tests/scripts/test_ci_scope.py keeps this equal to the
+# references found in the tree.
+NATIVE_SEEDS = frozenset(
+    {"showdown-bridge", "native-engine-bridge", "team-dataset", "schema", "public-state"}
+)
+# The packages the rules store and importer jobs run, with their dependencies.
+DATABASE_SEEDS = frozenset({"rules-store", "rules-importer"})
+RULES_RELEASES = "fixtures/rules-releases/"
+
+# The root files whose change needs every job: the toolchains, the lockfiles, the manifests and the
+# repository settings.
+ROOT_ALL_FILES = (
+    ".editorconfig",
+    ".gitattributes",
+    ".gitignore",
+    ".gitmodules",
+    ".nvmrc",
+    ".pre-commit-config.yaml",
+    ".python-version",
+    "Makefile",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "pyproject.toml",
+    "rust-toolchain.toml",
+    "uv.lock",
+)
+# Root files and what a change to each needs. A root file that is not here runs every job
+# (tests/scripts/test_ci_job_scope.py holds every tracked root file to being listed, so a new one is
+# a reviewed decision).
+ROOT_FILE_JOBS: dict[str, frozenset[str]] = {
+    **dict.fromkeys(ROOT_ALL_FILES, ALL_JOBS),
+    "eslint.config.js": frozenset({"ts_static", "ninjask"}),
+    "tsconfig.base.json": frozenset({"ts_static", "ninjask"}),
+    "tsconfig.json": frozenset({"ts_static", "ninjask"}),
+    "vitest.config.ts": frozenset({"ts_static", "ninjask"}),
+    "Cargo.toml": frozenset({"rust", "ninjask"}),
+    "Cargo.lock": frozenset({"rust", "ninjask"}),
+    "clippy.toml": frozenset({"rust", "ninjask"}),
+    "deny.toml": frozenset({"rust", "ninjask"}),
+    # Read by the always-run jobs only (secret scan, osv, PokePaste guard).
+    ".gitleaks.toml": frozenset(),
+    "osv-scanner.toml": frozenset(),
+    ".pokepaste-guard-allow": frozenset(),
+}
+# Top-level directories and what a change under each needs. A directory that is not here runs every
+# job.
+DIR_JOBS: dict[str, frozenset[str]] = {
+    ".agents": frozenset(),
+    ".claude": frozenset(),
+    "crates": frozenset({"rust", "ninjask"}),
+    "config": frozenset({"ts_static", "rust", "ninjask"}),
+    "fixtures": frozenset({"ts_static", "rust", "ninjask"}),
+    "rules": frozenset({"ts_static", "rust", "ninjask", "database", "importer"}),
+    "evaluation": frozenset({"ts_static"}),
+    "db": frozenset({"database", "importer"}),
+    "docs": frozenset(),
+    "ml": frozenset({"py_static", "rust"}),
+    "tests": frozenset({"py_static"}),
+}
+# Every job runs for these top-level directories and files: the workflows, the pins, the toolchains
+# and the scripts the jobs call.
+ALL_DIRS = frozenset({".github", "vendor", "scripts"})
+LICENCE_MANIFESTS = frozenset({"package.json", "pyproject.toml", "uv.lock", "pnpm-lock.yaml"})
+TS_SUFFIXES = (".ts", ".tsx", ".js", ".cjs", ".mjs")
+
+
+def dependencies(seeds: frozenset[str], graph: dict[str, set[str]]) -> set[str]:
+    """The seeds and everything they depend on, transitively."""
+    out = set(seeds & set(graph))
+    todo = list(out)
+    while todo:
+        for dep in graph.get(todo.pop(), set()):
+            if dep not in out:
+                out.add(dep)
+                todo.append(dep)
+    return out
+
+
+def package_jobs(parts: list[str], graph: dict[str, set[str]]) -> set[str]:
+    """The jobs a change under `packages/` needs: a package's own checks, and those that read it."""
+    manifest = len(parts) == PACKAGE_FILE_DEPTH and parts[2] in PACKAGE_SHARED_FILES
+    if parts[1] not in graph or manifest:
+        return set(ALL_JOBS)
+    jobs = {"ts_static"}
+    if parts[1] == "schema":
+        jobs.add("py_static")
+    if parts[1] in dependencies(NATIVE_SEEDS, graph):
+        jobs |= {"rust", "ninjask"}
+    if parts[1] in dependencies(DATABASE_SEEDS, graph):
+        jobs |= {"database", "importer"}
+    return jobs
+
+
+def path_jobs(path: str, graph: dict[str, set[str]]) -> set[str]:
+    """The jobs a change to this one path needs. Anything not understood needs all of them."""
+    parts = path.split("/")
+    jobs: set[str] = set()
+    if parts[-1] in LICENCE_MANIFESTS:
+        jobs.add("licences")
+    if path.endswith(".py"):
+        jobs.add("py_static")
+    if path.endswith(TS_SUFFIXES):
+        jobs.add("ts_static")
+    if len(parts) == 1:
+        if path in ROOT_FILE_JOBS:
+            return jobs | ROOT_FILE_JOBS[path]
+        return set(ALL_JOBS)
+    top = parts[0]
+    if top in ALL_DIRS:
+        return set(ALL_JOBS)
+    if top == "packages":
+        return jobs | package_jobs(parts, graph)
+    if top not in DIR_JOBS:
+        return set(ALL_JOBS)
+    jobs |= DIR_JOBS[top]
+    if path.startswith(RULES_RELEASES):
+        jobs |= {"database", "importer"}
+    return jobs
+
+
+def job_flags(changed: list[str], graph: dict[str, set[str]]) -> dict[str, str]:
+    """The per-job flags of a pull request: a job runs when any changed path needs it."""
+    needed: set[str] = set()
+    for path in changed:
+        if path in INERT_FILES or path.startswith(INERT_PREFIXES):
+            continue
+        needed |= path_jobs(path, graph)
+    return {job: str(job in needed).lower() for job in JOBS}
+
+
 def full(reason: str) -> dict[str, str]:
     return {
         "full": "true",
@@ -169,11 +313,25 @@ def full(reason: str) -> dict[str, str]:
         "py": "true",
         "ts_args": "",
         "ts_cov": "",
+        **{job: "true" for job in JOBS},
         "reason": reason,
     }
 
 
-def decide(  # noqa: PLR0911
+def decide(
+    event: str,
+    head_ref: str,
+    changed: list[str] | None,
+    graph: dict[str, set[str]],
+) -> dict[str, str]:
+    """`decide_tests` and the job flags; only an ordinary pull request skips a job."""
+    result = decide_tests(event, head_ref, changed, graph)
+    if event != "pull_request" or head_ref.startswith("trunk-merge/") or not changed:
+        return result
+    return {**result, **job_flags(changed, graph)}
+
+
+def decide_tests(  # noqa: PLR0911
     event: str,
     head_ref: str,
     changed: list[str] | None,
@@ -217,6 +375,7 @@ def decide(  # noqa: PLR0911
         "py": str(py).lower(),
         "ts_args": " ".join(f"packages/{p}/" for p in ordered),
         "ts_cov": " ".join(cov),
+        **{job: "false" for job in JOBS},
         "reason": f"affected only: changed {sorted(packages)}, tests of {ordered}"
         if ts or py
         else "no test affected by this change",
