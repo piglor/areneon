@@ -223,23 +223,31 @@ ROOT_FILE_JOBS: dict[str, frozenset[str]] = {
 # Top-level directories and what a change under each needs. A directory that is not here runs every
 # job.
 DIR_JOBS: dict[str, frozenset[str]] = {
-    ".agents": frozenset(),
-    ".claude": frozenset(),
+    ".agents": frozenset({"ninjask"}),
+    ".claude": frozenset({"ninjask"}),
     "crates": frozenset({"rust", "ninjask"}),
     "config": frozenset({"ts_static", "rust", "ninjask"}),
     "fixtures": frozenset({"ts_static", "rust", "ninjask"}),
     "rules": frozenset({"ts_static", "rust", "ninjask", "database", "importer"}),
-    "evaluation": frozenset({"ts_static"}),
-    "db": frozenset({"database", "importer"}),
+    "evaluation": frozenset({"ts_static", "ninjask"}),
+    "db": frozenset({"database", "importer", "ninjask", "licences"}),
     "docs": frozenset(),
-    "ml": frozenset({"py_static", "rust"}),
-    "tests": frozenset({"py_static"}),
+    "ml": frozenset({"py_static", "rust", "ninjask"}),
+    "tests": frozenset({"py_static", "rust", "ninjask"}),
 }
 # Every job runs for these top-level directories and files: the workflows, the pins, the toolchains
 # and the scripts the jobs call.
 ALL_DIRS = frozenset({".github", "vendor", "scripts"})
 LICENCE_MANIFESTS = frozenset({"package.json", "pyproject.toml", "uv.lock", "pnpm-lock.yaml"})
 TS_SUFFIXES = (".ts", ".tsx", ".js", ".cjs", ".mjs")
+
+
+def is_image_recipe(name: str) -> bool:
+    """A file the CUDA separation guard of `make licences` reads."""
+    lower = name.lower()
+    return lower.startswith(("dockerfile", "containerfile")) or lower.endswith(
+        (".dockerfile", "compose.yaml", "compose.yml")
+    )
 
 
 def dependencies(seeds: frozenset[str], graph: dict[str, set[str]]) -> set[str]:
@@ -259,7 +267,8 @@ def package_jobs(parts: list[str], graph: dict[str, set[str]]) -> set[str]:
     manifest = len(parts) == PACKAGE_FILE_DEPTH and parts[2] in PACKAGE_SHARED_FILES
     if parts[1] not in graph or manifest:
         return set(ALL_JOBS)
-    jobs = {"ts_static"}
+    # The Ninjask job's source scans (isolation, pool readers) walk every package.
+    jobs = {"ts_static", "ninjask"}
     if parts[1] == "schema":
         jobs.add("py_static")
     if parts[1] in dependencies(NATIVE_SEEDS, graph):
@@ -273,7 +282,7 @@ def path_jobs(path: str, graph: dict[str, set[str]]) -> set[str]:
     """The jobs a change to this one path needs. Anything not understood needs all of them."""
     parts = path.split("/")
     jobs: set[str] = set()
-    if parts[-1] in LICENCE_MANIFESTS:
+    if parts[-1] in LICENCE_MANIFESTS or is_image_recipe(parts[-1]):
         jobs.add("licences")
     if path.endswith(".py"):
         jobs.add("py_static")

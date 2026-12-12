@@ -16,7 +16,8 @@ decision and, when GITHUB_OUTPUT is set, writes it there. Outputs:
   reason    one line saying why
 
 Fail closed: a pull request whose changed-file list cannot be had, or is empty, runs both.
-A merge queue test pull request (a branch `trunk-merge/*`) runs the light sweep.
+A merge queue test pull request (a branch `trunk-merge/*`) always runs the light sweep and
+the heavy one on a release diff, as any other pull request does.
 """
 
 from __future__ import annotations
@@ -76,7 +77,8 @@ def is_release_path(path: str) -> bool:
 
 
 def decide(event: str, changed: list[str] | None, head_ref: str = "") -> dict[str, str]:
-    if event != "pull_request" or head_ref.startswith("trunk-merge/"):
+    queue = head_ref.startswith("trunk-merge/")
+    if event != "pull_request":
         return {
             "light": "true",
             "heavy": "false",
@@ -88,7 +90,7 @@ def decide(event: str, changed: list[str] | None, head_ref: str = "") -> dict[st
             "heavy": "true",
             "reason": "changed-file list unavailable or empty: both sweeps",
         }
-    light = not all(is_unread(path) for path in changed)
+    light = queue or not all(is_unread(path) for path in changed)
     release = [path for path in changed if is_release_path(path)]
     reason = (
         f"release pull request: {release[0]}"

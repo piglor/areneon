@@ -138,7 +138,10 @@ def test_the_light_sweep_skips_only_what_it_cannot_read(changed: list[str], ligh
     assert scope.decide("pull_request", changed)["light"] == light
 
 
-def test_a_merge_queue_test_pull_request_runs_the_light_sweep() -> None:
-    decision = scope.decide("pull_request", ["docs/a.md"], "trunk-merge/pr-1/abc")
+def test_a_merge_queue_test_pull_request_runs_the_light_sweep_and_a_release_the_heavy() -> None:
+    queue = "trunk-merge/pr-1/abc"
+    decision = scope.decide("pull_request", ["docs/a.md"], queue)
     assert (decision["light"], decision["heavy"]) == ("true", "false")
     assert scope.decide("pull_request", ["docs/a.md"], "feature")["light"] == "false"
+    assert scope.decide("pull_request", ["Cargo.lock"], queue)["heavy"] == "true"
+    assert scope.decide("pull_request", None, queue)["heavy"] == "true"
