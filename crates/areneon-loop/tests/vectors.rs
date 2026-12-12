@@ -3,6 +3,8 @@
 
 #![allow(clippy::cast_possible_truncation)]
 
+use areneon_loop::engine::Candidate;
+use areneon_loop::plan::{Scripted, mulberry32, random_below};
 use areneon_loop::policy::DEFAULT_BUCKETS;
 use areneon_loop::policy_id::{Bucket, Mode, NativeWave, PolicyId};
 use areneon_loop::sampler::{Player, Sampling, sample_u, select, truncate};
@@ -164,4 +166,56 @@ fn every_existing_policy_id_is_unchanged() {
         checked += 1;
     }
     assert!(checked >= 5, "only {checked} existing ids checked");
+}
+
+/// `fixtures/native-loop/random-legal-vectors.json`, written by `packages/showdown-bridge/scripts/random-legal-vectors.ts`
+/// from the TS reference (`random-legal.ts`); a vitest keeps it equal to a fresh TS run.
+#[test]
+fn random_below_equals_the_ts_reference() {
+    let vectors = fixture("native-loop/random-legal-vectors.json");
+    let cases = vectors["below"].as_array().expect("below");
+    assert!(cases.len() >= 100);
+    for case in cases {
+        let (n, state) = (case["n"].as_u64().expect("n"), small(case, "state"));
+        assert_eq!(
+            random_below(n, state),
+            (small(case, "value"), small(case, "next")),
+            "n {n} state {state}"
+        );
+    }
+}
+
+#[test]
+fn mulberry32_is_one_weyl_step_and_a_mix() {
+    // The state after one step is the Weyl increment on the state (the TS twin's first check).
+    let (next, _) = mulberry32(0);
+    assert_eq!(next, 0x6d2b_79f5);
+    assert_eq!(mulberry32(u32::MAX).0, 0x6d2b_79f4);
+}
+
+#[test]
+fn random_legal_picks_equal_the_ts_reference() {
+    let vectors = fixture("native-loop/random-legal-vectors.json");
+    let cases = vectors["pick"].as_array().expect("pick");
+    assert!(cases.len() >= 40);
+    for case in cases {
+        let candidates: Vec<Candidate> = case["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .map(|c| Candidate {
+                choice: text(c, "choice"),
+                pending: c["pending"].as_bool().expect("pending"),
+            })
+            .collect();
+        let seed = small(case, "seed");
+        let actor = Scripted::RandomLegal { seed };
+        let mut state = actor.initial_state();
+        assert_eq!(state, seed);
+        for pick in case["picks"].as_array().expect("picks") {
+            let index = actor.choose(&candidates, &mut state).expect("a pick");
+            assert_eq!(candidates[index].choice, text(pick, "choice"));
+            assert_eq!(state, small(pick, "state"));
+        }
+    }
 }
