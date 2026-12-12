@@ -63,6 +63,9 @@ export async function auditNativeTensors(
     recorded.set(d.request_seq, d.tensor_sha256);
   }
   const observations = await decisionObservations(episode);
+  // A recorded decision the Episode has no observation for was never compared: a full audit would pass without it, so the record is refused.
+  const observed = new Set(observations.map((o) => o.identity.request_seq));
+  for (const seq of recorded.keys()) if (!observed.has(seq)) throw new NativeRecordError("bad_decision");
   const mismatched: number[] = [];
   for (const observation of observations) {
     const seq = observation.identity.request_seq;
