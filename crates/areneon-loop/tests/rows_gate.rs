@@ -586,3 +586,78 @@ fn every_error_says_what_it_is() {
         EncodeError::Channel(areneon_loop::seat_log::SeatLogError::NotAProtocolLine { line: 2 });
     assert!(channel.to_string().contains("line 2"));
 }
+
+/// The rows of one channel's first request, each with its own number of candidates, written once one after the other
+/// by `encode` and once into slices split out of a second arena: the same rows, digests and arena content.
+#[test]
+fn rows_written_into_split_slices_equal_rows_written_one_after_the_other() {
+    let encoder = encoder(lineage());
+    let (lines, team, player) = first_channel();
+    let first = lines
+        .iter()
+        .position(|l| decision_kind(l).is_some())
+        .unwrap();
+    let mut seat = SeatRows::open(&encoder, &player, &team).unwrap();
+    seat.sync(&lines[..=first]).unwrap();
+    let kind = seat.kind().unwrap();
+    let choice = if kind == "preview" {
+        "team 1234"
+    } else {
+        "pass, pass"
+    };
+    let counts = [1_usize, 3, 2];
+    let lists: Vec<Vec<(String, bool)>> = counts
+        .iter()
+        .map(|n| (0..*n).map(|i| (choice.to_owned(), i == 1)).collect())
+        .collect();
+    let total: usize = counts.iter().sum();
+    let mut serial = RowArena::new(&encoder, 4, total + 2);
+    let mut want = Vec::new();
+    let mut offset = 0;
+    for (ordinal, list) in lists.iter().enumerate() {
+        want.push(
+            seat.encode(
+                &encoder,
+                kind,
+                &candidates(list),
+                &mut serial,
+                ordinal,
+                offset,
+            )
+            .unwrap(),
+        );
+        offset += list.len();
+    }
+    let mut split = RowArena::new(&encoder, 4, total + 2);
+    let outs = split.split(&counts).unwrap();
+    assert_eq!(outs.len(), counts.len());
+    let mut found = Vec::new();
+    // the slices are disjoint, so the rows may be written in any order
+    for (ordinal, out) in outs.into_iter().enumerate().rev() {
+        let at = counts[..ordinal].iter().sum::<usize>();
+        let list = candidates(&lists[ordinal]);
+        let got = seat
+            .encode_into(&encoder, kind, &list, out, ordinal, at)
+            .unwrap();
+        found.push((ordinal, got));
+    }
+    found.sort_by_key(|(ordinal, _)| *ordinal);
+    let mut offset = 0;
+    for ((ordinal, got), wanted) in found.iter().zip(&want) {
+        assert_eq!(got, wanted, "row {ordinal}");
+        offset += got.row.candidates;
+        assert_eq!(split.digest(&got.row).unwrap(), got.digest);
+    }
+    assert_eq!(offset, total);
+    // the split is bounded as the slices are, and a row of no candidates is a row
+    assert!(matches!(
+        split.split(&[1, 1, 1, 1, 1]),
+        Err(EncodeError::Capacity { .. })
+    ));
+    assert!(matches!(
+        split.split(&[total + 3]),
+        Err(EncodeError::Capacity { .. })
+    ));
+    assert_eq!(split.split(&[]).unwrap().len(), 0);
+    assert_eq!(split.split(&[0, 2, 0]).unwrap().len(), 3);
+}

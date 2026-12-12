@@ -18,7 +18,7 @@ use areneon_loop::engine::{
     Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
 };
 use areneon_loop::fake::FakeEngine;
-use areneon_loop::host::{Host, HostError, run_with_policy};
+use areneon_loop::host::{Host, HostError, RowInfo, run_with_policy};
 use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
@@ -564,4 +564,97 @@ fn an_arena_too_small_for_the_parked_rows_fails_the_attempt() {
         ),
         "{error:?}"
     );
+}
+
+/// One plan entry of another seed: the seed text moves, the game the script replays does not.
+fn salted(index: u32, salt: u64) -> Arc<PlanEntry> {
+    let mut plan = entry(index);
+    Arc::get_mut(&mut plan).unwrap().seed =
+        format!("sodium,{:032x}", u128::from(index) + u128::from(salt));
+    plan
+}
+
+/// Everything one run on `threads` workers shows: each parked wave's rows (half, place in the arena, candidates), the
+/// records, and the counts.
+fn driven(
+    threads: usize,
+    cfg: &Arc<Config>,
+    games: &Arc<Vec<Recorded>>,
+    plan: &[u32],
+    slots: usize,
+    salt: u64,
+) -> (Vec<(usize, Vec<RowInfo>)>, Vec<NativeGameRecord>) {
+    let pool = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap(),
+    );
+    let made = games.clone();
+    let mut h = Host::new(
+        pool,
+        cfg,
+        plan.iter().map(|i| salted(*i, salt)).collect(),
+        slots,
+        move |n| Script::new(&made, n),
+    )
+    .unwrap();
+    let mut live = [false; 2];
+    for half in 0..2 {
+        // a half-wave of no games is retired and refuses
+        live[half] = h.advance(half).unwrap_or(false);
+    }
+    let (mut waves, mut records, mut turn) = (Vec::new(), Vec::new(), 0);
+    while live.iter().any(|l| *l) {
+        let half = turn % 2;
+        turn += 1;
+        if !live[half] {
+            continue;
+        }
+        let waited = h.wait(half).unwrap();
+        records.extend(h.take_records());
+        if waited.rows == 0 {
+            live[half] = h.advance(half).unwrap();
+        } else {
+            waves.push((half, h.rows(half).unwrap()));
+            h.answers(half).unwrap().fill(1.0);
+            h.apply(half).unwrap();
+        }
+    }
+    records.sort_by_key(|r| r.plan_index);
+    (waves, records)
+}
+
+#[test]
+fn the_rows_and_records_are_the_same_on_one_worker_and_on_many() {
+    let games = Arc::new(recorded(3));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    // plans of no game, one, uneven halves (3 games on 3 slots is 2 and 1) and other seeds and orders
+    let plans: [(&[u32], usize, u64); 6] = [
+        (&[], 4, 1),
+        (&[1], 2, 7),
+        (&[0, 1, 2], 3, 11),
+        (&[2, 0, 1], 8, 5),
+        (&[1, 2], 1, 3),
+        (&[2, 1, 0], 2, 1_000_003),
+    ];
+    for (plan, slots, salt) in plans {
+        let (one_waves, one_records) = driven(1, &cfg, &games, plan, slots, salt);
+        assert_eq!(one_records.len(), plan.len(), "plan {plan:?}");
+        assert!(plan.is_empty() || one_waves.iter().any(|(_, rows)| !rows.is_empty()));
+        for row in one_waves.iter().flat_map(|(_, rows)| rows) {
+            assert!(row.row.is_some(), "every row has its place in the arena");
+        }
+        for threads in [2, 3, 8] {
+            let (waves, records) = driven(threads, &cfg, &games, plan, slots, salt);
+            assert_eq!(
+                waves, one_waves,
+                "plan {plan:?} slots {slots} threads {threads}"
+            );
+            assert_eq!(
+                records, one_records,
+                "plan {plan:?} slots {slots} threads {threads}"
+            );
+        }
+    }
 }
