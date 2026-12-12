@@ -44,7 +44,6 @@ UNREAD_PACKAGES = frozenset(
     {
         "bot-client",
         "local-server",
-        "private-team-store",
         "replay-view",
         "rules-importer",
         "rules-store",

@@ -198,7 +198,11 @@ def test_every_top_level_path_is_mapped_and_an_unmapped_one_runs_everything() ->
 def test_every_workspace_package_is_classified_for_the_light_sweep() -> None:
     graph = ci_scope.workspace()
     read = ci_scope.dependencies(ci_scope.NATIVE_SEEDS, graph)
-    assert set(native_sweep_scope.UNREAD_PACKAGES) == set(graph) - read
+    # Safety: only packages the native sweep never reads may skip it. A package left out
+    # (the private team store, which no code outside it may name) counts as read, so a
+    # change to it runs the sweep.
+    assert set(native_sweep_scope.UNREAD_PACKAGES) <= set(graph) - read
+    assert len(set(graph) - read - set(native_sweep_scope.UNREAD_PACKAGES)) <= 1
 
 
 def test_the_native_packages_cover_what_the_native_jobs_name() -> None:
