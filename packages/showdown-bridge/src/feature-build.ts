@@ -22,8 +22,11 @@ export const featureSetOf = (configs: Pick<FeatureConfigs, "feature_set">): Feat
 /** Whether `name` is a feature set this side can build. */
 export const isFeatureSetId = (name: string): name is FeatureSetId => name === FEATURE_SET || name === "probe-damage/2" || name === FEATURE_SET_3 || name === FEATURE_SET_BELIEF || name === FEATURE_SET_OUTCOME;
 
-/** `feature_set_hash` of the set the configs name. */
-export const configuredSetHash = (engine: Engine, configs: FeatureConfigs): string => featureSetHash(featureSetIdentity(engine, configs, featureSetOf(configs)));
+/** `feature_set_hash` of the set the configs name; under a rebind (`FeatureConfigs.rebound`) the hash the run names, as its rows carry it. */
+export function configuredSetHash(engine: Engine, configs: FeatureConfigs): string {
+  const computed = featureSetHash(featureSetIdentity(engine, configs, featureSetOf(configs)));
+  return configs.rebound !== undefined && computed === configs.rebound.from ? configs.rebound.to : computed;
+}
 
 /** The rows of a run under a rebind carry the hash the run names (`FeatureConfigs.rebound`); every other run's rows are returned as built. */
 function relabelled<T extends AnyCandidateFeatures>(configs: Pick<FeatureConfigs, "rebound">, features: T): T {

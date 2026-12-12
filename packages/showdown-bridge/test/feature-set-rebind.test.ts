@@ -11,7 +11,7 @@ import { driveSync } from "../src/probe-batch.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import type { PokemonSet } from "../src/engine.ts";
 import { capture, corpus } from "./damage-aware-support.ts";
-import { buildFeatures, buildFeaturesG } from "../src/feature-build.ts";
+import { buildFeatures, buildFeaturesG, configuredSetHash } from "../src/feature-build.ts";
 import { computedFeatureSetup, featureSetup, GenerationError } from "../src/league-generation.ts";
 import { loadEngine } from "../src/engine.ts";
 import { ALLOWED_DIFFERING_FIELDS, approvedFeatureSetRebind, FeatureSetRebindError, featureSetRebindSha256, readFeatureSetRebind, unchangedHash, withoutFields } from "../src/feature-set-rebind.ts";
@@ -186,5 +186,14 @@ describe("every malformation of a record is refused by name", () => {
     const q = { feature_set: FEATURE_SET_OUTCOME, named_hash: OLD, found_hash: NEW, engine_commit: engine.commit, identity };
     expect(() => approvedFeatureSetRebind(dir, q)).toThrow(/unreadable/);
     expect(() => approvedFeatureSetRebind(join(dir, "none"), q)).toThrow(/no rebind records/);
+  });
+});
+
+describe("configuredSetHash under a rebind", () => {
+  it("is the hash the run names for a rebound config and the computed one otherwise, so every comparison to the stated hash holds", () => {
+    const rebound = computedFeatureSetup(engine, withSet(OLD)) as NonNullable<ReturnType<typeof computedFeatureSetup>>;
+    expect(configuredSetHash(engine, rebound.configs)).toBe(NEW);
+    expect(configuredSetHash(engine, { ...rebound.configs, rebound: { from: NEW, to: OLD } })).toBe(OLD);
+    expect(configuredSetHash(engine, { ...rebound.configs, rebound: { from: hex("9"), to: OLD } })).toBe(NEW);
   });
 });

@@ -2,7 +2,7 @@
 // `config/identity/feature-set-rebind-*.json` or are refused. The record states what the two pins share and what they do not, and
 // is never an identity: every decision whose rows differ is declared.
 import { createHash } from "node:crypto";
-import { ALLOWED_DIFFERING_FIELDS, type FeatureSetRebind, featureSetRebindSha256, jcs, unchangedHash } from "@areneon/showdown-bridge";
+import { ALLOWED_DIFFERING_FIELDS, type FeatureSetRebind, featureSetHash, featureSetRebindSha256, jcs, unchangedHash } from "@areneon/showdown-bridge";
 import type { PinFacts } from "./feature-set-rebind-facts.ts";
 
 export class FeatureSetRebindVerifyError extends Error {
@@ -63,13 +63,14 @@ export function compareFacts(old: PinFacts, now: PinFacts): FeatureSetRebind {
   if (old.feature_set !== now.feature_set) bad("the two pins' facts are of different feature sets");
   if (old.showdown_commit === now.showdown_commit) bad("the two pins' facts are of the same Showdown commit");
   if (old.named_hash !== now.named_hash) bad("the two pins' facts were read for different run configs");
+  // Each side's hash is the hash of the identity it states: the identity the comparison holds is the one the hash names.
+  if (featureSetHash(old.identity as never) !== old.computed_hash || featureSetHash(now.identity as never) !== now.computed_hash) bad("a side's identity does not hash to the hash its facts state");
   if (old.computed_hash !== old.named_hash) bad("the old pin does not compute the hash the run config names");
   if (now.computed_hash === now.named_hash) bad("the new pin computes the hash the run config names: no rebind is needed");
   if (old.corpus_digest !== now.corpus_digest) bad("the two pins read different corpora");
   if (old.decisions.length !== now.decisions.length || old.decisions.length < 1) bad("the two pins read different numbers of decisions");
   if (jcs(old.corpus as never) !== jcs(now.corpus as never)) bad("the two pins read different corpora");
   const fields = differingFields(old.identity, now.identity);
-  if (fields.length === 0) bad("the two identities do not differ");
   const outside = fields.filter((f) => !(ALLOWED_DIFFERING_FIELDS as readonly string[]).includes(f));
   if (outside.length > 0) bad(`the two identities differ in a field a pin may not change: ${outside.join(", ")}`);
   const unchanged = unchangedHash(now.identity, fields);
