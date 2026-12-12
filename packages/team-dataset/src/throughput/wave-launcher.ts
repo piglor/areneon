@@ -4,12 +4,12 @@
 // The launcher is a process of the arm's tree, so the harness counts its CPU, the play script's and the wave host's (role `wave_host`).
 // The native module's own environment (`ARENEON_NINJASK_*`) is the launcher's, inherited by the play. The real host is `areneon_ml.native_play`.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type ArmReport, jcs, type Json, readArmReport, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
-import { routedPolicyIdOf } from "./loop-play.ts";
+import { buildLoopPlay, routedPolicyIdOf } from "./loop-play.ts";
 import { NATIVE_WAVE_ARM } from "./mc-arm.ts";
 import { prepareStanding } from "./native-loop-arm.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds, showdownArm } from "./showdown-arm.ts";
@@ -55,7 +55,13 @@ export interface WaveReportInput {
 
 /** The ArmReport of a finished wave play, or a typed error when the run has no figure. */
 export function waveReport(input: WaveReportInput): ArmReport {
-  const { summary, profile } = parsePlayOutput(input.stdout);
+  let played: ReturnType<typeof parsePlayOutput>;
+  try {
+    played = parsePlayOutput(input.stdout);
+  } catch (error) {
+    throw new WaveLauncherError(`${(error as Error).message}: the run is void`);
+  }
+  const { summary, profile } = played;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(input.summaryPath, "utf8")) as unknown;
@@ -75,6 +81,13 @@ export function waveReport(input: WaveReportInput): ArmReport {
   if (record.run_config_hash !== summary.run_config_hash) throw new WaveLauncherError("the play's run config hash differs between its summary line and its run record: the run is void");
   if (record.pair_policy_id !== input.policyId) throw new WaveLauncherError("the play's pair policy id differs from the one the launcher gave it: the run is void");
   const stages = waveStages(parsed);
+  let built: ReturnType<typeof buildLoopPlay>;
+  try {
+    built = buildLoopPlay({ arm: NATIVE_WAVE_ARM, outDir: input.playDir, ownIds: [input.policyId, routedPolicyIdOf(input.policyId)], summary: parsed });
+  } catch (error) {
+    throw new WaveLauncherError(`the wave play's Episodes cannot be read (${(error as Error).message}): the run is void`);
+  }
+  if (built.decisions !== summary.examples) throw new WaveLauncherError("the Episodes (routed-id ones included) and the play's training set disagree on the number of decisions: the run is void");
   let phases: ArmReport["phases"] = [];
   if (profile !== undefined) {
     const pool = Math.floor(profile.game_processes.pool_load_ms as number / Math.max(1, profile.game_processes.processes));
@@ -121,7 +134,7 @@ const OPTIONS = {
   config: { type: "string" }, "run-dir": { type: "string" }, preview: { type: "string" }, battle: { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, generation: { type: "string", default: "1" },
   "policy-id": { type: "string" }, "encoder-version": { type: "string" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" },
-  node: { type: "string", default: process.execPath }, "wave-host-command": { type: "string" }, writers: { type: "string" }, "policy-workers": { type: "string", default: "1" }, gpu: { type: "boolean" },
+  node: { type: "string", default: process.execPath }, "wave-host-command": { type: "string" }, writers: { type: "string" }, "policy-workers": { type: "string", default: "1" }, gpu: { type: "boolean" }, "prepare-only": { type: "boolean" }, standing: { type: "string" },
 } as const;
 
 const whole = (name: string, text: string | undefined, min: number, max: number): number => {
@@ -152,12 +165,13 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
     if (typeof value !== "string" || value === "") throw new UsageError(`--${name} is required`);
     return value;
   };
+  const prepareOnly = values["prepare-only"] === true;
   if (values["native-wave"] !== true) throw new UsageError("--native-wave is required: this launcher plays the native wave path");
   const threads = whole("native-threads", values["native-threads"], 1, 1024);
-  const hostCommand = parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND);
+  const hostCommand = prepareOnly ? "" : parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND);
   const generation = whole("generation", values.generation, 0, 1_000_000);
   const writers = values.writers === undefined ? null : whole("writers", values.writers, 1, 64);
-  const reportPath = resolve(need("arm-report"));
+  const reportPath = resolve(prepareOnly ? (values["arm-report"] ?? "unused") : need("arm-report"));
   const workDir = resolve(need("work-dir"));
   const config = resolve(need("config"));
   const repoRoot = io.repoRoot;
@@ -169,25 +183,37 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
     throw new UsageError("--config is not a readable JSON file");
   }
   const { poolId, poolHash } = poolOf(isObject(configJson) ? (configJson as Parameters<typeof poolOf>[0]) : {});
-  const ids = values["policy-id"] !== undefined && values["encoder-version"] !== undefined
-    ? { policyId: values["policy-id"], encoderVersion: values["encoder-version"] }
+  const given = values["policy-id"] !== undefined && values["encoder-version"] !== undefined;
+  // The standing and the policy ids are made before the harness starts the arm (`--prepare-only`, then `--standing`): their processes must not be counted in the arm's CPU or sweep with the thread count.
+  if (values.standing !== undefined && !given) throw new UsageError("--standing needs --policy-id and --encoder-version: resolving them is a process the arm's tree would count");
+  const ids = given !== undefined && values["encoder-version"] !== undefined
+    ? { policyId: values["policy-id"] as string, encoderVersion: values["encoder-version"] as string }
     : resolveIds({ python: need("ids-python"), repoRoot, config, engineData: need("engine-data"), preview: need("preview"), battle: need("battle") }, io.run);
   mkdirSync(workDir, { recursive: true });
   const statePath = join(workDir, "native-state.json");
   const playDir = join(workDir, "play");
   const summaryPath = join(workDir, "native-summary.json");
   const stdoutPath = join(workDir, "play.stdout");
-  prepareStanding({ python: need("ids-python"), repoRoot, config, engineData: need("engine-data"), ledger: resolve(need("backend-ledger")), runDir: need("run-dir"), generation, statePath, threads, writers }, io.run);
+  if (values.standing === undefined) {
+    prepareStanding({ python: need("ids-python"), repoRoot, config, engineData: need("engine-data"), ledger: resolve(need("backend-ledger")), runDir: need("run-dir"), generation, statePath, threads, writers }, io.run);
+    if (prepareOnly) return;
+  }
+  // A re-run of a work directory must not read the last run's files: a play that leaves none is void.
+  for (const path of [playDir, summaryPath, stdoutPath]) rmSync(path, { recursive: true, force: true });
   const base = showdownArm({
     repoRoot, node: values.node, nice: null, config, runDir: need("run-dir"), preview: need("preview"), battle: need("battle"), policyId: ids.policyId, encoderVersion: ids.encoderVersion,
     engineData: need("engine-data"), workerPython: need("worker-python"), generation, gameProcesses: 1, policyWorkers, nodeHeapMb: null, poolId, poolHash, outDir: playDir, playScript: values["play-script"],
   });
   const at = base.args.indexOf("--policy-workers");
-  const args = [...base.args.slice(0, at), "--native-state", statePath, "--native-wave", "--native-threads", String(threads), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
+  const args = [...base.args.slice(0, at), "--native-state", values.standing === undefined ? statePath : resolve(values.standing), "--native-wave", "--native-threads", String(threads), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
   const started = Date.now();
   const code = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
   if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}: the run is void`);
   const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true });
-  readArmReport(report);
+  try {
+    readArmReport(report);
+  } catch (error) {
+    throw new WaveLauncherError(`the report does not validate: ${(error as Error).message}`);
+  }
   writeFileSync(reportPath, `${jcs(report as unknown as Json)}\n`);
 }

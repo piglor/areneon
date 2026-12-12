@@ -29,6 +29,14 @@ const io = (calls: { command: string; args: readonly string[] }[] = []): WaveLau
 });
 const withConfig = (dir: string): void => writeFileSync(join(dir, "config.json"), JSON.stringify({}));
 
+const voided = async (env: Record<string, string>, message: string): Promise<void> => {
+  const dir = tempDir();
+  withConfig(dir);
+  await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toThrow(message);
+  await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toBeInstanceOf(WaveLauncherError);
+  expect(existsSync(join(dir, "report.json"))).toBe(false);
+};
+
 describe("runWaveLauncher: the report", () => {
   it("writes an ArmReport that validates, from the run record, the summary and the stage figures, and runs the standing first", async () => {
     const dir = tempDir();
@@ -76,13 +84,6 @@ describe("runWaveLauncher: the report", () => {
 });
 
 describe("runWaveLauncher: the cases that void the run", () => {
-  const voided = async (env: Record<string, string>, message: string): Promise<void> => {
-    const dir = tempDir();
-    withConfig(dir);
-    await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toThrow(message);
-    await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toBeInstanceOf(WaveLauncherError);
-    expect(existsSync(join(dir, "report.json"))).toBe(false);
-  };
 
   it("is void with a typed error when the play left no summary, no wave block or no stages, or did not commit its first attempt", async () => {
     await voided({ FAKE_NO_SUMMARY: "1" }, "no readable summary");
@@ -133,5 +134,29 @@ describe("runWaveLauncher: the inputs", () => {
     expect(report.phases).toEqual([]);
     expect(report.arm.label).toContain("1 native thread");
     expect(report.plan).toMatchObject({ pool_id: "pool-v1", pool_hash: "7".repeat(64) });
+  });
+
+  it("prepares the standing alone with --prepare-only, plays on a given --standing without any standing process, and never reads a previous run's files", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    const calls: { command: string; args: readonly string[] }[] = [];
+    await runWaveLauncher(argv(dir, ["--prepare-only"]), io(calls));
+    expect(calls).toHaveLength(1);
+    expect(existsSync(join(dir, "report.json"))).toBe(false);
+    const again: { command: string; args: readonly string[] }[] = [];
+    await runWaveLauncher(argv(dir, ["--standing", join(dir, "work", "native-state.json")]), io(again));
+    expect(again).toHaveLength(0);
+    const seen = JSON.parse(readFileSync(join(dir, "work", "play", "flags.json"), "utf8")) as { argv: string[] };
+    expect(seen.argv[seen.argv.indexOf("--native-state") + 1]).toBe(join(dir, "work", "native-state.json"));
+    // the second run played over the first one's directory; a play that then leaves no summary is void, not read from the last run
+    await expect(runWaveLauncher(argv(dir), { ...io(), env: { FAKE_NO_SUMMARY: "1" } })).rejects.toThrow("no readable summary");
+    const bare = argv(dir, ["--standing", "/s.json"]);
+    bare.splice(bare.indexOf("--policy-id"), 4);
+    await expect(runWaveLauncher(bare, io())).rejects.toBeInstanceOf(UsageError);
+  });
+
+  it("is void, typed, when the play printed no summary line or its Episodes do not add up", async () => {
+    await voided({ FAKE_NO_SUMMARY_LINE: "1" }, "no summary line");
+    await voided({ FAKE_EXAMPLES: "7" }, "number of decisions");
   });
 });
