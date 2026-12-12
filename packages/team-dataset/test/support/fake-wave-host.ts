@@ -19,7 +19,7 @@ export const recordFor = (entry: Pick<GamePlan, "game" | "seed" | "teams">, ctx:
 });
 
 /** The recorded steps of a plan entry: a stand-in the shadow tests of the fake never read. */
-export const stepsFor = (entry: Pick<GamePlan, "game">): Extract<WaveEvent, { kind: "record" }>["steps"] => [{ stub: entry.game } as never];
+export const stepsFor = (entry: Pick<GamePlan, "game">): NonNullable<Extract<WaveEvent, { kind: "record" }>["steps"]> => [{ stub: entry.game } as never];
 
 /** The legality lookups of a game, as keys: a few games share keys, so a cache has hits as well as misses. */
 export const lookupsOf = (game: number): string[] => Array.from({ length: 2 + (game % 3) }, (_, i) => `key-${(game + i) % 5}-${i}`);
