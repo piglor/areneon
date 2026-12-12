@@ -600,9 +600,9 @@ fn driven(
     )
     .unwrap();
     let mut live = [false; 2];
-    for half in 0..2 {
+    for (half, flag) in live.iter_mut().enumerate() {
         // a half-wave of no games is retired and refuses
-        live[half] = h.advance(half).unwrap_or(false);
+        *flag = h.advance(half).unwrap_or(false);
     }
     let (mut waves, mut records, mut turn) = (Vec::new(), Vec::new(), 0);
     while live.iter().any(|l| *l) {

@@ -643,7 +643,7 @@ impl<E: Engine> Half<E> {
     /// Place every parked row, then encode them on the pool's workers: one job per game, each into slices of the
     /// arena no other job holds. The places, the answer offsets and every written value are those of encoding the
     /// rows one after the other in slot order, whatever the number of workers; the first error in that order is
-    /// the attempt's.
+    /// the attempt's (an arena too small for the rows is found before any row is encoded).
     fn build_rows(&mut self) -> Result<(), AttemptError> {
         self.rows.clear();
         let cfg = self.cfg.clone();
