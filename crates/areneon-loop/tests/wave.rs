@@ -67,10 +67,7 @@ fn random_plan(n: u32) -> Vec<Arc<PlanEntry>> {
                     0 => [SeatKind::Policy, random(i, 1)],
                     1 => [random(i, 2), SeatKind::Policy],
                     2 => [random(i, 3), random(i, 4)],
-                    _ => [
-                        SeatKind::Scripted(Scripted::ActorRule),
-                        random(i, 5),
-                    ],
+                    _ => [SeatKind::Scripted(Scripted::ActorRule), random(i, 5)],
                 },
             )
         })
@@ -886,7 +883,15 @@ fn random_legal_records_are_byte_identical_for_any_slot_and_thread_count() {
 #[test]
 fn a_random_legal_seat_plays_different_choices_than_the_actor_rule() {
     // Not a degenerate stream: over the plan the seats differ from the first-candidate rule somewhere.
-    let random = bytes(&play(&random_plan(20), 4, 2, &config(SamplingMode::Argmax, RecordMode::Full)).records);
+    let random = bytes(
+        &play(
+            &random_plan(20),
+            4,
+            2,
+            &config(SamplingMode::Argmax, RecordMode::Full),
+        )
+        .records,
+    );
     let rule: Vec<_> = random_plan(20)
         .iter()
         .map(|e| {

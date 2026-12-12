@@ -236,7 +236,10 @@ mod tests {
         let mut state = actor.initial_state();
         assert_eq!(state, 7);
         // Only candidate 1 is non-pending: it is the pick, one draw consumed.
-        assert_eq!(actor.choose(&[c(true), c(false), c(true)], &mut state), Some(1));
+        assert_eq!(
+            actor.choose(&[c(true), c(false), c(true)], &mut state),
+            Some(1)
+        );
         assert_eq!(state, super::mulberry32(7).0);
         // All pending: any index. Empty: none, and no draw.
         assert!(actor.choose(&[c(true), c(true)], &mut state).is_some());
