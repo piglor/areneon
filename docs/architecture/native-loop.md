@@ -323,3 +323,37 @@ is also what the Episode is written from). Draws, requests and the state hash of
 that the native engine, given those teams, seed and choices, matches Showdown at the five ADR-028 items; channel equality proves the wave produced the same player-visible
 game as that run. A wave-only divergence that leaves both seats' channels unchanged (for example a different draw that no line shows) is not detected. Proposed erratum
 to ADR-032 section 7 (wiki not edited here): the shadow of the wave path is by native re-simulation with channel equality, not by the wave's own steps.
+
+### L5a-5: the tensor audit on the wave path (M-C MC-11)
+
+ADR-032 section 5.4: the loop records, per policy decision, the whole-query digest of the tensors it fed the network (`tensor_sha256`, ADR-033 section 5.4) and the
+writers recompute it from the written Episode, which holds only the seat's own channel. Before this slice the runner had no encoder to recompute with, so the audit was off.
+On the wave path it is always on; the other native paths record no digest (`tensor_sha256` is empty) and stay `off`.
+
+- **Digest port** (`native-audit-port.ts`). A `DigestPort` recomputes one observation's digest. The default is a child process, `python -m areneon_ml.loop.digest_service
+  --config RUN_CONFIG --engine-data ENGINE_DATA`, named by `ARENEON_AUDIT_COMMAND` (a JSON list: program, arguments; missing or malformed is a `AuditPortError` before any host
+  starts). It starts at the first query, answers in order and is closed with the host. `nativeRunnerWith({ audit })` injects another port for a test.
+- **Service** (`ml/areneon_ml/loop/digest_service.py`). JSON lines over stdio: `ready`, then `{"id","query"}` in, `{"id","digest"}` or `{"id","error"}` out. It encodes the query
+  with the reference `Encoder` of the run config's own encoder and hashes the unpadded `EncodedQuery` with `areneon_ml.model.query_digest`.
+- **Player perspective only.** The port builds the query field by field: the seat's channel up to its request, its own team (`{team}`) and the candidates of that request
+  (`enumerateCandidates`, ADR-006 order), never the identity, manifest, seed, the other seat's channel or the opponent's team. The service refuses, by rule, any query or
+  observation with another key, so even a caller that tried could not hand it an opponent's team. An error names a rule, never a value of the query.
+- **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
+  `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
+  Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
+  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt.
+- **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
+  `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
+  for (it would never be compared). Every Policy seat of the wave records a digest (`wave.rs`, `encode.rs`); scripted seats record none and are not audited.
+- **Audited seats.** Only the run's own policy seats (`policy_id`, `routed_policy_id`), the decisions it trains on (`NativeAuditInput.seat`); an opponent's seat is not audited.
+- **Mode** (operational, outside every hash): `ARENEON_NATIVE_AUDIT` is `full` (default: every decision of every native game) or `sampled:<stride>` (the decisions of the games whose
+  plan index is a multiple of the stride; the plan, and so the sample, is a function of the run's seed, so the same decisions are audited on every run of the plan). `off` is refused.
+  **Owner decision for the M-C window:** ADR-032 says full in the first clean generations and sampled after (the run-metrics contract says the same), but no config field or
+  ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
+- **Limits.** The audit query carries no candidate feature rows, so an encoder config with `candidate_features` makes the service refuse (the audit fails closed): the wave path does not
+  record rows yet (L3c, probe service). The candidates the service encodes are the TypeScript enumeration's; a difference from the Rust enumeration is a mismatch, found
+  by this audit (and held by `tests/rows_gate.rs` on the Rust side).
+
+Tests: `test/native-audit-port.test.ts` (the query and the process, over `test/support/fake-digest-process.ts`), `test/native-wave-generation.test.ts` (clean record 0 mismatches,
+a flipped digest voids the attempt, a sampled audit checks exactly the sampled games' decisions), `test/native-run.test.ts` (the wiring), `tests/ml/loop/test_digest_service.py`
+(the digest equals the reference encoder's and the recorded value of `fixtures/native-loop/audit-queries.json`, the queries the Node port builds, the service refuses what is not the seat's own view).
