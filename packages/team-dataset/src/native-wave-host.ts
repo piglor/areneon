@@ -174,8 +174,8 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     }).catch((error: unknown) => {
       throw new WaveHostError(`the native replay of a wave record failed: ${error instanceof Error ? error.name : "error"}`);
     });
-    if (played.record === null || !(["p1", "p2"] as const).every((seat) => JSON.stringify(played.record?.channels[seat]) === JSON.stringify(record.channels[seat]))) {
-      throw new WaveHostError("the native replay of a wave record does not reproduce its channels");
+    if (played.record === null || !(["p1", "p2"] as const).every((seat) => JSON.stringify(played.record?.channels[seat]) === JSON.stringify(record.channels[seat]) && JSON.stringify(played.record?.request_hashes[seat]) === JSON.stringify(record.request_hashes?.[seat]))) {
+      throw new WaveHostError("the native replay of a wave record does not reproduce its channels and request hashes");
     }
     game.steps = played.steps;
   };
@@ -261,9 +261,10 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       try {
         await options.host.close();
       } finally {
-        for (const backend of [forcedBackend, naturalBackend]) await backend?.closeAndWait?.();
+        const open = [forcedBackend, naturalBackend];
         forcedBackend = null;
         naturalBackend = null;
+        await Promise.allSettled(open.map((backend) => backend?.closeAndWait?.()));
       }
     },
   };

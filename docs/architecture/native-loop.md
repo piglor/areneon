@@ -302,9 +302,8 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
   choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
   non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
   not replayed is a `WaveHostError`.
-- The replayed channels must equal the record's channels for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
-  `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the attempt machine's existing path for an
-  error applies.
+- The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
+  `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
 
 **What this changes in the claim.** ADR-032 and ADR-031 read as if the shadow compared the wave's own engine output with Showdown. It does not. The steps the
