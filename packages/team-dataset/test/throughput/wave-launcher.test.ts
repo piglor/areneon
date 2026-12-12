@@ -104,7 +104,7 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await voided({ FAKE_BAD_STAGE: "1" }, "engine_ns");
     await voided({ FAKE_NO_LEAGUE: "1" }, "league-run.json");
     await voided({ FAKE_HASH: "x" }, "run config hash");
-    await voided({ FAKE_EXIT: "3" }, "exited with code 3");
+    await voided({ FAKE_EXIT: "3" }, "exited with code 3 (play-generation: the fake play stopped by rule): the run is void");
   });
 
   it("refuses a missing or malformed wave host command, a bad thread count and a play that fails, as usage or void errors", async () => {

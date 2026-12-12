@@ -3,8 +3,9 @@
 //! The adapter adds no mechanics and no legality: candidates are the fork's own enumeration in its fixed
 //! reference order, a choice is submitted by index, and a refusal is the engine's `[Unavailable choice]`.
 //! Without channels (the G-a measurement) a seat's `request_seq` is a count of the requests the loop was
-//! shown, which equals the channel's numbering only while no seat waits; the real numbering comes from the
-//! channel the observation crate reads (L3).
+//! shown, which equals the channel's numbering only while no seat waits. With channels it is the channel's
+//! own numbering: the number of `|request|` lines of the seat's channel (a wait request counts), which is
+//! what an Episode's decisions name.
 
 use std::sync::Arc;
 
@@ -188,11 +189,15 @@ impl NinjaskEngine {
                     pending: c.pending,
                 })
                 .collect();
-            let seq = &mut self.seen[*slot][seat.index()];
-            *seq += 1;
+            // The channel's numbering, wait requests included: a seat that waited for the other's forced switch
+            // was sent a request the loop never showed it.
+            let lines = self.batch.channel(*slot, seat.index(), 0).map_err(err)?;
+            let requests = lines.iter().filter(|l| l.starts_with("|request|")).count();
+            let seq = u32::try_from(requests).map_err(|_| err("too many requests in a channel"))?;
+            self.seen[*slot][seat.index()] = seq;
             out.push(Request {
                 role: role_of(&candidates),
-                request_seq: *seq,
+                request_seq: seq,
                 candidates,
             });
         }

@@ -127,17 +127,25 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
   }, 1_200_000);
 
-  it("voids the attempt when a recorded digest is corrupted: no report and no Episode written", async () => {
+  it("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {
     const work = join(dir, "bad");
     mkdirSync(work);
     const wrapper = join(work, "corrupting-host.cjs");
     writeFileSync(wrapper, CORRUPTING_HOST);
-    await expect(launch(work, ["env", `PYTHONPATH=${loopPy}`, process.execPath, wrapper, python as string, ...hostArgs])).rejects.toBeInstanceOf(WaveLauncherError);
+    // The run is void for the audit's reason, not for another one (an Episode that does not read, say).
+    const voided = await launch(work, ["env", `PYTHONPATH=${loopPy}`, process.execPath, wrapper, python as string, ...hostArgs]).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(voided).toBeInstanceOf(WaveLauncherError);
+    expect((voided as Error).message).not.toContain("invalid Episode");
     expect(existsSync(join(work, "report.json"))).toBe(false);
-    const play = join(work, "work", "play");
-    const written = existsSync(play) ? readdirSync(play, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".json") && name.includes("episodes")) : [];
-    expect(written).toEqual([]);
     const summaryPath = join(work, "work", "native-summary.json");
-    if (existsSync(summaryPath)) expect(json<{ aborted?: boolean }>(summaryPath).aborted).toBe(true);
+    expect(existsSync(summaryPath)).toBe(true);
+    const summary = json<{ aborted?: boolean; attempts?: { canary_failed?: boolean }[] }>(summaryPath);
+    expect(summary.aborted === true || summary.attempts?.[0]?.canary_failed === true).toBe(true);
+    // Whatever a later attempt committed, no game of the corrupted native attempt reached the generation.
+    const generation = join(work, "work", "play", "generation.json");
+    if (existsSync(generation)) for (const game of json<{ games: { engine?: string }[] }>(generation).games) expect(game.engine).not.toBe("native");
   }, 1_200_000);
 });
