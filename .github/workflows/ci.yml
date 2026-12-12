@@ -57,6 +57,46 @@ jobs:
           # -I: isolated mode, so a file a pull request adds to scripts/ (json.py, subprocess.py) cannot shadow the standard library.
           python3 -I scripts/ci_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Which native observation sweeps this run needs (#1591, ADR-033 section 3): the light one on every run but a
+  # documentation-only pull request, the heavy one on a release pull request. The decision script is the BASE branch's
+  # copy, so a pull request cannot edit its own scope; a base without it uses the pull request's own (once, at the bootstrap).
+  sweep-scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      light: ${{ steps.scope.outputs.light }}
+      heavy: ${{ steps.scope.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]] && git cat-file -e "$BASE_SHA:scripts/native_sweep_scope.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/native_sweep_scope.py" > scripts/native_sweep_scope.py
+          fi
+          # -I: isolated mode, so a file a pull request adds to scripts/ cannot shadow the standard library.
+          python3 -I scripts/native_sweep_scope.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  native-sweep-light:
+    needs: sweep-scope
+    if: needs.sweep-scope.outputs.light == 'true'
+    uses: ./.github/workflows/native-sweep.yml
+    with:
+      mode: light
+
+  native-sweep-heavy:
+    needs: sweep-scope
+    if: needs.sweep-scope.outputs.heavy == 'true'
+    uses: ./.github/workflows/native-sweep.yml
+    with:
+      mode: heavy
+
   python-static:
     runs-on: ubuntu-24.04
     steps:
@@ -326,6 +366,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
         with:
           toolchain: 1.97.1
+          components: rustfmt, clippy
       - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -408,13 +449,31 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
           pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
+      - name: the extension's PyO3 is the fork's own pin (version requirement, stable-ABI feature, locked version and checksums)
+        run: python3 crates/areneon-loop-py/smoke/check_lock.py vendor/ninjask
+      - name: native loop Python host extension, fmt, clippy with the producer rule of 1593 and its tests on the real engine (ADR-032 L3b)
+        # The tests that play on the engine (host_on_ninjask, swapped_viewer) need the format export `make ninjask` wrote and a
+        # pool of packed synthetic teams from the committed fixtures; no skip here (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          make native-loop-py-teams
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          make native-loop-py-check
+      - name: native loop Python host extension, built and imported (CPython 3.12 abi3; a plain copy of the cdylib, no PyPI tool)
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          make native-loop-py native-loop-py-smoke
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
   # digest together, deliberately, never by following "latest"). No CUDA, torch or network crate is in the lock.
   rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CARGO_DENY_VERSION: 0.22.1
       CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
@@ -424,6 +483,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The row gate of the native feature builders (ADR-033 A5a, #1598) compares the Rust twin with the TypeScript builders, whose
+      # reference is made here, in this job's own temporary directory, and never committed: only the pinned Showdown and Node.
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora)
+        run: node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"
+      # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
+      # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
+      # and holds the loop's rows equal to it. Nothing the script writes is committed.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # rust-toolchain.toml
         with:
           toolchain: 1.97.1
@@ -451,7 +531,11 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/$cov" "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/${cov}"
           echo "${CARGO_LLVM_COV_SHA256}  $RUNNER_TEMP/${cov}" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$cov" -C "$HOME/.cargo/bin"
-      - run: make rust
+      - name: make rust, with the row gate required (the reference directory above)
+        env:
+          ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
+          ARENEON_REQUIRE_ROWS_REF: "1"
+        run: make rust
       - run: make rust-deny
 
   team-guard:
@@ -611,6 +695,9 @@ jobs:
       - ts-coverage
       - ninjask
       - rust
+      - sweep-scope
+      - native-sweep-light
+      - native-sweep-heavy
       - database
       - importer-image
       - team-guard
@@ -625,6 +712,8 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           SCOPE_TS: ${{ needs.scope.outputs.ts }}
           SCOPE_PY: ${{ needs.scope.outputs.py }}
+          SWEEP_LIGHT: ${{ needs.sweep-scope.outputs.light }}
+          SWEEP_HEAVY: ${{ needs.sweep-scope.outputs.heavy }}
         run: |
           set -euo pipefail
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
@@ -644,6 +733,11 @@ jobs:
           want ts-coverage "$SCOPE_TS"
           want python-test "$SCOPE_PY"
           want python-coverage "$SCOPE_PY"
+          # The native observation sweeps (ADR-033 section 3): the light one on every run but a documentation-only pull
+          # request, the heavy one on a release pull request; a sweep the scope asked for must have passed.
+          test "$(result sweep-scope)" = success
+          want native-sweep-light "$SWEEP_LIGHT"
+          want native-sweep-heavy "$SWEEP_HEAVY"
           for job in python-static ts-static ninjask rust database importer-image team-guard licences gitleaks osv; do
             test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
           done

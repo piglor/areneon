@@ -18,7 +18,7 @@ from scripts import native_encoder_subset as subset
 from scripts import native_reducer_gate as reducer_gate
 from scripts.native_encoder_features import SET
 from scripts.native_encoder_options import HASH, PORTED_SETS, config_with, widths_of
-from scripts.native_encoder_subset import HARNESS_CONFIG, feature_shape_ok
+from scripts.native_encoder_subset import HARNESS_CONFIG, empty_features, feature_shape_ok
 
 # The SHA-256 of expected.json as step A3a wrote it: A3b leaves the option-less rows alone.
 A3A_EXPECTED_SHA256 = "1ae8c91e5679289080bc2c489cd28be30f44125aa5e3b3c669bb96d8786bb643"
@@ -163,6 +163,44 @@ def test_the_feature_case_count_is_the_rust_one() -> None:
     found = re.search(r"FEATURE_CASES: usize = (\d+);", test)
     assert found is not None
     assert int(found.group(1)) == len(list(features.CASES_DIR.glob("*.json")))
+
+
+def test_the_damage_case_count_is_the_rust_one() -> None:
+    test = (gate.ROOT / "crates/areneon-observe/tests/encoder_features.rs").read_text("utf-8")
+    found = re.search(r"DAMAGE_CASES: usize = (\d+);", test)
+    assert found is not None
+    assert int(found.group(1)) == len(list(features.DAMAGE_CASES_DIR.glob("*.json")))
+
+
+def test_a_damage_set_reads_the_outcome_rows_of_the_query() -> None:
+    document = gate._read(features.FEATURES_DIR / "rows.json")
+    found: dict[str, Any] = next(
+        item for v in document["rows"].values() for item in v if item["outcomes"]
+    )
+    assert features.for_set(found, features.SET) is found
+    assert features.for_set(None, features.DAMAGE_1) is None
+    one = features.for_set(found, features.DAMAGE_1)
+    assert one is not None
+    assert set(one) == {"feature_set", "feature_set_hash", "rows"}
+    assert one["feature_set"] == features.DAMAGE_1
+    two = features.for_set(found, features.DAMAGE_2)
+    assert two is not None
+    assert set(two) == {"feature_set", "feature_set_hash", "rows", *features.ARRAYS}
+    assert two["rows"] == one["rows"]
+    # The one reason the damage sets lack is never carried over.
+    for name in ("rows", *features.ARRAYS):
+        assert all(r.get("reason") != "history_unknown" for r in two[name])
+    assert any(r.get("reason") == "history_unknown" for r in found["own_priorities"])
+
+
+def test_a_channel_query_carries_the_arrays_its_set_reads() -> None:
+    def empty(source: dict[str, Any]) -> set[str]:
+        return set(empty_features(read_options("encoder", source)))
+
+    base = {"feature_set", "feature_set_hash", "rows"}
+    assert empty(features.DAMAGE_ONE) == base
+    assert empty(features.DAMAGE_TWO) == base | set(features.ARRAYS)
+    assert empty(features.OUTCOME) == base | set(features.ARRAYS) | {"outcomes"}
 
 
 def test_the_foe_spread_target_types_are_the_rust_ones() -> None:

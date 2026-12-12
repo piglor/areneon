@@ -18,7 +18,7 @@ const NAME = "@areneon/differential";
 /** The composition root's files that may join the core with the bridge (and their tests and scripts). */
 // The composition root's joining files, and the native battle backend (ADR-031): it implements the differential core's `BattleBackend`
 // and runs its admission ledger and shadow check, so its sources (and the campaign files of the composition root that drive it) name the core. The training-only native-play root (generation, host, run, ledger-delta, probe-route and their tests) is listed by exact path.
-const JOINING = /^packages\/(team-dataset\/(src|test|scripts)\/(differential|native-campaign|native-engine-arm)[a-z.-]*\.ts|native-engine-bridge\/(src|test)\/[a-z.-]+\.ts|team-dataset\/test\/throughput\/mb-cli\.test\.ts|team-dataset\/(src\/native-(generation|host|run|ledger-delta|probe-route|rows-shadow)|test\/native-(generation(-ports)?|run|ledger-delta|probe-route|rows-shadow|probe-wiring|ledger-commit|loop\.python)(\.test)?)\.ts)$/;
+const JOINING = /^packages\/(team-dataset\/(src|test|scripts)\/(differential|native-campaign|native-engine-arm)[a-z.-]*\.ts|native-engine-bridge\/(src|test)\/[a-z.-]+\.ts|team-dataset\/(src\/native-(generation|host|wave-host|run|ledger-delta|probe-route|rows-shadow)|test\/native-(generation(-ports)?|wave-generation|wave-replay|run|ledger-delta|probe-route|rows-shadow|probe-wiring|loop\.python)(\.test)?)\.ts)$/;
 
 describe("the differential core package", () => {
   it("depends on the schema package only", () => {
@@ -62,7 +62,7 @@ describe("the differential core package", () => {
   });
 
   it("negative control: the native-play root is allowed by exact path only; an evaluation, progress or search file naming it is flagged", () => {
-    for (const ok of ["packages/team-dataset/src/native-generation.ts", "packages/team-dataset/src/native-ledger-delta.ts", "packages/team-dataset/test/native-loop.python.test.ts"]) expect(ok).toMatch(JOINING);
+    for (const ok of ["packages/team-dataset/src/native-generation.ts", "packages/team-dataset/src/native-ledger-delta.ts", "packages/team-dataset/test/native-loop.python.test.ts", "packages/team-dataset/test/native-wave-replay.test.ts"]) expect(ok).toMatch(JOINING);
     for (const bad of ["packages/team-dataset/src/native-generation-progress.ts", "packages/team-dataset/src/native-run-evaluation.ts", "packages/team-dataset/src/search-native.ts", "packages/team-dataset/scripts/native-host.ts", "packages/showdown-bridge/src/native-host.ts"]) expect(bad).not.toMatch(JOINING);
   });
 

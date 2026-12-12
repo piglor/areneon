@@ -1,0 +1,140 @@
+//! The play host over the real Ninjask engine through the extension's own setup (`core::Setup`): the whole plan is
+//! played in the order the Python loop uses, the records are branded (validated channels, request hashes), the
+//! run is deterministic, and the answer buffer of a half-wave keeps one address from `buffer` to `answers`.
+
+mod common;
+
+use areneon_loop::host::run_with_policy;
+use areneon_loop::policy::NullPolicy;
+use areneon_loop_py::core::{PlanRow, Setup};
+
+fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
+    (0..games)
+        .map(|i| {
+            let (a, b) = (i as usize % pool, (i as usize + 1) % pool);
+            let seats = if i % 3 == 2 { [0, 1] } else { [0, 0] };
+            (
+                i,
+                common::seed(i),
+                0,
+                format!("ledger-{i}"),
+                [a, b],
+                [format!("team-{a}"), format!("team-{b}")],
+                seats,
+            )
+        })
+        .collect()
+}
+
+fn setup(inputs: &common::Inputs, games: u32, record: &str) -> Setup {
+    Setup {
+        dex_path: inputs.dex_path.clone(),
+        teams: inputs.teams.clone(),
+        plan: plan(games, inputs.teams.len()),
+        slots: 4,
+        threads: 2,
+        policy_id: "policy:test".to_owned(),
+        record: record.to_owned(),
+        argmax: true,
+        truncation_min_ppm: None,
+        buckets: None,
+        encoder: None,
+    }
+}
+
+fn play(inputs: &common::Inputs, games: u32, record: &str) -> Vec<String> {
+    let mut host = setup(inputs, games, record).build().unwrap();
+    let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+    records.iter().map(|r| r.to_json().jcs()).collect()
+}
+
+#[test]
+fn a_branded_plan_is_played_to_validated_records_deterministically() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let first = play(&inputs, 6, "closed");
+    assert_eq!(first.len(), 6);
+    for (i, record) in first.iter().enumerate() {
+        let json: serde_like::Probe = serde_like::probe(record);
+        assert_eq!(json.plan_index, i, "records come back in plan order");
+        assert!(json.has_channel_lines, "a branded record carries channels");
+        assert!(
+            json.has_request_hashes,
+            "and the validator's request hashes"
+        );
+    }
+    assert_eq!(first, play(&inputs, 6, "closed"), "same plan, same bytes");
+}
+
+#[test]
+fn a_null_record_carries_no_channels() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let records = play(&inputs, 3, "null");
+    assert_eq!(records.len(), 3);
+    for record in &records {
+        assert!(!serde_like::probe(record).has_channel_lines);
+    }
+}
+
+#[test]
+fn the_answer_buffer_keeps_one_address() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let mut host = setup(&inputs, 4, "closed").build().unwrap();
+    let before = host.buffer(0).unwrap();
+    assert!(before.address != 0 && before.capacity > 0);
+    assert!(host.advance(0).unwrap());
+    let waited = host.wait(0).unwrap();
+    assert!(waited.rows > 0, "the first step parks rows");
+    let rows = host.rows(0).unwrap();
+    assert_eq!(rows.len(), waited.rows);
+    assert_eq!(
+        rows.iter().map(|r| r.candidates).sum::<usize>(),
+        waited.answer_len
+    );
+    let answers = host.answers(0).unwrap();
+    assert_eq!(answers.len(), waited.answer_len);
+    assert_eq!(answers.as_ptr() as usize, before.address);
+    assert_eq!(host.buffer(0).unwrap(), before);
+    // a call that does not fit the state is a typed error, and the half-wave stays parked
+    assert!(host.advance(0).is_err());
+    assert!(host.rows(0).is_ok());
+}
+
+/// A reader of the few keys the tests need from a record's JSON text, without a JSON dependency: the records are
+/// JCS (sorted keys, no spaces), so a key is found by its quoted name.
+mod serde_like {
+    pub struct Probe {
+        pub plan_index: usize,
+        pub has_channel_lines: bool,
+        pub has_request_hashes: bool,
+    }
+
+    fn after<'a>(text: &'a str, key: &str) -> &'a str {
+        let at = text
+            .find(&format!("\"{key}\":"))
+            .expect("a key of the record");
+        &text[at + key.len() + 3..]
+    }
+
+    pub fn probe(text: &str) -> Probe {
+        let digits: String = after(text, "plan_index")
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let non_empty = |key: &str| {
+            let rest = after(text, key);
+            // `{"p1":[...],"p2":[...]}`: a seat holds a line when its list is not `[]`
+            !rest.starts_with("{\"p1\":[],\"p2\":[]}")
+        };
+        Probe {
+            plan_index: digits.parse().expect("a plan index"),
+            has_channel_lines: non_empty("channels"),
+            has_request_hashes: non_empty("request_hashes"),
+        }
+    }
+}

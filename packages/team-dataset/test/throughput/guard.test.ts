@@ -30,7 +30,7 @@ describe("thresholdsFor", () => {
       forbid_other_runs: true,
       require_idle_gpu: true,
       max_gpu_util_pct: 5,
-      max_gpu_mem_used_mib: 2000,
+      max_gpu_mem_used_mib: NOT_ENFORCED, // memory the display holds outside WSL is a baseline (#1539)
     });
   });
 
@@ -68,11 +68,20 @@ describe("checkStart (before the arm starts)", () => {
     expect(failures).toEqual([{ code: "other_run", detail: "another run is going: node packages/team-dataset/scripts/play-generation.ts --config x" }]);
   });
 
-  it("refuses a busy GPU (above 5% or 2000 MiB), and a machine without a card passes", () => {
+  it("refuses a busy GPU (above 5% utilisation, or any process inside WSL holding it), and a machine without a card passes", () => {
     expect(checkStart(sample({ gpu_util_pct: 5, gpu_mem_used_mib: 2000 }), [], idle)).toEqual([]);
     expect(checkStart(sample({ gpu_util_pct: 6 }), [], idle).map((f) => f.code)).toEqual(["gpu_busy"]);
-    expect(checkStart(sample({ gpu_mem_used_mib: 2001 }), [], idle).map((f) => f.code)).toEqual(["gpu_busy"]);
+    // negative controls: the memory is allowed, a WSL process holding the GPU is not, and an unreadable answer fails closed
+    expect(checkStart(sample({ gpu_util_pct: 0, gpu_mem_used_mib: 2547 }), [], idle, 1)).toEqual([{ code: "gpu_busy", detail: "1 process(es) hold the GPU inside WSL" }]);
+    expect(checkStart(sample({ gpu_util_pct: 0, gpu_mem_used_mib: 2547 }), [], idle, null).map((f) => f.detail)).toEqual(["the GPU's compute processes could not be read"]);
+    expect(checkStart(sample({ gpu_util_pct: null, gpu_mem_used_mib: null }), [], idle, null)).toEqual([]);
+    expect(checkStart(sample({ gpu_util_pct: 50 }), [], thresholdsFor("non-idle"), 3)).toEqual([]);
     expect(checkStart(sample({ gpu_util_pct: null, gpu_mem_used_mib: null }), [], idle)).toEqual([]);
+  });
+
+  it("accepts the memory the owner's display holds outside WSL at low utilisation (#1539)", () => {
+    expect(checkStart(sample({ gpu_util_pct: 2, gpu_mem_used_mib: 2547 }), [], idle, 0)).toEqual([]);
+    expect(checkStart(sample({ gpu_util_pct: 0, gpu_mem_used_mib: 24_000 }), [], idle)).toEqual([]);
   });
 
   it("lists every failure at once", () => {

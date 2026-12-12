@@ -1,7 +1,7 @@
 // /proc readers of the throughput harness (Linux only): the kernel's text formats parsed into integers, and a reader that takes the
 // /proc root as an argument so a test can build a fake tree. Nothing here spawns a process, so reading never adds CPU time to the
 // harness's reaped children (the figure the arm's CPU total is taken from).
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 /** The kernel counts CPU time in /proc in USER_HZ = 100 ticks a second, whatever its own timer frequency. */
@@ -144,6 +144,24 @@ export class Proc {
 
   pids(): number[] {
     return readdirSync(this.root).filter((name) => /^\d+$/.test(name)).map(Number);
+  }
+
+  /**
+   * The pids, outside `exclude`, with an open fd linked to `target` (a path such as /dev/dxg). A /proc entry that cannot be read
+   * (another user's process, or one that is exiting or closes an fd meanwhile) is skipped, never fatal: such a process is not seen, so a holder of another user is not found.
+   */
+  fdHolders(target: string, exclude: ReadonlySet<number>): number[] {
+    const found: number[] = [];
+    for (const pid of this.pids()) {
+      if (exclude.has(pid)) continue;
+      try {
+        const dir = join(this.root, String(pid), "fd");
+        if (readdirSync(dir).some((fd) => readlinkSync(join(dir, fd)) === target)) found.push(pid);
+      } catch {
+        // not readable: skipped
+      }
+    }
+    return found;
   }
 
   stat(pid: number): ProcStat | null {

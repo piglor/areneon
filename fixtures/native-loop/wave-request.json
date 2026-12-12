@@ -1,0 +1,829 @@
+{
+ "request_format": "wave-request/1",
+ "generation": 3,
+ "attempt": 2,
+ "ledger_hash": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+ "policy_id": "policy:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+ "threads": 16,
+ "sampling": {
+  "mode": "sample",
+  "temperature_ppm": 500000,
+  "truncation_min_ppm": 20000
+ },
+ "inference_env_path": "generations/0003/inference-env.json",
+ "teams": [
+  {
+   "index": 0,
+   "hash": "00752ba3db81cff4a9ea57e54fed1cfadcf780ca01b62d168139bbcb42e067f4",
+   "packed": "Tyranitar||SmoothRock|SandStream|RockSlide,Crunch,LowKick,StoneEdge|Adamant|32,32,,,2,||||50|]Rex|Garchomp|LifeOrb|RoughSkin|Earthquake,DragonClaw,FireFang,SwordsDance|Jolly|2,32,,,,32||||50|]Gardevoir||ChoiceScarf|Trace|Moonblast,Psychic,DazzlingGleam,Trick|Timid|2,,,32,,32||||50|]Arcanine||ExpertBelt|Intimidate|FlareBlitz,ExtremeSpeed,Snarl,WildCharge|Adamant|32,32,,,,2||||50|]Metagross||LumBerry|ClearBody|MeteorMash,ZenHeadbutt,BulletPunch,IronDefense|Adamant|32,32,2,,,||||50|]Gyarados||RockyHelmet|Moxie|Waterfall,Bounce,DragonDance,Taunt|Adamant|32,32,,,,2||||50|",
+   "sets": [
+    {
+     "name": "",
+     "species": "Tyranitar",
+     "item": "Smooth Rock",
+     "ability": "Sand Stream",
+     "gender": "",
+     "nature": "Adamant",
+     "evs": {
+      "hp": 32,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 2,
+      "spe": 0
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Rock Slide",
+      "Crunch",
+      "Low Kick",
+      "Stone Edge"
+     ]
+    },
+    {
+     "name": "Rex",
+     "species": "Garchomp",
+     "item": "Life Orb",
+     "ability": "Rough Skin",
+     "gender": "",
+     "nature": "Jolly",
+     "evs": {
+      "hp": 2,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Earthquake",
+      "Dragon Claw",
+      "Fire Fang",
+      "Swords Dance"
+     ]
+    },
+    {
+     "name": "",
+     "species": "Gardevoir",
+     "item": "Choice Scarf",
+     "ability": "Trace",
+     "gender": "",
+     "nature": "Timid",
+     "evs": {
+      "hp": 2,
+      "atk": 0,
+      "def": 0,
+      "spa": 32,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Moonblast",
+      "Psychic",
+      "Dazzling Gleam",
+      "Trick"
+     ]
+    },
+    {
+     "name": "",
+     "species": "Arcanine",
+     "item": "Expert Belt",
+     "ability": "Intimidate",
+     "gender": "",
+     "nature": "Adamant",
+     "evs": {
+      "hp": 32,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 2
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Flare Blitz",
+      "Extreme Speed",
+      "Snarl",
+      "Wild Charge"
+     ]
+    },
+    {
+     "name": "",
+     "species": "Metagross",
+     "item": "Lum Berry",
+     "ability": "Clear Body",
+     "gender": "",
+     "nature": "Adamant",
+     "evs": {
+      "hp": 32,
+      "atk": 32,
+      "def": 2,
+      "spa": 0,
+      "spd": 0,
+      "spe": 0
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Meteor Mash",
+      "Zen Headbutt",
+      "Bullet Punch",
+      "Iron Defense"
+     ]
+    },
+    {
+     "name": "",
+     "species": "Gyarados",
+     "item": "Rocky Helmet",
+     "ability": "Moxie",
+     "gender": "",
+     "nature": "Adamant",
+     "evs": {
+      "hp": 32,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 2
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50,
+     "moves": [
+      "Waterfall",
+      "Bounce",
+      "Dragon Dance",
+      "Taunt"
+     ]
+    }
+   ]
+  },
+  {
+   "index": 1,
+   "hash": "013b16d73dcea346b5ac361c7080a31de14efa3bb13a737d97d9ed0e1f6f934c",
+   "packed": "Krookodile||TwistedSpoon|Intimidate|HighHorsepower,HyperBeam,Bulldoze,Outrage|Serious|4,,,,,4||||50|]Venusaur||Venusaurite|Overgrow|EnergyBall,SolarBeam,Ingrain,Growth|Serious|4,,,,,4||||50|]Ceruledge||ChilanBerry|WeakArmor|Taunt,HelpingHand,Disable,FlameCharge|Serious|4,,,,,4||||50|]Dragalge||Dragalgite|PoisonPoint|Whirlpool,Facade,Substitute,ScaryFace|Serious|4,,,,,4||||50|]Chimecho||Chimechite|Levitate|Imprison,Boomburst,Reflect,PsychicNoise|Serious|4,,,,,4||||50|]Rotom|RotomHeat|Scovillainite|Levitate|ChargeBeam,LightScreen,Spite,PainSplit|Serious|4,,,,,4|N|||50|",
+   "sets": [
+    {
+     "name": "Krookodile",
+     "species": "Krookodile",
+     "item": "Twisted Spoon",
+     "ability": "Intimidate",
+     "moves": [
+      "High Horsepower",
+      "Hyper Beam",
+      "Bulldoze",
+      "Outrage"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Venusaur",
+     "species": "Venusaur",
+     "item": "Venusaurite",
+     "ability": "Overgrow",
+     "moves": [
+      "Energy Ball",
+      "Solar Beam",
+      "Ingrain",
+      "Growth"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Ceruledge",
+     "species": "Ceruledge",
+     "item": "Chilan Berry",
+     "ability": "Weak Armor",
+     "moves": [
+      "Taunt",
+      "Helping Hand",
+      "Disable",
+      "Flame Charge"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Dragalge",
+     "species": "Dragalge",
+     "item": "Dragalgite",
+     "ability": "Poison Point",
+     "moves": [
+      "Whirlpool",
+      "Facade",
+      "Substitute",
+      "Scary Face"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Chimecho",
+     "species": "Chimecho",
+     "item": "Chimechite",
+     "ability": "Levitate",
+     "moves": [
+      "Imprison",
+      "Boomburst",
+      "Reflect",
+      "Psychic Noise"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom-Heat",
+     "item": "Scovillainite",
+     "ability": "Levitate",
+     "moves": [
+      "Charge Beam",
+      "Light Screen",
+      "Spite",
+      "Pain Split"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ]
+  },
+  {
+   "index": 2,
+   "hash": "03eca78aa0a22e5174d640976ee404abbbc695e2addfb4acfe96433865014dce",
+   "packed": "Samurott||TangaBerry|ShellArmor|AerialAce,HydroCannon,SacredSword,VacuumWave|Serious|4,,,,,4||||50|]Serperior||RaichuniteX|Contrary|DragonTail,Facade,GastroAcid,GrassyTerrain|Serious|4,,,,,4||||50|]Drampa||Drampanite|CloudNine|FocusBlast,IcyWind,ShadowClaw,Attract|Serious|4,,,,,4||||50|]Avalugg||SpellTag|OwnTempo|FrostBreath,BodyPress,RainDance,RockTomb|Serious|4,,,,,4||||50|]Alcremie||SharpBeak|AromaVeil|Rest,PainSplit,Decorate,TriAttack|Serious|4,,,,,4|F|||50|]Annihilape||Glalitite|VitalSpirit|LowKick,GigaImpact,PhantomForce,Assurance|Serious|4,,,,,4||||50|",
+   "sets": [
+    {
+     "name": "Samurott",
+     "species": "Samurott",
+     "item": "Tanga Berry",
+     "ability": "Shell Armor",
+     "moves": [
+      "Aerial Ace",
+      "Hydro Cannon",
+      "Sacred Sword",
+      "Vacuum Wave"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Serperior",
+     "species": "Serperior",
+     "item": "Raichunite X",
+     "ability": "Contrary",
+     "moves": [
+      "Dragon Tail",
+      "Facade",
+      "Gastro Acid",
+      "Grassy Terrain"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Drampa",
+     "species": "Drampa",
+     "item": "Drampanite",
+     "ability": "Cloud Nine",
+     "moves": [
+      "Focus Blast",
+      "Icy Wind",
+      "Shadow Claw",
+      "Attract"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Avalugg",
+     "species": "Avalugg",
+     "item": "Spell Tag",
+     "ability": "Own Tempo",
+     "moves": [
+      "Frost Breath",
+      "Body Press",
+      "Rain Dance",
+      "Rock Tomb"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Alcremie",
+     "species": "Alcremie",
+     "item": "Sharp Beak",
+     "ability": "Aroma Veil",
+     "moves": [
+      "Rest",
+      "Pain Split",
+      "Decorate",
+      "Tri Attack"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Annihilape",
+     "species": "Annihilape",
+     "item": "Glalitite",
+     "ability": "Vital Spirit",
+     "moves": [
+      "Low Kick",
+      "Giga Impact",
+      "Phantom Force",
+      "Assurance"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "hash": "0ceb0592ff8e0023ec930bbb3d2a5af7ac333270231de1c5c1459f4f2b91e6f0",
+   "packed": "Rotom||Greninjite|Levitate|PainSplit,ElectricTerrain,Endure,ElectroBall|Serious|4,,,,,4|N|||50|]Arcanine|ArcanineHisui|SpellTag|RockHead|BurnUp,Rest,HelpingHand,Bulldoze|Serious|4,,,,,4||||50|]Tauros|TaurosPaldeaBlaze|KebiaBerry|CudChew|Facade,BulkUp,Snore,Uproar|Serious|4,,,,,4|M|||50|]Garganacl||DampRock|ClearBody|AncientPower,Gravity,HelpingHand,SmackDown|Serious|4,,,,,4||||50|]Diggersby||Medichamite|Pickup|IcePunch,BulkUp,Fissure,SludgeBomb|Serious|4,,,,,4||||50|]Sceptile||HabanBerry|Overgrow|GrassyTerrain,BreakingSwipe,LeafBlade,Snore|Serious|4,,,,,4||||50|",
+   "sets": [
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Greninjite",
+     "ability": "Levitate",
+     "moves": [
+      "Pain Split",
+      "Electric Terrain",
+      "Endure",
+      "Electro Ball"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Arcanine",
+     "species": "Arcanine-Hisui",
+     "item": "Spell Tag",
+     "ability": "Rock Head",
+     "moves": [
+      "Burn Up",
+      "Rest",
+      "Helping Hand",
+      "Bulldoze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tauros",
+     "species": "Tauros-Paldea-Blaze",
+     "item": "Kebia Berry",
+     "ability": "Cud Chew",
+     "moves": [
+      "Facade",
+      "Bulk Up",
+      "Snore",
+      "Uproar"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Garganacl",
+     "species": "Garganacl",
+     "item": "Damp Rock",
+     "ability": "Clear Body",
+     "moves": [
+      "Ancient Power",
+      "Gravity",
+      "Helping Hand",
+      "Smack Down"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Diggersby",
+     "species": "Diggersby",
+     "item": "Medichamite",
+     "ability": "Pickup",
+     "moves": [
+      "Ice Punch",
+      "Bulk Up",
+      "Fissure",
+      "Sludge Bomb"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sceptile",
+     "species": "Sceptile",
+     "item": "Haban Berry",
+     "ability": "Overgrow",
+     "moves": [
+      "Grassy Terrain",
+      "Breaking Swipe",
+      "Leaf Blade",
+      "Snore"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ]
+  }
+ ],
+ "entries": [
+  {
+   "game": 0,
+   "seed": "sodium,00000000000000000000000000000001",
+   "teams": {
+    "p1": 0,
+    "p2": 1
+   },
+   "seats": {
+    "p1": 0,
+    "p2": 0
+   },
+   "baseline_seed": 0
+  },
+  {
+   "game": 1,
+   "seed": "sodium,00000000000000000000000000000002",
+   "teams": {
+    "p1": 2,
+    "p2": 0
+   },
+   "seats": {
+    "p1": 1,
+    "p2": 0
+   },
+   "baseline_seed": 4000000001
+  },
+  {
+   "game": 2,
+   "seed": "sodium,00000000000000000000000000000003",
+   "teams": {
+    "p1": 1,
+    "p2": 3
+   },
+   "seats": {
+    "p1": 0,
+    "p2": 2
+   },
+   "baseline_seed": 17
+  }
+ ]
+}

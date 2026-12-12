@@ -46,7 +46,7 @@ use `fake::FakeEngine` and `fake::FakePolicy`, and `crates/areneon-loop-ninjask`
 - **Records**: `NativeGameRecord::to_json` is the shape of `native-episode.ts` (`fixtures/native-loop/fake-record.json`
   is a loop-written record; `native-loop-record.test.ts` holds its keys equal to the TypeScript type and passes it through
   the reader's shape check). `RecordMode::Null` writes no channels or request hashes (the G-a measurement). The request
-  hashes of a real game come from the channel the observation crate reads (L3).
+  hashes of a real game come from the channel the observation crate reads (L3, `seat_log`).
 - **Determinism**: a game's record is a function of its plan entry alone, so the records sorted by plan index are
   byte-identical for any slot count, half split or thread count (`tests/wave.rs`, against a sequential reference that
   shares no code with `wave.rs`).
@@ -98,6 +98,84 @@ Scaling at 19 threads against one thread (reported): 0.17x loop-indexed, 0.18x t
 the defaults now end at 1024 candidates with 128 rows (ADR-032 erratum A1, #1602), which moves the pinned policy-id vector.
 
 **ADR-032 erratum A1 (= E4, #1583; owner decision 2026-12-01).** The wiki records the G-a rule above as an erratum to ADR-032 §8 (G-a is judged against the engine's own batch API on the same calls without a scheduler, the `raw` path, at 1, 6, 12 and 19 threads; at least 80% of the raw rate at each thread count; thread scaling reported, not gated; multi-process sharding is the default shape). It also requires ADR-032 §2's default candidate buckets to cover doubles requests above 384 candidates (450 observed; an L2 finding), with the policy-id vector updated; the bucket values stay configuration and the change itself is a separate ticket. The proposed errata E1 to E3 of ADR-032 are applied as ADR-010 erratum A10 (`policy-worker.md`) and ADR-030 and ADR-031 erratum A1 (`training-loop-learner.md`).
+
+## L3b: the Python host extension (`crates/areneon-loop-py`, ADR-032 section 3, #1538)
+
+Outside the root workspace like the adapter (it needs `make ninjask`). `core` is everything that is not Python: `Setup` (the
+format export, the pool of packed teams, the plan, slots, threads, the generation's configuration) builds a `Host` over a
+`PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation,
+or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c below). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
+`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
+`advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
+offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
+buffer, one address for the host's life, which Python registers once and fills in place), `apply`, `take_records` (JCS JSON
+text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
+validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
+raises `ValueError` with a message that states the rule, never a path or a team.
+
+PyO3 is exactly the fork's dependency: `pyo3 = "0.30"`, `extension-module`, `abi3-py312`, and every `pyo3*` crate in the
+crate's `Cargo.lock` at the version and checksum of the fork's own lock (`smoke/check_lock.py`, run in the `ninjask` job). The
+module is built by `make native-loop-py`: a copy of the cdylib as `areneon_loop_py.abi3.so` under `.tmp/loop-py/python` (put it
+on `PYTHONPATH`; CPython 3.12 or later), with no PyPI build tool. `make native-loop-py-smoke` imports it and plays a plan on
+the real engine through the exported calls.
+
+**The #1593 producer rule.** A channel reaches the loop only through the `PlayerView` validator (`seat_log`). In the crates that
+link the engine, `clippy.toml` disallows the types `ninjask::battle::log::{Viewer, LogEntry}` and the methods that render the
+engine's per-viewer log or the secret half of a split line; `tests/producer_rule.rs` refuses an allow of these lints anywhere but
+in `seat_log`, any `#[expect]`, a crate-level allow of them, a blanket allow of the lint groups and a protocol line typed by hand,
+each with a planted negative control. `tests/swapped_viewer.rs` plays real battles with channels on and requires the validator to
+accept each seat's own stream and to refuse the other seat's stream and the omniscient log for either seat. `tests/surface.rs`
+holds the binding's methods to `EXPORTS` and keeps log, channel and candidate-text names out of it. `seat_log` is in
+`areneon-loop`, which does not link the engine, so the lint config lives in the two engine-linked crates and the existing scan of
+`areneon-loop/tests/surface.rs` keeps the names out of `areneon-loop` itself.
+
+CI: the `ninjask` job runs `native-loop-py-check` (fmt, clippy `-D warnings`, the crate's tests on the real engine with the format
+export `make ninjask` wrote and two packed synthetic teams of the committed fixtures) and then builds and imports the module.
+
+## L3c: encoder rows in the wave (`encode`, ADR-032 section 5 item 4, ADR-033 sections 4 and 5.4, #1537 and #1538)
+
+A configuration whose `observer` is a `RowEncoder` (`Observer::rows`) encodes every parked policy request. Per game and
+policy seat the wave keeps a `SeatRows`: the seat's own `SeatChannel` (the validator's brand, so only a player's own
+lines) and the native reducer of `areneon-observe-core` fed incrementally, the lines past those already read. When
+`build_rows` parks a seat it takes the seat's channel from the engine (it ends in the request being answered), syncs the
+new lines, encodes the query (the seat's own team by the plan's `team_indices`, the request's candidates) with the
+`Encoder` of `areneon-observe-core` into the half-wave's `RowArena`, and records the ADR-033 section 5.4 whole-query digest
+as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder until then).
+
+- **Arena.** Allocated once per half-wave (`2 * slots` row ordinals; candidates up to the smaller of the observer's
+  `candidate_budget` and `2 * slots * widest bucket`) and never reallocated, so `Host::row_tensors` gives addresses that stay
+  valid. State tensors (`mon_cat`, `mon_num`, `field_cat`, `field_num`) have one fixed stride per row ordinal, `mon_*` padded
+  to 16 token rows with zeros; candidate tensors (`cand_cat`, `cand_tok`, `team_tok`, `pending`) are ragged, a row's
+  candidates starting at its answer offset. `RowInfo::row` (`RowRef`) says where a parked row is and how much of it is
+  written (`mon_rows`, `n_own`, `preview`); the Python side pads into its bucket rows from that. A row is cleared and
+  rewritten each time it is parked.
+- **Fail closed.** `RowEncoder::load` refuses an option set outside the native predicate (the encoder's own refusal:
+  `opponent_sheet`, `probe-damage/3`, unported options) and, for now, any `candidate_features` including
+  `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
+  here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
+  too small fails the attempt (`AttemptError::Rows`).
+- **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
+  `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
+  `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
+  `team_sets_json` is one array of Showdown sets per team of the pool, in the pool's order. The record must be `closed` or
+  `open` (rows are read from validated channels). A `candidate_features` set, any other option the native encoder refuses,
+  malformed JSON, a team count that is not the pool's or unreadable engine data raises `ValueError` with a message that
+  states the rule (the engine-data message names no path). `RowEncoder::load` leaks the encoder's tables once (`Box::leak`):
+  one host lives per attempt process, so the leak is bounded by the process. `rows` tuples end in
+  `(ordinal, mon_rows, n_own, preview)`, the `RowRef` the Python side reads the arena by. Gate: `tests/host_rows_on_ninjask.rs`
+  (8 buffers, a place per parked row, digests equal to the observation crates' for the engine's own channels and candidates,
+  `candidate_features` refused).
+- **No new native build input.** The encoder is built once and leaked (`Box::leak`; a deep copy of the reducer data's
+  vocabulary) so that per-game readers can hold it across waves; nothing in `areneon-observe*` changed.
+- **Gate** (`tests/rows_gate.rs`, `scripts/native_rows_reference.py`, in the `rust` job with the Python environment): the
+  reference encodes every channel corpus decision (both seats), the A1 and A2 pairs and the golden choice corpus with the
+  Python `Encoder`, into `$RUNNER_TEMP`, for the option-less encoder and the lineage's `candidate_matchup` +
+  `recent_history` + `history_facts`; the loop's row path (validated channel, incremental reader, arena) must give equal
+  whole-query digests, a planted flipped digest is found, and nothing is committed. `tests/rows_wave.rs` plays recorded
+  channels through the wave and the host and holds each decision's digest to the observation crates' for the same channel
+  and candidates.
+- **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
+  throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
 
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 
@@ -161,3 +239,87 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).
+
+## L5a: the wave loop as the generation's native play backend, against a fake host (#1538, #1596)
+
+The orchestration side of ADR-032 section 7, behind a small port so the real host (the PyO3 extension, the Python issuing driver, the Rust rows)
+drops in later. `packages/team-dataset/src`:
+
+- **`native-wave-host.ts`**: `WaveHost.play(request)` answers one attempt's natively routed plan entries as JSON-line events (`record` with
+  its recorded steps when it has them, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
+  existing L4 writers under the attempt machine (#531), the shadow sample and forced replay are the existing ones, and routed games stay on
+  Showdown. Records are handed on in plan order whatever order the games finished in. Fail closed (`WaveHostError`): a record or forfeit the
+  plan did not ask for, a game twice, a record of another attempt, ledger, seed or team pair, a stream without its `done` line, with a wrong
+  count or short of a game, a line after `done`, a host that dies. A game the host did not finish never becomes a record, so never an Episode.
+- **`native-wave-process.ts`**: the host as a child process; the request is one JSON line on stdin, the answer is lines on stdout, stderr goes
+  to a callback. A non-zero exit, a signal, a line that is not JSON or not an event, or a child that cannot start is a rule sentence.
+- **`native-wave-counters.ts`**: G-c (busy share and the share of wall time with fewer than a quarter of the slots live, from the host's
+  per-cycle samples) and G-d (the time the writers hold each record, per decision and as a share of the play wall time). Integers, operational,
+  outside every hash.
+- **`native-wave-budget.ts`**: `T_rust = 24 - 2 - W - ceil(1.4 R)` and the choice of R (0 to 8, default 4 without metrics) so the routed games
+  and the native waves are expected to finish together.
+- **`native-wave-parking.ts`**: a miss parks its slot for one cycle, below a live-slot threshold the half-wave blocks instead. The #1596
+  batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
+  byte-identical records and steps while the games end in different orders (negative control: the orders differ).
+- **`native-wave-eligible.ts`**: the run-level predicate (`opponent_sheet`, `probe-damage-belief/1` and any feature set the native path does not
+  serve, `sheet_regimes`, `search_labels`, a search candidate, a Team Preview solver) as rule sentences; `fixtures/native-loop/native-eligible.json`
+  holds the cases both languages must agree on.
+
+Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
+`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host commits nothing).
+
+### L5a-2: `--native-wave` through the play script and the driver
+
+`play-generation.ts --native-state ... --native-wave [--native-routed R]` (operational flags, no hashed record carries them) plays the natively routed
+games with `waveBackend` over the host program named by `ARENEON_WAVE_HOST_COMMAND` (a JSON list: program, arguments); the forced-mode engine of the shadow
+check is still the Ninjask server. The runner refuses, before anything starts, a run the predicate refuses and the native probe router beside the wave. The
+thread budget (`R` defaults to 4) and the G-c/G-d counters are added to the generation's native summary as `wave` (outside every hash). The Python driver
+(`areneon_ml.loop run --native-wave [--native-routed R]`, needs `--backend-ledger`; `R` in 0 to 8) applies `native_wave_refusals` (the twin of the TypeScript
+predicate over `fixtures/native-loop/native-eligible.json`) and passes the flags on. R is a budget in this slice: the routed games still play in the one game process;
+choosing R from the previous generation's metrics (`chooseRouted`) and running the routed games in R processes come with the real host.
+### L5a-3: the wave request and the host's closing line (M-C MC-7)
+
+`ARENEON_WAVE_HOST_COMMAND` names a process that reads one `WaveRequest` line on stdin and writes `record`, `forfeit`, `sample` and `done` lines on stdout
+(`native-wave-process.ts`). A real host cannot rebuild a run's teams, seats or sampling from the config safely, so the request (`native-wave-request.ts`,
+committed example `fixtures/native-loop/wave-request.json`) carries them:
+
+- `request_format` (`wave-request/1`): an unknown or absent value is refused, as is an unknown field or a non-integer number. A change of meaning is a new value.
+- `teams`: only the pool indices the attempt's entries use, sorted, each with its pool `hash`, its `packed` form (the engine's input) and its `sets` JSON. A
+  request with entries and no teams, an entry naming a team the request lacks, or a team no entry uses is refused.
+- `entries`: per plan entry `game`, `seed`, `teams {p1,p2}`, `seats {p1,p2}` and `baseline_seed`. Seat codes: 0 policy, 1 actor-rule, 2 random-legal; any other value
+  is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
+- `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
+- `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
+- `threads`: the Rust pool's threads (see below).
+
+Player perspective only: the request is what the host plays, the two seats' teams as the engine's input. It holds no observation, log, verdict or battle seed
+beyond the entry's own `seed` (the engine's input), and no hidden information of either seat; the host builds each seat's model input from that seat's own channel.
+
+The host's `done` line may also carry `stats` (whole numbers under lowercase names, at most 64) and `stages` (the whole nanoseconds of `engine_ns`,
+`reducer_encoder_ns`, `policy_ns`, `sampler_ns`, all four). They are summed over the generation's attempts and added to the summary's `wave` block as `host_stats` and
+`stages` (absent when no host reported them). Operational: outside every hash.
+
+`--native-threads N` (1 to 1024, only with `--native-wave`) replaces the Rust pool's share of the thread budget (`budget.rust`, so `request.threads` and the summary's
+`wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
+requires the same training set hash and the same summary outside the `wave` block.
+
+### L5a-4: shadow steps by native re-simulation (M-C MC-9; proposed ADR-032 erratum, owner acknowledgement needed)
+
+The ADR-031 shadow check compares, for each sampled game, the native engine's steps (channels, requests and draws per step) with the pinned Showdown's replay of the
+same choices. The Rust wave records only each seat's channels, the choices and the request hashes, no steps. So `steps` is optional in the wave `record` event, and a
+record without steps is shadow-checked as follows (`waveBackend`, option `natural`; `native-run.ts` builds it as the Ninjask server in natural mode, as the forced one):
+
+- The shadow replays a sampled game on Showdown (`replay`) before it reads the game's steps (`steps`). At that point, and only then, the backend plays the record's
+  choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
+  non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
+  not replayed is a `WaveHostError`.
+- The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
+  `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
+- A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
+
+**What this changes in the claim.** ADR-032 and ADR-031 read as if the shadow compared the wave's own engine output with Showdown. It does not. The steps the
+shadow compares come from a second, sequential native run over the recorded choices; the wave's own run is tied to them only by channel equality (what each seat saw, which
+is also what the Episode is written from). Draws, requests and the state hash of the wave's own run are therefore not compared with Showdown. The shadow still proves
+that the native engine, given those teams, seed and choices, matches Showdown at the five ADR-028 items; channel equality proves the wave produced the same player-visible
+game as that run. A wave-only divergence that leaves both seats' channels unchanged (for example a different draw that no line shows) is not detected. Proposed erratum
+to ADR-032 section 7 (wiki not edited here): the shadow of the wave path is by native re-simulation with channel equality, not by the wave's own steps.

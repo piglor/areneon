@@ -1,0 +1,271 @@
+// The wave host as a port, and the generation's native backend over it (ADR-032 sections 2, 3 and 7, #1538 L5a). The wave host plays the natively routed
+// games of an attempt together (the Rust wave loop in one process, the policy's batched forward on the GPU); this module knows only what crosses that
+// boundary, so a fake host and the real one are interchangeable. It is a `NativeBackend` (`native-host.ts`): `playNativeGeneration` hands its records to the
+// existing L4 writers under the attempt machine, and the shadow check replays them on the pinned Showdown.
+//
+// Fail closed: a record the plan did not ask for, a second record for a game, a record that is not this attempt's, a stream that ends without its `done` line
+// or short of a game, a host that dies or answers something unreadable, all end the attempt with a `WaveHostError`. A game the host did not finish never
+// becomes a record, so never an Episode. The records are handed on in plan order, whatever order the games finished in.
+//
+// Protocol limit: a record carries its attempt and ledger hash and is checked against them; a forfeit line carries only its `plan_index` (the
+// `NativeForfeit` shape of the bridge has no attempt or ledger field). A forfeit is therefore tied to its attempt by the request alone: one `play` call is
+// one request to one host stream, and `take` refuses a plan index the attempt did not ask for or sent twice. A host that served two attempts over one
+// stream could not be told apart by forfeits, so the process host starts one child per `play` and the port is not to be multiplexed.
+import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
+import { compareBattles } from "@areneon/differential/battle";
+import type { ForcedOutcome } from "@areneon/native-engine-bridge";
+import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
+import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
+import type { NativeBackend } from "./native-host.ts";
+import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
+import { buildWaveRequest, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
+
+export class WaveHostError extends Error {
+  override name = "WaveHostError";
+}
+
+export type { WaveRequest } from "./native-wave-request.ts";
+
+/**
+ * One line of a wave host's answer. A record's `steps` are optional: the Rust wave records none. A record without steps is shadow-checked from the native
+ * replay of its choices (`natural`), the start output and each step's merged output, once the shadow samples the game; a record that carries steps keeps them.
+ */
+export type WaveEvent =
+  | { kind: "record"; record: NativeGameRecord; steps?: BattleStepOutput[] }
+  | { kind: "forfeit"; forfeit: NativeForfeit }
+  | ({ kind: "sample" } & WaveSample)
+  | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages };
+
+/** Counters the host reports at its end (integers; names are the host's, lowercase words with underscores). Operational: they enter the summary only. */
+export type WaveHostStats = Record<string, number>;
+/** Time the host spent per stage, in nanoseconds (integers). */
+export interface WaveStages {
+  engine_ns: number;
+  reducer_encoder_ns: number;
+  policy_ns: number;
+  sampler_ns: number;
+}
+export const STAGE_KEYS = ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"] as const;
+const MAX_STATS = 64;
+
+export interface WaveHost {
+  play(request: WaveRequest): AsyncIterable<WaveEvent>;
+  close(): Promise<void>;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const isSeat = (value: unknown): boolean => value === "p1" || value === "p2";
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+const recordShapeOk = (r: Record<string, unknown>): boolean =>
+  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
+const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
+
+/** The checked form of one line of a host's answer, or a `WaveHostError`. */
+export function parseWaveEvent(value: unknown): WaveEvent {
+  if (!isObject(value)) throw new WaveHostError("a wave host line is not an object");
+  switch (value.kind) {
+    case "record":
+      if (!isObject(value.record) || (value.steps !== undefined && !Array.isArray(value.steps))) throw new WaveHostError("a wave host record line needs a record and, when it has them, its steps as a list");
+      if (!recordShapeOk(value.record)) throw new WaveHostError("a wave host record is malformed");
+      return value as unknown as WaveEvent;
+    case "forfeit":
+      if (!isObject(value.forfeit)) throw new WaveHostError("a wave host forfeit line needs a forfeit");
+      if (!forfeitShapeOk(value.forfeit)) throw new WaveHostError("a wave host forfeit is malformed");
+      return value as unknown as WaveEvent;
+    case "sample":
+      if (!isCount(value.dt_ms) || !isCount(value.live) || !isCount(value.slots) || typeof value.busy !== "boolean") throw new WaveHostError("a wave host sample line is malformed");
+      return value as unknown as WaveEvent;
+    case "done":
+      if (!isCount(value.games)) throw new WaveHostError("a wave host done line needs a game count");
+      for (const key of Object.keys(value)) if (!["kind", "games", "stats", "stages"].includes(key)) throw new WaveHostError("a wave host done line has an unknown field");
+      if (value.stats !== undefined) {
+        const names = isObject(value.stats) ? Object.keys(value.stats) : [];
+        if (!isObject(value.stats) || names.length > MAX_STATS || !names.every((name) => /^[a-z][a-z0-9_]*$/.test(name) && isCount((value.stats as Record<string, unknown>)[name]))) throw new WaveHostError("a wave host done line's stats are whole numbers under lowercase names");
+      }
+      if (value.stages !== undefined) {
+        const stages = value.stages;
+        if (!isObject(stages) || Object.keys(stages).length !== STAGE_KEYS.length || !STAGE_KEYS.every((key) => isCount(stages[key]))) throw new WaveHostError("a wave host done line's stages are the whole nanoseconds of engine, reducer_encoder, policy and sampler");
+      }
+      return value as unknown as WaveEvent;
+    default:
+      throw new WaveHostError("a wave host line has an unknown kind");
+  }
+}
+
+export interface WaveBackendOptions {
+  host: WaveHost;
+  engine: Engine;
+  format_id: string;
+  teams: readonly (readonly PokemonSet[])[];
+  /** The pool's team hashes, in pool order (the request names each team it carries by index and hash). */
+  team_hashes: readonly string[];
+  /** How the policy seats choose, from the run config. */
+  sampling: WaveSampling;
+  /** Where the host writes `inference-env.json`, inside the generation. */
+  inference_env_path: string;
+  max_turns: number;
+  backend_commit: string;
+  policy_id: string;
+  threads: number;
+  /**
+   * The native engine in natural mode (the composition root builds it): the shadow's source of steps for a record that carries none. The wave's own engine
+   * output is not what the shadow compares; the steps come from re-simulating the recorded choices here, checked by channel equality (ADR-032 erratum, proposed).
+   */
+  natural?: () => BattleBackend;
+  /** The native engine in forced mode, for a game the shadow check found different (the composition root builds it). */
+  forced: () => BattleBackend;
+  /** The G-c and G-d counters this attempt feeds (the samples the host reports, the time the writers hold each record). */
+  counters?: WaveCounters;
+  /** Test seam: a microsecond clock. */
+  now_us?: () => number;
+}
+
+interface Kept {
+  entry: GamePlan;
+  record: NativeGameRecord;
+  /** The carried steps, or those of the native replay once the shadow asked for the game. */
+  steps?: BattleStepOutput[];
+  trace?: BattleTrace;
+}
+
+type Closable = BattleBackend & { closeAndWait?(): Promise<void> };
+
+export function waveBackend(options: WaveBackendOptions): NativeBackend {
+  const kept = new Map<string, Kept>();
+  let forcedBackend: Closable | null = null;
+  let naturalBackend: Closable | null = null;
+  const clock = options.now_us ?? ((): number => Math.round(performance.now() * 1000));
+  const id = (entry: Pick<GamePlan, "game">): string => `game-${entry.game}`;
+  const known = (name: string): Kept => {
+    const game = kept.get(name);
+    if (game === undefined) throw new WaveHostError("the shadow asked for a game this backend did not play");
+    return game;
+  };
+  const teamsOf = (entry: GamePlan): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: options.teams[entry.teams.p1] as PokemonSet[], p2: options.teams[entry.teams.p2] as PokemonSet[] });
+  const traceOf = async (name: string): Promise<BattleTrace> => {
+    const game = known(name);
+    if (game.trace === undefined) {
+      const actors = { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") };
+      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors, max_turns: options.max_turns })).trace as unknown as BattleTrace;
+    }
+    return game.trace;
+  };
+  /** The steps of a game the record did not carry: its choices played again on the native engine, with the record's channels as the check. */
+  const resimulate = async (name: string, game: Kept): Promise<void> => {
+    if (game.steps !== undefined) return;
+    if (options.natural === undefined) throw new WaveHostError("a record without steps needs the native engine in natural mode to be shadow-checked");
+    naturalBackend ??= options.natural() as Closable;
+    const { record } = game;
+    const played = await playBackendGame({
+      engine: options.engine,
+      backend: naturalBackend,
+      battle_id: name,
+      format_id: game.entry.format_id ?? options.format_id,
+      seed: game.entry.seed,
+      teams: teamsOf(game.entry),
+      actors: { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") },
+      plan_index: record.plan_index,
+      team_indices: { p1: record.team_indices.p1, p2: record.team_indices.p2 },
+      attempt: record.attempt,
+      ledger_hash: record.ledger_hash,
+      max_turns: options.max_turns,
+    }).catch((error: unknown) => {
+      throw new WaveHostError(`the native replay of a wave record failed: ${error instanceof Error ? error.name : "error"}`);
+    });
+    if (played.record === null || !(["p1", "p2"] as const).every((seat) => JSON.stringify(played.record?.channels[seat]) === JSON.stringify(record.channels[seat]) && JSON.stringify(played.record?.request_hashes[seat]) === JSON.stringify(record.request_hashes?.[seat]))) {
+      throw new WaveHostError("the native replay of a wave record does not reproduce its channels and request hashes");
+    }
+    game.steps = played.steps;
+  };
+  return {
+    backend_commit: options.backend_commit,
+    id,
+    async *play(entries, _tools, ctx) {
+      const wanted = new Map<number, GamePlan>();
+      for (const entry of entries) {
+        if (wanted.has(entry.game)) throw new WaveHostError("the plan names a game twice");
+        wanted.set(entry.game, entry);
+      }
+      const order = entries.map((entry) => entry.game);
+      const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit }>();
+      const seen = new Set<number>();
+      let next = 0;
+      let done = false;
+      const take = (game: number, what: string): GamePlan => {
+        const entry = wanted.get(game);
+        if (entry === undefined) throw new WaveHostError(`the wave host sent a ${what} for a game the attempt did not ask for`);
+        if (seen.has(game)) throw new WaveHostError(`the wave host sent a game twice (${what})`);
+        seen.add(game);
+        return entry;
+      };
+      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path });
+      for await (const raw of options.host.play(request)) {
+        const event = parseWaveEvent(raw);
+        if (done) throw new WaveHostError("the wave host sent a line after its done line");
+        if (event.kind === "sample") {
+          options.counters?.sample(event);
+        } else if (event.kind === "done") {
+          if (event.games !== entries.length) throw new WaveHostError("the wave host's game count is not the plan's");
+          options.counters?.host(event.stats, event.stages);
+          done = true;
+        } else if (event.kind === "forfeit") {
+          take(event.forfeit.plan_index, "forfeit");
+          ready.set(event.forfeit.plan_index, { forfeit: event.forfeit });
+        } else {
+          const { record } = event;
+          const entry = take(record.plan_index, "record");
+          if (record.attempt !== ctx.attempt || record.ledger_hash !== ctx.ledger_hash) throw new WaveHostError("the wave host sent a record of another attempt or ledger");
+          if (record.seed !== entry.seed || record.team_indices.p1 !== entry.teams.p1 || record.team_indices.p2 !== entry.teams.p2) throw new WaveHostError("the wave host sent a record that is not its plan entry's game");
+          ready.set(record.plan_index, { record, ...(event.steps === undefined ? {} : { steps: event.steps }) });
+        }
+        while (next < order.length && ready.has(order[next] as number)) {
+          const game = order[next++] as number;
+          const item = ready.get(game) as NonNullable<ReturnType<typeof ready.get>>;
+          ready.delete(game);
+          const started = clock();
+          if ("forfeit" in item) {
+            yield item.forfeit;
+            options.counters?.writer(clock() - started, 0);
+          } else {
+            kept.set(id({ game }), { entry: wanted.get(game) as GamePlan, record: item.record, ...(item.steps === undefined ? {} : { steps: item.steps }) });
+            yield item.record;
+            options.counters?.writer(clock() - started, item.record.decisions.length);
+          }
+        }
+      }
+      if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
+      if (next !== order.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
+    },
+    has: (name) => kept.has(name),
+    steps(name) {
+      const { steps } = known(name);
+      if (steps === undefined) throw new WaveHostError("the shadow asked for the steps of a game it did not replay");
+      return steps;
+    },
+    // The shadow replays a sampled game before it reads its steps: this is where an unsampled game is not re-simulated and a sampled one is.
+    async replay(name): Promise<BattleTrace | typeof REFERENCE_LIMIT> {
+      const trace = await traceOf(name);
+      await resimulate(name, known(name));
+      return trace;
+    },
+    async forced(name): Promise<ForcedOutcome> {
+      const trace = await traceOf(name);
+      forcedBackend ??= options.forced() as Closable;
+      const [result] = compareBattles(forcedBackend, [trace]);
+      return result?.difference === null ? "equal" : "differs";
+    },
+    forget: () => kept.clear(),
+    async close() {
+      try {
+        await options.host.close();
+      } finally {
+        const open = [forcedBackend, naturalBackend];
+        forcedBackend = null;
+        naturalBackend = null;
+        await Promise.allSettled(open.map((backend) => backend?.closeAndWait?.()));
+      }
+    },
+  };
+}

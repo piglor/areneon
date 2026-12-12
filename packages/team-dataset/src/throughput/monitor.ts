@@ -138,6 +138,17 @@ export function parseGpuReading(text: string): { util: number; memMib: number } 
   return cards === 0 ? null : { util, memMib };
 }
 
+/** The pids in one `--query-compute-apps=pid` answer; null for a line that is not a pid (a message such as "No devices were found"). */
+export function countComputeApps(text: string): number | null {
+  let count = 0;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    if (!/^\s*\d+\s*$/.test(line)) return null;
+    count += 1;
+  }
+  return count;
+}
+
 const QUERY = ["--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"];
 
 /** A running nvidia-smi loop: its readings so far and, when stopped, the CPU ticks it used. */
@@ -171,6 +182,17 @@ export class NvidiaSmi {
       child.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString()));
       child.on("error", () => resolve(null));
       child.on("close", (code) => resolve(code === 0 ? parseGpuReading(out) : null));
+    });
+  }
+
+  /** The number of compute processes nvidia-smi lists (none for the display's own memory outside WSL); null when its answer is not readable (fail closed). */
+  apps(): Promise<number | null> {
+    return new Promise((resolve) => {
+      const child = spawn(this.command, [...this.baseArgs, "--query-compute-apps=pid", "--format=csv,noheader,nounits"], { stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, ...this.env } });
+      let out = "";
+      child.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      child.on("error", () => resolve(null));
+      child.on("close", (code) => resolve(code === 0 ? countComputeApps(out) : null));
     });
   }
 

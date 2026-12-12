@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NvidiaSmi, parseGpuReading, survivorsOf, TreeWatcher } from "../../src/throughput/monitor.ts";
+import { countComputeApps, NvidiaSmi, parseGpuReading, survivorsOf, TreeWatcher } from "../../src/throughput/monitor.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 
 let root: string;
@@ -141,6 +141,7 @@ describe("NvidiaSmi (against a fake tool)", () => {
         "const mode = process.env.FAKE_SMI;",
         "if (mode === 'fail') process.exit(9);",
         "if (mode === 'garbage') { console.log('no devices'); process.exit(0); }",
+        "if (process.argv.some((a) => a.startsWith('--query-compute-apps'))) { if (mode === 'apps') console.log('123\\n456'); else if (mode === 'apps-garbage') console.log('No devices were found'); process.exit(0); }",
         "console.log('37, 1200');",
         "if (loop) setInterval(() => console.log('50, 2400'), 20);",
         "else process.exit(0);",
@@ -153,6 +154,17 @@ describe("NvidiaSmi (against a fake tool)", () => {
     expect(await new NvidiaSmi("/nonexistent/nvidia-smi").once()).toBeNull();
     expect(await new NvidiaSmi(process.execPath, [fake], { FAKE_SMI: "fail" }).once()).toBeNull();
     expect(await new NvidiaSmi(process.execPath, [fake], { FAKE_SMI: "garbage" }).once()).toBeNull();
+  });
+
+  it("counts the compute processes, and is null when the tool is missing, fails or prints a message", async () => {
+    expect(await new NvidiaSmi(process.execPath, [fake]).apps()).toBe(0);
+    expect(await new NvidiaSmi(process.execPath, [fake], { FAKE_SMI: "apps" }).apps()).toBe(2);
+    expect(await new NvidiaSmi(process.execPath, [fake], { FAKE_SMI: "apps-garbage" }).apps()).toBeNull();
+    expect(await new NvidiaSmi(process.execPath, [fake], { FAKE_SMI: "fail" }).apps()).toBeNull();
+    expect(await new NvidiaSmi("/nonexistent/nvidia-smi").apps()).toBeNull();
+    expect(countComputeApps("1\n 22 \n\n")).toBe(2);
+    expect(countComputeApps("")).toBe(0);
+    expect(countComputeApps("1\nx")).toBeNull();
   });
 
   it("monitors in one long-lived process, keeps its readings and reports its own CPU when it stops", async () => {
