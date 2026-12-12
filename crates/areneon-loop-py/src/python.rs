@@ -7,8 +7,8 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::core::{
-    PlanRow, PortEngine, RowTuple, Setup, SetupError, TensorTuple, row_tuple, stats_pairs,
-    tensor_tuple,
+    PlanRow, PortEngine, RowTuple, Setup, SetupError, TensorTuple, encoder_setup, row_tuple,
+    stats_pairs, tensor_tuple,
 };
 
 create_exception!(
@@ -28,6 +28,10 @@ fn refused(error: &SetupError) -> PyErr {
 
 /// Two half-waves over one plan on the Ninjask engine. Driven from one thread: `advance` and `apply` return at
 /// once, `wait` releases the GIL.
+///
+/// `encoder` is `(root, config JSON, team sets JSON, candidate budget)`: with it every parked policy row is encoded
+/// into the half-wave's row buffers (`row_tensors`, and each `rows` tuple's place) and the records carry the row's
+/// whole-query digest; the record must be `closed` or `open`. Without it no rows are encoded.
 #[pyclass(name = "Host", module = "areneon_loop_py", unsendable)]
 struct PyHost {
     host: Host<PortEngine>,
@@ -36,7 +40,7 @@ struct PyHost {
 #[pymethods]
 impl PyHost {
     #[new]
-    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None))]
+    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         dex_path: String,
@@ -49,6 +53,7 @@ impl PyHost {
         argmax: bool,
         truncation_min_ppm: Option<u32>,
         buckets: Option<Vec<(u32, u32)>>,
+        encoder: Option<(String, String, String, usize)>,
     ) -> PyResult<Self> {
         let host = Setup {
             dex_path,
@@ -61,6 +66,7 @@ impl PyHost {
             argmax,
             truncation_min_ppm,
             buckets,
+            encoder: encoder.map(encoder_setup),
         }
         .build()
         .map_err(|e| refused(&e))?;
