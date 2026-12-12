@@ -178,8 +178,7 @@ fn the_exported_calls_drive_a_game_by_hand_with_a_pinned_buffer() {
 
 #[test]
 fn the_answer_buffers_are_whole_pages_that_never_share_a_page_and_never_move() {
-    const PAGE: usize = areneon_loop::host::PAGE_BYTES;
-    assert_eq!(PAGE, 4096);
+    const PAGE: usize = 4096;
     let cfg = config(SamplingMode::Argmax);
     let plan = plan(12);
     let (a, b) = (pool(2), pool(2));

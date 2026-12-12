@@ -15,7 +15,7 @@
 //! attempt if any line is not a player's own, or [`crate::wave::RecordMode::Null`], which records none.
 //!
 //! **Pinned answer buffers.** Each half-wave has one answer buffer, allocated once at its largest possible size
-//! and never reallocated, page-aligned and padded to whole pages ([`PAGE_BYTES`]) so no two buffers share a page,
+//! and never reallocated, page-aligned and padded to whole pages (4096 bytes) so no two buffers share a page,
 //! so its address is stable and the Python side can register it with the CUDA driver once
 //! (`cudaHostRegister`, ADR-032 section 3, gate G-0). The policy writes the row probabilities into it in place
 //! ([`Host::answers`]); [`Host::apply`] reads them from there. The registration itself, and the observation
@@ -132,7 +132,7 @@ pub struct Waited {
 /// page registered twice, so each buffer starts on a page boundary and owns every page it touches. 4096 is the
 /// page size of every platform the host runs on (x86-64 and aarch64 Linux with 4 KiB pages); it is a named
 /// constant rather than a query because the crate takes no `unsafe` and no libc dependency.
-pub const PAGE_BYTES: usize = 4096;
+const PAGE_BYTES: usize = 4096;
 
 const PAGE_VALUES: usize = PAGE_BYTES / std::mem::size_of::<f32>();
 
