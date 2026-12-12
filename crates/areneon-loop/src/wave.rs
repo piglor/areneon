@@ -234,6 +234,16 @@ struct Game {
     decisions: Vec<DecisionRecord>,
     /// Each policy seat's reader of its own channel, when the observer encodes rows (step L3c).
     seats: [Option<SeatRows>; 2],
+    /// Each scripted seat's stream state (random-legal); a refused pick draws again from it.
+    rng: [u32; 2],
+}
+
+/// Each seat's stream state at the start of a game: the scripted actor's, else unused zero.
+fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
+    Player::BOTH.map(|p| match entry.kind(p) {
+        SeatKind::Scripted(actor) => actor.initial_state(),
+        SeatKind::Policy => 0,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -416,6 +426,7 @@ impl<E: Engine> Half<E> {
                 let seats = self.open_seats(entry)?;
                 self.games[*slot] = Some(Game {
                     entry: entry.clone(),
+                    rng: scripted_streams(entry),
                     parked: [None, None],
                     choices: Vec::new(),
                     decisions: Vec::new(),
@@ -466,7 +477,7 @@ impl<E: Engine> Half<E> {
                     }
                     SeatKind::Scripted(actor) => {
                         let index = actor
-                            .choose(&request.candidates)
+                            .choose(&request.candidates, &mut game.rng[seat.index()])
                             .ok_or(AttemptError::NoCandidate)?;
                         notes.push((
                             request.request_seq,
