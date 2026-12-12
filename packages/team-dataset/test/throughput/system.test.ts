@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { NvidiaSmi } from "../../src/throughput/monitor.ts";
@@ -80,6 +80,6 @@ describe("the WSL GPU holders (#1539: nvidia-smi lists no compute apps under WSL
     expect(await depsFor(root, "ok").gpu.apps(new Set([10, 12]))).toBe(0); // negative control: no holder passes
     expect(await depsFor(root, "fail").gpu.apps(new Set([10, 12]))).toBeNull(); // nvidia-smi unreadable and nothing found: fail closed
     expect(await depsFor(root, "fail").gpu.apps(new Set([12]))).toBe(1); // either source is enough
-    rmSync(root, { recursive: true, force: true });
   });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
 });

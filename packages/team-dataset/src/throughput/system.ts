@@ -44,14 +44,27 @@ const git = (repoRoot: string, ...args: string[]): string => {
   }
 };
 
+/** The device every WSL2 process with a CUDA context holds open. */
+export const WSL_GPU_DEVICE = "/dev/dxg";
+
 /** The real thing. `extraPatterns` are added to the commands that count as another run. */
-export function defaultDeps(repoRoot: string, extraPatterns: readonly string[] = []): Deps {
-  const proc = new Proc();
+export function defaultDeps(repoRoot: string, extraPatterns: readonly string[] = [], options: { procRoot?: string; smi?: NvidiaSmi } = {}): Deps {
+  const proc = new Proc(options.procRoot);
+  const smi = options.smi ?? new NvidiaSmi();
   const now = (): number => Date.now();
   return {
     proc,
     machine: new SystemMachine(proc, [...BUSY_PATTERNS, ...extraPatterns], now),
-    gpu: new NvidiaSmi(),
+    gpu: {
+      once: () => smi.once(),
+      monitor: (intervalMs, monitorProc) => smi.monitor(intervalMs, monitorProc),
+      // WSL2 CUDA processes hold /dev/dxg and are not in nvidia-smi's list: either source finding a holder refuses; both silent is idle.
+      apps: async (exclude) => {
+        const holders = proc.fdHolders(WSL_GPU_DEVICE, exclude).length;
+        const listed = await smi.apps();
+        return holders > 0 ? holders + (listed ?? 0) : listed;
+      },
+    },
     now,
     mono: () => performance.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

@@ -3,8 +3,8 @@
 // start and at least 4 GiB throughout, no growth of swap in use, readings every minute. A run that breaks an enforced condition is void.
 //
 // The GPU condition (#1539): this machine is WSL2 and its only GPU drives the owner's display, so memory held outside WSL is a baseline
-// and is allowed (no memory ceiling). The GPU counts as idle when no process inside WSL holds it (`nvidia-smi --query-compute-apps` lists
-// none; an unreadable answer fails closed) and its utilisation is at most `max_gpu_util_pct`. Every sample records the utilisation and memory seen.
+// and is allowed (no memory ceiling). The GPU counts as idle when no process inside WSL holds it (the caller counts processes with an fd on
+// /dev/dxg, which is how a WSL2 CUDA process shows, plus `nvidia-smi --query-compute-apps`; an unreadable answer with no holder fails closed) and its utilisation is at most `max_gpu_util_pct`. Every sample records the utilisation and memory seen.
 //
 // The conditions are pure functions of one machine sample (`checkStart`, `checkRun`); the thresholds say what is enforced, so a labelled
 // non-idle run (a relative measurement beside other work) enforces only the memory floors and records the rest.
@@ -49,7 +49,7 @@ export function checkStart(sample: Sample, others: readonly string[], thresholds
   if (sample.cpu_busy_ppm !== null && sample.cpu_busy_ppm > thresholds.max_cpu_busy_ppm) fail("cpu_busy", `the CPU is ${sample.cpu_busy_ppm / 10_000}% busy, above ${thresholds.max_cpu_busy_ppm / 10_000}%`);
   if (sample.mem_available_kib < thresholds.min_mem_available_start_kib) fail("memory_start", `MemAvailable is ${(sample.mem_available_kib / GIB_KIB).toFixed(1)} GiB, below ${(thresholds.min_mem_available_start_kib / GIB_KIB).toFixed(1)} GiB`);
   if (thresholds.forbid_other_runs) for (const command of others) fail("other_run", `another run is going: ${command}`);
-  // `gpuApps`: the compute processes nvidia-smi lists (null: its answer could not be read). Without a card there is nothing to hold.
+  // `gpuApps`: the processes holding the GPU inside WSL, from /dev/dxg fds and nvidia-smi (null: unreadable, no holder seen). Without a card there is nothing to hold.
   if (thresholds.require_idle_gpu && sample.gpu_util_pct !== null) {
     if (gpuApps === null) fail("gpu_busy", "the GPU's compute processes could not be read");
     else if (gpuApps > 0) fail("gpu_busy", `${gpuApps} process(es) hold the GPU inside WSL`);

@@ -34,7 +34,7 @@ export interface Machine {
 export interface Deps {
   proc: Proc;
   machine: Machine;
-  gpu: { once(): Promise<GpuReading | null>; apps(): Promise<number | null>; monitor(intervalMs: number, proc: Proc): GpuMonitor };
+  gpu: { once(): Promise<GpuReading | null>; apps(exclude: ReadonlySet<number>): Promise<number | null>; monitor(intervalMs: number, proc: Proc): GpuMonitor };
   now(): number;
   mono(): number;
   sleep(ms: number): Promise<void>;
@@ -111,7 +111,7 @@ export async function runArm(spec: ArmSpec, options: RunOptions, deps: Deps): Pr
   const machineInfo = deps.machineInfo();
   const gpuStart = await deps.gpu.once();
   const start = await deps.machine.sampleOverWindow(gpuStart, options.startWindowMs, deps.sleep);
-  const failures = checkStart(start, deps.machine.others(exclude, null), options.thresholds, await deps.gpu.apps());
+  const failures = checkStart(start, deps.machine.others(exclude, null), options.thresholds, await deps.gpu.apps(exclude));
   if (failures.length > 0) throw new ConditionsNotMet(failures);
 
   mkdirSync(options.outDir, { recursive: true });
