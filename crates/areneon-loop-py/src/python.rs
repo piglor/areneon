@@ -57,7 +57,7 @@ impl PyHost {
         truncation_min_ppm: Option<u32>,
         buckets: Option<Vec<(u32, u32)>>,
         encoder: Option<(String, String, String, usize)>,
-        damage_aware: Option<String>,
+        damage_aware: Option<&str>,
     ) -> PyResult<Self> {
         let host = Setup {
             dex_path,
@@ -72,7 +72,7 @@ impl PyHost {
             buckets,
             encoder: encoder.map(encoder_setup),
         }
-        .build_with(damage_aware.as_deref())
+        .build_with(damage_aware)
         .map_err(|e| refused(&e))?;
         Ok(Self { host })
     }

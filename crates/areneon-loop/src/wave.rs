@@ -255,6 +255,42 @@ struct Game {
     damage: [Option<Mutex<Box<dyn GameSeat>>>; 2],
 }
 
+/// The damage-aware seat's pick for a request: the seat reads its own channel and the request's legal set, nothing else.
+fn damage_choice<E: Engine>(
+    engine: &E,
+    slot: Slot,
+    seat: Player,
+    request: &Request,
+    game: &mut Game,
+) -> Result<(String, usize), AttemptError> {
+    let channel = engine.channel(slot, seat)?;
+    let split = |pending: bool| -> Vec<String> {
+        request
+            .candidates
+            .iter()
+            .filter(|c| c.pending == pending)
+            .map(|c| c.choice.clone())
+            .collect()
+    };
+    let chosen = game.damage[seat.index()]
+        .as_mut()
+        .ok_or(DamageAwareError::NotConfigured)?
+        .get_mut()
+        .map_err(|_| AttemptError::Panic)?
+        .decide(
+            request.request_seq,
+            &channel.lines,
+            &split(false),
+            &split(true),
+        )?;
+    let index = request
+        .candidates
+        .iter()
+        .position(|c| c.choice == chosen)
+        .ok_or(DamageAwareError::NotACandidate)?;
+    Ok((chosen, index))
+}
+
 /// Each seat's stream state at the start of a game: the scripted actor's, else unused zero.
 fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
     Player::BOTH.map(|p| match entry.kind(p) {
@@ -506,32 +542,8 @@ impl<E: Engine> Half<E> {
                         self.stats.scripted_decisions += 1;
                     }
                     SeatKind::DamageAware => {
-                        // the seat reads its own channel and the request's legal set, nothing else
-                        let channel = self.engine.channel(slot, seat)?;
-                        let split = |pending: bool| -> Vec<String> {
-                            request
-                                .candidates
-                                .iter()
-                                .filter(|c| c.pending == pending)
-                                .map(|c| c.choice.clone())
-                                .collect()
-                        };
-                        let chosen = game.damage[seat.index()]
-                            .as_mut()
-                            .ok_or(DamageAwareError::NotConfigured)?
-                            .get_mut()
-                            .map_err(|_| AttemptError::Panic)?
-                            .decide(
-                                request.request_seq,
-                                &channel.lines,
-                                &split(false),
-                                &split(true),
-                            )?;
-                        let index = request
-                            .candidates
-                            .iter()
-                            .position(|c| c.choice == chosen)
-                            .ok_or(DamageAwareError::NotACandidate)?;
+                        let (chosen, index) =
+                            damage_choice(&self.engine, slot, seat, &request, game)?;
                         notes.push((request.request_seq, chosen));
                         picks.push((slot, seat, index));
                         self.stats.scripted_decisions += 1;

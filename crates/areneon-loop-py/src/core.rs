@@ -408,7 +408,7 @@ const DAMAGE_AWARE_KEYS: [&str; 12] = [
 ];
 
 /// The seconds a native probe request, a pinned probe call or a legality batch may take.
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(120);
+const SERVICE_TIMEOUT: Duration = Duration::from_mins(2);
 
 fn config_error(rule: &str) -> SetupError {
     SetupError::DamageAwareConfig(rule.to_owned())
