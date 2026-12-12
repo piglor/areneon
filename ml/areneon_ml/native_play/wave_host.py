@@ -1,0 +1,578 @@
+"""``python -m areneon_ml.native_play.wave_host``: the wave host process (ADR-032, MC-8).
+
+The generation's wave backend (``packages/team-dataset/src/native-wave-process.ts``) starts this
+process once per attempt, writes one ``wave-request/1`` line on stdin and reads JSON lines on
+stdout: one ``record`` event per finished game, then a ``done`` event with the host's counters and
+the nanoseconds of its four stages. The request carries what the host plays (teams, seats,
+sampling, the environment path) and nothing else; the program reads its own arguments for the
+rest: the networks (``--run-dir`` with ``--preview`` and ``--battle`` checkpoint ids, or
+``--seeded-config`` for an untrained pair, a measurement and test aid), the format export
+(``--dex``) and the engine data root (``--root``).
+
+The process builds the Rust ``Host`` through ``areneon_loop_py`` (encoder on, so every parked
+policy row is encoded into the host's row arena; the answer buffers are registered once with CUDA
+on a GPU) and plays the whole plan with the issuing driver (``host.py``): ``advance``, then the
+policy inference over the parked rows written in place into the half-wave's answer buffer, then
+``apply``, half-wave by half-wave. The rows are read through ``ArenaQuerySource`` from the host's
+own buffers, which hold each policy seat's own channel's rows only: nothing of the opponent's
+team, the battle seed or any log reaches the networks.
+
+Fail closed. A malformed request exits with code 2, any other failure (host, shape, inference,
+environment) with code 1, the message a rule sentence or the type of an unexpected error (never a
+value from the request); nothing is written to stdout in either case. The records are written only
+after the whole attempt finished and every record was checked against the plan, then the ``done``
+line last, so a stream without ``done`` is never a complete wave."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import itertools
+import json
+import re
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+import torch
+from areneon_contracts.contracts import jcs
+
+from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout
+from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.native_play import fingerprint as fp
+from areneon_ml.native_play import queries as corpus
+from areneon_ml.native_play import setup
+from areneon_ml.native_play.arena import ArenaQuerySource
+from areneon_ml.native_play.buckets import Bucket
+from areneon_ml.native_play.host import DriverError, HostPort, NativeDriver, QuerySource
+from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.rust_host import RustHostPort
+
+REQUEST_FORMAT = "wave-request/1"
+SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL = 0, 1, 2
+STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns")
+HOST_STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "sampler_ns")
+MAX_STATS = 64
+EXTRA_STATS = 2  # policy_rows and replays, added by play
+STAT_NAME = re.compile(r"[a-z][a-z0-9_]*")
+DEFAULT_SLOTS = 64
+EXIT_REQUEST = 2
+EXIT_FAILURE = 1
+HALVES = 2
+SEATS = ("p1", "p2")
+MAX_BASELINE_SEED = 0xFFFFFFFF
+MAX_TEMPERATURE_PPM = 1_000_000
+MAX_TRUNCATION_PPM = 999_999
+
+
+class WaveHostError(DriverError):
+    """The wave host cannot play the request (a host, shape, environment or record contract)."""
+
+
+class WaveRequestError(WaveHostError):
+    """The request is not a ``wave-request/1`` this host serves; the message states the rule."""
+
+
+# -- the request ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Sampling:
+    mode: str
+    temperature_ppm: int
+    truncation_min_ppm: int
+
+
+@dataclass(frozen=True)
+class Team:
+    index: int
+    hash: str
+    packed: str
+    sets: list[Any]
+
+
+@dataclass(frozen=True)
+class Entry:
+    game: int
+    seed: str
+    teams: tuple[int, int]
+    seats: tuple[int, int]
+    baseline_seed: int
+
+
+@dataclass(frozen=True)
+class WaveRequest:
+    generation: int
+    attempt: int
+    ledger_hash: str
+    policy_id: str
+    threads: int
+    sampling: Sampling
+    inference_env_path: str
+    teams: tuple[Team, ...]
+    entries: tuple[Entry, ...]
+
+
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and value != ""
+
+
+def _closed(what: str, value: Any, keys: Sequence[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise WaveRequestError(f"{what} is an object")
+    if set(value) != set(keys):
+        raise WaveRequestError(f"{what} has exactly the fields {', '.join(keys)}")
+    return value
+
+
+def _sampling(value: Any) -> Sampling:
+    found = _closed("the sampling", value, ("mode", "temperature_ppm", "truncation_min_ppm"))
+    mode, temperature, truncation = (
+        found[k] for k in ("mode", "temperature_ppm", "truncation_min_ppm")
+    )
+    if (
+        mode not in ("sample", "argmax")
+        or not _count(temperature)
+        or not 1 <= temperature <= MAX_TEMPERATURE_PPM
+        or not _count(truncation)
+        or truncation > MAX_TRUNCATION_PPM
+    ):
+        raise WaveRequestError(
+            "the sampling is a mode, a temperature_ppm of 1 to 1000000 "
+            "and a truncation_min_ppm of 0 to 999999"
+        )
+    if mode == "argmax" and (temperature != MAX_TEMPERATURE_PPM or truncation != 0):
+        raise WaveRequestError("the sampling in argmax mode has no temperature or truncation")
+    return Sampling(mode, temperature, truncation)
+
+
+def _team(value: Any) -> Team:
+    found = _closed("a team", value, ("index", "hash", "packed", "sets"))
+    sets = found["sets"]
+    if not (
+        _count(found["index"])
+        and _text(found["hash"])
+        and _text(found["packed"])
+        and isinstance(sets, list)
+        and sets
+        and all(isinstance(s, dict) for s in sets)
+    ):
+        raise WaveRequestError("a team has an index, a hash, its packed form and its sets")
+    return Team(found["index"], found["hash"], found["packed"], sets)
+
+
+def _entry(value: Any, held: set[int]) -> Entry:
+    found = _closed("an entry", value, ("game", "seed", "teams", "seats", "baseline_seed"))
+    seed, baseline = found["seed"], found["baseline_seed"]
+    if not (
+        _count(found["game"]) and _text(seed) and _count(baseline) and baseline <= MAX_BASELINE_SEED
+    ):
+        raise WaveRequestError("an entry has a game, a seed and a 32-bit baseline_seed")
+    teams = _closed("an entry's teams", found["teams"], SEATS)
+    seats = _closed("an entry's seats", found["seats"], SEATS)
+    if not all(_count(teams[s]) and teams[s] in held for s in SEATS):
+        raise WaveRequestError("an entry names a team the request does not carry")
+    codes = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL)
+    if not all(_count(seats[s]) and seats[s] in codes for s in SEATS):
+        raise WaveRequestError("a seat code is 0 (policy), 1 (actor-rule) or 2 (random-legal)")
+    return Entry(
+        found["game"], seed, (teams["p1"], teams["p2"]), (seats["p1"], seats["p2"]), baseline
+    )
+
+
+def parse_request(text: str) -> WaveRequest:
+    """The checked request of one stdin line, or a ``WaveRequestError`` naming the rule."""
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        raise WaveRequestError("the wave request is one JSON object on one line") from exc
+    keys = (
+        "request_format",
+        "generation",
+        "attempt",
+        "ledger_hash",
+        "policy_id",
+        "threads",
+        "sampling",
+        "inference_env_path",
+        "teams",
+        "entries",
+    )
+    if isinstance(value, dict) and value.get("request_format") != REQUEST_FORMAT:
+        raise WaveRequestError(f"the request_format of a wave request is {REQUEST_FORMAT}")
+    found = _closed("a wave request", value, keys)
+    if not (_count(found["generation"]) and _count(found["attempt"])):
+        raise WaveRequestError("the generation and the attempt are whole numbers")
+    if not (
+        _text(found["ledger_hash"])
+        and _text(found["policy_id"])
+        and _text(found["inference_env_path"])
+    ):
+        raise WaveRequestError("the ledger_hash, the policy_id and the inference_env_path are text")
+    if not _count(found["threads"]) or found["threads"] < 1:
+        raise WaveRequestError("the threads are a whole number of at least 1")
+    if not isinstance(found["teams"], list) or not isinstance(found["entries"], list):
+        raise WaveRequestError("a wave request carries its teams and its entries as lists")
+    teams = tuple(_team(t) for t in found["teams"])
+    if any(b.index <= a.index for a, b in itertools.pairwise(teams)):
+        raise WaveRequestError("the teams are sorted by index and unique")
+    held = {t.index for t in teams}
+    entries = tuple(_entry(e, held) for e in found["entries"])
+    if len({e.game for e in entries}) != len(entries):
+        raise WaveRequestError("the entries name each game once")
+    if held != {i for e in entries for i in e.teams}:
+        raise WaveRequestError("the request carries exactly the teams its entries use")
+    return WaveRequest(
+        found["generation"],
+        found["attempt"],
+        found["ledger_hash"],
+        found["policy_id"],
+        found["threads"],
+        _sampling(found["sampling"]),
+        found["inference_env_path"],
+        teams,
+        entries,
+    )
+
+
+# -- the host ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PortContext:
+    """What a port factory is given besides the request: the settings and the networks' shape."""
+
+    dex: Path
+    root: Path
+    regime: str
+    slots: int
+    buckets: tuple[Bucket, ...]
+    encoder_config: dict[str, Any]
+    layout: Layout
+    max_picks: int
+
+
+PortFactory = Callable[[WaveRequest, PortContext], tuple[HostPort, QuerySource]]
+
+
+def slots_for(games: int, limit: int) -> int:
+    """The games in flight: at most ``limit``, and no more than the two half-waves can use."""
+    return max(1, min(limit, -(-games // HALVES)))
+
+
+def plan_row(
+    request: WaveRequest, entry: Entry, dense: Mapping[int, int]
+) -> tuple[int, str, int, str, list[int], list[str], list[int]]:
+    """One plan entry as the binding's ``PlanRow``: the one place seat codes meet the binding.
+
+    The binding serves seat codes 0 and 1 today; the random-legal seat (code 2) and its
+    ``baseline_seed`` come with the binding of MC-5, which changes only this function.
+    """
+    if SEAT_RANDOM_LEGAL in entry.seats:
+        raise WaveHostError("the host binding does not serve the random-legal seat yet")
+    p1, p2 = (dense[i] for i in entry.teams)
+    hashes = {t.index: t.hash for t in request.teams}
+    return (
+        entry.game,
+        entry.seed,
+        request.attempt,
+        request.ledger_hash,
+        [p1, p2],
+        [hashes[entry.teams[0]], hashes[entry.teams[1]]],
+        list(entry.seats),
+    )
+
+
+def split_stats(stats: Mapping[str, int], policy_ns: int) -> tuple[dict[str, int], dict[str, int]]:
+    """The host's counters and the four stages in nanoseconds (``policy_ns`` is measured here).
+
+    The host's phase timers are the ``*_ns`` entries of its stats (MC-4, MC-5); a host with none
+    leaves those stages at 0.
+    """
+    counters = {k: v for k, v in stats.items() if k not in HOST_STAGE_KEYS}
+    if len(counters) > MAX_STATS - EXTRA_STATS or not all(
+        STAT_NAME.fullmatch(k) and _count(v) for k, v in counters.items()
+    ):
+        raise WaveHostError("the host's stats are whole numbers under lowercase names, at most 64")
+    host = {k: stats.get(k, 0) for k in HOST_STAGE_KEYS}
+    if not all(_count(v) for v in host.values()):
+        raise WaveHostError("the host's stage timers are whole nanoseconds")
+    stages = {**host, "policy_ns": policy_ns}
+    return counters, {k: stages[k] for k in STAGE_KEYS}
+
+
+def native_port(request: WaveRequest, context: PortContext) -> tuple[HostPort, QuerySource]:
+    """The real ``areneon_loop_py.Host`` over the request's plan, as a port and a query source."""
+    native = importlib.import_module("areneon_loop_py")
+    dense = {team.index: i for i, team in enumerate(request.teams)}
+    plan = [plan_row(request, entry, dense) for entry in request.entries]
+    widest = context.buckets[-1].max_candidates
+    encoder = (
+        str(context.root),
+        json.dumps(context.encoder_config, sort_keys=True),
+        json.dumps([team.sets for team in request.teams]),
+        HALVES * context.slots * widest,
+    )
+    sampling = request.sampling
+    host = native.Host(
+        str(context.dex),
+        [team.packed for team in request.teams],
+        plan,
+        context.slots,
+        request.threads,
+        request.policy_id,
+        context.regime,
+        sampling.mode == "argmax",
+        sampling.truncation_min_ppm or None,
+        [(b.max_candidates, b.rows) for b in context.buckets],
+        encoder,
+    )
+    port = RustHostPort(host)
+    source = ArenaQuerySource(port.row_tensors, context.layout, context.max_picks)
+    return port, source
+
+
+# -- one attempt ---------------------------------------------------------------------------------
+
+
+class _TimedInference(BucketedInference):
+    """The inference with the nanoseconds its forwards took (the policy stage)."""
+
+    policy_ns = 0
+
+    def forward_rows(
+        self, role: str, index: int, queries: Sequence[EncodedQuery]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        start = time.perf_counter_ns()
+        try:
+            return super().forward_rows(role, index, queries)
+        finally:
+            self.policy_ns += time.perf_counter_ns() - start
+
+
+class _Source:
+    """The query source of the attempt's host, set when the driver builds it."""
+
+    current: QuerySource | None = None
+
+    def queries(self, half: int, rows: Sequence[Any]) -> Sequence[EncodedQuery]:
+        if self.current is None:
+            raise WaveHostError("rows were asked for before the host was built")
+        return self.current.queries(half, rows)
+
+
+def _record_object(raw: Any) -> dict[str, Any]:
+    value = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(value, dict):
+        raise WaveHostError("a host record is an object")
+    return value
+
+
+def checked_records(request: WaveRequest, raw: Sequence[Any]) -> list[dict[str, Any]]:
+    """The attempt's records, held to the plan (every game once, none it did not ask for).
+
+    Each record's dense team numbers (the host's pool is the request's teams in order) are mapped
+    back to the request's pool indices.
+    """
+    pool_index = {i: team.index for i, team in enumerate(request.teams)}
+    games = {entry.game for entry in request.entries}
+    records = []
+    seen: set[int] = set()
+    for item in raw:
+        record = _record_object(item)
+        game = record.get("plan_index")
+        placed = record.get("team_indices")
+        if game not in games or game in seen:
+            raise WaveHostError("the host returned a record the plan did not ask for, or twice")
+        if (
+            not isinstance(placed, dict)
+            or set(placed) != set(SEATS)
+            or any(placed[s] not in pool_index for s in SEATS)
+        ):
+            raise WaveHostError("a record names a team the request does not carry")
+        seen.add(game)
+        records.append({**record, "team_indices": {s: pool_index[placed[s]] for s in SEATS}})
+    if seen != games:
+        raise WaveHostError("the host did not return a record for every game of the plan")
+    return sorted(records, key=lambda r: r["plan_index"])
+
+
+def write_environment(path: str, document: Mapping[str, Any]) -> None:
+    """``inference-env.json`` at the request's path; an attempt rerun must find it the same."""
+    target = Path(path)
+    if target.name != fp.FINGERPRINT_FILE:
+        raise WaveRequestError(f"the inference_env_path names {fp.FINGERPRINT_FILE}")
+    if target.exists():
+        try:
+            same = fp.same_environment(dict(document), fp.read_fingerprint(target))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise WaveHostError("the generation's inference environment cannot be read") from exc
+        if not same:
+            raise WaveHostError("the inference environment differs from the generation's own")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_fingerprint(target.parent, document)
+
+
+@dataclass(frozen=True)
+class Ports:
+    """The three seams of the process: where the networks come from, the R-inv pool and the host."""
+
+    networks_of: Callable[[argparse.Namespace], tuple[dict[str, PolicyNetwork], GameData]]
+    pool_of: Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
+    make_port: PortFactory
+
+
+def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
+    game = setup.load_game(Path(args.engine_data)) if args.engine_data else setup.load_game()
+    if args.seeded_config and not args.run_dir:
+        return setup.seeded_pair(Path(args.seeded_config), game), game
+    if args.run_dir and args.preview and args.battle and not args.seeded_config:
+        return setup.load_pair(Path(args.run_dir), args.preview, args.battle, game), game
+    raise WaveHostError("give --run-dir with --preview and --battle, or --seeded-config")
+
+
+def rinv_pool(
+    args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
+) -> list[EncodedQuery]:
+    """The committed and fresh queries of both roles, encoded for the networks' own encoders."""
+    views = corpus.sample_views() + corpus.corpus_views(args.rinv_views)
+    pool: list[EncodedQuery] = []
+    for role, net in nets.items():
+        encoder = Encoder(game, net.config.encoder)
+        pool += corpus.encode_pool(
+            encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
+        )
+    return pool
+
+
+DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port)
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="areneon_ml.native_play.wave_host")
+    parser.add_argument("--dex", required=True, help="the format export (dex.json) the host reads")
+    parser.add_argument("--root", default=str(corpus.REPO), help="the root of the engine data")
+    parser.add_argument("--run-dir")
+    parser.add_argument("--preview")
+    parser.add_argument("--battle")
+    parser.add_argument("--seeded-config", help="an untrained pair of this run config (tests)")
+    parser.add_argument("--engine-data")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--rows", type=int, default=None)
+    parser.add_argument("--slots", type=int, default=DEFAULT_SLOTS)
+    parser.add_argument("--regime", choices=["closed", "open"], default="closed")
+    parser.add_argument("--rinv-checks", type=int, default=2_000)
+    parser.add_argument("--rinv-views", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=1)
+    return parser.parse_args(list(argv))
+
+
+def play(
+    request: WaveRequest, args: argparse.Namespace, ports: Ports
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
+    """One attempt: the checked records, the host's counters, the stages and the rows served."""
+    nets, game = ports.networks_of(args)
+    inference = _TimedInference(
+        nets,
+        setup.fillers(nets, game),
+        torch.device(args.device),
+        rows=args.rows,
+        temperature_ppm=request.sampling.temperature_ppm,
+    )
+    encoder = nets["battle"].config.encoder
+    if nets["preview"].config.encoder != encoder:
+        raise WaveHostError("the two networks share one encoder configuration")
+    context = PortContext(
+        dex=Path(args.dex),
+        root=Path(args.root),
+        regime=args.regime,
+        slots=slots_for(len(request.entries), args.slots),
+        buckets=inference.buckets,
+        encoder_config=encoder.as_dict(),
+        layout=Encoder(game, encoder).layout,
+        max_picks=encoder.max_picks,
+    )
+    delegate = _Source()
+    driver = NativeDriver(inference, delegate)
+
+    def make_host() -> HostPort:
+        port, delegate.current = ports.make_port(request, context)
+        return port
+
+    with tempfile.TemporaryDirectory() as scratch:
+        pool = ports.pool_of(args, nets, game)
+        environment = driver.ensure_environment(Path(scratch), pool, args.rinv_checks, args.seed)
+    write_environment(request.inference_env_path, environment)
+    result = driver.run_attempt(make_host)
+    records = checked_records(request, result.records)
+    counters, stages = split_stats(_stats_dict(result.stats), inference.policy_ns)
+    return records, {**counters, "policy_rows": result.rows, "replays": result.replays}, stages
+
+
+def _stats_dict(stats: Any) -> dict[str, int]:
+    if not isinstance(stats, Mapping):
+        raise WaveHostError("the host's stats are a mapping of names to whole numbers")
+    return dict(stats)
+
+
+def events_of(
+    records: Sequence[dict[str, Any]], stats: Mapping[str, int], stages: Mapping[str, int]
+) -> list[bytes]:
+    """The stdout lines of a finished attempt: each record, then ``done`` last."""
+    lines = [jcs({"kind": "record", "record": r}) for r in records]
+    done: dict[str, Any] = {"kind": "done", "games": len(records)}
+    if stats or any(stages.values()):
+        done["stats"] = dict(stats)
+        done["stages"] = dict(stages)
+    lines.append(jcs(done))
+    return lines
+
+
+def run(
+    argv: Sequence[str],
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    ports: Ports = DEFAULT_PORTS,
+) -> int:
+    """Read one request line, play it, write the events; exit 0, 1 (failed) or 2 (bad request)."""
+    try:
+        args = parse_args(argv)
+        request = parse_request(stdin.readline())
+        if stdin.readline().strip():
+            raise WaveRequestError("the wave request is one line: nothing follows it")
+        if not request.entries:
+            lines = events_of([], {}, {})
+        else:
+            records, stats, stages = play(request, args, ports)
+            lines = events_of(records, stats, stages)
+    except WaveRequestError as exc:
+        stderr.write(f"areneon wave host: {exc}\n")
+        return EXIT_REQUEST
+    except DriverError as exc:
+        stderr.write(f"areneon wave host: {exc}\n")
+        return EXIT_FAILURE
+    except Exception as exc:  # the entry point: anything unexpected fails the attempt, by type
+        stderr.write(f"areneon wave host: unexpected {type(exc).__name__}\n")
+        return EXIT_FAILURE
+    stdout.write("".join(line.decode("utf-8") + "\n" for line in lines))
+    stdout.flush()
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run(sys.argv[1:] if argv is None else argv, sys.stdin, sys.stdout, sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

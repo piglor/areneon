@@ -168,11 +168,11 @@ class NullRegistrar:
 class CudaHostRegistrar:  # pragma: no cover (needs a CUDA device)
     """Pins the host's answer buffers once with the CUDA driver (gate G-0).
 
-    Today the probabilities reach the buffer by a host-side copy from the replay's CPU tensors, so
-    the pinning is the precondition of a later direct device-to-host copy into it (a follow-up
-    that needs an inference API taking a destination), not a gain by itself. CUDA rounds a
-    registered range to whole pages and refuses a page registered twice, so the host must
-    allocate each answer buffer page-aligned and page-padded (a follow-up on ``host.rs``).
+    The probabilities reach the buffer by a host-side copy from the replay's CPU tensors, so the
+    pinning is the precondition of a later direct device-to-host copy into it (a follow-up that
+    needs an inference API taking a destination), not a gain by itself. CUDA rounds a registered
+    range to whole pages and refuses a page registered twice, which is why the host allocates each
+    answer buffer page-aligned and page-padded (MC-1); an empty half-wave still gets one page.
     """
 
     def __init__(self) -> None:
@@ -251,7 +251,7 @@ class NativeDriver:
         return AttemptResult(records, stats, self._rows, self.inference.replays - replays)
 
     def _register(self, host: HostPort, registered: list[int]) -> list[int]:
-        """Register each non-empty half-wave's answer buffer once; the empty ones never run."""
+        """Register each half-wave's answer buffer once (the fake host's empty ones are skipped)."""
         self._phase = "register"
         live = []
         for half in range(HALVES):

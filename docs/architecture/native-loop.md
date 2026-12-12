@@ -303,6 +303,26 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
+
+`python -m areneon_ml.native_play.wave_host --dex <format export> (--run-dir D --preview ID --battle ID | --seeded-config C)` is the program
+`ARENEON_WAVE_HOST_COMMAND` names. It reads one `wave-request/1` line on stdin (the Python twin of `parseWaveRequest`: closed fields, integers only, the same
+seat codes, teams sorted and all used), loads the networks (the id-checked `load_checkpoint` path; `--seeded-config` is an untrained pair for tests and gates), builds the
+`BucketedInference` at the request's temperature, runs the environment gate (R-inv, writing `inference-env.json` at the request's `inference_env_path`; a rerun of the
+attempt must find the same environment) and then plays the plan with the issuing driver of `host.py` over the PyO3 `Host` (`RustHostPort`, rows read from the host's own
+arena by `ArenaQuerySource`): `advance`, the policy forwards written in place into the answer buffer (registered once with CUDA on a GPU), `apply`, half-wave by half-wave.
+The request's teams are the host's pool in order, so a record's team numbers are mapped back to the request's pool indices; `plan_index` is the entry's `game`.
+
+Output: the records of the whole attempt as `record` lines (plan order, JCS), then `done` with `games`, `stats` (the host's counters plus `policy_rows` and `replays`) and
+`stages` in nanoseconds (`engine_ns`, `reducer_encoder_ns`, `sampler_ns` from the host's stats, `policy_ns` measured around the forwards; a host that reports no phase timers
+leaves its stages at 0). Nothing is written until the attempt finished and every record was held to the plan (each game once, none extra, team numbers in the request).
+
+Fail closed: a malformed request exits 2, any other failure (host error, shape error, environment, R-inv, an unexpected exception by its type only) exits 1; stdout stays
+empty, stderr carries a rule sentence, never a value of the request. No `sample` events are emitted (G-c counters are absent for the real host). The seat-code and phase-timer
+adapters (`plan_row`, `split_stats`) are the only places that know the binding's plan row and stats names (MC-5 moves them). Tests: `tests/ml/native_play/test_wave_host.py`
+(fakes), and on the real module in the `ninjask` job `test_wave_host_real.py` and `packages/team-dataset/test/native-wave-real-host.test.ts` (the process spawned through
+`processWaveHost`, a malformed request and a host with no networks refused).
+
 ### L5a-4: shadow steps by native re-simulation (M-C MC-9; proposed ADR-032 erratum, owner acknowledgement needed)
 
 The ADR-031 shadow check compares, for each sampled game, the native engine's steps (channels, requests and draws per step) with the pinned Showdown's replay of the
