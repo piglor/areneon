@@ -12,6 +12,8 @@ pub struct Inputs {
     pub teams: Vec<String>,
     /// The teams of the pool as Showdown set JSON (an array of teams, each an array of sets), the file
     /// `team-sets.json` beside the packed teams (`make native-loop-py-teams` writes both).
+    /// Read by the encoder test only; each test crate compiles this module on its own.
+    #[allow(dead_code)]
     pub team_sets: String,
 }
 
