@@ -82,6 +82,7 @@ describe("the wave request", () => {
     expect(() => buildWaveRequest({ ...common, plan: [selfEntry(0, { p1: 0, p2: 1000 })] })).toThrow(/outside the pool/);
     expect(() => buildWaveRequest({ ...common, plan: [{ ...selfEntry(0), opponent: baseline, policy_seat: "both" }] })).toThrow(/one seat/);
     expect(seatCodes({ ...selfEntry(0), opponent: baseline, policy_seat: "p1" })).toEqual({ p1: 0, p2: 1 });
+    expect(() => buildWaveRequest({ ...common, plan: [{ ...selfEntry(0), format_id: "open" }] })).toThrow(/own format/);
     expect(buildWaveRequest({ ...common, plan: [] }).teams).toEqual([]);
     expect(() => parseWaveRequest({ ...base, teams: [], entries: base.entries })).toThrow(/carries the teams/);
     expect(() => parseWaveRequest({ ...base, entries: "x" })).toThrow(/entries/);

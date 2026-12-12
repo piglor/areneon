@@ -129,6 +129,7 @@ export function parseWaveRequest(value: unknown): WaveRequest {
 
 /** The seat codes of a plan entry: self-play is both seats the policy; a baseline game gives the policy seat 0 and the other seat the baseline's code. */
 export function seatCodes(entry: GamePlan): { p1: number; p2: number } {
+  if (entry.format_id !== undefined) throw new WaveRequestError("a plan entry with its own format (sheet_regimes) is not a wave entry: the request carries no format");
   if (entry.opponent === "self") return { p1: SEAT_POLICY, p2: SEAT_POLICY };
   const code = entry.opponent.actor === "actor-rule" ? SEAT_ACTOR_RULE : entry.opponent.actor === "random-legal" ? SEAT_RANDOM_LEGAL : null;
   if (code === null) throw new WaveRequestError("a seat code is 0 (policy), 1 (actor-rule) or 2 (random-legal): this baseline is not a wave seat");

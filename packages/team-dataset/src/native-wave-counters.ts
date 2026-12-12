@@ -45,10 +45,11 @@ const whole = (what: string, value: number): void => {
 };
 
 const add = (into: Record<string, number>, more: Record<string, number>): Record<string, number> => {
-  const sum = { ...into };
+  const sum: Record<string, number> = Object.create(null) as Record<string, number>;
+  Object.assign(sum, into);
   for (const [name, value] of Object.entries(more)) {
     whole(name, value);
-    sum[name] = (sum[name] ?? 0) + value;
+    sum[name] = (Object.hasOwn(sum, name) ? (sum[name] as number) : 0) + value;
     if (!Number.isSafeInteger(sum[name])) throw new WaveCountersError(`${name} overflows a safe integer`);
   }
   return Object.fromEntries(Object.entries(sum).sort(([a], [b]) => (a < b ? -1 : 1)));

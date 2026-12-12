@@ -14,7 +14,7 @@ import { scriptedHost } from "./support/fake-wave-host.ts";
 import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, waveSampling, addRowsSeen, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -353,6 +353,12 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(block.host_stats).toEqual({ cycles: 8, forwards: 3 });
     expect(block.stages).toEqual({ engine_ns: 12, reducer_encoder_ns: 23, policy_ns: 34, sampler_ns: 45 });
     expect(block.threads).toEqual(budget);
+  });
+
+  it("reads the sampling from the run config's play settings", () => {
+    const play = (value: unknown) => waveSampling({ generation: { play: value } } as never);
+    expect(play(undefined)).toEqual({ mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 });
+    expect(play({ temperature_ppm: 700_000, truncation: { kind: "threshold", min_ppm: 5000 } })).toEqual({ mode: "sample", temperature_ppm: 700_000, truncation_min_ppm: 5000 });
   });
 
   it("--native-threads replaces the Rust share of the budget handed to the host and the summary, and moves no identity", async () => {

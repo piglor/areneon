@@ -8,7 +8,7 @@
 // the campaign set them). The tensor audit's encoder runs in Python and is not wired to this process yet: the audit is off here, and the
 // summary says so (`tensor_audit.mode` "off"), until the batched loop (L5) records the digests the writers recompute.
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
@@ -150,7 +150,7 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
 export const waveSummary = (budget: ThreadBudget, counters: WaveCounters) => ({ routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot(), ...counters.hostReport() });
 
 /** How the policy seats choose, from the run config: a generation samples, at the config's temperature and truncation (ADR-023 section 1). */
-const waveSampling = (config: TrainingRunConfig): WaveSampling => {
+export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
   const play = config.generation.play as { temperature_ppm?: number; truncation?: { min_ppm: number } } | undefined;
   return { mode: "sample", temperature_ppm: play?.temperature_ppm ?? 1_000_000, truncation_min_ppm: play?.truncation?.min_ppm ?? 0 };
 };
@@ -193,7 +193,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             threads: budget.rust,
             team_hashes: context.pool.hashes,
             sampling: waveSampling(config),
-            inference_env_path: join(out, "inference-env.json"),
+            inference_env_path: resolve(out, "inference-env.json"),
             forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
             counters,
           });
