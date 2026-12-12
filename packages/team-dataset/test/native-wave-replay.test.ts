@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
-import { type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { firstReplayDifference, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 
 const engine = loadEngine();
 const config = readTrainingRunConfig(JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url)), "utf8")) as object);
@@ -56,8 +56,16 @@ describe("a wave record without steps", () => {
     tampered.channels.p2 = [...tampered.channels.p2.slice(0, -1), "|tampered|"];
     const backend = backendOf(hostOf(tampered), showdown);
     await drain(backend);
-    await expect(backend.replay("game-4")).rejects.toThrow(WaveHostError);
+    await expect(backend.replay("game-4")).rejects.toThrow(/does not reproduce its channels and request hashes \(game 4, p2 channel line \d+ of \d+ recorded and \d+ replayed lines: recorded \|tampered, replayed \S+, first difference at character \d+\)/);
   }, 120_000);
+
+  it("names the first difference of two records, a request hash included, and nothing when they agree", () => {
+    const record = { channels: { p1: ["|a|x", "|request|{}"], p2: ["|b|y"] }, request_hashes: { p1: ["h1", "h2"], p2: ["h3"] } };
+    expect(firstReplayDifference(record, structuredClone(record))).toBeNull();
+    expect(firstReplayDifference(record, { ...record, request_hashes: { p1: ["h1"], p2: ["h3"] } })).toBe("p1 request hash 1 of 2 recorded and 1 replayed");
+    expect(firstReplayDifference(record, { ...record, channels: { p1: ["|a|x"], p2: ["|b|y"] } })).toBe("p1 channel line 1 of 2 recorded and 1 replayed lines: recorded |request, replayed (none), first difference at character 0");
+    expect(firstReplayDifference(record, { ...record, channels: { p1: ["|a|x", "|request|{}"], p2: ["|b|z"] } })).toContain("p2 channel line 0 of 1 recorded and 1 replayed lines: recorded |b, replayed |b, first difference at character 3");
+  });
 
   it("fails closed when no native backend was given", async () => {
     const backend = backendOf(hostOf(played.record as NativeGameRecord));

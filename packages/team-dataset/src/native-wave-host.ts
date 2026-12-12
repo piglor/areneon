@@ -132,6 +132,29 @@ interface Kept {
 
 type Closable = BattleBackend & { closeAndWait?(): Promise<void> };
 
+/** A line's protocol token (up to its second bar, at most 16 characters): enough to name what differs, never a value of the line. */
+const tokenOf = (line: string | undefined): string => (line === undefined ? "(none)" : line.slice(0, Math.min(16, line.indexOf("|", 1) < 0 ? 16 : line.indexOf("|", 1))));
+
+/**
+ * Where a replayed record first differs from the wave's own: the seat, the channel line or request-hash index, the two protocol tokens, the first differing character
+ * of the line and the two lengths; null when the channels and the request hashes are equal. Integers and protocol tokens only, so the message states a rule, never a team or a seed.
+ */
+export function firstReplayDifference(record: Pick<NativeGameRecord, "channels" | "request_hashes">, replayed: Pick<NativeGameRecord, "channels" | "request_hashes">): string | null {
+  for (const seat of ["p1", "p2"] as const) {
+    const [a, b] = [record.channels[seat], replayed.channels[seat]];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (a[i] === b[i]) continue;
+      const [x, y] = [a[i] ?? "", b[i] ?? ""];
+      let at = 0;
+      while (at < x.length && at < y.length && x[at] === y[at]) at++;
+      return `${seat} channel line ${i} of ${a.length} recorded and ${b.length} replayed lines: recorded ${tokenOf(a[i])}, replayed ${tokenOf(b[i])}, first difference at character ${at}`;
+    }
+    const [c, d] = [record.request_hashes?.[seat] ?? [], replayed.request_hashes?.[seat] ?? []];
+    for (let i = 0; i < Math.max(c.length, d.length); i++) if (c[i] !== d[i]) return `${seat} request hash ${i} of ${c.length} recorded and ${d.length} replayed`;
+  }
+  return null;
+}
+
 export function waveBackend(options: WaveBackendOptions): NativeBackend {
   const kept = new Map<string, Kept>();
   let forcedBackend: Closable | null = null;
@@ -174,9 +197,8 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     }).catch((error: unknown) => {
       throw new WaveHostError(`the native replay of a wave record failed: ${error instanceof Error ? error.name : "error"}`);
     });
-    if (played.record === null || !(["p1", "p2"] as const).every((seat) => JSON.stringify(played.record?.channels[seat]) === JSON.stringify(record.channels[seat]) && JSON.stringify(played.record?.request_hashes[seat]) === JSON.stringify(record.request_hashes?.[seat]))) {
-      throw new WaveHostError("the native replay of a wave record does not reproduce its channels and request hashes");
-    }
+    const difference = played.record === null ? "the replay ended without a record" : firstReplayDifference(record, played.record);
+    if (difference !== null) throw new WaveHostError(`the native replay of a wave record does not reproduce its channels and request hashes (game ${record.plan_index}, ${difference})`);
     game.steps = played.steps;
   };
   return {
