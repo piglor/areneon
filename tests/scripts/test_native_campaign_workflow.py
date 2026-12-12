@@ -30,7 +30,7 @@ def step(job: str, name_part: str) -> dict[str, Any]:
     for s in doc()["jobs"][job]["steps"]:
         if name_part in s.get("name", ""):
             assert isinstance(s, dict)
-            return s  # type: ignore[no-any-return]
+            return s
     raise AssertionError(name_part)
 
 
