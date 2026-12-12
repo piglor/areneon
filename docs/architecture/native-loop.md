@@ -71,8 +71,8 @@ two-pool and S-shard variants. The numbers and the machine load are on ticket #1
 
 Real-engine limits to carry to L3 and L4 (`NinjaskEngine`, `IndexedEngine`): `refused` is the bare `[Unavailable choice]`
 string (the batch API reports that a pick was refused, not the line); `request_hashes` are empty and channels exist only
-with channels on; `request_seq` counts the requests the loop was shown, which drifts from the channel's numbering after a
-wait request. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
+with channels on; `request_seq` counts the requests the loop was shown on the channel-less measurement path (it drifts from the channel's numbering after a
+wait request); with channels (a record that can become an Episode) it is the channel's own numbering, wait requests included. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
 adapter and harness with `make native-loop-ninjask` (needs `vendor/ninjask` at 63b78909 or later; build it once after the
 gitlink bump, #447).
 
@@ -109,7 +109,7 @@ or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c b
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
 offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
 buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
-text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
+text) and `stats`. A plan entry is `(index, seed, attempt, ledger_hash, team_indices, team_hashes, seats, baseline_seed)`: a seat code is 0 policy, 1 actor-rule or 2 random-legal (MC-3), any other code is a `ValueError`, and `baseline_seed` (an unsigned 32-bit integer or `None`) is given exactly when a seat is 2 (the stream of each such seat), a missing or extra one is a `ValueError`. `stats` is a list of `(name, whole number)` pairs: `games_started`, `games_finished`, `policy_decisions`, `scripted_decisions`, `refusals`, `advances`, `live_slots`, `total_slots`, `advances_under_quarter` and the phase timers `engine_ns`, `reducer_encoder_ns`, `sampler_ns` (wall-clock nanoseconds summed over jobs and half-waves, saturating; operational, outside every hash; `policy_ns` is the Python driver's). Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
 validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
 raises `ValueError` with a message that states the rule, never a path or a team.
 

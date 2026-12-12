@@ -46,12 +46,12 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
-from areneon_ml.native_play import setup
+from areneon_ml.native_play import rust_host, setup
 from areneon_ml.native_play.arena import ArenaQuerySource
 from areneon_ml.native_play.buckets import Bucket
 from areneon_ml.native_play.host import DriverError, HostPort, NativeDriver, QuerySource
 from areneon_ml.native_play.inference import BucketedInference
-from areneon_ml.native_play.rust_host import RustHostPort
+from areneon_ml.native_play.rust_host import PlanRow, RustHostPort
 
 REQUEST_FORMAT = "wave-request/1"
 SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL = 0, 1, 2
@@ -269,34 +269,33 @@ def slots_for(games: int, limit: int) -> int:
     return max(1, min(limit, -(-games // HALVES)))
 
 
-def plan_row(
-    request: WaveRequest, entry: Entry, dense: Mapping[int, int]
-) -> tuple[int, str, int, str, list[int], list[str], list[int]]:
+def plan_row(request: WaveRequest, entry: Entry, dense: Mapping[int, int]) -> PlanRow:
     """One plan entry as the binding's ``PlanRow``: the one place seat codes meet the binding.
 
-    The binding serves seat codes 0 and 1 today; the random-legal seat (code 2) and its
-    ``baseline_seed`` come with the binding of MC-5, which changes only this function.
+    The entry's ``baseline_seed`` goes to the binding exactly when a seat is 2 (random-legal),
+    which is what the binding requires.
     """
-    if SEAT_RANDOM_LEGAL in entry.seats:
-        raise WaveHostError("the host binding does not serve the random-legal seat yet")
     p1, p2 = (dense[i] for i in entry.teams)
     hashes = {t.index: t.hash for t in request.teams}
-    return (
-        entry.game,
-        entry.seed,
-        request.attempt,
-        request.ledger_hash,
-        [p1, p2],
-        [hashes[entry.teams[0]], hashes[entry.teams[1]]],
-        list(entry.seats),
+    return rust_host.plan_row(
+        rust_host.PlanEntry(
+            index=entry.game,
+            seed=entry.seed,
+            attempt=request.attempt,
+            ledger_hash=request.ledger_hash,
+            team_indices=[p1, p2],
+            team_hashes=[hashes[entry.teams[0]], hashes[entry.teams[1]]],
+            seats=entry.seats,
+            baseline_seed=entry.baseline_seed if SEAT_RANDOM_LEGAL in entry.seats else None,
+        )
     )
 
 
 def split_stats(stats: Mapping[str, int], policy_ns: int) -> tuple[dict[str, int], dict[str, int]]:
     """The host's counters and the four stages in nanoseconds (``policy_ns`` is measured here).
 
-    The host's phase timers are the ``*_ns`` entries of its stats (MC-4, MC-5); a host with none
-    leaves those stages at 0.
+    The host's phase timers are the ``*_ns`` entries of its stats (MC-4, MC-5); a port without
+    them (a test double) leaves those stages at 0.
     """
     counters = {k: v for k, v in stats.items() if k not in HOST_STAGE_KEYS}
     if len(counters) > MAX_STATS - EXTRA_STATS or not all(
