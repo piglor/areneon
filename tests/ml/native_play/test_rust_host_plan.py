@@ -14,6 +14,7 @@ from areneon_ml.native_play.rust_host import (
     SEAT_RANDOM_LEGAL,
     STATS_FIELDS,
     BindingShapeError,
+    PlanEntry,
     PlanError,
     RustHostPort,
     plan_row,
@@ -24,14 +25,16 @@ REPO = Path(__file__).resolve().parents[3]
 
 def row(seats: tuple[int, int], baseline_seed: int | None) -> Any:
     return plan_row(
-        index=3,
-        seed="sodium,00",
-        attempt=0,
-        ledger_hash="ledger",
-        team_indices=(0, 1),
-        team_hashes=("a", "b"),
-        seats=seats,
-        baseline_seed=baseline_seed,
+        PlanEntry(
+            index=3,
+            seed="sodium,00",
+            attempt=0,
+            ledger_hash="ledger",
+            team_indices=(0, 1),
+            team_hashes=("a", "b"),
+            seats=seats,
+            baseline_seed=baseline_seed,
+        )
     )
 
 
