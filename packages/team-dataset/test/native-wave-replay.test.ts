@@ -1,0 +1,78 @@
+// The shadow steps of the wave path by native re-simulation (ADR-032 erratum proposed in docs/architecture/native-loop.md): a wave record without steps is
+// replayed on the native engine in natural mode from its choices, only for a game the shadow samples, and the replayed channels must equal the record's.
+import type { BattleBackend } from "@areneon/differential/battle";
+import { teamEntities } from "@areneon/differential/battle";
+import { playBackendGame, runShadow } from "@areneon/native-engine-bridge";
+import { type Actor, actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, type NativeGameRecord, type PokemonSet, readTrainingRunConfig, recordBattleTrace, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
+import { type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+
+const engine = loadEngine();
+const config = readTrainingRunConfig(JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url)), "utf8")) as object);
+const pool = trainingTeamPool(engine, config.generation.excluded_abilities);
+const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
+const showdown = (): BattleBackend => showdownBattleBackend(engine) as unknown as BattleBackend;
+const CTX = { generation: 1, attempt: 1, ledger_hash: "a".repeat(64) };
+const entry: GamePlan = { game: 4, seed: "sodium,00000000000000000000000000000009", teams: { p1: 2, p2: 3 }, opponent: "self", policy_seat: "both", baseline_seed: 0 };
+let played: Awaited<ReturnType<typeof playBackendGame>>;
+beforeAll(async () => {
+  played = await playBackendGame({ engine, backend: showdown(), battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: entry.seed, teams: { p1: pool.teams[2] as PokemonSet[], p2: pool.teams[3] as PokemonSet[] }, actors: { p1: first, p2: first }, plan_index: 4, team_indices: { p1: 2, p2: 3 }, attempt: 1, ledger_hash: CTX.ledger_hash, max_turns: 300 });
+}, 120_000);
+
+const hostOf = (record: NativeGameRecord, steps?: WaveEvent extends infer E ? (E extends { kind: "record" } ? E["steps"] : never) : never): WaveHost => ({
+  async *play(): AsyncGenerator<WaveEvent> {
+    yield { kind: "record", record, ...(steps === undefined ? {} : { steps }) } as WaveEvent;
+    yield { kind: "done", games: 1 };
+  },
+  close: () => Promise.resolve(),
+});
+const backendOf = (host: WaveHost, natural?: () => BattleBackend) =>
+  waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: 300, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 1, forced: showdown, ...(natural === undefined ? {} : { natural }) });
+const drain = async (backend: ReturnType<typeof backendOf>): Promise<void> => {
+  for await (const _ of backend.play([entry], null as never, CTX)) void _;
+};
+
+describe("a wave record without steps", () => {
+  it("is shadow-checked from the native replay of its choices, and unsampled games never replay", async () => {
+    let opened = 0;
+    const backend = backendOf(hostOf(played.record as NativeGameRecord), () => (opened += 1, showdown()));
+    await drain(backend);
+    expect(opened).toBe(0);
+    expect(() => backend.steps("game-4")).toThrow(WaveHostError);
+    const trace = await recordBattleTrace(engine, { battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: entry.seed, teams: { p1: pool.teams[2] as PokemonSet[], p2: pool.teams[3] as PokemonSet[] }, actors: { p1: first, p2: first }, max_turns: 300 });
+    const report = await runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [{ id: "game-4", entities: teamEntities(trace.trace as never) }], ledger: ledgerOf([{ count: 30, entities: ["species:x"] }]), classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: "c".repeat(40) });
+    expect(report?.differences).toEqual([]);
+    expect(report?.sample).toEqual(["game-4"]);
+    expect(opened).toBe(1);
+    expect(backend.steps("game-4")).toEqual(played.steps);
+    await backend.close();
+  }, 120_000);
+
+  it("fails closed when a replayed channel differs from the record's", async () => {
+    const tampered = structuredClone(played.record as NativeGameRecord);
+    tampered.channels.p2 = [...tampered.channels.p2.slice(0, -1), "|tampered|"];
+    const backend = backendOf(hostOf(tampered), showdown);
+    await drain(backend);
+    await expect(backend.replay("game-4")).rejects.toThrow(WaveHostError);
+  }, 120_000);
+
+  it("fails closed when no native backend was given", async () => {
+    const backend = backendOf(hostOf(played.record as NativeGameRecord));
+    await drain(backend);
+    await expect(backend.replay("game-4")).rejects.toThrow(WaveHostError);
+  }, 120_000);
+});
+
+describe("a wave record that carries steps", () => {
+  it("keeps them, with no replay on the native engine", async () => {
+    let opened = 0;
+    const backend = backendOf(hostOf(played.record as NativeGameRecord, played.steps), () => (opened += 1, showdown()));
+    await drain(backend);
+    await backend.replay("game-4");
+    expect(backend.steps("game-4")).toEqual(played.steps);
+    expect(opened).toBe(0);
+  }, 120_000);
+});
