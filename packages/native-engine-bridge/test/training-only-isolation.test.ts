@@ -56,6 +56,9 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/native_standing.py",
   // The throughput harness's arm `mb` (M-B PE, #1539): asks the runner's own check of the probe ledger (`probeLedgerProblem`) before anything starts.
   "packages/team-dataset/src/throughput/cli.ts",
+  // The M-C arm (MC-10, #1539): names the wave host process (`areneon_ml.native_play`) to account its CPU, and the launcher that runs the play script's wave path; neither imports the backend.
+  "packages/team-dataset/src/throughput/mc-arm.ts",
+  "packages/team-dataset/src/throughput/wave-launcher.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",
