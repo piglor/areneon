@@ -166,6 +166,7 @@ def check_rows(dex: str, teams: list[str], sets: str) -> None:
             make_plan(1),
             SLOTS,
             THREADS,
+            MAX_TURNS,
             "policy:smoke",
             "closed",
             encoder=(root, features, sets, 1),
