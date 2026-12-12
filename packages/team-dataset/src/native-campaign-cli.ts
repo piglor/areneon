@@ -59,6 +59,8 @@ const OPTIONS = {
   "pair-identity": { type: "string" },
   // Where the approved feature-set rebind records are read from (default config/identity): a pair named for the old pin's feature set runs at this pin only through one (#1636). A test or a smoke points it at a temporary directory.
   "feature-rebind-dir": { type: "string" },
+  // Where the approved encoder rebind records are read from for the pair's identity (default config/identity; a test points it at a temporary directory).
+  "encoder-rebind-dir": { type: "string" },
 } as const;
 
 /** The engine threads a run gets unless it says otherwise (always set: `RAYON_NUM_THREADS`). */
@@ -264,7 +266,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const identityFile = values["pair-identity"];
   if (identityFile !== undefined && pairDir !== undefined) throw new CampaignUsageError("--pair-identity or --pair-run-dir, not both");
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
-  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"));
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {

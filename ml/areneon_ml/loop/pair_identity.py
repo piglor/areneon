@@ -20,7 +20,7 @@ from typing import Any
 
 from areneon_contracts.contracts import jcs
 
-from areneon_ml.checkpoint.rebind import RebindError, old_versions
+from areneon_ml.checkpoint.rebind import RebindError, load_rebinds, old_versions
 from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
@@ -35,7 +35,9 @@ class PairIdentityError(ValueError):
     """The pair cannot be named: the run, the generation or a record is not a public pair's."""
 
 
-def _encoder_version_at(stored: str, config: Any, engine_data: Path) -> str:
+def _encoder_version_at(
+    stored: str, config: Any, engine_data: Path, rebind_dir: Path | None = None
+) -> str:
     """The encoder version the worker states for a pair whose records name ``stored``.
 
     The checkpoint of an older cut is read at this one only through an approved encoder rebind
@@ -47,7 +49,8 @@ def _encoder_version_at(stored: str, config: Any, engine_data: Path) -> str:
     if stored == current:
         return current
     try:
-        rebound = stored in old_versions(game, config.model.encoder)
+        rebinds = None if rebind_dir is None else load_rebinds(rebind_dir)
+        rebound = stored in old_versions(game, config.model.encoder, rebinds)
     except RebindError as error:
         raise PairIdentityError(f"the encoder rebind does not hold: {error}") from error
     if not rebound:
@@ -58,7 +61,11 @@ def _encoder_version_at(stored: str, config: Any, engine_data: Path) -> str:
 
 
 def pair_identity(
-    run_dir: Path, generation: int, member: str | None, engine_data: Path | None = None
+    run_dir: Path,
+    generation: int,
+    member: str | None,
+    engine_data: Path | None = None,
+    rebind_dir: Path | None = None,
 ) -> dict[str, Any]:
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
@@ -87,7 +94,7 @@ def pair_identity(
         "encoder_version": (
             battle.encoder_version
             if engine_data is None
-            else _encoder_version_at(battle.encoder_version, config, engine_data)
+            else _encoder_version_at(battle.encoder_version, config, engine_data, rebind_dir)
         ),
         "features_hash": features_hash(config),
         "play": None if play is None else {"temperature_ppm": play},
@@ -113,11 +120,23 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="state the encoder version the worker will state at this cut's engine data",
     )
+    parser.add_argument(
+        "--encoder-rebind-dir",
+        type=Path,
+        default=None,
+        help="read the encoder rebind records from here (default: config/identity)",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         sys.stdout.write(
             jcs(
-                pair_identity(args.run_dir, args.generation, args.member, args.engine_data)
+                pair_identity(
+                    args.run_dir,
+                    args.generation,
+                    args.member,
+                    args.engine_data,
+                    args.encoder_rebind_dir,
+                )
             ).decode()
             + "\n"
         )

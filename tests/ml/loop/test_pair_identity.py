@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from areneon_contracts.contracts import jcs
-from areneon_ml.checkpoint.rebind import RebindError
+from areneon_ml.checkpoint.rebind import RebindError, record_sha256
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop import pair_identity as module
@@ -24,6 +24,7 @@ from areneon_ml.model.gamedata import GameData
 
 from tests.ml.helpers import ENGINE_DATA
 
+RECORD_FILE = "encoder-rebind-6f3d19f02b0e-ed2e3d2e33d8.json"
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / "population-run"
 MEMBER_RECORDS = "generations/g000002/members/m0/records"
 
@@ -208,7 +209,7 @@ def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_other(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A checkpoint of the old cut is played at this one through an approved rebind: the worker
     states the current version, and a version no approved record rebinds is refused (#1636)."""
@@ -221,6 +222,17 @@ def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_o
     # The committed encoder rebind is unapproved until the owner binds it: nothing rebinds.
     with pytest.raises(PairIdentityError, match=r"rebind does not hold: .*carries no approval"):
         pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
+    # Through a directory that holds the record with a test approval, the fixture pair is rebound.
+    records = tmp_path / "records"
+    records.mkdir()
+    committed = json.loads(
+        (Path(__file__).resolve().parents[3] / "config/identity" / RECORD_FILE).read_text()
+    )
+    committed["approval"] = {"journal": 1, "record_sha256": record_sha256(committed)}
+    (records / RECORD_FILE).write_text(json.dumps(committed))
+    found = pair_identity(FIXTURE, 2, "m0", ENGINE_DATA, records)
+    assert found["encoder_version"] == current
+    assert found["checkpoints"] == pair_identity(FIXTURE, 2, "m0")["checkpoints"]
     monkeypatch.setattr(module, "old_versions", lambda *_a, **_k: set())
     with pytest.raises(PairIdentityError, match="neither this cut's nor a rebound one"):
         pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
