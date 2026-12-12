@@ -21,6 +21,7 @@ from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Wait
 
 ROW_FIELDS = 8
 PLACE_FIELDS = 4
+WAITED_FIELDS = 3
 
 
 class BindingShapeError(DriverError):
@@ -54,6 +55,8 @@ def float_view(address: int, count: int) -> memoryview:
     """A writable float32 view (format ``f``) of ``count`` values at ``address``, without a copy."""
     if count < 0:
         raise BindingShapeError("an answer length cannot be negative")
+    if count > 0 and (address == 0 or address % ctypes.sizeof(ctypes.c_float) != 0):
+        raise BindingShapeError("an answer buffer's address is null or misaligned")
     array = (ctypes.c_float * count).from_address(address)
     view: memoryview = memoryview(array).cast("B").cast("f")  # type: ignore[assignment]
     return view
@@ -69,7 +72,10 @@ class RustHostPort:
         return bool(self.host.advance(half))
 
     def wait(self, half: int) -> Waited:
-        rows, answer_len, live = self.host.wait(half)
+        found = self.host.wait(half)
+        if len(found) != WAITED_FIELDS:
+            raise BindingShapeError("a wait result has an unknown number of fields")
+        rows, answer_len, live = found
         return Waited(rows=rows, answer_len=answer_len, live=live)
 
     def rows(self, half: int) -> list[RowInfo]:

@@ -169,16 +169,16 @@ def test_wrong_stride_dtype_name_or_capacity_fail() -> None:
         return ArenaQuerySource(lambda half: tuples, encoder().layout, TINY_ENCODER.max_picks)
 
     cases = [
-        (4, 4, arena.tuples[4][4] + 1),  # cand_cat stride
-        (6, 4, 1),  # team_tok stride
-        (0, 4, arena.tuples[0][4] + 1),  # mon_cat stride: token rows no longer fit
-        (1, 1, "int64"),  # dtype
-        (2, 0, "other"),  # name
-        (7, 5, "row"),  # indexing
-        (3, 3, arena.tuples[3][3] + 1),  # capacity not a whole number of blocks
+        (4, 4, arena.tuples[4][4] + 1, "stride is not the one"),  # cand_cat stride
+        (6, 4, 1, "stride is not the one"),  # team_tok stride
+        (0, 4, arena.tuples[0][4] + 1, "token rows do not fit"),  # mon_cat stride
+        (1, 1, "int64", "not the expected one"),  # dtype
+        (2, 0, "other", "not the expected one"),  # name
+        (7, 5, "row", "not the expected one"),  # indexing
+        (3, 3, arena.tuples[3][3] + 1, "whole number of blocks"),  # field_num capacity
     ]
-    for index, field, value in cases:
-        with pytest.raises(ArenaError):
+    for index, field, value, message in cases:
+        with pytest.raises(ArenaError, match=message):
             broken(index, field, value).queries(0, rows)
     with pytest.raises(ArenaError):
         ArenaQuerySource(lambda half: arena.tuples[:7], encoder().layout, 4).queries(0, rows)
@@ -311,3 +311,48 @@ def test_row_tuple_of_another_shape_is_refused() -> None:
     with pytest.raises(BindingShapeError):
         row_info(("battle", 16, 1, 0, 3, 3, 0, (1, 2, 3)))
     assert row_info(("preview", 16, 1, 1, 3, 3, 0, (2, 1, 1, True))).preview is True
+
+
+def test_candidate_buffer_shorter_than_pending_fails() -> None:
+    arena, rows = fill(pool()[:2])
+    tuples: list[list[Any]] = [list(t) for t in arena.tuples]
+    tuples[5][3] -= tuples[5][4]  # cand_tok: one block short, still a whole number of blocks
+    short = ArenaQuerySource(lambda half: tuples, encoder().layout, TINY_ENCODER.max_picks)
+    with pytest.raises(ArenaError, match="candidates are not in the arena"):
+        short.queries(0, rows)
+
+
+def test_malformed_tuple_sets_fail_typed_with_explicit_max_rows() -> None:
+    layout = encoder().layout
+    arena, _ = fill(pool()[:1])
+    for found in ([], [()] * 8, arena.tuples[:3]):
+        with pytest.raises(ArenaError, match="expected buffers"):
+            ArenaQuerySource(lambda half, f=found: f, layout, 4, MAX_ROWS).queries(0, [])  # type: ignore[misc]
+    null: list[list[Any]] = [list(t) for t in arena.tuples]
+    null[0][2] = 0
+    with pytest.raises(ArenaError, match="null or misaligned"):
+        ArenaQuerySource(lambda half: null, layout, TINY_ENCODER.max_picks).queries(0, [])
+    odd: list[list[Any]] = [list(t) for t in arena.tuples]
+    odd[0][2] += 4
+    with pytest.raises(ArenaError, match="null or misaligned"):
+        ArenaQuerySource(lambda half: odd, layout, TINY_ENCODER.max_picks).queries(0, [])
+
+
+def test_independent_stride_values() -> None:
+    layout = encoder().layout
+    strides = expected_strides(layout, 4, 12)
+    assert strides["mon_cat"] == 12 * len(layout.mon_cat)
+    assert strides["mon_num"] == 12 * len(layout.mon_num)
+    assert strides["field_cat"] == len(layout.field_cat)
+    assert strides["cand_cat"] == SLOTS * len(layout.cand_cat)
+
+
+def test_float_view_and_wait_shape_errors() -> None:
+    with pytest.raises(BindingShapeError):
+        float_view(0, 3)
+    with pytest.raises(BindingShapeError):
+        float_view(2, 3)
+    stub = StubBinding([])
+    stub.wait = lambda half: (1, 2)  # type: ignore[method-assign,assignment,return-value]
+    with pytest.raises(BindingShapeError):
+        RustHostPort(stub).wait(0)

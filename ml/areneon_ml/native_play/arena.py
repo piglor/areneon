@@ -74,16 +74,12 @@ def expected_strides(layout: Layout, max_picks: int, max_rows: int) -> dict[str,
 
 
 class _Half:
-    """One half-wave's buffers as flat tensors, checked against the layout once."""
+    """One half-wave's buffers as flat tensors; the caller checked the shape of ``tensors``."""
 
     def __init__(self, tensors: Sequence[Sequence[Any]], strides: dict[str, int]) -> None:
-        if len(tensors) != len(TENSORS):
-            raise ArenaError("the arena does not hold the expected number of buffers")
         self.flat: dict[str, torch.Tensor] = {}
         self.blocks: dict[str, int] = {}
         for found, (name, dtype, per) in zip(tensors, TENSORS, strict=True):
-            if len(found) != TENSOR_FIELDS:
-                raise ArenaError("a buffer tuple has an unknown number of fields")
             f_name, f_dtype, address, capacity, stride, f_per = found
             if (f_name, f_dtype, f_per) != (name, dtype, per):
                 raise ArenaError("a buffer's name, dtype or indexing is not the expected one")
@@ -92,6 +88,8 @@ class _Half:
             if capacity % stride != 0:
                 raise ArenaError("a buffer's capacity is not a whole number of blocks")
             ctype, torch_dtype = _DTYPES[dtype]
+            if capacity > 0 and (address == 0 or address % ctypes.sizeof(ctype) != 0):
+                raise ArenaError("a buffer's address is null or misaligned")
             self.blocks[name] = capacity // stride
             if capacity == 0:
                 self.flat[name] = torch.empty(0, dtype=torch_dtype)
@@ -104,7 +102,8 @@ class ArenaQuerySource:
     """The driver's ``QuerySource`` over the host's row arena.
 
     ``tensors_of(half)`` is the binding's ``row_tensors`` (``RustHostPort.row_tensors``); the
-    addresses never change, so each half-wave is read once and cached.
+    addresses never change, so each half-wave is read once and cached. The views point into the
+    host's memory: this object and every query it returned must not outlive the host.
     """
 
     def __init__(
@@ -125,10 +124,12 @@ class ArenaQuerySource:
     def _half(self, half: int) -> _Half:
         if half not in self._halves:
             tensors = self._tensors_of(half)
+            if len(tensors) != len(TENSORS) or any(len(t) != TENSOR_FIELDS for t in tensors):
+                raise ArenaError("the arena does not hold the expected buffers")
             max_rows = self._max_rows
             if max_rows is None:  # the host's own MAX_ROWS: the mon_cat stride over its columns
                 width = len(self._layout.mon_cat)
-                max_rows = tensors[0][4] // width if tensors and width else 0
+                max_rows = tensors[0][4] // width if width else 0
             strides = expected_strides(self._layout, self._max_picks, max_rows)
             if max_rows < 1 or strides["mon_cat"] != tensors[0][4]:
                 raise ArenaError("the arena's token rows do not fit the layout")
@@ -146,7 +147,8 @@ class ArenaQuerySource:
         rows_held = min(arena.blocks[n] for n in ("mon_cat", "mon_num", "field_cat", "field_num"))
         if ordinal is None or not 0 <= ordinal < rows_held:
             raise ArenaError("a row's ordinal is not in the arena")
-        if offset < 0 or count < 1 or offset + count > arena.blocks["pending"]:
+        held = min(arena.blocks[n] for n in ("cand_cat", "cand_tok", "team_tok", "pending"))
+        if offset < 0 or count < 1 or offset + count > held:
             raise ArenaError("a row's candidates are not in the arena")
         if not 1 <= mon_rows <= (self._max_rows or 0) or not 0 <= row.n_own <= mon_rows:
             raise ArenaError("a row's token rows do not fit the arena")
