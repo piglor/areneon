@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
-import { nativeBattleBackend, nativeServerCommand, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
+import { nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
@@ -194,6 +194,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             team_hashes: context.pool.hashes,
             sampling: waveSampling(config),
             inference_env_path: resolve(out, "inference-env.json"),
+            natural: ((naturalCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: naturalCommand, backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(command()),
             forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
             counters,
           });
