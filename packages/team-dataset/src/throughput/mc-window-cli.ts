@@ -1,6 +1,6 @@
 // `mc-window.ts preconditions|verdict`: the runbook's two gates (docs/training-run.md, "The M-C measurement window"). The CLI only reads: git, files,
 // /proc and the harness's own `guard`; it starts and stops nothing (l1 is stopped by its PID, by the owner, before this runs).
-//   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] [--ninjask-root DIR]
+//   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] --module-root DIR --wave-extension-dir DIR
 //       exit 0: every precondition holds; 1: at least one fails (each is printed); 2: usage
 //   verdict OUT_DIR [--plan P]
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
@@ -27,8 +27,7 @@ const OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window.json" },
   config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl" },
   "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl" },
-  "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "ninjask-root": { type: "string", default: ".tmp/ninjask" },
-  "loop-py-root": { type: "string", default: ".tmp/loop-py/python" },
+  "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
 } as const;
 
 /** A file's text, or null when it is not there. */
@@ -36,6 +35,12 @@ const textOf = (path: string): string | null => (existsSync(path) ? readFileSync
 
 /** The game processes are the play script's (`play-generation.ts`); a /proc entry that is gone is not counted. */
 const countGameProcesses = (proc: Proc, exclude: ReadonlySet<number>): number => proc.pids().filter((pid) => !exclude.has(pid) && (proc.cmdline(pid) ?? []).join(" ").includes("play-generation.ts")).length;
+
+/** The two vendored submodules' commits from `git ls-tree HEAD:vendor` (`160000 commit <sha>\t<name>` lines). */
+function gitlinks(listing: string): { showdown_gitlink: string; ninjask_gitlink: string } {
+  const commitOf = (name: RegExp): string => /^160000 commit ([0-9a-f]{40})\t/.exec(listing.split("\n").find((line) => name.test(line)) ?? "")?.[1] ?? "";
+  return { showdown_gitlink: commitOf(/\tpokemon-showdown$/), ninjask_gitlink: commitOf(/\tninjask$/) };
+}
 
 function collect(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo): Facts {
   const root = io.repoRoot;
@@ -56,10 +61,12 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
       return null;
     }
   })();
+  // The admission tool's own `verify` holds the record to its hash, ledger, both pins, zero differences and the 200,000-decision floor.
+  const verified = seatBackend === null ? null : io.run(process.execPath, [join(root, "packages/team-dataset/scripts/differential-native-seat.ts"), "verify", "--backend-commit", seatBackend, "--probe-commit", PINNED_NINJASK_COMMIT, "--showdown-commit", PINNED_SHOWDOWN_COMMIT, "--ledger", path("probe-ledger"), "--record", path("seat-admission")], root);
   const guard = io.run(process.execPath, [join(root, "packages/team-dataset/scripts/throughput-bench.ts"), "guard"], root);
   let build: Facts["module_build"] = null;
   try {
-    const parsed = JSON.parse(readFileSync(join(path("ninjask-root"), "build.json"), "utf8")) as { fork_commit?: unknown; fork_clean?: unknown };
+    const parsed = JSON.parse(readFileSync(join(path("module-root"), "build.json"), "utf8")) as { fork_commit?: unknown; fork_clean?: unknown };
     if (typeof parsed.fork_commit === "string" && typeof parsed.fork_clean === "boolean") build = { fork_commit: parsed.fork_commit, fork_clean: parsed.fork_clean };
   } catch {
     build = null;
@@ -79,17 +86,16 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
       clean: out("status", "--porcelain") === "",
       head,
       subjects: out("log", "--first-parent", "--format=%s", "HEAD").split("\n"),
-      showdown_gitlink: out("rev-parse", "HEAD:vendor/pokemon-showdown"),
-      ninjask_gitlink: out("rev-parse", "HEAD:vendor/ninjask"),
+      ...gitlinks(out("ls-tree", "HEAD:vendor")),
       seat_backend_is_ancestor: seatBackend === null ? null : git("merge-base", "--is-ancestor", seatBackend, "HEAD").code === 0,
     },
     pinned: { showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT },
     module_build: build,
-    wave_extension: existsSync(join(path("loop-py-root"), "areneon_loop_py.abi3.so")),
+    wave_extension: existsSync(path("wave-extension-dir")) && readdirSync(path("wave-extension-dir")).some((name) => name.endsWith(".abi3.so")),
     battle_form: textOf(path("battle-form")),
     battle_ledger: typeof values["battle-ledger"] === "string" ? textOf(path("battle-ledger")) : null,
     probe_ledger: textOf(path("probe-ledger")),
-    seat_record: seatRecord,
+    seat: { backend_commit: seatBackend, verify: verified === null ? null : { code: verified.code, detail: (verified.stdout.trim().split("\n").at(-1) ?? "").slice(0, 300) } },
     guard: { code: guard.code, detail: (guard.stdout.trim().split("\n").at(-1) ?? "").slice(0, 300) },
     l1_pid: l1Pid,
     l1_alive: l1Pid === null ? null : l1Stat !== null && l1Stat.state !== "Z",
@@ -102,7 +108,7 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
 }
 
 function preconditions(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo): number {
-  for (const name of ["config", "battle-ledger", "seat-admission", "l1-pid"] as const) if (typeof values[name] !== "string") throw new UsageError(`--${name} is required`);
+  for (const name of ["config", "battle-ledger", "seat-admission", "l1-pid", "module-root", "wave-extension-dir"] as const) if (typeof values[name] !== "string") throw new UsageError(`--${name} is required`);
   const plan = readWindowPlan(readFileSync(resolve(io.repoRoot, values.plan as string), "utf8"));
   const facts = collect(values, io);
   const checks = checkPreconditions(plan, facts);

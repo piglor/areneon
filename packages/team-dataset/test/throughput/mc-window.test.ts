@@ -1,11 +1,7 @@
 // The M-C window's gates: the plan reader, every precondition (pass and refuse), and the verdict (go, no-go, void, incomplete).
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { admissionLines, buildLedger, freshSeed, routingForm, routingFormLines, sha256Jcs, type Json } from "@areneon/differential";
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { FRESH, PIN, tallyOf } from "../../../differential/test/support.ts";
-import { ADMISSION_FLOOR, NATIVE_SEAT_FORMAT, type SeatAdmission, seatFresh } from "../../src/differential-native-seat.ts";
 import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, readWindowPlan, renderVerdict, WindowPlanError } from "../../src/throughput/mc-window.ts";
 
 const root = new URL("../../../../", import.meta.url);
@@ -50,34 +46,19 @@ const PROBE = readFileSync(new URL("config/backends/gen9championsvgc2026regmc.na
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const NINJASK = probeHeader.backend.backend_commit;
 const SHOWDOWN = probeHeader.showdown_commit;
-const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
-const groups = [{ count: 22, entities: ["move:p", "move:q"], reads: ["move:p"] }, { count: 60, entities: ["move:p"] }, { count: 60, entities: ["move:q"] }];
-const backendOf = (commit: string) => ({ kind: "battle-native", backend_format: 1, backend_commit: commit });
-const battle = (commit: string = NINJASK, tier: "full" | "provisional" = "full", more: typeof groups = []) =>
-  buildLedger({ level: "battle-step", backend: backendOf(commit), showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, seed: freshSeed(backendOf(commit)), battles: tier === "full" ? 200_000 : 20_000, actor_mix: [`policy:${"a".repeat(64)}`, "uniform-all"] }, [...groups, ...more])] });
-const LEDGER = battle();
-const LEDGER_TEXT = admissionLines(LEDGER);
-const FORM_TEXT = routingFormLines(routingForm(LEDGER));
-const SEAT_BACKEND = "a".repeat(40);
-const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
-const seat = (over: Partial<SeatAdmission> = {}): string => {
-  const record: SeatAdmission = {
-    schema_version: 1, kind: "native-seat-admission", rule: "admission/1", policy_id: "damage-aware@v3",
-    backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: SEAT_BACKEND, probe_commit: NINJASK },
-    ledger_sha256: sha(PROBE), showdown_commit: SHOWDOWN, fresh: seatFresh(SEAT_BACKEND, "c".repeat(64)), games: 10, decisions: ADMISSION_FLOOR,
-    scored_decisions: 5, choice_differences: 0, count_differences: 0, query_sequence_differences: 0, structure_differences: 0, examples: [],
-    queries: { compared: 5, abstained: 1, differing: 0, differing_key_hashes: [] }, routing: { native: 5, unadmitted: 2, abstained: { "move:x": 1 } },
-    shadow: { rate_ppm: 10_000, sampled: 3, equal: 3, differences: 0, reference_errors: 0 }, min_decisions: ADMISSION_FLOOR, admitted: true, ...over,
-  };
-  return `${JSON.stringify({ record, record_hash: sha256Jcs(record as unknown as Json) })}\n`;
-};
-
+const PIN = SHOWDOWN;
+const CORPORA = [{ id: "fresh-x", kind: "fresh", battles: 200_000 }];
+/** A ledger or routing form as lines: a header (the pins, the tier, the corpora) and one entity line. */
+const lines = (over: Record<string, unknown> = {}, backend: string = NINJASK): string => `${JSON.stringify({ header: { admission_hash: "a".repeat(64), backend: { backend_commit: backend, backend_format: 1, kind: "battle-native" }, corpora: CORPORA, showdown_commit: PIN, tier: "full", ...over } })}\n{"entity":{"admitted":true,"exercised":1,"id":"move:p"}}\n`;
+const LEDGER_TEXT = lines();
+const FORM_TEXT = lines();
+const SEAT = { backend_commit: "a".repeat(40), verify: { code: 0, detail: "decisions 200000 (floor 200000), differences 0, admitted true" } };
 const CONFIG = { generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
 const facts = (over: Partial<Facts> = {}): Facts => ({
   git: { branch: "main", clean: true, head: "f".repeat(40), subjects: PLAN.slices.map((s) => `feat: slice ${s.id} (#${s.pr})`), showdown_gitlink: PIN, ninjask_gitlink: NINJASK, seat_backend_is_ancestor: true },
   pinned: { showdown: PIN, ninjask: NINJASK },
   module_build: { fork_commit: NINJASK, fork_clean: true }, wave_extension: true,
-  battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat_record: seat(),
+  battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat: SEAT,
   guard: { code: 0, detail: "idle: every condition holds" }, l1_pid: 4242, l1_alive: false, game_processes: 0, mem_available_kib: 20 * 1024 * 1024, other_runs: [],
   run_config: CONFIG, audit_mode: undefined, ...over,
 });
@@ -104,33 +85,30 @@ describe("checkPreconditions", () => {
     expect(failed({ module_build: null })).toEqual(["module build"]);
     expect(failed({ module_build: { fork_commit: "9".repeat(40), fork_clean: true } })).toEqual(["module build"]);
     expect(failed({ module_build: { fork_commit: NINJASK, fork_clean: false } })).toEqual(["module build"]);
-    // every artifact names the old pin while the checkout moved to a new one: the ledgers, the seat and the pins check all refuse
-    const moved = failed({ pinned: { showdown: PIN, ninjask: "9".repeat(40) }, git: { ...facts().git, ninjask_gitlink: "9".repeat(40) } });
-    expect(moved).toEqual(expect.arrayContaining(["battle ledger", "probe ledger", "damage-aware admission"]));
-    expect(failed({ pinned: { showdown: "8".repeat(40), ninjask: NINJASK }, git: { ...facts().git, showdown_gitlink: "8".repeat(40) } })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger", "damage-aware admission"]));
+    // every artifact names the old pin while the checkout moved to a new one: the ledgers' checks refuse
+    expect(failed({ pinned: { showdown: PIN, ninjask: "9".repeat(40) }, git: { ...facts().git, ninjask_gitlink: "9".repeat(40) }, module_build: null })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger"]));
+    expect(failed({ pinned: { showdown: "8".repeat(40), ninjask: NINJASK }, git: { ...facts().git, showdown_gitlink: "8".repeat(40) } })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger"]));
   });
-  it("refuses a missing, provisional, foreign or doctored battle ledger", () => {
+  it("refuses a missing, provisional, foreign or mismatched battle ledger", () => {
     expect(failed({ battle_form: null })).toEqual(["battle ledger"]);
     expect(failed({ battle_ledger: null })).toEqual(["battle ledger"]);
-    expect(failed({ battle_form: routingFormLines(routingForm(battle(NINJASK, "provisional"))), battle_ledger: admissionLines(battle(NINJASK, "provisional")) })).toEqual(["battle ledger"]);
-    const other = battle("c".repeat(40));
-    expect(checkPreconditions(PLAN, facts({ battle_form: routingFormLines(routingForm(other)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/fork commit cccccccc/);
-    // the full ledger is of the pins but is not the one the form names (a form from another tally)
-    const mismatched = routingFormLines(routingForm(battle(NINJASK, "full", [{ count: 5, entities: ["move:r"] }])));
-    expect(failed({ battle_form: mismatched })).toEqual(["battle ledger"]);
-    expect(failed({ battle_ledger: LEDGER_TEXT.replace('"admitted":true', '"admitted":false') })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: lines({ tier: "provisional" }), battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
+    expect(checkPreconditions(PLAN, facts({ battle_form: lines({}, "c".repeat(40)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/not of the pinned/);
+    expect(failed({ battle_ledger: lines({}, "c".repeat(40)) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: lines({ showdown_commit: "8".repeat(40) }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: lines({ corpora: [{ id: "other" }] }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: "not json\n" })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: "[]" })).toEqual(["battle ledger"]);
   });
   it("refuses a missing or foreign probe ledger", () => {
-    expect(failed({ probe_ledger: null })).toEqual(["probe ledger", "damage-aware admission"]);
-    expect(failed({ probe_ledger: `${PROBE}x` })).toEqual(["probe ledger", "damage-aware admission"]);
+    expect(failed({ probe_ledger: null })).toEqual(["probe ledger"]);
+    expect(failed({ probe_ledger: lines({}, "9".repeat(40)) })).toEqual(["probe ledger"]);
   });
-  it("refuses a damage-aware admission that is missing, smoke-sized, differing, at other pins or outside this history", () => {
-    expect(failed({ seat_record: null })).toEqual(["damage-aware admission"]);
-    expect(failed({ seat_record: "{}\n" })).toEqual(["damage-aware admission"]);
-    expect(failed({ seat_record: "not json\n" })).toEqual(["damage-aware admission"]);
-    expect(failed({ seat_record: seat({ decisions: 200, min_decisions: 200, admitted: false }) })).toEqual(["damage-aware admission"]);
-    expect(failed({ seat_record: seat({ choice_differences: 1, admitted: false }) })).toEqual(["damage-aware admission"]);
-    expect(failed({ seat_record: seat({ backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: SEAT_BACKEND, probe_commit: "9".repeat(40) } }) })).toEqual(["damage-aware admission"]);
+  it("refuses a damage-aware admission that is missing, refused by the admission tool, or outside this history", () => {
+    expect(failed({ seat: { backend_commit: null, verify: null } })).toEqual(["damage-aware admission"]);
+    const refused = checkPreconditions(PLAN, facts({ seat: { backend_commit: SEAT.backend_commit, verify: { code: 1, detail: "decisions 200, admitted false" } } })).find((c) => c.name === "damage-aware admission");
+    expect(refused).toMatchObject({ ok: false, detail: expect.stringContaining("decisions 200, admitted false") });
     expect(failed({ git: { ...facts().git, seat_backend_is_ancestor: false } })).toEqual(["damage-aware admission"]);
     expect(failed({ git: { ...facts().git, seat_backend_is_ancestor: null } })).toEqual(["damage-aware admission"]);
   });

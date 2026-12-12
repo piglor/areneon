@@ -2,12 +2,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admissionLines, buildLedger, freshSeed, routingForm, routingFormLines, sha256Jcs, type Json } from "@areneon/differential";
-import { createHash } from "node:crypto";
 import { PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { FRESH, PIN, tallyOf } from "../../../differential/test/support.ts";
-import { ADMISSION_FLOOR, NATIVE_SEAT_FORMAT, seatFresh } from "../../src/differential-native-seat.ts";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import { readFileSync } from "node:fs";
@@ -29,65 +25,53 @@ function fakeProc(processes: { pid: number; comm: string; cmd: string[]; state?:
   return new Proc(root);
 }
 
-const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
 const PROBE_PATH = join(repo, "config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl");
 const PROBE = readFileSync(PROBE_PATH, "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
-const backendOf = { kind: "battle-native", backend_format: 1, backend_commit: probeHeader.backend.backend_commit };
-const LEDGER = buildLedger({ level: "battle-step", backend: backendOf, showdown_commit: PIN, tier: "full", audits: AUDITS, tallies: [tallyOf({ ...FRESH, seed: freshSeed(backendOf), battles: 200_000, actor_mix: [`policy:${"a".repeat(64)}`, "uniform-all"] }, [{ count: 22, entities: ["move:p", "move:q"], reads: ["move:p"] }, { count: 60, entities: ["move:p"] }, { count: 60, entities: ["move:q"] }])] });
+const ledgerLines = `${JSON.stringify({ header: { admission_hash: "a".repeat(64), backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" } })}\n`;
 
 /** The files of a window at the real pins; the checkout says the pins the constants say. */
-function files(): { dir: string; config: string; ledger: string; form: string; seat: string; build: string } {
+function files(): { dir: string; config: string; ledger: string; form: string; seat: string; build: string; ext: string } {
   const dir = mkdtempSync(join(tmpdir(), "mc-window-"));
-  const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
-  const backend = "a".repeat(40);
-  const record = {
-    schema_version: 1, kind: "native-seat-admission", rule: "admission/1", policy_id: "damage-aware@v3",
-    backend: { kind: "native-damage-aware", backend_format: NATIVE_SEAT_FORMAT, backend_commit: backend, probe_commit: probeHeader.backend.backend_commit },
-    ledger_sha256: sha(PROBE), showdown_commit: probeHeader.showdown_commit, fresh: seatFresh(backend, "c".repeat(64)), games: 10, decisions: ADMISSION_FLOOR, scored_decisions: 5,
-    choice_differences: 0, count_differences: 0, query_sequence_differences: 0, structure_differences: 0, examples: [], queries: { compared: 5, abstained: 1, differing: 0, differing_key_hashes: [] },
-    routing: { native: 5, unadmitted: 2, abstained: { "move:x": 1 } }, shadow: { rate_ppm: 10_000, sampled: 3, equal: 3, differences: 0, reference_errors: 0 }, min_decisions: ADMISSION_FLOOR, admitted: true,
-  };
-  writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record, record_hash: sha256Jcs(record as unknown as Json) })}\n`);
-  writeFileSync(join(dir, "ledger.jsonl"), admissionLines(LEDGER));
-  writeFileSync(join(dir, "form.jsonl"), routingFormLines(routingForm(LEDGER)));
+  writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record: { backend: { backend_commit: "a".repeat(40) } }, record_hash: "0".repeat(64) })}\n`);
+  writeFileSync(join(dir, "ledger.jsonl"), ledgerLines);
+  writeFileSync(join(dir, "form.jsonl"), ledgerLines);
   writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
-  mkdirSync(join(dir, "ninjask"));
-  mkdirSync(join(dir, "loop-py"));
-  writeFileSync(join(dir, "loop-py", "areneon_loop_py.abi3.so"), "");
-  writeFileSync(join(dir, "ninjask", "build.json"), JSON.stringify({ fork_commit: probeHeader.backend.backend_commit, fork_clean: true }));
-  return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "ninjask") };
+  mkdirSync(join(dir, "module"));
+  mkdirSync(join(dir, "ext"));
+  writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
+  writeFileSync(join(dir, "module", "build.json"), JSON.stringify({ fork_commit: probeHeader.backend.backend_commit, fork_clean: true }));
+  return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
 }
 
-interface Script { guard?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
+interface Script { guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
 function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = {}): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
   const errors: string[] = [];
   return {
     lines, errors, repoRoot: repo, env, proc, out: (l) => lines.push(l), err: (l) => errors.push(l),
     run: (command, args) => {
-      if (command !== "git") return { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
+      if (command !== "git") return args.includes("verify") ? { code: script.verify ?? 0, stdout: "decisions 200000 (floor 200000), differences 0, admitted true\n" } : { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
       const rest = args.slice(2);
       const key = rest.join(" ");
       if (key === "rev-parse HEAD") return { code: 0, stdout: `${"f".repeat(40)}\n` };
       if (key === "rev-parse --abbrev-ref HEAD") return { code: 0, stdout: `${script.branch ?? "main"}\n` };
       if (key === "status --porcelain") return { code: 0, stdout: script.dirty === true ? " M x\n" : "" };
       if (rest[0] === "log") return { code: 0, stdout: `${(script.subjects ?? plan.slices.map((s) => `feat: slice (#${s.pr})`)).join("\n")}\n` };
-      if (key === "rev-parse HEAD:vendor/pokemon-showdown") return { code: 0, stdout: `${PINNED_SHOWDOWN_COMMIT}\n` };
-      if (key === "rev-parse HEAD:vendor/ninjask") return { code: 0, stdout: `${PINNED_NINJASK_COMMIT}\n` };
+      if (key === "ls-tree HEAD:vendor") return { code: 0, stdout: `160000 commit ${PINNED_NINJASK_COMMIT}\tninjask\n160000 commit ${PINNED_SHOWDOWN_COMMIT}\tpokemon-showdown\n` };
       if (rest[0] === "merge-base") return { code: script.ancestor ?? 0, stdout: "" };
       throw new Error(`unscripted ${key}`);
     },
   };
 }
 const args = (f: ReturnType<typeof files>, extra: string[] = []): string[] => [
-  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--ninjask-root", f.build, "--loop-py-root", join(f.dir, "loop-py"), "--l1-pid", "424242", ...extra,
+  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", ...extra,
 ];
 
 describe("mc-window preconditions", () => {
   it("passes on a coherent window at the repository's pins and prints the journal line", () => {
     // the toy ledger is at PIN and the probe ledger's commit, which are the repository's pins today
-    expect(PIN).toBe(PINNED_SHOWDOWN_COMMIT);
+    expect(probeHeader.showdown_commit).toBe(PINNED_SHOWDOWN_COMMIT);
     expect(probeHeader.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
     const f = files();
     const fake = io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:25" });
@@ -118,7 +102,7 @@ describe("mc-window preconditions", () => {
     expect(runMcWindowCli(args({ ...f, build: join(f.dir, "nowhere"), config: join(f.dir, "none.json"), seat: join(f.dir, "none") }), bare)).toBe(1);
     expect((JSON.parse(bare.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["module build", "damage-aware admission", "run config"]);
     const noExt = io(fakeProc([]));
-    expect(runMcWindowCli(args(f, ["--loop-py-root", join(f.dir, "none")]), noExt)).toBe(1);
+    expect(runMcWindowCli(args(f, ["--wave-extension-dir", join(f.dir, "none")]), noExt)).toBe(1);
     expect((JSON.parse(noExt.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["wave extension"]);
   });
   it("reads a seat record that is not JSON as no admission, and treats a detached HEAD as no branch", () => {
@@ -127,6 +111,12 @@ describe("mc-window preconditions", () => {
     const fake = io(fakeProc([]), { branch: "HEAD" });
     expect(runMcWindowCli(args(f), fake)).toBe(1);
     expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["branch", "damage-aware admission"]);
+  });
+  it("fails the admission when the admission tool refuses the record", () => {
+    const f = files();
+    const fake = io(fakeProc([]), { verify: 1 });
+    expect(runMcWindowCli(args(f), fake)).toBe(1);
+    expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["damage-aware admission"]);
   });
   it("is a usage error without a required flag, with an unknown flag or command", () => {
     const f = files();

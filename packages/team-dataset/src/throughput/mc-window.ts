@@ -6,10 +6,9 @@
 //                   arm to the Showdown baseline against the ADR-031 floor and target (`evaluateWindow`).
 //
 // The floor, the target, the slice list and the window's shape are reviewed data (`config/throughput/mc-window.json`, read by `readWindowPlan`),
-// not constants here. Nothing in this file measures anything or touches the arms.
-import { admissionHash, AdmissionError, checkRoutingForm, readAdmissionLines, readRoutingForm } from "@areneon/differential";
+// not constants here. Nothing in this file measures anything or touches the arms, and it imports no backend or ledger reader: the ledgers' headers
+// are read as plain JSON, and the damage-aware record is verified by the admission tool's own `verify` command (its exit code is a fact given here).
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
-import { readSeatAdmission } from "../differential-native-seat.ts";
 import { medianInt } from "./summary.ts";
 
 export class WindowPlanError extends Error {
@@ -65,14 +64,15 @@ export interface Check {
 export interface Facts {
   git: { branch: string | null; clean: boolean; head: string; subjects: readonly string[]; showdown_gitlink: string; ninjask_gitlink: string; seat_backend_is_ancestor: boolean | null };
   pinned: { showdown: string; ninjask: string };
-  /** `.tmp/ninjask/build.json` of the module the window uses. */
+  /** `build.json` of the native module the window uses. */
   module_build: { fork_commit: string; fork_clean: boolean } | null;
   /** The wave host's Python extension (`make native-loop-py`) is built where the window reads it. */
   wave_extension: boolean;
   battle_form: string | null;
   battle_ledger: string | null;
   probe_ledger: string | null;
-  seat_record: string | null;
+  /** The damage-aware seat's admission record: its backend commit, and the exit code and last line of the admission tool's `verify` over it. */
+  seat: { backend_commit: string | null; verify: { code: number; detail: string } | null };
   /** The exit code of `throughput-bench.ts guard` (0: every condition holds) and its last output line. */
   guard: { code: number; detail: string };
   l1_pid: number | null;
@@ -102,6 +102,25 @@ export function auditModeOf(value: string | undefined): string {
   const mode = value === undefined || value === "" ? "full" : value;
   if (mode === "full" || /^sampled:[1-9][0-9]{0,8}$/.test(mode)) return mode;
   throw new Error(`the audit mode is full or sampled:<stride>, never off`);
+}
+
+interface LedgerHeader {
+  backend?: { backend_commit?: unknown };
+  showdown_commit?: unknown;
+  tier?: unknown;
+  corpora?: unknown;
+  admission_hash?: unknown;
+}
+
+/** The header line of a ledger or routing form (JSON lines), as plain data. */
+function headerOf(text: string, what: string): LedgerHeader {
+  try {
+    const first = JSON.parse(text.slice(0, text.indexOf("\n") < 0 ? undefined : text.indexOf("\n"))) as { header?: LedgerHeader };
+    if (isObject(first.header)) return first.header;
+  } catch {
+    // falls through to the refusal
+  }
+  throw new Error(`${what} does not start with a header line`);
 }
 
 const GIB_KIB = 1024 * 1024;
@@ -135,14 +154,14 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
     facts.battle_form === null
       ? fail("battle ledger", "the battle routing form is missing")
       : attempt("battle ledger", "", () => {
-          const form = readRoutingForm(facts.battle_form as string, { showdown_commit: showdown });
-          if (form.backend.backend_commit !== ninjask) throw new AdmissionError(`the routing form is of fork commit ${form.backend.backend_commit.slice(0, 8)}, not ${ninjask.slice(0, 8)}`);
-          if (form.tier !== "full") throw new AdmissionError("the routing form is not of the full tier");
-          if (facts.battle_ledger === null) throw new AdmissionError("the full battle ledger is missing (fetch it with native-campaign-ledger-asset.ts)");
-          const ledger = readAdmissionLines(facts.battle_ledger, { showdown_commit: showdown });
-          if (ledger.backend.backend_commit !== ninjask) throw new AdmissionError("the full ledger is of another fork commit");
-          checkRoutingForm(form, ledger);
-          return `full-tier ledger ${admissionHash(ledger).slice(0, 8)} for the pins, held to its routing form`;
+          const form = headerOf(facts.battle_form as string, "the routing form");
+          if (form.backend?.backend_commit !== ninjask || form.showdown_commit !== showdown) throw new Error("the routing form is not of the pinned fork and Showdown commits");
+          if (form.tier !== "full") throw new Error("the routing form is not of the full tier");
+          if (facts.battle_ledger === null) throw new Error("the full battle ledger is missing (fetch it with the ledger asset tool, which holds its hash)");
+          const ledger = headerOf(facts.battle_ledger, "the full ledger");
+          if (ledger.backend?.backend_commit !== ninjask || ledger.showdown_commit !== showdown || ledger.tier !== "full") throw new Error("the full ledger is not of the pinned commits and the full tier");
+          if (JSON.stringify(ledger.corpora) !== JSON.stringify(form.corpora)) throw new Error("the full ledger's corpora are not the routing form's");
+          return `full-tier battle ledger for the pins (form ${String(form.admission_hash).slice(0, 8)}); the fetch holds its hash`;
         }),
   );
 
@@ -150,24 +169,21 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
     facts.probe_ledger === null
       ? fail("probe ledger", "the native probe ledger is missing")
       : attempt("probe ledger", "", () => {
-          const ledger = readAdmissionLines(facts.probe_ledger as string, { showdown_commit: showdown });
-          if (ledger.backend.backend_commit !== ninjask) throw new AdmissionError(`the probe ledger is of fork commit ${ledger.backend.backend_commit.slice(0, 8)}, not ${ninjask.slice(0, 8)}`);
-          return `probe ledger ${admissionHash(ledger).slice(0, 8)} for the pins`;
+          const ledger = headerOf(facts.probe_ledger as string, "the probe ledger");
+          if (ledger.backend?.backend_commit !== ninjask || ledger.showdown_commit !== showdown) throw new Error("the probe ledger is not of the pinned fork and Showdown commits");
+          return "probe ledger for the pins";
         }),
   );
 
+  const { seat } = facts;
   checks.push(
-    facts.seat_record === null || facts.probe_ledger === null
-      ? fail("damage-aware admission", "the damage-aware seat's admission record is missing (the window waits for the 200,000-decision admission at the new pin)")
-      : attempt("damage-aware admission", "", () => {
-          const wrapped = JSON.parse((facts.seat_record as string).split("\n")[0] as string) as { record?: { backend?: { backend_commit?: unknown } } };
-          const backend = wrapped.record?.backend?.backend_commit;
-          if (typeof backend !== "string") throw new AdmissionError("the admission record names no backend commit");
-          const record = readSeatAdmission(facts.seat_record as string, { backend_commit: backend, probe_commit: ninjask, showdown_commit: showdown, ledger: facts.probe_ledger as string });
-          if (!record.admitted) throw new AdmissionError(`the record is not an admission (${record.decisions} decisions, floor 200,000, or a difference)`);
-          if (git.seat_backend_is_ancestor !== true) throw new AdmissionError("the admitted seat's commit is not in this checkout's history");
-          return `damage-aware@v3 admitted over ${record.decisions} decisions at the pins, probe ledger bound`;
-        }),
+    seat.backend_commit === null || seat.verify === null
+      ? fail("damage-aware admission", "the damage-aware seat's admission record is missing or unreadable (the window waits for the 200,000-decision admission at the new pin)")
+      : seat.verify.code !== 0
+        ? fail("damage-aware admission", `the admission tool refuses the record at these pins: ${seat.verify.detail}`)
+        : git.seat_backend_is_ancestor !== true
+          ? fail("damage-aware admission", "the admitted seat's commit is not in this checkout's history")
+          : pass("damage-aware admission", `damage-aware@v3 admitted at the pins: ${seat.verify.detail}`),
   );
 
   checks.push(facts.guard.code === 0 ? pass("idle guard", facts.guard.detail) : fail("idle guard", `throughput-bench guard exited ${facts.guard.code}: ${facts.guard.detail}`));
