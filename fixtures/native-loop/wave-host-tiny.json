@@ -1,0 +1,21 @@
+{
+ "model": {
+  "d_ff": 32,
+  "d_model": 16,
+  "encoder": {
+   "condition_buckets": 4,
+   "max_moves": 4,
+   "max_picks": 4,
+   "max_team": 6,
+   "stat_scale": 500.0,
+   "turn_scale": 100.0,
+   "volatile_buckets": 4
+  },
+  "n_heads": 2,
+  "n_layers": 1
+ },
+ "seeds": {
+  "init_battle": 6,
+  "init_preview": 5
+ }
+}
