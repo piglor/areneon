@@ -1615,11 +1615,11 @@ The window measures the native wave play against the Showdown baseline on one id
 
 **1. Preconditions.** In this order; each is checked by the gate in step 1.6, which lists every failure and exits 1 (it starts nothing).
 
-1.1 Stop l1 by PID, never by name (no `pgrep -f`, no `pkill -f`). The l1 queue's PID is in `.tmp/l1/queue.pid`; stop the queue and then each training process it left, each by its own PID, and wait until they are gone:
+1.1 Stop l1 by PID, never by name (no `pgrep -f`, no `pkill -f`). The l1 main run's queue PID is in `.tmp/main/queue.pid` (the queue is `.tmp/main/queue-main-300.sh`, l1's single lineage from g200 to g300); stop the queue and then each training process it left, each by its own PID, and wait until they are gone:
 
 ```bash
-cat .tmp/l1/queue.pid                                     # the queue's PID: L1PID
-ps -eo pid,ppid,etime,cmd --sort=start_time | grep -E 'areneon_ml|play-generation|queue-l1'   # read the list; the PIDs of l1's own processes
+cat .tmp/main/queue.pid                                    # the queue's PID: L1PID
+ps -eo pid,ppid,etime,cmd --sort=start_time | grep -E 'areneon_ml|play-generation|queue-main'   # read the list; the PIDs of l1's own processes
 kill -TERM <pid> ...                                       # each, by number; then repeat the ps until none is left
 ```
 
@@ -1704,7 +1704,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out             
 **6. Afterwards.** Restart l1 (it resumes from its last committed generation; the queue is the owner's local script):
 
 ```bash
-cd <the main checkout> && setsid nohup bash .tmp/l1/queue-l1.sh > .tmp/l1/queue.out 2>&1 &   # then check .tmp/exp-status.log for "l1 ..." lines
+cd <the main checkout> && setsid nohup bash .tmp/main/queue-main-300.sh > .tmp/main/queue-300.out 2>&1 &   # then check .tmp/exp-status.log; the queue resumes from its last committed chunk
 ```
 
 Journal on #1539, as one note: the `preconditions` output, the `verdict` text, `summarise` and `profile`, the machine state (`uptime`, `/proc/meminfo`, `nvidia-smi`), the commit and both pins, the ledger and admission hashes, the audit mode, the config's file SHA-256 and `run_config_hash`, the thread and process counts, and any void windows with their reasons. The raw records stay under `.tmp/mc/out` (local; weights, runs and logs are never published).

@@ -44,7 +44,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
 }
 
-interface Script { guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
+interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
 function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = {}): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
   const errors: string[] = [];
@@ -58,7 +58,7 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
       if (key === "rev-parse --abbrev-ref HEAD") return { code: 0, stdout: `${script.branch ?? "main"}\n` };
       if (key === "status --porcelain") return { code: 0, stdout: script.dirty === true ? " M x\n" : "" };
       if (rest[0] === "log") return { code: 0, stdout: `${(script.subjects ?? plan.slices.map((s) => `feat: slice (#${s.pr})`)).join("\n")}\n` };
-      if (key === "ls-tree HEAD:vendor") return { code: 0, stdout: `160000 commit ${PINNED_NINJASK_COMMIT}\tninjask\n160000 commit ${PINNED_SHOWDOWN_COMMIT}\tpokemon-showdown\n` };
+      if (key === "ls-tree HEAD:vendor") return { code: 0, stdout: script.tree ?? `160000 commit ${PINNED_NINJASK_COMMIT}\tninjask\n160000 commit ${PINNED_SHOWDOWN_COMMIT}\tpokemon-showdown\n` };
       if (rest[0] === "merge-base") return { code: script.ancestor ?? 0, stdout: "" };
       throw new Error(`unscripted ${key}`);
     },
@@ -111,6 +111,12 @@ describe("mc-window preconditions", () => {
     const fake = io(fakeProc([]), { branch: "HEAD" });
     expect(runMcWindowCli(args(f), fake)).toBe(1);
     expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["branch", "damage-aware admission"]);
+  });
+  it("reads no pin from a checkout without the submodules, and a missing seat record or ledger as absent", () => {
+    const f = files();
+    const bare = io(fakeProc([]), { tree: "100644 blob abc\tREADME\n" });
+    expect(runMcWindowCli(args(f, ["--seat-admission", join(f.dir, "none"), "--battle-ledger", join(f.dir, "none")]), bare)).toBe(1);
+    expect((JSON.parse(bare.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["pins", "battle ledger", "damage-aware admission"]);
   });
   it("fails the admission when the admission tool refuses the record", () => {
     const f = files();

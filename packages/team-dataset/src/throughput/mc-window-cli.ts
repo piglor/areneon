@@ -49,10 +49,10 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
   const out = (...args: string[]): string => git(...args).stdout.trim();
   const proc = io.proc ?? new Proc();
   const exclude = ownLineage(proc);
-  const pidText = values["l1-pid"];
-  const l1Pid = typeof pidText === "string" && /^[1-9][0-9]{0,8}$/.test(pidText) ? Number(pidText) : null;
+  const pidText = values["l1-pid"] as string;
+  const l1Pid = /^[1-9][0-9]{0,8}$/.test(pidText) ? Number(pidText) : null;
   const l1Stat = l1Pid === null ? null : proc.stat(l1Pid);
-  const seatRecord = typeof values["seat-admission"] === "string" ? textOf(path("seat-admission")) : null;
+  const seatRecord = textOf(path("seat-admission"));
   const seatBackend = ((): string | null => {
     try {
       const backend = (JSON.parse((seatRecord ?? "").split("\n")[0] as string) as { record?: { backend?: { backend_commit?: unknown } } }).record?.backend?.backend_commit;
@@ -93,7 +93,7 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
     module_build: build,
     wave_extension: existsSync(path("wave-extension-dir")) && readdirSync(path("wave-extension-dir")).some((name) => name.endsWith(".abi3.so")),
     battle_form: textOf(path("battle-form")),
-    battle_ledger: typeof values["battle-ledger"] === "string" ? textOf(path("battle-ledger")) : null,
+    battle_ledger: textOf(path("battle-ledger")),
     probe_ledger: textOf(path("probe-ledger")),
     seat: { backend_commit: seatBackend, verify: verified === null ? null : { code: verified.code, detail: (verified.stdout.trim().split("\n").at(-1) ?? "").slice(0, 300) } },
     guard: { code: guard.code, detail: (guard.stdout.trim().split("\n").at(-1) ?? "").slice(0, 300) },
