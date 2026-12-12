@@ -13,16 +13,20 @@ seats play under exactly that id. Nothing under the run directory is written. Pr
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from areneon_contracts.contracts import jcs
 
+from areneon_ml.checkpoint.rebind import RebindError, old_versions
 from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
+from areneon_ml.model.encoder import encoder_version
+from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import sheet_set
 from areneon_ml.progress.run import ProgressError, _source
 
@@ -31,7 +35,31 @@ class PairIdentityError(ValueError):
     """The pair cannot be named: the run, the generation or a record is not a public pair's."""
 
 
-def pair_identity(run_dir: Path, generation: int, member: str | None) -> dict[str, Any]:
+def _encoder_version_at(stored: str, config: Any, engine_data: Path) -> str:
+    """The encoder version the worker states for a pair whose records name ``stored``.
+
+    The checkpoint of an older cut is read at this one only through an approved encoder rebind
+    (``checkpoint.rebind``), and then the worker's scorer states the current version, so the
+    campaign expects that one. A stored version that is neither the current nor one the approved
+    records rebind is refused (#1636)."""
+    game = GameData.from_table(json.loads(engine_data.read_text(encoding="utf-8")))
+    current = encoder_version(game, config.model.encoder)
+    if stored == current:
+        return current
+    try:
+        rebound = stored in old_versions(game, config.model.encoder)
+    except RebindError as error:
+        raise PairIdentityError(f"the encoder rebind does not hold: {error}") from error
+    if not rebound:
+        raise PairIdentityError(
+            "the pair's encoder version is neither this cut's nor a rebound one"
+        )
+    return current
+
+
+def pair_identity(
+    run_dir: Path, generation: int, member: str | None, engine_data: Path | None = None
+) -> dict[str, Any]:
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
     if sheet_set(config.model.encoder.options) is not None:
@@ -56,7 +84,11 @@ def pair_identity(run_dir: Path, generation: int, member: str | None) -> dict[st
         "generation": generation,
         "member": source.member,
         "checkpoints": {"preview": source.preview, "battle": source.battle},
-        "encoder_version": battle.encoder_version,
+        "encoder_version": (
+            battle.encoder_version
+            if engine_data is None
+            else _encoder_version_at(battle.encoder_version, config, engine_data)
+        ),
         "features_hash": features_hash(config),
         "play": None if play is None else {"temperature_ppm": play},
         "policy_id": policy_id(
@@ -75,10 +107,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--generation", type=int, required=True)
     parser.add_argument("--member", default=None)
+    parser.add_argument(
+        "--engine-data",
+        type=Path,
+        default=None,
+        help="state the encoder version the worker will state at this cut's engine data",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         sys.stdout.write(
-            jcs(pair_identity(args.run_dir, args.generation, args.member)).decode() + "\n"
+            jcs(
+                pair_identity(args.run_dir, args.generation, args.member, args.engine_data)
+            ).decode()
+            + "\n"
         )
     except (PairIdentityError, layout.RunDirError, OSError, ValueError) as error:
         sys.stderr.write(f"pair-identity: {error}\n")

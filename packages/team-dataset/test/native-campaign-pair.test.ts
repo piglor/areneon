@@ -7,13 +7,14 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { actorRule, engineDataHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ALLOWED_DIFFERING_FIELDS, actorRule, computedFeatureSetup, engineDataHash, featureSetIdentity, unchangedHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity, readPairIdentityFile } from "../src/native-campaign-pair.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
+import { approveForTest } from "../src/feature-set-rebind-verify.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -316,9 +317,57 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(walk(run)).toEqual(before);
   }, 300_000);
 
+  it("starts a pair named for the old pin's feature set only through an approved rebind record, and plays with rows labelled as the run names them", async () => {
+    // The l1 lineage's case (#1636): the config names the old pin's hash of probe-outcome/1; this checkout computes another.
+    const OLD = "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512";
+    const run = join(tmp(), "run");
+    mkdirSync(run);
+    const raw = JSON.parse(readFileSync(join(FIXTURE_RUN, "run-config.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    const options = { candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: OLD } };
+    writeFileSync(join(run, "run-config.json"), JSON.stringify({ ...raw, model: { ...raw.model, encoder: { ...raw.model.encoder, options } } }));
+    const computed = computedFeatureSetup(engine, readTrainingRunConfig(JSON.parse(readFileSync(join(run, "run-config.json"), "utf8"))));
+    const found = (computed as NonNullable<typeof computed>).found;
+    const fields = [...ALLOWED_DIFFERING_FIELDS];
+    const side = (commit: string, hash: string) => ({ showdown_commit: commit, engine_data_hash: "1".repeat(64), feature_set_hash: hash });
+    const record = {
+      schema_version: 1,
+      format_id: FORMAT,
+      feature_set: "probe-outcome/1",
+      old: side("1".repeat(40), OLD),
+      new: side(engine.commit, found),
+      identity: { differing_fields: fields, unchanged_hash: unchangedHash(featureSetIdentity(engine, (computed as NonNullable<typeof computed>).configs, "probe-outcome/1"), fields) },
+      verification: { corpus: [{ id: "random", decisions: 4, differing: 0 }], corpus_digest: "c".repeat(64), decisions: 4, differing: 0, differing_share_ppm: 0, differences: [], differences_digest: "d".repeat(64), negative_control: { tampered: 3, tampered_caught: 3 } },
+    };
+    const dirOf = (r: object): string => {
+      const dir = tmp();
+      writeFileSync(join(dir, `feature-set-rebind-${OLD.slice(0, 12)}-${found.slice(0, 12)}.json`), JSON.stringify(r));
+      return dir;
+    };
+    const approved = dirOf(approveForTest(record));
+    const identity: PairIdentity = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: "m0", checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: OLD, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample" };
+    const statement = { feature_set: "probe-outcome/1", feature_set_hash: OLD };
+    const python = wrapper({ feature_set: statement });
+    // Refused with no record, with an unapproved one and with one for other content.
+    await expect(pairWorker(engine, run, python, undefined, identity, tmp())).rejects.toThrow(/which this checkout computes as/);
+    await expect(pairWorker(engine, run, python, undefined, identity, dirOf(record))).rejects.toThrow(/carries no approval/);
+    await expect(pairWorker(engine, run, python, undefined, identity, dirOf({ ...approveForTest(record), format_id: "other" }))).rejects.toThrow(/approval names other content/);
+    // Accepted through the approved one: the worker states the old hash, the battle is played, and the run is not written.
+    const before = walk(run);
+    const worker = await pairWorker(engine, run, python, undefined, identity, approved);
+    try {
+      await worker.beginGame();
+      const trace = await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES, worker.actors(pool.known_synthetic)));
+      expect(trace.battle_id).toBe("fresh/pair/3");
+      expect(trace.steps.length).toBeGreaterThan(2);
+    } finally {
+      await worker.close();
+    }
+    expect(walk(run)).toEqual(before);
+  }, 300_000);
+
   it("re-records an unplayable pair-mix claim through the pair worker, and starts the worker only when such a claim exists", async () => {
     const fork = fakeFork();
-    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}));
+    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}), DATA_FILE);
     const good = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const broken = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version, engine_hash: "0".repeat(64) });
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
@@ -346,7 +395,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
 
   it("runs a shard and a ledger of a corpus with the pair mix: the pair's battles are played by the worker, the source carries the mix, the ledger checks it", async () => {
     const fork = fakeFork();
-    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}));
+    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}), DATA_FILE);
     const py = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const d = tmp();
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];

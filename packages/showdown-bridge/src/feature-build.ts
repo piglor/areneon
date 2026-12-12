@@ -25,6 +25,12 @@ export const isFeatureSetId = (name: string): name is FeatureSetId => name === F
 /** `feature_set_hash` of the set the configs name. */
 export const configuredSetHash = (engine: Engine, configs: FeatureConfigs): string => featureSetHash(featureSetIdentity(engine, configs, featureSetOf(configs)));
 
+/** The rows of a run under a rebind carry the hash the run names (`FeatureConfigs.rebound`); every other run's rows are returned as built. */
+function relabelled<T extends AnyCandidateFeatures>(configs: Pick<FeatureConfigs, "rebound">, features: T): T {
+  const { rebound } = configs;
+  return rebound !== undefined && features.feature_set_hash === rebound.from ? { ...features, feature_set_hash: rebound.to } : features;
+}
+
 /** The features of one decision under `set` (default: the configs' own). Throws `FeatureBuildError` as the builders do. */
 export function buildFeatures(
   engine: Engine,
@@ -34,6 +40,18 @@ export function buildFeatures(
   candidates: readonly Pick<Candidate, "choice" | "pending">[],
   memo: FeatureMemo,
   set: FeatureSetId = featureSetOf(configs),
+): AnyCandidateFeatures {
+  return relabelled(configs, buildUnlabelled(engine, configs, channel, team, candidates, memo, set));
+}
+
+function buildUnlabelled(
+  engine: Engine,
+  configs: FeatureConfigs,
+  channel: PlayerChannel,
+  team: readonly Readonly<PokemonSet>[],
+  candidates: readonly Pick<Candidate, "choice" | "pending">[],
+  memo: FeatureMemo,
+  set: FeatureSetId,
 ): AnyCandidateFeatures {
   if (set === "probe-damage/2") return candidateFeatures2(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_3) return candidateFeatures3(engine, configs, channel, team, candidates, memo);
@@ -55,6 +73,18 @@ export function* buildFeaturesG(
   candidates: readonly Pick<Candidate, "choice" | "pending">[],
   memo: FeatureMemo,
   set: FeatureSetId = featureSetOf(configs),
+): Gen<AnyCandidateFeatures> {
+  return relabelled(configs, yield* buildUnlabelledG(engine, configs, channel, team, candidates, memo, set));
+}
+
+function* buildUnlabelledG(
+  engine: Engine,
+  configs: FeatureConfigs,
+  channel: PlayerChannel,
+  team: readonly Readonly<PokemonSet>[],
+  candidates: readonly Pick<Candidate, "choice" | "pending">[],
+  memo: FeatureMemo,
+  set: FeatureSetId,
 ): Gen<AnyCandidateFeatures> {
   if (set === "probe-damage/2") return yield* candidateFeatures2G(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_3) return yield* candidateFeatures3G(engine, configs, channel, team, candidates, memo);

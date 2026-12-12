@@ -15,8 +15,9 @@ import { basename, dirname, join } from "node:path";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { jcs, type Json } from "./canonical-json.ts";
 import { type DamageAwareActor, type DamageAwareOptions, damageAwareActor } from "./damage-aware-actor.ts";
-import { type BeliefFeatureCounts, type BeliefFeatureSetup, createFeatureMemo, BELIEF_THREATS_PER_FOE, type BeliefThreatsSetup, type FeatureConfigs, type FeatureMemo, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
-import { configuredSetHash } from "./feature-build.ts";
+import { featureSetIdentity, type BeliefFeatureCounts, type BeliefFeatureSetup, createFeatureMemo, BELIEF_THREATS_PER_FOE, type BeliefThreatsSetup, type FeatureConfigs, type FeatureMemo, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
+import { configuredSetHash, featureSetOf } from "./feature-build.ts";
+import { approvedFeatureSetRebind, FeatureSetRebindError, REBIND_DIR } from "./feature-set-rebind.ts";
 import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
@@ -185,7 +186,7 @@ export interface FeatureSetup {
  * `probe-damage-belief/1` (ADR-025 slice 5) also needs the belief port of the composition root (`beliefWorlds`; the bridge does
  * not import the opponent model); its world count and belief come from the committed `damage-aware.v2.27c735b6.json` record.
  */
-export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory): FeatureSetup | undefined {
+export function computedFeatureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory): ComputedFeatureSetup | undefined {
   const named = config.model.encoder.options?.candidate_features;
   if (named === undefined) return undefined;
   if (config.format_id !== GOLDEN_FORMAT) throw new GenerationError(`the candidate features have a vocabulary for ${GOLDEN_FORMAT} only, not ${config.format_id}`);
@@ -213,9 +214,37 @@ export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWo
     found = configuredSetHash(engine, configs);
     tried.push(found);
   }
+  return { configs, named, found, tried };
+}
+
+/** What this checkout computes for the set a run config names: its configs, the named hash, the computed one, and every mode's. */
+export interface ComputedFeatureSetup {
+  configs: FeatureConfigs;
+  named: { feature_set: string; feature_set_hash: string };
+  found: string;
+  tried: string[];
+}
+
+/**
+ * The feature set of a run config, held to its hash, or refused (`computedFeatureSetup` is the unchecked read). The hash this checkout
+ * computes must be the one the config names, except through a declared-change rebind of the pin (#1636): an approved record in
+ * `rebindDir` (default config/identity) that names both hashes and binds this checkout's identity. The statement and the rows
+ * (`FeatureConfigs.rebound`) then carry the hash the run names, so its checkpoints, its worker and its stored examples keep one identity.
+ */
+export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory, rebindDir: string = REBIND_DIR): FeatureSetup | undefined {
+  const computed = computedFeatureSetup(engine, config, beliefWorlds, beliefFeatures);
+  if (computed === undefined) return undefined;
+  const { configs, named, found, tried } = computed;
   if (found !== named.feature_set_hash) {
     const others = tried.length > 1 ? `; the other mode computes ${tried.slice(1).join(", ")}` : "";
-    throw new GenerationError(`the run config names the candidate feature set ${named.feature_set} ${named.feature_set_hash}, which this checkout computes as ${tried[0]}${others}`);
+    const refusal = `the run config names the candidate feature set ${named.feature_set} ${named.feature_set_hash}, which this checkout computes as ${tried[0]}${others}`;
+    try {
+      approvedFeatureSetRebind(rebindDir, { feature_set: named.feature_set, named_hash: named.feature_set_hash, found_hash: found, engine_commit: engine.commit, identity: featureSetIdentity(engine, configs, featureSetOf(configs)) });
+    } catch (error) {
+      if (error instanceof FeatureSetRebindError) throw new GenerationError(`${refusal}; ${error.message}`);
+      throw error;
+    }
+    return { configs: { ...configs, rebound: { from: found, to: named.feature_set_hash } }, statement: { feature_set: named.feature_set, feature_set_hash: named.feature_set_hash } };
   }
   return { configs, statement: { feature_set: named.feature_set, feature_set_hash: found } };
 }

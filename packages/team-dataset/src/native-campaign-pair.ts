@@ -53,12 +53,13 @@ const HEX64 = /^[0-9a-f]{64}$/;
  * The pair of a run's committed generation, read by the progress evaluation's own rules in Python (`areneon_ml.loop.pair_identity`):
  * the generation's manifest verified against its files, the run config hash, both checkpoint records synthetic and naming the
  * manifest's checkpoints, a pair that reads no opponent sheet. Nothing under the run directory is written. `python` is the
- * interpreter of the policy worker (an environment with `areneon_ml`).
+ * interpreter of the policy worker (an environment with `areneon_ml`). With `engineData` the identity states the encoder version
+ * the worker will state at that table: a checkpoint of the old cut is played at this one through the approved encoder rebind (#1636).
  */
-export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string): PairIdentity {
+export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string, engineData?: string): PairIdentity {
   let out: string;
   try {
-    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
+    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member]), ...(engineData === undefined ? [] : ["--engine-data", engineData])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
   } catch (error) {
     const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
     throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);

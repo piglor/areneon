@@ -13,10 +13,16 @@ from pathlib import Path
 
 import pytest
 from areneon_contracts.contracts import jcs
+from areneon_ml.checkpoint.rebind import RebindError
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.loop import pair_identity as module
 from areneon_ml.loop.pair_identity import PairIdentityError, main, pair_identity
 from areneon_ml.loop.records import policy_id
+from areneon_ml.model.encoder import encoder_version
+from areneon_ml.model.gamedata import GameData
+
+from tests.ml.helpers import ENGINE_DATA
 
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / "population-run"
 MEMBER_RECORDS = "generations/g000002/members/m0/records"
@@ -199,3 +205,33 @@ def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["generation"] == 2
     assert _snapshot(FIXTURE) == before
+
+
+def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A checkpoint of the old cut is played at this one through an approved rebind: the worker
+    states the current version, and a version no approved record rebinds is refused (#1636)."""
+
+    stored = pair_identity(FIXTURE, 2, "m0")["encoder_version"]
+    game = GameData.from_table(json.loads(ENGINE_DATA.read_text(encoding="utf-8")))
+    config = read_run_config(layout.read_json(FIXTURE / "run-config.json"))
+    current = encoder_version(game, config.model.encoder)
+    assert stored != current
+    # The committed, approved encoder rebind names the fixture pair's old version.
+    assert pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)["encoder_version"] == current
+    monkeypatch.setattr(module, "old_versions", lambda *_a, **_k: set())
+    with pytest.raises(PairIdentityError, match="neither this cut's nor a rebound one"):
+        pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
+    monkeypatch.setattr(module, "old_versions", lambda *_a, **_k: {stored})
+    assert pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)["encoder_version"] == current
+
+    def broken(*_a: object, **_k: object) -> set[str]:
+        raise RebindError("unapproved")
+
+    monkeypatch.setattr(module, "old_versions", broken)
+    with pytest.raises(PairIdentityError, match="rebind does not hold: unapproved"):
+        pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
+    # The same version as the current one needs no record.
+    monkeypatch.setattr(module, "encoder_version", lambda *_a, **_k: stored)
+    assert pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)["encoder_version"] == stored

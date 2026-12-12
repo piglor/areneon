@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "feature_set": "probe-outcome/1",
+  "old": {
+    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "engine_data_hash": "6f3d19f02b0e8464d813f4bbdced99c6f88140099818f5f225776ac43fa5590e",
+    "feature_set_hash": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512"
+  },
+  "new": {
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+    "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+    "feature_set_hash": "c1d5275b76d6447ab4bad3f4d6751d272771e4e86bdc9b602327b01f5119521f"
+  },
+  "identity": {
+    "differing_fields": [
+      "history_facts_format",
+      "history_facts_sha256",
+      "version_manifest.showdown_commit"
+    ],
+    "unchanged_hash": "a1b71219f3515a96f67acf8518a1fc9414fd455f4f5a2d2df83611d4d46d6f85"
+  },
+  "verification": {
+    "corpus": [
+      {
+        "id": "random",
+        "decisions": 1609,
+        "differing": 0
+      },
+      {
+        "id": "search-fidelity",
+        "decisions": 6653,
+        "differing": 0
+      },
+      {
+        "id": "unavailable",
+        "decisions": 78,
+        "differing": 0
+      },
+      {
+        "id": "revival",
+        "decisions": 52,
+        "differing": 0
+      },
+      {
+        "id": "revival-attacked",
+        "decisions": 27,
+        "differing": 0
+      }
+    ],
+    "corpus_digest": "9949dfb6a49325b3a2cc36d1001d953e3147afca29c208b68daea4e5033152c3",
+    "decisions": 8419,
+    "differing": 0,
+    "differing_share_ppm": 0,
+    "differences": [],
+    "differences_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "negative_control": {
+      "tampered": 3,
+      "tampered_caught": 3
+    }
+  }
+}
