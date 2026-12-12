@@ -23,7 +23,12 @@ def query_of(name: str) -> dict[str, Any]:
     full = sample(f"policy-query/valid/{name}.json")
     o = full["observation"]
     return {
-        "observation": {k: o[k] for k in ("kind", "player", "log", "team")},
+        "observation": {
+            "kind": o["kind"],
+            "player": o["player"],
+            "log": o["log"],
+            "team": {"team": o["team"]["team"]},
+        },
         "candidates": full["candidates"][:12],
     }
 
@@ -75,6 +80,21 @@ def test_a_malformed_observation_is_refused_by_rule(change: dict[str, Any]) -> N
         DigestService(encoder()).digest(
             {**clean, "observation": {**clean["observation"], **change}}
         )
+
+
+def test_a_query_of_another_shape_is_refused() -> None:
+    clean = query_of("battle")
+    service = DigestService(encoder())
+    observation = clean["observation"]
+    shapes: list[Any] = [
+        [],
+        {**clean, "observation": []},
+        {**clean, "observation": {**observation, "team": []}},
+        {**clean, "observation": {**observation, "team": {"team": {}}}},
+    ]
+    for bad in shapes:
+        with pytest.raises(DigestRefused):
+            service.digest(bad)
 
 
 def test_a_malformed_candidate_list_is_refused() -> None:

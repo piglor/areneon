@@ -5,8 +5,9 @@
 //
 // The native engine is the Ninjask module the `native-module.yml` artifact provides (`scripts/fetch-native-module.sh`); its interpreter,
 // package and data directories are named by ARENEON_NINJASK_PYTHON, ARENEON_NINJASK_PYTHONPATH and ARENEON_NINJASK_DATA (as the CI job and
-// the campaign set them). The tensor audit's encoder runs in Python and is not wired to this process yet: the audit is off here, and the
-// summary says so (`tensor_audit.mode` "off"), until the batched loop (L5) records the digests the writers recompute.
+// the campaign set them). The tensor audit's encoder runs in Python: on the wave path (the loop records each decision's whole-query digest) the writers recompute
+// it through the digest port (`native-audit-port.ts`, the process of ARENEON_AUDIT_COMMAND), full by default or sampled (ARENEON_NATIVE_AUDIT), and a mismatch voids
+// the attempt. The other native paths record no digest here: their audit stays off, and the summary says so (`tensor_audit.mode` "off").
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ import { nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, t
 import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
+import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
@@ -114,13 +116,13 @@ export function probeStatsLine(route: NativeProbeRoute, rows: RowsShadowTotals =
  * (`native-probe-route.ts`: admitted queries to the native probe, everything else and every abstention to the pinned probe, so the rows are
  * the pinned-only rows), logs the share it answered (`log`, default stderr) and closes the backend, on success and on failure.
  */
-export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => WaveHost; probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
+export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => WaveHost; audit?: () => DigestPort; probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
   if (context.native_wave !== undefined) {
     const refused = nativeWaveRefusals({ config: context.config });
     if (refused.length > 0) throw new NativeRunError(refused.join("; "));
     if (context.native_probe !== undefined) throw new NativeRunError("the native probe router is not served on the wave path: the wave host answers its own rows");
   }
-  if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch, undefined, ports.wave_host);
+  if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch, undefined, ports.wave_host, ports.audit);
   if (ports.probe_batch !== undefined) throw new NativeRunError("the native probe router and a probe_batch of the caller are two answers to one query: give one");
   let text: string;
   try {
@@ -135,7 +137,7 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
   try {
     const ledger = readProbeLedger(text, context.engine, native, context.native_probe.admission_hash === undefined ? {} : { admission_hash: context.native_probe.admission_hash });
     route = nativeProbeRoute({ native, ledger });
-    return await playGeneration(context, route.probe_batch, onRows, ports.wave_host);
+    return await playGeneration(context, route.probe_batch, onRows, ports.wave_host, ports.audit);
   } finally {
     // The share is logged even for a failed generation, and the native child never outlives it.
     try {
@@ -155,7 +157,7 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
   return { mode: "sample", temperature_ppm: play?.temperature_ppm ?? 1_000_000, truncation_min_ppm: play?.truncation?.min_ppm ?? 0 };
 };
 
-async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost): ReturnType<NativeGenerationRunner> {
+async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
@@ -174,10 +176,14 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // `--native-threads` replaces the Rust pool's share of the budget. Operational: no hashed record or identity reads it (the budget enters the summary's wave block only).
   const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();
-  // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-  const waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
+  // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
+  const setting = budget === undefined ? undefined : auditModeOf();
+  const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
+  let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;
   try {
+    // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined
@@ -220,11 +226,17 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       writers,
       now: nowSeconds,
       last_committed: state.last_committed,
+      // The audited seats are the run's own policy seats: the decisions it trains on.
+      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: (observation: Parameters<DigestPort["digest"]>[0]) => auditPort.digest(observation), seat: (side: string) => side === context.policy_id || side === context.routed_policy_id } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
   } finally {
-    await (host ?? waveHost)?.close();
+    try {
+      await (host ?? waveHost)?.close();
+    } finally {
+      await auditPort?.close();
+    }
   }
 };
 

@@ -48,6 +48,8 @@ export interface NativeAuditInput {
   digest?: NonNullable<NativeWriterOptions["audit"]>;
   /** With mode `sampled`: audit the games whose plan index is a multiple of this stride. */
   stride?: number;
+  /** Audit only the seats whose side (the Episode's behaviour policy id) it accepts; absent: every seat. The wave path audits its own policy seats (the decisions it trains on). */
+  seat?: (side: string) => boolean;
 }
 
 export interface NativeGenerationInput {
@@ -171,6 +173,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
                     digestMs += performance.now() - t0;
                   }
                 },
+                ...(audit.seat === undefined ? {} : { seat: audit.seat }),
                 ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}),
               },
             }),

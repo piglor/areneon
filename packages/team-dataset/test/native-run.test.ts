@@ -305,6 +305,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
 
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
     stub();
+    vi.stubEnv("ARENEON_AUDIT_COMMAND", JSON.stringify(["audit-digest"]));
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "");
     await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow("ARENEON_WAVE_HOST_COMMAND");
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", "not json");
@@ -424,7 +425,9 @@ describe("the native wave runner (ADR-032 L5a)", () => {
 
     it("names the audit command it needs when no port is given, before any host is started", async () => {
       const made: unknown[] = [];
-      await expect(play({ ARENEON_AUDIT_COMMAND: "" }, { audit: undefined, wave_host: () => (made.push(1), fakeHost()) })).rejects.toThrow("ARENEON_AUDIT_COMMAND");
+      stub();
+      vi.stubEnv("ARENEON_AUDIT_COMMAND", "");
+      await expect(nativeRunnerWith({ wave_host: () => (made.push(1), fakeHost()) })(wave(withBackend, "x"))).rejects.toThrow("ARENEON_AUDIT_COMMAND");
       expect(made).toEqual([]);
     });
 
