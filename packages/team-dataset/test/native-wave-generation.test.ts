@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding, playBackendGame, type Standing } from "@areneon/native-engine-bridge";
-import { actorRule, GOLDEN_FORMAT, loadEngine, type NativeTools, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { actorRule, GOLDEN_FORMAT, loadEngine, type GamePlan, type NativeTools, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
@@ -47,11 +47,13 @@ const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({
 /** The wave host's engine, played by the pinned Showdown: the games of a request answered last game first, the steps of attempts `corrupt` names with their draws dropped. */
 function wave(corrupt: (attempt: number) => boolean, crashAfter?: number): { backend: NativeBackend; counters: WaveCounters } {
   let tools: NativeTools | undefined;
+  let planned: readonly GamePlan[] = [];
   const showdown = showdownBattleBackend(engine) as unknown as BattleBackend;
   const host: WaveHost = {
     async *play(request): AsyncGenerator<WaveEvent> {
       const events: WaveEvent[] = [];
-      for (const entry of request.entries) {
+      for (const wire of request.entries) {
+        const entry = planned.find((e) => e.game === wire.game) as GamePlan;
         const played = await playBackendGame({
           engine,
           backend: showdown,
@@ -80,13 +82,14 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number): { bac
     close: () => Promise.resolve(),
   };
   const counters = new WaveCounters();
-  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters });
+  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters });
   return {
     counters,
     backend: {
       ...inner,
       play(entries, t, ctx) {
         tools = t;
+        planned = entries;
         return inner.play(entries, t, ctx);
       },
     },

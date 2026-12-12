@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import type { GamePlan, NativeGameRecord } from "@areneon/showdown-bridge";
 import { type ParkMode, LegalityParking } from "../../src/native-wave-parking.ts";
-import type { WaveEvent, WaveHost, WaveRequest } from "../../src/native-wave-host.ts";
+import type { WaveEvent, WaveHost, WaveRequest, WaveStages } from "../../src/native-wave-host.ts";
 
 const BASE = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/fake-record.json", import.meta.url), "utf8")) as NativeGameRecord;
 
@@ -32,6 +32,8 @@ export interface FakeWaveOptions {
   slots?: number;
   /** Keys the cache starts with, for mode `warm`: default every key any game asks. */
   warm?: string[];
+  /** What the `done` line reports (the host's own counters and the nanoseconds per stage), default nothing. */
+  report?: { stats?: Record<string, number>; stages?: WaveStages };
 }
 
 export interface FakeWave extends WaveHost {
@@ -54,7 +56,7 @@ export function fakeWaveHost(options: FakeWaveOptions): FakeWave {
       const arrival: number[] = [];
       host.arrivals.push(arrival);
       const slots = Math.min(options.slots ?? request.entries.length, request.entries.length);
-      const live: ({ entry: GamePlan; cursor: number } | null)[] = Array.from({ length: slots }, () => null);
+      const live: ({ entry: WaveRequest["entries"][number]; cursor: number } | null)[] = Array.from({ length: slots }, () => null);
       let started = 0;
       let finished = 0;
       while (finished < request.entries.length) {
@@ -80,7 +82,7 @@ export function fakeWaveHost(options: FakeWaveOptions): FakeWave {
         }
         yield { kind: "sample", dt_ms: 1, live: count, slots, busy: true };
       }
-      yield { kind: "done", games: request.entries.length };
+      yield { kind: "done", games: request.entries.length, ...options.report };
     },
     close: () => Promise.resolve(),
   };
