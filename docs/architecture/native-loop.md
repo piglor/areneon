@@ -266,3 +266,29 @@ thread budget (`R` defaults to 4) and the G-c/G-d counters are added to the gene
 (`areneon_ml.loop run --native-wave [--native-routed R]`, needs `--backend-ledger`; `R` in 0 to 8) applies `native_wave_refusals` (the twin of the TypeScript
 predicate over `fixtures/native-loop/native-eligible.json`) and passes the flags on. R is a budget in this slice: the routed games still play in the one game process;
 choosing R from the previous generation's metrics (`chooseRouted`) and running the routed games in R processes come with the real host.
+### L5a-3: the wave request and the host's closing line (M-C MC-7)
+
+`ARENEON_WAVE_HOST_COMMAND` names a process that reads one `WaveRequest` line on stdin and writes `record`, `forfeit`, `sample` and `done` lines on stdout
+(`native-wave-process.ts`). A real host cannot rebuild a run's teams, seats or sampling from the config safely, so the request (`native-wave-request.ts`,
+committed example `fixtures/native-loop/wave-request.json`) carries them:
+
+- `request_format` (`wave-request/1`): an unknown or absent value is refused, as is an unknown field or a non-integer number. A change of meaning is a new value.
+- `teams`: only the pool indices the attempt's entries use, sorted, each with its pool `hash`, its `packed` form (the engine's input) and its `sets` JSON. A
+  request with entries and no teams, an entry naming a team the request lacks, or a team no entry uses is refused.
+- `entries`: per plan entry `game`, `seed`, `teams {p1,p2}`, `seats {p1,p2}` and `baseline_seed`. Seat codes: 0 policy, 1 actor-rule, 2 random-legal; any other value
+  is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
+- `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
+- `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
+- `threads`: the Rust pool's threads (see below).
+
+Player perspective only: the request is what the host plays, the two seats' teams as the engine's input. It holds no observation, log, verdict or battle seed
+beyond the entry's own `seed` (the engine's input), and no hidden information of either seat; the host builds each seat's model input from that seat's own channel.
+
+The host's `done` line may also carry `stats` (whole numbers under lowercase names, at most 64) and `stages` (the whole nanoseconds of `engine_ns`,
+`reducer_encoder_ns`, `policy_ns`, `sampler_ns`, all four). They are summed over the generation's attempts and added to the summary's `wave` block as `host_stats` and
+`stages` (absent when no host reported them). Operational: outside every hash.
+
+`--native-threads N` (1 to 1024, only with `--native-wave`) replaces the Rust pool's share of the thread budget (`budget.rust`, so `request.threads` and the summary's
+`wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
+requires the same training set hash and the same summary outside the `wave` block.
+

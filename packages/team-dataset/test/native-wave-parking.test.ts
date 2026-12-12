@@ -5,6 +5,7 @@ import { LegalityParking } from "../src/native-wave-parking.ts";
 import { waveBackend } from "../src/native-wave-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { fakeWaveHost, lookupsOf } from "./support/fake-wave-host.ts";
+import { selfEntry, waveDefaults } from "./support/wave-pool.ts";
 import type { GamePlan } from "@areneon/showdown-bridge";
 import type { NativeGameRecord } from "@areneon/showdown-bridge";
 
@@ -69,13 +70,13 @@ describe("LegalityParking", () => {
   });
 });
 
-const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => ({ game, seed: `sodium,${String(game).padStart(32, "0")}`, teams: { p1: game % 3, p2: (game + 1) % 3 } }) as unknown as GamePlan);
+const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => selfEntry(game));
 
 /** What a generation takes from a mode: the records and the recorded steps in plan order, and the order the games ended in. */
 async function playMode(mode: "off" | "random" | "warm" | "blocked", options: { tail_threshold?: number; slots?: number; warm?: string[] } = {}) {
   const host = fakeWaveHost({ mode, seed: 11, ...options });
   const counters = new WaveCounters();
-  const backend = waveBackend({ host, engine: null as never, format_id: "f", teams: [], max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 4, forced: () => null as never, counters });
+  const backend = waveBackend({ host, format_id: "f", ...waveDefaults, max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 4, forced: () => null as never, counters });
   const records: NativeGameRecord[] = [];
   const plan = entries(24);
   for await (const item of backend.play(plan, null as never, { generation: 1, attempt: 1, ledger_hash: "ledger" })) records.push(item as NativeGameRecord);
