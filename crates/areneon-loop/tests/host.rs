@@ -183,7 +183,8 @@ fn the_answer_buffers_are_whole_pages_that_never_share_a_page_and_never_move() {
     let cfg = config(SamplingMode::Argmax);
     let plan = plan(12);
     let (a, b) = (pool(2), pool(2));
-    let reference = run_split([&*a, &*b], &cfg, &plan, 6, FakeEngine::new, &mut FakePolicy).unwrap();
+    let reference =
+        run_split([&*a, &*b], &cfg, &plan, 6, FakeEngine::new, &mut FakePolicy).unwrap();
     let mut h = host(&plan, 6, &cfg);
     let handles = [h.buffer(0).unwrap(), h.buffer(1).unwrap()];
     for handle in handles {
@@ -193,7 +194,10 @@ fn the_answer_buffers_are_whole_pages_that_never_share_a_page_and_never_move() {
     }
     let span = |x: areneon_loop::host::BufferHandle| (x.address, x.address + x.capacity * 4);
     let (first, second) = (span(handles[0]), span(handles[1]));
-    assert!(first.1 <= second.0 || second.1 <= first.0, "the halves share a page");
+    assert!(
+        first.1 <= second.0 || second.1 <= first.0,
+        "the halves share a page"
+    );
     let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
     assert_eq!([h.buffer(0).unwrap(), h.buffer(1).unwrap()], handles);
     assert_eq!(bytes(&records), bytes(&reference.records));

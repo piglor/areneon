@@ -160,7 +160,9 @@ impl PageBuffer {
     }
 
     fn slice(&self) -> &[f32] {
-        self.storage.get(self.start..self.start + self.len).unwrap_or(&[])
+        self.storage
+            .get(self.start..self.start + self.len)
+            .unwrap_or(&[])
     }
 
     fn slice_mut(&mut self) -> &mut [f32] {
