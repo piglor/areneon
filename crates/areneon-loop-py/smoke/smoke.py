@@ -32,13 +32,16 @@ SURFACE = {
 }
 
 
-def make_plan(pool: int) -> list[tuple[int, str, int, str, list[int], list[str], list[int]]]:
+PlanRow = tuple[int, str, int, str, list[int], list[str], list[int], int | None]
+
+
+def make_plan(pool: int) -> list[PlanRow]:
     plan = []
     for i in range(GAMES):
         a, b = i % pool, (i + 1) % pool
         seats = [0, 1] if i % SCRIPTED_EVERY == SCRIPTED_EVERY - 1 else [0, 0]
         seed = f"sodium,{i * 0x9E3779B97F4A7C15 + 1:032x}"
-        plan.append((i, seed, 0, f"ledger-{i}", [a, b], [f"team-{a}", f"team-{b}"], seats))
+        plan.append((i, seed, 0, f"ledger-{i}", [a, b], [f"team-{a}", f"team-{b}"], seats, None))
     return plan
 
 
@@ -78,7 +81,10 @@ def play(
             retired[half] = not host.advance(half)
     records += host.take_records()
     assert addresses == [host.buffer(half)[0] for half in (0, 1)], "the buffers never move"
-    assert dict(host.stats())["games_finished"] == GAMES
+    stats = dict(host.stats())
+    assert stats["games_finished"] == GAMES
+    assert stats["engine_ns"] > 0
+    assert all(isinstance(v, int) for v in stats.values())
     return sorted(records, key=lambda r: json.loads(r)["plan_index"])
 
 
