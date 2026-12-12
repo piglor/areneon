@@ -483,6 +483,11 @@ fn config_service(value: &Value, key: &str) -> Result<(String, Vec<String>), Set
 /// **Fails closed**: a configuration without the admission record, or with one that does not exist, is
 /// `DamageAwareError::MissingAdmission`; a record that does not admit is `AdmissionRefused`. Nothing else is read first.
 ///
+/// A ledger that does not verify for the fork's commit and the pinned engine is a configuration error; a ledger that verifies but
+/// admits few queries routes those queries to the pinned probe. The shadow check samples at least one decision in a million. A
+/// service that times out under load turns its answer into a counted `native:process` abstention, so routing counts are
+/// deterministic only when no service times out; the choices stay deterministic.
+///
 /// # Errors
 /// [`SetupError::DamageAware`] for the admission, [`SetupError::DamageAwareConfig`] for anything else (a rule, never a path).
 #[allow(clippy::too_many_lines)]
@@ -506,6 +511,27 @@ pub fn damage_maker(
     let Some(admission) = value.get("admission").and_then(Value::as_str) else {
         return Err(SetupError::DamageAware(DamageAwareError::MissingAdmission));
     };
+    // a configured admission that is not there is the missing admission too, before the rest of the config is read
+    if !std::path::Path::new(admission).exists() {
+        return Err(SetupError::DamageAware(DamageAwareError::MissingAdmission));
+    }
+    let seed = map.get("shadow_seed").map_or(Some("00"), Value::as_str);
+    let rate = map
+        .get("shadow_rate_ppm")
+        .map_or(Some(1_000_000), Value::as_u64);
+    let (Some(seed), Some(rate)) = (seed, rate) else {
+        return Err(config_error(
+            "shadow_seed is a string and shadow_rate_ppm an integer",
+        ));
+    };
+    if rate == 0 {
+        return Err(config_error(
+            "the shadow check samples at least one decision in a million",
+        ));
+    }
+    let shadow = ShadowPolicy::new(seed, rate).map_err(|_| {
+        config_error("the shadow seed is lower-case hex and the rate at most 1000000 ppm")
+    })?;
     let root = std::path::Path::new(config_text(&value, "root")?);
     let (backend, probe, engine) = (
         config_text(&value, "backend_commit")?,
@@ -558,18 +584,6 @@ pub fn damage_maker(
         root.to_path_buf(),
         SERVICE_TIMEOUT,
     )));
-    let seed = map.get("shadow_seed").map_or(Some("00"), Value::as_str);
-    let rate = map
-        .get("shadow_rate_ppm")
-        .map_or(Some(1_000_000), Value::as_u64);
-    let (Some(seed), Some(rate)) = (seed, rate) else {
-        return Err(config_error(
-            "shadow_seed is a string and shadow_rate_ppm an integer",
-        ));
-    };
-    let shadow = ShadowPolicy::new(seed, rate).map_err(|_| {
-        config_error("the shadow seed is lower-case hex and the rate at most 1000000 ppm")
-    })?;
     let tables = SeatTables::shared(root)
         .map_err(|_| config_error("the seat tables cannot be loaded from the root"))?;
     let parts = SeatParts {
@@ -1112,7 +1126,7 @@ mod tests {
             "probe_dex": "no/such/format.json",
             "mechanics": "no/such/mechanics.json",
             "ledger": "no/such/ledger.jsonl",
-            "admission": "no/such/admission.json",
+            "admission": format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")),
             "pinned": {"program": "no/such/pinned", "args": []},
             "legality": {"program": "no/such/legality", "args": []},
             "team_sets": [[]],
@@ -1162,6 +1176,15 @@ mod tests {
             bare,
             SetupError::DamageAware(DamageAwareError::MissingAdmission)
         );
+        // a path that is not there is the missing admission, whatever else is wrong
+        let gone = damage_config(|c| {
+            c["root"] = 5.into();
+            c["admission"] = "no/such/admission.json".into();
+        });
+        assert_eq!(
+            damage_error(&gone, "closed"),
+            SetupError::DamageAware(DamageAwareError::MissingAdmission)
+        );
         let null = damage_config(|c| c["admission"] = Value::Null);
         assert_eq!(
             damage_error(&null, "closed"),
@@ -1186,6 +1209,12 @@ mod tests {
             c.as_object_mut().unwrap().remove("root");
         });
         assert!(rule(&no_root, "closed").contains("root is a string"));
+        let off = damage_config(|c| c["shadow_rate_ppm"] = 0.into());
+        assert!(rule(&off, "closed").contains("at least one decision"));
+        let rate = damage_config(|c| c["shadow_rate_ppm"] = "all".into());
+        assert!(rule(&rate, "closed").contains("shadow_rate_ppm"));
+        let seed = damage_config(|c| c["shadow_seed"] = "XYZ".into());
+        assert!(rule(&seed, "closed").contains("lower-case hex"));
         // nothing names a path
         for config in [&good, &no_root] {
             assert!(!rule(config, "closed").contains("no/such"));

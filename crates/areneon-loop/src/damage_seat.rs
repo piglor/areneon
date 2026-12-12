@@ -373,20 +373,30 @@ impl SeatAdmission {
         if !text_is(&["ledger_sha256"], expect.ledger_sha256)? {
             return Err(refused("the record was made under another ledger"));
         }
-        let differences = number(record, &["choice_differences"])?
-            + number(record, &["count_differences"])?
-            + number(record, &["query_sequence_differences"])?
-            + number(record, &["structure_differences"])?
-            + number(record, &["queries", "differing"])?
-            + number(record, &["shadow", "differences"])?;
+        let mut differences: u64 = 0;
+        for path in [
+            &["choice_differences"][..],
+            &["count_differences"],
+            &["query_sequence_differences"],
+            &["structure_differences"],
+            &["queries", "differing"],
+            &["shadow", "differences"],
+        ] {
+            differences = differences.saturating_add(number(record, path)?);
+        }
         let decisions = number(record, &["decisions"])?;
         let native = number(record, &["routing", "native"])?;
-        let abstained: u64 = field(record, &["routing", "abstained"])?
+        let mut abstained: u64 = 0;
+        for count in field(record, &["routing", "abstained"])?
             .as_object()
             .ok_or_else(|| refused("routing.abstained is not an object"))?
             .values()
-            .map(|v| v.as_u64().unwrap_or(0))
-            .sum();
+        {
+            let count = count
+                .as_u64()
+                .ok_or_else(|| refused("routing.abstained holds a count that is not a number"))?;
+            abstained = abstained.saturating_add(count);
+        }
         let process = field(record, &["routing", "abstained"])?
             .get("native:process")
             .and_then(Value::as_u64)
@@ -1095,6 +1105,17 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_record_cannot_hide_differences_by_overflow_or_a_malformed_count() {
+        let wrap = record_line(|r| {
+            r["choice_differences"] = serde_json::json!(u64::MAX);
+            r["count_differences"] = serde_json::json!(1);
+        });
+        assert!(why(SeatAdmission::parse(&wrap, &expect())).contains("verdict"));
+        let bad = record_line(|r| r["routing"]["abstained"]["move:counter"] = "ten".into());
+        assert!(why(SeatAdmission::parse(&bad, &expect())).contains("not a number"));
     }
 
     #[test]
