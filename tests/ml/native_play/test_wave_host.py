@@ -404,3 +404,23 @@ def test_the_same_request_gives_the_same_records(tmp_path: Path) -> None:
         results.append([e for e in lines_of(out) if e["kind"] == "record"])
     assert results[0] == results[1]
     assert len(results[0]) == 4
+
+
+def test_more_than_one_line_is_refused(tmp_path: Path) -> None:
+    text = json.dumps(request(2, tmp_path / "inference-env.json"))
+    code, out, _ = run(tmp_path, text + "\n" + text + "\n")
+    assert code == 2
+    assert out == ""
+
+
+def test_the_counter_cap_leaves_room_for_the_drivers_own(tmp_path: Path) -> None:
+    wh.split_stats({f"c{i}": 1 for i in range(62)}, policy_ns=0)
+    with pytest.raises(wh.WaveHostError):
+        wh.split_stats({f"c{i}": 1 for i in range(63)}, policy_ns=0)
+
+
+def test_the_environment_directory_is_made(tmp_path: Path) -> None:
+    env = tmp_path / "new" / "gen" / "inference-env.json"
+    code, _, err = run(tmp_path, json.dumps(request(2, env)))
+    assert code == 0, err
+    assert env.exists()

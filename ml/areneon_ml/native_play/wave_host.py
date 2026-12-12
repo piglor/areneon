@@ -58,6 +58,7 @@ SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL = 0, 1, 2
 STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns")
 HOST_STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "sampler_ns")
 MAX_STATS = 64
+EXTRA_STATS = 2  # policy_rows and replays, added by play
 STAT_NAME = re.compile(r"[a-z][a-z0-9_]*")
 DEFAULT_SLOTS = 64
 EXIT_REQUEST = 2
@@ -298,7 +299,7 @@ def split_stats(stats: Mapping[str, int], policy_ns: int) -> tuple[dict[str, int
     leaves those stages at 0.
     """
     counters = {k: v for k, v in stats.items() if k not in HOST_STAGE_KEYS}
-    if len(counters) > MAX_STATS or not all(
+    if len(counters) > MAX_STATS - EXTRA_STATS or not all(
         STAT_NAME.fullmatch(k) and _count(v) for k, v in counters.items()
     ):
         raise WaveHostError("the host's stats are whole numbers under lowercase names, at most 64")
@@ -418,6 +419,7 @@ def write_environment(path: str, document: Mapping[str, Any]) -> None:
         if not same:
             raise WaveHostError("the inference environment differs from the generation's own")
         return
+    target.parent.mkdir(parents=True, exist_ok=True)
     fp.write_fingerprint(target.parent, document)
 
 
@@ -547,6 +549,8 @@ def run(
     try:
         args = parse_args(argv)
         request = parse_request(stdin.readline())
+        if stdin.readline().strip():
+            raise WaveRequestError("the wave request is one line: nothing follows it")
         if not request.entries:
             lines = events_of([], {}, {})
         else:
