@@ -250,7 +250,7 @@ pub fn buckets_of(pairs: Option<&[(u32, u32)]>) -> Result<Vec<Bucket>, SetupErro
         .collect())
 }
 
-fn is_random_legal(kind: &SeatKind) -> bool {
+fn is_random_legal(kind: SeatKind) -> bool {
     matches!(kind, SeatKind::Scripted(Scripted::RandomLegal { .. }))
 }
 
@@ -285,7 +285,7 @@ pub fn plan_of(rows: Vec<PlanRow>, pool: usize) -> Result<Vec<Arc<PlanEntry>>, S
                     kind(index, seats[0], baseline_seed)?,
                     kind(index, seats[1], baseline_seed)?,
                 ];
-                if baseline_seed.is_some() && !seats.iter().any(is_random_legal) {
+                if baseline_seed.is_some() && !seats.iter().copied().any(is_random_legal) {
                     return Err(SetupError::BaselineSeed { plan_index: index });
                 }
                 Ok(Arc::new(PlanEntry {

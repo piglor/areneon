@@ -150,7 +150,7 @@ fn a_seat_two_without_a_seed_or_a_seed_without_a_seat_two_is_refused() {
             ..setup(&inputs, 1, "closed")
         };
         let refusal = setup.build().err().expect("a setup error").to_string();
-        assert!(refusal.contains("baseline_seed"), "{refusal}");
+        assert!(refusal.contains("exactly when a seat is 2"), "{refusal}");
     }
 }
 
