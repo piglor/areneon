@@ -906,3 +906,71 @@ fn a_random_legal_seat_plays_different_choices_than_the_actor_rule() {
     let ruled = bytes(&play(&rule, 4, 2, &config(SamplingMode::Argmax, RecordMode::Full)).records);
     assert_ne!(random, ruled);
 }
+
+/// The pool `randomLegal` draws from: the non-pending candidates, else all (pending) ones.
+fn pool_of(candidates: &[areneon_loop::engine::Candidate]) -> Vec<usize> {
+    let open: Vec<usize> = (0..candidates.len())
+        .filter(|&i| !candidates[i].pending)
+        .collect();
+    if open.is_empty() {
+        (0..candidates.len()).collect()
+    } else {
+        open
+    }
+}
+
+#[test]
+fn a_refused_pick_draws_again_from_the_carried_state() {
+    let mut refusals_checked = 0;
+    for index in 0..120 {
+        let seed = index.wrapping_mul(2_654_435_761).wrapping_add(9);
+        let actor = Scripted::RandomLegal { seed };
+        let e = entry(
+            index,
+            [
+                SeatKind::Scripted(actor),
+                SeatKind::Scripted(Scripted::ActorRule),
+            ],
+        );
+        let mut engine = FakeEngine::new(1);
+        engine.start(&[Start { slot: 0, entry: &e }]).unwrap();
+        let mut state = actor.initial_state();
+        // The independent stream: the same Mulberry32 states, advanced by hand per draw.
+        let mut want = seed;
+        let mut previous_refused = false;
+        while engine.outcome(0).is_none() {
+            for seat in Player::BOTH {
+                if !engine.pending().contains(&(0, seat)) {
+                    continue;
+                }
+                let request = engine.requests(&[(0, seat)]).unwrap().remove(0);
+                let pick = if seat == Player::P1 {
+                    let pool = pool_of(&request.candidates);
+                    let (value, next) = areneon_loop::plan::random_below(pool.len() as u64, want);
+                    want = next;
+                    let expected = pool[value as usize];
+                    let got = actor.choose(&request.candidates, &mut state).unwrap();
+                    assert_eq!(got, expected);
+                    assert_eq!(state, want, "the state is carried across a refusal");
+                    refusals_checked += usize::from(previous_refused);
+                    got
+                } else {
+                    Scripted::ActorRule
+                        .choose(&request.candidates, &mut 0)
+                        .unwrap()
+                };
+                let picked = engine.choose(&[(0, seat, pick)]).unwrap().remove(0);
+                if seat == Player::P1 {
+                    previous_refused = picked.refused.is_some();
+                }
+                if engine.outcome(0).is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        refusals_checked > 0,
+        "no refusal followed by a second draw was exercised"
+    );
+}
