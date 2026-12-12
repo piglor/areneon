@@ -214,7 +214,7 @@ switch-in a speed row. Every missing or duplicated row is the reference's refusa
   its bound) is the CRASH refusal on both sides: the Python subset states the same guard
   (`scripts/native_encoder_subset.py`, `feature_shape_ok`), so a refusal is not a difference.
 * A value-only query is refused under the option (the encoder fills columns from rows), as the reference does.
-  `probe-damage/1`, `/2`, `/3`, the belief set, `exact_volatiles` and `opponent_sheet` stay refused.
+  `probe-damage/1` and `/2` follow in step A5b (below); `/3`, the belief set, `exact_volatiles` and `opponent_sheet` stay refused.
 * The gate (`scripts/native_encoder_features.py`, `fixtures/native-observation/encoder-view/features/`,
   `crates/areneon-observe/tests/encoder_features.rs`) holds Rust equal to the reference, per-tensor SHA-256 and
   whole-query digest, on every channel (no candidates, empty rows), on the pairs and choice corpora with rows
@@ -228,7 +228,30 @@ switch-in a speed row. Every missing or duplicated row is the reference's refusa
 
 The gate (`crates/areneon-observe/tests/damage_rows.rs`) is oracle-answered and commits no fixture. In the CI `rust` job `packages/showdown-bridge/scripts/native-rows-ref.ts` runs the TypeScript builders over every committed battle and both seats into `$RUNNER_TEMP/rows-ref`, recording the rows, the engine's candidates and every probe answer by query hash. The Rust test replays them: the records must be byte-equal, the queries asked must equal the answer table in both directions, and none is asked twice. A changed answer must change the rows, and a missing answer is an error, never a row. Without `ARENEON_ROWS_REF` the test skips; `ARENEON_REQUIRE_ROWS_REF=1` (set in CI) makes that a failure.
 
-Not in this step: the encoder option `candidate_features` still refuses `probe-damage/1` and `/2` (`encoder/options.rs`) until the encoder consumes these rows, and the production `Probe` (the `ninjask::declared` fast path with the probe service on abstention).
+Not in this step: the encoder option `candidate_features` refused `probe-damage/1` and `/2` until the encoder consumed these rows (step A5b, below), and the production `Probe` (the `ninjask::declared` fast path with the probe service on abstention) is still the loop's.
+
+The four approximations of the driver are documented in the header of `rows_driver.rs` and refused rather than guessed. A5b's review notes are in: `assumed_hp` is checked i64 arithmetic (an absurd denominator is the assumed-set refusal, never an overflow), `group()` casts the action index with `u64::try_from`, the clippy allow at the top of the file is narrowed to the lints it needs, and the gate prints how many records it holds, how many are the reference's refusals, how many probe answers are refusals and how many files end in a request the engine could not enumerate (held to the records before it); it asserts that the first two are not zero, so a corpus that stopped exercising a refusal path fails instead of passing quietly.
+
+## Encoder option `candidate_features`, feature sets `probe-damage/1` and `/2` (step A5b; #1598)
+
+The encoder takes the other two feature sets of the reference. `probe-damage/1` has the damage `rows` alone; `/2` adds the four arrays (`threats`, `speeds`, `own_priorities`, `foe_priorities`); `probe-outcome/1` (A6) adds `outcomes`. `FeatureSetId::reads_arrays` and `reads_outcomes` are the reference's `reads_arrays` and `reads_outcomes`, and every width follows from them:
+
+| set | `mon_cat` | `cand_cat` per slot | `cand_num` per slot | `thr_*`, `foe_*` tensors |
+| --- | --- | --- | --- | --- |
+| `probe-damage/1` | base | + one row kind per foe location | five damage numbers per foe location | none |
+| `probe-damage/2` | + a speed relation per foe location | + the row kinds, the own priority kind, a Mega speed relation per foe location | + the own priority | threats and foe priorities |
+| `probe-outcome/1` | as `/2` | as `/2` + outcome columns | as `/2` + outcome numbers | as `/2` |
+
+(`SLOTS` foe locations, 2 in a doubles layout, as the reference's.) What differs besides the layout:
+
+* `history_unknown` is `probe-outcome/1`'s alone. A row with it under `/1` or `/2` is the reference's `RowError`, a crash, at the point where the row is read (`category`, `probe_category`, `speed_category` take the set's flag). Every other reason index is the same across the sets (`history_unknown` is last).
+* A `/1` query carrying any of the four arrays, or a `/1` or `/2` query carrying `outcomes`, is refused with the reference's messages (`the query carries arrays this feature set does not read`, `the query carries outcomes this feature set does not read`), after the set check and before the rows are indexed. A `/2` query lacks the array `outcomes` nowhere: `Arrays::of` asks for it only under `probe-outcome/1`.
+* `encoder_version` hashes the set's own words: the kinds without `history_unknown` for `/1` and `/2`, the arrays' kinds for `/2`, the outcomes' words for `probe-outcome/1` alone.
+* The encoder reads the rows as the builders of A5a write them: the records of `rows_driver` hold each set's object in the contract's closed shape, and the row gate (`tests/damage_rows.rs`) passes every record of every battle and both seats through `feature_rows::parse`, which is the encoder's reader (the number of objects read is printed).
+
+The gate is A6's, extended (`scripts/native_encoder_features.py`): `damage-1`, `damage-2` and `matchup-target-recent-history-damage-2` (the lineage's options with `/2`) next to the three outcome sets. The rows of each query are the outcome set's, written once in `features/rows.json`, and `for_set` (Python) and `for_set` of the Rust test turn them into the `/1` or `/2` object (no outcomes, no arrays for `/1`, `history_unknown` replaced by `random_effect`). Sixteen hand cases of `features/cases-damage/` run under the damage sets (the arrays a set does not read, an array it lacks, a reason it lacks in a row, a threat, a speed, an own and a foe priority, a duplicate row, no rows at all, an object of another set); the 32 cases of `features/cases/` run under the outcome sets. Both sides compare the per-tensor SHA-256 and the whole-query digest of every record, plain and as `value_only`, and `option-sets.json` states that the two damage sets are taken (the refusals of the other sets are unchanged; the refusal-order case now names `probe-damage/3`).
+
+**Out of scope, as before:** the production probe (`ninjask::declared` with the TS probe service behind it) and the request phases that carry no move (Team Preview, a forced switch and a wait have no rows in the reference either). `areneon-loop` still refuses `candidate_features` (`EncodeError::Features`): the loop gets rows when the production probe exists.
 
 ## Assumed sets (step A4, the round machine; #1597)
 
