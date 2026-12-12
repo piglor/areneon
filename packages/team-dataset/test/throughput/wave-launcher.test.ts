@@ -72,6 +72,16 @@ describe("runWaveLauncher: the report", () => {
     expect(calls[0]?.args.slice(calls[0].args.indexOf("--threads"))).toEqual(["--threads", "3"]);
   });
 
+  it("gives the play the tensor audit's digest command from the run config and the engine data, unless the environment names one", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(argv(dir), io());
+    const seen = (): { audit: string } => JSON.parse(readFileSync(join(dir, "work", "play", "flags.json"), "utf8")) as { audit: string };
+    expect(JSON.parse(seen().audit)).toEqual(["/repo/.venv/bin/python", "-m", "areneon_ml.loop.digest_service", "--config", join(dir, "config.json"), "--engine-data", "/repo/engine-data.json"]);
+    await runWaveLauncher(argv(dir), { ...io(), env: { ARENEON_AUDIT_COMMAND: '["audit","--mine"]' } });
+    expect(JSON.parse(seen().audit)).toEqual(["audit", "--mine"]);
+  });
+
   it("takes the host command from the environment when no flag gives it, and the process is named a wave host by the harness", async () => {
     const dir = tempDir();
     withConfig(dir);

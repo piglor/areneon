@@ -24,7 +24,7 @@ mkdirSync(join(out, "episodes"), { recursive: true });
 if (process.env.FAKE_NO_LEAGUE === undefined) writeFileSync(join(out, "league-run.json"), JSON.stringify({ ...sample, pair_policy_id: values["policy-id"] }));
 writeFileSync(join(out, "generation.json"), JSON.stringify({ games: [{ game: 0, seed: "s0", engine: "native" }] }));
 writeFileSync(join(out, "episodes", "0.json"), JSON.stringify({ provenance: { behaviour_policy_id: values["policy-id"], collection: { seed: "s0" } }, decisions: Array.from({ length: 122 }, () => ({})) }));
-writeFileSync(join(out, "flags.json"), JSON.stringify({ argv: process.argv.slice(2), host: list }));
+writeFileSync(join(out, "flags.json"), JSON.stringify({ argv: process.argv.slice(2), host: list, audit: process.env.ARENEON_AUDIT_COMMAND }));
 const attempts = Array.from({ length: Number(process.env.FAKE_ATTEMPTS ?? "1") }, (_, i) => ({ attempt: i + 1 }));
 const stages = process.env.FAKE_NO_STAGES === undefined ? { engine_ns: process.env.FAKE_BAD_STAGE === undefined ? 1_500_000 : -1, reducer_encoder_ns: 2_499_999, policy_ns: 3_000_000, sampler_ns: 400_000 } : undefined;
 const wave = process.env.FAKE_NO_WAVE === undefined ? { threads: { rust: Number(values["native-threads"]) }, ...(stages === undefined ? {} : { stages }), host_stats: { cycles: 4 } } : undefined;

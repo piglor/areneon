@@ -1,0 +1,143 @@
+// A tiny native-wave training generation end to end (ADR-032, M-C MC-12) on the real engine: the launcher (`native-wave-arm.ts`, MC-10) prepares the
+// standing and runs `play-generation.ts --native-state --native-wave`, which spawns the real wave host (`areneon_ml.native_play.wave_host`, MC-8 over the
+// MC-5 binding) through `ARENEON_WAVE_HOST_COMMAND`, audits every recorded decision's tensor through `ARENEON_AUDIT_COMMAND` (`digest_service`, the
+// launcher's default, full mode, MC-11) and shadow-replays the sampled games by native re-simulation (MC-9). A seeded untrained pair (the tiny config's generation-0
+// checkpoints) plays a handful of games on the CPU, the plan's random-legal baseline games on seat code 2 among them.
+//
+// Needs the built native module (`ARENEON_NINJASK_*`), the built extension (`ARENEON_LOOP_PY_PATH`), a Python with areneon-ml and CPU torch
+// (`ARENEON_WAVE_HOST_PYTHON`) and the full root ledger (`ARENEON_NATIVE_LEDGER`, from `native-campaign-ledger-asset.ts fetch`). The `ninjask` CI job sets
+// them and requires them (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { admissionHash, readAdmissionLines } from "@areneon/differential";
+import { loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
+import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { verifiedDatasetHash } from "../src/dataset-hash.ts";
+import { DATASETS_DIR } from "../src/fixtures.ts";
+import { datasetTeamPool } from "../src/loop-pool.ts";
+import { runWaveLauncher, WaveLauncherError } from "../src/throughput/wave-launcher.ts";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const FORMAT = "gen9championsvgc2026regmc";
+const python = process.env.ARENEON_WAVE_HOST_PYTHON;
+const loopPy = process.env.ARENEON_LOOP_PY_PATH;
+const ledgerPath = process.env.ARENEON_NATIVE_LEDGER;
+const data = process.env.ARENEON_NINJASK_DATA;
+const ENGINE_DATA = join(GOLDEN_DIR, "engine-data.json");
+const available = HAVE_NATIVE && python !== undefined && loopPy !== undefined && data !== undefined && ledgerPath !== undefined && existsSync(ledgerPath ?? "");
+if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the native module, ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH and ARENEON_NATIVE_LEDGER (a fetched ledger) are needed");
+
+const GAMES = 6;
+// A host whose records the negative control corrupts on the way to the generation: every recorded tensor digest has its first hex digit changed.
+const CORRUPTING_HOST = `
+const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
+const child = spawn(process.argv[2], process.argv.slice(3), { stdio: ["pipe", "pipe", "inherit"] });
+process.stdin.pipe(child.stdin);
+createInterface({ input: child.stdout }).on("line", (line) => {
+  const event = JSON.parse(line);
+  if (event.kind === "record") for (const d of event.record.decisions) d.tensor_sha256 = (d.tensor_sha256[0] === "0" ? "1" : "0") + d.tensor_sha256.slice(1);
+  process.stdout.write(JSON.stringify(event) + "\\n");
+});
+child.on("close", (code) => process.exit(code ?? 1));
+`;
+
+describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
+  let dir: string;
+  let runDir: string;
+  let configPath: string;
+  let hostArgs: string[];
+  let pool: ReturnType<typeof datasetTeamPool>;
+  let engine: ReturnType<typeof loadEngine>;
+
+  const run = (command: string, args: readonly string[], env: Record<string, string | undefined>): string => execFileSync(command, [...args], { env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 1 << 26 });
+  const launch = (work: string, host: string[]): Promise<void> =>
+    runWaveLauncher(
+      [
+        "--native-wave", "--native-threads", "2", "--arm-report", join(work, "report.json"), "--work-dir", join(work, "work"), "--config", configPath, "--run-dir", runDir,
+        "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--worker-python", python as string, "--ids-python", python as string, "--backend-ledger", ledgerPath as string,
+        "--wave-host-command", JSON.stringify(host),
+      ],
+      { repoRoot: ROOT, env: process.env, run },
+    );
+  let preview = "";
+  let battle = "";
+  const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(...path), "utf8")) as T;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "areneon-wave-e2e-"));
+    engine = loadEngine();
+    const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
+    const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
+    const tiny = json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json");
+    const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: "full" }];
+    const config = {
+      ...tiny,
+      seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
+      team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
+      generation: { ...tiny.generation, games: GAMES, backends },
+    };
+    configPath = join(dir, "config.json");
+    writeFileSync(configPath, JSON.stringify(config));
+    pool = datasetTeamPool(engine, readTrainingRunConfig(config) as never);
+    // The generation-0 checkpoints: the seeded untrained pair the generation plays with.
+    runDir = join(dir, "run");
+    const made = JSON.parse(run(python as string, ["-I", "-m", "areneon_ml.loop", "run", "--config", configPath, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", "0", "--node", process.execPath, "--worker-python", python as string, "--backend-ledger", ledgerPath as string], {})) as { checkpoints: { preview: string; battle: string } };
+    preview = made.checkpoints.preview;
+    battle = made.checkpoints.battle;
+    hostArgs = [
+      "-m", "areneon_ml.native_play.wave_host", "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT, "--run-dir", runDir, "--preview", preview, "--battle", battle,
+      "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
+    ];
+  }, 600_000);
+  afterAll(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("plays the generation on the real engine and commits it: Episodes read, audit clean, shadow clean, stages present", async () => {
+    const work = join(dir, "good");
+    mkdirSync(work);
+    await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
+
+    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; wave: { stages: Record<string, number> } }>(work, "work", "native-summary.json");
+    expect(summary.attempts).toHaveLength(1);
+    expect(summary.tensor_audit.mode).toBe("full");
+    // A wave game's decisions all go through the audit: a full audit that checked nothing voids the attempt, and a mismatch (the TS and the Rust candidate enumeration disagreeing, say) voids it too.
+    expect(summary.tensor_audit.checked).toBeGreaterThan(0);
+    expect(summary.tensor_audit.mismatched).toBe(0);
+    expect(summary.native.native_games).toBeGreaterThan(0);
+    expect(summary.native.shadow_games).toBeGreaterThan(0);
+    expect(summary.native.divergences).toBe(0);
+    for (const stage of ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"]) expect(summary.wave.stages[stage], stage).toBeGreaterThan(0);
+
+    const report = readArmReport(json(work, "report.json"));
+    expect(report.stages.map((s) => s.name)).toEqual(["engine", "policy", "probes", "reducer_encoder", "sampler"]);
+    expect(report.counts.games).toBe(summary.native.native_games + summary.native.routed_games);
+    expect(report.counts.decisions).toBeGreaterThan(0);
+
+    const episodes = join(work, "work", "play", "episodes");
+    const names = readdirSync(episodes).filter((name) => name.endsWith(".json"));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
+  }, 1_200_000);
+
+  it("voids the attempt when a recorded digest is corrupted: no report and no Episode written", async () => {
+    const work = join(dir, "bad");
+    mkdirSync(work);
+    const wrapper = join(work, "corrupting-host.cjs");
+    writeFileSync(wrapper, CORRUPTING_HOST);
+    await expect(launch(work, ["env", `PYTHONPATH=${loopPy}`, process.execPath, wrapper, python as string, ...hostArgs])).rejects.toBeInstanceOf(WaveLauncherError);
+    expect(existsSync(join(work, "report.json"))).toBe(false);
+    const play = join(work, "work", "play");
+    const written = existsSync(play) ? readdirSync(play, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".json") && name.includes("episodes")) : [];
+    expect(written).toEqual([]);
+    const summaryPath = join(work, "work", "native-summary.json");
+    if (existsSync(summaryPath)) expect(json<{ aborted?: boolean }>(summaryPath).aborted).toBe(true);
+  }, 1_200_000);
+});

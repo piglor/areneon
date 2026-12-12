@@ -104,9 +104,26 @@ def test_a_real_wave_plays_and_is_repeatable(tmp_path: Path) -> None:
     done = first[-1]
     assert done["games"] == 4
     assert set(done["stages"]) == {"engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"}
-    assert done["stages"]["policy_ns"] > 0
+    assert all(done["stages"][key] > 0 for key in wh.STAGE_KEYS)
     assert done["stats"]["policy_rows"] > 0
     assert [e for e in runs[1] if e["kind"] == "record"] == first[:4]
+
+
+def test_a_random_legal_seat_plays_on_the_real_engine(tmp_path: Path) -> None:
+    document = request(tmp_path / "inference-env.json")
+    for entry in document["entries"]:
+        entry["seats"]["p2"] = wh.SEAT_RANDOM_LEGAL
+        entry["baseline_seed"] = 7 + entry["game"]
+    code, events, err = play(tmp_path / "inference-env.json", document)
+    assert code == 0, err
+    assert [e["kind"] for e in events] == ["record"] * 4 + ["done"]
+    done = events[-1]
+    assert done["stats"]["scripted_decisions"] > 0
+    assert done["stats"]["policy_decisions"] > 0
+    assert all(done["stages"][key] > 0 for key in wh.STAGE_KEYS)
+    for event in events[:4]:
+        assert event["record"]["decisions"]
+        assert "p1" in {d["player"] for d in event["record"]["decisions"]}
 
 
 def test_a_malformed_request_is_refused_by_the_real_host(tmp_path: Path) -> None:

@@ -122,6 +122,9 @@ export function parseHostCommand(text: string | undefined): string {
   return text;
 }
 
+/** The tensor audit's digest process as `ARENEON_AUDIT_COMMAND` takes it: the Python package's `digest_service` over the run config and the engine data (a JSON list of strings). */
+export const auditCommandOf = (python: string, config: string, engineData: string): string => JSON.stringify([python, "-m", "areneon_ml.loop.digest_service", "--config", config, "--engine-data", engineData]);
+
 export interface WaveLauncherIo {
   repoRoot: string;
   env: Readonly<Record<string, string | undefined>>;
@@ -207,7 +210,9 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
   const at = base.args.indexOf("--policy-workers");
   const args = [...base.args.slice(0, at), "--native-state", values.standing === undefined ? statePath : resolve(values.standing), "--native-wave", "--native-threads", String(threads), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
   const started = Date.now();
-  const code = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
+  // The wave path refuses to start without the tensor audit's digest process: by default the run's own config and engine data through the Python package (an `ARENEON_AUDIT_COMMAND` of the environment wins).
+  const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(values["ids-python"] ?? need("worker-python"), config, resolve(need("engine-data")));
+  const code = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
   if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}: the run is void`);
   const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true });
   try {
