@@ -218,8 +218,9 @@ def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_o
     config = read_run_config(layout.read_json(FIXTURE / "run-config.json"))
     current = encoder_version(game, config.model.encoder)
     assert stored != current
-    # The committed, approved encoder rebind names the fixture pair's old version.
-    assert pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)["encoder_version"] == current
+    # The committed encoder rebind is unapproved until the owner binds it: nothing rebinds.
+    with pytest.raises(PairIdentityError, match=r"rebind does not hold: .*carries no approval"):
+        pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
     monkeypatch.setattr(module, "old_versions", lambda *_a, **_k: set())
     with pytest.raises(PairIdentityError, match="neither this cut's nor a rebound one"):
         pair_identity(FIXTURE, 2, "m0", ENGINE_DATA)
