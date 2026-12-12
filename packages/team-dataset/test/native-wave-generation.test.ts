@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding, playBackendGame, type Standing } from "@areneon/native-engine-bridge";
-import { actorRule, GOLDEN_FORMAT, loadEngine, type NativeTools, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { actorRule, GOLDEN_FORMAT, loadEngine, type GamePlan, type NativeTools, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
@@ -44,14 +44,31 @@ const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({
   },
 });
 
+/** The native engine in natural mode, played by the pinned Showdown: the start output of a game it replays has its draws dropped while `corrupt` says so. */
+function resimulated(corrupt: () => boolean): BattleBackend {
+  const inner = showdownBattleBackend(engine) as unknown as BattleBackend;
+  return {
+    id: inner.id,
+    backend_format: inner.backend_format,
+    backend_commit: inner.backend_commit,
+    start: (batch) => inner.start(batch).map((s) => (s.ok && corrupt() ? { ...s, result: { ...s.result, output: { ...s.result.output, draws: [] } } } : s)),
+    step: (batch) => inner.step(batch),
+    release: (handles) => inner.release(handles),
+  };
+}
+
 /** The wave host's engine, played by the pinned Showdown: the games of a request answered last game first, the steps of attempts `corrupt` names with their draws dropped. */
-function wave(corrupt: (attempt: number) => boolean, crashAfter?: number): { backend: NativeBackend; counters: WaveCounters } {
+function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false): { backend: NativeBackend; counters: WaveCounters } {
   let tools: NativeTools | undefined;
+  let planned: readonly GamePlan[] = [];
+  let attemptNow = 0;
   const showdown = showdownBattleBackend(engine) as unknown as BattleBackend;
   const host: WaveHost = {
     async *play(request): AsyncGenerator<WaveEvent> {
+      attemptNow = request.attempt;
       const events: WaveEvent[] = [];
-      for (const entry of request.entries) {
+      for (const wire of request.entries) {
+        const entry = planned.find((e) => e.game === wire.game) as GamePlan;
         const played = await playBackendGame({
           engine,
           backend: showdown,
@@ -67,6 +84,7 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number): { bac
           max_turns: config.generation.max_turns,
         });
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
+        else if (replayed) events.push({ kind: "record", record: played.record });
         else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
       }
       events.reverse();
@@ -80,13 +98,14 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number): { bac
     close: () => Promise.resolve(),
   };
   const counters = new WaveCounters();
-  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters });
+  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters, ...(replayed ? { natural: () => resimulated(() => corrupt(attemptNow)) } : {}) });
   return {
     counters,
     backend: {
       ...inner,
       play(entries, t, ctx) {
         tools = t;
+        planned = entries;
         return inner.play(entries, t, ctx);
       },
     },
@@ -121,6 +140,22 @@ describe("a generation whose native games are played by a wave host", () => {
     expect(run.summary.native.shadow_games).toBeGreaterThan(0);
     expect(counters.snapshot()).toMatchObject({ samples: run.summary.native.native_games, writer_records: run.summary.native.native_games });
     await backend.close();
+  }, 300_000);
+
+  it("shadow-checks records without steps by their native replay, and voids an attempt whose replay differs", async () => {
+    const clean = join(dir, "replay-clean");
+    mkdirSync(clean, { recursive: true });
+    const a = wave(() => false, undefined, true);
+    const ran = await playNativeGeneration(input(clean, newStanding(ledger), a.backend));
+    expect(ran.summary.committed_attempt).toBe(1);
+    expect(ran.summary.native.shadow_games).toBeGreaterThan(0);
+    await a.backend.close();
+    const out = join(dir, "replay-rerun");
+    mkdirSync(out, { recursive: true });
+    const b = wave((attempt) => attempt === 1, undefined, true);
+    const run = await playNativeGeneration(input(out, newStanding(ledger), b.backend));
+    expect(run.summary.attempts.map((x) => [x.attempt, x.decision.kind])).toEqual([[1, "rerun"], [2, "commit"]]);
+    await b.backend.close();
   }, 300_000);
 
   it("voids a corrupted attempt, revokes in the ledger and commits attempt 2", async () => {

@@ -226,7 +226,15 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(seen[2]?.native_wave).toEqual({ routed: 0 });
     expect(await run([...nativeArgs(join(dir, "w3"), "w3"), "--native-wave", "--native-routed", "8"])).toBe(0);
     expect(seen[3]?.native_wave).toEqual({ routed: 8 });
+    expect(await run([...nativeArgs(join(dir, "w3b"), "w3b"), "--native-wave", "--native-threads", "5"])).toBe(0);
+    expect(seen[4]?.native_wave).toEqual({ threads: 5 });
+    expect(await run([...nativeArgs(join(dir, "w3c"), "w3c"), "--native-wave", "--native-routed", "1", "--native-threads", "1"])).toBe(0);
+    expect(seen[5]?.native_wave).toEqual({ routed: 1, threads: 1 });
     const before = seen.length;
+    await expect(run([...nativeArgs(join(dir, "w3d"), "w3d"), "--native-threads", "5"])).rejects.toThrow(/--native-threads is for a --native-wave/);
+    for (const bad of ["0", "-1", "x", "1.5", "1025"]) {
+      await expect(run([...nativeArgs(join(dir, "w3e"), "w3e"), "--native-wave", `--native-threads=${bad}`])).rejects.toThrow(/--native-threads is a whole number from 1 to 1024/);
+    }
     await expect(run([...base(join(dir, "w4")), "--native-wave"])).rejects.toThrow(/--native-wave is for a native generation/);
     await expect(run([...nativeArgs(join(dir, "w5"), "w5"), "--native-routed", "2"])).rejects.toThrow(/--native-routed is for a --native-wave/);
     for (const bad of ["9", "-1", "x", "1.5"]) {

@@ -2,13 +2,13 @@
 //!
 //! The native encoder reads the option-less configuration and the options `candidate_matchup`, `candidate_target`,
 //! `recent_history`, `history_facts` (ADR-033 steps A3b, A3c and A3d) and `candidate_features` with `probe-outcome/1`
-//! (step A6). Every other option set is refused when the encoder is built, never when
+//! (step A6) and with `probe-damage/1` and `/2` (step A5b). Every other option set is refused when the encoder is built, never when
 //! a query is read, with a [`BadConfig`](super::BadConfig) whose message the Python gate states the same
 //! (`scripts/native_encoder_options.py`):
 //!
 //! * ADR-032 section 7's predicate refuses `opponent_sheet` and the `probe-damage-belief/1` feature set for
 //!   `native-wave` runs, and the plan of record refuses `probe-damage/3` (it needs the belief's threats);
-//! * every other option changes the layout and its columns arrive in a later slice of step A3: it is refused as not
+//! * every other option (`exact_volatiles`) changes the layout and its columns arrive in a later slice of step A3: it is refused as not
 //!   ported yet.
 //!
 //! The first refused option by name decides, in the reference's own order (`sorted(source)`): `candidate_features`,
@@ -62,6 +62,22 @@ impl FeatureSetId {
         }
     }
 
+    /// Whether the set carries the four arrays beside `rows` (`rows_of.reads_arrays`: `/2`, `/3` and
+    /// `probe-outcome/1`; the belief set reads `/1`'s rows only, as the reference's `array_names` states).
+    #[must_use]
+    pub const fn reads_arrays(self) -> bool {
+        matches!(
+            self,
+            FeatureSetId::Damage2 | FeatureSetId::Damage3 | FeatureSetId::Outcome1
+        )
+    }
+
+    /// Whether the set also carries `outcomes` (`rows_of.reads_outcomes`: `probe-outcome/1`).
+    #[must_use]
+    pub const fn reads_outcomes(self) -> bool {
+        matches!(self, FeatureSetId::Outcome1)
+    }
+
     /// The feature set named `name`.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
@@ -105,19 +121,14 @@ pub struct Options {
 impl Options {
     /// Why the native encoder refuses these options, or `None` when it takes them (no option, or only the ported
     /// `candidate_matchup`, `candidate_target`, `recent_history`, `history_facts` and `candidate_features` with
-    /// `probe-outcome/1`).
+    /// `probe-damage/1`, `/2` or `probe-outcome/1`).
     #[must_use]
     pub fn refusal(&self) -> Option<&'static str> {
         if let Some(set) = &self.candidate_features {
             match set.id {
                 FeatureSetId::DamageBelief1 => return Some(BELIEF_REFUSED),
                 FeatureSetId::Damage3 => return Some(NOT_SERVED),
-                FeatureSetId::Damage1 | FeatureSetId::Damage2 => {
-                    return Some(
-                        "encoder option candidate_features is not ported by the native encoder yet",
-                    );
-                }
-                FeatureSetId::Outcome1 => {}
+                FeatureSetId::Damage1 | FeatureSetId::Damage2 | FeatureSetId::Outcome1 => {}
             }
         }
         if self.exact_volatiles {
@@ -178,6 +189,16 @@ mod tests {
     }
 
     #[test]
+    fn the_sets_that_read_arrays_and_outcomes_are_the_references() {
+        let reads = |id: FeatureSetId| (id.reads_arrays(), id.reads_outcomes());
+        assert_eq!(reads(FeatureSetId::Damage1), (false, false));
+        assert_eq!(reads(FeatureSetId::Damage2), (true, false));
+        assert_eq!(reads(FeatureSetId::Damage3), (true, false));
+        assert_eq!(reads(FeatureSetId::DamageBelief1), (false, false));
+        assert_eq!(reads(FeatureSetId::Outcome1), (true, true));
+    }
+
+    #[test]
     fn a_hash_is_sixty_four_lowercase_hex_digits() {
         assert!(hash_of(HASH).is_some());
         for bad in [UPPER, TOO_LONG, TOO_SHORT, NOT_HEX, ""] {
@@ -207,10 +228,7 @@ mod tests {
             let want = match id {
                 FeatureSetId::DamageBelief1 => Some(BELIEF_REFUSED),
                 FeatureSetId::Damage3 => Some(NOT_SERVED),
-                FeatureSetId::Outcome1 => None,
-                _ => Some(
-                    "encoder option candidate_features is not ported by the native encoder yet",
-                ),
+                FeatureSetId::Damage1 | FeatureSetId::Damage2 | FeatureSetId::Outcome1 => None,
             };
             assert_eq!(
                 one(Options {

@@ -4,21 +4,41 @@ import { describe, expect, it } from "vitest";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 import { fakeWaveHost, recordFor, scriptedHost, stepsFor } from "./support/fake-wave-host.ts";
+import { requestOf, selfEntry, waveDefaults } from "./support/wave-pool.ts";
 
 const CTX = { generation: 3, attempt: 2, ledger_hash: "ledger-hash" };
-const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => ({ game: game + 10, seed: `sodium,${String(game).padStart(32, "0")}`, teams: { p1: game, p2: game + 1 } }) as unknown as GamePlan);
+const entries = (count: number): GamePlan[] => Array.from({ length: count }, (_, game) => selfEntry(game + 10, { p1: game, p2: game + 1 }));
 const goodRecord = (entry: GamePlan): Record<string, unknown> => recordFor(entry, CTX) as unknown as Record<string, unknown>;
-const record = (entry: GamePlan, change: Partial<NativeGameRecord> = {}): WaveEvent => ({ kind: "record", record: { ...recordFor(entry, CTX), ...change }, steps: stepsFor(entry) });
+const record = (entry: Pick<GamePlan, "game" | "seed" | "teams">, change: Partial<NativeGameRecord> = {}): WaveEvent => ({ kind: "record", record: { ...recordFor(entry, CTX), ...change }, steps: stepsFor(entry) });
 const forfeit = (entry: GamePlan): NativeForfeit => ({ plan_index: entry.game, loser: "p1", winner: "p2", cause: "timeout", request_seq: 3, detail: "x", turns: 2 }) as unknown as NativeForfeit;
 const done = (games: number): WaveEvent => ({ kind: "done", games });
 const backendOf = (host: WaveHost, extra: Record<string, unknown> = {}) =>
-  waveBackend({ host, engine: null as never, format_id: "f", teams: [], max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 7, forced: () => null as never, ...extra });
+  waveBackend({ host, format_id: "f", ...waveDefaults, max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 7, forced: () => null as never, ...extra });
 const collect = async (host: WaveHost, plan: GamePlan[], extra: Record<string, unknown> = {}): Promise<{ items: (NativeGameRecord | NativeForfeit)[]; backend: ReturnType<typeof backendOf> }> => {
   const backend = backendOf(host, extra);
   const items: (NativeGameRecord | NativeForfeit)[] = [];
   for await (const item of backend.play(plan, null as never, CTX)) items.push(item);
   return { items, backend };
 };
+
+describe("the done line's stats and stages", () => {
+  const stages = { engine_ns: 1, reducer_encoder_ns: 2, policy_ns: 3, sampler_ns: 4 };
+  it("reach the counters, summed over attempts", async () => {
+    const counters = new WaveCounters();
+    const plan = entries(2);
+    const host = (): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, stats: { cycles: 4 }, stages }]);
+    await collect(host(), plan, { counters });
+    await collect(host(), plan, { counters });
+    expect(counters.hostReport()).toEqual({ host_stats: { cycles: 8 }, stages: { engine_ns: 2, reducer_encoder_ns: 4, policy_ns: 6, sampler_ns: 8 } });
+  });
+
+  it("are refused when they are not whole numbers under the protocol's names", () => {
+    for (const bad of [{ stats: { cycles: 1.5 } }, { stats: { cycles: -1 } }, { stats: { Cycles: 1 } }, { stats: [] }, { stages: { engine_ns: 1 } }, { stages: { ...stages, sampler_ns: -1 } }, { stages: { ...stages, extra_ns: 1 } }, { stages: 3 }, { extra: 1 }]) {
+      expect(() => parseWaveEvent({ kind: "done", games: 1, ...bad })).toThrow(WaveHostError);
+    }
+    expect(parseWaveEvent({ kind: "done", games: 1, stats: {}, stages })).toEqual({ kind: "done", games: 1, stats: {}, stages });
+  });
+});
 
 describe("waveBackend", () => {
   it("asks the host for the attempt's entries with the attempt's identity, and hands the records back in plan order whatever order the games ended in", async () => {
@@ -28,7 +48,7 @@ describe("waveBackend", () => {
     const watched: WaveHost = { play: (request) => (requests.push(request), host.play(request)), close: () => host.close() };
     const { items, backend } = await collect(watched, plan);
     expect(items.map((r) => (r as NativeGameRecord).plan_index)).toEqual([10, 11, 12, 13]);
-    expect(requests).toEqual([{ generation: 3, attempt: 2, ledger_hash: "ledger-hash", policy_id: "policy:x", threads: 7, entries: plan }]);
+    expect(requests).toEqual([requestOf(plan, CTX, 7)]);
     expect(backend.id(plan[0] as GamePlan)).toBe("game-10");
     expect(backend.has("game-10")).toBe(true);
     expect(backend.steps("game-11")).toEqual(stepsFor(plan[1] as GamePlan));

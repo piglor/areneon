@@ -44,6 +44,17 @@ const whole = (what: string, value: number): void => {
   if (!Number.isSafeInteger(value) || value < 0) throw new WaveCountersError(`${what} is a whole number of at least 0`);
 };
 
+const add = (into: Record<string, number>, more: Record<string, number>): Record<string, number> => {
+  const sum: Record<string, number> = Object.create(null) as Record<string, number>;
+  Object.assign(sum, into);
+  for (const [name, value] of Object.entries(more)) {
+    whole(name, value);
+    sum[name] = (Object.hasOwn(sum, name) ? (sum[name] as number) : 0) + value;
+    if (!Number.isSafeInteger(sum[name])) throw new WaveCountersError(`${name} overflows a safe integer`);
+  }
+  return Object.fromEntries(Object.entries(sum).sort(([a], [b]) => (a < b ? -1 : 1)));
+};
+
 export class WaveCounters {
   #samples = 0;
   #wall = 0;
@@ -52,6 +63,8 @@ export class WaveCounters {
   #records = 0;
   #decisions = 0;
   #writerUs = 0;
+  #hostStats: Record<string, number> | undefined;
+  #stages: Record<string, number> | undefined;
 
   /** One cycle of the wave. */
   sample(sample: WaveSample): void {
@@ -72,6 +85,17 @@ export class WaveCounters {
     this.#records += 1;
     this.#decisions += decisions;
     this.#writerUs += us;
+  }
+
+  /** What a host's `done` line carried (`stats`, `stages`): summed over the attempts of the generation. Absent when no host reported any. */
+  host(stats: Record<string, number> | undefined, stages: object | undefined): void {
+    if (stats !== undefined) this.#hostStats = add(this.#hostStats ?? {}, stats);
+    if (stages !== undefined) this.#stages = add(this.#stages ?? {}, stages as Record<string, number>);
+  }
+
+  /** The host's own counters and per-stage nanoseconds, for the summary's wave block (a key only when a host reported it). */
+  hostReport(): { host_stats?: Record<string, number>; stages?: Record<string, number> } {
+    return { ...(this.#hostStats === undefined ? {} : { host_stats: { ...this.#hostStats } }), ...(this.#stages === undefined ? {} : { stages: { ...this.#stages } }) };
   }
 
   snapshot(): WaveStats {
