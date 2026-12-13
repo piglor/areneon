@@ -266,7 +266,7 @@ const param = (record: ThroughputRecord, name: string): number | null => {
 };
 
 /** The counts a native wave run's ArmReport carries of its shadow checks (the generation's and the damage-aware seats'): a window with any above 0, or without them, is void. */
-const SHADOW_PARAMS = ["shadow_differences", "shadow_reference_errors", "seat_shadow_differences", "seat_shadow_reference_errors"] as const;
+const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"] as const;
 
 /**
  * The verdict of a finished window. A window is void when any run is void, was not idle, played under the protocol's size, or the runs are not

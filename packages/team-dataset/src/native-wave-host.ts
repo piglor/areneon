@@ -18,7 +18,7 @@ import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge"
 import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
-import { buildWaveRequest, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
+import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
 
 export class WaveHostError extends Error {
   override name = "WaveHostError";
@@ -238,6 +238,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         return entry;
       };
       const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path });
+      options.counters?.expectSeats(request.entries.reduce((n, e) => n + (e.seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (e.seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0), 0));
       for await (const raw of options.host.play(request)) {
         const event = parseWaveEvent(raw);
         if (done) throw new WaveHostError("the wave host sent a line after its done line");

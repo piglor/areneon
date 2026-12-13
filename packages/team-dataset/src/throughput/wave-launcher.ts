@@ -57,23 +57,31 @@ const count = (value: unknown): value is number => typeof value === "number" && 
 
 /**
  * What the run's shadow checks saw, as ArmReport parameters (sorted by name) for the window's verdict to judge: the differences and the reference errors (sampled games
- * the pinned reference could not replay) of the generation's shadow check, and of the damage-aware seats' own shadow (the host's `seat_shadow`; 0 when no such seat played).
+ * the pinned reference could not replay), the shadow's count mismatches, whether it sampled any game, and the damage-aware seats' own shadow (the host's `seat_shadow`, with the seats the request seated that no report came back for; 0 when no such seat played).
  * Nothing is judged here: a run with a difference still has its report, and the window is void on it.
  */
 function shadowCounts(summary: unknown): { name: string; value: number }[] {
-  const s = summary as { native?: { divergences?: unknown }; shadow?: unknown; wave?: { seat_shadow?: { differences?: unknown; reference_errors?: unknown } } };
+  const s = summary as { native?: { divergences?: unknown }; shadow?: unknown; wave?: { seat_shadow?: { differences?: unknown; missing_reports?: unknown; reference_errors?: unknown } } };
   if (!count(s.native?.divergences)) throw new WaveLauncherError("the native summary has no whole-number shadow divergence count: the run is void");
   if (!Array.isArray(s.shadow)) throw new WaveLauncherError("the native summary has no shadow list: the run is void");
-  const limits = s.shadow.map((entry) => (isObject(entry) ? entry.reference_limit : undefined));
-  if (!limits.every(count)) throw new WaveLauncherError("the native summary's shadow list lacks a whole-number reference limit per attempt: the run is void");
+  const checks = s.shadow.map((entry) => (isObject(entry) ? entry : {}));
+  const sum = (key: string): number => {
+    const values = checks.map((entry) => entry[key]);
+    if (!values.every(count)) throw new WaveLauncherError(`the native summary's shadow list lacks a whole-number ${key} per attempt: the run is void`);
+    return (values as number[]).reduce((a, b) => a + b, 0);
+  };
   const seat = s.wave?.seat_shadow;
-  const [seatDifferences, seatErrors] = seat === undefined ? [0, 0] : [seat.differences, seat.reference_errors];
-  if (!count(seatDifferences) || !count(seatErrors)) throw new WaveLauncherError("the wave block's seat shadow counts are whole numbers: the run is void");
+  const [seatDifferences, seatMissing, seatErrors] = seat === undefined ? [0, 0, 0] : [seat.differences, seat.missing_reports, seat.reference_errors];
+  if (!count(seatDifferences) || !count(seatMissing) || !count(seatErrors)) throw new WaveLauncherError("the wave block's seat shadow counts are whole numbers: the run is void");
   return [
     { name: "seat_shadow_differences", value: seatDifferences },
+    { name: "seat_shadow_missing_reports", value: seatMissing },
     { name: "seat_shadow_reference_errors", value: seatErrors },
+    { name: "shadow_count_mismatches", value: sum("count_mismatches") },
     { name: "shadow_differences", value: s.native.divergences },
-    { name: "shadow_reference_errors", value: (limits as number[]).reduce((a, b) => a + b, 0) },
+    { name: "shadow_reference_errors", value: sum("reference_limit") },
+    // No shadow check, or one that sampled no game, is missing evidence, not a clean one.
+    { name: "shadow_unsampled", value: sum("battles") === 0 ? 1 : 0 },
   ];
 }
 

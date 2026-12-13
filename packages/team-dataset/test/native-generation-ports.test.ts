@@ -118,7 +118,7 @@ describe("the defaults and error paths of a native generation", () => {
     const nulls = await playNativeGeneration(input(fresh("shadow-null"), newStanding(ledger), standIn(() => false), { shadow: async () => null }));
     expect(nulls.summary.shadow).toEqual([]);
     let calls = 0;
-    const report = (differences: unknown[]) => ({ attempt: 1, battles: 2, steps: 9, reference_limit: ["g"], differences, sample: [], exposure: { games_with_pairs: 0, pairs: 0, sampled_with_pairs: 0 } });
+    const report = (differences: unknown[]) => ({ attempt: 1, battles: 2, steps: 9, reference_limit: ["g"], tally: { count_mismatches: 2 }, differences, sample: [], exposure: { games_with_pairs: 0, pairs: 0, sampled_with_pairs: 0 } });
     const run = await playNativeGeneration(
       input(fresh("shadow-seen"), newStanding(ledger), standIn(() => false), {
         shadow: async () => (++calls === 1 ? report([{ battle_id: "a", kind: "outcome", step: 3, seat: "p1", where: "w" }, { battle_id: "b", kind: "draws", step: 4 }]) : null),
@@ -126,6 +126,7 @@ describe("the defaults and error paths of a native generation", () => {
     ).catch((e: unknown) => e);
     const shadow = run instanceof Error ? (run as NativeGenerationAborted).summary.shadow : (run as Awaited<ReturnType<typeof playNativeGeneration>>).summary.shadow;
     expect(shadow[0]?.reference_limit).toBe(1);
+    expect(shadow[0]?.count_mismatches).toBe(2);
     expect(shadow[0]?.differences).toEqual([
       { battle_id: "a", kind: "outcome", seat: "p1", step: 3, where: "w" },
       { battle_id: "b", kind: "draws", seat: null, step: 4, where: "" },

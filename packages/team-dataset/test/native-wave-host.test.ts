@@ -41,9 +41,23 @@ describe("the done line's stats and stages", () => {
     expect(counters.hostReport()).toEqual({});
     await collect(host([seat(0, 1, 0), seat(1, 0, 2)]), plan, { counters });
     await collect(host([seat(0, 3, 4)]), plan, { counters });
-    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 4, reference_errors: 6 } });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 4, missing_reports: 0, reference_errors: 6 } });
     const bare = { ...seat(0, 0, 0), shadow: { decisions: 9 } };
     await expect(collect(host([bare]), plan, { counters })).rejects.toThrow(/names its differences/);
+  });
+
+  it("count the damage-aware seats the request seats and report the ones no report came back for (missing evidence is never clean)", async () => {
+    const counters = new WaveCounters();
+    const plan = entries(2).map((entry) => ({ ...entry, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1" }) as unknown as GamePlan);
+    const report = { plan_index: 10, seat: "p2" as const, counts: {}, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences: 0, reference_errors: 0 } };
+    const host = (reports: unknown[] | undefined): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, ...(reports === undefined ? {} : { seat_reports: reports }) }] as WaveEvent[]);
+    await collect(host(undefined), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 2, reference_errors: 0 } });
+    await collect(host([report, { ...report, plan_index: 11 }]), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 2, reference_errors: 0 } });
+    const full = new WaveCounters();
+    await collect(host([report, { ...report, plan_index: 11 }]), plan, { counters: full });
+    expect(full.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 0, reference_errors: 0 } });
   });
 
   it("are refused when they are not whole numbers under the protocol's names", () => {

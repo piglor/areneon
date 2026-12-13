@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from areneon_ml.native_play.host import DriverError
 from areneon_ml.native_play.rust_host import (
+    RETIRED_ADVANCE,
     SEAT_ACTOR_RULE,
     SEAT_DAMAGE_AWARE,
     SEAT_POLICY,
@@ -150,3 +151,12 @@ def test_another_refusal_of_the_first_advance_is_still_an_error() -> None:
 
     with pytest.raises(BindingHostError, match="advance while parked"):
         RustHostPort(Refusing()).advance(1)
+
+
+def test_the_retired_advance_message_is_the_rust_one() -> None:
+    # the binding has no typed error for this: a wording change in host.rs must fail here, loudly
+    source = (REPO / "crates" / "areneon-loop" / "src" / "host.rs").read_text(encoding="utf-8")
+    assert 'write!(f, "half {half}: {call} while {state}")' in source
+    assert 'Self::Retired => "retired"' in source
+    assert 'other => return Err(self.refuse(half, other, "advance"))' in source
+    assert RETIRED_ADVANCE.format(half=1) == "half 1: advance while retired"
