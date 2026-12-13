@@ -65,6 +65,9 @@ export class WaveCounters {
   #writerUs = 0;
   #hostStats: Record<string, number> | undefined;
   #stages: Record<string, number> | undefined;
+  #seatShadow: { differences: number; reference_errors: number } | undefined;
+  #seatsExpected = 0;
+  #seatsReported = 0;
 
   /** One cycle of the wave. */
   sample(sample: WaveSample): void {
@@ -93,9 +96,32 @@ export class WaveCounters {
     if (stages !== undefined) this.#stages = add(this.#stages ?? {}, stages as Record<string, number>);
   }
 
+  /** How many damage-aware seats a play's request seats: each must come back as a report in the `done` line. */
+  expectSeats(count: number): void {
+    whole("expected seat reports", count);
+    this.#seatsExpected += count;
+  }
+
+  /** The damage-aware seats' shadow counts of a `done` line's `seat_reports`, summed over the reports and the attempts; a `done` line with no reports adds nothing. */
+  seats(reports: readonly { shadow: Record<string, number> }[] | undefined): void {
+    if (reports === undefined) return;
+    this.#seatsReported += reports.length;
+    const sum = this.#seatShadow ?? { differences: 0, reference_errors: 0 };
+    for (const { shadow } of reports) {
+      if (!Object.hasOwn(shadow, "differences") || !Object.hasOwn(shadow, "reference_errors")) throw new WaveCountersError("a seat report's shadow names its differences and its reference errors");
+      const [differences, errors] = [shadow.differences as number, shadow.reference_errors as number];
+      whole("shadow differences", differences);
+      whole("shadow reference errors", errors);
+      sum.differences += differences;
+      sum.reference_errors += errors;
+    }
+    this.#seatShadow = sum;
+  }
+
   /** The host's own counters and per-stage nanoseconds, for the summary's wave block (a key only when a host reported it). */
-  hostReport(): { host_stats?: Record<string, number>; stages?: Record<string, number> } {
-    return { ...(this.#hostStats === undefined ? {} : { host_stats: { ...this.#hostStats } }), ...(this.#stages === undefined ? {} : { stages: { ...this.#stages } }) };
+  hostReport(): { host_stats?: Record<string, number>; stages?: Record<string, number>; seat_shadow?: { differences: number; missing_reports: number; reference_errors: number } } {
+    const seat = this.#seatShadow ?? (this.#seatsExpected > 0 ? { differences: 0, reference_errors: 0 } : undefined);
+    return { ...(seat === undefined ? {} : { seat_shadow: { differences: seat.differences, missing_reports: Math.max(0, this.#seatsExpected - this.#seatsReported), reference_errors: seat.reference_errors } }), ...(this.#hostStats === undefined ? {} : { host_stats: { ...this.#hostStats } }), ...(this.#stages === undefined ? {} : { stages: { ...this.#stages } }) };
   }
 
   snapshot(): WaveStats {
