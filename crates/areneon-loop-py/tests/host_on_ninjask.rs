@@ -156,10 +156,7 @@ fn the_setups_max_turns_stops_a_game_as_a_tie() {
     let short = turns(3);
     assert_eq!(short.len(), 6, "every game ends");
     assert!(short.iter().all(|t| *t <= 4), "{short:?}");
-    assert!(
-        short.iter().any(|t| *t == 4),
-        "some game is stopped by the limit: {short:?}"
-    );
+    assert!(short.contains(&4), "some game is stopped by the limit: {short:?}");
     assert!(
         turns(100).iter().any(|t| *t > 4),
         "the same plan plays past turn 4 under a larger limit"
