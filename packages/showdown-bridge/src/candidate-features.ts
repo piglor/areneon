@@ -145,6 +145,11 @@ export interface FeatureConfigs {
   belief_threats?: BeliefThreatsSetup;
   /** The record `probe-outcome/1` reads; required by that set. Its `mechanics` must list `speed_order` and `move_outcome` (`withMoveOutcome`). */
   outcome?: OutcomeSetup;
+  /**
+   * A declared-change rebind in force (`feature-set-rebind.ts`, #1636): the run names the set by `to` (the hash of the pin its checkpoints were
+   * made at) and this checkout computes `from`; the dispatch (`feature-build.ts`) labels the rows with `to`. Nothing else about the rows changes.
+   */
+  rebound?: { from: string; to: string };
   /** Test seam: the probe (default `probeMechanics`). */
   probe?: (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome;
   /** Test seam (the negative control of the invariance test): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */

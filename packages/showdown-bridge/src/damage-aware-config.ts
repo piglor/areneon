@@ -69,7 +69,7 @@ export function readDamageAwareConfigV2(value: unknown, vocabulary: TeamVocabula
   return config;
 }
 
-/** Read `<dir>/damage-aware.v2.json` (the belief record) against `vocabulary`. */
+/** Read `<dir>/damage-aware.v2.27c735b6.json` (the belief record) against `vocabulary`. */
 export function loadDamageAwareConfigV2(vocabulary: TeamVocabulary, dir: string = DAMAGE_AWARE_CONFIG_DIR): DamageAwareConfigV2 {
-  return readDamageAwareConfigV2(JSON.parse(readFileSync(join(dir, "damage-aware.v2.json"), "utf8")) as unknown, vocabulary);
+  return readDamageAwareConfigV2(JSON.parse(readFileSync(join(dir, "damage-aware.v2.27c735b6.json"), "utf8")) as unknown, vocabulary);
 }

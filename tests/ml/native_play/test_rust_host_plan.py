@@ -10,6 +10,7 @@ import pytest
 from areneon_ml.native_play.host import DriverError
 from areneon_ml.native_play.rust_host import (
     SEAT_ACTOR_RULE,
+    SEAT_DAMAGE_AWARE,
     SEAT_POLICY,
     SEAT_RANDOM_LEGAL,
     STATS_FIELDS,
@@ -39,7 +40,7 @@ def row(seats: tuple[int, int], baseline_seed: int | None) -> Any:
 
 
 def test_seat_codes_are_the_bindings() -> None:
-    assert (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL) == (0, 1, 2)
+    assert (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL, SEAT_DAMAGE_AWARE) == (0, 1, 2, 3)
 
 
 def test_a_plan_row_is_the_bindings_eight_tuple() -> None:
@@ -49,10 +50,10 @@ def test_a_plan_row_is_the_bindings_eight_tuple() -> None:
 
 
 def test_an_unknown_seat_code_is_refused_stating_the_rule() -> None:
-    with pytest.raises(PlanError, match="0, 1 or 2") as caught:
-        row((0, 3), None)
+    with pytest.raises(PlanError, match="0, 1, 2 or 3") as caught:
+        row((0, 4), None)
     assert isinstance(caught.value, DriverError)
-    with pytest.raises(PlanError, match="0, 1 or 2"):
+    with pytest.raises(PlanError, match="0, 1, 2 or 3"):
         row((-1, 0), None)
 
 

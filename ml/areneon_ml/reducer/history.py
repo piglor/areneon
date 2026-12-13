@@ -1,6 +1,6 @@
 """The history facts of the reduced state (ADR-022 erratum E-22.5.2, slice H1).
 
-The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/2`): the battle
+The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/3`): the battle
 history the pinned engine reads from fields of its own (`activeMoveActions`, `stall`'s counter,
 `timesAttacked`, `hurtThisTurn`, `attackedBy`, `moveLastTurnResult`, `statsRaisedThisTurn`,
 `ateBerry`, `lastItem`, `moveSlots[].used`, `side.totalFainted`, `battle.lastMove`, the pending
@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-HISTORY_FACTS_FORMAT = "history-facts/2"
+HISTORY_FACTS_FORMAT = "history-facts/3"
 UNSETTLED = "unsettled"
 
 _TAG = re.compile(r"^\[([A-Za-z_]+)\]\s?(.*)$")
@@ -109,6 +109,10 @@ class _Occupant:
     stall_count: int = 0
     stall_turn: int = -1
     times_attacked: int = 0
+    # The action that dealt the latest hit and the count before it: what a faint in that
+    # same action leaves.
+    hit_action: _Action | None = None
+    hit_base: int = 0
     hurt: bool = False
     attackers: set[str] = field(default_factory=set)
     attackers_unsettled: bool = False
@@ -134,6 +138,7 @@ class _Roster:
     ate: bool = False
     last_item: str = ""
     unknown: bool = False
+    attacked: int = 0  # the `times_attacked` a fainted Pokemon keeps until it is revived
 
 
 @dataclass
@@ -529,7 +534,12 @@ class HistoryTracker:
             raise _Refusal("unattributable_line")
         side = self._sides[side_id]
         out = side.active.get(letter)
-        occupant = _Occupant(name=name)
+        # A revived Pokemon returns with the count it fainted with; any other Pokemon was
+        # reset when it left play.
+        entry = side.roster.get(name)
+        occupant = _Occupant(name=name, times_attacked=0 if entry is None else entry.attacked)
+        if entry is not None:
+            entry.attacked = 0
         origin = line.tags.get("from")
         if out is not None and not out.unknown and origin in ("Baton Pass", "Shed Tail"):
             copied = (
@@ -587,12 +597,22 @@ class HistoryTracker:
         side.roster[name] = _Roster(unknown=True)
 
     def _faint(self, text: str | None) -> None:
-        side_id, letter, _ = self._ident(text)
+        side_id, letter, name = self._ident(text)
         side = self._sides[side_id]
         if letter is None or letter not in side.active:
             raise _Refusal("unattributable_line")
+        fainted = side.active[letter]
         side.active[letter] = None
         side.total_fainted += 1
+        # The reset of `Battle.faintMessages` comes before the hits of the move being read,
+        # which land after it.
+        entry = side.roster.get(name)
+        if entry is not None and fainted is not None and not fainted.unknown:
+            entry.attacked = (
+                fainted.times_attacked - fainted.hit_base
+                if self._action is not None and fainted.hit_action is self._action
+                else 0
+            )
 
     def _move(self, line: _Line, just_cant: _Occupant | None) -> None:
         side, letter, occupant = self._occupant(line.args[0] if line.args else None)
@@ -685,6 +705,9 @@ class HistoryTracker:
             action.hit = True
 
     def _hit(self, action: _Action, target: tuple[str, str, _Occupant]) -> None:
+        if target[2].hit_action is not action:
+            target[2].hit_action = action
+            target[2].hit_base = target[2].times_attacked
         target[2].times_attacked += 1
         if action.letter == "?":
             target[2].attackers_unsettled = True

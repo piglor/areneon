@@ -445,10 +445,16 @@ jobs:
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
+          cargo test --locked -p areneon-loop --test damage_aware_wave -- --nocapture
           cargo test --locked -p areneon-loop --test damage_aware_observed the_big_stack -- --nocapture
           node packages/team-dataset/scripts/differential-native-seat.ts record --backend-commit "$(git rev-parse HEAD)" --shard 0/1 --decisions 200 --out "$RUNNER_TEMP/smoke.json"
           ARENEON_NATIVE_SEAT_GAMES="$RUNNER_TEMP/smoke.json" cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
-          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl --ninjask-commit "$ARENEON_NINJASK_COMMIT" --showdown-commit "$ARENEON_SHOWDOWN_COMMIT" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
+          # The committed ledger (suffixed `.27c735b6`) is the one of the live pins (#1636); the ledger of the pins before stays beside it as
+          # history and the TypeScript tests assert the live pins refuse it. The admission run verifies it against the pins its header names.
+          ledger=config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl
+          LEDGER_NINJASK=$(head -n 1 "$ledger" | jq -r .header.backend.backend_commit)
+          LEDGER_SHOWDOWN=$(head -n 1 "$ledger" | jq -r .header.showdown_commit)
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.
@@ -496,6 +502,11 @@ jobs:
           export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
           export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
           export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          # the damage-aware seat's real native probe and the pins its test record is bound to (MC-DA)
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          test -x "$ARENEON_NINJASK_PROBE"
           PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
@@ -505,7 +516,7 @@ jobs:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
           set -euo pipefail
-          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
+          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"

@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * The smogon/pokemon-showdown commit Areneon treats as the reference engine
- * (ADR-003). Bumping it is a deliberate PR that also moves the
+ * The pokemon-showdown commit Areneon treats as the reference engine (ADR-003):
+ * the Areneon fork piglor/pokemon-showdown, branch `revival-blessing-pass`, upstream smogon 7244fe8e plus
+ * one patch (Revival Blessing refuses `pass`). Bumping it is a deliberate PR that also moves the
  * `vendor/pokemon-showdown` submodule and re-captures the golden fixtures.
  */
-export const PINNED_SHOWDOWN_COMMIT = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+export const PINNED_SHOWDOWN_COMMIT = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 
 export const DEFAULT_SHOWDOWN_DIR = fileURLToPath(
   new URL("../../../vendor/pokemon-showdown", import.meta.url),

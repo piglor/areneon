@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "episode_hash": "8e3622c59ad468cc8532d2bcf07a072fbf449a070486e4a9058b8cfdf5ac9d53",
+  "episode_hash": "a88d338811f54d67a51c2f64ea6ebeed047cde9b662f342453cfd6521a93a232",
   "observation": {
     "schema_version": 1,
     "data_class": "synthetic",
     "player": "p1",
     "manifest": {
-      "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+      "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
       "format_id": "gen9championsvgc2026regmc",
       "regulation": "M-C",
       "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",

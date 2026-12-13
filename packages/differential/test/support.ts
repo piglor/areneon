@@ -31,7 +31,7 @@ export const backendOf = (id: string, run: (batch: readonly ToyIn[]) => Settled<
 export const oracle = backendOf("oracle", (batch) => batch.map(truth));
 
 export const BACKEND = { kind: "toy-kernel", backend_format: 3, backend_commit: "b".repeat(40) };
-export const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+export const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 export const POOL = "9".repeat(64);
 export const FRESH: CorpusSpec = { id: "fresh-x", kind: "fresh", seed: freshSeed(BACKEND), pool: POOL };
 export const REGRESSION: CorpusSpec = { id: "committed", kind: "regression", seed: "a".repeat(64), pool: "a".repeat(64) };

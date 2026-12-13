@@ -83,7 +83,7 @@ const EXPECTED_SHARDS: readonly { battles: number; decisions: number; preview: n
   { battles: 63, decisions: 2253, preview: 126 },
   { battles: 62, decisions: 1992, preview: 124 },
   { battles: 62, decisions: 2098, preview: 124 },
-  { battles: 62, decisions: 2230, preview: 124 },
+  { battles: 62, decisions: 2238, preview: 124 },
 ];
 
 /**

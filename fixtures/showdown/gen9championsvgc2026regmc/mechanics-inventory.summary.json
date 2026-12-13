@@ -1,7 +1,7 @@
 {
-  "inventory_hash": "b937a6409c667fbabaa8c5d017df51405b7679e752ddb60365c145be5173d2a6",
-  "engine_data_hash": "3cb5be9054d0b32b8ac80f0dce4acbeb60cdc0813a614d48466413cbd513afe8",
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "inventory_hash": "d7135d61debeb113c8d808ec993def028e406870087777e0dd1644b64843df36",
+  "engine_data_hash": "2399406d358a737a3dd95c6dc749867712c6c58aaa9f3b2a5642023c6cc1fd23",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "counts": {
     "species": 382,
     "moves": 510,

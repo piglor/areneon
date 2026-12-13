@@ -3,7 +3,7 @@
 //! ```text
 //! cargo run --release --locked -p areneon-loop --example native_seat_admission -- \
 //!   --games SHARD0.json,SHARD1.json,... --bin $ARENEON_NINJASK_PROBE --dex $ARENEON_NINJASK_DATA/format/<format>.json \
-//!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.jsonl \
+//!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.27c735b6.jsonl \
 //!   --ninjask-commit <gitlink sha> --showdown-commit <pinned engine sha> --backend-commit <areneon sha of the code under test> --out RECORD.json \
 //!   [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
 //! ```
@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use areneon_loop::damage_seat::{MAX_PROCESS_FAILURE_PPM, MIN_NATIVE_SHARE_PPM};
 use areneon_loop::native_port::Routed;
 use areneon_loop::native_probe::{
     Gated, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
@@ -47,11 +48,6 @@ use areneon_loop::wire::WireProbe;
 use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-/// The native probe must answer at least this share (parts per million) of the queries it was asked, the rest abstaining.
-const MIN_NATIVE_SHARE_PPM: u64 = 500_000;
-/// A probe that never started or died is at most this share of those queries.
-const MAX_PROCESS_FAILURE_PPM: u64 = 10_000;
 
 fn flags() -> Result<BTreeMap<String, String>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();

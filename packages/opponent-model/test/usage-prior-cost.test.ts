@@ -11,7 +11,7 @@ import { beliefDigest } from "../src/index.ts";
 import { beliefAt, games, points } from "./corpus.ts";
 import { ROOT, realVocabulary } from "./real.ts";
 
-const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "usage-prior.2026-09-1630.v2.json"), "utf8")) as UsagePrior;
+const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "usage-prior.2026-09-1630.v2.27c735b6.json"), "utf8")) as UsagePrior;
 
 /**
  * game, seat, request, belief digest. The digests of the cost change were taken before it; belief/5 (#1132) and belief/6 (#1133) moved them by the
