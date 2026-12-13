@@ -269,10 +269,13 @@ class Provenance(BaseModel):
     The policy that chose this player's actions.
     """
     manifest: VersionManifest
-    collection: Annotated[
-        LeagueCollection | EvaluationCollection | SparringCollection | MISSING,
-        Field(discriminator="kind"),
-    ] = MISSING
+    collection: (
+        Annotated[
+            LeagueCollection | EvaluationCollection | SparringCollection,
+            Field(discriminator="kind"),
+        ]
+        | MISSING
+    ) = MISSING
     """
     How the battle was collected (ADR-009 §4). Optional: an Episode without it is a plain fixture or a pre-collection record; the training loader (slice c) will refuse it. A reader older than this property rejects an Episode that carries it, so every consumer ships with the change. The reader checks what the profile cannot (readEpisode): a seed only on A1, none on A2.
     """
