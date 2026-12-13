@@ -97,7 +97,7 @@ export function qualityContext(engine: Engine, vocabulary: TeamVocabulary): Qual
   const manifest = resolveFormat(engine, configV2.format_id, loadRulesSnapshot(engine.commit)).manifest;
   return {
     engine,
-    prior: readUsagePrior(json("generator-matched.uniform-v1.json"), vocabulary),
+    prior: readUsagePrior(json("generator-matched.uniform-v1.27c735b6.json"), vocabulary),
     vocabulary: { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) },
     config: readBeliefConfig(json("belief.v1.json"), vocabulary),
     v1: { engine, vocabulary, config: loadDamageAwareConfig("v1", vocabulary) },

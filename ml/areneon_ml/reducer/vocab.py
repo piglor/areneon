@@ -55,10 +55,12 @@ def _ids(data: Mapping[str, Any], key: str) -> frozenset[str]:
     return frozenset(str(row["id"]) for row in data[key])
 
 
-def read_volatile_copy(commit: str, format_id: str) -> dict[str, Any] | None:
+def read_volatile_copy(
+    commit: str, format_id: str, data_dir: Path | None = None
+) -> dict[str, Any] | None:
     """The committed copy rule for this engine and format, or None when there is none for it.
     A file that exists but is malformed, or whose hash does not match, is refused."""
-    path = DATA_DIR / f"volatile-copy.{format_id}.json"
+    path = (data_dir or DATA_DIR) / f"volatile-copy.{format_id}.json"
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -87,11 +89,13 @@ _STALL_KEYS = frozenset(
 )
 
 
-def read_stall_moves(commit: str, format_id: str) -> frozenset[str] | None:
+def read_stall_moves(
+    commit: str, format_id: str, data_dir: Path | None = None
+) -> frozenset[str] | None:
     """The committed stalling moves (Protect family, Endure, Quick/Wide Guard) for this engine and
     format (`data/stall-moves.<format>.json`, exported by `export-stall-moves.ts`), or None when
     there is none for this pin. A malformed file or a hash mismatch is refused."""
-    path = DATA_DIR / f"stall-moves.{format_id}.json"
+    path = (data_dir or DATA_DIR) / f"stall-moves.{format_id}.json"
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -131,13 +135,15 @@ _HISTORY_KEYS = frozenset(
 )
 
 
-def read_history_facts(commit: str, format_id: str) -> dict[str, Any] | None:
+def read_history_facts(
+    commit: str, format_id: str, data_dir: Path | None = None
+) -> dict[str, Any] | None:
     """The committed history-facts data for this engine and format
     (`data/history-facts.<format>.json`, exported by `export-history-facts-data.ts`: the stall
     counter constants, the move-line action sources, the item and slot-condition rules), or None
     when there is none for this pin (the history facts are then left out of the state). A
     malformed file or a hash mismatch is refused."""
-    path = DATA_DIR / f"history-facts.{format_id}.json"
+    path = (data_dir or DATA_DIR) / f"history-facts.{format_id}.json"
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -191,14 +197,15 @@ class Vocabulary:
     history_data: Mapping[str, Any] | None = None
 
     @classmethod
-    def from_engine_data(cls, data: Mapping[str, Any]) -> Vocabulary:
+    def from_engine_data(cls, data: Mapping[str, Any], data_dir: Path | None = None) -> Vocabulary:
         if data.get("schema_version") not in (1, 2):
             raise VocabularyError(
                 f"unsupported engine-data schema_version {data.get('schema_version')!r}"
             )
-        copy = read_volatile_copy(str(data["showdown_commit"]), str(data["format_id"]))
-        stall = read_stall_moves(str(data["showdown_commit"]), str(data["format_id"]))
-        history = read_history_facts(str(data["showdown_commit"]), str(data["format_id"]))
+        commit, format_id = str(data["showdown_commit"]), str(data["format_id"])
+        copy = read_volatile_copy(commit, format_id, data_dir)
+        stall = read_stall_moves(commit, format_id, data_dir)
+        history = read_history_facts(commit, format_id, data_dir)
         ally_side = frozenset(str(r["id"]) for r in data["moves"] if r.get("target") == "allySide")
         merged: dict[str, Any] | None = None
         if history is not None and stall is not None and copy is not None:
@@ -214,7 +221,7 @@ class Vocabulary:
             ally_side_moves=frozenset(
                 str(r["id"]) for r in data["moves"] if r.get("target") == "allySide"
             ),
-            stall_moves=read_stall_moves(str(data["showdown_commit"]), str(data["format_id"])),
+            stall_moves=stall,
             not_copied=None if copy is None else frozenset(copy["not_copied"]),
             shed_tail_copies=None if copy is None else frozenset(copy["shed_tail_copies"]),
             showdown_commit=str(data["showdown_commit"]),

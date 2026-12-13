@@ -118,7 +118,7 @@ describe("an evaluation-only generation from the committed config", () => {
 }, 600_000); // a 300-team generation through the pinned validator, with an engine import per candidate
 
 describe("a pure role_sets evaluation-only dataset (EXP-M1's V_M*) from the committed config", () => {
-  const configFile = join(ROOT, "config", "teams", FORMAT, "generator.role-sets-eval.json");
+  const configFile = join(ROOT, "config", "teams", FORMAT, "generator.role-sets-eval.27c735b6.json");
   const roleSets = roleSetsSource(engine, inputs.vocabulary, inputs.table, JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json"), "utf8")));
   const config = readTeamGeneratorConfig(JSON.parse(readFileSync(configFile, "utf8")), inputs.table);
   const dir = join(scratch, "role-sets-eval");
@@ -150,7 +150,7 @@ describe("a pure role_sets evaluation-only dataset (EXP-M1's V_M*) from the comm
   it("picks the committed mixture config for a mixture manifest, and refuses a manifest that is not an object", () => {
     const mixDir = join(scratch, "mix-manifest");
     mkdirSync(mixDir);
-    const mix = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.json"), "utf8"));
+    const mix = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.27c735b6.json"), "utf8"));
     writeFileSync(join(mixDir, "manifest.json"), JSON.stringify({ generator: { config_hash: recordHash(mix) } }));
     expect(loadFixtureInputs(engine, FORMAT, mixDir).config.config_id).toBe("mixture-r-v1");
     writeFileSync(join(mixDir, "manifest.json"), "null");

@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const FORMAT_DIR = join(ROOT, "fixtures/showdown/gen9championsvgc2026regmc");
-const SPEC = join(ROOT, "config/engine-state/gen9championsvgc2026regmc/battle-state-spec.v2.json");
+const SPEC = join(ROOT, "config/engine-state/gen9championsvgc2026regmc/battle-state-spec.v2.27c735b6.json");
 const skip = !existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1";
 
 describe.skipIf(skip)("checkProjection against the Python projection", () => {

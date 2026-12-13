@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { LedgerAssetUsageError, runLedgerAsset } from "../src/native-campaign-ledger-asset-cli.ts";
 import { ledgerAsset } from "../src/native-campaign-ledger-asset.ts";
 
-const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 const SAMPLE = new URL("../../../fixtures/contracts/v1/backend-admission/valid/battle-step-provisional.json", import.meta.url);
 const ledger = () => readBackendAdmission(JSON.parse(readFileSync(SAMPLE, "utf8")), { showdown_commit: PIN });
 let dir: string;

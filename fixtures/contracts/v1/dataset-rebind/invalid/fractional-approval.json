@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "dataset_id": "sample-v1",
+  "dataset_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "old_version_manifest": {
+    "format_id": "gen9championsvgc2026regmc",
+    "format_rules_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "regulation": "M-C",
+    "ruleset_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "showdown_commit": "1111111111111111111111111111111111111111"
+  },
+  "new_version_manifest": {
+    "format_id": "gen9championsvgc2026regmc",
+    "format_rules_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "regulation": "M-C",
+    "ruleset_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "showdown_commit": "2222222222222222222222222222222222222222"
+  },
+  "vocabulary": {
+    "old_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "new_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "old_engine_data_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "new_engine_data_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+    "differing_fields": [
+      "engine_data_hash",
+      "showdown_commit"
+    ],
+    "unchanged_hash": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "verification": {
+    "splits": [
+      {
+        "split": "dev",
+        "teams": 100,
+        "round_trip": 100,
+        "valid": 100,
+        "team_hash": 100,
+        "canonical_team_hash": 100,
+        "labels": 100,
+        "record_set": 100,
+        "differing": 0
+      },
+      {
+        "split": "validation",
+        "teams": 100,
+        "round_trip": 100,
+        "valid": 100,
+        "team_hash": 100,
+        "canonical_team_hash": 100,
+        "labels": 100,
+        "record_set": 100,
+        "differing": 0
+      },
+      {
+        "split": "training",
+        "teams": 1000,
+        "round_trip": 1000,
+        "valid": 1000,
+        "team_hash": 1000,
+        "canonical_team_hash": 1000,
+        "labels": 1000,
+        "record_set": 1000,
+        "differing": 0
+      }
+    ],
+    "differences": [],
+    "negative_control": {
+      "tampered": 2,
+      "tampered_caught": 2,
+      "illegal": 2,
+      "illegal_caught": 2
+    },
+    "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "approval": {
+    "journal": 1.5,
+    "record_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

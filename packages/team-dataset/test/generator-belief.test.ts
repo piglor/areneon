@@ -20,7 +20,7 @@ import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "generator-matched.uniform-v1.json"), "utf8"));
+const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "generator-matched.uniform-v1.27c735b6.json"), "utf8"));
 const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
 (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
 raw.team_dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };

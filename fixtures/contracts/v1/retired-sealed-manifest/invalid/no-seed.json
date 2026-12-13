@@ -2,7 +2,7 @@
   "schema_version": 1,
   "data_class": "synthetic",
   "set_id": "set-1",
-  "set_manifest_hash": "b4b899cdc4e02aa29fec5b696f9e9bf9accdf370bec7da1992e7593ea54ede11",
+  "set_manifest_hash": "10a6d156fba52061ea55ea7840b8460572be53989d09d257d75f37f7b62d71dc",
   "reveal": {
     "salt": "5555555555555555555555555555555555555555555555555555555555555555"
   },

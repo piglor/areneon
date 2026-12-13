@@ -93,7 +93,7 @@ def protect(n: int, user: str = "p1a: Alpha") -> list[str]:
 
 def test_the_state_carries_the_facts_and_the_format() -> None:
     state = facts(HEAD)
-    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/2"
+    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/3"
     assert STATE_SCHEMA_VERSION == 3
     assert state["turn"] == 0
     assert state["field_last_move"] is None
@@ -260,6 +260,51 @@ def test_a_baton_pass_hands_the_counter_over() -> None:
         )["stall_counter"]
         == 3
     )
+
+
+def test_faint_keeps_only_the_fatal_actions_hits_and_a_revived_pokemon_returns_with_them() -> None:
+    hit = ["|move|p1a: Alpha|Tackle|p2a: Gamma", "|-damage|p2a: Gamma|70/100"]
+    revive = [
+        *END,
+        *turn(3),
+        "|-heal|p2a: Gamma|50/100|[from] move: Revival Blessing",
+        "|switch|p2a: Gamma|Gamma, L50|50/100",
+    ]
+
+    def faint(*fatal: str) -> list[str]:
+        return [
+            *HEAD,
+            *turn(1),
+            *hit,
+            *END,
+            *turn(2),
+            "|move|p1a: Alpha|Double Hit|p2a: Gamma",
+            *fatal,
+            "|faint|p2a: Gamma",
+        ]
+
+    # an earlier hit does not survive the faint; the fatal action's own hits do
+    two = ["|-damage|p2a: Gamma|50/100", "|-damage|p2a: Gamma|30/100", "|-damage|p2a: Gamma|0 fnt"]
+    assert mon(facts([*faint(*two), *revive]), "opponent", "a")["times_attacked"] == 3
+    assert (
+        mon(facts([*faint("|-damage|p2a: Gamma|0 fnt"), *revive]), "opponent", "a")[
+            "times_attacked"
+        ]
+        == 1
+    )
+    # a faint from another cause (a residual) keeps none
+    residual = [
+        *HEAD,
+        *turn(1),
+        *hit,
+        *END,
+        "|-damage|p2a: Gamma|0 fnt|[from] psn",
+        "|faint|p2a: Gamma",
+    ]
+    assert mon(facts([*residual, *revive]), "opponent", "a")["times_attacked"] == 0
+    # the revived Pokemon is hit again from the kept count
+    again = facts([*faint("|-damage|p2a: Gamma|0 fnt"), *revive, *hit])
+    assert mon(again, "opponent", "a")["times_attacked"] == 2
 
 
 def test_hits_hurt_and_attackers() -> None:

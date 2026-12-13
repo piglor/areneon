@@ -55,7 +55,7 @@ describe("the baseline identity with a belief (ADR-018 erratum E-18.3)", () => {
     const identity = damageAwareIdentity(parts);
     expect("belief_identity_hash" in identity).toBe(false);
     expect(damageAwareConfigHash(config)).toBe("1df63656d4747a06f3e8b47e18959c1f7763f83ac500d317e3ae0e4a5db9ec14");
-    expect(damageAwareIdentityHash(identity)).toBe("dd8d8687374dd9f0bfd01b21ce8dbd3a05e2a3584235b9fdff78dbbf6a087a79");
+    expect(damageAwareIdentityHash(identity)).toBe("d3329220cd2f33f8f1bcab98bd459771f021dc3b0a86e6bfbaf1784cb1a9cf7a");
   });
 
   it("gains belief_identity_hash only for a record that names a belief, and then changes with it", () => {
