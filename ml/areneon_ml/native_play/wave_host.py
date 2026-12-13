@@ -556,7 +556,7 @@ def damage_aware_config(request: WaveRequest, args: argparse.Namespace) -> str |
     """The damage-aware seat's configuration text, required exactly when the plan seats it.
 
     Fail closed: a plan that seats the native damage-aware without a configuration naming its
-    admission record is refused here, before a network is loaded or an engine started. The binding
+    admission record is refused here, before a host is built or an engine started. The binding
     then checks the record itself (``MissingAdmission``, a refused record).
     """
     seated = any(SEAT_DAMAGE_AWARE in entry.seats for entry in request.entries)
@@ -570,6 +570,10 @@ def damage_aware_config(request: WaveRequest, args: argparse.Namespace) -> str |
     try:
         text = Path(args.damage_aware_config).read_text(encoding="utf-8")
         config = json.loads(text)
+    except FileNotFoundError as exc:
+        raise WaveHostError(
+            "the damage-aware configuration does not exist: no admitted record, no seat"
+        ) from exc
     except (OSError, ValueError) as exc:
         raise WaveHostError("the damage-aware configuration is a readable JSON object") from exc
     if not isinstance(config, dict) or "team_sets" in config:

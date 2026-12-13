@@ -474,7 +474,7 @@ def test_the_configuration_is_a_readable_json_object_without_team_sets(tmp_path:
         assert str(tmp_path) not in err
     code, _, err = run(tmp_path, text, None, "--damage-aware-config", str(tmp_path / "missing"))
     assert code == 1
-    assert "damage-aware configuration" in err
+    assert "no admitted record, no seat" in err
     assert str(tmp_path) not in err
 
 
