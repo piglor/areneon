@@ -1,5 +1,7 @@
 // The M-C window's gates: the plan reader, every precondition (pass and refuse), and the verdict (go, no-go, void, incomplete).
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { jcs, type Json } from "@areneon/showdown-bridge";
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, readWindowPlan, renderVerdict, WindowPlanError } from "../../src/throughput/mc-window.ts";
@@ -48,10 +50,16 @@ const NINJASK = probeHeader.backend.backend_commit;
 const SHOWDOWN = probeHeader.showdown_commit;
 const PIN = SHOWDOWN;
 const CORPORA = [{ id: "fresh-x", kind: "fresh", battles: 200_000 }];
-/** A ledger or routing form as lines: a header (the pins, the tier, the corpora) and one entity line. */
-const lines = (over: Record<string, unknown> = {}, backend: string = NINJASK): string => `${JSON.stringify({ header: { admission_hash: "a".repeat(64), backend: { backend_commit: backend, backend_format: 1, kind: "battle-native" }, corpora: CORPORA, showdown_commit: PIN, tier: "full", ...over } })}\n{"entity":{"admitted":true,"exercised":1,"id":"move:p"}}\n`;
+const ENTITY = { admitted: true, exercised: 1, id: "move:p" };
+const headerOfLedger = (over: Record<string, unknown> = {}, backend: string = NINJASK) => ({ backend: { backend_commit: backend, backend_format: 1, kind: "battle-native" }, corpora: CORPORA, showdown_commit: PIN, tier: "full", ...over });
+/** A ledger as lines: a header (the pins, the tier, the corpora; no hash) and one entity line. */
+const lines = (over: Record<string, unknown> = {}, backend: string = NINJASK): string => `${JSON.stringify({ header: headerOfLedger(over, backend) })}\n${JSON.stringify({ entity: ENTITY })}\n`;
+/** The hash of a ledger as the ledger tool defines it: SHA-256 of the JCS of the header with its entities, pairs and revocations. */
+const hashOf = (over: Record<string, unknown> = {}, backend: string = NINJASK): string => createHash("sha256").update(jcs({ ...headerOfLedger(over, backend), entities: [ENTITY], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
+/** A routing form's lines: the ledger's header and the hash it names. */
+const form = (over: Record<string, unknown> = {}, backend: string = NINJASK, hash: string = hashOf()): string => lines({ admission_hash: hash, ...over }, backend);
 const LEDGER_TEXT = lines();
-const FORM_TEXT = lines();
+const FORM_TEXT = form();
 const SEAT = { backend_commit: "a".repeat(40), verify: { code: 0, detail: "decisions 200000 (floor 200000), differences 0, admitted true" } };
 const CONFIG = { generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
 const facts = (over: Partial<Facts> = {}): Facts => ({
@@ -89,17 +97,25 @@ describe("checkPreconditions", () => {
     expect(failed({ pinned: { showdown: PIN, ninjask: "9".repeat(40) }, git: { ...facts().git, ninjask_gitlink: "9".repeat(40) }, module_build: null })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger"]));
     expect(failed({ pinned: { showdown: "8".repeat(40), ninjask: NINJASK }, git: { ...facts().git, showdown_gitlink: "8".repeat(40) } })).toEqual(expect.arrayContaining(["battle ledger", "probe ledger"]));
   });
-  it("refuses a missing, provisional, foreign or mismatched battle ledger", () => {
+  it("refuses a missing, provisional, foreign, mismatched or unbound battle ledger", () => {
     expect(failed({ battle_form: null })).toEqual(["battle ledger"]);
     expect(failed({ battle_ledger: null })).toEqual(["battle ledger"]);
-    expect(failed({ battle_form: lines({ tier: "provisional" }), battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: form({ tier: "provisional" }, NINJASK, hashOf({ tier: "provisional" })), battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
     expect(failed({ battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
-    expect(checkPreconditions(PLAN, facts({ battle_form: lines({}, "c".repeat(40)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/not of the pinned/);
+    expect(checkPreconditions(PLAN, facts({ battle_form: form({}, "c".repeat(40)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/not of the pinned/);
     expect(failed({ battle_ledger: lines({}, "c".repeat(40)) })).toEqual(["battle ledger"]);
-    expect(failed({ battle_form: lines({ showdown_commit: "8".repeat(40) }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: form({ showdown_commit: "8".repeat(40) }) })).toEqual(["battle ledger"]);
     expect(failed({ battle_ledger: lines({ corpora: [{ id: "other" }] }) })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: "not json\n" })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: "[]" })).toEqual(["battle ledger"]);
+    // no corpora on either side, no hash, a hash that is not the ledger's, a ledger body that is altered or garbled
+    expect(failed({ battle_form: form({ corpora: undefined }), battle_ledger: lines({ corpora: undefined }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_form: form({ admission_hash: undefined }) })).toEqual(["battle ledger"]);
+    expect(checkPreconditions(PLAN, facts({ battle_form: form({}, NINJASK, "0".repeat(64)) })).find((c) => c.name === "battle ledger")?.detail).toMatch(/admission hash is not/);
+    expect(failed({ battle_ledger: LEDGER_TEXT.replace('"admitted":true', '"admitted":false') })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: `${LEDGER_TEXT}{"other":1}\n` })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: `${LEDGER_TEXT}{"pair":{"a":"x"}}\n{"revoked":{"id":"y"}}\n` })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: `${LEDGER_TEXT}garbled\n` })).toEqual(["battle ledger"]);
   });
   it("refuses a missing or foreign probe ledger", () => {
     expect(failed({ probe_ledger: null })).toEqual(["probe ledger"]);
@@ -196,6 +212,7 @@ describe("evaluateWindow", () => {
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { games: 100 }))).reasons[0]).toMatch(/100 games.*below the protocol's 2000/);
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { decisions: 10 }))).reasons[0]).toMatch(/below the protocol/);
     expect(evaluateWindow(PLAN, [...base, run("native-wave", 1, 1, 9, { arm: "native-loop" })]).reasons).toEqual(["native-wave-1-r9: arm native-loop is not part of the M-C window"]);
+    expect(evaluateWindow(PLAN, [...base, base[0] as ThroughputRecord]).reasons).toEqual(["showdown-4-r1: the run id appears twice (a copied record)"]);
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { commit: "c".repeat(40) }))).reasons).toEqual(["the runs differ in commit: not comparable"]);
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { pool: "d".repeat(64) }))).reasons).toEqual(["the runs differ in pool_hash: not comparable"]);
   });

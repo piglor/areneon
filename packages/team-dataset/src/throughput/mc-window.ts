@@ -8,7 +8,8 @@
 // The floor, the target, the slice list and the window's shape are reviewed data (`config/throughput/mc-window.json`, read by `readWindowPlan`),
 // not constants here. Nothing in this file measures anything or touches the arms, and it imports no backend or ledger reader: the ledgers' headers
 // are read as plain JSON, and the damage-aware record is verified by the admission tool's own `verify` command (its exit code is a fact given here).
-import type { ThroughputRecord } from "@areneon/showdown-bridge";
+import { createHash } from "node:crypto";
+import { jcs, type Json, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { medianInt } from "./summary.ts";
 
 export class WindowPlanError extends Error {
@@ -123,6 +124,21 @@ function headerOf(text: string, what: string): LedgerHeader {
   throw new Error(`${what} does not start with a header line`);
 }
 
+const SECTION = { entity: "entities", pair: "pairs", revoked: "revoked" } as const;
+
+/** `admission_hash` of a ledger's lines: SHA-256 of the JCS of the ledger (the header with its entities, pairs and revocations), as the ledger tool defines it. */
+function ledgerHash(text: string): string {
+  const [first, ...rest] = text.split("\n").filter((line) => line !== "");
+  const ledger: Record<string, unknown> = { ...headerOf(`${first ?? ""}\n`, "the full ledger"), entities: [], pairs: [], revoked: [] };
+  for (const line of rest) {
+    const row = JSON.parse(line) as Record<string, unknown>;
+    const kind = Object.keys(row)[0] as keyof typeof SECTION;
+    if (Object.keys(row).length !== 1 || SECTION[kind] === undefined) throw new Error("a ledger line is not an entity, a pair or a revocation");
+    (ledger[SECTION[kind]] as unknown[]).push(row[kind]);
+  }
+  return createHash("sha256").update(jcs(ledger as unknown as Json)).digest("hex");
+}
+
 const GIB_KIB = 1024 * 1024;
 
 /** Every precondition of the window as one check each, in the runbook's order. */
@@ -160,8 +176,10 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
           if (facts.battle_ledger === null) throw new Error("the full battle ledger is missing (fetch it with the ledger asset tool, which holds its hash)");
           const ledger = headerOf(facts.battle_ledger, "the full ledger");
           if (ledger.backend?.backend_commit !== ninjask || ledger.showdown_commit !== showdown || ledger.tier !== "full") throw new Error("the full ledger is not of the pinned commits and the full tier");
-          if (JSON.stringify(ledger.corpora) !== JSON.stringify(form.corpora)) throw new Error("the full ledger's corpora are not the routing form's");
-          return `full-tier battle ledger for the pins (form ${String(form.admission_hash).slice(0, 8)}); the fetch holds its hash`;
+          if (!Array.isArray(form.corpora) || form.corpora.length === 0 || JSON.stringify(ledger.corpora) !== JSON.stringify(form.corpora)) throw new Error("the full ledger's corpora are not the routing form's");
+          if (typeof form.admission_hash !== "string" || !/^[0-9a-f]{64}$/.test(form.admission_hash)) throw new Error("the routing form names no admission hash");
+          if (ledgerHash(facts.battle_ledger) !== form.admission_hash) throw new Error("the full ledger's admission hash is not the routing form's");
+          return `full-tier battle ledger ${form.admission_hash.slice(0, 8)} for the pins, hash recomputed`;
         }),
   );
 
@@ -263,6 +281,11 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     if (!r.valid) reasons.push(`${r.run_id}: void (${r.void_reasons.join(", ")})`);
     else if (r.conditions.mode !== "idle") reasons.push(`${r.run_id}: run in ${r.conditions.mode} mode, never a gate figure`);
     else if (r.report.counts.games < plan.min_games || r.report.counts.decisions < plan.min_decisions) reasons.push(`${r.run_id}: ${r.report.counts.games} games and ${r.report.counts.decisions} decisions, below the protocol's ${plan.min_games} and ${plan.min_decisions}`);
+  }
+  const seen = new Set<string>();
+  for (const r of records) {
+    if (seen.has(r.run_id)) reasons.push(`${r.run_id}: the run id appears twice (a copied record)`);
+    seen.add(r.run_id);
   }
   const identity = (name: string, pick: (r: ThroughputRecord) => string): void => {
     if (new Set(records.map(pick)).size > 1) reasons.push(`the runs differ in ${name}: not comparable`);

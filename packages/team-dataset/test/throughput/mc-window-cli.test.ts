@@ -2,7 +2,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
+import { createHash } from "node:crypto";
+import { jcs, type Json, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
@@ -28,14 +29,17 @@ function fakeProc(processes: { pid: number; comm: string; cmd: string[]; state?:
 const PROBE_PATH = join(repo, "config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl");
 const PROBE = readFileSync(PROBE_PATH, "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
-const ledgerLines = `${JSON.stringify({ header: { admission_hash: "a".repeat(64), backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" } })}\n`;
+const ledgerHeader = { backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
+const ledgerLines = `${JSON.stringify({ header: ledgerHeader })}\n`;
+const hash = createHash("sha256").update(jcs({ ...ledgerHeader, entities: [], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
+const formLines = `${JSON.stringify({ header: { ...ledgerHeader, admission_hash: hash } })}\n`;
 
 /** The files of a window at the real pins; the checkout says the pins the constants say. */
 function files(): { dir: string; config: string; ledger: string; form: string; seat: string; build: string; ext: string } {
   const dir = mkdtempSync(join(tmpdir(), "mc-window-"));
   writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record: { backend: { backend_commit: "a".repeat(40) } }, record_hash: "0".repeat(64) })}\n`);
   writeFileSync(join(dir, "ledger.jsonl"), ledgerLines);
-  writeFileSync(join(dir, "form.jsonl"), ledgerLines);
+  writeFileSync(join(dir, "form.jsonl"), formLines);
   writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
   mkdirSync(join(dir, "module"));
   mkdirSync(join(dir, "ext"));
