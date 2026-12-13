@@ -5,7 +5,7 @@
 // Needs the built module (`scripts/fetch-native-module.sh`: ARENEON_NINJASK_PYTHON (3.12), ARENEON_NINJASK_DATA, ARENEON_NINJASK_PYTHONPATH),
 // the project's Python environment, and the full root ledger the repository's routing form names: fetch it with
 //   node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-//     --form config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl --out .tmp/native-ledger.jsonl
+//     --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out .tmp/native-ledger.jsonl
 // (or point ARENEON_NATIVE_LEDGER at it). Skipped without them; required under ARENEON_REQUIRE_NINJASK=1.
 import { createHash } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";

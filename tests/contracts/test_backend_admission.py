@@ -198,18 +198,21 @@ def test_lines_refusals() -> None:
 # Python reader, has the pinned hash.
 KERNEL_LEDGER = (
     Path(__file__).resolve().parents[2]
+    / "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl"
+)
+KERNEL_ADMISSION_HASH = "e7c24895e4f4d9c69e4ea93118d8384b5fc9eda2fc09dcebdbdb76e086d5f81d"
+# The kernel ledger of the pin before #1636 stays beside it as history (built at Showdown 7244fe8e);
+# the live pin refuses it.
+KERNEL_HISTORY_LEDGER = (
+    Path(__file__).resolve().parents[2]
     / "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl"
 )
-KERNEL_ADMISSION_HASH = "11a5f2767cd644b9bb322e9761ff4c56d61eaeb53504860a0d4f5198a3d74fe9"
-# The kernel ledger is history of the Showdown pin it was built at; the live pin refuses it (#1636).
-KERNEL_LEDGER_PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+KERNEL_HISTORY_PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 
 
 def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
-    with pytest.raises(AdmissionError, match="another pinned engine"):
-        read_backend_admission_lines(text, PIN)
-    ledger = read_backend_admission_lines(text, KERNEL_LEDGER_PIN)
+    ledger = read_backend_admission_lines(text, PIN)
     assert backend_admission_lines(ledger) == text
     assert admission_hash(ledger) == KERNEL_ADMISSION_HASH
     assert ledger["backend"]["kind"] == "damage-kernel"
@@ -218,6 +221,15 @@ def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
     assert fresh[0]["distinct_items"] >= 200_000
     backend = ledger["backend"]
     assert fresh[0]["seed"] == fresh_seed(backend["backend_commit"], backend["backend_format"])
+    assert ledger["revoked"] == []
+
+
+def test_the_kernel_ledger_before_1636_is_history_and_admits_nothing_at_the_live_pin() -> None:
+    text = KERNEL_HISTORY_LEDGER.read_text(encoding="utf-8")
+    with pytest.raises(AdmissionError, match="another pinned engine"):
+        read_backend_admission_lines(text, PIN)
+    history = read_backend_admission_lines(text, KERNEL_HISTORY_PIN)
+    assert admission_hash(history) != KERNEL_ADMISSION_HASH
 
 
 def routing_ledger(tier: str, mix: list[str] | None) -> dict[str, Any]:

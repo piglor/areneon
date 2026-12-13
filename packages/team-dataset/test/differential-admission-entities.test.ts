@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
 // (fixtures/loop/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
-// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 958 of the
+// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 718 of the
 // 1,336 non-Mega queries where it admitted 3 when every move of a set counted.
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -18,10 +18,8 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 describe("the entities of the recorded damage-aware queries", () => {
   const engine = loadEngine();
   const facts = queryFacts(engine);
-  // The committed ledger is history of the Showdown pin before #1636: the live pin refuses it, so it is read at the pin it names.
-  const text = read("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl");
-  const pin = (JSON.parse(text.split("\n")[0] as string) as { header: { showdown_commit: string } }).header.showdown_commit;
-  const ledger = readAdmissionLines(text, { showdown_commit: pin });
+  // The committed ledger is the one of the live pin (#1636).
+  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl"), { showdown_commit: engine.commit });
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {
@@ -43,7 +41,7 @@ describe("the entities of the recorded damage-aware queries", () => {
     }
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
-    expect(admitted).toBe(958);
+    expect(admitted).toBe(718);
   });
 
   it("refused only for an unused move before: a recorded damage query whose used move and combatants are admitted now routes", () => {

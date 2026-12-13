@@ -91,16 +91,16 @@ fn process() -> Option<(ProcessSpec, Blockers)> {
 
 fn ledger_path() -> PathBuf {
     root().join(format!(
-        "config/backends/{FORMAT}.native-probe.admission.jsonl"
+        "config/backends/{FORMAT}.native-probe.admission.27c735b6.jsonl"
     ))
 }
 
 /// The committed ledger of the vendored fork, verified against its commit and the pinned engine. With `ARENEON_REQUIRE_NINJASK=1`
 /// the two commits must be given (the `ninjask` CI job does); without them the ledger is left out (a local skip).
 ///
-/// Since #1636 the committed ledger is history of the pins before the Areneon Showdown fork (no ledger is rebuilt there: a 200,000-battle
-/// campaign), so it is verified against the pins its own header names, not the live ones: the live pins are refused by the TypeScript
-/// readers (`native-ledger-commit.test.ts`), and this test only holds the routing (which queries go native) over its admissions.
+/// The committed ledger (`.27c735b6`, rebuilt at the pins of #1636) is verified against the pins its own header names, which are the live
+/// ones (`native-ledger-commit.test.ts` holds that on the TypeScript side); this test only holds the routing (which queries go native)
+/// over its admissions. The ledger of the pins before stays beside it as history.
 fn ledger_pins(path: &Path) -> (String, String) {
     let text = fs::read_to_string(path).expect("the ledger");
     let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();

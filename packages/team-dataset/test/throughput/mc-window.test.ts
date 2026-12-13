@@ -44,7 +44,7 @@ describe("auditModeOf", () => {
 });
 
 // A coherent world: a small full-tier battle ledger, the real probe ledger, a seat record over it, all at one pair of pins.
-const PROBE = readFileSync(new URL("config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", root), "utf8");
+const PROBE = readFileSync(new URL("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl", root), "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const NINJASK = probeHeader.backend.backend_commit;
 const SHOWDOWN = probeHeader.showdown_commit;

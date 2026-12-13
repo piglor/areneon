@@ -144,14 +144,16 @@ describe("3. the ledger", () => {
     expect(readBackendAdmission(JSON.parse(JSON.stringify(ledger)), { showdown_commit: engine.commit })).toEqual(ledger);
   }, 600_000);
 
-  it("the committed admission ledger is this kernel version's, history of the Showdown pin before #1636, and refused at the live pin", () => {
+  it("the committed admission ledger is this kernel version's, built at the live Showdown pin; the one of the pin before #1636 is history and refused", () => {
     // The committed lines form; no silent pass when it is missing (readFileSync throws).
     const text = readFileSync(fileURLToPath(new URL(`../../../${KERNEL_LEDGER}`, import.meta.url)), "utf8");
-    // Showdown moved to the fork 27c735b6 (#1636) and the effects record and the inventory fixture moved with it; no kernel ledger is rebuilt
-    // there (200,000 distinct covered queries are a campaign), so the reader refuses it: nothing is admitted from it, and no run reads it
-    // (the kernel is not wired to a ledger at run time; only the admission script and these tests are).
-    expect(() => readAdmissionLines(text, { showdown_commit: engine.commit })).toThrow("another pinned engine");
-    const ledger = readAdmissionLines(text, { showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b" });
+    // Showdown moved to the fork 27c735b6 (#1636), the effects record and the inventory fixture moved with it, and the ledger was rebuilt there
+    // (200,000 distinct covered queries, `gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl`). The ledger built at 7244fe8e stays
+    // beside it unchanged as history: the live pin refuses it and nothing is admitted from it.
+    const history = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl", import.meta.url)), "utf8");
+    expect(() => readAdmissionLines(history, { showdown_commit: engine.commit })).toThrow("another pinned engine");
+    expect(history).not.toBe(text);
+    const ledger = readAdmissionLines(text, { showdown_commit: engine.commit });
     expect(admissionLines(ledger)).toBe(text); // the committed bytes are the canonical lines
     expect(admissionHash(ledger)).toBe(KERNEL_ADMISSION_HASH);
     expect(ledger.backend).toEqual({ kind: KERNEL_KIND, backend_format: h.kernel.backend_format, backend_commit: ledger.backend.backend_commit });

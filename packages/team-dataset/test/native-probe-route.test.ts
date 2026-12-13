@@ -227,11 +227,11 @@ function ledgerOpen(): BackendAdmission {
 }
 
 describe("the committed probe ledger", () => {
-  it("reads for the pin it was built at (the live pin refuses it, #1636) and routes to the native probe a query it admits", () => {
-    const text = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url)), "utf8");
-    const { backend: identity, showdown_commit } = (JSON.parse(text.slice(0, text.indexOf("\n"))) as { header: { backend: { backend_format: number; backend_commit: string }; showdown_commit: string } }).header;
-    expect(() => readProbeLedger(text, engine, identity)).toThrow("another pinned engine");
-    const ledger = readProbeLedger(text, { commit: showdown_commit }, identity);
+  it("reads at the live pin (#1636), is refused at the one before, and routes to the native probe a query it admits", () => {
+    const text = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl", import.meta.url)), "utf8");
+    const { backend: identity } = (JSON.parse(text.slice(0, text.indexOf("\n"))) as { header: { backend: { backend_format: number; backend_commit: string }; showdown_commit: string } }).header;
+    expect(() => readProbeLedger(text, { commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b" }, identity)).toThrow("another pinned engine");
+    const ledger = readProbeLedger(text, engine, identity);
     expect(ledger.backend.kind).toBe("native-probe");
     const native = fakeNative();
     const route = nativeProbeRoute({ native: native.backend, ledger });
