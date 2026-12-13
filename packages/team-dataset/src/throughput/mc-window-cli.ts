@@ -25,8 +25,8 @@ export interface McWindowIo {
 
 const OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window.json" },
-  config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl" },
-  "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl" },
+  config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl" },
+  "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl" },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
 } as const;
 

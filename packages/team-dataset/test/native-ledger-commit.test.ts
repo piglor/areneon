@@ -5,11 +5,11 @@ import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
 
-// Always runs (no engine, no build): the committed ledger of the native probe is for the live pins (fork 0f453037, Showdown 27c735b6,
-// #1636), built by a 600,000-answer campaign at them. The ledger of the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it
+// Always runs (no engine, no build): the committed ledger of the native probe is for the live pins (fork b50684fa, Showdown 27c735b6,
+// #1656), built by a 600,000-answer campaign at them. The ledger of the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it
 // unchanged as history, and the readers refuse it: every query routes to the engine, nothing is admitted from it.
-const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl", import.meta.url);
-const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6.json", import.meta.url);
+const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl", import.meta.url);
+const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6-b50684fa.json", import.meta.url);
 const HISTORY = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url);
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const HISTORY_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";
@@ -49,20 +49,19 @@ describe("the committed native-probe ledger", () => {
     expect(report.fresh.count_mismatches).toBe(0);
     expect(report.fresh.answered).toBe(600_000);
     expect(report.admission_hash).toBe(admissionHash(readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT })));
-    // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md): this ledger has 14
-    // differences, all move_outcome (filed as #1656), and 59 revoked entities, `kind:move_outcome` among them. The Revival Blessing fix
-    // is in the fork commit, so `move:revivalblessing` is not revoked.
+    // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). The ledger of the fork
+    // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the fork with the fix (b50684fa), has none,
+    // so nothing is revoked and `kind:move_outcome` is admitted.
     const entities = lines.flatMap((l) => (l.entity === undefined ? [] : [l.entity as { id: string; admitted: boolean; counts: { differing: number }[] }]));
     const revoked = lines.flatMap((l) => (l.revoked === undefined ? [] : [(l.revoked as { id: string }).id]));
     const differing = entities.filter((e) => e.counts.some((c) => c.differing > 0));
     for (const e of differing) expect(e.admitted, e.id).toBe(false);
     expect(report.fresh.differences === 0).toBe(report.revoked === 0);
-    expect(report.fresh.differences).toBe(14);
-    expect(report.revoked).toBe(59);
-    expect(revoked).toHaveLength(59);
-    expect(revoked).toContain("kind:move_outcome");
-    expect(revoked).not.toContain("move:revivalblessing");
-    expect(entities.find((e) => e.id === "kind:move_outcome")?.admitted).toBe(false);
+    expect(report.fresh.differences).toBe(0);
+    expect(differing).toHaveLength(0);
+    expect(report.revoked).toBe(0);
+    expect(revoked).toHaveLength(0);
+    expect(entities.find((e) => e.id === "kind:move_outcome")?.admitted).toBe(true);
     expect(entities.find((e) => e.id === "move:revivalblessing")?.admitted).not.toBe(false);
   });
 });

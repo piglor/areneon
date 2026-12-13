@@ -588,7 +588,7 @@ const MIN_FRESH_ITEMS: u64 = 200_000;
 /// Fresh exercising items an entity needs, all equal (`N_EXERCISED`).
 const N_EXERCISED: u64 = 20;
 
-/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.27c735b6.jsonl`).
+/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.27c735b6-b50684fa.jsonl`).
 #[derive(Debug, Default)]
 pub struct LedgerAdmission {
     admitted: HashSet<String>,
@@ -1219,14 +1219,14 @@ mod tests {
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
     /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. Since #1614 a query's entities are
-    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 718 of the 1,336 (958 at the 10f88a12 ledger) recorded
+    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 1,274 of the 1,336 (718 at the 0f453037 ledger, 958 at the 10f88a12 one) recorded
     /// queries without a declared Mega Evolution (3 before), and `admission-entities.json` (held by the TypeScript test over the real
     /// `queryFacts`) names the entities of each one: this side reproduces them all.
     #[test]
     fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join(
-            "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl",
+            "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl",
         );
         let header: Value =
             serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())
@@ -1279,11 +1279,11 @@ mod tests {
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 718,
-            "the router's rule admits 718 of the recorded queries"
+            admitted, 1274,
+            "the router's rule admits 1274 of the recorded queries"
         );
         assert_eq!(
-            expected["admitted_by_committed_ledger"], 718,
+            expected["admitted_by_committed_ledger"], 1274,
             "the fixture names the same count"
         );
     }
