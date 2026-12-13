@@ -50,7 +50,7 @@ describe("the port", () => {
     const model = join(scratch, "model");
     mkdirSync(model, { recursive: true });
     cpSync(files.model_dir, model, { recursive: true });
-    const target = join(model, "generator-matched.uniform-v1.json");
+    const target = join(model, "generator-matched.uniform-v1.27c735b6.json");
     const v = JSON.parse(readFileSync(target, "utf8")) as { source: { generator_config_hash: string } };
     v.source.generator_config_hash = "0".repeat(64);
     writeFileSync(target, JSON.stringify(v));

@@ -29,7 +29,7 @@ make setup check   # build pinned Showdown, install everything, run every offlin
 
 The engine is the legality authority, so a pin bump is its own PR:
 
-1. Move the submodule (`git -C vendor/pokemon-showdown checkout <sha>`) and set `PINNED_SHOWDOWN_COMMIT` in `packages/showdown-bridge/src/engine.ts` to the same SHA.
+1. Move the submodule (`git -C vendor/pokemon-showdown checkout <sha>`; its URL in `.gitmodules` is the fork `piglor/pokemon-showdown`, so fetch the commit from there) and set `PINNED_SHOWDOWN_COMMIT` in `packages/showdown-bridge/src/engine.ts` to the same SHA.
 2. `make showdown`, then `node packages/showdown-bridge/scripts/capture-golden.ts`.
 3. Review every changed fixture under `fixtures/showdown/` and update the gap ledger records in `rules/gaps/`, then regenerate [docs/showdown-champions-gaps.md](docs/showdown-champions-gaps.md) with `node packages/showdown-bridge/scripts/gaps-doc.ts` (a test fails while the doc and the records differ).
 4. Move the rules channel to the new build (ADR-007): set `hash` in `rules/channels/stable.json` to the output of `node packages/showdown-bridge/scripts/rules-hash.ts` and raise `seq` by 1. The rules snapshot includes the engine commit, so `node packages/showdown-bridge/scripts/check-rules.ts` (part of `make ts`) fails until you do.

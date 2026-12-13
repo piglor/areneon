@@ -8,14 +8,17 @@ Needs the built extension (``make native-loop-py``, on ``PYTHONPATH``), the form
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs
 from areneon_ml.native_play import wave_host as wh
 
 REPO = Path(__file__).resolve().parents[3]
@@ -62,7 +65,9 @@ def request(env: Path, games: int = 4) -> dict[str, Any]:
     }
 
 
-def play(env: Path, document: dict[str, Any]) -> tuple[int, list[dict[str, Any]], str]:
+def play(
+    env: Path, document: dict[str, Any], extra: Sequence[str] = ()
+) -> tuple[int, list[dict[str, Any]], str]:
     assert DATA is not None
     out, err = io.StringIO(), io.StringIO()
     argv = [
@@ -78,6 +83,7 @@ def play(env: Path, document: dict[str, Any]) -> tuple[int, list[dict[str, Any]]
         "4",
         "--device",
         "cpu",
+        *extra,
     ]
     code = wh.run(argv, io.StringIO(json.dumps(document) + "\n"), out, err)
     return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
@@ -153,3 +159,135 @@ def test_a_malformed_request_is_refused_by_the_real_host(tmp_path: Path) -> None
     assert code == wh.EXIT_REQUEST
     assert events == []
     assert "team" in err
+
+
+# -- the native damage-aware seat on the real engine (MC-DA) ---------------------------------------
+
+PROBE = os.environ.get("ARENEON_NINJASK_PROBE")
+NINJASK_COMMIT = os.environ.get("ARENEON_NINJASK_COMMIT")
+SHOWDOWN_COMMIT = os.environ.get("ARENEON_SHOWDOWN_COMMIT")
+HAVE_SEAT = HAVE and None not in (PROBE, NINJASK_COMMIT, SHOWDOWN_COMMIT)
+if HAVE and not HAVE_SEAT and os.environ.get("ARENEON_REQUIRE_NINJASK") == "1":
+    raise RuntimeError("ARENEON_REQUIRE_NINJASK=1: the native probe process and both commits")
+LEDGER = REPO / "config" / "backends" / f"{FORMAT}.native-probe.admission.27c735b6.jsonl"
+BACKEND_COMMIT = "b" * 40
+
+
+def admission_line(tamper: bool = False, admitted: bool = True) -> str:
+    """A self-consistent test record (the real one is the 200,000-decision admission run)."""
+    record: dict[str, Any] = {
+        "rule": "admission/1",
+        "policy_id": "damage-aware@v3",
+        "backend": {
+            "kind": "native-damage-aware",
+            "backend_commit": BACKEND_COMMIT,
+            "probe_commit": NINJASK_COMMIT,
+        },
+        "ledger_sha256": hashlib.sha256(LEDGER.read_bytes()).hexdigest(),
+        "showdown_commit": SHOWDOWN_COMMIT,
+        "decisions": 200_000,
+        "choice_differences": 0,
+        "count_differences": 0,
+        "query_sequence_differences": 0,
+        "structure_differences": 0,
+        "queries": {"compared": 10, "abstained": 1, "differing": 0},
+        "routing": {"native": 90, "unadmitted": 5, "abstained": {"move:counter": 10}},
+        "shadow": {"sampled": 100, "equal": 100, "differences": 0, "reference_errors": 0},
+        "min_decisions": 200_000,
+        "admitted": admitted,
+    }
+    digest = hashlib.sha256(jcs(record)).hexdigest()
+    if tamper:
+        record["decisions"] = 1
+    return json.dumps({"record": record, "record_hash": digest})
+
+
+def damage_config(tmp_path: Path, admission: str | None) -> Path:
+    assert DATA is not None
+    path = tmp_path / "damage-aware.json"
+    config: dict[str, Any] = {
+        "root": str(REPO),
+        "backend_commit": BACKEND_COMMIT,
+        "probe_commit": NINJASK_COMMIT,
+        "showdown_commit": SHOWDOWN_COMMIT,
+        "probe_bin": PROBE,
+        "probe_dex": f"{DATA}/format/{FORMAT}.json",
+        "mechanics": str(REPO / "config" / "mechanics" / f"{FORMAT}.json"),
+        "ledger": str(LEDGER),
+        "pinned": {
+            "program": "node",
+            "args": [str(REPO / "packages" / "showdown-bridge" / "scripts" / "probe-service.ts")],
+        },
+        "legality": {
+            "program": "node",
+            "args": ["packages/showdown-bridge/scripts/legality-service.ts"],
+        },
+    }
+    if admission is not None:
+        record = tmp_path / "admission.json"
+        record.write_text(admission + "\n", encoding="utf-8")
+        config["admission"] = str(record)
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def seat_request(env: Path) -> dict[str, Any]:
+    # four games: two slots, so both half-waves hold a game (one slot retires half 1 from the start)
+    document = request(env, games=4)
+    for entry in document["entries"]:
+        entry["seats"] = {"p1": 0, "p2": 3}
+    return document
+
+
+def play_seat(
+    tmp_path: Path, config: Path | None, name: str
+) -> tuple[int, list[dict[str, Any]], str]:
+    (tmp_path / name).mkdir()
+    env = tmp_path / name / "inference-env.json"
+    extra = ["--damage-aware-config", str(config)] if config else []
+    return play(env, seat_request(env), extra)
+
+
+@pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
+def test_a_wave_with_the_admitted_damage_aware_seat_plays_and_is_repeatable(tmp_path: Path) -> None:
+    config = damage_config(tmp_path, admission_line())
+    runs = []
+    for name in ("a", "b"):
+        code, events, err = play_seat(tmp_path, config, name)
+        assert code == 0, err
+        runs.append(events)
+    first = runs[0]
+    assert [e["kind"] for e in first] == ["record"] * 4 + ["done"]
+    reports = first[-1]["seat_reports"]
+    assert [(r["plan_index"], r["seat"]) for r in reports] == [(g, "p2") for g in range(4)]
+    for report in reports:
+        assert report["counts"]["decisions"] > 0
+        assert report["shadow"]["sampled"] == report["shadow"]["decisions"] > 0
+        assert report["shadow"]["differences"] == 0
+        assert report["shadow"]["reference_errors"] == 0
+    # the records and the seats' reports are those of a rerun
+    assert [e for e in runs[0] if e["kind"] != "done"] == [
+        e for e in runs[1] if e["kind"] != "done"
+    ]
+    assert runs[0][-1]["seat_reports"] == runs[1][-1]["seat_reports"]
+
+
+@pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
+def test_a_wave_seating_the_damage_aware_without_an_admitted_record_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The negative control: each way of having no admitted record is refused, nothing is played."""
+    cases: dict[str, Path | None] = {"none": None}
+    for name, line in (
+        ("tampered", admission_line(tamper=True)),
+        ("refusing", admission_line(admitted=False)),
+        ("absent", None),
+    ):
+        (tmp_path / f"c-{name}").mkdir()
+        cases[name] = damage_config(tmp_path / f"c-{name}", line)
+    for name, config in cases.items():
+        code, events, err = play_seat(tmp_path, config, f"run-{name}")
+        assert code == 1, name
+        assert events == [], name
+        assert "admission" in err, (name, err)
+        assert str(tmp_path) not in err, name

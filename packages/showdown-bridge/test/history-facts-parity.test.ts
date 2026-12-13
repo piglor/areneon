@@ -201,7 +201,7 @@ async function sweep(name: string, specs: Spec[]): Promise<void> {
 describe("history facts equal the live engine's fields at every request of both seats", () => {
   it("random-play corpus", async () => sweep("random", loadRandomCorpus().slice(0, MAX) as Spec[]), 600_000);
   it("unavailable corpus (pending-first play)", async () => sweep("unavailable", corpus("unavailable").map((s) => ({ ...s, actors: { p1: "pending-first", p2: "pending-first" } as const }))), 600_000);
-  it("the Illusion, Baton Pass, Fling, revival and side-guard battles", async () => sweep("special", ["illusion", "baton-pass", "baton-pass-volatiles", "fling", "revival", "side-guard"].filter((d) => existsSync(join(FORMAT_DIR, d, "battle.json"))).map(single)), 600_000);
+  it("the Illusion, Baton Pass, Fling, revival (a revived Pokemon keeps its attacked count) and side-guard battles", async () => sweep("special", ["illusion", "baton-pass", "baton-pass-volatiles", "fling", "revival", "revival-attacked", "side-guard"].filter((d) => existsSync(join(FORMAT_DIR, d, "battle.json"))).map(single)), 600_000);
   it("the targeted fidelity corpus", async () => sweep("fidelity", corpus("search-fidelity")), 3_600_000);
   it("the Transform battle (a recorded game with no seeds: its channels give facts with no refusal, Transform's copy of timesAttacked included)", () => {
     const b = single("transform");

@@ -5,7 +5,7 @@ import { type FormTable, routingEntities, teamEntities } from "../src/battle.ts"
 
 const forms: FormTable = {
   schema_version: 1,
-  showdown_commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  showdown_commit: "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   format_id: "x",
   item_formes: { gengarite: { gengar: "gengarmega" }, kangaskhanite: { kangaskhan: "kangaskhanmega" }, zygardite: { zygardecomplete: "zygardemega" } },
   changers: ["powerconstruct", "stancechange"],

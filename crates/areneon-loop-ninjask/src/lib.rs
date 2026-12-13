@@ -36,6 +36,10 @@ fn engine_limit(max_turns: u32) -> u32 {
     max_turns.saturating_add(1)
 }
 
+/// The seats' names in the channels' `|player|` lines: the seat ids themselves, as the Showdown path's runner and the native battle server
+/// (`names=("p1", "p2")`) name them, so a replayed channel equals the one the wave recorded.
+pub const SEAT_NAMES: [&str; 2] = ["p1", "p2"];
+
 fn err(message: impl Into<String>) -> EngineError {
     EngineError(message.into())
 }

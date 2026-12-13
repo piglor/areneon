@@ -24,7 +24,7 @@ import os
 import re
 import struct
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,7 @@ import torch
 from areneon_contracts.contracts import jcs
 from safetensors import SafetensorError, deserialize
 
+from areneon_ml.checkpoint.rebind import REPO, Rebind, old_engine_hashes, old_versions
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ConfigError, ModelConfig, PolicyNetwork, init_network
@@ -49,6 +50,11 @@ _DTYPE = "F32"
 
 class CheckpointFileError(ValueError):
     """Bytes are not a checkpoint this build can load, or are not the one asked for."""
+
+
+class CheckpointRebindError(CheckpointFileError):
+    """The checkpoint names another engine-data table or encoder version than the current one, and
+    no    verified rebind record (``areneon_ml.checkpoint.rebind``) covers it (#1636)."""
 
 
 class CheckpointOptionsError(CheckpointFileError):
@@ -154,6 +160,17 @@ def checkpoint_bytes(network: PolicyNetwork, game: GameData) -> bytes:
     )
 
 
+def repack(network: PolicyNetwork, game: GameData, read: bytes) -> bytes:
+    """``network`` as a file: ``checkpoint_bytes`` for ``game``, except that a checkpoint ``read``
+    through a verified rebind (#1636) is written with the header it was read with (its old engine
+    data and encoder version), so that its id, the hash of its bytes, is what it was known by."""
+    meta = _metadata(read_header(read))
+    if meta[f"{PREFIX}engine_data_hash"] == game.engine_data_hash:
+        return checkpoint_bytes(network, game)
+    state = {name: tensor.to(torch.float32) for name, tensor in network.state_dict().items()}
+    return pack_safetensors(state, meta)
+
+
 def unpack_safetensors(
     data: bytes, expected: Mapping[str, tuple[torch.dtype, tuple[int, ...]]]
 ) -> dict[str, torch.Tensor]:
@@ -215,12 +232,14 @@ def _check_options(format_: str, config: ModelConfig, configured: ModelConfig | 
         raise CheckpointOptionsError("the checkpoint was made with other model options")
 
 
-def load_checkpoint(
+def load_checkpoint(  # noqa: PLR0912, PLR0913, PLR0917
     data: bytes,
     game: GameData,
     expected_id: str,
     role: str | None = None,
     configured: ModelConfig | None = None,
+    rebinds: Sequence[Rebind] | None = None,
+    root: Path = REPO,
 ) -> PolicyNetwork:
     """Rebuild the network a checkpoint holds, refusing anything that does not fit.
 
@@ -230,7 +249,10 @@ def load_checkpoint(
 
     Refused: bytes that do not hash to ``expected_id``; a file of another format or
     (when ``role`` is given) another role;
-    another engine-data table or encoder version than ``game``'s; a configuration
+    another engine-data table or encoder version than ``game``'s, unless a verified rebind record
+    (``rebinds``, default the committed ones) names the checkpoint's as the old one of ``game``'s
+    (``CheckpointRebindError`` otherwise, ``RebindError`` for a record that does not hold); a
+    configuration
     that is not valid; tensors whose names, dtype or shapes differ from the network's.
     A format that does not fit the file's options (``FORMAT_OPTIONS`` exactly when an option
     changes the layout) is refused. When ``configured`` (the model config the caller runs
@@ -255,10 +277,21 @@ def load_checkpoint(
     except (json.JSONDecodeError, ConfigError, RuntimeError, MemoryError) as exc:
         raise CheckpointFileError(f"the checkpoint's configuration is not valid: {exc}") from exc
     _check_options(meta[f"{PREFIX}format"], config, configured)
+    current = encoder_version(game, config.encoder)
     if meta[f"{PREFIX}engine_data_hash"] != game.engine_data_hash:
-        raise CheckpointFileError("the checkpoint was made for another engine-data table")
-    if meta[f"{PREFIX}encoder_version"] != encoder_version(game, config.encoder):
-        raise CheckpointFileError("the checkpoint was made for another encoder version")
+        # Only a verified record, and only for the table whose old hash the file names.
+        if meta[f"{PREFIX}engine_data_hash"] not in old_engine_hashes(game, rebinds):
+            raise CheckpointRebindError(
+                "the checkpoint was made for another engine-data table (no rebind record names it)"
+            )
+        if meta[f"{PREFIX}encoder_version"] not in old_versions(
+            game, config.encoder, rebinds, root
+        ):
+            raise CheckpointRebindError(
+                "the checkpoint was made for another encoder version than the record's old one"
+            )
+    elif meta[f"{PREFIX}encoder_version"] != current:
+        raise CheckpointRebindError("the checkpoint was made for another encoder version")
     expected = {name: tuple(t.shape) for name, t in network.state_dict().items()}
     listed = {name: entry for name, entry in header.items() if name != "__metadata__"}
     if set(listed) != set(expected):

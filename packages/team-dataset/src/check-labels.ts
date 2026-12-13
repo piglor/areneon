@@ -27,6 +27,7 @@ import {
   readUsageWeightTable,
   ROLE_SETS_FILE,
   roleSetTableHash,
+  supersededRecords,
   usageTableHash,
   type TeamGeneratorConfig,
   type TeamLabelSet,
@@ -88,7 +89,8 @@ function usageProblems(config: TeamGeneratorConfig, dir: string, vocabulary: Tea
   const named = config.proposal?.components.find((c) => c.kind === "usage");
   if (named === undefined) return [];
   const usageDir = join(dir, "usage");
-  const files = existsSync(usageDir) ? readdirSync(usageDir).filter((f) => f.endsWith(".json")).sort() : [];
+  const history = supersededRecords();
+  const files = existsSync(usageDir) ? readdirSync(usageDir).filter((f) => f.endsWith(".json") && !history.has(join(usageDir, f))).sort() : [];
   for (const file of files) {
     const table = readUsageWeightTable(JSON.parse(readFileSync(join(usageDir, file), "utf8")), vocabulary);
     if (usageTableHash(table) !== named.usage_table_hash) continue;
@@ -111,7 +113,8 @@ export function checkTeamConfigs(
     const vocabulary = vocabularyOf(engine, format, table);
     const read = (name: string): unknown => JSON.parse(readFileSync(join(dir, name), "utf8"));
     // Every generator*.json is a TeamGeneratorConfig; a role_sets component must name the committed role-set table and a usage component a committed usage table.
-    const generators = readdirSync(dir).filter((f) => /^generator(\..+)?\.json$/.test(f)).sort();
+    const history = supersededRecords();
+    const generators = readdirSync(dir).filter((f) => /^generator(\..+)?\.json$/.test(f) && !history.has(join(dir, f))).sort();
     for (const [name, check] of [
       ["labels.json", (v: unknown) => labelProblems(readTeamLabelSet(v, table), vocabulary)],
       ...(generators.includes("generator.json") ? [] : [["generator.json", () => []] as const]),

@@ -1,0 +1,192 @@
+// `mc-window.ts`: the collector over a fake /proc, a scripted git and guard, and real files; and the verdict over a records directory.
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { jcs, type Json, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
+import { describe, expect, it } from "vitest";
+import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
+import { Proc } from "../../src/throughput/procfs.ts";
+import { readFileSync } from "node:fs";
+
+const repo = new URL("../../../../", import.meta.url).pathname;
+const SAMPLE = readFileSync(join(repo, "fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json"), "utf8");
+const plan = JSON.parse(readFileSync(join(repo, "config/throughput/mc-window.json"), "utf8")) as { slices: { pr: number }[]; game_processes: number[]; native_threads: number[] };
+
+const statLine = (pid: number, comm: string, state = "S", ppid = 1): string => `${pid} (${comm}) ${[state, ppid, pid, pid, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 1, 0, 1000, 0, 0, ...Array.from({ length: 28 }, () => 0)].join(" ")}\n`;
+/** A fake /proc: the given processes (pid, comm, command line), MemAvailable in KiB. */
+function fakeProc(processes: { pid: number; comm: string; cmd: string[]; state?: string }[], availableKib = 20 * 1024 * 1024): Proc {
+  const root = mkdtempSync(join(tmpdir(), "mc-window-proc-"));
+  writeFileSync(join(root, "meminfo"), `MemTotal: 33554432 kB\nMemAvailable: ${availableKib} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n`);
+  for (const p of processes) {
+    mkdirSync(join(root, String(p.pid)));
+    writeFileSync(join(root, String(p.pid), "stat"), statLine(p.pid, p.comm, p.state));
+    writeFileSync(join(root, String(p.pid), "cmdline"), `${p.cmd.join("\0")}\0`);
+  }
+  return new Proc(root);
+}
+
+const PROBE_PATH = join(repo, "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl");
+const PROBE = readFileSync(PROBE_PATH, "utf8");
+const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
+const ledgerHeader = { backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
+const ledgerLines = `${JSON.stringify({ header: ledgerHeader })}\n`;
+const hash = createHash("sha256").update(jcs({ ...ledgerHeader, entities: [], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
+const formLines = `${JSON.stringify({ header: { ...ledgerHeader, admission_hash: hash } })}\n`;
+
+/** The files of a window at the real pins; the checkout says the pins the constants say. */
+function files(): { dir: string; config: string; ledger: string; form: string; seat: string; build: string; ext: string } {
+  const dir = mkdtempSync(join(tmpdir(), "mc-window-"));
+  writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record: { backend: { backend_commit: "a".repeat(40) } }, record_hash: "0".repeat(64) })}\n`);
+  writeFileSync(join(dir, "ledger.jsonl"), ledgerLines);
+  writeFileSync(join(dir, "form.jsonl"), formLines);
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+  mkdirSync(join(dir, "module"));
+  mkdirSync(join(dir, "ext"));
+  writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
+  writeFileSync(join(dir, "module", "build.json"), JSON.stringify({ fork_commit: probeHeader.backend.backend_commit, fork_clean: true }));
+  return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
+}
+
+interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
+function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = {}): McWindowIo & { lines: string[]; errors: string[] } {
+  const lines: string[] = [];
+  const errors: string[] = [];
+  return {
+    lines, errors, repoRoot: repo, env, proc, out: (l) => lines.push(l), err: (l) => errors.push(l),
+    run: (command, args) => {
+      if (command !== "git") return args.includes("verify") ? { code: script.verify ?? 0, stdout: "decisions 200000 (floor 200000), differences 0, admitted true\n" } : { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
+      const rest = args.slice(2);
+      const key = rest.join(" ");
+      if (key === "rev-parse HEAD") return { code: 0, stdout: `${"f".repeat(40)}\n` };
+      if (key === "rev-parse --abbrev-ref HEAD") return { code: 0, stdout: `${script.branch ?? "main"}\n` };
+      if (key === "status --porcelain") return { code: 0, stdout: script.dirty === true ? " M x\n" : "" };
+      if (rest[0] === "log") return { code: 0, stdout: `${(script.subjects ?? plan.slices.map((s) => `feat: slice (#${s.pr})`)).join("\n")}\n` };
+      if (key === "ls-tree HEAD:vendor") return { code: 0, stdout: script.tree ?? `160000 commit ${PINNED_NINJASK_COMMIT}\tninjask\n160000 commit ${PINNED_SHOWDOWN_COMMIT}\tpokemon-showdown\n` };
+      if (rest[0] === "merge-base") return { code: script.ancestor ?? 0, stdout: "" };
+      throw new Error(`unscripted ${key}`);
+    },
+  };
+}
+const args = (f: ReturnType<typeof files>, extra: string[] = []): string[] => [
+  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", ...extra,
+];
+
+describe("mc-window preconditions", () => {
+  it("passes on a coherent window at the repository's pins and prints the journal line", () => {
+    // the toy ledger is at PIN and the probe ledger's commit, which are the repository's pins today
+    expect(probeHeader.showdown_commit).toBe(PINNED_SHOWDOWN_COMMIT);
+    expect(probeHeader.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
+    const f = files();
+    const fake = io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:25" });
+    expect(runMcWindowCli(args(f), fake)).toBe(0);
+    expect(fake.errors).toEqual([]);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
+    expect(JSON.parse(fake.lines.at(-1) as string)).toEqual({ format: "mc-window-preconditions/1", ok: true, head: "f".repeat(40), showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT, audit_mode: "sampled:25", failed: [] });
+  });
+  it("refuses, naming every failure: a live l1, other work, too many game processes, low RAM, a failed guard, a dirty tree", () => {
+    const f = files();
+    const processes = [
+      { pid: 424242, comm: "python", cmd: ["python", "-m", "areneon_ml.loop", "run"] },
+      ...Array.from({ length: 7 }, (_, i) => ({ pid: 500 + i, comm: "node", cmd: ["node", "packages/team-dataset/scripts/play-generation.ts"] })),
+    ];
+    const fake = io(fakeProc(processes, 1024), { guard: 3, dirty: true, branch: "feature" }, { ARENEON_NATIVE_AUDIT: "off" });
+    expect(runMcWindowCli(args(f), fake)).toBe(1);
+    const failed = (JSON.parse(fake.lines.at(-1) as string) as { failed: string[]; audit_mode: string });
+    expect(failed.failed).toEqual(["branch", "clean tree", "idle guard", "l1 stopped", "game processes", "free RAM", "no other work", "audit mode"]);
+    expect(failed.audit_mode).toBe("invalid");
+    expect(fake.errors).toEqual(["the window does not start: fix the failed preconditions above"]);
+  });
+  it("sees a zombie l1 as gone, a missing file or build as a failure, and a seat outside the history", () => {
+    const f = files();
+    const zombie = io(fakeProc([{ pid: 424242, comm: "python", cmd: ["python"], state: "Z" }]), { ancestor: 1 });
+    expect(runMcWindowCli(args(f, ["--probe-ledger", join(f.dir, "missing")]), zombie)).toBe(1);
+    expect((JSON.parse(zombie.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["probe ledger", "damage-aware admission"]);
+    const bare = io(fakeProc([]));
+    expect(runMcWindowCli(args({ ...f, build: join(f.dir, "nowhere"), config: join(f.dir, "none.json"), seat: join(f.dir, "none") }), bare)).toBe(1);
+    expect((JSON.parse(bare.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["module build", "damage-aware admission", "run config"]);
+    const noExt = io(fakeProc([]));
+    expect(runMcWindowCli(args(f, ["--wave-extension-dir", join(f.dir, "none")]), noExt)).toBe(1);
+    expect((JSON.parse(noExt.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["wave extension"]);
+  });
+  it("reads a seat record that is not JSON as no admission, and treats a detached HEAD as no branch", () => {
+    const f = files();
+    writeFileSync(f.seat, "not json\n");
+    const fake = io(fakeProc([]), { branch: "HEAD" });
+    expect(runMcWindowCli(args(f), fake)).toBe(1);
+    expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["branch", "damage-aware admission"]);
+  });
+  it("reads no pin from a checkout without the submodules, and a missing seat record or ledger as absent", () => {
+    const f = files();
+    const bare = io(fakeProc([]), { tree: "100644 blob abc\tREADME\n" });
+    expect(runMcWindowCli(args(f, ["--seat-admission", join(f.dir, "none"), "--battle-ledger", join(f.dir, "none")]), bare)).toBe(1);
+    expect((JSON.parse(bare.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["pins", "battle ledger", "damage-aware admission"]);
+  });
+  it("fails the admission when the admission tool refuses the record", () => {
+    const f = files();
+    const fake = io(fakeProc([]), { verify: 1 });
+    expect(runMcWindowCli(args(f), fake)).toBe(1);
+    expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toEqual(["damage-aware admission"]);
+  });
+  it("is a usage error without a required flag, with an unknown flag or command", () => {
+    const f = files();
+    for (const argv of [["preconditions"], ["preconditions", "--config", f.config], ["frobnicate"], [], ["preconditions", "--nope"], ["preconditions", "extra"]]) {
+      const fake = io(fakeProc([]));
+      expect(runMcWindowCli(argv, fake)).toBe(2);
+      expect(fake.errors[0]).toMatch(/^mc-window: /);
+    }
+  });
+  it("treats an l1 PID that is not a number as missing", () => {
+    const f = files();
+    const fake = io(fakeProc([]));
+    expect(runMcWindowCli(args(f).map((a) => (a === "424242" ? "abc" : a)), fake)).toBe(1);
+    expect((JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed).toContain("l1 stopped");
+  });
+});
+
+describe("mc-window verdict", () => {
+  const writeRun = (out: string, id: string, arm: "showdown" | "native-wave", point: number, rate: number, extra: object = {}): void => {
+    const record = JSON.parse(SAMPLE) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    record.run_id = id;
+    record.report.arm = { id: arm, label: arm, parameters: [{ name: arm === "showdown" ? "game_processes" : "native_threads", value: point }] };
+    record.report.counts = { ...record.report.counts, games: 2048, decisions: 79_000 };
+    // a consistent record: the CPU that gives the rate, one role, no GPU, and the rates the record itself implies
+    const total = Math.ceil((79_000 * 3_600_000) / rate);
+    record.cpu = { ...record.cpu, total_ms: total, user_ms: total, system_ms: 0, sampled_ms: total, unsampled_ms: 0, processes_seen: 1, by_role: [{ role: "game_process", processes: 1, cpu_ms: total, peak_rss_bytes: 1 }] };
+    Object.assign(record, extra);
+    if (extra !== null && Object.keys(extra).length > 0) record.window = { ...record.window, exit_code: 1 };
+    record.rates = ratesOf(record as never);
+    mkdirSync(join(out, id), { recursive: true });
+    writeFileSync(join(out, id, "record.json"), JSON.stringify(record));
+  };
+  const window = (nativeRate: number, voidRun = false): string => {
+    const out = mkdtempSync(join(tmpdir(), "mc-window-out-"));
+    for (const gp of plan.game_processes) for (const n of [1, 2, 3]) writeRun(out, `sd-${gp}-${n}`, "showdown", gp, 20_000);
+    for (const t of plan.native_threads) for (const n of [1, 2, 3]) writeRun(out, `nat-${t}-${n}`, "native-wave", t, nativeRate, voidRun && t === 1 && n === 1 ? { valid: false, void_reasons: ["arm_failed"] } : {});
+    return out;
+  };
+  it("exits 0 for a go, 1 for a no-go, 3 for a void window, and prints the journal text", () => {
+    const go = io(fakeProc([]));
+    const code = runMcWindowCli(["verdict", window(250_000)], go);
+    expect(go.errors).toEqual([]);
+    expect(code).toBe(0);
+    expect(go.lines.join("\n")).toContain("**GO**");
+    const nogo = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", window(150_000)], nogo)).toBe(1);
+    expect(nogo.lines.join("\n")).toContain("**NO-GO**");
+    const voided = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", window(250_000, true)], voided)).toBe(3);
+    expect(voided.lines.join("\n")).toContain("nat-1-1: void (arm_failed)");
+  });
+  it("reads a single record's own directory, and refuses a directory with none, a file, or no argument", () => {
+    const own = mkdtempSync(join(tmpdir(), "mc-window-one-"));
+    writeFileSync(join(own, "record.json"), SAMPLE);
+    const one = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", own], one)).toBe(3);
+    const empty = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-empty-"))], empty)).toBe(2);
+    expect(empty.errors[0]).toMatch(/holds no record/);
+    expect(runMcWindowCli(["verdict", join(own, "record.json")], io(fakeProc([])))).toBe(2);
+    expect(runMcWindowCli(["verdict"], io(fakeProc([])))).toBe(2);
+  });
+});

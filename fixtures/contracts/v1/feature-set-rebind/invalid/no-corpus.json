@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "feature_set": "probe-outcome/1",
+  "old": {
+    "showdown_commit": "1111111111111111111111111111111111111111",
+    "engine_data_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "new": {
+    "showdown_commit": "2222222222222222222222222222222222222222",
+    "engine_data_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+    "feature_set_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "identity": {
+    "differing_fields": [
+      "history_facts_format",
+      "history_facts_sha256",
+      "version_manifest.showdown_commit"
+    ],
+    "unchanged_hash": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "verification": {
+    "corpus": [],
+    "corpus_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "decisions": 100,
+    "differing": 0,
+    "differing_share_ppm": 0,
+    "differences": [],
+    "differences_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "negative_control": {
+      "tampered": 2,
+      "tampered_caught": 2
+    }
+  }
+}

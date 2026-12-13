@@ -56,7 +56,7 @@ export type LabelRefusal = (typeof LABEL_REFUSALS)[number];
 
 /** The reviewed records and values of a run's labelling (`generation.search_labels` and `ppo.search_distill`). */
 export interface LabelSetup {
-  /** The search setup under the label config (`config/search/rerank-1-label.v1.json`). */
+  /** The search setup under the label config (`config/search/rerank-1-label.v1.27c735b6.json`). */
   setup: SearchSetup;
   /** The hash `generation.search_labels.search_config_hash` names (checked by the caller against the setup's config). */
   search_config_hash: string;

@@ -19,7 +19,7 @@ const classes = readInteractionClasses(JSON.parse(readFileSync(root("config/diff
 const trace = (name: string, id: string): BattleTrace => ({ ...readBattleTrace(JSON.parse(readFileSync(root(`fixtures/contracts/v1/battle-trace/valid/${name}.json`), "utf8"))), battle_id: id });
 const COMMIT = "c".repeat(40);
 const SOURCE: CampaignSource = { fork_commit: COMMIT, pool_hash: "9".repeat(64), format_id: "gen9championsvgc2026regmc", max_turns: 100 };
-const PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
+const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 
 const echo = (t: BattleTrace): BattleStepOutput[] =>
   t.steps.map((s, k) => {

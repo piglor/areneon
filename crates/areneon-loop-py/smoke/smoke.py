@@ -30,6 +30,7 @@ SURFACE = {
     "apply",
     "take_records",
     "stats",
+    "seat_reports",
 }
 
 

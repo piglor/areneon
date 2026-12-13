@@ -16,7 +16,7 @@ from areneon_ml.loop.driver import LoopError
 from tests.contracts.test_backend_admission_scale import big_ledger
 
 ROOT = Path(__file__).resolve().parents[3]
-PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
 SAMPLES = ROOT / "fixtures/contracts/v1"
 LEARNED = "policy:" + "ab" * 32
 

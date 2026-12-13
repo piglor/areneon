@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmc",
+  "old_showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "new_showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "old_history_facts_format": "history-facts/2",
+  "new_history_facts_format": "history-facts/3",
+  "tables": [
+    {
+      "table": "engine-data",
+      "old": {
+        "engine_data_hash": "6f3d19f02b0e8464d813f4bbdced99c6f88140099818f5f225776ac43fa5590e",
+        "table_file": "fixtures/showdown/gen9championsvgc2026regmc/history/engine-data.7244fe8e.json",
+        "table_sha256": "68d565b850b74aa81a2fa5d8dbce481008aa9e347260cf9389d265f0826dc759"
+      },
+      "new": {
+        "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc"
+      }
+    },
+    {
+      "table": "engine-data-2",
+      "old": {
+        "engine_data_hash": "3cb5be9054d0b32b8ac80f0dce4acbeb60cdc0813a614d48466413cbd513afe8",
+        "table_file": "fixtures/showdown/gen9championsvgc2026regmc/history/engine-data-2.7244fe8e.json",
+        "table_sha256": "25ee4335be7b6f6107c469605124ee7b6681fc38a10fccdda4e5e28369cb88eb"
+      },
+      "new": {
+        "engine_data_hash": "2399406d358a737a3dd95c6dc749867712c6c58aaa9f3b2a5642023c6cc1fd23"
+      }
+    }
+  ],
+  "history_files": [
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-history.history-facts-2.py.txt",
+      "sha256": "347c3c8c2d3bb8527fd4fa888d5c5ef03aaf08ce9c8e4c561ac24c4ad4f703b4"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/field-conditions.gen9championsvgc2026regmc.json",
+      "sha256": "fa84de9ca62b42aff7202076e3d34a61d2a044ef2fa9cf5fa9876831d6ed4bbf"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/history-facts.gen9championsvgc2026regmc.json",
+      "sha256": "ad80030d5b94360e8434c7e6e15e2ef1e59be03469b7d0ce6a4372f3619f929f"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/stall-moves.gen9championsvgc2026regmc.json",
+      "sha256": "6bda502093299d0babc2e22449ddc6b31514b391a92c1907c2ace543f531f2c4"
+    },
+    {
+      "path": "fixtures/showdown/gen9championsvgc2026regmc/history/reducer-data.7244fe8e/volatile-copy.gen9championsvgc2026regmc.json",
+      "sha256": "51be44aa4fd7157d97cb3497fb461608ab118d8d2e3cbaa9bae1e0b212b3647a"
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 // `--arm mb` (M-B PE, #1539): the M-A arms with native probe routing in the native one, the fail-closed checks in front of the idle wait, the native probe
 // share beside the record and in `summarise`, and `ratios` over the M-B runs. The play is the M-A stand-in, which logs the router's line and records what it was given.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PINNED_NINJASK_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
+import { addItem, admissionHash, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, N_EXERCISED, newTally } from "@areneon/differential";
+import { NATIVE_PROBE_FORMAT, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { runThroughputCli } from "../../src/throughput/cli.ts";
 import { renderComparison } from "../../src/throughput/summary.ts";
@@ -13,7 +14,17 @@ const FAKE_PLAY = new URL("./fake-native-play.ts", import.meta.url).pathname;
 const POLICY = `policy:${"a".repeat(64)}`;
 const quick = ["--proc-interval-ms", "50", "--condition-interval-ms", "150", "--start-window-ms", "5", "--mode", "non-idle"];
 const FORMAT = "gen9championsvgc2026regmc";
-const LEDGER = new URL(`../../../../config/backends/${FORMAT}.native-probe.admission.jsonl`, import.meta.url).pathname;
+// The committed probe ledger is history of the pins before #1636 (the live pins refuse it), so the runs here use a small ledger built at the live
+// pins: one entity admitted, the rest of the fresh corpus a filler.
+const LIVE_LEDGER = (() => {
+  const backend = { kind: "native-probe", backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT };
+  const tally = newTally({ id: "fresh-x", kind: "fresh", seed: freshSeed(backend), pool: "9".repeat(64) });
+  for (let position = 0; position < MIN_FRESH_ITEMS["mechanics-query"]; position++) {
+    const entities = position < N_EXERCISED ? ["kind:stats", "species:garchomp"] : ["filler:item"];
+    addItem(tally, { position, key: String(position), entities, exercised: entities, difference: null });
+  }
+  return buildLedger({ level: "mechanics-query", backend, showdown_commit: PINNED_SHOWDOWN_COMMIT, tallies: [tally] });
+})();
 const ROWS = { games: 3, episodes: 5, without_sidecar: 1, rows: 41, differences: 0, ms: 900 };
 const LINE = `native probe: ${JSON.stringify({ queries: 1000, distinct: 400, native: 300, ledger_routed: 90, abstained: 10, by_kind: {}, by_reason: {}, frames: 12, restarts: 1, rows_shadow: ROWS })}`;
 
@@ -33,7 +44,7 @@ function project(options: { features?: boolean; build?: Record<string, unknown> 
   const root = join(repo, "ninjask");
   mkdirSync(join(root, "target", "release"), { recursive: true });
   if (options.build !== null) writeFileSync(join(root, "build.json"), JSON.stringify(options.build ?? { fork_commit: PINNED_NINJASK_COMMIT, fork_clean: true }));
-  copyFileSync(LEDGER, join(repo, "probe-ledger.jsonl"));
+  writeFileSync(join(repo, "probe-ledger.jsonl"), admissionLines(LIVE_LEDGER));
   mkdirSync(join(repo, "nj-data", "format"), { recursive: true });
   writeFileSync(join(repo, "nj-data", "format", `${FORMAT}.json`), "{}");
   const out = join(repo, "out");
@@ -61,7 +72,7 @@ async function cli(argv: string[], deps = fakeDeps({})) {
 describe("run --arm mb", () => {
   it("plays the Showdown loop and the native loop with probe routing in interleaved rounds, leaves the probe share beside the record and summarises it", async () => {
     const { out, base, root, repo } = project();
-    const hash = (JSON.parse(readFileSync(LEDGER.replace(/\.jsonl$/, "-report.json"), "utf8")) as { admission_hash: string }).admission_hash; // the committed ledger's admission_hash, from its report
+    const hash = admissionHash(LIVE_LEDGER);
     const run = await cli([...base, "--native-probe-admission-hash", hash, "--keep-arm-output", "--repeats", "2"]);
     expect(run.err).toBe("");
     expect(run.code).toBe(0);

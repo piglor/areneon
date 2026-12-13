@@ -2,7 +2,7 @@
 // cannot rebuild a run's teams, seats or sampling from the run config safely, so the request carries them, and nothing else:
 //
 //  - `teams`: only the pool indices the entries use, each with its pool hash, its packed form (what the engine is given) and its set JSON;
-//  - per entry: the seat code of each seat (0 policy, 1 actor-rule, 2 random-legal; anything else is refused, a damage-aware seat is not a wave seat) and the
+//  - per entry: the seat code of each seat (0 policy, 1 actor-rule, 2 random-legal, 3 the native `damage-aware@v3`; anything else is refused; a request that seats 3 is served only by a host given the seat's admitted record, which the host checks and the request does not carry) and the
 //    `baseline_seed` that seeds a scripted seat's stream;
 //  - `sampling`: how the policy seats choose (mode, temperature in ppm, truncation threshold in ppm, 0 for none), from the run config;
 //  - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4) inside the generation;
@@ -24,6 +24,10 @@ export const WAVE_DEFAULT_MAX_TURNS = 100;
 export const SEAT_POLICY = 0;
 export const SEAT_ACTOR_RULE = 1;
 export const SEAT_RANDOM_LEGAL = 2;
+export const SEAT_DAMAGE_AWARE = 3;
+
+/** The one damage-aware baseline the native seat plays (its record is `config/baselines/damage-aware.v3.json`). */
+export const DAMAGE_AWARE_POLICY_ID = "damage-aware@v3";
 
 export class WaveRequestError extends Error {
   override name = "WaveRequestError";
@@ -79,8 +83,10 @@ const closed = (what: string, value: Record<string, unknown>, keys: readonly str
 };
 const SEATS = ["p1", "p2"] as const;
 
+const SEAT_RULE = "a seat code is 0 (policy), 1 (actor-rule), 2 (random-legal) or 3 (damage-aware)";
+
 const seatCode = (value: unknown): number => {
-  if (value !== SEAT_POLICY && value !== SEAT_ACTOR_RULE && value !== SEAT_RANDOM_LEGAL) throw new WaveRequestError("a seat code is 0 (policy), 1 (actor-rule) or 2 (random-legal)");
+  if (value !== SEAT_POLICY && value !== SEAT_ACTOR_RULE && value !== SEAT_RANDOM_LEGAL && value !== SEAT_DAMAGE_AWARE) throw new WaveRequestError(SEAT_RULE);
   return value;
 };
 
@@ -139,8 +145,9 @@ export function parseWaveRequest(value: unknown): WaveRequest {
 export function seatCodes(entry: GamePlan): { p1: number; p2: number } {
   if (entry.format_id !== undefined) throw new WaveRequestError("a plan entry with its own format (sheet_regimes) is not a wave entry: the request carries no format");
   if (entry.opponent === "self") return { p1: SEAT_POLICY, p2: SEAT_POLICY };
-  const code = entry.opponent.actor === "actor-rule" ? SEAT_ACTOR_RULE : entry.opponent.actor === "random-legal" ? SEAT_RANDOM_LEGAL : null;
-  if (code === null) throw new WaveRequestError("a seat code is 0 (policy), 1 (actor-rule) or 2 (random-legal): this baseline is not a wave seat");
+  const { actor, policy_id: policyId } = entry.opponent;
+  const code = actor === "actor-rule" ? SEAT_ACTOR_RULE : actor === "random-legal" ? SEAT_RANDOM_LEGAL : actor === "damage-aware" && policyId === DAMAGE_AWARE_POLICY_ID ? SEAT_DAMAGE_AWARE : null;
+  if (code === null) throw new WaveRequestError(`${SEAT_RULE}: this baseline is not a wave seat`);
   if (entry.policy_seat === "both") throw new WaveRequestError("a baseline game gives the policy one seat");
   return entry.policy_seat === "p1" ? { p1: SEAT_POLICY, p2: code } : { p1: code, p2: SEAT_POLICY };
 }

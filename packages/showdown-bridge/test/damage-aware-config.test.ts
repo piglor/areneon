@@ -31,7 +31,7 @@ const edited = (change: (copy: DamageAwareConfig) => void): DamageAwareConfig =>
 
 describe("the committed config", () => {
   it("holds the v1 to v5 records in config/baselines, reads against the vocabulary and equals the corpus sample", () => {
-    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.json", "damage-aware.v2.json", "damage-aware.v3.json", "damage-aware.v4.json", "damage-aware.v5.json", "damage-aware.v6.json", "damage-aware.v7.json"]);
+    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.json", "damage-aware.v2.27c735b6.json", "damage-aware.v2.json", "damage-aware.v3.json", "damage-aware.v4.json", "damage-aware.v5.json", "damage-aware.v6.json", "damage-aware.v7.json"]);
     expect(config).toEqual(sample("valid", "v1"));
   });
 
@@ -121,7 +121,7 @@ describe("the v2 record (the belief)", () => {
     expect(second).toEqual(sample("valid", "v2", "damage-aware-config-2"));
     expect(second.assumed_set.worlds).toBe(8);
     expect({ hp_rounding: second.hp_rounding, scoring: second.scoring, epsilon_ppm: second.epsilon_ppm }).toEqual({ hp_rounding: config.hp_rounding, scoring: config.scoring, epsilon_ppm: config.epsilon_ppm });
-    const prior = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "generator-matched.uniform-v1.json"), "utf8")), vocabulary);
+    const prior = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "generator-matched.uniform-v1.27c735b6.json"), "utf8")), vocabulary);
     expect(prior.format_id).toBe(second.format_id);
     expect(usagePriorHash(prior)).toBe(second.assumed_set.prior_hash);
     const belief = readBeliefConfig(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "belief.v1.json"), "utf8")), vocabulary);
