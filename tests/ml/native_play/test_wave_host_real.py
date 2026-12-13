@@ -212,7 +212,8 @@ def damage_config(tmp_path: Path, admission: str | None) -> Path:
 
 
 def seat_request(env: Path) -> dict[str, Any]:
-    document = request(env, games=2)
+    # four games: two slots, so both half-waves hold a game (one slot retires half 1 from the start)
+    document = request(env, games=4)
     for entry in document["entries"]:
         entry["seats"] = {"p1": 0, "p2": 3}
     return document
@@ -236,9 +237,9 @@ def test_a_wave_with_the_admitted_damage_aware_seat_plays_and_is_repeatable(tmp_
         assert code == 0, err
         runs.append(events)
     first = runs[0]
-    assert [e["kind"] for e in first] == ["record", "record", "done"]
+    assert [e["kind"] for e in first] == ["record"] * 4 + ["done"]
     reports = first[-1]["seat_reports"]
-    assert [(r["plan_index"], r["seat"]) for r in reports] == [(0, "p2"), (1, "p2")]
+    assert [(r["plan_index"], r["seat"]) for r in reports] == [(g, "p2") for g in range(4)]
     for report in reports:
         assert report["counts"]["decisions"] > 0
         assert report["shadow"]["sampled"] == report["shadow"]["decisions"] > 0
