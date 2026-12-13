@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use areneon_loop::damage_seat::{MAX_PROCESS_FAILURE_PPM, MIN_NATIVE_SHARE_PPM};
 use areneon_loop::native_port::Routed;
 use areneon_loop::native_probe::{
     Gated, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
@@ -47,11 +48,6 @@ use areneon_loop::wire::WireProbe;
 use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-/// The native probe must answer at least this share (parts per million) of the queries it was asked, the rest abstaining.
-const MIN_NATIVE_SHARE_PPM: u64 = 500_000;
-/// A probe that never started or died is at most this share of those queries.
-const MAX_PROCESS_FAILURE_PPM: u64 = 10_000;
 
 fn flags() -> Result<BTreeMap<String, String>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();

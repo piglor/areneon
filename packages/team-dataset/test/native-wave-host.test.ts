@@ -38,6 +38,14 @@ describe("the done line's stats and stages", () => {
     }
     expect(parseWaveEvent({ kind: "done", games: 1, stats: {}, stages })).toEqual({ kind: "done", games: 1, stats: {}, stages });
   });
+
+  it("carry the damage-aware seat reports when a seat played, and refuse a malformed one", () => {
+    const report = { plan_index: 3, seat: "p2", counts: { decisions: 4 }, routing: { native: 2, unadmitted: 1, abstained: { "move:counter": 1 } }, shadow: { decisions: 4, differences: 0 } };
+    expect(parseWaveEvent({ kind: "done", games: 1, seat_reports: [report] })).toEqual({ kind: "done", games: 1, seat_reports: [report] });
+    for (const bad of [[{ ...report, seat: "p3" }], [{ ...report, counts: { decisions: 1.5 } }], [{ ...report, routing: { native: 1 } }], [{ ...report, plan_index: -1 }], "none"]) {
+      expect(() => parseWaveEvent({ kind: "done", games: 1, seat_reports: bad })).toThrow(WaveHostError);
+    }
+  });
 });
 
 describe("waveBackend", () => {
