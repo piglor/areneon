@@ -15,7 +15,7 @@ function mutated(value: unknown, change: (copy: any) => void): Record<string, un
 export function searchConfigSamples(formatId: string): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
   const base = loadSearchConfig(formatId);
   const change = (fn: (copy: any) => void) => mutated(base, fn);
-  const label = loadSearchConfig(formatId, "rerank-1-label.v1");
+  const label = loadSearchConfig(formatId, "rerank-1-label.v1.27c735b6");
   const labelChange = (fn: (copy: any) => void) => mutated(label, fn);
   return {
     valid: {

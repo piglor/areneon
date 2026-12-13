@@ -32,10 +32,10 @@ import { engine, FORMAT, KEY, table, vocabulary } from "./support.ts";
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const COMMIT = "26a1256302bdf1fecbac68b322624e7608b72352";
 const json = (...parts: string[]): unknown => JSON.parse(readFileSync(join(ROOT, ...parts), "utf8")) as unknown;
-const configU = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.mixture-u.json"), table);
-const configR = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.mixture-r.json"), table);
+const configU = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.mixture-u.27c735b6.json"), table);
+const configR = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.mixture-r.27c735b6.json"), table);
 const roleTable = readRoleSetTable(json("fixtures", "showdown", FORMAT, "role-sets.json"), vocabulary);
-const usage = readUsageWeightTable(json("config", "teams", FORMAT, "usage", "2026-09-1630.json"), vocabulary);
+const usage = readUsageWeightTable(json("config", "teams", FORMAT, "usage", "2026-09-1630.27c735b6.json"), vocabulary);
 const shows = megaPreviewSpecies(engine, vocabulary, table);
 const holders = megaHolderAbilities(engine, vocabulary, shows);
 const derive = (config: typeof configU): UsagePrior => deriveMixturePrior({ vocabulary, config, generator_commit: COMMIT, shows_as: shows, holder_abilities: holders, role_sets: roleTable, ...(config.proposal?.components.some((c) => c.kind === "usage") ? { usage } : {}) });
@@ -49,7 +49,7 @@ const within = (hits: number, n: number, p: number, what: string): void => {
 describe("the committed records", () => {
   for (const [name, config] of [["mixture-r-v1", configR], ["mixture-u-v1", configU]] as const) {
     it(`${name} is rebuilt byte for byte and passes the reader`, () => {
-      const committed = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, `generator-matched.${name}.json`), "utf8");
+      const committed = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, `generator-matched.${name}.27c735b6.json`), "utf8");
       const prior = derive(config);
       expect(`${jcs(prior as never)}\n`).toBe(committed);
       expect(readUsagePrior(JSON.parse(committed), vocabulary)).toEqual(prior);
@@ -177,8 +177,8 @@ for (const [name, config] of [["mixture-u-v1", configU], ["mixture-r-v1", config
 
 describe("the usage-shaped evaluation config of the later month", () => {
   it("names the committed 2026-10 table, which is another month than the prior's and reads against the vocabulary", () => {
-    const evalConfig = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.usage-eval-2026-10.json"), table);
-    const later = readUsageWeightTable(json("config", "teams", FORMAT, "usage", "2026-10-1630.json"), vocabulary);
+    const evalConfig = readTeamGeneratorConfig(json("config", "teams", FORMAT, "generator.usage-eval-2026-10.27c735b6.json"), table);
+    const later = readUsageWeightTable(json("config", "teams", FORMAT, "usage", "2026-10-1630.27c735b6.json"), vocabulary);
     expect(later.month).toBe("2026-10");
     expect(usage.month).toBe("2026-09");
     expect(evalConfig.proposal?.components).toEqual([{ kind: "usage", share_permille: 1000, usage_table_hash: usageTableHash(later), species_root: later.derivation.species_root, set_root: 3, floor_permille: 100 }]);

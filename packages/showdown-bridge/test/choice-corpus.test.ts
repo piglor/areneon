@@ -99,6 +99,19 @@ describe("the golden choice corpus (ADR-006 rule 7)", () => {
     expect(choices.filter((x) => /^switch (\d), switch \1$/.test(x))).toEqual([]);
   });
 
+  it("revival: the engine refuses a pass for the reviving slot, and the enumeration offers none", () => {
+    const c = corpus["force-switch-revival-many.json"] as ChoiceCase;
+    const { battle, request } = replayCase(engine, caseSpec(c));
+    const judge = new CloneJudge(engine, battle, c.player);
+    const [verdict] = judge.judge(request.request_hash, ["pass, pass"]);
+    expect(verdict?.legal).toBe(false);
+    expect(verdict?.error).toContain("Can't pass");
+    const offered = c.candidates.map((x) => x.choice);
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.some((x) => x.startsWith("pass"))).toBe(false);
+    expect(judge.judge(request.request_hash, offered).every((v) => v.legal)).toBe(true);
+  });
+
   it("judges in one batch exactly as with a fresh clone per choice", () => {
     // The revival cases show a successful pick changing engine state (it clears
     // the reviver's `switchFlag`), which a batch on one clone must not carry over.

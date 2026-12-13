@@ -28,11 +28,11 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "gen9championsvgc2026regmc"
 DIR = ROOT / "config" / "opponent-model" / FORMAT
 RECORD = DIR / "usage-prior.2026-09-1630.json"
-RECORD2 = DIR / "usage-prior.2026-09-1630.v2.json"
+RECORD2 = DIR / "usage-prior.2026-09-1630.v2.27c735b6.json"
 INPUTS = DIR / "smogon-chaos.2026-09-1630.inputs.json"
 RAW = ROOT / ".tmp" / "chaos"
 PRIOR_HASH = "1949b487e7685c94f0ec9d96ee39889d04396d64c1665483e18ed18906ebc846"
-PRIOR_HASH2 = "910736ec4d738cb022b7aee64110028210c6d31338c926f9579434d3304eeda7"
+PRIOR_HASH2 = "ce8b3184aa07a25bfcd71ca30e9a67ce48f42701cddb6e62f3c92d1204e980f2"
 VOCABULARY = json.loads(
     (ROOT / "fixtures" / "showdown" / FORMAT / "team-vocabulary.json").read_text(encoding="utf-8")
 )
@@ -47,7 +47,9 @@ def test_the_record_is_the_jcs_bytes_with_its_pinned_hash_and_passes_the_reader(
     record = load()
     assert RECORD.read_bytes() == jcs(record) + b"\n"
     assert usage_prior_hash(record) == PRIOR_HASH
-    read_usage_prior(record, VOCABULARY)
+    # History (#1636): its vocabulary is the old pin's, so the live reader refuses it (fail closed).
+    with pytest.raises(Exception, match="vocabulary"):
+        read_usage_prior(record, VOCABULARY)
 
 
 def test_the_second_record_is_the_jcs_bytes_with_its_pinned_hash_and_passes_the_reader() -> None:
@@ -62,7 +64,9 @@ def test_the_second_record_is_the_jcs_bytes_with_its_pinned_hash_and_passes_the_
 def test_the_second_record_covers_every_preview_species_and_labels_the_fallback() -> None:
     first: dict[str, Any] = load()
     second: dict[str, Any] = json.loads(RECORD2.read_text(encoding="utf-8"))
-    generator = json.loads((DIR / "generator-matched.uniform-v1.json").read_text(encoding="utf-8"))
+    generator = json.loads(
+        (DIR / "generator-matched.uniform-v1.27c735b6.json").read_text(encoding="utf-8")
+    )
     ids = [s["id"] for s in second["species"]]
     assert ids == [s["id"] for s in generator["species"]]  # all 300 preview species
     label = second["source"]["fallback"]
@@ -95,7 +99,8 @@ def test_the_record_states_its_source_and_inputs() -> None:
     assert all(
         f["url"].startswith("https://www.smogon.com/stats/2026-09/") for f in inputs["files"]
     )
-    assert record["vocabulary_hash"] == sha256_hex(jcs(VOCABULARY))
+    # History: built over the old pin's vocabulary, so it is not the live one.
+    assert record["vocabulary_hash"] != sha256_hex(jcs(VOCABULARY))
     assert record["derivation"] == {
         "script_version": "usage-prior-chaos.v1",
         "k_items": 16,

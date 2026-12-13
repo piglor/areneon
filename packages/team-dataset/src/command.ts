@@ -47,6 +47,7 @@ import {
   resolveFormat,
   teamVocabularyHash,
   ROLE_SETS_FILE,
+  supersededRecords,
 } from "@areneon/showdown-bridge";
 import { recordHashes, recordPastes, writeDataset, writeReferenceHashes } from "./dataset-io.ts";
 import { FileStage, KnownHashes, referencePoolHash, sortedUnique } from "./dedupe.ts";
@@ -146,7 +147,7 @@ function usageTable(values: Values, config: ReturnType<typeof readTeamGeneratorC
   const named = config.proposal?.components.find((c) => c.kind === "usage");
   if (named === undefined) return undefined;
   const dir = join(fileURLToPath(new URL("../../../config/teams", import.meta.url)), formatId, "usage");
-  const files = values["usage-table"] !== undefined ? [values["usage-table"]] : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => join(dir, f)) : [];
+  const files = values["usage-table"] !== undefined ? [values["usage-table"]] : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json") && !supersededRecords().has(join(dir, f))).sort().map((f) => join(dir, f)) : [];
   for (const file of files) {
     const source = usageSource(vocabulary, json(file));
     if (source.hash === named.usage_table_hash) return source;

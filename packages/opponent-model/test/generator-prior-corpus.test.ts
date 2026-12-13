@@ -16,7 +16,7 @@ import { admits, games, hiding, points } from "./corpus.ts";
 import { toId } from "@areneon/public-state";
 import { ROOT, realVocabulary } from "./real.ts";
 
-const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "generator-matched.uniform-v1.json"), "utf8")) as UsagePrior;
+const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "generator-matched.uniform-v1.27c735b6.json"), "utf8")) as UsagePrior;
 const stones = new Set(realVocabulary.roster.flatMap((r) => (r.required_item === undefined ? [] : [r.required_item])));
 const idOf = (value: string): string | null => (value === "" ? null : value.toLowerCase().replace(/[^a-z0-9]/g, ""));
 

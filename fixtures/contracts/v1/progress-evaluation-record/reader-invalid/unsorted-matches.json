@@ -10,7 +10,7 @@
     "battle": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "version_manifest": {
-    "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
     "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
@@ -55,7 +55,7 @@
         }
       ],
       "game_record_hashes": [
-        "a1524cd756046d7eb63a0a5ce6c69ff3316f81d02c30d2c531779ea257ade236"
+        "dfcfeacd4a0b7a65b82a273417579801a2ac1c718eb0a01127129c49f909df92"
       ]
     },
     {
@@ -80,7 +80,7 @@
         }
       ],
       "game_record_hashes": [
-        "a1524cd756046d7eb63a0a5ce6c69ff3316f81d02c30d2c531779ea257ade236"
+        "dfcfeacd4a0b7a65b82a273417579801a2ac1c718eb0a01127129c49f909df92"
       ]
     }
   ],

@@ -2,7 +2,7 @@
   "schema_version": 2,
   "request_seq": 1,
   "request_hash": "1569598e8714d9ebaed78a97fc43697f45f68130f955a4d8d1a59ffd18cad5ec",
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "choices": [
     "team 1234",
     "team 1235",

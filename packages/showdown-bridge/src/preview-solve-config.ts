@@ -45,8 +45,8 @@ export function readPreviewSolveConfig(value: unknown): PreviewSolveConfig {
 /** The hash the solver identity names the config by: SHA-256 of the config's JCS bytes. */
 export const previewSolveConfigHash = (config: PreviewSolveConfig): string => sha256Hex(jcs(config as unknown as Json));
 
-/** Read `config/preview/<format>/<name>.json` (default `preview-solve-1.v1`) for a format. */
-export function loadPreviewSolveConfig(formatId: string, name = "preview-solve-1.v1", dir: URL = PREVIEW_CONFIG_DIR): PreviewSolveConfig {
+/** Read `config/preview/<format>/<name>.json` (default `preview-solve-1.v1.27c735b6`) for a format. */
+export function loadPreviewSolveConfig(formatId: string, name = "preview-solve-1.v1.27c735b6", dir: URL = PREVIEW_CONFIG_DIR): PreviewSolveConfig {
   const config = readPreviewSolveConfig(JSON.parse(readFileSync(new URL(`${formatId}/${name}.json`, dir), "utf8")) as unknown);
   if (config.format_id !== formatId) throw new PreviewSolveConfigError(`the config is for ${config.format_id}, not ${formatId}`);
   return config;
