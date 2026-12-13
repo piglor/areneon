@@ -65,6 +65,7 @@ export class WaveCounters {
   #writerUs = 0;
   #hostStats: Record<string, number> | undefined;
   #stages: Record<string, number> | undefined;
+  #seatShadow: { differences: number; reference_errors: number } | undefined;
 
   /** One cycle of the wave. */
   sample(sample: WaveSample): void {
@@ -93,9 +94,23 @@ export class WaveCounters {
     if (stages !== undefined) this.#stages = add(this.#stages ?? {}, stages as Record<string, number>);
   }
 
+  /** The damage-aware seats' shadow counts of a `done` line's `seat_reports`, summed over the reports and the attempts; a `done` line with no reports adds nothing. */
+  seats(reports: readonly { shadow: Record<string, number> }[] | undefined): void {
+    if (reports === undefined) return;
+    const sum = this.#seatShadow ?? { differences: 0, reference_errors: 0 };
+    for (const { shadow } of reports) {
+      const [differences, errors] = [shadow.differences ?? 0, shadow.reference_errors ?? 0];
+      whole("shadow differences", differences);
+      whole("shadow reference errors", errors);
+      sum.differences += differences;
+      sum.reference_errors += errors;
+    }
+    this.#seatShadow = sum;
+  }
+
   /** The host's own counters and per-stage nanoseconds, for the summary's wave block (a key only when a host reported it). */
-  hostReport(): { host_stats?: Record<string, number>; stages?: Record<string, number> } {
-    return { ...(this.#hostStats === undefined ? {} : { host_stats: { ...this.#hostStats } }), ...(this.#stages === undefined ? {} : { stages: { ...this.#stages } }) };
+  hostReport(): { host_stats?: Record<string, number>; stages?: Record<string, number>; seat_shadow?: { differences: number; reference_errors: number } } {
+    return { ...(this.#seatShadow === undefined ? {} : { seat_shadow: { ...this.#seatShadow } }), ...(this.#hostStats === undefined ? {} : { host_stats: { ...this.#hostStats } }), ...(this.#stages === undefined ? {} : { stages: { ...this.#stages } }) };
   }
 
   snapshot(): WaveStats {

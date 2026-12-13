@@ -14,6 +14,7 @@ from areneon_ml.native_play.rust_host import (
     SEAT_POLICY,
     SEAT_RANDOM_LEGAL,
     STATS_FIELDS,
+    BindingHostError,
     BindingShapeError,
     PlanEntry,
     PlanError,
@@ -108,3 +109,44 @@ def test_the_field_list_is_the_rust_one_and_the_docs() -> None:
     docs = (REPO / "docs" / "architecture" / "native-loop.md").read_text(encoding="utf-8")
     for name in STATS_FIELDS:
         assert f"`{name}`" in docs
+
+
+class HostError(Exception):
+    """Named as the binding's exception is (``_stated`` goes by the class name)."""
+
+
+class Halves:
+    """A host whose half 1 has no games (one slot in all): its ``advance`` is refused as retired."""
+
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+    def advance(self, half: int) -> bool:
+        self.calls.append(half)
+        if half == 1:
+            raise HostError("half 1: advance while retired")
+        return True
+
+
+def test_a_half_wave_with_no_games_is_retired_from_the_start_not_an_error() -> None:
+    # a wave of 1 or 2 games has one slot: the host builds half 1 retired and refuses calls on it
+    port = RustHostPort(Halves())
+    assert port.advance(0) is True
+    assert port.advance(1) is False
+
+
+def test_only_the_first_advance_of_a_half_wave_may_find_it_retired() -> None:
+    port = RustHostPort(Halves())
+    assert port.advance(1) is False
+    with pytest.raises(BindingHostError, match="advance while retired"):
+        # a second advance of a retired half-wave is a driver defect, not a start-up retirement
+        port.advance(1)
+
+
+def test_another_refusal_of_the_first_advance_is_still_an_error() -> None:
+    class Refusing:
+        def advance(self, half: int) -> bool:
+            raise HostError(f"half {half}: advance while parked")
+
+    with pytest.raises(BindingHostError, match="advance while parked"):
+        RustHostPort(Refusing()).advance(1)

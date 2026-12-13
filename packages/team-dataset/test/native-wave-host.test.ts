@@ -32,6 +32,18 @@ describe("the done line's stats and stages", () => {
     expect(counters.hostReport()).toEqual({ host_stats: { cycles: 8 }, stages: { engine_ns: 2, reducer_encoder_ns: 4, policy_ns: 6, sampler_ns: 8 } });
   });
 
+  it("sum the damage-aware seats' shadow differences and reference errors over reports and attempts, and report none when no seat played", async () => {
+    const counters = new WaveCounters();
+    const plan = entries(2);
+    const seat = (plan_index: number, differences: number, reference_errors: number) => ({ plan_index, seat: "p1" as const, counts: {}, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences, reference_errors } });
+    const host = (reports: ReturnType<typeof seat>[] | undefined): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, ...(reports === undefined ? {} : { seat_reports: reports }) }]);
+    await collect(host(undefined), plan, { counters });
+    expect(counters.hostReport()).toEqual({});
+    await collect(host([seat(0, 1, 0), seat(1, 0, 2)]), plan, { counters });
+    await collect(host([seat(0, 3, 4)]), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 4, reference_errors: 6 } });
+  });
+
   it("are refused when they are not whole numbers under the protocol's names", () => {
     for (const bad of [{ stats: { cycles: 1.5 } }, { stats: { cycles: -1 } }, { stats: { Cycles: 1 } }, { stats: [] }, { stages: { engine_ns: 1 } }, { stages: { ...stages, sampler_ns: -1 } }, { stages: { ...stages, extra_ns: 1 } }, { stages: 3 }, { extra: 1 }]) {
       expect(() => parseWaveEvent({ kind: "done", games: 1, ...bad })).toThrow(WaveHostError);

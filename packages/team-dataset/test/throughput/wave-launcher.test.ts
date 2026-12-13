@@ -46,9 +46,22 @@ describe("runWaveLauncher: the report", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.args).toContain("areneon_ml.loop.native_standing");
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
-    expect(report.arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    expect(report.arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "seat_shadow_differences", value: 0 }, { name: "seat_shadow_reference_errors", value: 0 }, { name: "shadow_differences", value: 0 }, { name: "shadow_reference_errors", value: 0 }]);
     expect(report.counts).toMatchObject({ decisions: 122, games_on_showdown: expect.any(Number) });
     expect(report.counts.games).toBeGreaterThan(0);
+  });
+
+  it("records the shadow differences and reference errors of the check and of the damage-aware seat as parameters, for the window to judge", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    const env = { FAKE_DIVERGENCES: "2", FAKE_REFERENCE_LIMIT: "3", FAKE_SEAT_DIFFS: "4", FAKE_SEAT_REF_ERRORS: "5" };
+    await runWaveLauncher(argv(dir), { ...io(), env });
+    const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
+    expect(report.arm.parameters.slice(1)).toEqual([{ name: "seat_shadow_differences", value: 4 }, { name: "seat_shadow_reference_errors", value: 5 }, { name: "shadow_differences", value: 2 }, { name: "shadow_reference_errors", value: 3 }]);
+  });
+
+  it("is void when the summary lists no shadow check", async () => {
+    await voided({ FAKE_NO_SHADOW: "1" }, "shadow list");
   });
 
   it("maps every stage of the wave block: nanoseconds to whole milliseconds (rounded half up), probes 0, sorted by name", async () => {
@@ -100,7 +113,6 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await voided({ FAKE_NO_WAVE: "1" }, "wave block");
     await voided({ FAKE_NO_STAGES: "1" }, "stages");
     await voided({ FAKE_ATTEMPTS: "2" }, "first attempt");
-    await voided({ FAKE_DIVERGENCES: "1" }, "shadow check");
     await voided({ FAKE_BAD_STAGE: "1" }, "engine_ns");
     await voided({ FAKE_NO_LEAGUE: "1" }, "league-run.json");
     await voided({ FAKE_HASH: "x" }, "run config hash");

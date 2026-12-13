@@ -100,7 +100,7 @@ export interface NativeSummary {
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
-  shadow: { attempt: number; battles: number; steps: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
+  shadow: { attempt: number; battles: number; steps: number; reference_limit: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
 
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
@@ -127,7 +127,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const shadowSeen: NativeSummary["shadow"] = [];
   const rowsSeen: ProbeRowsSeen[] = [];
   const noted = (report: ShadowReport | null): ShadowReport | null => {
-    if (report !== null) shadowSeen.push({ attempt: report.attempt, battles: report.battles, steps: report.steps, differences: report.differences.map((d) => ({ battle_id: d.battle_id, kind: d.kind, seat: (d as { seat?: string | null }).seat ?? null, step: d.step, where: String((d as { where?: unknown }).where ?? "") })) });
+    if (report !== null) shadowSeen.push({ attempt: report.attempt, battles: report.battles, steps: report.steps, reference_limit: report.reference_limit.length, differences: report.differences.map((d) => ({ battle_id: d.battle_id, kind: d.kind, seat: (d as { seat?: string | null }).seat ?? null, step: d.step, where: String((d as { where?: unknown }).where ?? "") })) });
     return report;
   };
   const startEvents = input.standing.events.length;

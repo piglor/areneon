@@ -246,6 +246,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         } else if (event.kind === "done") {
           if (event.games !== entries.length) throw new WaveHostError("the wave host's game count is not the plan's");
           options.counters?.host(event.stats, event.stages);
+          options.counters?.seats(event.seat_reports);
           done = true;
         } else if (event.kind === "forfeit") {
           take(event.forfeit.plan_index, "forfeit");

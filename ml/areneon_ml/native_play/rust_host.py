@@ -219,11 +219,21 @@ class RustHostPort:
 
     def __init__(self, host: Any) -> None:
         self.host = host
+        self._advanced: set[int] = set()
 
     def advance(self, half: int) -> bool:
+        """Refill the half-wave; ``False`` when it has nothing left to play.
+
+        That includes a half-wave with no games from the start: a wave of one or two games has one
+        slot, and the host builds its second half-wave retired and refuses calls on it.
+        """
+        first = half not in self._advanced
+        self._advanced.add(half)
         try:
             return bool(self.host.advance(half))
         except Exception as error:
+            if first and str(error) == f"half {half}: advance while retired":
+                return False
             raise _stated(error) from error
 
     def wait(self, half: int) -> Waited:

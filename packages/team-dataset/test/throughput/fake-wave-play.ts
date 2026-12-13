@@ -1,7 +1,7 @@
 // A stand-in for `play-generation.ts --native-state --native-wave` for the wave launcher's tests: it records the flags it was given and the
 // wave host command it was handed (`ARENEON_WAVE_HOST_COMMAND`, run once as the fake wave host process, whose CPU the harness must count), and
 // leaves what the real play leaves: the run record, generation.json, the Episodes, the native summary with its wave block, and the stdout lines.
-// FAKE_NO_SUMMARY, FAKE_NO_WAVE, FAKE_NO_STAGES, FAKE_ATTEMPTS, FAKE_DIVERGENCES, FAKE_BAD_STAGE, FAKE_NO_LEAGUE, FAKE_NO_PROFILE, FAKE_HASH and FAKE_EXIT bend the output for the void cases.
+// FAKE_NO_SUMMARY, FAKE_NO_WAVE, FAKE_NO_STAGES, FAKE_ATTEMPTS, FAKE_DIVERGENCES, FAKE_NO_SHADOW, FAKE_REFERENCE_LIMIT, FAKE_SEAT_DIFFS, FAKE_SEAT_REF_ERRORS, FAKE_BAD_STAGE, FAKE_NO_LEAGUE, FAKE_NO_PROFILE, FAKE_HASH and FAKE_EXIT bend the output for the void cases.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,8 +27,8 @@ writeFileSync(join(out, "episodes", "0.json"), JSON.stringify({ provenance: { be
 writeFileSync(join(out, "flags.json"), JSON.stringify({ argv: process.argv.slice(2), host: list, audit: process.env.ARENEON_AUDIT_COMMAND }));
 const attempts = Array.from({ length: Number(process.env.FAKE_ATTEMPTS ?? "1") }, (_, i) => ({ attempt: i + 1 }));
 const stages = process.env.FAKE_NO_STAGES === undefined ? { engine_ns: process.env.FAKE_BAD_STAGE === undefined ? 1_500_000 : -1, reducer_encoder_ns: 2_499_999, policy_ns: 3_000_000, sampler_ns: 400_000 } : undefined;
-const wave = process.env.FAKE_NO_WAVE === undefined ? { threads: { rust: Number(values["native-threads"]) }, ...(stages === undefined ? {} : { stages }), host_stats: { cycles: 4 } } : undefined;
-if (process.env.FAKE_NO_SUMMARY === undefined) writeFileSync(values["native-summary"] as string, JSON.stringify({ committed_attempt: attempts.length, attempts, native: { ...(sample.native as object), divergences: Number(process.env.FAKE_DIVERGENCES ?? "0") }, ...(wave === undefined ? {} : { wave }) }));
+const wave = process.env.FAKE_NO_WAVE === undefined ? { threads: { rust: Number(values["native-threads"]) }, ...(stages === undefined ? {} : { stages }), host_stats: { cycles: 4 }, ...(process.env.FAKE_SEAT_DIFFS === undefined && process.env.FAKE_SEAT_REF_ERRORS === undefined ? {} : { seat_shadow: { differences: Number(process.env.FAKE_SEAT_DIFFS ?? "0"), reference_errors: Number(process.env.FAKE_SEAT_REF_ERRORS ?? "0") } }) } : undefined;
+if (process.env.FAKE_NO_SUMMARY === undefined) writeFileSync(values["native-summary"] as string, JSON.stringify({ committed_attempt: attempts.length, attempts, native: { ...(sample.native as object), divergences: Number(process.env.FAKE_DIVERGENCES ?? "0") }, ...(process.env.FAKE_NO_SHADOW === undefined ? { shadow: [{ attempt: 1, battles: 4, steps: 40, differences: [], reference_limit: Number(process.env.FAKE_REFERENCE_LIMIT ?? "0") }] } : {}), ...(wave === undefined ? {} : { wave }) }));
 if (process.env.FAKE_NO_SUMMARY_LINE === undefined) console.log(JSON.stringify({ generation: 1, run_config_hash: process.env.FAKE_HASH ?? sample.run_config_hash, training_set_hash: "d".repeat(64), examples: Number(process.env.FAKE_EXAMPLES ?? "122") }));
 if (process.env.FAKE_NO_PROFILE === undefined) console.log(JSON.stringify({ profile: { decisions: 122, game_processes: { processes: 1, cpu_ms: 10, e_sim_ms: 1, e_judge_ms: 2, e_probe_ms: 3, o_obs_ms: 4, ipc_wait_ms: 5, pool_load_ms: 40, merge_ms: 6 }, policy_workers: { workers: 1, queries: 1, cpu_ms: 1, w_enc_ms: 7, w_fwd_ms: 8 } } }));
 if (process.env.FAKE_EXIT !== undefined) console.error("play-generation: the fake play stopped by rule\n");

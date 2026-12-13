@@ -158,7 +158,8 @@ describe("checkPreconditions", () => {
 });
 
 const SAMPLE = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
-interface RunOver { valid?: boolean; mode?: "idle" | "non-idle"; games?: number; decisions?: number; commit?: string; gpuRate?: number | null; voidReasons?: string[]; arm?: string; pool?: string }
+const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_reference_errors", "shadow_differences", "shadow_reference_errors"] as const;
+interface RunOver { valid?: boolean; mode?: "idle" | "non-idle"; games?: number; decisions?: number; commit?: string; gpuRate?: number | null; voidReasons?: string[]; arm?: string; pool?: string; shadow?: Partial<Record<(typeof SHADOW_PARAMS)[number], number>>; noShadow?: boolean }
 const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: number, over: RunOver = {}): ThroughputRecord => ({
   ...SAMPLE,
   run_id: `${arm}-${point}-r${n}`,
@@ -168,7 +169,7 @@ const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: nu
   conditions: { ...SAMPLE.conditions, mode: over.mode ?? "idle" },
   report: {
     ...SAMPLE.report,
-    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [{ name: arm === "showdown" ? "game_processes" : "native_threads", value: point }] },
+    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [{ name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
     plan: { ...SAMPLE.report.plan, pool_hash: over.pool ?? SAMPLE.report.plan.pool_hash },
     counts: { ...SAMPLE.report.counts, games: over.games ?? 2048, decisions: over.decisions ?? 79_000 },
   },
@@ -215,6 +216,25 @@ describe("evaluateWindow", () => {
     expect(evaluateWindow(PLAN, [...base, base[0] as ThroughputRecord]).reasons).toEqual(["showdown-4-r1: the run id appears twice (a copied record)"]);
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { commit: "c".repeat(40) }))).reasons).toEqual(["the runs differ in commit: not comparable"]);
     expect(evaluateWindow(PLAN, swap(0, run("showdown", 4, 20_000, 1, { pool: "d".repeat(64) }))).reasons).toEqual(["the runs differ in pool_hash: not comparable"]);
+  });
+  it("is void when a native run's shadow check, its damage-aware seat's shadow or its reference saw a difference or an error, one reason each (a clean report passes)", () => {
+    const base = window((t) => t * 50_000);
+    const swap = (index: number, record: ThroughputRecord): ThroughputRecord[] => base.map((r, i) => (i === index ? record : r));
+    const at = base.findIndex((r) => r.run_id === "native-wave-2-r1");
+    expect(evaluateWindow(PLAN, base).status).toBe("go");
+    for (const name of ["shadow_differences", "shadow_reference_errors", "seat_shadow_differences", "seat_shadow_reference_errors"] as const) {
+      const verdict = evaluateWindow(PLAN, swap(at, run("native-wave", 2, 100_000, 1, { shadow: { [name]: 2 } })));
+      expect(verdict.status).toBe("void");
+      expect(verdict.reasons).toEqual([`native-wave-2-r1: ${name} is 2, not 0`]);
+    }
+    expect(renderVerdict(evaluateWindow(PLAN, swap(at, run("native-wave", 2, 100_000, 1, { shadow: { shadow_differences: 1 } }))), PLAN)).toContain("**WINDOW VOID**");
+  });
+  it("is void for a native run that reports no shadow counts (it cannot be told clean), and takes none from the Showdown baseline", () => {
+    const base = window((t) => t * 50_000);
+    const at = base.findIndex((r) => r.run_id === "native-wave-2-r1");
+    const verdict = evaluateWindow(PLAN, base.map((r, i) => (i === at ? run("native-wave", 2, 100_000, 1, { noShadow: true }) : r)));
+    expect(verdict.status).toBe("void");
+    expect(verdict.reasons).toEqual(["native-wave-2-r1: the ArmReport has no shadow_differences, shadow_reference_errors, seat_shadow_differences, seat_shadow_reference_errors"]);
   });
   it("is incomplete while a point has fewer valid runs than the repeats, and with no records", () => {
     const short = window((t) => t * 50_000).filter((r) => r.run_id !== "native-wave-8-r3");
