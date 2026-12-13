@@ -32,6 +32,9 @@ fn refused(error: &SetupError) -> PyErr {
 /// `encoder` is `(root, config JSON, team sets JSON, candidate budget)`: with it every parked policy row is encoded
 /// into the half-wave's row buffers (`row_tensors`, and each `rows` tuple's place) and the records carry the row's
 /// whole-query digest; the record must be `closed` or `open`. Without it no rows are encoded.
+///
+/// `damage_aware` is the native `damage-aware@v3` seat's configuration (JSON text, `core::damage_maker`): the plan may then seat
+/// it (seat kind 3). It fails closed without the seat's admission record: a `ValueError` naming the admission.
 #[pyclass(name = "Host", module = "areneon_loop_py", unsendable)]
 struct PyHost {
     host: Host<PortEngine>,
@@ -40,7 +43,7 @@ struct PyHost {
 #[pymethods]
 impl PyHost {
     #[new]
-    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None))]
+    #[pyo3(signature = (dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None, damage_aware=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         dex_path: String,
@@ -54,6 +57,7 @@ impl PyHost {
         truncation_min_ppm: Option<u32>,
         buckets: Option<Vec<(u32, u32)>>,
         encoder: Option<(String, String, String, usize)>,
+        damage_aware: Option<&str>,
     ) -> PyResult<Self> {
         let host = Setup {
             dex_path,
@@ -68,7 +72,7 @@ impl PyHost {
             buckets,
             encoder: encoder.map(encoder_setup),
         }
-        .build()
+        .build_with(damage_aware)
         .map_err(|e| refused(&e))?;
         Ok(Self { host })
     }
@@ -121,6 +125,16 @@ impl PyHost {
 
     fn stats(&self) -> Vec<(&'static str, u64)> {
         stats_pairs(self.host.stats())
+    }
+
+    /// The damage-aware seats of the finished games as JCS JSON text, by plan index and seat: the scorer's counts, the probe routing
+    /// and the shadow check. Integers and words only; complete once both half-waves have retired.
+    fn seat_reports(&self) -> Vec<String> {
+        self.host
+            .seat_reports()
+            .iter()
+            .map(|r| r.to_json().jcs())
+            .collect()
     }
 }
 

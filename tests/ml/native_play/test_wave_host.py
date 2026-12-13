@@ -143,7 +143,7 @@ def mutate(path: str, value: Any) -> str:
         mutate("sampling.temperature_ppm", 0),
         mutate("sampling.truncation_min_ppm", 1_000_000),
         mutate("sampling.extra", 1),
-        mutate("entries.0.seats.p1", 3),
+        mutate("entries.0.seats.p1", 4),
         mutate("entries.0.seats.p2", "0"),
         mutate("entries.0.baseline_seed", 2**32),
         mutate("entries.0.teams.p1", 99),
@@ -426,3 +426,103 @@ def test_the_environment_directory_is_made(tmp_path: Path) -> None:
     code, _, err = run(tmp_path, json.dumps(request(2, env)))
     assert code == 0, err
     assert env.exists()
+
+
+# -- the native damage-aware seat (MC-DA): configured, or refused ---------------------------------
+
+
+def damage_request(tmp_path: Path) -> str:
+    document = request(2, tmp_path / "inference-env.json")
+    document["entries"][1]["seats"] = {"p1": 0, "p2": 3}
+    return json.dumps(document)
+
+
+def test_a_damage_aware_seat_is_a_seat_code_of_the_request() -> None:
+    document = copy.deepcopy(EXAMPLE)
+    document["entries"][0]["seats"]["p2"] = 3
+    assert wh.parse_request(json.dumps(document)).entries[0].seats == (0, 3)
+    document["entries"][0]["seats"]["p2"] = 4
+    with pytest.raises(wh.WaveRequestError, match="3 \\(damage-aware\\)"):
+        wh.parse_request(json.dumps(document))
+
+
+def test_a_plan_that_seats_the_damage_aware_without_its_configuration_is_refused(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def make(req: wh.WaveRequest, context: wh.PortContext) -> tuple[HostPort, QuerySource]:
+        calls.append("built")
+        return fake_port()(req, context)
+
+    code, out, err = run(tmp_path, damage_request(tmp_path) + "\n", make)
+    assert code == 1
+    assert out == ""
+    assert "admission" in err
+    assert "no admitted record, no seat" in err
+    assert calls == []  # before any host is built
+
+
+def test_the_configuration_is_a_readable_json_object_without_team_sets(tmp_path: Path) -> None:
+    text = damage_request(tmp_path) + "\n"
+    for body in ("not json", "[]", json.dumps({"team_sets": []})):
+        config = tmp_path / "damage.json"
+        config.write_text(body, encoding="utf-8")
+        code, out, err = run(tmp_path, text, None, "--damage-aware-config", str(config))
+        assert (code, out) == (1, "")
+        assert "damage-aware configuration" in err
+        assert str(tmp_path) not in err
+    code, _, err = run(tmp_path, text, None, "--damage-aware-config", str(tmp_path / "missing"))
+    assert code == 1
+    assert "no admitted record, no seat" in err
+    assert str(tmp_path) not in err
+
+
+class Reporting(Complete):
+    def seat_reports(self) -> list[Any]:
+        return [{"plan_index": 1, "seat": "p2", "counts": {"decisions": 3}}]
+
+
+def test_a_configured_damage_aware_wave_reports_its_seats_in_done(tmp_path: Path) -> None:
+    config = tmp_path / "damage.json"
+    config.write_text(json.dumps({"admission": "x"}), encoding="utf-8")
+    seen: list[str | None] = []
+
+    def make(req: wh.WaveRequest, context: wh.PortContext) -> tuple[HostPort, QuerySource]:
+        seen.append(context.damage_aware)
+        queries = [q for q in pool() if q.pending.shape[0] <= context.buckets[-1].max_candidates]
+        host = Reporting.from_pool(
+            queries,
+            games=len(req.entries),
+            decisions=3,
+            slots=context.slots,
+            seed=5,
+            buckets=[b.max_candidates for b in context.buckets],
+        )
+        return host, PoolQuerySource(queries)
+
+    code, out, err = run(
+        tmp_path, damage_request(tmp_path) + "\n", make, "--damage-aware-config", str(config)
+    )
+    assert code == 0, err
+    done = lines_of(out)[-1]
+    assert done["kind"] == "done"
+    assert done["seat_reports"] == [{"plan_index": 1, "seat": "p2", "counts": {"decisions": 3}}]
+    assert seen == [json.dumps({"admission": "x"})]
+
+
+def test_a_host_that_cannot_report_its_damage_aware_seats_fails_the_wave(tmp_path: Path) -> None:
+    config = tmp_path / "damage.json"
+    config.write_text(json.dumps({"admission": "x"}), encoding="utf-8")
+    code, out, err = run(
+        tmp_path, damage_request(tmp_path) + "\n", None, "--damage-aware-config", str(config)
+    )
+    assert (code, out) == (1, "")
+    assert "reports no damage-aware seats" in err
+
+
+def test_a_wave_without_a_damage_aware_seat_keeps_its_bytes(tmp_path: Path) -> None:
+    text = json.dumps(request(2, tmp_path / "inference-env.json")) + "\n"
+    code, out, err = run(tmp_path, text)
+    assert code == 0, err
+    assert "seat_reports" not in lines_of(out)[-1]

@@ -13,6 +13,7 @@
 //! has no CUDA, torch or network dependency and decides nothing about mechanics or legality.
 
 pub mod damage_aware;
+pub mod damage_seat;
 pub mod encode;
 pub mod engine;
 pub mod fake;
