@@ -32,6 +32,34 @@ describe("the done line's stats and stages", () => {
     expect(counters.hostReport()).toEqual({ host_stats: { cycles: 8 }, stages: { engine_ns: 2, reducer_encoder_ns: 4, policy_ns: 6, sampler_ns: 8 } });
   });
 
+  it("sum the damage-aware seats' shadow differences and reference errors over reports and attempts, and report none when no seat played", async () => {
+    const counters = new WaveCounters();
+    const plan = entries(2);
+    const seat = (plan_index: number, differences: number, reference_errors: number) => ({ plan_index, seat: "p1" as const, counts: {}, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences, reference_errors } });
+    const host = (reports: ReturnType<typeof seat>[] | undefined): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, ...(reports === undefined ? {} : { seat_reports: reports }) }]);
+    await collect(host(undefined), plan, { counters });
+    expect(counters.hostReport()).toEqual({});
+    await collect(host([seat(0, 1, 0), seat(1, 0, 2)]), plan, { counters });
+    await collect(host([seat(0, 3, 4)]), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 4, missing_reports: 0, reference_errors: 6 } });
+    const bare = { ...seat(0, 0, 0), shadow: { decisions: 9 } } as unknown as ReturnType<typeof seat>; // a malformed report on purpose
+    await expect(collect(host([bare]), plan, { counters })).rejects.toThrow(/names its differences/);
+  });
+
+  it("count the damage-aware seats the request seats and report the ones no report came back for (missing evidence is never clean)", async () => {
+    const counters = new WaveCounters();
+    const plan = entries(2).map((entry) => ({ ...entry, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1" }) as unknown as GamePlan);
+    const report = { plan_index: 10, seat: "p2" as const, counts: {}, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences: 0, reference_errors: 0 } };
+    const host = (reports: unknown[] | undefined): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, ...(reports === undefined ? {} : { seat_reports: reports }) }] as WaveEvent[]);
+    await collect(host(undefined), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 2, reference_errors: 0 } });
+    await collect(host([report, { ...report, plan_index: 11 }]), plan, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 2, reference_errors: 0 } });
+    const full = new WaveCounters();
+    await collect(host([report, { ...report, plan_index: 11 }]), plan, { counters: full });
+    expect(full.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 0, reference_errors: 0 } });
+  });
+
   it("are refused when they are not whole numbers under the protocol's names", () => {
     for (const bad of [{ stats: { cycles: 1.5 } }, { stats: { cycles: -1 } }, { stats: { Cycles: 1 } }, { stats: [] }, { stages: { engine_ns: 1 } }, { stages: { ...stages, sampler_ns: -1 } }, { stages: { ...stages, extra_ns: 1 } }, { stages: 3 }, { extra: 1 }]) {
       expect(() => parseWaveEvent({ kind: "done", games: 1, ...bad })).toThrow(WaveHostError);
