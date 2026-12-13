@@ -1451,7 +1451,7 @@ The native backend plays training generations only (ADR-031); evaluation, progre
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1636,7 +1636,7 @@ make native-loop-py                                                   # .tmp/loo
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
