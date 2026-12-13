@@ -7,7 +7,8 @@ name: Dataset rebind
 # `config/identity/dataset-rebind-*.json` is written from (Redmine #1636). The owner's approval is never written here.
 # Manual only; the dataset is the GitHub Release asset below (synthetic, CC0, public keys), its tarball SHA-256 and its dataset
 # hash are pinned in this file and checked before anything reads it. Same hardening as native-module.yml: the ref is guarded
-# before checkout, the guarded commit is checked out, actions are pinned by SHA, contents: read, caches are restored only.
+# before checkout, the guarded commit is checked out, actions are pinned by SHA, contents: read, and no cache is used at all
+# (CodeQL flags even a restore in the default-branch context after the checkout of a dispatched ref; the run is manual and short).
 run-name: dataset rebind @ ${{ inputs.ref || github.ref_name }}
 
 on:
@@ -77,30 +78,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - id: pnpm-store
-        shell: bash
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: the pnpm store, restored only (CI on main saves it)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - name: the Showdown submodule (the pinned commit and the history the old pin is fetched from)
         run: git submodule update --init vendor/pokemon-showdown
       - id: showdown-pin
         shell: bash
         run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
-      - name: the pinned Showdown build, restored only (CI on main saves it)
-        id: showdown
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            vendor/pokemon-showdown/dist
-            vendor/pokemon-showdown/node_modules
-          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
-      - if: steps.showdown.outputs.cache-hit != 'true'
+      - name: the pinned Showdown build (built here, no cache restored or saved)
         run: make showdown
       - name: the dataset, from the release, checked before it is read
         id: data
