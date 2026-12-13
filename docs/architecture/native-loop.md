@@ -71,8 +71,8 @@ two-pool and S-shard variants. The numbers and the machine load are on ticket #1
 
 Real-engine limits to carry to L3 and L4 (`NinjaskEngine`, `IndexedEngine`): `refused` is the bare `[Unavailable choice]`
 string (the batch API reports that a pick was refused, not the line); `request_hashes` are empty and channels exist only
-with channels on; `request_seq` counts the requests the loop was shown, which drifts from the channel's numbering after a
-wait request. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
+with channels on; `request_seq` counts the requests the loop was shown on the channel-less measurement path (it drifts from the channel's numbering after a
+wait request); with channels (a record that can become an Episode) it is the channel's own numbering, wait requests included. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
 adapter and harness with `make native-loop-ninjask` (needs `vendor/ninjask` at 63b78909 or later; build it once after the
 gitlink bump, #447).
 
@@ -174,8 +174,12 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   whole-query digests, a planted flipped digest is found, and nothing is committed. `tests/rows_wave.rs` plays recorded
   channels through the wave and the host and holds each decision's digest to the observation crates' for the same channel
   and candidates.
-- **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
-  throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
+- **Parallel rows.** `build_rows` places the rows serially (slot, then seat: ordinals and answer offsets), asks the engine for
+  each seat's channel in that order, then encodes one job per game on the host's pool (`rayon`, the `threads` setting).
+  `RowArena::split` cuts the arena into per-row slices with the safe `split_at_mut`, so every job writes slices no other job
+  holds; no `unsafe`. The places, offsets, arena content, decision digests and the first error (in row order) are those of
+  one worker, whatever the thread count (`tests/rows_wave.rs`).
+- **Not here.** The padding into bucket rows and the CUDA registration are the Python side's.
 
 - **Phase timers** (#1538). `Stats` carries `engine_ns` (engine start, pending, requests, choose, and the end-of-game outcome, channel check and record in `finish_ended`),
   `reducer_encoder_ns` (`build_rows`, with its channel reads) and `sampler_ns` (applying the policy's draw), `u64` nanoseconds from
