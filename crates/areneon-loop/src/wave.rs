@@ -21,14 +21,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 use areneon_observe::player_view::Regime;
 use rayon::prelude::*;
 
 use areneon_observe_core::encoder::Candidate as EncCandidate;
 
-use crate::encode::{EncodeError, RowArena, RowRef, SeatRows};
-use crate::engine::{Candidate, Engine, EngineError, Request, Role, Slot, Start};
+use crate::encode::{EncodeError, RowArena, RowEncoder, RowOut, RowRef, SeatRows};
+use crate::engine::{Candidate, Channel, Engine, EngineError, Picked, Request, Role, Slot, Start};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
@@ -160,7 +161,8 @@ pub struct ReplayStat {
     pub padding: u64,
 }
 
-/// Counts of a run: integers only, reported per generation.
+/// Counts of a run: integers only, reported per generation. The `*_ns` timers are measurements, not
+/// deterministic: never compare two `Stats` for equality across runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub games_started: u64,
@@ -178,6 +180,18 @@ pub struct Stats {
     pub total_slots: u64,
     /// Advances that ended with fewer than a quarter of the half's slots live.
     pub advances_under_quarter: u64,
+    /// Wall-clock nanoseconds summed over jobs and half-waves: the engine's start, pending, requests and
+    /// choose, and the end-of-game outcome, channel validation and record (`finish_ended`). Timers never enter a record or any hashed output.
+    pub engine_ns: u64,
+    /// Nanoseconds in `build_rows` (reducer and encoder, including its `engine.channel` reads).
+    pub reducer_encoder_ns: u64,
+    /// Nanoseconds applying the policy's draw (the sampler).
+    pub sampler_ns: u64,
+}
+
+/// Nanoseconds since `start`, saturating.
+fn elapsed_ns(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 impl Stats {
@@ -192,6 +206,11 @@ impl Stats {
         self.live_slots += other.live_slots;
         self.total_slots += other.total_slots;
         self.advances_under_quarter += other.advances_under_quarter;
+        self.engine_ns = self.engine_ns.saturating_add(other.engine_ns);
+        self.reducer_encoder_ns = self
+            .reducer_encoder_ns
+            .saturating_add(other.reducer_encoder_ns);
+        self.sampler_ns = self.sampler_ns.saturating_add(other.sampler_ns);
         for (key, stat) in &other.replays {
             let mine = self.replays.entry(*key).or_default();
             mine.replays += stat.replays;
@@ -244,6 +263,94 @@ fn scripted_streams(entry: &PlanEntry) -> [u32; 2] {
         SeatKind::Scripted(actor) => actor.initial_state(),
         SeatKind::Policy => 0,
     })
+}
+
+/// One parked seat's row: everything its encoding reads or writes, so that a worker needs nothing of the half-wave.
+struct SeatJob<'a> {
+    seat: Player,
+    request: &'a Request,
+    /// `None` when the seat has no reader (and then no channel was asked for).
+    reader: Option<&'a mut SeatRows>,
+    channel: Option<Result<Channel, EngineError>>,
+    out: RowOut<'a>,
+    ordinal: usize,
+    offset: usize,
+}
+
+/// The rows of one game, in seat order, and the decision records their digests go to.
+struct GameJob<'a> {
+    decisions: &'a mut Vec<DecisionRecord>,
+    seats: Vec<SeatJob<'a>>,
+}
+
+/// Encode the game's rows in seat order; the first error ends the game's rows.
+fn encode_game(encoder: &RowEncoder, job: GameJob<'_>) -> Result<Vec<RowRef>, AttemptError> {
+    let GameJob { decisions, seats } = job;
+    seats
+        .into_iter()
+        .map(|seat| encode_seat(encoder, seat, decisions))
+        .collect()
+}
+
+/// One parked row: sync the seat's reader to its channel, check the request, encode into the row's slices and put the
+/// digest in the decision record.
+fn encode_seat(
+    encoder: &RowEncoder,
+    job: SeatJob<'_>,
+    decisions: &mut [DecisionRecord],
+) -> Result<RowRef, AttemptError> {
+    let SeatJob {
+        seat,
+        request,
+        reader,
+        channel,
+        out,
+        ordinal,
+        offset,
+    } = job;
+    let (Some(reader), Some(channel)) = (reader, channel) else {
+        return Err(EncodeError::Request("a policy seat has no rows to fill").into());
+    };
+    let channel = channel?;
+    if !channel
+        .lines
+        .last()
+        .is_some_and(|l| l.starts_with("|request|"))
+    {
+        return Err(
+            EncodeError::Reader("the channel does not end in the seat's request".into()).into(),
+        );
+    }
+    reader.sync(&channel.lines)?;
+    let kind = reader.kind()?;
+    let want = match request.role {
+        Role::Preview => "preview",
+        Role::Battle => "battle",
+    };
+    if kind != want {
+        return Err(EncodeError::Request(
+            "the channel's request and the engine's request differ in kind",
+        )
+        .into());
+    }
+    let listed: Vec<EncCandidate<'_>> = request
+        .candidates
+        .iter()
+        .map(|c| EncCandidate {
+            choice: &c.choice,
+            pending: c.pending,
+        })
+        .collect();
+    let done = reader.encode_into(encoder, kind, &listed, out, ordinal, offset)?;
+    decisions
+        .iter_mut()
+        .rev()
+        .find(|d| d.player == seat && d.request_seq == request.request_seq)
+        .ok_or(EncodeError::Request(
+            "no decision record for the parked row",
+        ))?
+        .tensor_sha256 = done.digest;
+    Ok(done.row)
 }
 
 #[derive(Clone, Copy)]
@@ -421,7 +528,7 @@ impl<E: Engine> Half<E> {
                 .iter()
                 .map(|(slot, entry)| Start { slot: *slot, entry })
                 .collect();
-            self.engine.start(&list)?;
+            self.timed_start(&list)?;
             for (slot, entry) in starts {
                 let seats = self.open_seats(entry)?;
                 self.games[*slot] = Some(Game {
@@ -436,6 +543,7 @@ impl<E: Engine> Half<E> {
             self.stats.games_started += starts.len() as u64;
         }
         loop {
+            let t = Instant::now();
             let pending: Vec<(Slot, Player)> = self
                 .engine
                 .pending()
@@ -446,10 +554,11 @@ impl<E: Engine> Half<E> {
                         .is_some_and(|g| g.parked[seat.index()].is_none())
                 })
                 .collect();
+            self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
             if pending.is_empty() {
                 break;
             }
-            let requests = self.engine.requests(&pending)?;
+            let requests = self.timed_requests(&pending)?;
             if requests.len() != pending.len() {
                 return Err(short("requests", pending.len(), requests.len()));
             }
@@ -491,7 +600,7 @@ impl<E: Engine> Half<E> {
             if picks.is_empty() {
                 break;
             }
-            let picked = self.engine.choose(&picks)?;
+            let picked = self.timed_choose(&picks)?;
             if picked.len() != picks.len() {
                 return Err(short("choose", picks.len(), picked.len()));
             }
@@ -502,7 +611,7 @@ impl<E: Engine> Half<E> {
             }
             self.finish_ended(picks.iter().map(|p| p.0))?;
         }
-        self.build_rows()?;
+        self.timed_build_rows()?;
         let live = self.live() as u64;
         self.stats.advances += 1;
         self.stats.live_slots += live;
@@ -514,6 +623,41 @@ impl<E: Engine> Half<E> {
             return Err(AttemptError::Stalled);
         }
         Ok(())
+    }
+
+    /// `engine.start`, timed into `engine_ns`.
+    fn timed_start(&mut self, list: &[Start<'_>]) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let started = self.engine.start(list);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(started?)
+    }
+
+    /// `engine.requests`, timed into `engine_ns`.
+    fn timed_requests(&mut self, pending: &[(Slot, Player)]) -> Result<Vec<Request>, AttemptError> {
+        let t = Instant::now();
+        let requests = self.engine.requests(pending);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(requests?)
+    }
+
+    /// `build_rows`, timed into `reducer_encoder_ns`.
+    fn timed_build_rows(&mut self) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let built = self.build_rows();
+        self.stats.reducer_encoder_ns = self.stats.reducer_encoder_ns.saturating_add(elapsed_ns(t));
+        built
+    }
+
+    /// `engine.choose`, timed into `engine_ns`.
+    fn timed_choose(
+        &mut self,
+        picks: &[(Slot, Player, usize)],
+    ) -> Result<Vec<Picked>, AttemptError> {
+        let t = Instant::now();
+        let picked = self.engine.choose(picks);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        Ok(picked?)
     }
 
     fn record_choice(
@@ -552,78 +696,31 @@ impl<E: Engine> Half<E> {
         Ok(seats)
     }
 
+    /// Place every parked row, then encode them on the pool's workers: one job per game, each into slices of the
+    /// arena no other job holds. The places, the answer offsets and every written value are those of encoding the
+    /// rows one after the other in slot order, whatever the number of workers; the first error in that order is
+    /// the attempt's (an arena too small for the rows is found before any row is encoded).
     fn build_rows(&mut self) -> Result<(), AttemptError> {
         self.rows.clear();
         let cfg = self.cfg.clone();
         let encoder = cfg.observer.rows();
-        let (mut offset, mut ordinal) = (0, 0);
-        for (slot, game) in self.games.iter_mut().enumerate() {
+        let mut channels = Vec::new();
+        let mut offset = 0;
+        for (slot, game) in self.games.iter().enumerate() {
             let Some(game) = game else { continue };
             for seat in Player::BOTH {
-                let Game {
-                    parked,
-                    decisions,
-                    seats,
-                    ..
-                } = &mut *game;
-                let Some(request) = &parked[seat.index()] else {
+                let Some(request) = &game.parked[seat.index()] else {
                     continue;
                 };
                 let n = request.candidates.len();
                 let bucket = bucket_for(&cfg.buckets, n).expect("checked when parked");
-                let row = match (encoder, self.arena.as_mut(), seats[seat.index()].as_mut()) {
-                    (Some(encoder), Some(arena), Some(reader)) => {
-                        // A parked seat's channel ends in its request: nothing moves until it is answered.
-                        let channel = self.engine.channel(slot, seat)?;
-                        if !channel
-                            .lines
-                            .last()
-                            .is_some_and(|l| l.starts_with("|request|"))
-                        {
-                            return Err(EncodeError::Reader(
-                                "the channel does not end in the seat's request".into(),
-                            )
-                            .into());
-                        }
-                        reader.sync(&channel.lines)?;
-                        let kind = reader.kind()?;
-                        let want = match request.role {
-                            Role::Preview => "preview",
-                            Role::Battle => "battle",
-                        };
-                        if kind != want {
-                            return Err(EncodeError::Request(
-                                "the channel's request and the engine's request differ in kind",
-                            )
-                            .into());
-                        }
-                        let listed: Vec<EncCandidate<'_>> = request
-                            .candidates
-                            .iter()
-                            .map(|c| EncCandidate {
-                                choice: &c.choice,
-                                pending: c.pending,
-                            })
-                            .collect();
-                        let done = reader.encode(encoder, kind, &listed, arena, ordinal, offset)?;
-                        ordinal += 1;
-                        decisions
-                            .iter_mut()
-                            .rev()
-                            .find(|d| d.player == seat && d.request_seq == request.request_seq)
-                            .ok_or(EncodeError::Request(
-                                "no decision record for the parked row",
-                            ))?
-                            .tensor_sha256 = done.digest;
-                        Some(done.row)
-                    }
-                    (None, _, _) => None,
-                    _ => {
-                        return Err(
-                            EncodeError::Request("a policy seat has no rows to fill").into()
-                        );
-                    }
-                };
+                // A parked seat's channel ends in its request: nothing moves until it is answered. The engine is
+                // asked here, in row order; what it said is judged with the row.
+                let reader = game.seats[seat.index()].is_some();
+                channels.push(
+                    (encoder.is_some() && self.arena.is_some() && reader)
+                        .then(|| self.engine.channel(slot, seat)),
+                );
                 self.rows.push(RowMeta {
                     slot,
                     seat,
@@ -631,9 +728,62 @@ impl<E: Engine> Half<E> {
                     bucket,
                     offset,
                     n,
-                    row,
+                    row: None,
                 });
                 offset += n;
+            }
+        }
+        let Some(encoder) = encoder else {
+            return Ok(());
+        };
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let no_rows = EncodeError::Request("a policy seat has no rows to fill");
+        let arena = self.arena.as_mut().ok_or(no_rows)?;
+        let counts: Vec<usize> = self.rows.iter().map(|r| r.n).collect();
+        let mut outs = arena.split(&counts)?.into_iter();
+        let mut channels = channels.into_iter();
+        let (mut jobs, mut ordinal, mut offset) = (Vec::new(), 0, 0);
+        for game in self.games.iter_mut().flatten() {
+            let Game {
+                parked,
+                decisions,
+                seats,
+                ..
+            } = game;
+            let [first, second] = seats;
+            let mut readers = [first.as_mut(), second.as_mut()];
+            let mut job = GameJob {
+                decisions,
+                seats: Vec::new(),
+            };
+            for seat in Player::BOTH {
+                let Some(request) = &parked[seat.index()] else {
+                    continue;
+                };
+                job.seats.push(SeatJob {
+                    seat,
+                    request,
+                    reader: readers[seat.index()].take(),
+                    channel: channels.next().expect("a channel per row"),
+                    out: outs.next().expect("a slice per row"),
+                    ordinal,
+                    offset,
+                });
+                ordinal += 1;
+                offset += request.candidates.len();
+            }
+            jobs.push(job);
+        }
+        let done: Vec<Result<Vec<RowRef>, AttemptError>> = jobs
+            .into_par_iter()
+            .map(|job| encode_game(encoder, job))
+            .collect();
+        let mut places = self.rows.iter_mut();
+        for game in done {
+            for row in game? {
+                places.next().expect("a place per row").row = Some(row);
             }
         }
         Ok(())
@@ -647,6 +797,7 @@ impl<E: Engine> Half<E> {
                 got: answers.len(),
             });
         }
+        let t = Instant::now();
         let cfg = &self.cfg;
         let games = &self.games;
         let indices: Result<Vec<usize>, SamplerError> = self
@@ -676,6 +827,7 @@ impl<E: Engine> Half<E> {
                 select(probabilities, sampling)
             })
             .collect();
+        self.stats.sampler_ns = self.stats.sampler_ns.saturating_add(elapsed_ns(t));
         let indices = indices?;
         let picks: Vec<(Slot, Player, usize)> = self
             .rows
@@ -683,7 +835,7 @@ impl<E: Engine> Half<E> {
             .zip(&indices)
             .map(|(row, index)| (row.slot, row.seat, *index))
             .collect();
-        let picked = self.engine.choose(&picks)?;
+        let picked = self.timed_choose(&picks)?;
         if picked.len() != picks.len() {
             return Err(short("choose", picks.len(), picked.len()));
         }
@@ -707,7 +859,19 @@ impl<E: Engine> Half<E> {
         self.finish_ended(rows.iter().map(|r| r.slot))
     }
 
+    /// `finish_ended_untimed`, timed into `engine_ns` (outcome and channel reads, the channel check and the
+    /// record).
     fn finish_ended(&mut self, slots: impl Iterator<Item = Slot>) -> Result<(), AttemptError> {
+        let t = Instant::now();
+        let done = self.finish_ended_untimed(slots);
+        self.stats.engine_ns = self.stats.engine_ns.saturating_add(elapsed_ns(t));
+        done
+    }
+
+    fn finish_ended_untimed(
+        &mut self,
+        slots: impl Iterator<Item = Slot>,
+    ) -> Result<(), AttemptError> {
         for slot in slots {
             if self.games[slot].is_none() {
                 continue;

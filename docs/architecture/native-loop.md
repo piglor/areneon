@@ -71,8 +71,8 @@ two-pool and S-shard variants. The numbers and the machine load are on ticket #1
 
 Real-engine limits to carry to L3 and L4 (`NinjaskEngine`, `IndexedEngine`): `refused` is the bare `[Unavailable choice]`
 string (the batch API reports that a pick was refused, not the line); `request_hashes` are empty and channels exist only
-with channels on; `request_seq` counts the requests the loop was shown, which drifts from the channel's numbering after a
-wait request. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
+with channels on; `request_seq` counts the requests the loop was shown on the channel-less measurement path (it drifts from the channel's numbering after a
+wait request); with channels (a record that can become an Episode) it is the channel's own numbering, wait requests included. `RecordMode::Null` is measurement only: its records carry no channels and cannot become Episodes. Build the
 adapter and harness with `make native-loop-ninjask` (needs `vendor/ninjask` at 63b78909 or later; build it once after the
 gitlink bump, #447).
 
@@ -108,8 +108,8 @@ or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c b
 `Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
 offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
-buffer, one address for the host's life, which Python registers once and fills in place), `apply`, `take_records` (JCS JSON
-text) and `stats`. Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
+buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
+text) and `stats`. A plan entry is `(index, seed, attempt, ledger_hash, team_indices, team_hashes, seats, baseline_seed)`: a seat code is 0 policy, 1 actor-rule or 2 random-legal (MC-3), any other code is a `ValueError`, and `baseline_seed` (an unsigned 32-bit integer or `None`) is given exactly when a seat is 2 (the stream of each such seat), a missing or extra one is a `ValueError`. `stats` is a list of `(name, whole number)` pairs: `games_started`, `games_finished`, `policy_decisions`, `scripted_decisions`, `refusals`, `advances`, `live_slots`, `total_slots`, `advances_under_quarter` and the phase timers `engine_ns`, `reducer_encoder_ns`, `sampler_ns` (wall-clock nanoseconds summed over jobs and half-waves, saturating; operational, outside every hash; `policy_ns` is the Python driver's). Records are `closed` or `open` (branded: every channel validated by `seat_log`, request hashes the
 validator's) or `null` (measurement only). A call that does not fit the half-wave's state raises `HostError`; a bad setup
 raises `ValueError` with a message that states the rule, never a path or a team.
 
@@ -174,8 +174,18 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   whole-query digests, a planted flipped digest is found, and nothing is committed. `tests/rows_wave.rs` plays recorded
   channels through the wave and the host and holds each decision's digest to the observation crates' for the same channel
   and candidates.
-- **Not here.** Row encoding is serial in `build_rows` (per half-wave, on its pool job); a parallel split of the arena is a
-  throughput step for the measurement window. The padding into bucket rows and the CUDA registration are the Python side's.
+- **Parallel rows.** `build_rows` places the rows serially (slot, then seat: ordinals and answer offsets), asks the engine for
+  each seat's channel in that order, then encodes one job per game on the host's pool (`rayon`, the `threads` setting).
+  `RowArena::split` cuts the arena into per-row slices with the safe `split_at_mut`, so every job writes slices no other job
+  holds; no `unsafe`. The places, offsets, arena content, decision digests and the first error (in row order) are those of
+  one worker, whatever the thread count (`tests/rows_wave.rs`).
+- **Not here.** The padding into bucket rows and the CUDA registration are the Python side's.
+
+- **Phase timers** (#1538). `Stats` carries `engine_ns` (engine start, pending, requests, choose, and the end-of-game outcome, channel check and record in `finish_ended`),
+  `reducer_encoder_ns` (`build_rows`, with its channel reads) and `sampler_ns` (applying the policy's draw), `u64` nanoseconds from
+  `std::time::Instant`, summed over jobs and merged across half-waves like the counts. They are measurements only: they
+  never enter a record or a hashed output, so record bytes do not depend on them or on the thread count. The jobs of
+  a half overlap with the policy's inference, so the sum is CPU-side time per phase, not wall-clock of the wave.
 
 ## L4b: the native `damage-aware@v3` scorer and its port (`damage_aware`, `native_port`, ADR-032 section 7, #1588)
 
@@ -303,6 +313,26 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
+
+`python -m areneon_ml.native_play.wave_host --dex <format export> (--run-dir D --preview ID --battle ID | --seeded-config C)` is the program
+`ARENEON_WAVE_HOST_COMMAND` names. It reads one `wave-request/1` line on stdin (the Python twin of `parseWaveRequest`: closed fields, integers only, the same
+seat codes, teams sorted and all used), loads the networks (the id-checked `load_checkpoint` path; `--seeded-config` is an untrained pair for tests and gates), builds the
+`BucketedInference` at the request's temperature, runs the environment gate (R-inv, writing `inference-env.json` at the request's `inference_env_path`; a rerun of the
+attempt must find the same environment) and then plays the plan with the issuing driver of `host.py` over the PyO3 `Host` (`RustHostPort`, rows read from the host's own
+arena by `ArenaQuerySource`): `advance`, the policy forwards written in place into the answer buffer (registered once with CUDA on a GPU), `apply`, half-wave by half-wave.
+The request's teams are the host's pool in order, so a record's team numbers are mapped back to the request's pool indices; `plan_index` is the entry's `game`.
+
+Output: the records of the whole attempt as `record` lines (plan order, JCS), then `done` with `games`, `stats` (the host's counters plus `policy_rows` and `replays`) and
+`stages` in nanoseconds (`engine_ns`, `reducer_encoder_ns`, `sampler_ns` from the host's stats, `policy_ns` measured around the forwards; a host that reports no phase timers
+leaves its stages at 0). Nothing is written until the attempt finished and every record was held to the plan (each game once, none extra, team numbers in the request).
+
+Fail closed: a malformed request exits 2, any other failure (host error, shape error, environment, R-inv, an unexpected exception by its type only) exits 1; stdout stays
+empty, stderr carries a rule sentence, never a value of the request. No `sample` events are emitted (G-c counters are absent for the real host). The seat-code and phase-timer
+adapters (`plan_row`, `split_stats`) are the only places that know the binding's plan row and stats names (MC-5 moves them). Tests: `tests/ml/native_play/test_wave_host.py`
+(fakes), and on the real module in the `ninjask` job `test_wave_host_real.py` and `packages/team-dataset/test/native-wave-real-host.test.ts` (the process spawned through
+`processWaveHost`, a malformed request and a host with no networks refused).
+
 ### L5a-4: shadow steps by native re-simulation (M-C MC-9; proposed ADR-032 erratum, owner acknowledgement needed)
 
 The ADR-031 shadow check compares, for each sampled game, the native engine's steps (channels, requests and draws per step) with the pinned Showdown's replay of the
@@ -323,3 +353,37 @@ is also what the Episode is written from). Draws, requests and the state hash of
 that the native engine, given those teams, seed and choices, matches Showdown at the five ADR-028 items; channel equality proves the wave produced the same player-visible
 game as that run. A wave-only divergence that leaves both seats' channels unchanged (for example a different draw that no line shows) is not detected. Proposed erratum
 to ADR-032 section 7 (wiki not edited here): the shadow of the wave path is by native re-simulation with channel equality, not by the wave's own steps.
+
+### L5a-5: the tensor audit on the wave path (M-C MC-11)
+
+ADR-032 section 5.4: the loop records, per policy decision, the whole-query digest of the tensors it fed the network (`tensor_sha256`, ADR-033 section 5.4) and the
+writers recompute it from the written Episode, which holds only the seat's own channel. Before this slice the runner had no encoder to recompute with, so the audit was off.
+On the wave path it is always on; the other native paths record no digest (`tensor_sha256` is empty) and stay `off`.
+
+- **Digest port** (`native-audit-port.ts`). A `DigestPort` recomputes one observation's digest. The default is a child process, `python -m areneon_ml.loop.digest_service
+  --config RUN_CONFIG --engine-data ENGINE_DATA`, named by `ARENEON_AUDIT_COMMAND` (a JSON list: program, arguments; missing or malformed is a `AuditPortError` before any host
+  starts). It starts at the first query, answers in order and is closed with the host. `nativeRunnerWith({ audit })` injects another port for a test.
+- **Service** (`ml/areneon_ml/loop/digest_service.py`). JSON lines over stdio: `ready`, then `{"id","query"}` in, `{"id","digest"}` or `{"id","error"}` out. It encodes the query
+  with the reference `Encoder` of the run config's own encoder and hashes the unpadded `EncodedQuery` with `areneon_ml.model.query_digest`.
+- **Player perspective only.** The port builds the query field by field: the seat's channel up to its request, its own team (`{team}`) and the candidates of that request
+  (`enumerateCandidates`, ADR-006 order), never the identity, manifest, seed, the other seat's channel or the opponent's team. The service refuses, by rule, any query or
+  observation with another key, so even a caller that tried could not hand it an opponent's team. An error names a rule, never a value of the query.
+- **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
+  `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
+  Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
+  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt.
+- **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
+  `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
+  for (it would never be compared). Every Policy seat of the wave records a digest (`wave.rs`, `encode.rs`); scripted seats record none and are not audited.
+- **Audited seats.** Only the run's own policy seats (`policy_id`, `routed_policy_id`), the decisions it trains on (`NativeAuditInput.seat`); an opponent's seat is not audited.
+- **Mode** (operational, outside every hash): `ARENEON_NATIVE_AUDIT` is `full` (default: every decision of every native game) or `sampled:<stride>` (the decisions of the games whose
+  plan index is a multiple of the stride; the plan, and so the sample, is a function of the run's seed, so the same decisions are audited on every run of the plan). `off` is refused.
+  **Owner decision for the M-C window:** ADR-032 says full in the first clean generations and sampled after (the run-metrics contract says the same), but no config field or
+  ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
+- **Limits.** The audit query carries no candidate feature rows, so an encoder config with `candidate_features` makes the service refuse (the audit fails closed): the wave path does not
+  record rows yet (L3c, probe service). The candidates the service encodes are the TypeScript enumeration's; a difference from the Rust enumeration is a mismatch, found
+  by this audit (and held by `tests/rows_gate.rs` on the Rust side).
+
+Tests: `test/native-audit-port.test.ts` (the query and the process, over `test/support/fake-digest-process.ts`), `test/native-wave-generation.test.ts` (clean record 0 mismatches,
+a flipped digest voids the attempt, a sampled audit checks exactly the sampled games' decisions), `test/native-run.test.ts` (the wiring), `tests/ml/loop/test_digest_service.py`
+(the digest equals the reference encoder's and the recorded value of `fixtures/native-loop/audit-queries.json`, the queries the Node port builds, the service refuses what is not the seat's own view).

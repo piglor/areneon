@@ -938,3 +938,62 @@ fn a_refused_pick_draws_again_from_the_carried_state() {
         "the carried state differs from a reseeded draw"
     );
 }
+
+#[test]
+fn phase_timers_are_positive_after_a_run_on_the_fake_engine() {
+    let cfg = config(SamplingMode::Argmax, RecordMode::Full);
+    let stats = play(&plan(20), 8, 2, &cfg).stats;
+    assert!(stats.engine_ns > 0, "engine");
+    assert!(stats.reducer_encoder_ns > 0, "reducer_encoder");
+    assert!(stats.sampler_ns > 0, "sampler");
+}
+
+#[test]
+fn phase_timers_merge_across_both_halves() {
+    use areneon_loop::wave::Stats;
+    let mut a = Stats {
+        engine_ns: 5,
+        reducer_encoder_ns: 7,
+        sampler_ns: 11,
+        ..Stats::default()
+    };
+    let b = Stats {
+        engine_ns: 1,
+        reducer_encoder_ns: 2,
+        sampler_ns: 3,
+        ..Stats::default()
+    };
+    a.merge(&b);
+    assert_eq!(
+        (a.engine_ns, a.reducer_encoder_ns, a.sampler_ns),
+        (6, 9, 14)
+    );
+    let max = Stats {
+        engine_ns: u64::MAX,
+        ..Stats::default()
+    };
+    a.merge(&max);
+    assert_eq!(a.engine_ns, u64::MAX);
+    // A run reports the merged totals of its halves.
+    let cfg = config(SamplingMode::Argmax, RecordMode::Full);
+    let both = play(&plan(12), 4, 2, &cfg).stats;
+    assert!(both.engine_ns > 0 && both.sampler_ns > 0 && both.reducer_encoder_ns > 0);
+}
+
+#[test]
+fn timing_never_changes_the_record_bytes() {
+    let mode = SamplingMode::Sample {
+        truncation_min_ppm: None,
+    };
+    let cfg = config(mode, RecordMode::Full);
+    let plan = plan(25);
+    let want: Vec<NativeGameRecord> = plan.iter().map(|e| reference_game(e, mode)).collect();
+    let want = bytes(&want);
+    for threads in [1, 2, 5] {
+        assert_eq!(
+            bytes(&play(&plan, 6, threads, &cfg).records),
+            want,
+            "{threads} threads"
+        );
+    }
+}

@@ -6,22 +6,38 @@ mod common;
 
 use areneon_loop::host::run_with_policy;
 use areneon_loop::policy::NullPolicy;
-use areneon_loop_py::core::{PlanRow, Setup};
+use areneon_loop_py::core::{PlanRow, Setup, stats_pairs};
 
 fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
     (0..games)
         .map(|i| {
             let (a, b) = (i as usize % pool, (i as usize + 1) % pool);
             let seats = if i % 3 == 2 { [0, 1] } else { [0, 0] };
-            (
-                i,
-                common::seed(i),
-                0,
-                format!("ledger-{i}"),
-                [a, b],
-                [format!("team-{a}"), format!("team-{b}")],
-                seats,
-            )
+            entry(i, [a, b], seats, None)
+        })
+        .collect()
+}
+
+fn entry(i: u32, teams: [usize; 2], seats: [u8; 2], baseline_seed: Option<u32>) -> PlanRow {
+    let [a, b] = teams;
+    (
+        i,
+        common::seed(i),
+        0,
+        format!("ledger-{i}"),
+        [a, b],
+        [format!("team-{a}"), format!("team-{b}")],
+        seats,
+        baseline_seed,
+    )
+}
+
+/// Every game is random-legal against random-legal, the stream of each from `seed_base + game`.
+fn random_plan(games: u32, pool: usize, seed_base: u32) -> Vec<PlanRow> {
+    (0..games)
+        .map(|i| {
+            let (a, b) = (i as usize % pool, (i as usize + 1) % pool);
+            entry(i, [a, b], [2, 2], Some(seed_base + i))
         })
         .collect()
 }
@@ -40,6 +56,22 @@ fn setup(inputs: &common::Inputs, games: u32, record: &str) -> Setup {
         buckets: None,
         encoder: None,
     }
+}
+
+fn play_random(
+    inputs: &common::Inputs,
+    games: u32,
+    seed_base: u32,
+) -> (Vec<String>, Vec<(&'static str, u64)>) {
+    let mut host = Setup {
+        plan: random_plan(games, inputs.teams.len(), seed_base),
+        ..setup(inputs, games, "closed")
+    }
+    .build()
+    .unwrap();
+    let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+    let records = records.iter().map(|r| r.to_json().jcs()).collect();
+    (records, stats_pairs(host.stats()))
 }
 
 fn play(inputs: &common::Inputs, games: u32, record: &str) -> Vec<String> {
@@ -65,6 +97,107 @@ fn a_branded_plan_is_played_to_validated_records_deterministically() {
         );
     }
     assert_eq!(first, play(&inputs, 6, "closed"), "same plan, same bytes");
+}
+
+#[test]
+fn seat_code_two_plays_legal_choices_deterministically_from_its_seed() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let (first, stats) = play_random(&inputs, 6, 1000);
+    assert_eq!(first.len(), 6, "every game of random-legal seats ends");
+    assert_eq!(
+        first,
+        play_random(&inputs, 6, 1000).0,
+        "same seeds, same bytes"
+    );
+    assert_ne!(
+        first,
+        play_random(&inputs, 6, 2000).0,
+        "another seed plays another game"
+    );
+    let get = |name: &str| stats.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    assert_eq!(get("policy_decisions"), Some(0), "no seat asks the policy");
+    assert!(get("scripted_decisions").unwrap() > 0);
+    assert_eq!(get("games_finished"), Some(6));
+}
+
+/// The requests of a seat's channel, in order, each as `true` when it is a wait request.
+fn waits_of(record: &serde_json::Value, player: &str) -> Vec<bool> {
+    record["channels"][player]
+        .as_array()
+        .expect("a branded record carries channels")
+        .iter()
+        .filter_map(|line| line.as_str()?.strip_prefix("|request|"))
+        .map(|body| {
+            let request: serde_json::Value = serde_json::from_str(body).expect("a request is JSON");
+            request["wait"] == true
+        })
+        .collect()
+}
+
+#[test]
+fn a_recorded_request_seq_is_the_channels_numbering_after_a_wait_request() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let (records, _) = play_random(&inputs, 12, 31);
+    let mut waited = 0;
+    for text in &records {
+        let record: serde_json::Value = serde_json::from_str(text).unwrap();
+        for player in ["p1", "p2"] {
+            let waits = waits_of(&record, player);
+            waited += waits.iter().filter(|w| **w).count();
+            for choice in record["choices"].as_array().unwrap() {
+                if choice["player"] != player {
+                    continue;
+                }
+                let seq = usize::try_from(choice["request_seq"].as_u64().unwrap()).unwrap();
+                // The request a choice answers is the seat's seq-th request line, and a wait request is answered by nothing.
+                assert!(
+                    (1..=waits.len()).contains(&seq) && !waits[seq - 1],
+                    "a choice of {player} names request {seq} of {}: a wait or none",
+                    waits.len()
+                );
+            }
+        }
+    }
+    assert!(
+        waited > 0,
+        "the games hold a seat that waited, or the check proves nothing"
+    );
+}
+
+#[test]
+fn stats_carry_the_phase_timers_in_nanoseconds() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let (_, stats) = play_random(&inputs, 4, 7);
+    let names: Vec<&str> = stats.iter().map(|(n, _)| *n).collect();
+    for timer in ["engine_ns", "reducer_encoder_ns", "sampler_ns"] {
+        assert!(names.contains(&timer), "{timer} is a stats field");
+    }
+    let engine = stats.iter().find(|(n, _)| *n == "engine_ns").unwrap().1;
+    assert!(engine > 0, "the engine's work is timed");
+}
+
+#[test]
+fn a_seat_two_without_a_seed_or_a_seed_without_a_seat_two_is_refused() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    for plan in [
+        vec![entry(0, [0, 1], [0, 2], None)],
+        vec![entry(0, [0, 1], [0, 1], Some(3))],
+    ] {
+        let setup = Setup {
+            plan,
+            ..setup(&inputs, 1, "closed")
+        };
+        let refusal = setup.build().err().expect("a setup error").to_string();
+        assert!(refusal.contains("exactly when a seat is 2"), "{refusal}");
+    }
 }
 
 #[test]
