@@ -75,6 +75,12 @@ class BindingHostError(DriverError):
     """The binding's ``HostError``: a failed attempt, with the rule it states (never a value)."""
 
 
+RETIRED_ADVANCE = "half {half}: advance while retired"
+"""The binding's message (``HostError::State``, host.rs) for ``advance`` on a half-wave retired from
+the start; the binding raises one untyped ``HostError``, so this is matched exactly and pinned to
+the Rust source by ``tests/ml/native_play/test_rust_host_plan.py``."""
+
+
 def _stated(error: Exception) -> Exception:
     """The binding's ``HostError`` as a driver error keeping its message; others as they are."""
     return BindingHostError(str(error)) if type(error).__name__ == "HostError" else error
@@ -219,11 +225,21 @@ class RustHostPort:
 
     def __init__(self, host: Any) -> None:
         self.host = host
+        self._advanced: set[int] = set()
 
     def advance(self, half: int) -> bool:
+        """Refill the half-wave; ``False`` when it has nothing left to play.
+
+        That includes a half-wave with no games from the start: a wave of one or two games has one
+        slot, and the host builds its second half-wave retired and refuses calls on it.
+        """
+        first = half not in self._advanced
+        self._advanced.add(half)
         try:
             return bool(self.host.advance(half))
         except Exception as error:
+            if first and str(error) == RETIRED_ADVANCE.format(half=half):
+                return False
             raise _stated(error) from error
 
     def wait(self, half: int) -> Waited:

@@ -265,9 +265,12 @@ const param = (record: ThroughputRecord, name: string): number | null => {
   return typeof found === "number" ? found : null;
 };
 
+/** The counts a native wave run's ArmReport carries of its shadow checks (the generation's and the damage-aware seats'): a window with any above 0, or without them, is void. */
+const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"] as const;
+
 /**
  * The verdict of a finished window. A window is void when any run is void, was not idle, played under the protocol's size, or the runs are not
- * of one pool, config, commit and engine pin (a void window is journaled and re-run, never judged); it is incomplete while a point of the plan
+ * of one pool, config, commit and engine pin, or a native run's ArmReport shows a shadow difference or reference error above 0 or none at all (a void window is journaled and re-run, never judged); it is incomplete while a point of the plan
  * has fewer valid runs than the plan's repeats; otherwise the best native median over the faster baseline median is the ratio, and it is a go
  * at or above the floor. A GPU-hour rate is reported where the records carry one; it is not a gate.
  */
@@ -281,6 +284,11 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     if (!r.valid) reasons.push(`${r.run_id}: void (${r.void_reasons.join(", ")})`);
     else if (r.conditions.mode !== "idle") reasons.push(`${r.run_id}: run in ${r.conditions.mode} mode, never a gate figure`);
     else if (r.report.counts.games < plan.min_games || r.report.counts.decisions < plan.min_decisions) reasons.push(`${r.run_id}: ${r.report.counts.games} games and ${r.report.counts.decisions} decisions, below the protocol's ${plan.min_games} and ${plan.min_decisions}`);
+  }
+  for (const r of nativeRuns) {
+    const values = SHADOW_PARAMS.map((name) => [name, param(r, name)] as const);
+    if (values.some(([, v]) => v === null)) reasons.push(`${r.run_id}: the ArmReport has no ${SHADOW_PARAMS.join(", ")}`);
+    else for (const [name, v] of values) if (v !== 0) reasons.push(`${r.run_id}: ${name} is ${v}, not 0`);
   }
   const seen = new Set<string>();
   for (const r of records) {
