@@ -99,7 +99,8 @@ export class WaveCounters {
     if (reports === undefined) return;
     const sum = this.#seatShadow ?? { differences: 0, reference_errors: 0 };
     for (const { shadow } of reports) {
-      const [differences, errors] = [shadow.differences ?? 0, shadow.reference_errors ?? 0];
+      if (!Object.hasOwn(shadow, "differences") || !Object.hasOwn(shadow, "reference_errors")) throw new WaveCountersError("a seat report's shadow names its differences and its reference errors");
+      const [differences, errors] = [shadow.differences as number, shadow.reference_errors as number];
       whole("shadow differences", differences);
       whole("shadow reference errors", errors);
       sum.differences += differences;
