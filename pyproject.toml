@@ -14,7 +14,7 @@ dev = [
     "pyyaml==6.0.4",
     "hypothesis==6.170.35",
     "pre-commit>=4",
-    "datamodel-code-generator==0.108.0",
+    "datamodel-code-generator==0.111.0",
     "types-jsonschema==4.26.0.20261006",
     "areneon-contracts",
     "areneon-ml",
