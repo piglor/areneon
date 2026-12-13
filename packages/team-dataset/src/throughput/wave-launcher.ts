@@ -53,6 +53,38 @@ export interface WaveReportInput {
   gpu: boolean;
 }
 
+const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * What the run's shadow checks saw, as ArmReport parameters (sorted by name) for the window's verdict to judge: the differences and the reference errors (sampled games
+ * the pinned reference could not replay), the shadow's count mismatches, whether it sampled any game, and the damage-aware seats' own shadow (the host's `seat_shadow`, with the seats the request seated that no report came back for; 0 when no such seat played).
+ * Nothing is judged here: a run with a difference still has its report, and the window is void on it.
+ */
+function shadowCounts(summary: unknown): { name: string; value: number }[] {
+  const s = summary as { native?: { divergences?: unknown }; shadow?: unknown; wave?: { seat_shadow?: { differences?: unknown; missing_reports?: unknown; reference_errors?: unknown } } };
+  if (!count(s.native?.divergences)) throw new WaveLauncherError("the native summary has no whole-number shadow divergence count: the run is void");
+  if (!Array.isArray(s.shadow)) throw new WaveLauncherError("the native summary has no shadow list: the run is void");
+  const checks = s.shadow.map((entry) => (isObject(entry) ? entry : {}));
+  const sum = (key: string): number => {
+    const values = checks.map((entry) => entry[key]);
+    if (!values.every(count)) throw new WaveLauncherError(`the native summary's shadow list lacks a whole-number ${key} per attempt: the run is void`);
+    return (values as number[]).reduce((a, b) => a + b, 0);
+  };
+  const seat = s.wave?.seat_shadow;
+  const [seatDifferences, seatMissing, seatErrors] = seat === undefined ? [0, 0, 0] : [seat.differences, seat.missing_reports, seat.reference_errors];
+  if (!count(seatDifferences) || !count(seatMissing) || !count(seatErrors)) throw new WaveLauncherError("the wave block's seat shadow counts are whole numbers: the run is void");
+  return [
+    { name: "seat_shadow_differences", value: seatDifferences },
+    { name: "seat_shadow_missing_reports", value: seatMissing },
+    { name: "seat_shadow_reference_errors", value: seatErrors },
+    { name: "shadow_count_mismatches", value: sum("count_mismatches") },
+    { name: "shadow_differences", value: s.native.divergences },
+    { name: "shadow_reference_errors", value: sum("reference_limit") },
+    // No shadow check, or one that sampled no game, is missing evidence, not a clean one.
+    { name: "shadow_unsampled", value: sum("battles") === 0 ? 1 : 0 },
+  ];
+}
+
 /** The ArmReport of a finished wave play, or a typed error when the run has no figure. */
 export function waveReport(input: WaveReportInput): ArmReport {
   let played: ReturnType<typeof parsePlayOutput>;
@@ -76,7 +108,7 @@ export function waveReport(input: WaveReportInput): ArmReport {
   }
   const s = parsed as { aborted?: unknown; attempts?: unknown; native?: { divergences?: unknown } };
   if (!isObject(parsed) || s.aborted === true || !Array.isArray(s.attempts) || s.attempts.length !== 1) throw new WaveLauncherError("the wave generation did not commit its first attempt: the run is void");
-  if (s.native?.divergences !== 0) throw new WaveLauncherError("the shadow check saw a difference: the run is void");
+  const shadow = shadowCounts(parsed);
   if (record.native === undefined) throw new WaveLauncherError("the wave play's run record has no native counts: the run is void");
   if (record.run_config_hash !== summary.run_config_hash) throw new WaveLauncherError("the play's run config hash differs between its summary line and its run record: the run is void");
   if (record.pair_policy_id !== input.policyId) throw new WaveLauncherError("the play's pair policy id differs from the one the launcher gave it: the run is void");
@@ -100,7 +132,7 @@ export function waveReport(input: WaveReportInput): ArmReport {
   }
   return {
     schema_version: 1,
-    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [{ name: "native_threads", value: input.threads }] },
+    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [{ name: "native_threads", value: input.threads }, ...shadow] },
     plan: { pool_id: input.poolId, pool_hash: input.poolHash, plan_hash: record.plan_hash, config_hash: record.run_config_hash },
     counts: { games: record.games, games_forfeited: record.forfeits, games_on_showdown: record.native.routed_games, decisions: summary.examples, scripted_decisions: profile === undefined ? 0 : Math.max(0, profile.decisions - summary.examples) },
     phases,

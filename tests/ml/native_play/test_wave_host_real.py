@@ -115,6 +115,18 @@ def test_a_real_wave_plays_and_is_repeatable(tmp_path: Path) -> None:
     assert [e for e in runs[1] if e["kind"] == "record"] == first[:4]
 
 
+@pytest.mark.parametrize("games", [1, 2, 3])
+def test_a_small_wave_plays_though_a_half_wave_has_no_games(tmp_path: Path, games: int) -> None:
+    # one slot (a wave of 1 or 2 games) leaves half-wave 1 retired from the start
+    env = tmp_path / "inference-env.json"
+    code, events, err = play(env, request(env, games))
+    assert code == 0, err
+    assert [e["kind"] for e in events] == ["record"] * games + ["done"]
+    assert [e["record"]["plan_index"] for e in events[:games]] == list(range(games))
+    assert events[-1]["games"] == games
+    assert all(e["record"]["decisions"] for e in events[:games])
+
+
 def test_a_random_legal_seat_plays_on_the_real_engine(tmp_path: Path) -> None:
     document = request(tmp_path / "inference-env.json")
     for entry in document["entries"]:
