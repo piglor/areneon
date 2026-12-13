@@ -123,6 +123,9 @@ describe("runWaveLauncher: the cases that void the run", () => {
     await voided({ FAKE_NO_WAVE: "1" }, "wave block");
     await voided({ FAKE_NO_STAGES: "1" }, "stages");
     await voided({ FAKE_ATTEMPTS: "2" }, "first attempt");
+    await voided({ FAKE_DIVERGENCES: "-1" }, "divergence count");
+    await voided({ FAKE_BAD_SHADOW: "1" }, "shadow list lacks");
+    await voided({ FAKE_BAD_SEAT: "1" }, "seat shadow counts");
     await voided({ FAKE_BAD_STAGE: "1" }, "engine_ns");
     await voided({ FAKE_NO_LEAGUE: "1" }, "league-run.json");
     await voided({ FAKE_HASH: "x" }, "run config hash");

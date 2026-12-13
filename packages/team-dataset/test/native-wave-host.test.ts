@@ -42,7 +42,7 @@ describe("the done line's stats and stages", () => {
     await collect(host([seat(0, 1, 0), seat(1, 0, 2)]), plan, { counters });
     await collect(host([seat(0, 3, 4)]), plan, { counters });
     expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 4, missing_reports: 0, reference_errors: 6 } });
-    const bare = { ...seat(0, 0, 0), shadow: { decisions: 9 } };
+    const bare = { ...seat(0, 0, 0), shadow: { decisions: 9 } } as unknown as ReturnType<typeof seat>; // a malformed report on purpose
     await expect(collect(host([bare]), plan, { counters })).rejects.toThrow(/names its differences/);
   });
 
