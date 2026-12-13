@@ -14,17 +14,19 @@ otherwise (``RowTuple`` of the MC-2 binding). Any other shape is refused.
 from __future__ import annotations
 
 import ctypes
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Waited
 
 SEAT_POLICY = 0
 SEAT_ACTOR_RULE = 1
 SEAT_RANDOM_LEGAL = 2
+SEAT_DAMAGE_AWARE = 3
 SEATS = 2
-SEAT_CODES = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL)
+SEAT_CODES = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL, SEAT_DAMAGE_AWARE)
 
 # The names ``stats()`` of the binding returns, in order (``stats_pairs`` of ``core.rs``):
 # counts, then the phase timers in nanoseconds.
@@ -50,8 +52,92 @@ PLACE_FIELDS = 4
 WAITED_FIELDS = 3
 
 
+SEAT_REPORT_KEYS = frozenset({"plan_index", "seat", "counts", "routing", "shadow"})
+SEAT_COUNT_KEYS = frozenset(
+    {
+        "decisions",
+        "preview_decisions",
+        "scored_decisions",
+        "queries",
+        "probe_runs",
+        "unsupported_queries",
+        "reader_fallbacks",
+        "assumed_set_fallbacks",
+        "epsilon_plays",
+        "probe_refusals",
+    }
+)
+SEAT_ROUTING_KEYS = frozenset({"native", "unadmitted", "abstained"})
+SEAT_SHADOW_KEYS = frozenset({"decisions", "sampled", "equal", "reference_errors", "differences"})
+
+
+class BindingHostError(DriverError):
+    """The binding's ``HostError``: a failed attempt, with the rule it states (never a value)."""
+
+
+def _stated(error: Exception) -> Exception:
+    """The binding's ``HostError`` as a driver error keeping its message; others as they are."""
+    return BindingHostError(str(error)) if type(error).__name__ == "HostError" else error
+
+
 class BindingShapeError(DriverError):
     """The binding returned a tuple of another shape than ``core.rs`` documents."""
+
+
+class SeatRouting(TypedDict):
+    """How a seat's routed probe answered: native, not admitted by the ledger, abstained."""
+
+    native: int
+    unadmitted: int
+    abstained: dict[str, int]
+
+
+class SeatReport(TypedDict):
+    """One game's native damage-aware seat (``GameReport::to_json``): integers and words only.
+
+    ``counts`` are the scorer's counts, ``shadow`` the ADR-031 shadow check (differences by number).
+    """
+
+    plan_index: int
+    seat: str
+    counts: dict[str, int]
+    routing: SeatRouting
+    shadow: dict[str, int]
+
+
+def _int_map(value: Any, keys: frozenset[str] | None) -> dict[str, int]:
+    if not isinstance(value, Mapping) or (keys is not None and set(value) != keys):
+        raise BindingShapeError("a seat report holds an object of another shape")
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in value.values()):
+        raise BindingShapeError("a seat report holds a count that is not a non-negative integer")
+    return {str(k): v for k, v in value.items()}
+
+
+def seat_report(text: str) -> SeatReport:
+    """One ``seat_reports`` entry of the binding as a typed report; any other shape is refused."""
+    try:
+        found = json.loads(text)
+    except ValueError as error:
+        raise BindingShapeError("a seat report is not JSON") from error
+    if not isinstance(found, Mapping) or set(found) != SEAT_REPORT_KEYS:
+        raise BindingShapeError("a seat report has an unknown set of fields")
+    routing = found["routing"]
+    if not isinstance(routing, Mapping) or set(routing) != SEAT_ROUTING_KEYS:
+        raise BindingShapeError("a seat report's routing has an unknown set of fields")
+    plan_index, seat = found["plan_index"], found["seat"]
+    if not isinstance(plan_index, int) or isinstance(plan_index, bool) or seat not in ("p1", "p2"):
+        raise BindingShapeError("a seat report names no plan index or seat")
+    return {
+        "plan_index": plan_index,
+        "seat": seat,
+        "counts": _int_map(found["counts"], SEAT_COUNT_KEYS),
+        "routing": {
+            "native": _int_map({"n": routing["native"]}, None)["n"],
+            "unadmitted": _int_map({"n": routing["unadmitted"]}, None)["n"],
+            "abstained": _int_map(routing["abstained"], None),
+        },
+        "shadow": _int_map(found["shadow"], SEAT_SHADOW_KEYS),
+    }
 
 
 class PlanError(DriverError):
@@ -76,7 +162,7 @@ def plan_row(entry: PlanEntry) -> PlanRow:
     """One plan entry as the binding's eight-tuple, refusing what ``plan_of`` refuses."""
     seats = entry.seats
     if len(seats) != SEATS or any(code not in SEAT_CODES for code in seats):
-        raise PlanError("a seat code is 0, 1 or 2")
+        raise PlanError("a seat code is 0, 1, 2 or 3")
     seed = entry.baseline_seed
     if (SEAT_RANDOM_LEGAL in seats) != (seed is not None):
         raise PlanError("a baseline seed is given exactly when a seat is 2 (random-legal)")
@@ -135,7 +221,10 @@ class RustHostPort:
         self.host = host
 
     def advance(self, half: int) -> bool:
-        return bool(self.host.advance(half))
+        try:
+            return bool(self.host.advance(half))
+        except Exception as error:
+            raise _stated(error) from error
 
     def wait(self, half: int) -> Waited:
         found = self.host.wait(half)
@@ -160,7 +249,10 @@ class RustHostPort:
         return [tuple(t) for t in self.host.row_tensors(half)]
 
     def apply(self, half: int) -> None:
-        self.host.apply(half)
+        try:
+            self.host.apply(half)
+        except Exception as error:
+            raise _stated(error) from error
 
     def take_records(self) -> list[Any]:
         return list(self.host.take_records())
@@ -172,3 +264,7 @@ class RustHostPort:
         if any(type(value) is not int or value < 0 for _, value in found):
             raise BindingShapeError("a stats field is not a non-negative whole number")
         return dict(found)
+
+    def seat_reports(self) -> list[SeatReport]:
+        """The native damage-aware seats of the finished games, once both half-waves retired."""
+        return [seat_report(text) for text in self.host.seat_reports()]
