@@ -2,7 +2,7 @@
   "schema_version": 1,
   "data_class": "synthetic",
   "episode_hashes": [
-    "8e3622c59ad468cc8532d2bcf07a072fbf449a070486e4a9058b8cfdf5ac9d53"
+    "a88d338811f54d67a51c2f64ea6ebeed047cde9b662f342453cfd6521a93a232"
   ],
   "evaluation_manifest_hashes": [
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -11,5 +11,5 @@
   "learner_ready": true,
   "behaviour_policy_id": "first-legal@golden",
   "examples": 10,
-  "stream_sha256": "f712e6f949594db8bdc9ebca49045e19f264455460ad3db1e24efe0238c54f72"
+  "stream_sha256": "f6f9ef5b456b5b877e88bfb804e8bc446f9dc65205c66d4313b4ca2cfaab1dfc"
 }

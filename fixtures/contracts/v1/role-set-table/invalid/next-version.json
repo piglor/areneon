@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
-  "engine_data_hash": "33b42a81c85a29773d3a2da890f898b552179406a276925979d9e489aba971c0",
-  "vocabulary_hash": "48ec35e67d0f1454476648871d0388e2764d8f36f2096dede1f7ec7a9c7a0c56",
+  "engine_data_hash": "905d9a19be2f6467297d7c5d045d2001251c5dcb9cc32a23c90c686d23e2d362",
+  "vocabulary_hash": "b83d78e8ce59bdfee74e3a8a8cb02fcd21ca23dd24574475b2449e8d1a642e84",
   "source_path": "data/random-battles/champions/doubles-sets.json",
   "source_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
   "species": [

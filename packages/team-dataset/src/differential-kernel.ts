@@ -175,7 +175,7 @@ export function kernelLedger(h: KernelHarness, runs: readonly KernelCorpusRun[])
  * mechanics config the envelope reads, and its data.
  */
 export const KERNEL_INPUTS: readonly string[] = [
-  "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.json",
+  "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
   "config/mechanics/gen9championsvgc2026regmc.json",
   "fixtures/showdown/gen9championsvgc2026regmc/mechanics-inventory.json",
   "packages/showdown-bridge/src/canonical-json.ts",
@@ -191,8 +191,8 @@ export const KERNEL_INPUTS: readonly string[] = [
 ];
 
 /** The committed ledger of the kernel version (its lines form, `admissionLines`) and the hash it must have. */
-export const KERNEL_LEDGER = "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl";
-export const KERNEL_ADMISSION_HASH = "11a5f2767cd644b9bb322e9761ff4c56d61eaeb53504860a0d4f5198a3d74fe9";
+export const KERNEL_LEDGER = "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl";
+export const KERNEL_ADMISSION_HASH = "e7c24895e4f4d9c69e4ea93118d8384b5fc9eda2fc09dcebdbdb76e086d5f81d";
 
 /** The names the bridge's index exports from the kernel's modules (read from the index, so a new export is scanned too). */
 export function kernelExportNames(indexSource: string): string[] {

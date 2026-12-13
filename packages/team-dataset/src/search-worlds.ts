@@ -63,8 +63,8 @@ export const searchWorldsFiles = (formatId: string): SearchWorldsFiles => {
   const model_dir = join(REPO_ROOT, "config", "opponent-model", formatId);
   return {
     model_dir,
-    generator_prior_file: join(model_dir, "generator-matched.uniform-v1.json"),
-    role_sets_prior_file: join(model_dir, "role-sets.fill-uniform-v1.json"),
+    generator_prior_file: join(model_dir, "generator-matched.uniform-v1.27c735b6.json"),
+    role_sets_prior_file: join(model_dir, "role-sets.fill-uniform-v1.27c735b6.json"),
     generator_file: join(REPO_ROOT, "config", "teams", formatId, "generator.json"),
     engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
     role_sets_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "role-sets.json"),

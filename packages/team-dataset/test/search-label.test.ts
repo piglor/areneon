@@ -10,7 +10,7 @@ import { FORMAT } from "./support.ts";
 import { playSearch, portFor, setupFor } from "./search-actor-support.ts";
 
 const battles = loadRandomCorpus().slice(0, 2);
-const label = loadSearchConfig(FORMAT, "rerank-1-label.v1");
+const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
 // The stand-in worker's prior, recomputed here: a hash of each choice.
 const priorOf = (choice: string): number => 1 + (createHash("sha256").update(choice).digest().readUInt16BE(0) % 1000);
 

@@ -69,7 +69,7 @@ def game() -> GameData:
 
 def record(version: str = "v2") -> dict[str, Any]:
     loaded: dict[str, Any] = json.loads(
-        (SPEC_DIR / f"battle-state-spec.{version}.json").read_text()
+        (SPEC_DIR / f"battle-state-spec.{version}.27c735b6.json").read_text()
     )
     return loaded
 
@@ -449,7 +449,7 @@ def test_the_server_answers_check_view_leak_and_refused_frames(
     assert server.answer(other) == refused
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({**frame, "kind": "view"}) + "\n\n"))
     engine_data = str(FORMAT_DIR / "engine-data-2.json")
-    spec_path = str(SPEC_DIR / "battle-state-spec.v2.json")
+    spec_path = str(SPEC_DIR / "battle-state-spec.v2.27c735b6.json")
     assert main(["serve", "--engine-data", engine_data, "--spec", spec_path]) == 0
     printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [p["view_sha256"] for p in printed] == [reply["view_sha256"]]

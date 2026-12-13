@@ -3,9 +3,9 @@
   "recorded_at": "2026-11-03T10:00:00Z",
   "operator": "evaluation-job",
   "set_id": "set-1",
-  "plan_hash": "781bbc3039fcb044eddf026aabcd9ddd535c86a94ed13860963a4f9193e0c378",
+  "plan_hash": "bd2cf82c7a394865207a870433e161009bb7dc5819b8e9a48d177cf07cc94777",
   "result": "pass",
   "schema_version": 1,
   "seq": 3,
-  "prev_hash": "81220d275d8a4962935f8f4ac24e4355eb733b3a25596aa04081110dc7dd91b9"
+  "prev_hash": "7db66b8483c6edde91d849b8ee2caf95d42c2bf431c4f13f4563f3dd5c0edbb8"
 }

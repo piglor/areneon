@@ -100,6 +100,16 @@ def test_the_native_campaign_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-campaign.yml" in REF_BUILDERS
 
 
+def test_the_dataset_rebind_workflow_is_found_as_a_ref_builder() -> None:
+    assert ROOT / ".github/workflows/dataset-rebind.yml" in REF_BUILDERS
+
+
+def test_the_dataset_rebind_workflow_neither_saves_nor_restores_a_cache() -> None:
+    # CodeQL flags a restore too (poisonable-step), after a dispatched ref is checked out.
+    for step in steps_of(load(ROOT / ".github/workflows/dataset-rebind.yml")):
+        assert not uses_of(step).startswith("actions/cache")
+
+
 def test_the_seat_admission_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-seat-admission.yml" in REF_BUILDERS
 
@@ -146,6 +156,9 @@ def test_the_restored_keys_are_the_keys_ci_saves(path: Path) -> None:
     ][:2]
     pnpm = [k.replace("steps.store.", "steps.pnpm-store.") for k in composite_keys("pnpm-install")]
     showdown = [k.replace("steps.pin.", "steps.showdown-pin.") for k in composite_keys("showdown")]
+    if path.name == "dataset-rebind.yml":
+        assert restored == []  # it uses no cache at all
+        return
     assert restored == pnpm + showdown
 
 

@@ -177,9 +177,9 @@ export interface FrozenPairClientOptions {
  * The candidate feature setup of one run config (absent: the pair reads none), failing as a usage error when this
  * checkout does not compute the hash the config names. Each run's seats are set up from that run's own config.
  */
-export function pairFeatureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory): FeatureSetup | undefined {
+export function pairFeatureSetup(engine: Engine, config: TrainingRunConfig, beliefWorlds?: BeliefWorldsFactory, beliefFeatures?: BeliefFeaturesFactory, rebindDir?: string): FeatureSetup | undefined {
   try {
-    return featureSetup(engine, config, beliefWorlds, beliefFeatures);
+    return featureSetup(engine, config, beliefWorlds, beliefFeatures, rebindDir);
   } catch (error) {
     throw new UsageError((error as Error).message);
   }

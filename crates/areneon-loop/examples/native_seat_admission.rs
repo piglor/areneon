@@ -3,7 +3,7 @@
 //! ```text
 //! cargo run --release --locked -p areneon-loop --example native_seat_admission -- \
 //!   --games SHARD0.json,SHARD1.json,... --bin $ARENEON_NINJASK_PROBE --dex $ARENEON_NINJASK_DATA/format/<format>.json \
-//!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.jsonl \
+//!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.27c735b6.jsonl \
 //!   --ninjask-commit <gitlink sha> --showdown-commit <pinned engine sha> --backend-commit <areneon sha of the code under test> --out RECORD.json \
 //!   [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
 //! ```

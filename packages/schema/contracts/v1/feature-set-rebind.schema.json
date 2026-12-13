@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:feature-set-rebind",
+  "title": "FeatureSetRebind",
+  "description": "The reviewed, verified, declared-change rebind of one candidate feature set across a Showdown pin bump (config/identity/). A run config names its candidate feature set by `feature_set_hash`, the hash of the set's identity (the mechanics and assumed-set configs, the probe adapter, the version manifest, the history facts format and source, ...), so the hash moves with the pin. A run whose config names the old hash is played at the new pin only through such a record: it names both hashes and both pins' engine-data hashes, the identity fields that differ (only the Showdown commit of the version manifest and the history facts format and source, whose change the encoder rebind of the same cut declares) with the hash of everything that does not (`unchanged_hash`), and the rows of a fixed corpus of decisions built under both pins with the differing ones declared. The run's gate accepts the old hash only when an approved record names the hash the checkout computes and the approval binds the record's content. The rows are then labelled with the hash the run names, so a worker, a checkpoint and a stored example keep one identity. Integers and strings only; a change is a new record (a new file), never an edit, except that the approval is filled in once.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "format_id",
+    "feature_set",
+    "old",
+    "new",
+    "identity",
+    "verification"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "format_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "feature_set": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "old": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "showdown_commit",
+        "engine_data_hash",
+        "feature_set_hash"
+      ],
+      "properties": {
+        "showdown_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "engine_data_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "feature_set_hash": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "showdown_commit",
+        "engine_data_hash",
+        "feature_set_hash"
+      ],
+      "properties": {
+        "showdown_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "engine_data_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "feature_set_hash": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "identity": {
+      "description": "What differs between the two identities (the objects the feature set hashes). `differing_fields` are dotted paths, sorted; `unchanged_hash` is the SHA-256 of the RFC 8785 JCS bytes of the new identity without them, which the gate recomputes from the identity it is given.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "differing_fields",
+        "unchanged_hash"
+      ],
+      "properties": {
+        "differing_fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "enum": [
+              "history_facts_format",
+              "history_facts_sha256",
+              "version_manifest.showdown_commit"
+            ]
+          }
+        },
+        "unchanged_hash": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corpus",
+        "corpus_digest",
+        "decisions",
+        "differing",
+        "differing_share_ppm",
+        "differences",
+        "differences_digest",
+        "negative_control"
+      ],
+      "properties": {
+        "corpus": {
+          "description": "The decision corpora the rows were built over (one entry per corpus).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "decisions",
+              "differing"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "decisions": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000000
+              },
+              "differing": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000
+              }
+            }
+          }
+        },
+        "corpus_digest": {
+          "$ref": "#/$defs/sha256",
+          "description": "SHA-256 over the corpus's decision ids and inputs: equal under both pins."
+        },
+        "decisions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "differing": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "differing_share_ppm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "differences": {
+          "description": "Each decision whose rows differ under the two pins, with the digests of its rows; as long as `differing`.",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "decision",
+              "old_digest",
+              "new_digest"
+            ],
+            "properties": {
+              "decision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "old_digest": {
+                "$ref": "#/$defs/sha256"
+              },
+              "new_digest": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          }
+        },
+        "differences_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "negative_control": {
+          "description": "Decisions whose rows were tampered with after the old pin's build, which the comparison must declare.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tampered",
+            "tampered_caught"
+          ],
+          "properties": {
+            "tampered": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "tampered_caught": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        }
+      }
+    },
+    "approval": {
+      "description": "The owner's approval of exactly this content: the Redmine journal id and the SHA-256 of the RFC 8785 JCS bytes of this record with the approval removed. Absent until the owner approves; the run's gate refuses a record without it, and any edit of the record voids it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "journal",
+        "record_sha256"
+      ],
+      "properties": {
+        "journal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "record_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

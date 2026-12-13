@@ -58,7 +58,7 @@ export function renderGapsDoc(snapshot: RulesSnapshot, formats: FormatLabel[]): 
     "",
     "<!-- Generated from rules/gaps/ by `node packages/showdown-bridge/scripts/gaps-doc.ts`. Edit the records, not this file. -->",
     "",
-    `Pin: smogon/pokemon-showdown \`${snapshot.showdown_commit}\`. Format: ${formatList}. Tracking: Redmine #670, ADR-003, ADR-007.`,
+    `Pin: piglor/pokemon-showdown (the Areneon fork of smogon/pokemon-showdown, one patch on 7244fe8e: Revival Blessing refuses a pass) \`${snapshot.showdown_commit}\`. Format: ${formatList}. Tracking: Redmine #670, ADR-003, ADR-007.`,
     "",
     "Areneon makes **no claim of parity with the Pokémon Champions game**. This list records what the pinned engine does for Champions so that nothing is assumed silently. A row is *unverified* until an in-game golden fixture confirms it. Results that depend on an unverified row are labelled with it.",
     "",

@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "weights_format": "mechanics-inventory-weights/1",
-  "inventory_hash": "b937a6409c667fbabaa8c5d017df51405b7679e752ddb60365c145be5173d2a6",
-  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "inventory_hash": "d7135d61debeb113c8d808ec993def028e406870087777e0dd1644b64843df36",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "dataset": {"id":"fixtures-v1","file_sha256":"90e8a77025d9bc78ba8054b55050aca80f5fddada600ba52ec604c40774d486a","teams":120,"moves_per_set":4,"unknown_ids":0},
-  "usage": {"file":"2026-10-1630.json","usage_table_hash":"95d814d0d655c8a200d156c1f903560d5cc204b260770e792eacc4f44533d1fd","month":"2026-10","cutoff":1630},
+  "usage": {"file":"2026-10-1630.27c735b6.json","usage_table_hash":"65ff5e2cc0c947c55ab258b6c8647580f99796c7d5e707031ec90aa091b7eed5","month":"2026-10","cutoff":1630},
   "damage": [
     {"key":"ability:aerilate","handlers":["onBasePower","onModifyType"]},
     {"key":"ability:analytic","handlers":["onBasePower"]},

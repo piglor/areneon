@@ -20,7 +20,7 @@ import { pickWeighted, UsageSampler, type UsageSource, usageSource } from "../sr
 import { ASSIGNMENT_KEY, engine, format, FORMAT, KEY, light, small, table, vocabulary } from "./support.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
-const committed = usageSource(vocabulary, JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.json"), "utf8")));
+const committed = usageSource(vocabulary, JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.27c735b6.json"), "utf8")));
 const roleSource = roleSetsSource(engine, vocabulary, table, JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json"), "utf8")));
 const stream = { config_hash: "e".repeat(64), plan_id: "usage-test" };
 
@@ -93,14 +93,14 @@ const toyUniform = {
 };
 
 describe("the committed example config", () => {
-  const cfg = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.json"), "utf8")) as TeamGeneratorConfig;
+  const cfg = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.27c735b6.json"), "utf8")) as TeamGeneratorConfig;
   it("is the target mixture uniform 300, role_sets 200, usage 500 over the committed tables", () => {
     expect(cfg.proposal?.components).toEqual([
       { kind: "role_sets", role_set_table_hash: roleSource.hash, share_permille: 200 },
       { kind: "uniform", share_permille: 300 },
       { kind: "usage", share_permille: 500, usage_table_hash: committed.hash, species_root: 2, set_root: 3, floor_permille: 100 },
     ]);
-    expect(committed.hash).toBe(usageTableHash(readUsageWeightTable(JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.json"), "utf8")), vocabulary)));
+    expect(committed.hash).toBe(usageTableHash(readUsageWeightTable(JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.27c735b6.json"), "utf8")), vocabulary)));
   });
   it("is a valid proposal for the pinned engine and the committed tables", () => {
     expect(() => new Proposal(vocabulary, table, small({ proposal: cfg.proposal as NonNullable<TeamGeneratorConfig["proposal"]> }), roleSource, committed)).not.toThrow();
@@ -568,7 +568,7 @@ describe("P1 for component U", () => {
 describe("a small target-share generation", () => {
   const scratch = mkdtempSync(join(tmpdir(), "usage-"));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-  const committedConfig = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.json"), "utf8")) as TeamGeneratorConfig;
+  const committedConfig = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.27c735b6.json"), "utf8")) as TeamGeneratorConfig;
   const cfg = small({ config_id: "usage-small", proposal: committedConfig.proposal as NonNullable<TeamGeneratorConfig["proposal"]> });
   // The uniform reference pilot of gate P4: the same config without its proposal.
   const plain: TeamGeneratorConfig = { ...cfg };

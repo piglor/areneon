@@ -5,7 +5,7 @@ import { Proposal } from "../src/proposal.ts";
 import { drawSeed, engineRng } from "../src/stream.ts";
 import { config, engine, KEY, table, vocabulary } from "./support.ts";
 
-// The generator-matched prior (config/opponent-model/<format>/generator-matched.uniform-v1.json) names a
+// The generator-matched prior (config/opponent-model/<format>/generator-matched.uniform-v1.27c735b6.json) names a
 // `generator_commit`: the commit of this proposal's draw rules. This digest is the behaviour of those
 // rules, 200 teams from fixed seeds under the committed config, computed at that commit
 // (b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2, before `drawStatPoints` was lifted out of the proposal).

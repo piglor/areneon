@@ -1451,7 +1451,7 @@ The native backend plays training generations only (ADR-031); evaluation, progre
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1543,7 +1543,7 @@ What differs from the M-A preparation:
 
 - The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
 - `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
-- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
 
 The window (same machine conditions as M-A):
 
@@ -1554,7 +1554,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/m
   --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
   --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
   --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6.jsonl \
   --native-threads 1 --policy-workers 1
 node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
 node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
@@ -1636,7 +1636,7 @@ make native-loop-py                                                   # .tmp/loo
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 

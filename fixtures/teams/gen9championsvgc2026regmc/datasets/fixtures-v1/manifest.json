@@ -11,9 +11,9 @@
       "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc",
       "regulation": "M-C",
       "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
-      "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
+      "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
     },
-    "vocabulary_hash": "5fdd31126208dbb46948ddaca14dfc9c28b70c14b147318fc6ba74e50843cab2"
+    "vocabulary_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433"
   },
   "key": {
     "assignment_key": "d0b56458ea47add3c8a5f577cd5d55562f8699849af72b59bb6be486410be726",
