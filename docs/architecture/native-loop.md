@@ -271,6 +271,14 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   equal for 1 to 4 threads and 4 to 40 slots, fail closed, the invariance across opponents that differ in everything the plan knows
   (and across the pairs of the corpus) and a forged channel as the negative control; the `ninjask` job also plays them with the
   real probe process under the committed ledger.
+  The binding takes seat code 3 and a `damage_aware` configuration (`core::damage_maker`: the admission record first, then the
+  ledger, the probe process, the pinned and the legality services; the pool's team sets come from the host). The wave request
+  (`wave-request/1`) may seat code 3 (an optional value of an existing field: a request without it keeps every byte and hash) and
+  carries nothing of the admission: the wave host (`python -m areneon_ml.native_play.wave_host`) is given the seat's configuration
+  with `--damage-aware-config`, refuses a plan that seats it without one (exit 1, nothing on stdout, before a network is loaded),
+  and reports each damage-aware seat in its `done` line (`seat_reports`, only when one played). The `ninjask` job plays a tiny wave
+  with the seat under a test-approved record (the committed ledger, a self-consistent record) and refuses a wave under no, a tampered,
+  a refusing and an absent record.
 - **Not yet**: the routing flip (games stay routed `scripted_actor`), and the admission record itself (run offline, committed with the ledger).
 
 ## L5a: the wave loop as the generation's native play backend, against a fake host (#1538, #1596)

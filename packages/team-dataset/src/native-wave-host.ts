@@ -34,7 +34,16 @@ export type WaveEvent =
   | { kind: "record"; record: NativeGameRecord; steps?: BattleStepOutput[] }
   | { kind: "forfeit"; forfeit: NativeForfeit }
   | ({ kind: "sample" } & WaveSample)
-  | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages };
+  | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages; seat_reports?: WaveSeatReport[] };
+
+/** One game's native damage-aware seat as the host reports it (integers and words; the nine counts, the probe routing and the shadow check). Operational. */
+export interface WaveSeatReport {
+  plan_index: number;
+  seat: "p1" | "p2";
+  counts: Record<string, number>;
+  routing: { native: number; unadmitted: number; abstained: Record<string, number> };
+  shadow: Record<string, number>;
+}
 
 /** Counters the host reports at its end (integers; names are the host's, lowercase words with underscores). Operational: they enter the summary only. */
 export type WaveHostStats = Record<string, number>;
@@ -62,6 +71,10 @@ const recordShapeOk = (r: Record<string, unknown>): boolean =>
   isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
 const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
 
+const countMap = (value: unknown): boolean => isObject(value) && Object.values(value).every(isCount);
+const seatReportOk = (r: unknown): boolean =>
+  isObject(r) && isCount(r.plan_index) && isSeat(r.seat) && countMap(r.counts) && countMap(r.shadow) && isObject(r.routing) && isCount(r.routing.native) && isCount(r.routing.unadmitted) && countMap(r.routing.abstained);
+
 /** The checked form of one line of a host's answer, or a `WaveHostError`. */
 export function parseWaveEvent(value: unknown): WaveEvent {
   if (!isObject(value)) throw new WaveHostError("a wave host line is not an object");
@@ -79,7 +92,7 @@ export function parseWaveEvent(value: unknown): WaveEvent {
       return value as unknown as WaveEvent;
     case "done":
       if (!isCount(value.games)) throw new WaveHostError("a wave host done line needs a game count");
-      for (const key of Object.keys(value)) if (!["kind", "games", "stats", "stages"].includes(key)) throw new WaveHostError("a wave host done line has an unknown field");
+      for (const key of Object.keys(value)) if (!["kind", "games", "stats", "stages", "seat_reports"].includes(key)) throw new WaveHostError("a wave host done line has an unknown field");
       if (value.stats !== undefined) {
         const names = isObject(value.stats) ? Object.keys(value.stats) : [];
         if (!isObject(value.stats) || names.length > MAX_STATS || !names.every((name) => /^[a-z][a-z0-9_]*$/.test(name) && isCount((value.stats as Record<string, unknown>)[name]))) throw new WaveHostError("a wave host done line's stats are whole numbers under lowercase names");
@@ -88,6 +101,7 @@ export function parseWaveEvent(value: unknown): WaveEvent {
         const stages = value.stages;
         if (!isObject(stages) || Object.keys(stages).length !== STAGE_KEYS.length || !STAGE_KEYS.every((key) => isCount(stages[key]))) throw new WaveHostError("a wave host done line's stages are the whole nanoseconds of engine, reducer_encoder, policy and sampler");
       }
+      if (value.seat_reports !== undefined && !(Array.isArray(value.seat_reports) && value.seat_reports.every(seatReportOk))) throw new WaveHostError("a wave host done line's seat reports are each a plan index, a seat, and whole-number counts, routing and shadow");
       return value as unknown as WaveEvent;
     default:
       throw new WaveHostError("a wave host line has an unknown kind");

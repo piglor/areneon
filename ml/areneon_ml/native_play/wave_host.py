@@ -54,7 +54,7 @@ from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.rust_host import PlanRow, RustHostPort
 
 REQUEST_FORMAT = "wave-request/1"
-SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL = 0, 1, 2
+SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL, SEAT_DAMAGE_AWARE = 0, 1, 2, 3
 STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns")
 HOST_STAGE_KEYS = ("engine_ns", "reducer_encoder_ns", "sampler_ns")
 MAX_STATS = 64
@@ -181,9 +181,11 @@ def _entry(value: Any, held: set[int]) -> Entry:
     seats = _closed("an entry's seats", found["seats"], SEATS)
     if not all(_count(teams[s]) and teams[s] in held for s in SEATS):
         raise WaveRequestError("an entry names a team the request does not carry")
-    codes = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL)
+    codes = (SEAT_POLICY, SEAT_ACTOR_RULE, SEAT_RANDOM_LEGAL, SEAT_DAMAGE_AWARE)
     if not all(_count(seats[s]) and seats[s] in codes for s in SEATS):
-        raise WaveRequestError("a seat code is 0 (policy), 1 (actor-rule) or 2 (random-legal)")
+        raise WaveRequestError(
+            "a seat code is 0 (policy), 1 (actor-rule), 2 (random-legal) or 3 (damage-aware)"
+        )
     return Entry(
         found["game"], seed, (teams["p1"], teams["p2"]), (seats["p1"], seats["p2"]), baseline
     )
@@ -259,6 +261,8 @@ class PortContext:
     encoder_config: dict[str, Any]
     layout: Layout
     max_picks: int
+    damage_aware: str | None = None
+    """The damage-aware seat's configuration (JSON text) from ``--damage-aware-config``, or None."""
 
 
 PortFactory = Callable[[WaveRequest, PortContext], tuple[HostPort, QuerySource]]
@@ -321,20 +325,31 @@ def native_port(request: WaveRequest, context: PortContext) -> tuple[HostPort, Q
         json.dumps([team.sets for team in request.teams]),
         HALVES * context.slots * widest,
     )
+    extra: dict[str, str] = {}
+    if context.damage_aware is not None:
+        # the pool's teams as sets are the request's; a seat reads its own team's by index
+        config = json.loads(context.damage_aware)
+        config["team_sets"] = [team.sets for team in request.teams]
+        extra["damage_aware"] = json.dumps(config, sort_keys=True)
     sampling = request.sampling
-    host = native.Host(
-        str(context.dex),
-        [team.packed for team in request.teams],
-        plan,
-        context.slots,
-        request.threads,
-        request.policy_id,
-        context.regime,
-        sampling.mode == "argmax",
-        sampling.truncation_min_ppm or None,
-        [(b.max_candidates, b.rows) for b in context.buckets],
-        encoder,
-    )
+    try:
+        host = native.Host(
+            str(context.dex),
+            [team.packed for team in request.teams],
+            plan,
+            context.slots,
+            request.threads,
+            request.policy_id,
+            context.regime,
+            sampling.mode == "argmax",
+            sampling.truncation_min_ppm or None,
+            [(b.max_candidates, b.rows) for b in context.buckets],
+            encoder,
+            **extra,
+        )
+    except ValueError as exc:
+        # the binding's refusals state a rule (the missing admission among them), never a value
+        raise WaveHostError(f"the host cannot be set up: {exc}") from exc
     port = RustHostPort(host)
     source = ArenaQuerySource(port.row_tensors, context.layout, context.max_picks)
     return port, source
@@ -469,6 +484,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--rows", type=int, default=None)
     parser.add_argument("--slots", type=int, default=DEFAULT_SLOTS)
+    parser.add_argument(
+        "--damage-aware-config",
+        help="the damage-aware seat's configuration (JSON): its admission record and its services",
+    )
     parser.add_argument("--regime", choices=["closed", "open"], default="closed")
     parser.add_argument("--rinv-checks", type=int, default=2_000)
     parser.add_argument("--rinv-views", type=int, default=None)
@@ -478,8 +497,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def play(
     request: WaveRequest, args: argparse.Namespace, ports: Ports
-) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
-    """One attempt: the checked records, the host's counters, the stages and the rows served."""
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int], list[Any]]:
+    """One attempt: the checked records, the host's counters, the stages, the damage-aware seats.
+
+    The last is each damage-aware seat's report (counts, routing, shadow check) by plan index and
+    seat, empty when the plan seats none.
+    """
     nets, game = ports.networks_of(args)
     inference = _TimedInference(
         nets,
@@ -500,12 +523,16 @@ def play(
         encoder_config=encoder.as_dict(),
         layout=Encoder(game, encoder).layout,
         max_picks=encoder.max_picks,
+        damage_aware=damage_aware_config(request, args),
     )
     delegate = _Source()
     driver = NativeDriver(inference, delegate)
 
+    made: list[HostPort] = []
+
     def make_host() -> HostPort:
         port, delegate.current = ports.make_port(request, context)
+        made.append(port)
         return port
 
     with tempfile.TemporaryDirectory() as scratch:
@@ -515,7 +542,41 @@ def play(
     result = driver.run_attempt(make_host)
     records = checked_records(request, result.records)
     counters, stages = split_stats(_stats_dict(result.stats), inference.policy_ns)
-    return records, {**counters, "policy_rows": result.rows, "replays": result.replays}, stages
+    reports: list[Any] = []
+    if context.damage_aware is not None:
+        reader = getattr(made[-1], "seat_reports", None)
+        if reader is None:
+            raise WaveHostError("the host reports no damage-aware seats")
+        reports = list(reader())
+    stats = {**counters, "policy_rows": result.rows, "replays": result.replays}
+    return records, stats, stages, reports
+
+
+def damage_aware_config(request: WaveRequest, args: argparse.Namespace) -> str | None:
+    """The damage-aware seat's configuration text, required exactly when the plan seats it.
+
+    Fail closed: a plan that seats the native damage-aware without a configuration naming its
+    admission record is refused here, before a network is loaded or an engine started. The binding
+    then checks the record itself (``MissingAdmission``, a refused record).
+    """
+    seated = any(SEAT_DAMAGE_AWARE in entry.seats for entry in request.entries)
+    if not seated:
+        return None
+    if not args.damage_aware_config:
+        raise WaveHostError(
+            "a damage-aware seat needs --damage-aware-config naming its admission record: "
+            "no admitted record, no seat"
+        )
+    try:
+        text = Path(args.damage_aware_config).read_text(encoding="utf-8")
+        config = json.loads(text)
+    except (OSError, ValueError) as exc:
+        raise WaveHostError("the damage-aware configuration is a readable JSON object") from exc
+    if not isinstance(config, dict) or "team_sets" in config:
+        raise WaveHostError(
+            "the damage-aware configuration is a JSON object; the request carries the team sets"
+        )
+    return text
 
 
 def _stats_dict(stats: Any) -> dict[str, int]:
@@ -525,14 +586,23 @@ def _stats_dict(stats: Any) -> dict[str, int]:
 
 
 def events_of(
-    records: Sequence[dict[str, Any]], stats: Mapping[str, int], stages: Mapping[str, int]
+    records: Sequence[dict[str, Any]],
+    stats: Mapping[str, int],
+    stages: Mapping[str, int],
+    seats: Sequence[Any] = (),
 ) -> list[bytes]:
-    """The stdout lines of a finished attempt: each record, then ``done`` last."""
+    """The stdout lines of a finished attempt: each record, then ``done`` last.
+
+    ``seat_reports`` is in ``done`` only when a damage-aware seat played, so every other wave
+    keeps its bytes.
+    """
     lines = [jcs({"kind": "record", "record": r}) for r in records]
     done: dict[str, Any] = {"kind": "done", "games": len(records)}
     if stats or any(stages.values()):
         done["stats"] = dict(stats)
         done["stages"] = dict(stages)
+    if seats:
+        done["seat_reports"] = list(seats)
     lines.append(jcs(done))
     return lines
 
@@ -553,8 +623,8 @@ def run(
         if not request.entries:
             lines = events_of([], {}, {})
         else:
-            records, stats, stages = play(request, args, ports)
-            lines = events_of(records, stats, stages)
+            records, stats, stages, seats = play(request, args, ports)
+            lines = events_of(records, stats, stages, seats)
     except WaveRequestError as exc:
         stderr.write(f"areneon wave host: {exc}\n")
         return EXIT_REQUEST
