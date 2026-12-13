@@ -9,6 +9,7 @@ from areneon_ml.native_play.host import DriverError
 from areneon_ml.native_play.rust_host import (
     SEAT_COUNT_KEYS,
     SEAT_SHADOW_KEYS,
+    BindingHostError,
     BindingShapeError,
     RustHostPort,
     seat_report,
@@ -68,3 +69,24 @@ class StubHost:
 def test_the_port_hands_the_reports_on_in_the_binding_order() -> None:
     reports = RustHostPort(StubHost()).seat_reports()
     assert [(r["plan_index"], r["seat"]) for r in reports] == [(1, "p2"), (2, "p1")]
+
+
+class HostError(Exception):
+    """Named as the binding's exception is."""
+
+
+class FailingHost:
+    def advance(self, half: int) -> bool:
+        raise HostError("the seat's channel only grows")
+
+    def apply(self, half: int) -> None:
+        raise ValueError("another failure")
+
+
+def test_a_host_error_keeps_the_rule_it_states_and_other_errors_pass_unchanged() -> None:
+    port = RustHostPort(FailingHost())
+    with pytest.raises(BindingHostError, match="channel only grows") as caught:
+        port.advance(0)
+    assert isinstance(caught.value, DriverError)
+    with pytest.raises(ValueError, match="another failure"):
+        port.apply(0)

@@ -71,6 +71,15 @@ SEAT_ROUTING_KEYS = frozenset({"native", "unadmitted", "abstained"})
 SEAT_SHADOW_KEYS = frozenset({"decisions", "sampled", "equal", "reference_errors", "differences"})
 
 
+class BindingHostError(DriverError):
+    """The binding's ``HostError``: a failed attempt, with the rule it states (never a value)."""
+
+
+def _stated(error: Exception) -> Exception:
+    """The binding's ``HostError`` as a driver error keeping its message; others as they are."""
+    return BindingHostError(str(error)) if type(error).__name__ == "HostError" else error
+
+
 class BindingShapeError(DriverError):
     """The binding returned a tuple of another shape than ``core.rs`` documents."""
 
@@ -212,7 +221,10 @@ class RustHostPort:
         self.host = host
 
     def advance(self, half: int) -> bool:
-        return bool(self.host.advance(half))
+        try:
+            return bool(self.host.advance(half))
+        except Exception as error:
+            raise _stated(error) from error
 
     def wait(self, half: int) -> Waited:
         found = self.host.wait(half)
@@ -237,7 +249,10 @@ class RustHostPort:
         return [tuple(t) for t in self.host.row_tensors(half)]
 
     def apply(self, half: int) -> None:
-        self.host.apply(half)
+        try:
+            self.host.apply(half)
+        except Exception as error:
+            raise _stated(error) from error
 
     def take_records(self) -> list[Any]:
         return list(self.host.take_records())
