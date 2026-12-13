@@ -50,15 +50,27 @@ describe("the wave request", () => {
     expect(() => parseWaveRequest({ ...base, teams: [...teams, { ...teams[0], index: 99 }] })).toThrow(/no entry uses/);
   });
 
-  it("refuses a seat code that is not policy, actor-rule or random-legal, and a damage-aware seat when building", () => {
+  it("refuses a seat code that is not policy, actor-rule, random-legal or damage-aware, and a damage-aware baseline that is not v3 when building", () => {
     const base = fixture() as unknown as WaveRequest;
-    for (const bad of [3, -1, 1.5, "0"]) {
+    for (const bad of [4, -1, 1.5, "0"]) {
       const entries = base.entries.map((e, i) => (i === 1 ? { ...e, seats: { ...e.seats, p1: bad } } : e));
       expect(() => parseWaveRequest({ ...base, entries })).toThrow(/seat code/);
     }
     const pool = trainingTeamPool(engine, []);
-    const damage: GamePlan[] = [{ game: 0, seed: "s", teams: { p1: 0, p2: 1 }, opponent: { actor: "damage-aware", policy_id: "x" }, policy_seat: "p1", baseline_seed: 1 }];
+    const damage: GamePlan[] = [{ game: 0, seed: "s", teams: { p1: 0, p2: 1 }, opponent: { actor: "damage-aware", policy_id: "damage-aware@v1" }, policy_seat: "p1", baseline_seed: 1 }];
     expect(() => buildWaveRequest({ engine, teams: pool.teams, team_hashes: pool.hashes, plan: damage, ctx: { generation: 1, attempt: 1, ledger_hash: "l" }, policy_id: "p", threads: 1, sampling: { mode: "argmax", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "e.json" })).toThrow(/seat code/);
+  });
+
+  it("seats the native damage-aware@v3 on seat code 3 and carries nothing of its admission (the host checks the record)", () => {
+    const base = fixture() as unknown as WaveRequest;
+    const entries = base.entries.map((e, i) => (i === 1 ? { ...e, seats: { ...e.seats, p2: 3 } } : e));
+    expect(parseWaveRequest({ ...base, entries }).entries[1]?.seats.p2).toBe(3);
+    const v3: GamePlan = { game: 0, seed: "s", teams: { p1: 0, p2: 1 }, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1", baseline_seed: 1 };
+    expect(seatCodes(v3)).toEqual({ p1: 0, p2: 3 });
+    expect(seatCodes({ ...v3, policy_seat: "p2" })).toEqual({ p1: 3, p2: 0 });
+    // absent keeps every byte: the committed fixture holds no seat 3 and no admission field
+    expect(JSON.stringify(base)).not.toMatch(/admission/);
+    expect(base.entries.flatMap((e) => [e.seats.p1, e.seats.p2])).not.toContain(3);
   });
 
   it("refuses an unknown or absent request format, an unknown field, and non-integer numbers", () => {
