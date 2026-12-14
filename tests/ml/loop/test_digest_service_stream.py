@@ -81,6 +81,40 @@ def test_a_repeat_and_a_step_back_restart_the_reduction_and_agree() -> None:
     assert service.digest(queries[2]) == first[2]
 
 
+def test_another_player_or_team_restarts_the_session_and_agrees() -> None:
+    """Negative control: the same log under another player or team is not an extension."""
+    queries = game_queries(RANDOM[0], "p1")
+    other_seat = game_queries(RANDOM[0], "p2")
+    service = DigestService(encoder())
+    service.digest(queries[-1])
+    (session,) = service._sessions
+    assert session.continues(queries[-1])
+    for changed in (
+        {**queries[-1], "observation": {**queries[-1]["observation"], "player": "p2"}},
+        {**queries[-1], "observation": {**queries[-1]["observation"], "team": {"team": []}}},
+        {
+            **queries[-1],
+            "observation": {
+                **queries[-1]["observation"],
+                "team": other_seat[-1]["observation"]["team"],
+            },
+        },
+    ):
+        assert not session.continues(changed)
+        fresh = DigestService(encoder())
+        try:
+            expected: object = fresh.digest(changed)
+        except digest_service.DigestRefused:
+            expected = None
+        try:
+            got: object = service.digest(changed)
+        except digest_service.DigestRefused:
+            got = None
+        assert got == expected
+    # the original channel still digests as before, whichever session serves it
+    assert service.digest(queries[-1]) == DigestService(encoder()).digest(queries[-1])
+
+
 def test_a_game_is_reduced_once_not_once_per_decision(monkeypatch: pytest.MonkeyPatch) -> None:
     queries = game_queries(RANDOM[0], "p1")
     assert len(queries) > 3
