@@ -1,5 +1,5 @@
 {
-  "format": "mc-window/1",
+  "format": "mc-window/2",
   "floor_permille": 10000,
   "target_permille": 20000,
   "floor_source": "ADR-031 (M-C: floor 10x, target 20x), restated in ADR-032 section 8 (K1, gate G-e)",
@@ -25,5 +25,6 @@
   "native_threads": [1, 2, 4, 6, 8],
   "game_processes": [4, 6],
   "max_game_processes": 6,
-  "min_free_ram_gib": 3
+  "min_free_ram_gib": 3,
+  "audit_mode": "sampled:20"
 }
