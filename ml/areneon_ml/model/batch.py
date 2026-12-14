@@ -46,13 +46,6 @@ class Batch:
         return int(self.token_mask.shape[0])
 
 
-def _pad(tensor: torch.Tensor, shape: Sequence[int], value: float) -> torch.Tensor:
-    """``tensor`` at the top-left corner of a ``shape`` tensor filled with ``value``."""
-    out = torch.full(tuple(shape), value, dtype=tensor.dtype)
-    out[tuple(slice(0, n) for n in tensor.shape)] = tensor
-    return out
-
-
 def collate(
     queries: Sequence[EncodedQuery],
     token_rows: int | None = None,
@@ -77,7 +70,14 @@ def collate(
         count = max(count, candidates)
 
     def stack(name: str, pad_to: Sequence[int], value: float) -> torch.Tensor:
-        return torch.stack([_pad(getattr(q, name), pad_to, value) for q in queries])
+        # one allocation per field, each query copied into its corner: the bytes of padding every
+        # query and stacking them, without a temporary per query
+        out = torch.full((len(queries), *pad_to), value, dtype=getattr(queries[0], name).dtype)
+        for b, q in enumerate(queries):
+            tensor = getattr(q, name)
+            corner: tuple[int | slice, ...] = (b, *(slice(0, n) for n in tensor.shape))
+            out[corner] = tensor
+        return out
 
     mon_cat_width = queries[0].mon_cat.shape[1]
     mon_num_width = queries[0].mon_num.shape[1]

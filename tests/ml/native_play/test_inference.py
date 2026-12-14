@@ -134,3 +134,64 @@ def test_the_default_collate_is_unchanged_and_the_fixed_one_widens() -> None:
     assert wide.token_mask.shape[1] == 12
     assert wide.cand_mask[0, : query.pending.shape[0]].all()
     assert not wide.cand_mask[0, query.pending.shape[0] :].any()
+
+
+def test_a_forward_returns_only_its_own_rows_and_equals_the_full_padded_replay() -> None:
+    """The live-rows path (copy and read back the queries' rows only) against the full path.
+
+    The sequence shrinks and grows the row count so that stale rows of a larger earlier forward
+    must be reset to the filler: the answers are bit-equal to ``prepare`` and ``replay`` of the
+    whole padded batch, which is what every forward used to be.
+    """
+    inf = inference(rows=4)
+    small = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16]
+    assert len(small) >= 3
+    first, second, third = small[:3]
+    for queries in (
+        [first, second, third],
+        [first],
+        [third, first, second, second],
+        [second, third],
+        [first, second, third, first],
+        [third],
+    ):
+        logits, value, probabilities = inf.forward_rows("battle", 0, queries)
+        n = len(queries)
+        want = inf.replay("battle", 0, inf.prepare("battle", 0, queries))
+        assert logits.shape[0] == value.shape[0] == probabilities.shape[0] == n
+        assert torch.equal(logits, want[0][:n])
+        assert torch.equal(value, want[1][:n])
+        assert torch.equal(probabilities, want[2][:n])
+
+
+def test_a_forward_of_no_query_is_refused() -> None:
+    with pytest.raises(InferenceError, match="at least one query"):
+        inference(rows=2).forward_rows("battle", 0, [])
+
+
+def test_collate_equals_padding_each_query_and_stacking() -> None:
+    """The single allocation per field against the pad-then-stack it replaced, bit for bit."""
+
+    def padded(tensor: torch.Tensor, shape: tuple[int, ...], value: float) -> torch.Tensor:
+        out = torch.full(shape, value, dtype=tensor.dtype)
+        out[tuple(slice(0, n) for n in tensor.shape)] = tensor
+        return out
+
+    queries = [q for q in pool() if q.kind == "battle"][:7]
+    rows, count = 14, max(q.pending.shape[0] for q in queries) + 5
+    batch = collate(queries, rows, count)
+    slots, parts = queries[0].cand_cat.shape[1], queries[0].cand_cat.shape[2]
+    tok = queries[0].cand_tok.shape[2]
+    picks = queries[0].team_tok.shape[1]
+    want = {
+        "mon_cat": ("mon_cat", (rows, queries[0].mon_cat.shape[1]), 0),
+        "mon_num": ("mon_num", (rows, queries[0].mon_num.shape[1]), 0.0),
+        "cand_cat": ("cand_cat", (count, slots, parts), 0),
+        "cand_tok": ("cand_tok", (count, slots, tok), -1),
+        "team_tok": ("team_tok", (count, picks), -1),
+        "pending": ("pending", (count,), 0.0),
+    }
+    for field, (name, shape, fill) in want.items():
+        stacked = torch.stack([padded(getattr(q, name), shape, fill) for q in queries])
+        assert getattr(batch, field).dtype == stacked.dtype
+        assert torch.equal(getattr(batch, field), stacked)
