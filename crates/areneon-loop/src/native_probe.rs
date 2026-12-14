@@ -819,29 +819,49 @@ impl LedgerAdmission {
     /// listed unadmitted pair among them.
     #[must_use]
     pub fn routes(&self, entities: &[String]) -> bool {
-        if entities.iter().any(|id| !self.admitted.contains(id)) {
-            return false;
+        self.refusal_of(entities).is_none()
+    }
+
+    /// The first reason `routes` refuses `entities`, in the router's order (an entity the ledger does not admit, the number of kinds,
+    /// an entity not co-exercised with the kind, a listed unadmitted pair); `None` when it routes them.
+    #[must_use]
+    pub fn refusal_of(&self, entities: &[String]) -> Option<String> {
+        if let Some(id) = entities.iter().find(|id| !self.admitted.contains(*id)) {
+            return Some(format!("entity:{id}"));
         }
         let kinds: Vec<&String> = entities
             .iter()
             .filter(|id| id.starts_with("kind:"))
             .collect();
         let [kind] = kinds.as_slice() else {
-            return false;
+            return Some(format!("kinds:{}", kinds.len()));
         };
         for id in entities.iter().filter(|id| !id.starts_with("kind:")) {
             if !self.with_kind.contains(&format!("{kind}|{id}")) {
-                return false;
+                return Some(format!("pair:{kind}|{id}"));
             }
         }
         for (at, a) in entities.iter().enumerate() {
             for b in &entities[at + 1..] {
                 if self.blocked.contains(&format!("{a}|{b}")) {
-                    return false;
+                    return Some(format!("pair:{a}|{b}"));
                 }
             }
         }
-        true
+        None
+    }
+}
+
+/// Whether a query declares a Mega Evolution (a fighter's, or the own action's of a speed order).
+fn declares_mega(query: &ProbeQuery) -> bool {
+    match query {
+        ProbeQuery::Stats { .. } => false,
+        ProbeQuery::Damage {
+            attacker, defender, ..
+        } => attacker.mega || defender.mega,
+        ProbeQuery::Speed {
+            own, foe, own_mega, ..
+        } => *own_mega || own.mega || foe.mega,
     }
 }
 
@@ -879,11 +899,25 @@ impl<A: Admission + ?Sized> Admission for &A {
     fn admitted(&self, query: &ProbeQuery) -> bool {
         (**self).admitted(query)
     }
+
+    fn refusal(&self, query: &ProbeQuery) -> String {
+        (**self).refusal(query)
+    }
 }
 
 impl Admission for LedgerAdmission {
     fn admitted(&self, query: &ProbeQuery) -> bool {
         Self::entities(query).is_some_and(|entities| self.routes(&entities))
+    }
+
+    fn refusal(&self, query: &ProbeQuery) -> String {
+        match Self::entities(query) {
+            None if declares_mega(query) => "mega".to_string(),
+            None => "unnamed".to_string(),
+            Some(entities) => self
+                .refusal_of(&entities)
+                .unwrap_or_else(|| "admitted".to_string()),
+        }
     }
 }
 
@@ -1193,14 +1227,38 @@ mod tests {
         };
         assert!(!ledger.admitted(&rare));
         assert!(!ledger.routes(&["kind:stats".to_string(), "species:hatterene".to_string()]));
+        assert_eq!(
+            ledger.refusal(&rare),
+            "pair:kind:stats|species:hatterene".to_string()
+        );
         // an entity the ledger does not list, a query of a kind the ledger lacks, a Mega Evolution
         let unlisted = ProbeQuery::Stats {
             set: "Rotom\nAbility: Levitate\n- Facade\n".to_string(),
         };
         assert!(!ledger.admitted(&unlisted));
+        assert_eq!(ledger.refusal(&unlisted), "entity:species:rotom");
         assert!(!ledger.routes(&["kind:stats".to_string(), "kind:damage".to_string()]));
+        assert_eq!(
+            ledger.refusal_of(&["kind:stats".to_string(), "kind:damage".to_string()]),
+            Some("kinds:2".to_string())
+        );
         assert!(!ledger.routes(&[]));
         assert!(!ledger.admitted(&damage(true, None)));
+        // the reasons a query is refused for: a declared Mega Evolution, entities the wire cannot name
+        assert_eq!(ledger.refusal(&damage(true, None)), "mega");
+        let unnamed = ProbeQuery::Stats {
+            set: "Not A Set\nSomething odd\n".to_string(),
+        };
+        assert_eq!(ledger.refusal(&unnamed), "unnamed");
+        // a query the rule admits has no reason (never asked in a run)
+        assert_eq!(
+            ledger.refusal(&ProbeQuery::Stats {
+                set: without.to_string()
+            }),
+            "admitted"
+        );
+        assert!(declares_mega(&damage(true, None)));
+        assert!(!declares_mega(&unnamed));
         // a listed unadmitted pair blocks the query
         fs::write(&path, ledger_text(&commit, false)).unwrap();
         let ledger = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
@@ -1248,6 +1306,8 @@ mod tests {
         )
         .unwrap();
         let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);
+        let mut reasons: std::collections::BTreeMap<String, u64> =
+            std::collections::BTreeMap::new();
         for key in games["probe"].as_object().unwrap().keys() {
             let hash = Sha256::digest(key.as_bytes())
                 .iter()
@@ -1274,8 +1334,16 @@ mod tests {
             }
             if ledger.admitted(&query) {
                 admitted += 1;
+            } else {
+                let reason = ledger.refusal(&query);
+                let kind = reason.split(':').next().unwrap_or_default().to_string();
+                *reasons.entry(kind).or_default() += 1;
             }
         }
+        // the recorded queries the ledger refuses: 458 declare a Mega Evolution, the rest (62) name an entity or pair it lacks
+        assert_eq!(reasons.get("mega"), Some(&458), "{reasons:?}");
+        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1274, "{reasons:?}");
+        assert!(!reasons.contains_key("admitted") && !reasons.contains_key("unnamed"));
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
