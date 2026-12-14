@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
 import { BUSY_PATTERNS, findOtherRuns, ownLineage } from "./guard.ts";
-import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, readWindowPlan, renderVerdict } from "./mc-window.ts";
+import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, planHashOf, readWindowPlan, renderVerdict } from "./mc-window.ts";
 import { Proc } from "./procfs.ts";
 
 export interface McWindowIo {
@@ -122,7 +122,7 @@ function preconditions(values: Record<string, string | boolean | string[] | unde
     }
   })();
   // One line for the journal: no clock, no path, only what the window ran under.
-  io.out(JSON.stringify({ format: "mc-window-preconditions/1", ok, head: facts.git.head, showdown: facts.pinned.showdown, ninjask: facts.pinned.ninjask, audit_mode: audit, failed: checks.filter((c) => !c.ok).map((c) => c.name) }));
+  io.out(JSON.stringify({ format: "mc-window-preconditions/1", ok, head: facts.git.head, showdown: facts.pinned.showdown, ninjask: facts.pinned.ninjask, audit_mode: audit, plan_audit_mode: plan.audit_mode, plan_hash: planHashOf(plan), failed: checks.filter((c) => !c.ok).map((c) => c.name) }));
   if (!ok) io.err("the window does not start: fix the failed preconditions above");
   return ok ? 0 : 1;
 }
