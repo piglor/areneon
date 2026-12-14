@@ -15,6 +15,9 @@ pub mod driver;
 pub mod events;
 pub mod policy;
 pub mod request;
+pub mod ring;
+pub mod ring_layout;
+pub mod ring_sys;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -95,6 +98,22 @@ pub struct Args {
     pub slots: usize,
     pub regime: String,
     pub damage_aware_config: Option<String>,
+    /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
+    pub ring: Option<RingArgs>,
+}
+
+/// What the inference service tells a worker it spawned (`docs/architecture/native-inference-ring.md`, start-up).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RingArgs {
+    /// `/areneon-ring-<run id>-<worker index>`.
+    pub name: String,
+    pub req_fd: i32,
+    pub done_fd: i32,
+    pub service_pid: i32,
+    /// The encoder's version string, `enc<format>:<64 hex>`: the ring header must carry its parts.
+    pub encoder_version: String,
+    /// The environment document (`inference-env.json` content) of the service, a JSON file.
+    pub environment: String,
 }
 
 /// Where the probabilities come from.
@@ -102,6 +121,8 @@ pub struct Args {
 pub enum PolicyKind {
     /// [`policy::FakePolicy`]: no network, for tests and the protocol's own checks.
     Fake,
+    /// [`ring::RingPolicy`]: the per-GPU inference service over the `ring/1` shared-memory object.
+    Ring,
 }
 
 /// The arguments of the command line (`--name value` pairs).
@@ -132,6 +153,12 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         "slots",
         "regime",
         "damage-aware-config",
+        "ring-name",
+        "ring-req-fd",
+        "ring-done-fd",
+        "service-pid",
+        "encoder-version",
+        "environment",
     ];
     if found.keys().any(|k| !known.contains(k)) {
         return Err(usage("an argument is not one this worker takes"));
@@ -155,7 +182,25 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     };
     let policy = match need("policy")?.as_str() {
         "fake" => PolicyKind::Fake,
-        _ => return Err(usage("--policy is fake")),
+        "ring" => PolicyKind::Ring,
+        _ => return Err(usage("--policy is fake or ring")),
+    };
+    let ring = if policy == PolicyKind::Ring {
+        let fd = |key: &str| {
+            need(key)?
+                .parse::<i32>()
+                .map_err(|_| usage("the ring descriptors and the service pid are whole numbers"))
+        };
+        Some(RingArgs {
+            name: need("ring-name")?,
+            req_fd: fd("ring-req-fd")?,
+            done_fd: fd("ring-done-fd")?,
+            service_pid: fd("service-pid")?,
+            encoder_version: need("encoder-version")?,
+            environment: need("environment")?,
+        })
+    } else {
+        None
     };
     let regime = found.get("regime").copied().unwrap_or("closed");
     if !matches!(regime, "closed" | "open") {
@@ -172,6 +217,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
         regime: regime.to_owned(),
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
+        ring,
     })
 }
 
@@ -284,9 +330,117 @@ fn plan_rows(request: &WaveRequest) -> Result<Vec<PlanRow>, Fail> {
         .collect()
 }
 
-fn make_policy(args: &Args, buckets: &[Bucket]) -> Box<dyn PolicyPort> {
-    match args.policy {
-        PolicyKind::Fake => Box::new(FakePolicy::new(buckets)),
+/// The ring's run-scoped name: `/areneon-ring-<lowercase hex, at most 32>-<decimal index>`.
+fn ring_name_ok(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("/areneon-ring-") else {
+        return false;
+    };
+    let Some((run, index)) = rest.split_once('-') else {
+        return false;
+    };
+    (1..=32).contains(&run.len())
+        && run
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        && !index.is_empty()
+        && index.chars().all(|c| c.is_ascii_digit())
+}
+
+/// `enc<format>:<64 hex>` as the ring header carries it.
+fn parse_encoder_version(text: &str) -> Option<(u32, [u8; 32])> {
+    let (format, hex) = text.strip_prefix("enc")?.split_once(':')?;
+    if hex.len() != 64
+        || !hex
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+    {
+        return None;
+    }
+    let mut digest = [0_u8; 32];
+    for (i, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some((format.parse().ok()?, digest))
+}
+
+/// The liveness rule and the eventfds of a ring worker, taken first thing: before any request is read.
+fn open_wakes(args: &Args) -> Result<Option<ring_sys::Eventfds>, Fail> {
+    let Some(ring) = &args.ring else {
+        return Ok(None);
+    };
+    let rule = || {
+        failure("the ring descriptors and the service are not what the inference service passed")
+    };
+    let mut wakes = ring_sys::Eventfds::adopt(ring.req_fd, ring.done_fd).map_err(|_| rule())?;
+    wakes.watch_service(ring.service_pid).map_err(|_| rule())?;
+    Ok(Some(wakes))
+}
+
+fn ring_policy(
+    args: &Args,
+    ring: &RingArgs,
+    buckets: &[Bucket],
+    wakes: ring_sys::Eventfds,
+) -> Result<Box<dyn PolicyPort>, Fail> {
+    if !ring_name_ok(&ring.name) {
+        return Err(failure(
+            "the ring name is /areneon-ring-<run id>-<worker index>",
+        ));
+    }
+    let Some((encoder_format, encoder_digest)) = parse_encoder_version(&ring.encoder_version)
+    else {
+        return Err(failure(
+            "the encoder version is enc<format>:<64 lower-case hex digits>",
+        ));
+    };
+    let config: Value = serde_json::from_str(&read_text(
+        &args.encoder_config,
+        "the encoder configuration is a readable file",
+    )?)
+    .map_err(|_| failure("the encoder configuration is JSON"))?;
+    let max_picks = config
+        .get("max_picks")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| failure("the encoder configuration has a max_picks"))?;
+    let environment: Value = serde_json::from_str(&read_text(
+        &ring.environment,
+        "the environment document is a readable file",
+    )?)
+    .map_err(|_| failure("the environment document is JSON"))?;
+    let object = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!("/dev/shm/{}", ring.name.trim_start_matches('/')))
+        .map_err(|_| failure("the ring object cannot be opened"))?;
+    let to_u32 = |n: usize| u32::try_from(n).map_err(|_| failure("a ring parameter is too large"));
+    let params = ring_layout::RingParams {
+        encoder_format,
+        encoder_digest,
+        halves: HALVES as u32,
+        buckets: buckets.iter().map(|b| (b.max_candidates, b.rows)).collect(),
+        max_picks,
+        max_rows: to_u32(areneon_observe_core::encoder::MAX_ROWS)?,
+        slots: to_u32(areneon_observe_core::encoder::SLOTS)?,
+        strides: [0; ring_layout::N_TENSORS],
+    };
+    Ok(Box::new(ring::RingPolicy::new(
+        object,
+        wakes,
+        params,
+        events::json_of(&environment)?,
+    )))
+}
+
+fn make_policy(
+    args: &Args,
+    buckets: &[Bucket],
+    wakes: Option<ring_sys::Eventfds>,
+) -> Result<Box<dyn PolicyPort>, Fail> {
+    match (args.policy, &args.ring, wakes) {
+        (PolicyKind::Ring, Some(ring), Some(wakes)) => ring_policy(args, ring, buckets, wakes),
+        (PolicyKind::Ring, _, _) => Err(failure("a ring policy needs its ring arguments")),
+        (PolicyKind::Fake, _, _) => Ok(Box::new(FakePolicy::new(buckets))),
     }
 }
 
@@ -310,11 +464,15 @@ fn check_environment_name(path: &str) -> Result<(), Fail> {
 ///
 /// # Errors
 /// [`Fail`]: nothing is committed.
-pub fn play(request: &WaveRequest, args: &Args) -> Result<Vec<String>, Fail> {
+pub fn play(
+    request: &WaveRequest,
+    args: &Args,
+    wakes: Option<ring_sys::Eventfds>,
+) -> Result<Vec<String>, Fail> {
     let damage = damage_aware_config(request, args)?;
     check_environment_name(&request.inference_env_path)?;
     let buckets = buckets_with(args.rows);
-    let mut policy = make_policy(args, &buckets);
+    let mut policy = make_policy(args, &buckets, wakes)?;
     write_environment(
         &request.inference_env_path,
         &policy.environment().map_err(|e| Fail::Failure(e.0))?,
@@ -384,6 +542,8 @@ pub fn run(
 ) -> i32 {
     let lines = (|| {
         let args = parse_args(argv)?;
+        // the ring worker's liveness rule comes first, before any request is read
+        let wakes = open_wakes(&args)?;
         let mut first = String::new();
         let mut second = String::new();
         let read = |buf: &mut String, input: &mut dyn BufRead| {
@@ -402,7 +562,7 @@ pub fn run(
         if request.entries.is_empty() {
             Ok(events_of(&[], None))
         } else {
-            play(&request, &args)
+            play(&request, &args, wakes)
         }
     })();
     match lines {
@@ -540,6 +700,104 @@ mod tests {
             (e.code(), e.to_string().contains("inference-env.json")),
             (EXIT_REQUEST, true)
         );
+    }
+
+    fn ring_argv(extra: &[&str]) -> Vec<String> {
+        let mut args = argv(&[]);
+        args[7] = "ring".to_owned();
+        args.extend(
+            [
+                "--ring-name",
+                "/areneon-ring-ab12-0",
+                "--ring-req-fd",
+                "987",
+                "--ring-done-fd",
+                "988",
+                "--service-pid",
+                "77",
+                "--encoder-version",
+                "enc1:00",
+                "--environment",
+                "env.json",
+            ]
+            .iter()
+            .chain(extra)
+            .map(|s| (*s).to_owned()),
+        );
+        args
+    }
+
+    #[test]
+    fn the_ring_arguments_come_with_the_ring_policy_and_the_names_are_checked() {
+        let args = parse_args(&ring_argv(&[])).unwrap();
+        let ring = args.ring.unwrap();
+        assert_eq!(
+            (args.policy, ring.req_fd, ring.done_fd, ring.service_pid),
+            (PolicyKind::Ring, 987, 988, 77)
+        );
+        assert_eq!(ring.name, "/areneon-ring-ab12-0");
+        assert!(parse_args(&argv(&[])).unwrap().ring.is_none());
+        let mut missing = ring_argv(&[]);
+        missing.truncate(missing.len() - 2);
+        assert!(
+            parse_args(&missing)
+                .unwrap_err()
+                .to_string()
+                .contains("give --dex")
+        );
+        let mut bad = ring_argv(&[]);
+        bad[11] = "x".to_owned();
+        assert!(
+            parse_args(&bad)
+                .unwrap_err()
+                .to_string()
+                .contains("whole numbers")
+        );
+        for ok in [
+            "/areneon-ring-0-0",
+            "/areneon-ring-abcdef0123456789abcdef0123456789-12",
+        ] {
+            assert!(ring_name_ok(ok), "{ok}");
+        }
+        for bad in [
+            "areneon-ring-ab-0",
+            "/areneon-ring--0",
+            "/areneon-ring-AB-0",
+            "/areneon-ring-ab-",
+            "/areneon-ring-ab",
+            "/areneon-ring-ab-x",
+            "/areneon-ring-abcdef0123456789abcdef0123456789a-0",
+            "/other-ab-0",
+            "/areneon-ring-ab-0/../x",
+        ] {
+            assert!(!ring_name_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_encoder_version_string_is_parsed_into_the_headers_parts() {
+        let hex = "7c8c2167d9b2af7d960a9fc088aab76de651f87b45ba2fee49a0b490dfc08d71";
+        let (format, digest) = parse_encoder_version(&format!("enc7:{hex}")).unwrap();
+        assert_eq!((format, digest[0], digest[31]), (7, 0x7c, 0x71));
+        for bad in [
+            "",
+            "enc1",
+            "enc1:ab",
+            "encx:",
+            &format!("enc1:{}", hex.to_uppercase()),
+            &format!("v1:{hex}"),
+            &format!("enc1:{hex}00"),
+        ] {
+            assert!(parse_encoder_version(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_ring_worker_that_was_not_spawned_by_the_service_refuses_before_reading_a_request() {
+        // descriptors 987 and 988 are not open in the test process, and 77 is not its parent
+        let (code, out, err) = run_with(&ring_argv(&[]), "");
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert!(err.contains("not what the inference service passed"));
     }
 
     #[test]

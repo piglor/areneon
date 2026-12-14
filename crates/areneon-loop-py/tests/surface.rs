@@ -135,6 +135,9 @@ fn the_worker_is_free_of_python_and_names_no_log_channel_or_candidate_text() {
         "worker/policy.rs",
         "worker/driver.rs",
         "worker/events.rs",
+        "worker/ring.rs",
+        "worker/ring_layout.rs",
+        "worker/ring_sys.rs",
     ] {
         let text = source(name);
         assert!(!code(&text).to_lowercase().contains("pyo3"), "{name}");
@@ -158,4 +161,29 @@ fn the_worker_scan_flags_a_plant_and_passes_a_candidate_count() {
         worker_forbidden_uses("let n = row.candidates; // candidate text stays in the engine")
             .is_empty()
     );
+}
+
+/// Whether a source has `unsafe` code: the word as a token, outside comments and strings of one line.
+fn has_unsafe(text: &str) -> bool {
+    code(text)
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| word == "unsafe")
+}
+
+#[test]
+fn unsafe_code_is_confined_to_the_ring_sys_module() {
+    for name in [
+        "worker/mod.rs",
+        "worker/request.rs",
+        "worker/policy.rs",
+        "worker/driver.rs",
+        "worker/events.rs",
+        "worker/ring.rs",
+        "worker/ring_layout.rs",
+    ] {
+        assert!(!has_unsafe(&source(name)), "{name}");
+    }
+    assert!(has_unsafe(&source("worker/ring_sys.rs")));
+    assert!(has_unsafe("let x = unsafe { f() };"));
+    assert!(!has_unsafe("let unsafe_count = 1; // unsafe"));
 }

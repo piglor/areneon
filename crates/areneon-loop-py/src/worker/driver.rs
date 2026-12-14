@@ -169,6 +169,13 @@ pub fn play<E: Engine>(
     policy: &mut dyn PolicyPort,
     temperature_ppm: u32,
 ) -> Result<Played, AttemptFailed> {
+    // a host that encodes no rows (a test double's) has no buffers
+    let first = match host.row_tensors(0) {
+        Ok(tensors) => tensors,
+        Err(HostError::NoRows) => Vec::new(),
+        Err(e) => return Err(failed("ready")(e)),
+    };
+    policy.ready(&first).map_err(failed("ready"))?;
     let mut retired = [false; HALVES];
     let mut records = Vec::new();
     let mut rows = 0;

@@ -46,6 +46,15 @@ pub trait PolicyPort {
     /// The policy cannot state its environment.
     fn environment(&mut self) -> Result<Json, PortError>;
 
+    /// Called once, before the first game starts, with the encoder's buffers of the first half-wave (empty when the host
+    /// encodes no rows): a port that holds a shared object checks its layout against them and waits for its peer here.
+    ///
+    /// # Errors
+    /// The peer is not what this worker was built for, or is not ready in time.
+    fn ready(&mut self, _tensors: &[RowTensor]) -> Result<(), PortError> {
+        Ok(())
+    }
+
     /// Write each row's probabilities over its candidates into `answers` at the row's offset
     /// (`answers.len()` is the sum of the rows' candidates).
     ///
