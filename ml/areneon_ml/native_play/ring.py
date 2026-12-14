@@ -274,6 +274,7 @@ class ServiceRing(_Ring):
         self.path = path
         self.timeout = timeout
         fds: list[int] = []
+        mm: mmap.mmap | None = None
         try:
             fds = [os.eventfd(0, os.EFD_NONBLOCK), os.eventfd(0, os.EFD_NONBLOCK)]
             image = params.image()
@@ -281,6 +282,8 @@ class ServiceRing(_Ring):
             mm = mmap.mmap(fd, len(image))
             mm[:] = bytes(image)
         except BaseException:
+            if mm is not None:
+                mm.close()
             for each in fds:
                 os.close(each)
             with contextlib.suppress(FileNotFoundError):
@@ -400,18 +403,24 @@ class WorkerRing(_Ring):
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         service_pid: int | None = None,
     ) -> None:
+        path = os.path.join(SHM_DIR, check_name(name))
         pidfd: int | None = None
         if service_pid is not None:
             pidfd = pidfd_open(service_pid)
-        fd = os.open(os.path.join(SHM_DIR, check_name(name)), os.O_RDWR)
         try:
-            mm = mmap.mmap(fd, 0)
-        finally:
-            os.close(fd)
-        try:
-            params = rl.parse_ring(mm[:], expect)
-        except RingFormatError:
-            mm.close()
+            fd = os.open(path, os.O_RDWR)
+            try:
+                mm = mmap.mmap(fd, 0)
+            finally:
+                os.close(fd)
+            try:
+                params = rl.parse_ring(mm[:], expect)
+            except RingFormatError:
+                mm.close()
+                raise
+        except BaseException:
+            if pidfd is not None:
+                os.close(pidfd)
             raise
         super().__init__(mm, params, req_fd, done_fd)
         self.pidfd = pidfd

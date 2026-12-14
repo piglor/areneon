@@ -521,3 +521,63 @@ def test_a_closed_ring_refuses_access() -> None:
         with pytest.raises(RingProtocolError, match="closed"):
             call()
     p.service.close()
+
+
+# -- leaks on a failed construction ------------------------------------------------------------
+
+
+def test_a_failed_image_write_closes_the_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[bool] = []
+
+    class Mapping:
+        def __setitem__(self, key: object, value: object) -> None:
+            raise OSError(errno.EIO, "io")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr(mmap, "mmap", lambda *a, **k: Mapping())
+    name = ring_name(uuid.uuid4().hex, 0)
+    with pytest.raises(OSError, match="io"):
+        ServiceRing(name, make_params())
+    assert closed == [True]
+    assert not os.path.exists(os.path.join(ring_module.SHM_DIR, name))
+
+
+@pytest.mark.parametrize("failure", ["open", "mismatch"])
+def test_a_failed_worker_open_closes_the_pidfd(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    victim = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
+    opened: list[int] = []
+    real = ring_module.pidfd_open
+
+    def record(pid: int) -> int:
+        fd = real(pid)
+        opened.append(fd)
+        return fd
+
+    monkeypatch.setattr(ring_module, "pidfd_open", record)
+    p: Pair | None = None
+    try:
+        if failure == "open":
+            with pytest.raises(FileNotFoundError):
+                WorkerRing(
+                    ring_name(uuid.uuid4().hex, 0), make_params(), 0, 0, service_pid=victim.pid
+                )
+        else:
+            p = Pair()
+            other = rl.RingParams(
+                2, p.params.encoder_digest, p.params.halves, p.params.buckets,
+                p.params.max_rows, p.params.slots, p.params.max_picks, p.params.strides,
+            )  # fmt: skip
+            with pytest.raises(rl.RingFormatError):
+                WorkerRing(p.name, other, 0, 0, service_pid=victim.pid)
+        assert len(opened) == 1
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(opened[0])
+    finally:
+        victim.kill()
+        victim.wait()
+        if p is not None:
+            p.close()
