@@ -70,7 +70,7 @@ describe("mcArm", () => {
 });
 
 const SHADOW = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"];
-const AUDIT = [{ name: "audit_checked", value: 4000 }, { name: "audit_ms", value: 5 }, { name: "audit_stride", value: 20 }];
+const AUDIT = [{ name: "audit_checked", value: 4000 }, { name: "audit_ms", value: 5 }, { name: "audit_stride", value: 16 }];
 const hash = "1".repeat(64);
 const commandReport = (parameters: { name: string; value: number }[]) => ({
   schema_version: 1,

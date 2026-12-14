@@ -49,7 +49,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
 }
 
 interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
-function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = { ARENEON_NATIVE_AUDIT: "sampled:20" }): McWindowIo & { lines: string[]; errors: string[] } {
+function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = { ARENEON_NATIVE_AUDIT: "sampled:16" }): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
   const errors: string[] = [];
   return {
@@ -78,11 +78,11 @@ describe("mc-window preconditions", () => {
     expect(probeHeader.showdown_commit).toBe(PINNED_SHOWDOWN_COMMIT);
     expect(probeHeader.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
     const f = files();
-    const fake = io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:20" });
+    const fake = io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:16" });
     expect(runMcWindowCli(args(f), fake)).toBe(0);
     expect(fake.errors).toEqual([]);
     expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
-    expect(JSON.parse(fake.lines.at(-1) as string)).toEqual({ format: "mc-window-preconditions/1", ok: true, head: "f".repeat(40), showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT, audit_mode: "sampled:20", plan_audit_mode: "sampled:20", plan_hash: expect.stringMatching(/^[0-9a-f]{64}$/), failed: [] });
+    expect(JSON.parse(fake.lines.at(-1) as string)).toEqual({ format: "mc-window-preconditions/1", ok: true, head: "f".repeat(40), showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT, audit_mode: "sampled:16", plan_audit_mode: "sampled:16", plan_hash: expect.stringMatching(/^[0-9a-f]{64}$/), failed: [] });
   });
   it("refuses, naming every failure: a live l1, other work, too many game processes, low RAM, a failed guard, a dirty tree", () => {
     const f = files();
@@ -148,7 +148,7 @@ describe("mc-window verdict", () => {
   const writeRun = (out: string, id: string, arm: "showdown" | "native-wave", point: number, rate: number, extra: object = {}): void => {
     const record = JSON.parse(SAMPLE) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     record.run_id = id;
-    record.report.arm = { id: arm, label: arm, parameters: [...(arm === "showdown" ? [] : [{ name: "audit_checked", value: 5000 }, { name: "audit_stride", value: 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" ? [] : ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"].map((name) => ({ name, value: 0 })))] };
+    record.report.arm = { id: arm, label: arm, parameters: [...(arm === "showdown" ? [] : [{ name: "audit_checked", value: 5000 }, { name: "audit_stride", value: 16 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" ? [] : ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"].map((name) => ({ name, value: 0 })))] };
     record.report.counts = { ...record.report.counts, games: 2048, decisions: 79_000 };
     // a consistent record: the CPU that gives the rate, one role, no GPU, and the rates the record itself implies
     const total = Math.ceil((79_000 * 3_600_000) / rate);

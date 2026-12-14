@@ -13,7 +13,7 @@ const PLAN = readWindowPlan(PLAN_TEXT);
 describe("the committed window plan", () => {
   it("is the ADR-031 floor and target, 3 repeats of at least 2,000 games, and every M-C slice", () => {
     expect(PLAN).toMatchObject({ floor_permille: 10_000, target_permille: 20_000, repeats: 3, min_games: 2000, max_game_processes: 6, min_free_ram_gib: 3, game_processes: [4, 6] });
-    expect(PLAN.audit_mode).toBe("sampled:20");
+    expect(PLAN.audit_mode).toBe("sampled:16");
     expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-9", "MC-10", "MC-11", "MC-12", "MC-GATES", "MC-DA"]));
   });
   it("is closed: a missing or extra field, a bad number, a floor above the target, another format are refused", () => {
@@ -43,7 +43,7 @@ describe("the committed window plan", () => {
     expect(planHashOf({ ...PLAN, repeats: 4 })).not.toBe(hash);
   });
   it("maps an audit mode to the stride the records carry", () => {
-    expect([auditStrideOf("full"), auditStrideOf("sampled:20")]).toEqual([0, 20]);
+    expect([auditStrideOf("full"), auditStrideOf("sampled:16")]).toEqual([0, 16]);
   });
 });
 
@@ -52,7 +52,7 @@ describe("auditModeOf", () => {
     expect(auditModeOf(undefined)).toBe("full");
     expect(auditModeOf("")).toBe("full");
     expect(auditModeOf("full")).toBe("full");
-    expect(auditModeOf("sampled:20")).toBe("sampled:20");
+    expect(auditModeOf("sampled:16")).toBe("sampled:16");
     for (const bad of ["off", "sampled:0", "sampled:", "sampled:x", "FULL"]) expect(() => auditModeOf(bad)).toThrow(/never off/);
   });
 });
@@ -168,14 +168,14 @@ describe("checkPreconditions", () => {
     expect(failed({ run_config: { generation: CONFIG.generation, model: { encoder: { options: { opponent_sheet: {} } } } } })).toEqual(["run config"]);
   });
   it("requires the shell's audit mode to be the plan's: sampled plan, sampled shell passes; full, another stride, unset or off refuse", () => {
-    expect(checkPreconditions(PLAN, facts()).find((c) => c.name === "audit mode")).toMatchObject({ ok: true, detail: expect.stringContaining("sampled:20") });
+    expect(checkPreconditions(PLAN, facts()).find((c) => c.name === "audit mode")).toMatchObject({ ok: true, detail: expect.stringContaining("sampled:16") });
     for (const mode of ["full", "sampled:50", undefined, "", "off"]) expect(failed({ audit_mode: mode })).toEqual(["audit mode"]);
-    expect(checkPreconditions(PLAN, facts({ audit_mode: undefined })).find((c) => c.name === "audit mode")?.detail).toMatch(/unset means full.*sampled:20/);
+    expect(checkPreconditions(PLAN, facts({ audit_mode: undefined })).find((c) => c.name === "audit mode")?.detail).toMatch(/unset means full.*sampled:16/);
   });
   it("takes a full plan with a full shell (an admission or correctness run), and refuses a sampled shell against it", () => {
     const full = { ...PLAN, audit_mode: "full" };
     expect(checkPreconditions(full, facts({ audit_mode: undefined })).filter((c) => !c.ok)).toEqual([]);
-    expect(checkPreconditions(full, facts({ audit_mode: "sampled:20" })).filter((c) => !c.ok).map((c) => c.name)).toEqual(["audit mode"]);
+    expect(checkPreconditions(full, facts({ audit_mode: "sampled:16" })).filter((c) => !c.ok).map((c) => c.name)).toEqual(["audit mode"]);
   });
   it("lists every failure, not just the first", () => {
     expect(failed({ l1_alive: true, game_processes: 9, mem_available_kib: 0 })).toEqual(["l1 stopped", "game processes", "free RAM"]);
@@ -194,7 +194,7 @@ const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: nu
   conditions: { ...SAMPLE.conditions, mode: over.mode ?? "idle" },
   report: {
     ...SAMPLE.report,
-    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? Math.ceil((over.decisions ?? 79_000) / 20) }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
+    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? Math.ceil((over.decisions ?? 79_000) / 16) }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 16 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
     plan: { ...SAMPLE.report.plan, pool_hash: over.pool ?? SAMPLE.report.plan.pool_hash },
     counts: { ...SAMPLE.report.counts, games: over.games ?? 2048, decisions: over.decisions ?? 79_000 },
   },
@@ -268,9 +268,9 @@ describe("evaluateWindow", () => {
     const swap = (record: ThroughputRecord, records: ThroughputRecord[] = base, plan = PLAN): WindowVerdictLike => evaluateWindow(plan, records.map((r, i) => (i === at ? record : r)));
     const full = swap(run("native-wave", 2, 100_000, 1, { stride: 0, checked: 79_000 }));
     expect(full.status).toBe("void");
-    expect(full.reasons).toEqual(["native-wave-2-r1: audited in full mode, but the window plan's audit mode is sampled:20"]);
+    expect(full.reasons).toEqual(["native-wave-2-r1: audited in full mode, but the window plan's audit mode is sampled:16"]);
     expect(renderVerdict(full, PLAN)).toContain("**WINDOW VOID**");
-    expect(swap(run("native-wave", 2, 100_000, 1, { stride: 25 })).reasons).toEqual(["native-wave-2-r1: audited in sampled:25 mode, but the window plan's audit mode is sampled:20"]);
+    expect(swap(run("native-wave", 2, 100_000, 1, { stride: 25 })).reasons).toEqual(["native-wave-2-r1: audited in sampled:25 mode, but the window plan's audit mode is sampled:16"]);
     // a whole window audited in full is a go for a full plan only
     const fullWindow = window((t) => t * 50_000).map((r) => (r.report.arm.id === "native-wave" ? run("native-wave", Number(r.report.arm.parameters.find((p) => p.name === "native_threads")?.value), 100_000 + Number(r.run_id.slice(-1)), Number(r.run_id.slice(-1)), { stride: 0, checked: 79_000 }) : r));
     expect(evaluateWindow(PLAN, fullWindow).status).toBe("void");
@@ -301,9 +301,9 @@ describe("evaluateWindow", () => {
   });
   it("reports the audit mode, the audited count, the plan hash and, where carried, the audit's own time apart from the gate", () => {
     const verdict = evaluateWindow(PLAN, window((t) => t * 50_000));
-    expect(verdict).toMatchObject({ status: "go", audit_mode: "sampled:20", audited_decisions: 3950 * 15, audit_ms: null });
+    expect(verdict).toMatchObject({ status: "go", audit_mode: "sampled:16", audited_decisions: 4938 * 15, audit_ms: null });
     const text = renderVerdict(verdict, PLAN);
-    expect(text).toContain("Audit mode: sampled:20; 59,250 decisions audited");
+    expect(text).toContain("Audit mode: sampled:16; 74,070 decisions audited");
     expect(text).toContain(planHashOf(PLAN));
     expect(text).not.toContain("audit time");
     const full = { ...PLAN, audit_mode: "full" };

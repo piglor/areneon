@@ -108,14 +108,14 @@ describe("runWaveLauncher: the report", () => {
       return Object.fromEntries(report.arm.parameters.filter((p) => p.name.startsWith("audit_")).map((p) => [p.name, p.value]));
     };
     expect(await parameters({ ARENEON_NATIVE_AUDIT: "full" })).toEqual({ audit_checked: 122, audit_ms: 7, audit_stride: 0 });
-    expect(await parameters({ ARENEON_NATIVE_AUDIT: "sampled:20", FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "6", FAKE_AUDIT_MS: "3" })).toEqual({ audit_checked: 6, audit_ms: 3, audit_stride: 20 });
+    expect(await parameters({ ARENEON_NATIVE_AUDIT: "sampled:16", FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "6", FAKE_AUDIT_MS: "3" })).toEqual({ audit_checked: 6, audit_ms: 3, audit_stride: 16 });
   });
 
   it("is void when the summary has no tensor audit, a malformed one, an audit mode other than the setting's, or the setting is off", async () => {
     await voided({ FAKE_NO_AUDIT: "1" }, "tensor audit");
     await voided({ FAKE_AUDIT_CHECKED: "-1" }, "tensor audit");
     await voided({ FAKE_AUDIT_MODE: "sampled" }, "ran in sampled mode, not the full of ARENEON_NATIVE_AUDIT");
-    await voided({ ARENEON_NATIVE_AUDIT: "sampled:20" }, "ran in full mode, not the sampled of ARENEON_NATIVE_AUDIT");
+    await voided({ ARENEON_NATIVE_AUDIT: "sampled:16" }, "ran in full mode, not the sampled of ARENEON_NATIVE_AUDIT");
     await voided({ ARENEON_NATIVE_AUDIT: "off", FAKE_AUDIT_MODE: "off" }, "audited, full or sampled");
   });
 
