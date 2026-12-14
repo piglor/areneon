@@ -506,3 +506,14 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert [(a[3], a[4]) for a in made] == [(True, 2)]
     main(run(config, tmp_path / "r2", 1, "--backend-ledger", str(ledger), "--native-wave"))
     assert [(a[3], a[4]) for a in made][1:] == [(True, None)]
+
+
+def test_a_population_run_cannot_use_a_resident_learner_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--learner-resident-mb", "64")) == EXIT_REFUSED
+    assert "--learner-resident-mb does not apply to a population run" in capsys.readouterr().err

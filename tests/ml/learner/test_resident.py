@@ -1,0 +1,81 @@
+"""The operational resident store (``--learner-resident-mb``, #1689): with a role's decisions held
+on the device and each minibatch gathered there, every gradient, report and weight is the bytes of
+the default ``collate`` path, for every learner option, whole and micro-batched; a budget the
+decisions do not fit keeps the default path."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from areneon_ml.learner.trainer import Learner, LearnerError
+from areneon_ml.model.batch import ResidentQueries
+from areneon_ml.model.network import ROLES
+
+from tests.ml.learner.support import networks, tiny_config
+from tests.ml.learner.test_micro_batch import CASES, CPU, MICRO, run
+
+BIG = 1 << 40
+
+
+@pytest.fixture(autouse=True)
+def deterministic() -> None:
+    torch.use_deterministic_algorithms(True)
+
+
+def same_run(name: str, micro: int | None, tmp_path: Path, budget: int) -> None:
+    case = CASES[name]()
+    plain, report, grads = run(case, micro, tmp_path)
+    kept, report_kept, grads_kept = run(case, micro, tmp_path, budget)
+    assert report == report_kept
+    assert len(grads) == len(grads_kept)
+    for step, step_kept in zip(grads, grads_kept, strict=True):
+        for one, other in zip(step, step_kept, strict=True):
+            assert torch.equal(one, other)
+    for role in ROLES:
+        for (key, one), (_, other) in zip(
+            plain.networks[role].state_dict().items(),
+            kept.networks[role].state_dict().items(),
+            strict=True,
+        ):
+            assert torch.equal(one, other), key
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_resident_gradients_reports_and_weights_are_bit_identical(
+    name: str, tmp_path: Path
+) -> None:
+    same_run(name, None, tmp_path, BIG)
+
+
+@pytest.mark.parametrize("name", ["plain", "anchor-threatened", "uniform-kl-anchor"])
+def test_resident_is_bit_identical_when_micro_batched(name: str, tmp_path: Path) -> None:
+    same_run(name, MICRO, tmp_path, BIG)
+
+
+def test_decisions_that_do_not_fit_keep_the_default_path(tmp_path: Path) -> None:
+    same_run("anchor", None, tmp_path, 1)
+
+
+def test_a_budget_must_be_positive() -> None:
+    with pytest.raises(LearnerError, match="resident budget"):
+        Learner(tiny_config(), networks(tiny_config()), CPU, resident_bytes=0)
+
+
+@pytest.mark.parametrize(("budget", "used"), [(BIG, True), (1, False), (None, False)])
+def test_the_store_is_read_exactly_when_the_decisions_fit(
+    budget: int | None, used: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    original = ResidentQueries.gather
+
+    def spy(self: ResidentQueries, index: Sequence[int]) -> Any:
+        calls.append(len(index))
+        return original(self, index)
+
+    monkeypatch.setattr(ResidentQueries, "gather", spy)
+    run(CASES["plain"](), None, tmp_path, budget)
+    assert bool(calls) is used
