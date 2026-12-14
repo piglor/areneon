@@ -35,6 +35,8 @@ export interface RouteCounts {
   showdown: number;
   /** Games on Showdown by reason, sorted by reason. */
   reasons: { reason: string; count: number }[];
+  /** Games on Showdown by reason and detail (the first unadmitted entity or pair, the foreign actor id; empty for `mode`), sorted by reason then detail. */
+  details: { reason: string; detail: string; count: number }[];
 }
 
 export interface RoutePlanInput {
@@ -90,9 +92,16 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
   }
   const byReason = new Map<string, number>();
   for (const route of routes) if (route.route === "showdown") byReason.set(route.reason, (byReason.get(route.reason) ?? 0) + 1);
+  const byDetail = new Map<string, { reason: string; detail: string; count: number }>();
+  for (const route of routes) {
+    if (route.route !== "showdown") continue;
+    const detail = route.detail ?? "";
+    const key = `${route.reason}\u0000${detail}`;
+    byDetail.set(key, { reason: route.reason, detail, count: (byDetail.get(key)?.count ?? 0) + 1 });
+  }
   const native = routes.filter((r) => r.route === "native").length;
   return {
     routes,
-    counts: { games: routes.length, native, showdown: routes.length - native, reasons: [...byReason].sort(([a], [b]) => (a < b ? -1 : 1)).map(([reason, count]) => ({ reason, count })) },
+    counts: { games: routes.length, native, showdown: routes.length - native, reasons: [...byReason].sort(([a], [b]) => (a < b ? -1 : 1)).map(([reason, count]) => ({ reason, count })), details: [...byDetail].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row) },
   };
 }
