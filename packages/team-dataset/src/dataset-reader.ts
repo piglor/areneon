@@ -26,6 +26,7 @@ import {
   type Engine,
   type EngineData,
   importPaste,
+  type PokemonSet,
   jcs,
   readTeamDatasetManifest,
   recordHash,
@@ -153,6 +154,19 @@ function stratumOf(manifest: TeamDatasetManifest, cell: number): number {
   return group === undefined ? cell : group.stratum;
 }
 
+/**
+ * The team a record's paste gives once the pinned validator has judged and normalised it, kept by the reader for the pool: the pool needs the same
+ * normalisation and must not ask the engine for it a second time (20,000 records are 14 s of validator time). Only the record object `readSplit` judged
+ * is found, under the format the judgement was made for, and it is handed over once (the caller owns and may change it; a second ask is the engine's again).
+ */
+const judged = new WeakMap<TeamRecord, { formatId: string; team: PokemonSet[] }>();
+export function takeJudgedTeam(record: TeamRecord, formatId: string): PokemonSet[] | undefined {
+  const kept = judged.get(record);
+  if (kept === undefined || kept.formatId !== formatId) return undefined;
+  judged.delete(record);
+  return kept.team;
+}
+
 function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDatasetManifest, context: DatasetContext): TeamRecord[] {
   const { engine, format, labelSet } = context;
   const path = join(dir, file);
@@ -181,8 +195,10 @@ function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDa
     const record = value as TeamRecord;
     if (record.origin.split !== split || record.origin.dataset_id !== manifest.dataset_id) bad(`${where}: its origin is ${record.origin.dataset_id}/${record.origin.split}`);
     if (record.origin.index !== n) bad(`${where}: its origin index is ${record.origin.index}`);
-    const verdict = validateTeam(engine, format, importPaste(engine, record.paste));
+    const team = importPaste(engine, record.paste);
+    const verdict = validateTeam(engine, format, team);
     if (!verdict.valid) bad(`${where}: the pinned validator refuses the team: ${verdict.problems[0]}`);
+    judged.set(record, { formatId: format.formatId, team });
     records.push(record);
   };
   eachLine(path, check);
