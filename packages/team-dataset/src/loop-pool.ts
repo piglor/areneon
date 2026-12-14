@@ -30,7 +30,7 @@ import {
   teamHash,
   validateTeam,
 } from "@areneon/showdown-bridge";
-import { datasetHash, drawTrainingTeam, readDataset, trainingPool } from "./dataset-reader.ts";
+import { datasetHash, drawTrainingTeam, readDataset, takeJudgedTeam, trainingPool } from "./dataset-reader.ts";
 import { loadFixtureInputs } from "./fixtures.ts";
 
 /** The loop's dataset pool with what the inspector lists beside it (read-only facts; the pool is the same value). */
@@ -72,11 +72,12 @@ function poolOf(engine: Engine, config: PoolRequest, dataset: ReturnType<typeof 
   for (let index = 0; index < pool.records.length; index++) {
     const record = drawTrainingTeam(pool, index);
     // readDataset already round-tripped the paste, checked both hashes and had the validator accept it.
-    const played = importPaste(engine, record.paste);
-    validateTeam(engine, format, played); // normalises in place
+    // The reader's judgement of this very record, when it kept one; else the engine judges and normalises it here.
+    const played = takeJudgedTeam(record, format.formatId) ?? ((team) => (validateTeam(engine, format, team), team))(importPaste(engine, record.paste));
     if (!played.some((set) => excluded.has(set.ability))) {
-      byHash.set(teamHash(played), played);
-      origin.set(teamHash(played), record);
+      const key = teamHash(played);
+      byHash.set(key, played);
+      origin.set(key, record);
     }
   }
   const hashes = [...byHash.keys()].sort();
