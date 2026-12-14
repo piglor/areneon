@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
+use areneon_loop::engine::{
+    Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start, Tail,
+};
 use areneon_loop::host::run_with_policy;
 use areneon_loop::policy::NullPolicy;
 use areneon_loop::sampler::Player;
@@ -117,15 +119,15 @@ impl<E: Engine> Engine for Timed<E> {
         slot: Slot,
         seat: Player,
         start: usize,
-    ) -> Result<Channel, EngineError> {
+    ) -> Result<Tail, EngineError> {
         let t = Instant::now();
         let out = self.inner.channel_from(slot, seat, start);
         self.note(6, t);
-        if let Ok(channel) = &out {
-            let bytes: usize = channel.lines.iter().map(String::len).sum();
+        if let Ok(tail) = &out {
+            let bytes: usize = tail.lines.iter().map(String::len).sum();
             self.counters
                 .channel_lines
-                .fetch_add(channel.lines.len() as u64, Ordering::Relaxed);
+                .fetch_add(tail.lines.len() as u64, Ordering::Relaxed);
             self.counters
                 .channel_bytes
                 .fetch_add(bytes as u64, Ordering::Relaxed);

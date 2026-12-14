@@ -61,6 +61,16 @@ pub struct Channel {
     pub request_hashes: Vec<String>,
 }
 
+/// A seat's stream from a line on, with the stream's whole length so a reader can tell a stream that shrank (or an
+/// engine that ignored the start) from one with nothing new.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tail {
+    /// The lines from the asked line on.
+    pub lines: Vec<String>,
+    /// The number of lines of the whole stream.
+    pub total: usize,
+}
+
 /// A game to start in a slot.
 #[derive(Clone, Copy, Debug)]
 pub struct Start<'a> {
@@ -112,9 +122,9 @@ pub trait Engine: Send + 'static {
     /// The slot holds no game.
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError>;
 
-    /// The seat's stream from line `start` on: `channel(slot, seat)` without its first `start` lines (empty past the
-    /// end), so a reader that has taken `start` lines reads each line once. The request hashes are as `channel` gives
-    /// them. The default cuts the whole stream; an engine that can read a tail overrides it.
+    /// The seat's stream from line `start` on, with the stream's length: `channel(slot, seat)` without its first `start`
+    /// lines, so a reader that has taken `start` lines reads each line once. The default cuts the whole stream; an
+    /// engine that can read a tail overrides it, and must report the whole length (`start + lines.len() == total`).
     ///
     /// # Errors
     /// The slot holds no game.
@@ -123,10 +133,13 @@ pub trait Engine: Send + 'static {
         slot: Slot,
         seat: Player,
         start: usize,
-    ) -> Result<Channel, EngineError> {
+    ) -> Result<Tail, EngineError> {
         let mut channel = self.channel(slot, seat)?;
-        let cut = start.min(channel.lines.len());
-        channel.lines.drain(..cut);
-        Ok(channel)
+        let total = channel.lines.len();
+        channel.lines.drain(..start.min(total));
+        Ok(Tail {
+            lines: channel.lines,
+            total,
+        })
     }
 }

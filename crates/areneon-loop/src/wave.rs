@@ -30,7 +30,7 @@ use areneon_observe_core::encoder::Candidate as EncCandidate;
 
 use crate::damage_seat::{self, DamageAwareError, GameReport, GameSeat, SeatOpen};
 use crate::encode::{EncodeError, RowArena, RowEncoder, RowOut, RowRef, SeatRows};
-use crate::engine::{Candidate, Channel, Engine, EngineError, Picked, Request, Role, Slot, Start};
+use crate::engine::{Candidate, Engine, EngineError, Picked, Request, Role, Slot, Start, Tail};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
@@ -324,7 +324,7 @@ struct SeatJob<'a> {
     request: &'a Request,
     /// `None` when the seat has no reader (and then no channel was asked for).
     reader: Option<&'a mut SeatRows>,
-    channel: Option<Result<Channel, EngineError>>,
+    channel: Option<Result<Tail, EngineError>>,
     out: RowOut<'a>,
     ordinal: usize,
     offset: usize,
@@ -365,6 +365,10 @@ fn encode_seat(
         return Err(EncodeError::Request("a policy seat has no rows to fill").into());
     };
     let channel = channel?;
+    // Fail closed on a stream that shrank or a tail that is not the stream's end: the tail starts at the reader's cursor.
+    if channel.total < reader.fed() || reader.fed() + channel.lines.len() != channel.total {
+        return Err(EncodeError::Reader("the channel is shorter than it was".into()).into());
+    }
     // The channel is the tail the reader has not taken (`build_rows` asked from `fed`): it ends in the seat's request, or
     // is empty and the reader's last line is that request.
     let ends_in_request = channel

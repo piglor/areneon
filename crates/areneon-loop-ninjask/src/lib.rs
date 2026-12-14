@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use areneon_loop::engine::{
-    Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+    Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
 use areneon_loop::sampler::Player;
 use ninjask::Dex;
@@ -188,6 +188,158 @@ impl Engine for NinjaskEngine {
         slot: Slot,
         seat: Player,
         start: usize,
+    ) -> Result<Tail, EngineError> {
+        if !self.channels {
+            return Ok(Tail::default());
+        }
+        self.tail(slot, seat, start)
+    }
+}
+
+impl NinjaskEngine {
+    /// `slots` empty slots. `channels` keeps each battle's streams (slower; the record's channels).
+    ///
+    /// # Errors
+    /// The format export cannot keep channels.
+    pub fn new(
+        dex: Arc<Dex>,
+        pool: Arc<Vec<String>>,
+        slots: usize,
+        channels: bool,
+    ) -> Result<Self, EngineError> {
+        let options = BatchOptions {
+            names: SEAT_NAMES.map(String::from),
+            channels,
+            ..BatchOptions::default()
+        };
+        let mut batch = Batch::with_options(dex, slots, options).map_err(err)?;
+        batch.turn_limit = MAX_TURNS;
+        Ok(Self {
+            batch,
+            pool,
+            seen: vec![[0, 0]; slots],
+            counted: vec![[0, 0]; slots],
+            channels,
+        })
+    }
+}
+
+impl Engine for NinjaskEngine {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        let pool = &self.pool;
+        let team = |i: usize| {
+            pool.get(i)
+                .map(String::as_str)
+                .ok_or_else(|| err("team index outside the pool"))
+        };
+        let mut list = Vec::with_capacity(starts.len());
+        for start in starts {
+            let [a, b] = start.entry.team_indices;
+            list.push((
+                start.slot,
+                [team(a)?, team(b)?],
+                Seed::Showdown(start.entry.seed.clone()),
+            ));
+        }
+        self.batch.reset_many_seeded(&list).map_err(err)?;
+        for start in starts {
+            self.seen[start.slot] = [0, 0];
+            self.counted[start.slot] = [0, 0];
+        }
+        Ok(())
+    }
+
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.batch
+            .pending()
+            .into_iter()
+            .map(|(slot, side)| (slot, Player::BOTH[side]))
+            .collect()
+    }
+
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        let batch = &self.batch;
+        let lists: Vec<Result<Vec<Candidate>, EngineError>> = if self.channels {
+            return self.requests_serial(which);
+        } else {
+            which
+                .par_iter()
+                .map(|(slot, seat)| {
+                    let battle = batch
+                        .battle(*slot)
+                        .ok_or_else(|| err("no battle in the slot"))?;
+                    let list = battle
+                        .candidates(seat.index())
+                        .map_err(|e| err(e.to_string()))?;
+                    Ok(list
+                        .into_iter()
+                        .map(|c| Candidate {
+                            choice: c.choice,
+                            pending: c.pending,
+                        })
+                        .collect())
+                })
+                .collect()
+        };
+        let mut out = Vec::with_capacity(which.len());
+        for ((slot, seat), list) in which.iter().zip(lists) {
+            let candidates = list?;
+            let seq = &mut self.seen[*slot][seat.index()];
+            *seq += 1;
+            out.push(Request {
+                role: role_of(&candidates),
+                request_seq: *seq,
+                candidates,
+            });
+        }
+        Ok(out)
+    }
+
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        let list: Vec<(usize, usize, usize)> = picks
+            .iter()
+            .map(|(slot, seat, i)| (*slot, seat.index(), *i))
+            .collect();
+        let answers = self.batch.choose_candidates(&list).map_err(err)?;
+        answers
+            .into_iter()
+            .map(|(how, _ended)| match how {
+                Chosen::Accepted => Ok(Picked { refused: None }),
+                Chosen::Refused => Ok(Picked {
+                    refused: Some(UNAVAILABLE.to_owned()),
+                }),
+                Chosen::Invalid => Err(err("the engine refused a candidate as invalid")),
+            })
+            .collect()
+    }
+
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        let battle = self.batch.battle(slot)?;
+        if !self.batch.done(slot) {
+            return None;
+        }
+        Some(Outcome {
+            winner: battle.winner.map(|s| Player::BOTH[s]),
+            turns: battle.turn,
+        })
+    }
+
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        if !self.channels {
+            return Ok(Channel::default());
+        }
+        let lines = self.batch.channel(slot, seat.index(), 0).map_err(err)?;
+        Ok(Channel {
+            lines,
+            request_hashes: Vec::new(),
+        })
+    }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
     ) -> Result<Channel, EngineError> {
         if !self.channels {
             return Ok(Channel::default());
@@ -201,6 +353,20 @@ impl Engine for NinjaskEngine {
 }
 
 impl NinjaskEngine {
+    /// The seat's stream from line `start` on, checked against the stream's own length: a start past the end, or a
+    /// read that is not the stream's end, is an error (the numbering and the readers' cursors rest on it).
+    fn tail(&self, slot: Slot, seat: Player, start: usize) -> Result<Tail, EngineError> {
+        let total = self.batch.channel_len(slot, seat.index()).map_err(err)?;
+        if start > total {
+            return Err(err("the channel is shorter than the line asked for"));
+        }
+        let lines = self.batch.channel(slot, seat.index(), start).map_err(err)?;
+        if start + lines.len() != total {
+            return Err(err("the channel read is not the stream's end"));
+        }
+        Ok(Tail { lines, total })
+    }
+
     /// With channels the candidates are the channel's own (cached with the request), reached serially.
     fn requests_serial(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
         let mut out = Vec::with_capacity(which.len());
@@ -217,12 +383,9 @@ impl NinjaskEngine {
                 .collect();
             // The channel's numbering, wait requests included: a seat that waited for the other's forced switch
             // was sent a request the loop never showed it. Only the lines past those counted are read.
-            let counted = &mut self.counted[*slot][seat.index()];
-            let lines = self
-                .batch
-                .channel(*slot, seat.index(), *counted)
-                .map_err(err)?;
-            *counted += lines.len();
+            let tail = self.tail(*slot, *seat, self.counted[*slot][seat.index()])?;
+            self.counted[*slot][seat.index()] = tail.total;
+            let lines = tail.lines;
             let new = lines.iter().filter(|l| is_request_line(l)).count();
             let seen = &mut self.seen[*slot][seat.index()];
             let seq = u32::try_from(new)

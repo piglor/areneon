@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use areneon_loop::encode::{EncodeError, RowEncoder};
 use areneon_loop::engine::{
-    Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+    Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
 use areneon_loop::fake::FakeEngine;
 use areneon_loop::host::{Host, HostError, RowInfo, run_with_policy};
@@ -693,18 +693,19 @@ impl Engine for Reading {
         slot: Slot,
         seat: Player,
         start: usize,
-    ) -> Result<Channel, EngineError> {
-        let channel = self.inner.channel_from(slot, seat, start)?;
+    ) -> Result<Tail, EngineError> {
+        let tail = self.inner.channel_from(slot, seat, start)?;
         self.tail_lines
-            .fetch_add(channel.lines.len(), Ordering::Relaxed);
-        Ok(channel)
+            .fetch_add(tail.lines.len(), Ordering::Relaxed);
+        Ok(tail)
     }
 }
 
-#[test]
-fn each_line_of_a_channel_is_read_once_for_the_rows_and_the_digests_do_not_move() {
-    let games = Arc::new(recorded(3));
-    let cfg = config(Arc::new(row_encoder(&games)));
+/// Plays `games` over `slots` slots on the counting engine: the digests are those of each game's own channel, every
+/// line of a seat's channel up to its last decision request is read once for the rows, and a game's end reads each
+/// seat's channel whole.
+fn reads_once(games: &Arc<Vec<Recorded>>, slots: usize) {
+    let cfg = config(Arc::new(row_encoder(games)));
     let wants: Vec<[Vec<String>; 2]> = games
         .iter()
         .map(|game| [expected(game, Player::P1), expected(game, Player::P2)])
@@ -712,21 +713,26 @@ fn each_line_of_a_channel_is_read_once_for_the_rows_and_the_digests_do_not_move(
     let tail_lines = Arc::new(AtomicUsize::new(0));
     let whole_reads = Arc::new(AtomicUsize::new(0));
     let (made, tail, whole) = (games.clone(), tail_lines.clone(), whole_reads.clone());
-    let mut h = Host::new(pool(), &cfg, (0..3).map(entry).collect(), 3, move |n| {
-        Reading {
+    let plan = u32::try_from(games.len()).unwrap();
+    let mut h = Host::new(
+        pool(),
+        &cfg,
+        (0..plan).map(entry).collect(),
+        slots,
+        move |n| Reading {
             inner: Script::new(&made, n),
             tail_lines: tail.clone(),
             whole_reads: whole.clone(),
-        }
-    })
+        },
+    )
     .unwrap();
     let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    assert_eq!(records.len(), games.len());
     for (record, wanted) in records.iter().zip(&wants) {
         for seat in Player::BOTH {
             assert_eq!(&recorded_digests(record, seat), &wanted[seat.index()]);
         }
     }
-    // The rows read, per seat, the lines up to its last decision request once; the game's end reads each seat's channel whole.
     let up_to_last_request: usize = games
         .iter()
         .flat_map(|g| g.lines.iter())
@@ -740,4 +746,92 @@ fn each_line_of_a_channel_is_read_once_for_the_rows_and_the_digests_do_not_move(
         .sum();
     assert_eq!(tail_lines.load(Ordering::Relaxed), up_to_last_request);
     assert_eq!(whole_reads.load(Ordering::Relaxed), 2 * games.len());
+}
+
+#[test]
+fn each_line_of_a_channel_is_read_once_for_the_rows_and_the_digests_do_not_move() {
+    reads_once(&Arc::new(recorded(3)), 3);
+}
+
+/// A request line that asks nothing: the seat waits for the other's forced switch.
+fn has_wait(game: &Recorded) -> bool {
+    game.lines
+        .iter()
+        .flatten()
+        .any(|l| l.starts_with("|request|") && decision_kind(l).is_none())
+}
+
+#[test]
+fn slots_are_reused_and_a_forced_switch_wait_is_read_once_too() {
+    let all = recorded(8);
+    assert!(
+        all.iter().any(has_wait),
+        "the corpora hold a seat that waited, or the check proves nothing"
+    );
+    // Waiting games first, more games than slots: each slot plays several games, its readers start over each time.
+    let mut games: Vec<Recorded> = all.iter().filter(|g| has_wait(g)).cloned().collect();
+    games.extend(all.iter().filter(|g| !has_wait(g)).cloned());
+    let games = Arc::new(games);
+    for slots in [1, 2] {
+        reads_once(&games, slots);
+    }
+}
+
+/// An engine whose channel is shorter than what the reader has taken: it returns nothing new and a shorter total.
+struct Shrinking(Script);
+
+impl Engine for Shrinking {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.0.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.0.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        self.0.requests(which)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.0.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.0.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.0.channel(slot, seat)
+    }
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Tail, EngineError> {
+        let tail = self.0.channel_from(slot, seat, start)?;
+        Ok(if start > 0 {
+            Tail {
+                lines: Vec::new(),
+                total: start - 1,
+            }
+        } else {
+            tail
+        })
+    }
+}
+
+#[test]
+fn a_channel_that_shrank_fails_the_attempt_instead_of_reading_as_nothing_new() {
+    let games = Arc::new(recorded(1));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let made = games.clone();
+    let mut h = Host::new(pool(), &cfg, vec![entry(0)], 1, move |n| {
+        Shrinking(Script::new(&made, n))
+    })
+    .unwrap();
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            HostError::Attempt(AttemptError::Rows(EncodeError::Reader(_)))
+        ),
+        "{error:?}"
+    );
 }
