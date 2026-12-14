@@ -165,7 +165,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
         : fail("module build", `the native module is of fork commit ${build.fork_commit.slice(0, 8)}${build.fork_clean ? "" : " (not clean)"}, not the pinned ${ninjask.slice(0, 8)}`),
   );
 
-  checks.push(facts.wave_extension ? pass("wave extension", "the wave host's Python extension is built") : fail("wave extension", "the wave host's Python extension is not built (make native-loop-py, on the owner's machine)"));
+  checks.push(facts.wave_extension ? pass("wave extension", "the wave host's Python extension is built") : fail("wave extension", "the wave host's Python extension is not built (scripts/fetch-native-module.sh installs it at .tmp/loop-py from the CI-built artifact)"));
   checks.push(
     facts.battle_form === null
       ? fail("battle ledger", "the battle routing form is missing")

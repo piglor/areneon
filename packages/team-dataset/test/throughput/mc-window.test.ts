@@ -13,7 +13,7 @@ const PLAN = readWindowPlan(PLAN_TEXT);
 describe("the committed window plan", () => {
   it("is the ADR-031 floor and target, 3 repeats of at least 2,000 games, and every M-C slice", () => {
     expect(PLAN).toMatchObject({ floor_permille: 10_000, target_permille: 20_000, repeats: 3, min_games: 2000, max_game_processes: 6, min_free_ram_gib: 3, game_processes: [4, 6] });
-    expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-5", "MC-9", "MC-10", "MC-11", "MC-12", "MC-DA"]));
+    expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-9", "MC-10", "MC-11", "MC-12", "MC-GATES", "MC-DA"]));
   });
   it("is closed: a missing or extra field, a bad number, a floor above the target, another format are refused", () => {
     const edit = (change: (plan: Record<string, unknown>) => void): string => {
