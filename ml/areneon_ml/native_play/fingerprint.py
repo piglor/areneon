@@ -40,6 +40,11 @@ FIELDS = (
     "r_inv",
 )
 R_INV_FIELDS = ("result", "queries", "report_sha256")
+#: ADR-034 §3: present only when the policy is served by the inference service, and then all four
+#: (the reader accepts the set as a whole). In-process files hold none, byte for byte as before.
+SERVICE_FIELDS = ("transport", "workers", "gpus", "host_register")
+TRANSPORT_SERVICE = "service"
+HOST_REGISTER_MODES = ("zero_copy", "copy")
 
 
 def _package_version(*names: str) -> str | None:
@@ -75,6 +80,30 @@ def r_inv_entry(passed: bool, queries: int, report_sha256: str) -> dict[str, Any
         "queries": queries,
         "report_sha256": report_sha256,
     }
+
+
+def service_entry(workers: int, gpus: int, host_register: str) -> dict[str, Any]:
+    """The four service-mode fields (ADR-034 §3); the arguments are checked, never defaulted."""
+    for name, value in (("workers", workers), ("gpus", gpus)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    if host_register not in HOST_REGISTER_MODES:
+        raise ValueError(f"host_register must be one of {list(HOST_REGISTER_MODES)}")
+    return {
+        "transport": TRANSPORT_SERVICE,
+        "workers": workers,
+        "gpus": gpus,
+        "host_register": host_register,
+    }
+
+
+def with_service(document: Mapping[str, Any], service: Mapping[str, Any]) -> dict[str, Any]:
+    """``document`` (an in-process fingerprint) with the service fields added, as a whole."""
+    if set(service) != set(SERVICE_FIELDS):
+        raise ValueError(f"service must hold exactly {list(SERVICE_FIELDS)}")
+    if set(document) & set(SERVICE_FIELDS):
+        raise ValueError("the fingerprint already holds service fields")
+    return {**document, **service}
 
 
 def fingerprint(graph_config_hash: str, r_inv: Mapping[str, Any]) -> dict[str, Any]:
@@ -119,8 +148,14 @@ def write_fingerprint(directory: os.PathLike[str] | str, document: Mapping[str, 
 def read_fingerprint(path: os.PathLike[str] | str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as handle:
         document: dict[str, Any] = json.load(handle)
-    if set(document) != set(FIELDS) or set(document["r_inv"]) != set(R_INV_FIELDS):
+    keys = set(document)
+    whole = keys in (set(FIELDS), set(FIELDS) | set(SERVICE_FIELDS))
+    if not whole or set(document["r_inv"]) != set(R_INV_FIELDS):
         raise ValueError("inference-env.json does not hold exactly the fingerprint fields")
+    if keys & set(SERVICE_FIELDS):
+        service_entry(document["workers"], document["gpus"], document["host_register"])
+        if document["transport"] != TRANSPORT_SERVICE:
+            raise ValueError("inference-env.json names an unknown transport")
     return document
 
 

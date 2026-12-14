@@ -440,6 +440,12 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
     assert code == 0
     document = fp.read_fingerprint(tmp_path / "env" / fp.FINGERPRINT_FILE)
     assert document["r_inv"]["result"] == "passed"
+    assert {k: document[k] for k in fp.SERVICE_FIELDS} == {
+        "transport": "service",
+        "workers": 1,
+        "gpus": 1,
+        "host_register": "copy",
+    }
     assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
     json.dumps(document)
 

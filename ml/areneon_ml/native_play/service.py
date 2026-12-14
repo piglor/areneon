@@ -87,6 +87,7 @@ class InferenceService:
         temperature_ppm: int = FULL_TEMPERATURE_PPM,
         timeout: float = 30.0,
         mix_workers: bool = True,
+        gpus: int = 1,
     ) -> None:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
@@ -115,6 +116,10 @@ class InferenceService:
         )
         self.run_id = run_id
         self.mix_workers = mix_workers
+        self.gpus = gpus
+        # the service copies each section into its own buffers; zero-copy (cudaHostRegister of the
+        # mappings, gate G-0') is recorded here only when the service really issues H2D from them
+        self.host_register = "copy"
         self.rings: list[ServiceRing] = []
         self.processes: list[subprocess.Popen[bytes]] = []
         try:
@@ -136,8 +141,11 @@ class InferenceService:
         from areneon_ml.native_play import wave_host  # noqa: PLC0415 (a heavy module, lazily)
 
         driver = NativeDriver(self.inference, _NoSource(), require_environment=False)
-        document: dict[str, Any] = wave_host.ensure_environment(
+        found = wave_host.ensure_environment(
             driver, self.inference, self.networks, self.game, args, ports, evidence
+        )
+        document = fp.with_service(
+            found, fp.service_entry(len(self.rings), self.gpus, self.host_register)
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
         return document
