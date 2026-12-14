@@ -26,9 +26,11 @@ line last, so a stream without ``done`` is never a complete wave."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import itertools
 import json
+import os
 import re
 import sys
 import tempfile
@@ -41,15 +43,22 @@ from typing import Any, TextIO
 import torch
 from areneon_contracts.contracts import jcs
 
-from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout
+from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
 from areneon_ml.native_play import rust_host, setup
+from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.arena import ArenaQuerySource
-from areneon_ml.native_play.buckets import Bucket
-from areneon_ml.native_play.host import DriverError, HostPort, NativeDriver, QuerySource
+from areneon_ml.native_play.buckets import DEFAULT_ROWS, Bucket
+from areneon_ml.native_play.host import (
+    NO_REPORT,
+    DriverError,
+    HostPort,
+    NativeDriver,
+    QuerySource,
+)
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.rust_host import PlanRow, RustHostPort
 
@@ -439,11 +448,18 @@ def write_environment(path: str, document: Mapping[str, Any]) -> None:
 
 @dataclass(frozen=True)
 class Ports:
-    """The three seams of the process: where the networks come from, the R-inv pool and the host."""
+    """The seams of the process: where the networks come from, the R-inv pool and the host.
+
+    ``pool_identity`` names the pool without encoding it (a hash of everything the pool is made
+    from); without it the R-inv result cache is not used.
+    """
 
     networks_of: Callable[[argparse.Namespace], tuple[dict[str, PolicyNetwork], GameData]]
     pool_of: Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
     make_port: PortFactory
+    pool_identity: (
+        Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], str] | None
+    ) = None
 
 
 def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
@@ -469,7 +485,55 @@ def rinv_pool(
     return pool
 
 
-DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port)
+def rinv_pool_identity(
+    args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
+) -> str:
+    """What ``rinv_pool`` is made from, hashed: the views, the seed and each role's encoder.
+
+    The pool is a pure function of these (and of the encoder's code, which the cache key's code
+    digest covers), so equal identities mean equal pools.
+    """
+    views = corpus.sample_views() + corpus.corpus_views(args.rinv_views)
+    # an identity, not a hashed record: plain sorted-key JSON is enough (and faster than JCS)
+    document = json.dumps(
+        {
+            "views": views,
+            "seed": args.seed,
+            "encoders": {
+                role: encoder_version(game, nets[role].config.encoder) for role in sorted(nets)
+            },
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(document.encode()).hexdigest()
+
+
+DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity)
+
+
+AUTO_ROWS = "auto"
+SEATS_PER_GAME = len(SEATS)
+
+
+def rows_argument(text: str) -> int | str:
+    """``--rows``: a positive number of rows, or ``auto``."""
+    if text == AUTO_ROWS:
+        return text
+    try:
+        rows = int(text)
+    except ValueError:
+        rows = 0
+    if rows < 1:
+        raise argparse.ArgumentTypeError(f"rows is a positive whole number or {AUTO_ROWS}")
+    return rows
+
+
+def auto_rows(slots: int) -> int:
+    """Rows that fit the wave: a half-wave parks at most one row per (slot, seat) (the driver
+    refuses two for one), so no forward holds more than ``2 * slots`` queries; capped at the
+    default row count (a longer group is cut into replays by the driver anyway)."""
+    return min(DEFAULT_ROWS, SEATS_PER_GAME * slots)
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -482,7 +546,14 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--seeded-config", help="an untrained pair of this run config (tests)")
     parser.add_argument("--engine-data")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    parser.add_argument("--rows", type=int, default=None)
+    parser.add_argument(
+        "--rows",
+        type=rows_argument,
+        default=None,
+        help="rows of every bucket (default: 512, 128 for the widest); 'auto' sizes them to the "
+        "wave: two rows per game slot, the most one half-wave parks for one network. The row "
+        "counts are part of the inference identity, so a run keeps one setting throughout",
+    )
     parser.add_argument("--slots", type=int, default=DEFAULT_SLOTS)
     parser.add_argument(
         "--damage-aware-config",
@@ -492,6 +563,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--rinv-checks", type=int, default=2_000)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument(
+        "--rinv-cache",
+        default=os.environ.get(cache.CACHE_ENV),
+        help="a directory of passed R-inv results shared by host processes (a result is adopted "
+        f"only under its exact key); default ${cache.CACHE_ENV}, none without it",
+    )
     return parser.parse_args(list(argv))
 
 
@@ -504,11 +581,12 @@ def play(
     seat, empty when the plan seats none.
     """
     nets, game = ports.networks_of(args)
+    slots = slots_for(len(request.entries), args.slots)
     inference = _TimedInference(
         nets,
         setup.fillers(nets, game),
         torch.device(args.device),
-        rows=args.rows,
+        rows=auto_rows(slots) if args.rows == AUTO_ROWS else args.rows,
         temperature_ppm=request.sampling.temperature_ppm,
     )
     encoder = nets["battle"].config.encoder
@@ -518,7 +596,7 @@ def play(
         dex=Path(args.dex),
         root=Path(args.root),
         regime=args.regime,
-        slots=slots_for(len(request.entries), args.slots),
+        slots=slots,
         buckets=inference.buckets,
         encoder_config=encoder.as_dict(),
         layout=Encoder(game, encoder).layout,
@@ -535,9 +613,7 @@ def play(
         made.append(port)
         return port
 
-    with tempfile.TemporaryDirectory() as scratch:
-        pool = ports.pool_of(args, nets, game)
-        environment = driver.ensure_environment(Path(scratch), pool, args.rinv_checks, args.seed)
+    environment = ensure_environment(driver, inference, nets, game, args, ports)
     write_environment(request.inference_env_path, environment)
     result = driver.run_attempt(make_host)
     records = checked_records(request, result.records)
@@ -550,6 +626,45 @@ def play(
         reports = list(reader())
     stats = {**counters, "policy_rows": result.rows, "replays": result.replays}
     return records, stats, stages, reports
+
+
+def ensure_environment(  # noqa: PLR0913, PLR0917
+    driver: NativeDriver,
+    inference: BucketedInference,
+    nets: dict[str, PolicyNetwork],
+    game: GameData,
+    args: argparse.Namespace,
+    ports: Ports,
+) -> dict[str, Any]:
+    """R-inv and the fingerprint, from the result cache when its exact key is there.
+
+    With ``--rinv-cache`` and a pool identity, the key covers every input of the measurement
+    (``startup_cache.rinv_key``). A hit adopts the passed entry a process stored under that key and
+    neither encodes the pool nor measures; a miss does both and stores the passed entry. A failed
+    R-inv raises and stores nothing.
+    """
+    store = None
+    key = None
+    if args.rinv_cache and ports.pool_identity is not None:
+        store = cache.RinvCache(Path(args.rinv_cache))
+        base = fp.fingerprint(inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT))
+        key = cache.rinv_key(
+            base=base,
+            networks=nets,
+            fillers=setup.fillers(nets, game),
+            pool_identity=ports.pool_identity(args, nets, game),
+            checks=args.rinv_checks,
+            seed=args.seed,
+        )
+    hit = store.lookup(key) if store is not None and key is not None else None
+    with tempfile.TemporaryDirectory() as scratch:
+        pool = [] if hit is not None else ports.pool_of(args, nets, game)
+        environment = driver.ensure_environment(
+            Path(scratch), pool, args.rinv_checks, args.seed, cached=hit
+        )
+    if store is not None and key is not None and hit is None:
+        store.store(key, environment["r_inv"])
+    return environment
 
 
 def damage_aware_config(request: WaveRequest, args: argparse.Namespace) -> str | None:
