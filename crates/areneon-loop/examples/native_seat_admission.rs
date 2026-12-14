@@ -82,6 +82,8 @@ struct Totals {
     differing_keys: Vec<String>,
     native: u64,
     unadmitted: u64,
+    /// `unadmitted` by reason (a diagnostic on stderr; the record does not hold it).
+    unadmitted_by: BTreeMap<String, u64>,
     routed_abstained: BTreeMap<String, u64>,
     sampled: u64,
     equal: u64,
@@ -183,6 +185,9 @@ fn run() -> Result<ExitCode, String> {
             let counts = routed.get().counts().clone();
             totals.native += counts.native;
             totals.unadmitted += counts.unadmitted;
+            for (reason, n) in counts.unadmitted_by {
+                *totals.unadmitted_by.entry(reason).or_default() += n;
+            }
             for (entity, n) in counts.abstained {
                 *totals.routed_abstained.entry(entity).or_default() += n;
             }
@@ -210,6 +215,20 @@ fn run() -> Result<ExitCode, String> {
             totals.differences(),
             started.elapsed().as_secs_f64()
         );
+    }
+    // the pinned probe's share of the seat's queries, by the ledger's reason (the entity or pair it lacks; `mega` is a declared
+    // Mega Evolution): the top 25, with the decisions they were asked over
+    let mut why: Vec<(&String, &u64)> = totals.unadmitted_by.iter().collect();
+    why.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    eprintln!(
+        "pinned queries: {} not admitted ({:.2} per decision) of {} decisions, {} answered natively",
+        totals.unadmitted,
+        totals.unadmitted as f64 / totals.decisions.max(1) as f64,
+        totals.decisions,
+        totals.native
+    );
+    for (reason, n) in why.into_iter().take(25) {
+        eprintln!("  unadmitted {n:>9} {reason}");
     }
     let differences = totals.differences();
     let attempted: u64 = totals.native + totals.routed_abstained.values().sum::<u64>();

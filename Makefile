@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-loop-py native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -88,10 +88,18 @@ native-loop-py-check:
 	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --manifest-path $(LOOP_PY_MANIFEST)
 
 native-loop-py:
-	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --features python
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --lib --features python
 	rm -rf $(LOOP_PY_OUT)/python
 	mkdir -p $(LOOP_PY_OUT)/python
 	cp $(LOOP_PY_OUT)/target/release/libareneon_loop_py.so $(LOOP_PY_OUT)/python/areneon_loop_py.abi3.so
+
+# The Python-free game worker (ADR-034 section 1, `areneon-wave-worker` of the same crate): no PyO3, a plain binary at
+# .tmp/loop-py/bin/areneon-wave-worker. `native-loop-py` builds `--lib` so the extension never links into it.
+native-loop-worker:
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --bin areneon-wave-worker
+	rm -rf $(LOOP_PY_OUT)/bin
+	mkdir -p $(LOOP_PY_OUT)/bin
+	cp $(LOOP_PY_OUT)/target/release/areneon-wave-worker $(LOOP_PY_OUT)/bin/areneon-wave-worker
 
 # Two synthetic teams of the committed fixtures, packed by the pinned Showdown's own `Teams.pack` (`teams.txt`) and as its
 # set JSON (`team-sets.json`, the encoder's input) (`make showdown` first).
