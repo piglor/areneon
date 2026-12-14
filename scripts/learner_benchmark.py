@@ -29,7 +29,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -44,6 +43,7 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 
+from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import POLICY, make_stream
 from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
 
@@ -70,15 +70,8 @@ def head_commit(root: Path = ROOT) -> str:
 
 
 def runtime_requirements(root: Path = ROOT) -> list[str]:
-    """The pinned third-party requirements of the learner, read from the repo's own manifests.
-
-    torch is left out on purpose: Colab brings the CUDA build that matches its driver.
-    """
-    found: list[str] = []
-    for manifest in ("ml/pyproject.toml", "packages/schema/python/pyproject.toml"):
-        project = tomllib.loads((root / manifest).read_text())["project"]
-        found += [d for d in project["dependencies"] if not d.startswith(("torch", "areneon-"))]
-    return sorted(found)
+    """The pinned third-party requirements of the learner (stdlib-only reader, see its module)."""
+    return requirements.runtime_requirements(root)
 
 
 # ---------------------------------------------------------------- synthetic data

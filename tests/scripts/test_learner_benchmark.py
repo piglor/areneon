@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +16,7 @@ from areneon_ml.model.batch import collate
 from areneon_ml.model.gamedata import GameData
 
 from scripts import learner_benchmark as lb
+from scripts import learner_benchmark_requirements as requirements
 from tests.ml.model.support import FORMAT_DIR
 
 
@@ -211,3 +216,68 @@ def test_the_environment_names_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _d: Props())
     facts = lb.environment(torch.device("cuda"), "e" * 40)
     assert (facts["gpu_name"], facts["gpu_memory_bytes"]) == ("A GPU", 1234)
+
+
+NOTEBOOK = lb.ROOT / "notebooks" / "learner-benchmark.ipynb"
+REQUIREMENTS = lb.ROOT / "scripts" / "learner_benchmark_requirements.py"
+
+
+def test_the_requirements_reader_imports_nothing_outside_the_standard_library() -> None:
+    probe = (
+        "import importlib.util, sys\n"
+        f"spec = importlib.util.spec_from_file_location('req', {str(REQUIREMENTS)!r})\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['req'] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "found = module.runtime_requirements()\n"
+        "foreign = sorted(n for n in sys.modules if n.split('.')[0] not in sys.stdlib_module_names"
+        " and n not in ('req', '__main__') and not n.startswith('_'))\n"
+        "assert found and not foreign, foreign\n"
+    )
+    # -I -S: no site-packages and no user paths, so a third-party import would fail outright.
+    run = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", probe], check=False, capture_output=True, text=True
+    )
+    assert run.returncode == 0, run.stderr
+    assert lb.runtime_requirements() == requirements.runtime_requirements()
+
+
+def _notebook_imports() -> list[tuple[int, int, str]]:
+    """(cell, line, module) of every import in the notebook's code cells, in run order."""
+    out: list[tuple[int, int, str]] = []
+    for index, cell in enumerate(json.loads(NOTEBOOK.read_text())["cells"]):
+        if cell["cell_type"] != "code":
+            continue
+        for node in ast.walk(ast.parse("".join(cell["source"]))):
+            if isinstance(node, ast.Import):
+                out += [(index, node.lineno, a.name) for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                out += [(index, node.lineno, f"{node.module}.{a.name}") for a in node.names]
+    return sorted(out)
+
+
+def test_the_notebook_imports_the_project_only_after_the_install() -> None:
+    cells = json.loads(NOTEBOOK.read_text())["cells"]
+    installs = [
+        (i, n)
+        for i, c in enumerate(cells)
+        if c["cell_type"] == "code"
+        for n, line in enumerate("".join(c["source"]).splitlines(), 1)
+        if '"pip", "install"' in line
+    ]
+    assert len(installs) == 1
+    install = installs[0]
+    project = ("areneon", "scripts", "tests", "ml")
+    for cell, line, module in _notebook_imports():
+        if not module.startswith(project) or module.startswith(
+            "scripts.learner_benchmark_requirements"
+        ):
+            continue
+        assert (cell, line) > install, f"{module} is imported before the pip install"
+    # the heavy module is imported, so the check above is not vacuous
+    assert any(m.startswith("scripts.learner_benchmark") for _, _, m in _notebook_imports())
+
+
+def test_the_notebook_pins_a_full_commit() -> None:
+    first = json.loads(NOTEBOOK.read_text())["cells"][0]["source"]
+    assert re.search(r'COMMIT = "[0-9a-f]{40}"', "".join(first))
