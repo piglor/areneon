@@ -1306,7 +1306,8 @@ mod tests {
         )
         .unwrap();
         let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);
-        let mut reasons: std::collections::BTreeMap<String, u64> = Default::default();
+        let mut reasons: std::collections::BTreeMap<String, u64> =
+            std::collections::BTreeMap::new();
         for key in games["probe"].as_object().unwrap().keys() {
             let hash = Sha256::digest(key.as_bytes())
                 .iter()

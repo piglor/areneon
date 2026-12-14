@@ -459,11 +459,14 @@ impl Transport for LazyLine {
     }
 }
 
-/// The bytes the answers of a [`SharedTransport`] may hold in all (keys and outcomes); past it nothing more is remembered, which
-/// changes no answer, only whether one is asked again.
+/// The bytes the answers of a [`SharedTransport`] may be charged in all; past it nothing more is remembered, which changes no
+/// answer, only whether one is asked again. The cap is approximate: an entry is charged [`MEMO_OVERHEAD`] times its key and its
+/// serialised answer, an estimate of the map's and the value tree's own memory, not a measurement.
 pub const SHARED_MEMO_BUDGET: usize = 256 << 20;
 
-/// What a [`SharedTransport`]'s memo did: calls it answered itself, calls it passed to the service, and what it holds.
+/// The factor on an entry's key and serialised answer that stands for the memory the map and the parsed answer take besides them.
+const MEMO_OVERHEAD: usize = 3;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MemoStats {
     pub hits: u64,
@@ -483,7 +486,7 @@ struct SharedMemo {
 /// One transport behind a lock, shared by every seat of the run (the pinned probe is a function of its query alone), with an exact
 /// memo in front of the lock: a query already answered, equal to the byte as the service is sent it, is answered from the memo
 /// without the lock, the pipe or the service. The pinned probe has no state a query can reach, so the answer is the service's;
-/// a failed call is never remembered, nothing is approximated, and the memo holds at most [`SHARED_MEMO_BUDGET`] bytes.
+/// a failed call is never remembered, nothing is approximated, and the memo is charged at most [`SHARED_MEMO_BUDGET`] bytes. The key omits the format and the pin on purpose: a `SharedTransport` is bound to one pinned service for its whole life, so every key is a query of that service.
 #[derive(Clone)]
 pub struct SharedTransport {
     inner: Arc<Mutex<Box<dyn Transport + Send>>>,
@@ -513,7 +516,11 @@ impl SharedTransport {
         MemoStats {
             hits: self.memo.hits.load(Ordering::Relaxed),
             misses: self.memo.misses.load(Ordering::Relaxed),
-            entries: self.memo.answers.read().map_or(0, |a| a.len() as u64),
+            entries: self
+                .memo
+                .answers
+                .read()
+                .map_or(0, |a| u64::try_from(a.len()).unwrap_or(u64::MAX)),
             bytes: self.memo.bytes.load(Ordering::Relaxed),
         }
     }
@@ -532,11 +539,21 @@ impl Transport for SharedTransport {
             let mut guard = self.inner.lock().map_err(|_| poisoned())?;
             guard.call(query)?
         };
-        let size = key.len() + answer.to_string().len();
-        if (self.memo.bytes.load(Ordering::Relaxed) as usize).saturating_add(size) <= self.budget {
+        // charge the entry before it is inserted, so concurrent inserts cannot overshoot the cap together; give the charge back when
+        // it does not fit or the key is already there
+        let size = u64::try_from(
+            key.len()
+                .saturating_add(answer.to_string().len())
+                .saturating_mul(MEMO_OVERHEAD),
+        )
+        .unwrap_or(u64::MAX);
+        let before = self.memo.bytes.fetch_add(size, Ordering::Relaxed);
+        if usize::try_from(before.saturating_add(size)).unwrap_or(usize::MAX) > self.budget {
+            self.memo.bytes.fetch_sub(size, Ordering::Relaxed);
+        } else {
             let mut answers = self.memo.answers.write().map_err(|_| poisoned())?;
-            if answers.insert(key, answer.clone()).is_none() {
-                self.memo.bytes.fetch_add(size as u64, Ordering::Relaxed);
+            if answers.insert(key, answer.clone()).is_some() {
+                self.memo.bytes.fetch_sub(size, Ordering::Relaxed);
             }
         }
         Ok(answer)
