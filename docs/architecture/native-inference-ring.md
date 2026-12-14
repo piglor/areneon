@@ -13,6 +13,13 @@ Only what `RowArena::tensors` (`crates/areneon-loop/src/encode.rs`, restated as 
 - Wake-ups: a pair of eventfds per worker, `req` (worker to service) and `done` (service to worker), both `EFD_NONBLOCK`. They are created by the service and inherited by the worker (`pass_fds`); their numbers go to the worker on its command line (`--ring-req-fd`, `--ring-done-fd`). A wake is a write of 1; the reader drains with a read. A wake is only a hint: the control words below are the truth and are always re-read after a wake. No socket is opened.
 - Memory order: the writer fills data, then publishes with a release store of the sequence word; the reader loads it with acquire.
 
+## Process start-up
+
+1. The Node generation driver spawns the **service** with ``stdio` entries 0 to 2 as the driver likes, then two `pipe` entries per worker: for worker `i` (0-based) the service's fds `3 + 2i` and `4 + 2i` are the driver's pipes to that worker's stdin and stdout.
+2. The service creates the ring (shm object, mode `0600`) and the eventfd pair of each worker, then spawns worker `i` with `pass_fds` = its two eventfds. The service dup2s its fd `3 + 2i` onto the worker's fd 0 and `4 + 2i` onto its fd 1, so the driver still speaks `wave-request/1` to each worker directly. The service never relays game traffic and no socket is opened.
+3. The worker receives `--ring-name`, `--ring-req-fd` and `--ring-done-fd` on its command line, maps the ring, validates the whole static header against its own parameters and waits for `service_state == ready`. It starts no game before that.
+4. At exit the service sets `service_state = 2`, wakes every `done` eventfd and unlinks the objects; a worker that sees `service_state == 2` fails its attempt. A worker exit sets `worker_state = 1`, which the service reports and ignores.
+
 ## Static header (offset 0, 256 bytes)
 
 | Offset | Size | Field | Value / rule |
