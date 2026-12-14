@@ -12,7 +12,7 @@ import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
 import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
-import { decodeRequest } from "./request.ts";
+import { decodeRequestShared } from "./request.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
@@ -131,7 +131,7 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
     }
     for (const line of record.channels[player]) {
       if (line.startsWith("|request|")) {
-        requests[player].push({ request_hash: decodeRequest(line.slice("|request|".length)).request_hash });
+        requests[player].push({ request_hash: decodeRequestShared(line.slice("|request|".length)).request_hash });
       }
     }
     const recorded = record.request_hashes[player];

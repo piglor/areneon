@@ -22,6 +22,14 @@ describe("the ledger delta", () => {
     expect(admissionHash(rebuilt)).toBe(admissionHash(revised));
     expect(newStanding(rebuilt).ledger.revoked.length).toBeGreaterThan(0);
   });
+  it("is the same delta whether the unchanged entities are the root's own objects or equal copies of them", async () => {
+    const report = await reportOf(root, 2, 1, "differs");
+    const revised = withCorpus(root, report.tally);
+    const shared = ledgerDelta(root, revised);
+    const copied = ledgerDelta(root, structuredClone(revised));
+    expect(shared).not.toBeNull();
+    expect(JSON.stringify(copied)).toBe(JSON.stringify(shared));
+  });
   it("gives another ledger for another root, which the log's hash then refuses", async () => {
     const report = await reportOf(root, 2, 1, "differs");
     const revised = withCorpus(root, report.tally);

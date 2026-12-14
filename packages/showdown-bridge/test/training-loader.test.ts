@@ -318,6 +318,15 @@ describe("trainingExample", () => {
     expect(example.outcome).toBe("win");
   });
 
+  it("copies the observation it is given, unless the caller says it owns it (#1686); the bytes are the same either way", () => {
+    const given = input(p1Observation.log.at(-1) as string);
+    const copied = trainingExample(given);
+    const owned = trainingExample(given, true);
+    expect(copied.observation).not.toBe(given.observation);
+    expect(owned.observation).toBe(given.observation);
+    expect(jcs(owned as unknown as Json)).toBe(jcs(copied as unknown as Json));
+  });
+
   it("refuses a choice that is not among the candidates", () => {
     expect(() => trainingExample(input(p1Observation.log.at(-1) as string, "team 1235 "))).toThrow(/is not among its 360 candidates/);
     expect(() => trainingExample(input(p1Observation.log.at(-1) as string, "move 1"))).toThrow(TrainingLoaderError);
@@ -360,6 +369,24 @@ describe("writeStoredTrainingStream (#1069)", () => {
       expect(set).toEqual(refSet);
       expect(readFileSync(out, "utf8")).toBe(readFileSync(reference, "utf8"));
     }
+  });
+
+  it("takes an Episode file that is not in canonical form (the name is then checked against the parsed Episode), and one with no final newline", async () => {
+    const reference = join(dir, "canonical-reference.jsonl");
+    const a = await store(p1);
+    await writeStoredTrainingStream(stored([a]), { path: reference });
+    const pretty = join(dir, `${a.hash}-pretty.json`);
+    writeFileSync(pretty, JSON.stringify(p1, null, 2));
+    const bare = join(dir, `${a.hash}-bare.json`);
+    writeFileSync(bare, jcs(p1 as unknown as Json));
+    for (const path of [pretty, bare]) {
+      const out = join(dir, "noncanonical.jsonl");
+      await writeStoredTrainingStream(stored([{ hash: a.hash, path }]), { path: out });
+      expect(readFileSync(out, "utf8")).toBe(readFileSync(reference, "utf8"));
+    }
+    const wrong = join(dir, "pretty-wrong.json");
+    writeFileSync(wrong, JSON.stringify(p2, null, 2));
+    await refusal(writeStoredTrainingStream(stored([{ hash: a.hash, path: wrong }]), { path: join(dir, "x.jsonl") }), "stored under a hash that is not its own");
   });
 
   it("refuses what the in-memory loader refuses: none, a repeat, a listed Episode, a bad Episode, and a file that is not the Episode its name says", async () => {
@@ -420,5 +447,17 @@ describe("the observations the check built are the ones the examples use (#1192)
     const rebuilt = await examplesOf(episode, hash, undefined, undefined, undefined, observations);
     expect(rebuilt.map((example) => jcs(example as unknown as Json))).toEqual((await examplesOf(episode, hash, undefined, undefined)).map((example) => jcs(example as unknown as Json)));
     expect(rebuilt).toHaveLength(p1.decisions.length);
+  });
+});
+
+describe("readEpisodeObserved copies unless the caller owns the value (#1686)", () => {
+  it("returns a copy by default and the very object when `owned`, with the same Episode and observations either way", async () => {
+    const value = structuredClone(p1);
+    const copied = await readEpisodeObserved(value, { known_synthetic: KNOWN });
+    expect(copied.episode).not.toBe(value);
+    const owned = await readEpisodeObserved(value, { known_synthetic: KNOWN, owned: true });
+    expect(owned.episode).toBe(value);
+    expect(jcs(owned.episode as unknown as Json)).toBe(jcs(copied.episode as unknown as Json));
+    expect(owned.observations).toEqual(copied.observations);
   });
 });
