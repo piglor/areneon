@@ -103,6 +103,23 @@ describe("the committed fixtures as a team pool", () => {
     }
   });
 
+  it("still refuses a record the validator refuses, through the kept validator", () => {
+    const proto = Object.getPrototypeOf(engine.sim.TeamValidator.get(FORMAT)) as { validateTeam: (team: unknown) => unknown };
+    const real = proto.validateTeam;
+    let calls = 0;
+    const judge = vi.spyOn(proto, "validateTeam").mockImplementation(function (this: unknown, team: unknown) {
+      calls++;
+      return calls === 3 ? ["the pinned validator says no"] : real.call(this, team);
+    });
+    try {
+      expect(() => readDataset(SOURCE, inputs)).toThrow(/the pinned validator refuses the team: the pinned validator says no/);
+      expect(calls).toBe(3);
+    } finally {
+      judge.mockRestore();
+    }
+    expect(() => readDataset(SOURCE, inputs)).not.toThrow();
+  });
+
   it("hands a judged team over once, and only under the format it was judged for", () => {
     const record = readDataset(SOURCE, inputs).splits.dev[0] as TeamRecord;
     expect(takeJudgedTeam(record, "gen9other")).toBeUndefined();

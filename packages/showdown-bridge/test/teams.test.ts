@@ -162,4 +162,18 @@ describe("validateTeam over many teams", () => {
       get.mockRestore();
     }
   });
+
+  it("still refuses an illegal team on the kept validator, every time, also after a legal one", () => {
+    const entries = Object.entries(manifest.fixtures);
+    const legal = entries.find(([, fixture]) => fixture.expect === "legal")?.[0] as string;
+    const illegal = entries.filter(([, fixture]) => fixture.expect === "illegal").map(([file]) => file);
+    expect(illegal.length).toBeGreaterThan(0);
+    expect(validateTeam(engine, format, importPaste(engine, paste(legal))).valid).toBe(true);
+    for (const file of [...illegal, ...illegal]) {
+      const verdict = validateTeam(engine, format, importPaste(engine, paste(file)));
+      expect(verdict.valid, file).toBe(false);
+      expect(verdict.problems.length, file).toBeGreaterThan(0);
+      expect(validateTeam(engine, format, importPaste(engine, paste(legal))).valid, `${file} then legal`).toBe(true);
+    }
+  });
 });
