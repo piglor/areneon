@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
+import signal
 import stat
 import subprocess
+import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -16,9 +21,10 @@ import torch
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
 from areneon_ml.native_play import fingerprint as fp
-from areneon_ml.native_play import rinv, setup
+from areneon_ml.native_play import rinv, setup, wave_host
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
+from areneon_ml.native_play.host import RinvFailed
 from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
 
@@ -38,7 +44,10 @@ def other_networks(seed: int = 99) -> dict[str, PolicyNetwork]:
 
 
 def make_service(
-    workers: int = 1, nets: dict[str, PolicyNetwork] | None = None, mix: bool = True
+    workers: int = 1,
+    nets: dict[str, PolicyNetwork] | None = None,
+    mix: bool = True,
+    stdio_base: int | None = None,
 ) -> InferenceService:
     nets = nets if nets is not None else networks()
     return InferenceService(
@@ -52,6 +61,7 @@ def make_service(
         widths=WIDTHS,
         timeout=5,
         mix_workers=mix,
+        stdio_base=stdio_base,
     )
 
 
@@ -66,6 +76,10 @@ def oracle(service: InferenceService) -> None:
         return tuple(torch.cat([p[i] for p in parts]) for i in range(3))
 
     service.inference.forward_rows = per_row  # type: ignore[method-assign]
+
+
+def wave_host_ports() -> Any:
+    return wave_host.DEFAULT_PORTS
 
 
 def attach(service: InferenceService, index: int = 0) -> WorkerRing:
@@ -281,6 +295,7 @@ def test_run_stops_when_the_workers_have_exited_and_serves_meanwhile(service: An
 
     class Proc:
         polls = 0
+        returncode = 0
 
         def poll(self) -> int | None:
             Proc.polls += 1
@@ -288,7 +303,7 @@ def test_run_stops_when_the_workers_have_exited_and_serves_meanwhile(service: An
 
         def terminate(self) -> None: ...
 
-        def wait(self) -> int:
+        def wait(self, timeout: float | None = None) -> int:
             return 0
 
     service.processes = [Proc()]
@@ -363,8 +378,32 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     assert stat.S_IMODE(os.stat(ring.path).st_mode) == 0o600
 
 
-def test_spawn_gives_each_worker_its_pipes_and_eventfds() -> None:
-    service = make_service(2)
+def pipes_at(base: int, count: int) -> list[tuple[int, int]]:
+    """``count`` pipes whose service-side ends are the descriptors ``base``, ``base + 1``, ...
+    (the driver's ends are returned: read end of the worker's stdout, write end of its stdin)."""
+    ours = []
+    for i in range(count):
+        read_in, write_in = os.pipe()  # the driver writes the worker's stdin
+        read_out, write_out = os.pipe()  # the driver reads the worker's stdout
+        os.dup2(read_in, base + 2 * i)
+        os.dup2(write_out, base + 2 * i + 1)
+        os.close(read_in)
+        os.close(write_out)
+        ours.append((write_in, read_out))
+    return ours
+
+
+def is_open(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError:
+        return False
+    return True
+
+
+def test_spawn_gives_each_worker_its_pipes_and_eventfds_and_closes_our_copies() -> None:
+    ours = pipes_at(80, 2)
+    service = make_service(2, stdio_base=80)
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def popen(command: list[str], **kwargs: Any) -> Any:
@@ -372,45 +411,96 @@ def test_spawn_gives_each_worker_its_pipes_and_eventfds() -> None:
         return object()
 
     try:
-        service.spawn_workers("/bin/w", "/e/inference-env.json", stdio_base=3, popen=popen)
-        assert [(k["stdin"], k["stdout"]) for _, k in calls] == [(3, 4), (5, 6)]
+        service.spawn_workers("/bin/w", "/e/inference-env.json", popen=popen)
+        assert [(k["stdin"], k["stdout"]) for _, k in calls] == [(80, 81), (82, 83)]
         for (_, kwargs), ring in zip(calls, service.rings, strict=True):
             assert kwargs["pass_fds"] == (ring.req_fd, ring.done_fd)
+        assert not any(is_open(fd) for fd in range(80, 84))  # the driver sees EOF when they die
         assert (
             calls[0][0][calls[0][0].index("--ring-name") + 1]
             != calls[1][0][calls[1][0].index("--ring-name") + 1]
         )
-
-        def refuse(command: list[str], **kwargs: Any) -> Any:
-            raise FileNotFoundError("missing")
-
-        with pytest.raises(ServiceError, match="could not be started"):
-            service.spawn_workers("/nope", "e", popen=refuse)
     finally:
         service.processes = []
         service.stop()
+        for pair in ours:
+            for fd in pair:
+                os.close(fd)
+
+
+def test_a_failed_spawn_leaves_the_pipes_to_stop_and_a_missing_base_is_refused() -> None:
+    ours = pipes_at(84, 1)
+    service = make_service(1, stdio_base=84)
+
+    def refuse(command: list[str], **kwargs: Any) -> Any:
+        raise FileNotFoundError("missing")
+
+    try:
+        with pytest.raises(ServiceError, match="could not be started"):
+            service.spawn_workers("/nope", "e", popen=refuse)
+        assert is_open(84)
+        service.stop()
+        assert not is_open(84)
+        assert not is_open(85)
+        bare = make_service(1)
+        with pytest.raises(ServiceError, match="pipe descriptors"):
+            bare.spawn_workers("/nope", "e")
+        bare.stop()
+    finally:
+        for pair in ours:
+            for fd in pair:
+                os.close(fd)
+
+
+def test_the_driver_pipes_must_exist_before_any_eventfd_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[int] = []
+    real = os.eventfd
+
+    def counting(*args: int) -> int:
+        made.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(os, "eventfd", counting)
+    with pytest.raises(ServiceError, match="pipe descriptor"):
+        make_service(2, stdio_base=200)
+    assert made == []  # failed closed before creating anything
 
 
 def test_a_real_spawn_passes_the_arguments_and_the_stdio(tmp_path: Path) -> None:
     script = tmp_path / "worker.sh"
-    script.write_text('#!/bin/sh\necho "$@"\nls /proc/self/fd | tr "\\n" " " >&2\n')
+    script.write_text('#!/bin/sh\necho "$@"\nexit 3\n')
     script.chmod(0o700)
-    service = make_service(1)
-    read_out, write_out = os.pipe()
-    read_in, write_in = os.pipe()
-    base_in, base_out = os.dup2(read_in, 60), os.dup2(write_out, 61)
+    ours = pipes_at(60, 1)
+    service = make_service(1, stdio_base=60)
     try:
-        service.spawn_workers(str(script), "env.json", stdio_base=60)
+        service.spawn_workers(str(script), "env.json")
         service.processes[0].wait()
-        os.close(write_out)
-        text = os.read(read_out, 4096).decode()
+        text = os.read(ours[0][1], 4096).decode()
         assert "--policy ring --ring-name areneon-ring-" in text
         assert "--environment env.json" in text
-        assert (base_in, base_out) == (60, 61)
+        assert os.read(ours[0][1], 1) == b""  # EOF: nobody holds the write end any more
+        assert service.run(until_idle=0.01) == 1  # worker 0 exited with 3
     finally:
-        for fd in (read_out, read_in, write_in, 60, 61):
+        for fd in ours[0]:
             os.close(fd)
         service.stop()
+
+
+def test_run_names_the_failed_worker(capsys: pytest.CaptureFixture[str]) -> None:
+    service = make_service(2)
+    done = [subprocess.Popen(["true"]), subprocess.Popen(["sh", "-c", "exit 7"])]
+    for p in done:
+        p.wait()
+    service.processes = done
+    try:
+        assert service.run() == 1
+    finally:
+        service.stop()
+    err = capsys.readouterr().err
+    assert "worker 1 exited with code 7" in err
+    assert "worker 0" not in err
 
 
 # -- environment and main -----------------------------------------------------------------------
@@ -421,9 +511,7 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
     script = tmp_path / "w.sh"
     script.write_text("#!/bin/sh\nexit 0\n")
     script.chmod(0o700)
-    pipes = [os.pipe() for _ in range(1)]
-    os.dup2(pipes[0][0], 70)
-    os.dup2(pipes[0][1], 71)
+    ours = pipes_at(70, 1)
     run = uuid.uuid4().hex
     try:
         code = service_module.main(
@@ -435,7 +523,7 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
             ]
         )  # fmt: skip
     finally:
-        for fd in (*pipes[0], 70, 71):
+        for fd in ours[0]:
             os.close(fd)
     assert code == 0
     document = fp.read_fingerprint(tmp_path / "env" / fp.FINGERPRINT_FILE)
@@ -445,6 +533,7 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
         "workers": 1,
         "gpus": 1,
         "host_register": "copy",
+        "batching": "mixed",
     }
     assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
     json.dumps(document)
@@ -457,3 +546,182 @@ def test_stop_terminates_workers_still_running() -> None:
     service.stop()
     assert sleeper.returncode is not None
     assert service.rings == []
+
+
+def test_stop_kills_a_worker_that_ignores_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service_module, "STOP_GRACE_SECONDS", 0.3)
+    service = make_service(1)
+    code = (
+        "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('up', flush=True); time.sleep(60)"
+    )
+    stubborn = subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE)
+    assert stubborn.stdout is not None
+    stubborn.stdout.readline()  # the handler is installed
+    service.processes = [stubborn]
+    started = time.monotonic()
+    service.stop()
+    assert time.monotonic() - started < 10
+    assert stubborn.returncode == -signal.SIGKILL
+    stubborn.stdout.close()
+
+
+# -- cross-worker R-inv and the §3 fallback -------------------------------------------------------
+
+
+def probe_queries() -> list[EncodedQuery]:
+    return [q for q in pool() if q.pending.shape[0] <= WIDTHS[-1]][:40]
+
+
+def test_the_cross_worker_check_passes_for_a_row_invariant_forward_and_fails_for_a_leaky_one() -> (
+    None
+):
+    service = make_service(1)
+    try:
+        oracle(service)
+        assert service.cross_worker_check(probe_queries(), 60, seed=3)
+        assert service.cross_worker_check([], 60, seed=3)  # nothing to mix
+        real = service.inference._forward
+
+        def leaky(role: str, batch: Any) -> Any:
+            logits, value, probabilities = real(role, batch)
+            return logits + value.sum() * 1e-2, value, probabilities
+
+        del service.inference.forward_rows  # the real forward again, now leaky
+        service.inference._forward = leaky  # type: ignore[method-assign]
+        assert not service.cross_worker_check(probe_queries(), 60, seed=3)
+    finally:
+        service.stop()
+
+
+def test_the_cpu_twins_batch_variance_is_what_the_check_catches() -> None:
+    service = make_service(1)
+    try:
+        assert not service.cross_worker_check(probe_queries(), 200, seed=1)
+    finally:
+        service.stop()
+
+
+class FakePorts:
+    def __init__(self) -> None:
+        self.probe_of = lambda args, nets, game: probe_queries()
+        self.pool_of = lambda args, nets, game: probe_queries()
+
+
+def env_args(tmp_path: Path) -> Any:
+    return argparse.Namespace(
+        rinv_cache=None, rinv_checks=10, seed=1, device="cpu", rinv_views=None
+    )
+
+
+@pytest.mark.parametrize("cross_ok", [True, False])
+def test_the_environment_records_the_batching_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cross_ok: bool
+) -> None:
+    service = make_service(2)
+    try:
+        monkeypatch.setattr(
+            wave_host,
+            "ensure_environment",
+            lambda *a, **k: fp.fingerprint("ab" * 32, fp.r_inv_entry(True, 1, "cd" * 32)),
+        )
+        monkeypatch.setattr(service, "cross_worker_check", lambda *a, **k: cross_ok)
+        document = service.ensure_environment(env_args(tmp_path), FakePorts(), tmp_path)
+        assert document["batching"] == ("mixed" if cross_ok else "per_worker")
+        assert service.mix_workers is cross_ok
+        assert fp.read_fingerprint(tmp_path / fp.FINGERPRINT_FILE) == document
+    finally:
+        service.stop()
+
+
+def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
+    service = make_service(1)
+    try:
+        ports = wave_host_ports()
+        args = service_module.parse_args(
+            ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
+             "--seeded-config", str(tiny_config(tmp_path / "c.json")), "--rinv-checks", "60",
+             "--rinv-views", "30", "--device", "cpu"]
+        )  # fmt: skip
+        with pytest.raises(RinvFailed):
+            service.ensure_environment(args, ports, tmp_path)  # rows=4 on the CPU twin varies
+    finally:
+        service.stop()
+
+
+# -- reload checks ------------------------------------------------------------------------------
+
+
+def test_reload_refuses_a_wrong_dtype_shape_name_or_device_before_changing_anything(
+    service: Any,
+) -> None:
+    bucket, queries = bucket_queries("battle", 2)
+    before = service.inference.forward_rows("battle", bucket, queries)[0].clone()
+    for mutate, rule in (
+        (lambda sd, k: sd.__setitem__(k, sd[k].double()), "dtype or shape"),
+        (lambda sd, k: sd.__setitem__(k, sd[k].reshape(-1)[:-1]), "dtype or shape"),
+        (lambda sd, k: sd.pop(k), "names"),
+        (lambda sd, k: sd.__setitem__("extra.weight", sd[k]), "names"),
+    ):
+        fresh = other_networks()
+        original = fresh["battle"]
+
+        class Wrapped:
+            """A network whose state_dict is altered; config as the original."""
+
+            config = original.config
+
+            def state_dict(self, m: Any = mutate, source: Any = original) -> Any:
+                sd = dict(source.state_dict())
+                m(sd, next(iter(sd)))
+                return sd
+
+        with pytest.raises(ServiceError, match=rule):
+            service.reload({"preview": fresh["preview"], "battle": Wrapped()})
+    assert torch.equal(service.inference.forward_rows("battle", bucket, queries)[0], before)
+
+
+def test_reload_refuses_a_device_that_is_neither_cpu_nor_served(service: Any) -> None:
+    fresh = other_networks()
+
+    class Meta:
+        config = fresh["battle"].config
+
+        def state_dict(self) -> Any:
+            return {k: v.to("meta") for k, v in fresh["battle"].state_dict().items()}
+
+    with pytest.raises(ServiceError, match="CPU or the served device"):
+        service.reload({"preview": fresh["preview"], "battle": Meta()})
+
+
+def test_reload_is_refused_while_a_half_wave_is_pending(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)
+    with pytest.raises(ServiceError, match="answered first"):
+        service.reload(other_networks())
+    service.serve_step(timeout=1)
+    worker.wait(section)
+    service.reload(other_networks())  # fine once everything is answered
+
+
+def test_the_wake_is_drained_even_when_the_first_gather_is_not_empty(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)  # published and signalled
+    assert service.serve_step(timeout=1) == 1
+    worker.wait(section)
+    assert service.rings[0].wait_request(timeout=0.05) is False  # no stale wake is left behind
+
+
+def test_a_request_published_while_the_service_waits_is_served(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    box: list[int] = []
+    timer = threading.Timer(0.2, lambda: box.append(worker.submit(0, "battle", bucket, queries)))
+    timer.start()
+    started = time.monotonic()
+    assert service.serve_step(timeout=10) == 1
+    assert time.monotonic() - started < 5
+    timer.join()
+    assert len(worker.wait(box[0])) == 2

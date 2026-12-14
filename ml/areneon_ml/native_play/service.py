@@ -23,9 +23,12 @@ pair; its stdin and stdout are the descriptors the driver gave the service (``3 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import random
 import select
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,7 +42,7 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
 from areneon_ml.native_play.host import NativeDriver
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
@@ -47,6 +50,9 @@ from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
 
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
 IDLE_SECONDS = 1.0
+STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
+MIN_MIXED_ROWS = 2
+CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 
 
 class ServiceError(RuntimeError):
@@ -88,9 +94,21 @@ class InferenceService:
         timeout: float = 30.0,
         mix_workers: bool = True,
         gpus: int = 1,
+        stdio_base: int | None = None,
     ) -> None:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
+        self.stdio_base = stdio_base
+        self._stdio_open: set[int] = set()
+        if (
+            stdio_base is not None
+        ):  # before any eventfd: a new descriptor must not take their numbers
+            for fd in range(stdio_base, stdio_base + 2 * workers):
+                try:
+                    os.fstat(fd)
+                except OSError as exc:
+                    raise ServiceError("a driver pipe descriptor is not open") from exc
+                self._stdio_open.add(fd)
         encoder = networks["battle"].config.encoder
         if networks["preview"].config.encoder != encoder:
             raise ServiceError("the two networks share one encoder configuration")
@@ -120,6 +138,7 @@ class InferenceService:
         # the service copies each section into its own buffers; zero-copy (cudaHostRegister of the
         # mappings, gate G-0') is recorded here only when the service really issues H2D from them
         self.host_register = "copy"
+        self.batching = "mixed" if mix_workers else "per_worker"
         self.rings: list[ServiceRing] = []
         self.processes: list[subprocess.Popen[bytes]] = []
         try:
@@ -141,14 +160,53 @@ class InferenceService:
         from areneon_ml.native_play import wave_host  # noqa: PLC0415 (a heavy module, lazily)
 
         driver = NativeDriver(self.inference, _NoSource(), require_environment=False)
-        found = wave_host.ensure_environment(
+        found = wave_host.ensure_environment(  # RinvFailed here: it fails per worker too
             driver, self.inference, self.networks, self.game, args, ports, evidence
         )
+        probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
+        queries = probe_of(args, self.networks, self.game)
+        if self.mix_workers and not self.cross_worker_check(queries, CROSS_CHECKS, args.seed):
+            self.mix_workers = False  # ADR-034 §3: R-inv holds per worker, not across workers
+        self.batching = "mixed" if self.mix_workers else "per_worker"
         document = fp.with_service(
-            found, fp.service_entry(len(self.rings), self.gpus, self.host_register)
+            found,
+            fp.service_entry(len(self.rings), self.gpus, self.host_register, self.batching),
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
         return document
+
+    def cross_worker_check(self, queries: Sequence[EncodedQuery], checks: int, seed: int) -> bool:
+        """R-inv across workers (ADR-034 §3): sections of two simulated workers share one replay,
+        in either arrival order, and every row's logits and value must equal the bits its section
+        gets served alone (the per-worker replay). Seeded; a bucket that cannot hold two rows is
+        skipped (nothing to mix)."""
+        by: dict[tuple[str, int], list[EncodedQuery]] = {}
+        for q in queries:
+            index = bucket_index(int(q.pending.shape[0]), self.inference.buckets)
+            by.setdefault((q.kind, index), []).append(q)
+        keys = sorted(k for k in by if self.inference.buckets[k[1]].rows >= MIN_MIXED_ROWS)
+        if not keys:
+            return True
+        rng = random.Random(seed)
+        for _ in range(checks):
+            role, index = keys[rng.randrange(len(keys))]
+            rows = self.inference.buckets[index].rows
+            n1 = rng.randrange(1, rows)
+            n2 = rng.randrange(1, rows - n1 + 1)
+            pool = by[(role, index)]
+            a = [pool[rng.randrange(len(pool))] for _ in range(n1)]
+            b = [pool[rng.randrange(len(pool))] for _ in range(n2)]
+            alone = [self.inference.forward_rows(role, index, part) for part in (a, b)]
+            for first, second, order in ((a, b, (0, 1)), (b, a, (1, 0))):
+                together = self.inference.forward_rows(role, index, first + second)
+                at = 0
+                for which in order:
+                    n = len(alone[which][0])
+                    for k in (0, 1):  # logits and value
+                        if not torch.equal(together[k][at : at + n], alone[which][k]):
+                            return False
+                    at += n
+        return True
 
     def set_ready(self) -> None:
         for ring in self.rings:
@@ -160,14 +218,31 @@ class InferenceService:
         """Replace the weights by copying into the captured parameter storage (no re-capture).
 
         Only the values may change: the networks' configurations (hence the graph configuration
-        hash) must equal the served ones, else a re-capture would be needed and this refuses.
+        hash) must equal the served ones, and every tensor must have the captured storage's key,
+        dtype and shape (and live on the CPU or the served device), else this refuses before
+        touching anything. It also refuses while any half-wave is pending: the graphs read the
+        parameters in place.
         """
         if not _same_config(self.networks, networks):
             raise ServiceError("a reload cannot change a network's configuration")
+        if any(ring.poll() for ring in self.rings):
+            raise ServiceError("a reload needs every half-wave answered first")
+        staged: list[tuple[PolicyNetwork, dict[str, torch.Tensor]]] = []
         for role, fresh in networks.items():
             served = self.inference._networks[role]
+            have, want = served.state_dict(), fresh.state_dict()
+            if set(have) != set(want):
+                raise ServiceError("a reload's tensors are not the captured storage's names")
+            for name, target in have.items():
+                source = want[name]
+                if source.dtype != target.dtype or source.shape != target.shape:
+                    raise ServiceError("a reload tensor's dtype or shape is not the captured one")
+                if source.device.type not in ("cpu", target.device.type):
+                    raise ServiceError("a reload tensor is not on the CPU or the served device")
+            staged.append((served, want))
+        for served, want in staged:
             before = {n: t.data_ptr() for n, t in served.state_dict().items()}
-            served.load_state_dict(fresh.state_dict())  # in place: copy_ into each tensor
+            served.load_state_dict(want)  # in place: copy_ into each tensor
             if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
                 raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
 
@@ -180,6 +255,8 @@ class InferenceService:
         request published at any moment is seen by this step or leaves its eventfd readable.
         Returns the number of sections answered (0 after a quiet timeout).
         """
+        for ring in self.rings:
+            ring._drain(ring.req_fd)
         pending = self._gather()
         if not pending:
             fds = [r.req_fd for r in self.rings]
@@ -265,41 +342,55 @@ class InferenceService:
         self,
         binary: str,
         environment: str,
-        stdio_base: int = WORKER_STDIO_BASE,
         popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
     ) -> None:
         """Start every worker (from this, the service's main thread: PR_SET_PDEATHSIG follows it).
 
         Worker ``i``'s stdin and stdout are this process's fds ``stdio_base + 2i`` and
-        ``stdio_base + 2i + 1`` (the driver's pipes); its eventfd pair is inherited.
+        ``stdio_base + 2i + 1`` (the driver's pipes); its eventfd pair is inherited. After each
+        start this process closes its own copies of the two pipe descriptors, so the driver sees
+        end of file when the worker dies.
         """
+        if self.stdio_base is None:
+            raise ServiceError("the driver's pipe descriptors were not given")
         for i, ring in enumerate(self.rings):
+            stdin, stdout = self.stdio_base + 2 * i, self.stdio_base + 2 * i + 1
             try:
                 self.processes.append(
                     popen(
                         self.worker_command(i, binary, environment),
-                        stdin=stdio_base + 2 * i,
-                        stdout=stdio_base + 2 * i + 1,
+                        stdin=stdin,
+                        stdout=stdout,
                         pass_fds=(ring.req_fd, ring.done_fd),
                         close_fds=True,
                     )
                 )
             except OSError as exc:
                 raise ServiceError("a worker could not be started") from exc
+            for fd in (stdin, stdout):
+                os.close(fd)
+                self._stdio_open.discard(fd)
 
     def workers_alive(self) -> bool:
         return any(p.poll() is None for p in self.processes)
 
-    def run(self, until_idle: float | None = None) -> None:
+    def run(self, until_idle: float | None = None) -> int:
         """Serve until every spawned worker has exited (or, without workers, ``until_idle`` s of
-        silence)."""
+        silence). Returns 0, or 1 after naming on stderr each worker that exited non-zero."""
         quiet_since = time.monotonic()
         while self.workers_alive() if self.processes else True:
             if self.serve_step() == 0:
                 if until_idle is not None and time.monotonic() - quiet_since >= until_idle:
-                    return
+                    break
             else:
                 quiet_since = time.monotonic()
+        failed = [(i, p.returncode) for i, p in enumerate(self.processes) if p.returncode]
+        for index, code in failed:
+            print(
+                f"areneon inference service: worker {index} exited with code {code}",
+                file=sys.stderr,
+            )
+        return 1 if failed else 0
 
     def stop(self) -> None:
         for ring in self.rings:
@@ -308,10 +399,18 @@ class InferenceService:
             if process.poll() is None:
                 process.terminate()
         for process in self.processes:
-            process.wait()
+            try:
+                process.wait(timeout=STOP_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
         for ring in self.rings:
             ring.close()
         self.rings = []
+        for fd in self._stdio_open:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        self._stdio_open = set()
 
 
 class _NoSource:
@@ -338,6 +437,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--rinv-checks", type=int, default=2_000)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument(
+        "--gpus",
+        type=int,
+        default=max(1, torch.cuda.device_count()),
+        help="GPUs of the run (recorded in inference-env.json); default: the visible devices",
+    )
     parser.add_argument("--stdio-base", type=int, default=WORKER_STDIO_BASE)
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
     return parser.parse_args(list(argv))
@@ -359,19 +464,20 @@ def main(argv: Sequence[str], ports: Any = None) -> int:
         device=torch.device(args.device),
         rows=args.rows,
         temperature_ppm=args.temperature_ppm,
+        gpus=args.gpus,
+        stdio_base=args.stdio_base,
     )
+    code = 0
     try:
         directory = Path(args.environment_dir)
         directory.mkdir(parents=True, exist_ok=True)
         service.ensure_environment(args, ports, directory)
-        service.spawn_workers(
-            args.worker_bin, str(directory / fp.FINGERPRINT_FILE), args.stdio_base
-        )
+        service.spawn_workers(args.worker_bin, str(directory / fp.FINGERPRINT_FILE))
         service.set_ready()
-        service.run()
+        code = service.run()
     finally:
         service.stop()
-    return 0
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover

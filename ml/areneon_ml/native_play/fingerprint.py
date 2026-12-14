@@ -42,9 +42,10 @@ FIELDS = (
 R_INV_FIELDS = ("result", "queries", "report_sha256")
 #: ADR-034 §3: present only when the policy is served by the inference service, and then all four
 #: (the reader accepts the set as a whole). In-process files hold none, byte for byte as before.
-SERVICE_FIELDS = ("transport", "workers", "gpus", "host_register")
+SERVICE_FIELDS = ("transport", "workers", "gpus", "host_register", "batching")
 TRANSPORT_SERVICE = "service"
 HOST_REGISTER_MODES = ("zero_copy", "copy")
+BATCHING_MODES = ("mixed", "per_worker")  # ADR-034 §3: rows of several workers per replay or not
 
 
 def _package_version(*names: str) -> str | None:
@@ -82,18 +83,21 @@ def r_inv_entry(passed: bool, queries: int, report_sha256: str) -> dict[str, Any
     }
 
 
-def service_entry(workers: int, gpus: int, host_register: str) -> dict[str, Any]:
+def service_entry(workers: int, gpus: int, host_register: str, batching: str) -> dict[str, Any]:
     """The four service-mode fields (ADR-034 §3); the arguments are checked, never defaulted."""
     for name, value in (("workers", workers), ("gpus", gpus)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
     if host_register not in HOST_REGISTER_MODES:
         raise ValueError(f"host_register must be one of {list(HOST_REGISTER_MODES)}")
+    if batching not in BATCHING_MODES:
+        raise ValueError(f"batching must be one of {list(BATCHING_MODES)}")
     return {
         "transport": TRANSPORT_SERVICE,
         "workers": workers,
         "gpus": gpus,
         "host_register": host_register,
+        "batching": batching,
     }
 
 
@@ -153,7 +157,9 @@ def read_fingerprint(path: os.PathLike[str] | str) -> dict[str, Any]:
     if not whole or set(document["r_inv"]) != set(R_INV_FIELDS):
         raise ValueError("inference-env.json does not hold exactly the fingerprint fields")
     if keys & set(SERVICE_FIELDS):
-        service_entry(document["workers"], document["gpus"], document["host_register"])
+        service_entry(
+            document["workers"], document["gpus"], document["host_register"], document["batching"]
+        )
         if document["transport"] != TRANSPORT_SERVICE:
             raise ValueError("inference-env.json names an unknown transport")
     return document

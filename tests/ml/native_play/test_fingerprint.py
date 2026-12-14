@@ -124,9 +124,9 @@ def test_in_process_bytes_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_service_fields_are_added_as_a_whole(tmp_path: Path) -> None:
     base = fp.fingerprint(HASH, PASSED)
-    service = fp.service_entry(3, 1, "copy")
+    service = fp.service_entry(3, 1, "copy", "mixed")
     document = fp.with_service(base, service)
-    assert list(document)[-4:] == list(fp.SERVICE_FIELDS)
+    assert list(document)[-5:] == list(fp.SERVICE_FIELDS)
     assert {k: v for k, v in document.items() if k not in fp.SERVICE_FIELDS} == base
     path = fp.write_fingerprint(tmp_path, document)
     assert fp.read_fingerprint(path) == document
@@ -135,27 +135,41 @@ def test_service_fields_are_added_as_a_whole(tmp_path: Path) -> None:
 
 
 def test_a_partial_or_unknown_service_set_fails_closed(tmp_path: Path) -> None:
-    document = fp.with_service(fp.fingerprint(HASH, PASSED), fp.service_entry(2, 1, "zero_copy"))
-    for name, value in (("partial", None), ("transport", "pipe"), ("workers", 0)):
+    document = fp.with_service(
+        fp.fingerprint(HASH, PASSED), fp.service_entry(2, 1, "zero_copy", "per_worker")
+    )
+    for name, value in (
+        ("partial", None),
+        ("transport", "pipe"),
+        ("workers", 0),
+        ("batching", "x"),
+    ):
         broken = dict(document)
         if name == "partial":
-            del broken["gpus"]
+            del broken["batching"]
         else:
             broken[name] = value
         path = tmp_path / f"{name}.json"
         path.write_text(json.dumps(broken))
-        with pytest.raises(ValueError, match=r"fingerprint|transport|positive"):
+        with pytest.raises(ValueError, match=r"fingerprint|transport|positive|batching"):
             fp.read_fingerprint(path)
 
 
 def test_service_entry_and_with_service_refuse_bad_input() -> None:
-    for args in ((0, 1, "copy"), (1, 0, "copy"), (True, 1, "copy"), (1, 1, "pinned")):
-        with pytest.raises(ValueError, match=r"positive|host_register"):
+    for args in (
+        (0, 1, "copy", "mixed"),
+        (1, 0, "copy", "mixed"),
+        (True, 1, "copy", "mixed"),
+        (1, 1, "pinned", "mixed"),
+        (1, 1, "copy", "shared"),
+    ):
+        with pytest.raises(ValueError, match=r"positive|host_register|batching"):
             fp.service_entry(*args)
     base = fp.fingerprint(HASH, PASSED)
     with pytest.raises(ValueError, match="exactly"):
         fp.with_service(base, {"transport": "service"})
     with pytest.raises(ValueError, match="already"):
         fp.with_service(
-            fp.with_service(base, fp.service_entry(1, 1, "copy")), fp.service_entry(1, 1, "copy")
+            fp.with_service(base, fp.service_entry(1, 1, "copy", "mixed")),
+            fp.service_entry(1, 1, "copy", "mixed"),
         )
