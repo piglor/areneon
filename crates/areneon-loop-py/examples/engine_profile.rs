@@ -180,7 +180,8 @@ fn play(inputs: &Inputs, label: &str, record: &str, rows: bool) {
             .find(|(n, _)| *n == name)
             .map_or(0, |(_, v)| *v)
     };
-    let decisions = get("policy_decisions").max(1) as f64;
+    let count = get("policy_decisions").max(1);
+    let decisions = count as f64;
     let us = |ns: u64| ns as f64 / 1e3 / decisions;
     let engine = get("engine_ns");
     let port: u64 = counters.ns.iter().map(|n| n.load(Ordering::Relaxed)).sum();
@@ -188,7 +189,7 @@ fn play(inputs: &Inputs, label: &str, record: &str, rows: bool) {
         "{label}: games {} decisions {} wall_us/dec {:.1} engine_us/dec {:.1} reducer_encoder_us/dec {:.1} \
          port_us/dec {:.1} loop-side_us/dec {:.1} games/s {:.0}",
         records.len(),
-        decisions as u64,
+        count,
         wall.as_secs_f64() * 1e6 / decisions,
         us(engine),
         us(get("reducer_encoder_ns")),
