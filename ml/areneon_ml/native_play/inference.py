@@ -74,9 +74,9 @@ class _Slot:
     logits: torch.Tensor
     value: torch.Tensor
     probabilities: torch.Tensor
-    graph: Any = None  # torch.cuda.CUDAGraph on CUDA, None for the CPU twin
-    filler_row: dict[str, torch.Tensor] = dataclasses.field(default_factory=dict)
+    filler_row: dict[str, torch.Tensor]
     """One row of filler per static field, on the device: what a stale row is reset to."""
+    graph: Any = None  # torch.cuda.CUDAGraph on CUDA, None for the CPU twin
     live: int = 0
     """The leading rows of ``static`` that may hold something other than filler."""
 
@@ -104,12 +104,18 @@ def _check_layout(query: EncodedQuery) -> None:
 def _wait(done: Any) -> None:  # pragma: no cover (needs a CUDA device)
     """Block until a recorded event completes, sleeping between polls.
 
-    ``Event.synchronize`` keeps the calling core in ``sched_yield`` for the whole replay (measured
-    at a third of the host's CPU on the M-C dry run); a replay takes milliseconds, so a poll every
-    ``POLL_SECONDS`` costs no measurable latency and no CPU.
+    ``Event.synchronize`` showed as ``sched_yield`` for the whole replay in the M-C dry run's
+    profile (a third of the host's samples; the event is already ``blocking=True``, so the
+    attribution is to be confirmed). A completed event returns at once, otherwise the poll sleeps
+    ``POLL_SECONDS`` between checks; the latency and CPU of this wait are measured after the
+    M-C window.
     """
-    while not done.query():
+    if done.query():
+        return
+    while True:
         time.sleep(POLL_SECONDS)
+        if done.query():
+            return
 
 
 class BucketedInference:
@@ -196,12 +202,18 @@ class BucketedInference:
         filler_row = {name: getattr(static, name)[:1].clone() for name in _fields(static)}
         if not self.use_graphs:  # the CPU twin: the same forward, eagerly, on the same buffers
             logits, value, probabilities = self._forward(role, static)
-            return _Slot(static, logits, value, probabilities, None, filler_row)
-        slot = self._capture(role, static, pool)  # pragma: no cover (needs a CUDA device)
-        slot.filler_row = filler_row  # pragma: no cover
-        return slot  # pragma: no cover
+            return _Slot(
+                static=static,
+                logits=logits,
+                value=value,
+                probabilities=probabilities,
+                filler_row=filler_row,
+            )
+        return self._capture(role, static, filler_row, pool)  # pragma: no cover (needs CUDA)
 
-    def _capture(self, role: str, static: Batch, pool: Any) -> _Slot:  # pragma: no cover
+    def _capture(  # pragma: no cover
+        self, role: str, static: Batch, filler_row: dict[str, torch.Tensor], pool: Any
+    ) -> _Slot:
         stream = self.stream
         assert stream is not None
         with torch.cuda.stream(stream):
@@ -212,7 +224,14 @@ class BucketedInference:
         with torch.cuda.graph(graph, pool=pool, stream=stream):
             logits, value, probabilities = self._forward(role, static)
         stream.synchronize()
-        return _Slot(static, logits, value, probabilities, graph)
+        return _Slot(
+            static=static,
+            logits=logits,
+            value=value,
+            probabilities=probabilities,
+            graph=graph,
+            filler_row=filler_row,
+        )
 
     def filler(self, role: str) -> EncodedQuery:
         """The query that pads the unused rows of ``role``'s replays."""
@@ -249,6 +268,8 @@ class BucketedInference:
         bucket = self._checked(role, index, queries)
         host = collate(list(queries), self.token_rows, bucket.max_candidates)
         slot = self._slots[(role, index)]
+        if set(_fields(host)) != set(_fields(slot.static)):
+            raise InferenceError("the queries' tensor layout is not the static buffers' layout")
         stale, count = slot.live, len(queries)
         slot.live = max(stale, count)  # a failure below leaves the stale rows to reset next time
         stream = self.stream

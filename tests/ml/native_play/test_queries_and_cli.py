@@ -39,10 +39,12 @@ def test_fresh_queries_vary_the_candidate_counts_and_are_seeded() -> None:
     assert len(first) == 4 * len(views)
 
 
-def test_the_pool_equals_one_full_encode_per_query_exactly() -> None:
+@pytest.mark.parametrize("role", ["battle", "preview"])
+def test_the_pool_equals_one_full_encode_per_query_exactly(role: str) -> None:
     """The pool reduces each view's log once; every query is what ``Encoder.encode`` makes."""
-    encoder = Encoder(game(), networks()["battle"].config.encoder)
-    views = [v for v in queries.corpus_views(40) if v["observation"]["kind"] == "battle"][:5]
+    encoder = Encoder(game(), networks()[role].config.encoder)
+    views = [v for v in queries.corpus_views(40) if v["observation"]["kind"] == role][:5]
+    assert views
     rng = random.Random(4)
     expected = []
     for view in views:
@@ -57,10 +59,9 @@ def test_the_pool_equals_one_full_encode_per_query_exactly() -> None:
     for got, want in zip(found, expected, strict=True):
         assert got.kind == want.kind
         assert got.n_own == want.n_own
-        for name in ("mon_cat", "mon_num", "field_cat", "field_num", "cand_cat", "cand_tok"):
-            assert torch.equal(getattr(got, name), getattr(want, name))
-        assert torch.equal(got.team_tok, want.team_tok)
-        assert torch.equal(got.pending, want.pending)
+        assert got.tensors().keys() == want.tensors().keys()
+        for name, tensor in want.tensors().items():
+            assert torch.equal(got.tensors()[name], tensor)
 
 
 def test_the_pair_loads_through_the_id_checked_path_and_fillers_fit(tmp_path: Path) -> None:

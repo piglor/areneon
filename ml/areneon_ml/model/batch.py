@@ -70,8 +70,8 @@ def collate(
         count = max(count, candidates)
 
     def stack(name: str, pad_to: Sequence[int], value: float) -> torch.Tensor:
-        # one allocation per field, each query copied into its corner: the bytes of padding every
-        # query and stacking them, without a temporary per query
+        # one allocation per field with each query copied into its corner: the same bytes as
+        # padding every query to ``pad_to`` and stacking them, without a temporary per query
         out = torch.full((len(queries), *pad_to), value, dtype=getattr(queries[0], name).dtype)
         for b, q in enumerate(queries):
             tensor = getattr(q, name)
