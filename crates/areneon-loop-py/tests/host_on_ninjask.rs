@@ -361,12 +361,12 @@ fn request_lines(lines: &[String]) -> u32 {
     u32::try_from(lines.iter().filter(|l| l.starts_with("|request|")).count()).unwrap()
 }
 
+/// What a step's check sees: the engine, the pending decisions and the requests answering them.
+type Check<'a> = dyn FnMut(&mut NinjaskEngine, &[(Slot, Player)], &[Request]) + 'a;
+
 /// Plays the slot's game to its end on the first candidate of every request, calling `check` with the engine before each
 /// step; returns the number of steps.
-fn play_out(
-    engine: &mut NinjaskEngine,
-    check: &mut dyn FnMut(&mut NinjaskEngine, &[(Slot, Player)], &[Request]),
-) -> usize {
+fn play_out(engine: &mut NinjaskEngine, check: &mut Check<'_>) -> usize {
     let mut steps = 0;
     loop {
         let pending = engine.pending();
