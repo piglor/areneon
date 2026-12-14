@@ -308,6 +308,8 @@ class PopulationLoop:
         self.load_memory_mb: int | None = None
         #: ``--learner-micro-batch`` (operational): see ``Loop.learner_micro_batch``.
         self.learner_micro_batch: int | None = None
+        #: ``--learner-resident-mb`` (operational): see ``Loop.learner_resident_mb``.
+        self.learner_resident_mb: int | None = None
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         self.clock: Callable[[], float] = time.monotonic
         self.rss_source: Callable[[], int] = driver_peak_rss_bytes
@@ -403,7 +405,8 @@ class PopulationLoop:
             assert self.config.warm_start is not None  # the reader requires warm_start
             anchors = self._warm_pair(self.config.warm_start).networks
         # Built and kept on the host; `_train_member` brings it to the device while it trains.
-        learner = Learner(cfg, built, HOST, anchors, self.learner_micro_batch)
+        resident = None if self.learner_resident_mb is None else self.learner_resident_mb << 20
+        learner = Learner(cfg, built, HOST, anchors, self.learner_micro_batch, resident)
         learner.population_settings = selection.ppo_part(
             settings if settings is not None else selection.member_settings(self.config, index)
         )

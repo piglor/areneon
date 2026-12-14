@@ -1174,3 +1174,11 @@ def test_an_all_loss_member_still_gets_a_finite_strength(tmp_path: Path) -> None
     strengths = {m["member"]: m["strength"]["strength"] for m in ladder_of(tmp_path, 1)["members"]}
     assert strengths["m1"] < strengths["m0"]
     assert strengths["m1"] >= 1
+
+
+def test_the_resident_budget_reaches_a_members_learner() -> None:
+    config = population_config()
+    loop = PopulationLoop(config, Path("unused"), game(), FakePopulationPlayer(config))
+    assert loop._new_learner(0, None).resident_bytes is None
+    loop.learner_resident_mb = 3
+    assert loop._new_learner(0, None).resident_bytes == 3 << 20
