@@ -8,6 +8,7 @@
 // module reads (`readSeatAdmission`). The backend version is the areneon commit of the code under test and the vendored fork's commit
 // the native probe is built from: a new commit is a new corpus, never a reused one.
 import { createHash } from "node:crypto";
+import { jcs } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, readAdmissionLines, sha256Jcs, type Json } from "@areneon/differential";
 import {
   type DamageAwareConfig,
@@ -110,6 +111,26 @@ export async function recordFreshShard(options: FreshShardOptions): Promise<Fres
   }
   const tables = recordedTables(ctx, into);
   return { schema_version: 1, kind: "damage-aware-games", data_class: "synthetic", policy_id: "damage-aware@v3", format_id: GOLDEN_FORMAT, engine_commit: engine.commit, max_turns: options.max_turns, fresh, shard, games, legality: tables.legality, probe: tables.probe };
+}
+
+/** The longest shard text written: V8's string limit is 2^29 - 24 UTF-16 units (about 536 million); a shard of that size is too big to read back in one piece too. */
+export const MAX_SHARD_CHARS = 2 ** 29 - 24;
+
+/**
+ * The bytes of a shard file: its canonical form and a newline (the same bytes the script always wrote). A shard is one string, so one with
+ * too many decisions passes the engine's string limit; that fails closed here with the rule, never with a bare `RangeError` out of `jcs`.
+ */
+export function shardText(shard: FreshShard, maxChars: number = MAX_SHARD_CHARS): string {
+  const rule = new SeatAdmissionError("a shard is one string and must stay under the engine's string limit: record it with fewer decisions (more shards)");
+  let text: string;
+  try {
+    text = `${jcs(shard as unknown as Json)}\n`;
+  } catch (error) {
+    if (error instanceof RangeError && error.message.includes("Invalid string length")) throw rule;
+    throw error;
+  }
+  if (text.length > maxChars) throw rule;
+  return text;
 }
 
 /** The record the Rust example writes, as one line `{record, record_hash}`. */

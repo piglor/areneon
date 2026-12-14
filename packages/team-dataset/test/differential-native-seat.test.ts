@@ -6,7 +6,8 @@ import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { sha256Jcs, type Json } from "@areneon/differential";
-import { ADMISSION_FLOOR, freshSpec, recordFreshShard, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
+import { jcs } from "@areneon/showdown-bridge";
+import { ADMISSION_FLOOR, freshSpec, recordFreshShard, shardText, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
 
 const BACKEND = "a".repeat(40);
 const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl", import.meta.url), "utf8");
@@ -113,4 +114,23 @@ describe("the fresh corpus", () => {
     expect(Object.keys(a.probe).length).toBeGreaterThan(0);
     await expect(recordFreshShard({ ...options, shard: { index: 2, of: 2 } })).rejects.toThrow(SeatAdmissionError);
   }, 120_000);
+});
+
+describe("the shard's bytes", () => {
+  const shard = { schema_version: 1, kind: "damage-aware-games", games: [{ battle: "f0", decisions: [1, 2] }], shard: { index: 0, of: 2 } };
+
+  it("are the canonical form and a newline, as the script wrote them before", () => {
+    expect(shardText(shard as never)).toBe(`${jcs(shard as never)}\n`);
+  });
+
+  it("fail closed with a rule when the text would pass the engine's string limit", () => {
+    const tooBig = { get games(): never { throw new RangeError("Invalid string length"); } };
+    expect(() => shardText(tooBig as never)).toThrow(SeatAdmissionError);
+    expect(() => shardText(tooBig as never)).toThrow(/shard/);
+    expect(() => shardText({ other: 1 } as never)).not.toThrow();
+  });
+
+  it("refuse a shard whose text is longer than the stated limit, whatever the engine's", () => {
+    expect(() => shardText(shard as never, 10)).toThrow(/fewer decisions/);
+  });
 });
