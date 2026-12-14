@@ -246,7 +246,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   the ledger (its commit, the engine, the 200,000-item fresh floor, no count mismatch, and every entity's flag recomputed from its
   counts; `verify` runs the full `readAdmissionLines`), so a doctored ledger is refused. A query with a declared Mega Evolution
   (either combatant's, or the own action's in a speed order) is never routed native. `verify` reads it back.
-  Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
+  Run offline: record 16 shards (`--shard K/16 --decisions 12750`; a larger shard passes the engine's string limit), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **MC-DA (`damage_seat`, #1588, #1538)**: the seat as a scripted seat of the wave. The plan has a seat kind `DamageAware`; the run's
   `Observer` hands the wave a `SeatMaker` (`Observer::damage_aware`, default none), which opens one `ShadowedSeat` per game and seat

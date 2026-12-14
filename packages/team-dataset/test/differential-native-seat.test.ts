@@ -130,6 +130,14 @@ describe("the shard's bytes", () => {
     expect(() => shardText({ other: 1 } as never)).not.toThrow();
   });
 
+  it("rethrow any other error unchanged", () => {
+    const bigint = { games: 10n };
+    expect(() => shardText(bigint as never)).toThrow(TypeError);
+    expect(() => shardText(bigint as never)).not.toThrow(SeatAdmissionError);
+    const other = { get games(): never { throw new RangeError("something else"); } };
+    expect(() => shardText(other as never)).toThrow("something else");
+  });
+
   it("refuse a shard whose text is longer than the stated limit, whatever the engine's", () => {
     expect(() => shardText(shard as never, 10)).toThrow(/fewer decisions/);
   });
