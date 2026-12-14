@@ -280,7 +280,7 @@ def _add_run(commands: Any) -> None:
         help="hold a role's decisions on the learner's device when they fit this many MB and "
         "gather each minibatch there instead of collating and copying it (operational: the "
         "batches, gradients, checkpoints and reports are the same bytes as without it; "
-        "a role that does not fit keeps the default path; not for a population run)",
+        "a role that does not fit keeps the default path)",
     )
     run.add_argument(
         "--load-memory-mb",
@@ -956,13 +956,12 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise LoopError("population: --profile does not apply to a population run")
         if args.batch_seam:
             raise LoopError("population: --batch-seam does not apply to a population run")
-        if args.learner_resident_mb is not None:
-            raise LoopError("population: --learner-resident-mb does not apply to a population run")
         pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
         pop.load_processes = load_processes
         pop.load_auto = auto
         pop.load_memory_mb = args.load_memory_mb
         pop.learner_micro_batch = args.learner_micro_batch
+        pop.learner_resident_mb = args.learner_resident_mb
         return pop.run(args.generations).as_dict(pop.frozen)
     loop = Loop(config, args.run_dir.resolve(), game, player)
     loop.load_processes = load_processes

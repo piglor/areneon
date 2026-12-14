@@ -139,7 +139,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase; `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
-| `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB and gather each minibatch there, cut to the width `collate` would pad it to, instead of collating and copying it; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin); single-lineage runs only | none (collate and copy) |
+| `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB and gather each minibatch there, cut to the width `collate` would pad it to, instead of collating and copying it; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin) | none (collate and copy) |
 
 `--learner-micro-batch` is the one flag here that is not byte-neutral: it does not change the config
 or the hashes of anything but the learner's weights, and the chunked gradients equal the single pass's
