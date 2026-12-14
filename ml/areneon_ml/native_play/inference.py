@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +37,7 @@ from areneon_ml.native_play.buckets import (
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM, tempered_masked_softmax
 
 CUBLAS_WORKSPACE = ":4096:8"
+POLL_SECONDS = 0.0002  # the wait on a replay's done event sleeps between polls instead of spinning
 
 
 class InferenceError(RuntimeError):
@@ -72,7 +74,11 @@ class _Slot:
     logits: torch.Tensor
     value: torch.Tensor
     probabilities: torch.Tensor
+    filler_row: dict[str, torch.Tensor]
+    """One row of filler per static field, on the device: what a stale row is reset to."""
     graph: Any = None  # torch.cuda.CUDAGraph on CUDA, None for the CPU twin
+    live: int = 0
+    """The leading rows of ``static`` that may hold something other than filler."""
 
 
 def _new_stream(device: torch.device) -> torch.cuda.Stream | None:
@@ -93,6 +99,23 @@ def _fields(batch: Batch) -> list[str]:
 def _check_layout(query: EncodedQuery) -> None:
     if query.thr_idx is not None:
         raise InferenceError("probe-damage/2 row layouts are not served by the bucketed forward")
+
+
+def _wait(done: Any) -> None:  # pragma: no cover (needs a CUDA device)
+    """Block until a recorded event completes, sleeping between polls.
+
+    ``Event.synchronize`` showed as ``sched_yield`` for the whole replay in the M-C dry run's
+    profile (a third of the host's samples; the event is already ``blocking=True``, so the
+    attribution is to be confirmed). A completed event returns at once, otherwise the poll sleeps
+    ``POLL_SECONDS`` between checks; the latency and CPU of this wait are measured after the
+    M-C window.
+    """
+    if done.query():
+        return
+    while True:
+        time.sleep(POLL_SECONDS)
+        if done.query():
+            return
 
 
 class BucketedInference:
@@ -143,10 +166,15 @@ class BucketedInference:
 
     def _host_batch(self, role: str, index: int, queries: Sequence[EncodedQuery]) -> Batch:
         """``queries`` padded with the role's filler to the bucket's fixed shape, on the CPU."""
+        bucket = self._checked(role, index, queries)
+        padded = [*queries, *([self._fillers[role]] * (bucket.rows - len(queries)))]
+        return collate(padded, self.token_rows, bucket.max_candidates)
+
+    def _checked(self, role: str, index: int, queries: Sequence[EncodedQuery]) -> Bucket:
+        """The bucket, once ``queries`` are known to fit its fixed shape and the role's network."""
         bucket = self.buckets[index]
         if len(queries) > bucket.rows:
             raise InferenceError(f"{len(queries)} queries for a bucket of {bucket.rows} rows")
-        padded = [*queries, *([self._fillers[role]] * (bucket.rows - len(queries)))]
         for query in queries:
             _check_layout(query)
             if query.kind != role:
@@ -155,7 +183,7 @@ class BucketedInference:
                 raise InferenceError("a query has more candidates than its bucket holds")
             if query.mon_cat.shape[0] > self.token_rows:
                 raise InferenceError("a query has more Pokémon rows than the fixed shape")
-        return collate(padded, self.token_rows, bucket.max_candidates)
+        return bucket
 
     def _forward(self, role: str, batch: Batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         with torch.inference_mode():
@@ -170,12 +198,22 @@ class BucketedInference:
         static = dataclasses.replace(
             host, **{name: getattr(host, name).to(self.device) for name in _fields(host)}
         )
+        # every static row is filler now: row 0 is the template a stale row is reset to
+        filler_row = {name: getattr(static, name)[:1].clone() for name in _fields(static)}
         if not self.use_graphs:  # the CPU twin: the same forward, eagerly, on the same buffers
             logits, value, probabilities = self._forward(role, static)
-            return _Slot(static, logits, value, probabilities)
-        return self._capture(role, static, pool)  # pragma: no cover (needs a CUDA device)
+            return _Slot(
+                static=static,
+                logits=logits,
+                value=value,
+                probabilities=probabilities,
+                filler_row=filler_row,
+            )
+        return self._capture(role, static, filler_row, pool)  # pragma: no cover (needs CUDA)
 
-    def _capture(self, role: str, static: Batch, pool: Any) -> _Slot:  # pragma: no cover
+    def _capture(  # pragma: no cover
+        self, role: str, static: Batch, filler_row: dict[str, torch.Tensor], pool: Any
+    ) -> _Slot:
         stream = self.stream
         assert stream is not None
         with torch.cuda.stream(stream):
@@ -186,7 +224,14 @@ class BucketedInference:
         with torch.cuda.graph(graph, pool=pool, stream=stream):
             logits, value, probabilities = self._forward(role, static)
         stream.synchronize()
-        return _Slot(static, logits, value, probabilities, graph)
+        return _Slot(
+            static=static,
+            logits=logits,
+            value=value,
+            probabilities=probabilities,
+            graph=graph,
+            filler_row=filler_row,
+        )
 
     def filler(self, role: str) -> EncodedQuery:
         """The query that pads the unused rows of ``role``'s replays."""
@@ -210,11 +255,40 @@ class BucketedInference:
     def forward_rows(
         self, role: str, index: int, queries: Sequence[EncodedQuery]
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """One replay: the logits [rows, N], values [rows] and probabilities [rows, N] (CPU copies).
+        """One replay: the logits [n, N], values [n] and probabilities [n, N] (CPU copies).
 
-        Row ``i`` holds ``queries[i]``; the rows past ``len(queries)`` are filler padding.
+        Row ``i`` holds ``queries[i]``, ``n = len(queries)``. The rows past ``n`` of the bucket's
+        fixed shape are filler padding, exactly as in ``prepare`` and ``replay`` of the whole
+        padded batch, whose first ``n`` rows these are bit for bit; only the queries' own rows are
+        collated, copied in and read back. The static rows an earlier, longer forward left are
+        reset to the filler first.
         """
-        return self.replay(role, index, self.prepare(role, index, queries))
+        if not queries:
+            raise InferenceError("a forward needs at least one query")
+        bucket = self._checked(role, index, queries)
+        host = collate(list(queries), self.token_rows, bucket.max_candidates)
+        slot = self._slots[(role, index)]
+        if set(_fields(host)) != set(_fields(slot.static)):
+            raise InferenceError("the queries' tensor layout is not the static buffers' layout")
+        stale, count = slot.live, len(queries)
+        slot.live = max(stale, count)  # a failure below leaves the stale rows to reset next time
+        stream = self.stream
+        if stream is None:
+            self._load(slot, host, count, stale)
+            logits, value, probabilities = self._forward(role, slot.static)
+            slot.live = count
+            self.replays += 1
+            return logits[:count].clone(), value[:count].clone(), probabilities[:count].clone()
+        return self._forward_cuda(slot, host, count, stale, stream)  # pragma: no cover
+
+    @staticmethod
+    def _load(slot: _Slot, host: Batch, count: int, stale: int) -> None:
+        """Copy ``host``'s ``count`` rows in; reset the rows ``count`` to ``stale`` to filler."""
+        for name in _fields(host):
+            target = getattr(slot.static, name)
+            target[:count].copy_(getattr(host, name), non_blocking=True)
+            if stale > count:
+                target[count:stale].copy_(slot.filler_row[name].expand_as(target[count:stale]))
 
     def replay(
         self, role: str, index: int, host: Batch
@@ -222,6 +296,7 @@ class BucketedInference:
         """Copy a prepared batch into the static buffers and run the bucket's forward."""
         slot = self._slots[(role, index)]
         stream = self.stream
+        slot.live = self.buckets[index].rows  # every row is the batch's now
         if stream is None:
             for name in _fields(host):
                 getattr(slot.static, name).copy_(getattr(host, name))
@@ -259,7 +334,24 @@ class BucketedInference:
             )
             done = torch.cuda.Event(blocking=True)  # type: ignore[no-untyped-call]
             done.record(stream)
-        done.synchronize()
+        _wait(done)
+        self.replays += 1
+        return out  # type: ignore[return-value]
+
+    def _forward_cuda(  # pragma: no cover (needs a CUDA device)
+        self, slot: _Slot, host: Batch, count: int, stale: int, stream: torch.cuda.Stream
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        with torch.cuda.stream(stream):
+            self._load(slot, host, count, stale)
+            slot.graph.replay()
+            out = tuple(
+                t[:count].to("cpu", non_blocking=True)
+                for t in (slot.logits, slot.value, slot.probabilities)
+            )
+            done = torch.cuda.Event(blocking=True)  # type: ignore[no-untyped-call]
+            done.record(stream)
+        _wait(done)
+        slot.live = count
         self.replays += 1
         return out  # type: ignore[return-value]
 

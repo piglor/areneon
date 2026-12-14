@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from areneon_ml.model.encoder import EncodedQuery, Encoder
+from areneon_ml.reducer.reducer import reduce_channel
 from areneon_ml.worker.view import encoder_input
 
 REPO = Path(__file__).resolve().parents[3]
@@ -98,10 +99,23 @@ def encode_pool(
     rng = random.Random(seed)
     pool: list[EncodedQuery] = []
     for view in views:
-        pool.append(encoder.encode(view))
+        # the log reduces once per view: a sub-selection shares its view's observation, so its
+        # reduced state is the same one (``encode_reduced`` is ``encode`` for exactly that)
+        observation = view["observation"]
+        state = reduce_channel(
+            observation["player"],
+            observation["log"],
+            observation["team"]["team"],
+            encoder.game.vocabulary,
+        )
+        pool.append(encoder.encode_reduced(view, state))
         candidates = view["candidates"]
         for _ in range(fresh_per_view):
             size = rng.randint(1, len(candidates))
             chosen = sorted(rng.sample(range(len(candidates)), size))
-            pool.append(encoder.encode({**view, "candidates": [candidates[i] for i in chosen]}))
+            pool.append(
+                encoder.encode_reduced(
+                    {**view, "candidates": [candidates[i] for i in chosen]}, state
+                )
+            )
     return pool
