@@ -235,6 +235,7 @@ mod tests {
             .infer(
                 &Batch {
                     half: 0,
+                    temperature_ppm: 1_000_000,
                     rows: &rows,
                     tensors: &[],
                 },
@@ -260,6 +261,7 @@ mod tests {
                 .infer(
                     &Batch {
                         half: 0,
+                        temperature_ppm: 1_000_000,
                         rows: &rows,
                         tensors: &[]
                     },
@@ -276,6 +278,7 @@ mod tests {
                 .infer(
                     &Batch {
                         half: 0,
+                        temperature_ppm: 1_000_000,
                         rows: &rows,
                         tensors: &[]
                     },
