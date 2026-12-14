@@ -298,9 +298,9 @@ const param = (record: ThroughputRecord, name: string): number | null => {
   return typeof found === "number" ? found : null;
 };
 
+/** The audit's own ArmReport parameters of a native wave run: the stride (0 is full), the decisions it checked and the decisions it could have checked (the native games' decisions of the audited seats, the audit's own filter); `audit_ms` is optional. */
+const AUDIT_PARAMS = ["audit_checked", "audit_eligible", "audit_stride"] as const;
 /** The counts a native wave run's ArmReport carries of its shadow checks (the generation's and the damage-aware seats'): a window with any above 0, or without them, is void. */
-/** The audit's own ArmReport parameters of a native wave run: the stride (0 is full) and the decisions it checked; `audit_ms` is optional. */
-const AUDIT_PARAMS = ["audit_checked", "audit_stride"] as const;
 const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"] as const;
 
 /**
@@ -329,13 +329,13 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   let audited = 0;
   let auditMs: number | null = null;
   for (const r of nativeRuns) {
-    const [checked, own] = [param(r, "audit_checked"), param(r, "audit_stride")];
-    if (checked === null || own === null) reasons.push(`${r.run_id}: the ArmReport has no ${AUDIT_PARAMS.join(", ")}: the audit mode of the run is unknown`);
+    const [checked, eligible, own] = [param(r, "audit_checked"), param(r, "audit_eligible"), param(r, "audit_stride")];
+    if (checked === null || eligible === null || own === null) reasons.push(`${r.run_id}: the ArmReport has no ${AUDIT_PARAMS.join(", ")}: the audit mode of the run is unknown`);
     else if (own !== stride) reasons.push(`${r.run_id}: audited in ${own === 0 ? "full" : `sampled:${own}`} mode, but the window plan's audit mode is ${plan.audit_mode}`);
     else if (checked === 0) reasons.push(`${r.run_id}: no decision was audited`);
     else {
-      // A sampled audit checks at least max(its share of the run's decisions, the minimum count); a full audit is every decision, so it has no such floor.
-      const floor = Math.max(Math.ceil((r.report.counts.decisions * plan.audit_min_share_permille) / 1000), plan.audit_min_decisions);
+      // A sampled audit checks at least max(its share of the decisions it could audit (the native games' decisions of the audited seats, not the games routed to Showdown), the minimum count); a full audit is every decision, so it has no such floor.
+      const floor = Math.max(Math.ceil((eligible * plan.audit_min_share_permille) / 1000), plan.audit_min_decisions);
       if (stride > 0 && checked < floor) reasons.push(`${r.run_id}: ${checked} decisions audited, below the sampled audit's floor of ${floor} (${plan.audit_floor_source})`);
       else audited += checked;
     }

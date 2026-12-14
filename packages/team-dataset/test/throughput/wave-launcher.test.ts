@@ -57,7 +57,7 @@ describe("the launcher's own report through mcArm and the window", () => {
   ]);
   it("accepts the launcher's native_threads (the harness's value) and keeps its shadow counts, so the window is not void for them", async () => {
     const report = await collect({});
-    expect(report.arm.parameters.map((p) => p.name)).toEqual(["audit_checked", "audit_ms", "audit_stride", "native_threads", "seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"]);
+    expect(report.arm.parameters.map((p) => p.name)).toEqual(["audit_checked", "audit_eligible", "audit_ms", "audit_stride", "native_threads", "seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"]);
     expect(judge(report).reasons.filter((r) => /shadow|ArmReport|differ in|parameter/.test(r))).toEqual([]);
   });
   it("carries a nonzero shadow count through to the verdict", async () => {
@@ -75,7 +75,7 @@ describe("runWaveLauncher: the report", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.args).toContain("areneon_ml.loop.native_standing");
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
-    expect(report.arm.parameters).toEqual([{ name: "audit_checked", value: 122 }, { name: "audit_ms", value: 7 }, { name: "audit_stride", value: 0 }, { name: "native_threads", value: 3 }, { name: "seat_shadow_differences", value: 0 }, { name: "seat_shadow_missing_reports", value: 0 }, { name: "seat_shadow_reference_errors", value: 0 }, { name: "shadow_count_mismatches", value: 0 }, { name: "shadow_differences", value: 0 }, { name: "shadow_reference_errors", value: 0 }, { name: "shadow_unsampled", value: 0 }]);
+    expect(report.arm.parameters).toEqual([{ name: "audit_checked", value: 122 }, { name: "audit_eligible", value: 122 }, { name: "audit_ms", value: 7 }, { name: "audit_stride", value: 0 }, { name: "native_threads", value: 3 }, { name: "seat_shadow_differences", value: 0 }, { name: "seat_shadow_missing_reports", value: 0 }, { name: "seat_shadow_reference_errors", value: 0 }, { name: "shadow_count_mismatches", value: 0 }, { name: "shadow_differences", value: 0 }, { name: "shadow_reference_errors", value: 0 }, { name: "shadow_unsampled", value: 0 }]);
     expect(report.counts).toMatchObject({ decisions: 122, games_on_showdown: expect.any(Number) });
     expect(report.counts.games).toBeGreaterThan(0);
   });
@@ -86,7 +86,7 @@ describe("runWaveLauncher: the report", () => {
     const env = { FAKE_DIVERGENCES: "2", FAKE_REFERENCE_LIMIT: "3", FAKE_SEAT_DIFFS: "4", FAKE_SEAT_REF_ERRORS: "5", FAKE_SEAT_MISSING: "6", FAKE_COUNT_MISMATCHES: "7" };
     await runWaveLauncher(argv(dir), { ...io(), env });
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
-    expect(report.arm.parameters.slice(4)).toEqual([{ name: "seat_shadow_differences", value: 4 }, { name: "seat_shadow_missing_reports", value: 6 }, { name: "seat_shadow_reference_errors", value: 5 }, { name: "shadow_count_mismatches", value: 7 }, { name: "shadow_differences", value: 2 }, { name: "shadow_reference_errors", value: 3 }, { name: "shadow_unsampled", value: 0 }]);
+    expect(report.arm.parameters.slice(5)).toEqual([{ name: "seat_shadow_differences", value: 4 }, { name: "seat_shadow_missing_reports", value: 6 }, { name: "seat_shadow_reference_errors", value: 5 }, { name: "shadow_count_mismatches", value: 7 }, { name: "shadow_differences", value: 2 }, { name: "shadow_reference_errors", value: 3 }, { name: "shadow_unsampled", value: 0 }]);
   });
 
   it("records a shadow check that sampled no game as unsampled, and an empty list of shadow checks too", async () => {
@@ -107,15 +107,24 @@ describe("runWaveLauncher: the report", () => {
       const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
       return Object.fromEntries(report.arm.parameters.filter((p) => p.name.startsWith("audit_")).map((p) => [p.name, p.value]));
     };
-    expect(await parameters({ ARENEON_NATIVE_AUDIT: "full" })).toEqual({ audit_checked: 122, audit_ms: 7, audit_stride: 0 });
-    expect(await parameters({ ARENEON_NATIVE_AUDIT: "sampled:16", FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "6", FAKE_AUDIT_MS: "3" })).toEqual({ audit_checked: 6, audit_ms: 3, audit_stride: 16 });
+    expect(await parameters({ ARENEON_NATIVE_AUDIT: "full" })).toEqual({ audit_checked: 122, audit_eligible: 122, audit_ms: 7, audit_stride: 0 });
+    expect(await parameters({ ARENEON_NATIVE_AUDIT: "sampled:13", FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "6", FAKE_AUDIT_MS: "3" })).toEqual({ audit_checked: 6, audit_eligible: 122, audit_ms: 3, audit_stride: 13 });
+  });
+
+  it("counts as eligible for the audit only the native games' decisions, not those of a game routed to Showdown", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(argv(dir), { ...io(), env: { FAKE_ROUTED_DECISIONS: "50", FAKE_EXAMPLES: "172" } });
+    const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
+    expect(report.counts.decisions).toBe(172);
+    expect(report.arm.parameters.find((p) => p.name === "audit_eligible")?.value).toBe(122);
   });
 
   it("is void when the summary has no tensor audit, a malformed one, an audit mode other than the setting's, or the setting is off", async () => {
     await voided({ FAKE_NO_AUDIT: "1" }, "tensor audit");
     await voided({ FAKE_AUDIT_CHECKED: "-1" }, "tensor audit");
     await voided({ FAKE_AUDIT_MODE: "sampled" }, "ran in sampled mode, not the full of ARENEON_NATIVE_AUDIT");
-    await voided({ ARENEON_NATIVE_AUDIT: "sampled:16" }, "ran in full mode, not the sampled of ARENEON_NATIVE_AUDIT");
+    await voided({ ARENEON_NATIVE_AUDIT: "sampled:13" }, "ran in full mode, not the sampled of ARENEON_NATIVE_AUDIT");
     await voided({ ARENEON_NATIVE_AUDIT: "off", FAKE_AUDIT_MODE: "off" }, "audited, full or sampled");
   });
 

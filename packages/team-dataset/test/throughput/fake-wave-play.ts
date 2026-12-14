@@ -1,7 +1,7 @@
 // A stand-in for `play-generation.ts --native-state --native-wave` for the wave launcher's tests: it records the flags it was given and the
 // wave host command it was handed (`ARENEON_WAVE_HOST_COMMAND`, run once as the fake wave host process, whose CPU the harness must count), and
 // leaves what the real play leaves: the run record, generation.json, the Episodes, the native summary with its wave block, and the stdout lines.
-// FAKE_NO_SUMMARY, FAKE_NO_WAVE, FAKE_NO_STAGES, FAKE_ATTEMPTS, FAKE_DIVERGENCES, FAKE_NO_SHADOW, FAKE_REFERENCE_LIMIT, FAKE_COUNT_MISMATCHES, FAKE_NO_SAMPLE, FAKE_EMPTY_SHADOW, FAKE_BAD_SHADOW, FAKE_BAD_SEAT, FAKE_SEAT_MISSING, FAKE_SEAT_DIFFS, FAKE_SEAT_REF_ERRORS, FAKE_BAD_STAGE, FAKE_NO_LEAGUE, FAKE_NO_PROFILE, FAKE_HASH and FAKE_NO_AUDIT, FAKE_AUDIT_MODE, FAKE_AUDIT_CHECKED, FAKE_AUDIT_MS and FAKE_EXIT bend the output for the void cases.
+// FAKE_NO_SUMMARY, FAKE_NO_WAVE, FAKE_NO_STAGES, FAKE_ATTEMPTS, FAKE_DIVERGENCES, FAKE_NO_SHADOW, FAKE_REFERENCE_LIMIT, FAKE_COUNT_MISMATCHES, FAKE_NO_SAMPLE, FAKE_EMPTY_SHADOW, FAKE_BAD_SHADOW, FAKE_BAD_SEAT, FAKE_SEAT_MISSING, FAKE_SEAT_DIFFS, FAKE_SEAT_REF_ERRORS, FAKE_BAD_STAGE, FAKE_NO_LEAGUE, FAKE_NO_PROFILE, FAKE_HASH and FAKE_ROUTED_DECISIONS, FAKE_NO_AUDIT, FAKE_AUDIT_MODE, FAKE_AUDIT_CHECKED, FAKE_AUDIT_MS and FAKE_EXIT bend the output for the void cases.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +22,9 @@ if (list.length > 0) spawnSync(list[0] as string, list.slice(1), { stdio: "ignor
 const sample = JSON.parse(readFileSync(new URL("../../../../fixtures/contracts/v1/league-run-record/valid/native.json", import.meta.url), "utf8")) as Record<string, unknown>;
 mkdirSync(join(out, "episodes"), { recursive: true });
 if (process.env.FAKE_NO_LEAGUE === undefined) writeFileSync(join(out, "league-run.json"), JSON.stringify({ ...sample, pair_policy_id: values["policy-id"] }));
-writeFileSync(join(out, "generation.json"), JSON.stringify({ games: [{ game: 0, seed: "s0", engine: "native" }] }));
+const routed = process.env.FAKE_ROUTED_DECISIONS;
+writeFileSync(join(out, "generation.json"), JSON.stringify({ games: [{ game: 0, seed: "s0", engine: "native" }, ...(routed === undefined ? [] : [{ game: 1, seed: "s1", engine: "showdown" }])] }));
+if (routed !== undefined) writeFileSync(join(out, "episodes", "1.json"), JSON.stringify({ provenance: { behaviour_policy_id: values["policy-id"], collection: { seed: "s1" } }, decisions: Array.from({ length: Number(routed) }, () => ({})) }));
 writeFileSync(join(out, "episodes", "0.json"), JSON.stringify({ provenance: { behaviour_policy_id: values["policy-id"], collection: { seed: "s0" } }, decisions: Array.from({ length: 122 }, () => ({})) }));
 writeFileSync(join(out, "flags.json"), JSON.stringify({ argv: process.argv.slice(2), host: list, audit: process.env.ARENEON_AUDIT_COMMAND }));
 const attempts = Array.from({ length: Number(process.env.FAKE_ATTEMPTS ?? "1") }, (_, i) => ({ attempt: i + 1 }));
