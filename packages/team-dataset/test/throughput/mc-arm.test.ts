@@ -92,19 +92,30 @@ describe("mcArm parameters", () => {
     expect(report.arm.id).toBe(NATIVE_WAVE_ARM);
   });
 
-  it("is not void for missing shadow parameters when the record goes through evaluateWindow", async () => {
-    const dir = tempDir();
-    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport(SHADOW.map((name) => ({ name, value: 0 })))));
-    const report = await mcArm(options(dir)).collect(context(dir));
+  it("passes every parameter and value through to evaluateWindow: none void for missing shadow params, a nonzero value reported, native_threads alone void", async () => {
     const root = new URL("../../../../", import.meta.url);
     const sample = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
     const plan = readWindowPlan(readFileSync(new URL("config/throughput/mc-window.json", root), "utf8"));
-    const verdict = evaluateWindow(plan, [{ ...sample, run_id: "mc-t3-r1", report: { ...sample.report, arm: report.arm } }]);
-    expect(verdict.reasons.filter((r) => r.includes("has no seat_shadow"))).toEqual([]);
+    const verdictOf = async (parameters: { name: string; value: number }[]) => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport(parameters)));
+      const report = await mcArm(options(dir)).collect(context(dir));
+      return { report, verdict: evaluateWindow(plan, [{ ...sample, run_id: "mc-t3-r1", report: { ...sample.report, arm: report.arm } }]) };
+    };
+    const clean = await verdictOf(SHADOW.map((name) => ({ name, value: 0 })));
+    expect(clean.report.arm.parameters).toEqual([...SHADOW, "native_threads"].sort().map((name) => ({ name, value: name === "native_threads" ? 3 : 0 })));
+    expect(clean.verdict.reasons.filter((r) => /shadow|ArmReport/.test(r))).toEqual([]);
+    const one = await verdictOf(SHADOW.map((name) => ({ name, value: name === "shadow_differences" ? 1 : 0 })));
+    expect(one.verdict.reasons).toContain("mc-t3-r1: shadow_differences is 1, not 0");
+    const missing = await verdictOf([]);
+    expect(missing.report.arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    expect(missing.verdict.reasons.some((r) => r.startsWith("mc-t3-r1: the ArmReport has no seat_shadow_differences, "))).toBe(true);
   });
 
-  it("fails closed with a typed error when the command names native_threads itself, never overwriting", async () => {
+  it("accepts the command naming native_threads with the harness's own value and fails closed with a typed error on another value, never overwriting", async () => {
     const dir = tempDir();
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }])));
+    expect((await mcArm(options(dir)).collect(context(dir))).arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
     writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 99 }])));
     await expect(mcArm(options(dir)).collect(context(dir))).rejects.toThrow(McArmError);
   });

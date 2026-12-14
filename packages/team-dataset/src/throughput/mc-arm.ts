@@ -73,11 +73,11 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
   return { ...own, description, collect: async (context) => {
       const report = await own.collect(context);
       // the arm and the pool are the harness's, so the sweep and the baseline are told apart and compared on the pool they were given; the plan and config hashes are the command's
-      // the command's own parameters (its shadow counts) stay beside the harness's `native_threads`; a name in both is a conflict, and the contract wants them sorted by name
-      const mine = new Set(description.arm.parameters.map((p) => p.name));
-      const clash = report.arm.parameters.find((p) => mine.has(p.name));
-      if (clash !== undefined) throw new McArmError(`the command's report names the harness's parameter ${clash.name}: the run is void`);
-      const parameters = [...description.arm.parameters, ...report.arm.parameters].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      // the command's own parameters (its shadow counts) stay beside the harness's `native_threads`. The command may repeat a harness parameter with the harness's value (the real launcher does); another value is a conflict, never an overwrite. The contract wants them sorted by name, each once.
+      const mine = new Map(description.arm.parameters.map((p) => [p.name, p.value]));
+      const clash = report.arm.parameters.find((p) => mine.has(p.name) && mine.get(p.name) !== p.value);
+      if (clash !== undefined) throw new McArmError(`the command's report gives the harness's parameter ${clash.name} another value: the run is void`);
+      const parameters = [...description.arm.parameters, ...report.arm.parameters.filter((p) => !mine.has(p.name))].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       return { ...report, arm: { ...description.arm, parameters }, plan: { ...report.plan, pool_id: description.plan.pool_id, pool_hash: description.plan.pool_hash } };
     },
   };
