@@ -26,6 +26,7 @@ Subsystem documentation split out of `CLAUDE.md`. `CLAUDE.md` keeps the commands
 | [damage-kernel.md](damage-kernel.md) | Damage kernel: The clean-room integer damage kernel behind the probe interface (ADR-030 step 3), its data reflection, effects record, admission through the differential harness and measured speed. |
 | [throughput.md](throughput.md) | Throughput harness: Decisions per host-core-hour of an arm (the Showdown path, a native engine, a GPU engine) measured one way: exact host CPU of the whole process tree, the ADR-028 idle-machine guard, the `ThroughputRecord` and `ArmReport` contract and the `throughput-bench.ts` command. |
 | [training-loop-learner.md](training-loop-learner.md) | Training loop and learner: TrainingRunConfig, the PPO and cloning learners, warm start, schedules, the generation loop, run metrics, teacher data and the GPU learner. |
+| [learner-data-parallel.md](learner-data-parallel.md) | Data-parallel learner: design note for multi-GPU training on a rented box (deterministic chunk-order gradient fold, identity and determinism rules, learner changes, expected scaling). |
 | [league.md](league.md) | League seeds: League seed derivation and the LeagueRunRecord. |
 | [progress-evaluation.md](progress-evaluation.md) | Progress evaluation and reports: The progress evaluation, head-to-head tools, diagnostics, the look log and the run dashboard. |
 | [evaluation-protocol.md](evaluation-protocol.md) | Evaluation records, register and sealed sets: Evaluation records, the append-only register and sealed team generation. |
