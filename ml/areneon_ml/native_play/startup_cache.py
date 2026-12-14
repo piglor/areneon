@@ -9,7 +9,7 @@ result depends on, and a process that finds its exact key adopts the entry inste
 again. It never skips the check for an input it has not seen: any change of an input is another
 key, and a missing, unreadable, malformed or failed entry is a miss (R-inv then runs).
 
-What the key covers: the cache format and the source of the whole ``areneon_ml`` and
+What the key covers: the cache format and the source and data files of the whole ``areneon_ml`` and
 ``areneon_contracts`` package trees (``code_digest``: a change anywhere is another key, no hand-
 kept list to go stale); the engine data's hash and attribute digest; the environment fingerprint
 without its R-inv entry (GPU, drivers, torch, TF32 and workspace settings, and the graph
@@ -76,12 +76,16 @@ PACKAGE_ROOTS = (
 
 
 def tree_digest(roots: Sequence[Path]) -> str:
-    """One hash over every ``.py`` file under ``roots``: path relative to its root, then content,
-    in sorted path order, so any added, removed, renamed or edited file changes it."""
+    """One hash over every regular file under ``roots`` (``__pycache__`` and ``*.pyc`` aside):
+    path relative to its root, then content, in sorted path order, so any added, removed, renamed
+    or edited file changes it. Data files count: the reducer's JSON tables feed the encoder."""
     digest = hashlib.sha256()
     for root in roots:
-        for path in sorted(root.rglob("*.py")):
-            digest.update(path.relative_to(root).as_posix().encode())
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root)
+            if "__pycache__" in relative.parts or path.suffix == ".pyc" or not path.is_file():
+                continue
+            digest.update(relative.as_posix().encode())
             digest.update(hashlib.sha256(path.read_bytes()).digest())
         digest.update(b"|")
     return digest.hexdigest()

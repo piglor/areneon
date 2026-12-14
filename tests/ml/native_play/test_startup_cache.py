@@ -7,6 +7,7 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -115,6 +116,34 @@ def test_a_change_to_any_module_changes_the_tree_digest(tmp_path: Path) -> None:
     (tree / "new.py").rename(tree / "renamed.py")  # a rename
     renamed = sc.tree_digest([tree])
     assert len({before, edited, added, renamed}) == 4
+
+
+def test_data_files_count_and_bytecode_does_not(tmp_path: Path) -> None:
+    tree = tmp_path / "pkg"
+    (tree / "reducer" / "data").mkdir(parents=True)
+    (tree / "__pycache__").mkdir()
+    table = tree / "reducer" / "data" / "stall-moves.json"
+    table.write_text("[1]", encoding="utf-8")
+    before = sc.tree_digest([tree])
+    (tree / "__pycache__" / "x.cpython-312.pyc").write_bytes(b"1")
+    (tree / "y.pyc").write_bytes(b"1")
+    assert sc.tree_digest([tree]) == before
+    table.write_text("[2]", encoding="utf-8")
+    assert sc.tree_digest([tree]) != before
+
+
+def test_the_key_misses_when_a_reducer_data_table_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = sc.PACKAGE_ROOTS[0] / "reducer" / "data"
+    assert list(real.glob("*.json")), "the reducer's data tables are under the first root"
+    tree = tmp_path / "areneon_ml"
+    shutil.copytree(sc.PACKAGE_ROOTS[0], tree, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(sc, "PACKAGE_ROOTS", (tree,))
+    before = key()
+    target = sorted((tree / "reducer" / "data").glob("*.json"))[0]
+    target.write_bytes(target.read_bytes() + b" ")
+    assert key() != before
 
 
 def test_the_key_misses_when_a_module_off_the_old_list_changes(
