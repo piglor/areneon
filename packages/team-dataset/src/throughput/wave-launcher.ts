@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type ArmReport, jcs, type Json, readArmReport, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
+import { auditModeOf } from "../native-audit-port.ts";
 import { buildLoopPlay, routedPolicyIdOf } from "./loop-play.ts";
 import { NATIVE_WAVE_ARM } from "./mc-arm.ts";
 import { prepareStanding } from "./native-loop-arm.ts";
@@ -51,6 +52,8 @@ export interface WaveReportInput {
   poolHash: string | null;
   policyId: string;
   gpu: boolean;
+  /** The `ARENEON_NATIVE_AUDIT` the play ran under (unset: full). */
+  auditEnv?: string | undefined;
 }
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -85,6 +88,27 @@ function shadowCounts(summary: unknown): { name: string; value: number }[] {
   ];
 }
 
+/**
+ * The audit the run carried out, as ArmReport parameters for the window's verdict: `audit_stride` (0: full, else the stride of the setting it ran under), the decisions
+ * it `audit_checked` and the time it took (`audit_ms`). The summary's own audit mode must be the setting's: a run that audited otherwise has no figure.
+ */
+function auditCounts(summary: unknown, auditEnv: string | undefined): { name: string; value: number }[] {
+  const audit = isObject(summary) ? summary.tensor_audit : undefined;
+  let setting: ReturnType<typeof auditModeOf>;
+  try {
+    setting = auditModeOf({ ARENEON_NATIVE_AUDIT: auditEnv });
+  } catch (error) {
+    throw new WaveLauncherError(`${(error as Error).message}: the run is void`);
+  }
+  if (!isObject(audit) || !count(audit.checked) || !count(audit.ms)) throw new WaveLauncherError("the native summary has no tensor audit with whole-number checked and ms: the run is void");
+  if (audit.mode !== setting.mode) throw new WaveLauncherError(`the native summary's tensor audit ran in ${String(audit.mode)} mode, not the ${setting.mode} of ARENEON_NATIVE_AUDIT: the run is void`);
+  return [
+    { name: "audit_checked", value: audit.checked },
+    { name: "audit_ms", value: audit.ms },
+    { name: "audit_stride", value: setting.mode === "full" ? 0 : setting.stride },
+  ];
+}
+
 /** The ArmReport of a finished wave play, or a typed error when the run has no figure. */
 export function waveReport(input: WaveReportInput): ArmReport {
   let played: ReturnType<typeof parsePlayOutput>;
@@ -109,6 +133,7 @@ export function waveReport(input: WaveReportInput): ArmReport {
   const s = parsed as { aborted?: unknown; attempts?: unknown; native?: { divergences?: unknown } };
   if (!isObject(parsed) || s.aborted === true || !Array.isArray(s.attempts) || s.attempts.length !== 1) throw new WaveLauncherError("the wave generation did not commit its first attempt: the run is void");
   const shadow = shadowCounts(parsed);
+  const audit = auditCounts(parsed, input.auditEnv);
   if (record.native === undefined) throw new WaveLauncherError("the wave play's run record has no native counts: the run is void");
   if (record.run_config_hash !== summary.run_config_hash) throw new WaveLauncherError("the play's run config hash differs between its summary line and its run record: the run is void");
   if (record.pair_policy_id !== input.policyId) throw new WaveLauncherError("the play's pair policy id differs from the one the launcher gave it: the run is void");
@@ -132,7 +157,7 @@ export function waveReport(input: WaveReportInput): ArmReport {
   }
   return {
     schema_version: 1,
-    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [{ name: "native_threads", value: input.threads }, ...shadow] },
+    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [...audit, { name: "native_threads", value: input.threads }, ...shadow] },
     plan: { pool_id: input.poolId, pool_hash: input.poolHash, plan_hash: record.plan_hash, config_hash: record.run_config_hash },
     counts: { games: record.games, games_forfeited: record.forfeits, games_on_showdown: record.native.routed_games, decisions: summary.examples, scripted_decisions: profile === undefined ? 0 : Math.max(0, profile.decisions - summary.examples) },
     phases,
@@ -257,7 +282,7 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
   const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(values["ids-python"] ?? need("worker-python"), config, resolve(need("engine-data")));
   const { code, reason } = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
   if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}${reason === "" ? "" : ` (${reason})`}: the run is void`);
-  const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true });
+  const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true, auditEnv: io.env.ARENEON_NATIVE_AUDIT });
   try {
     readArmReport(report);
   } catch (error) {

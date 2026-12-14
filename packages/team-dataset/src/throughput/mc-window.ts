@@ -31,9 +31,13 @@ export interface WindowPlan {
   min_free_ram_gib: number;
   /** The audit mode every native run of the window plays under: `sampled:<stride>` (ADR-032 section 5.4 steady state) or `full` (an admission or correctness run). */
   audit_mode: string;
+  /** The ADR-032 section 5.4 floor of a sampled audit: a native run checks at least max(`audit_min_share_permille` of its decisions, `audit_min_decisions`). */
+  audit_floor_source: string;
+  audit_min_share_permille: number;
+  audit_min_decisions: number;
 }
 
-const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode"];
+const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
 const isCount = (value: unknown, min = 1): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 const isCounts = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.every((v) => isCount(v)) && new Set(value).size === value.length;
 
@@ -51,8 +55,8 @@ export function readWindowPlan(text: string): WindowPlan {
   if (plan.format !== "mc-window/2") throw new WindowPlanError("the window plan is of an unknown format");
   const slices = plan.slices;
   const slicesOk = Array.isArray(slices) && slices.length > 0 && slices.every((s) => typeof s === "object" && s !== null && Object.keys(s).length === 2 && typeof (s as { id: unknown }).id === "string" && isCount((s as { pr: unknown }).pr));
-  const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib"].every((key) => isCount(plan[key]));
-  if (!slicesOk || !counts || typeof plan.floor_source !== "string" || !isCounts(plan.native_threads) || !isCounts(plan.game_processes)) throw new WindowPlanError("the window plan's fields are whole numbers, a source and a list of slices");
+  const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib", "audit_min_share_permille", "audit_min_decisions"].every((key) => isCount(plan[key]));
+  if (!slicesOk || !counts || typeof plan.floor_source !== "string" || typeof plan.audit_floor_source !== "string" || !isCounts(plan.native_threads) || !isCounts(plan.game_processes)) throw new WindowPlanError("the window plan's fields are whole numbers, a source and a list of slices");
   if ((plan.floor_permille as number) > (plan.target_permille as number)) throw new WindowPlanError("the window plan's floor is above its target");
   if (typeof plan.audit_mode !== "string" || plan.audit_mode === "") throw new WindowPlanError("the window plan names its audit mode, full or sampled:<stride>");
   try {
@@ -329,7 +333,12 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     if (checked === null || own === null) reasons.push(`${r.run_id}: the ArmReport has no ${AUDIT_PARAMS.join(", ")}: the audit mode of the run is unknown`);
     else if (own !== stride) reasons.push(`${r.run_id}: audited in ${own === 0 ? "full" : `sampled:${own}`} mode, but the window plan's audit mode is ${plan.audit_mode}`);
     else if (checked === 0) reasons.push(`${r.run_id}: no decision was audited`);
-    else audited += checked;
+    else {
+      // A sampled audit checks at least max(its share of the run's decisions, the minimum count); a full audit is every decision, so it has no such floor.
+      const floor = Math.max(Math.ceil((r.report.counts.decisions * plan.audit_min_share_permille) / 1000), plan.audit_min_decisions);
+      if (stride > 0 && checked < floor) reasons.push(`${r.run_id}: ${checked} decisions audited, below the sampled audit's floor of ${floor} (${plan.audit_floor_source})`);
+      else audited += checked;
+    }
     const ms = param(r, "audit_ms");
     if (ms !== null) auditMs = (auditMs ?? 0) + ms;
   }

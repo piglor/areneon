@@ -148,7 +148,7 @@ describe("mc-window verdict", () => {
   const writeRun = (out: string, id: string, arm: "showdown" | "native-wave", point: number, rate: number, extra: object = {}): void => {
     const record = JSON.parse(SAMPLE) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     record.run_id = id;
-    record.report.arm = { id: arm, label: arm, parameters: [...(arm === "showdown" ? [] : [{ name: "audit_checked", value: 1400 }, { name: "audit_stride", value: 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" ? [] : ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"].map((name) => ({ name, value: 0 })))] };
+    record.report.arm = { id: arm, label: arm, parameters: [...(arm === "showdown" ? [] : [{ name: "audit_checked", value: 5000 }, { name: "audit_stride", value: 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" ? [] : ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"].map((name) => ({ name, value: 0 })))] };
     record.report.counts = { ...record.report.counts, games: 2048, decisions: 79_000 };
     // a consistent record: the CPU that gives the rate, one role, no GPU, and the rates the record itself implies
     const total = Math.ceil((79_000 * 3_600_000) / rate);

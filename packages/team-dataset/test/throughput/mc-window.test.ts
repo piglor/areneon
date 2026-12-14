@@ -194,7 +194,7 @@ const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: nu
   conditions: { ...SAMPLE.conditions, mode: over.mode ?? "idle" },
   report: {
     ...SAMPLE.report,
-    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? 1400 }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
+    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? Math.ceil((over.decisions ?? 79_000) / 20) }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 20 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
     plan: { ...SAMPLE.report.plan, pool_hash: over.pool ?? SAMPLE.report.plan.pool_hash },
     counts: { ...SAMPLE.report.counts, games: over.games ?? 2048, decisions: over.decisions ?? 79_000 },
   },
@@ -283,11 +283,27 @@ describe("evaluateWindow", () => {
     expect(swap(run("native-wave", 2, 100_000, 1, { noAudit: true })).reasons).toEqual(["native-wave-2-r1: the ArmReport has no audit_checked, audit_stride: the audit mode of the run is unknown"]);
     expect(swap(run("native-wave", 2, 100_000, 1, { checked: 0 })).reasons).toEqual(["native-wave-2-r1: no decision was audited"]);
   });
+  it("is void for a sampled run that audited below max(5% of its decisions, 1,024): at the floor passes, one below voids, and the minimum count binds a small run", () => {
+    const base = window((t) => t * 50_000);
+    const at = base.findIndex((r) => r.run_id === "native-wave-2-r1");
+    const swap = (record: ThroughputRecord, plan = PLAN): WindowVerdictLike => evaluateWindow(plan, base.map((r, i) => (i === at ? record : r)));
+    // 79,000 decisions: 5% is 3,950
+    expect(swap(run("native-wave", 2, 100_000, 1, { checked: 3950 })).status).toBe("go");
+    expect(swap(run("native-wave", 2, 100_000, 1, { checked: 3949 })).reasons).toEqual([expect.stringMatching(/^native-wave-2-r1: 3949 decisions audited, below the sampled audit's floor of 3950 \(ADR-032 section 5.4/)]);
+    // 10,000 decisions: 5% is 500, so the 1,024 minimum binds (a plan with a smaller protocol size)
+    const small = { ...PLAN, min_decisions: 1 };
+    expect(swap(run("native-wave", 2, 100_000, 1, { decisions: 10_000, checked: 1023 }), small).reasons).toEqual([expect.stringContaining("below the sampled audit's floor of 1024")]);
+    expect(swap(run("native-wave", 2, 100_000, 1, { decisions: 10_000, checked: 1024 }), small).status).toBe("go");
+    // a full audit is every decision: no such floor
+    const fullPlan = { ...PLAN, audit_mode: "full" };
+    const fullWindow = window((t) => t * 50_000).map((r) => (r.report.arm.id === "native-wave" ? run("native-wave", Number(r.run_id.split("-")[2]), 400_000 + Number(r.run_id.slice(-1)), Number(r.run_id.slice(-1)), { stride: 0, checked: 5 }) : r));
+    expect(evaluateWindow(fullPlan, fullWindow).status).toBe("go");
+  });
   it("reports the audit mode, the audited count, the plan hash and, where carried, the audit's own time apart from the gate", () => {
     const verdict = evaluateWindow(PLAN, window((t) => t * 50_000));
-    expect(verdict).toMatchObject({ status: "go", audit_mode: "sampled:20", audited_decisions: 1400 * 15, audit_ms: null });
+    expect(verdict).toMatchObject({ status: "go", audit_mode: "sampled:20", audited_decisions: 3950 * 15, audit_ms: null });
     const text = renderVerdict(verdict, PLAN);
-    expect(text).toContain("Audit mode: sampled:20; 21,000 decisions audited");
+    expect(text).toContain("Audit mode: sampled:20; 59,250 decisions audited");
     expect(text).toContain(planHashOf(PLAN));
     expect(text).not.toContain("audit time");
     const full = { ...PLAN, audit_mode: "full" };
