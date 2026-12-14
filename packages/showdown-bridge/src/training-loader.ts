@@ -284,6 +284,8 @@ export function trainingExample(
 
 /** The Episode's TrainingExamples, one per decision (only those of `only`'s request numbers when given: the label stream, #1290). */
 export async function examplesOf(episode: Episode, hash: string, features: TrainingInput["features"], sheet: TrainingInput["sheet"], only?: ReadonlySet<number>, known?: readonly Observation[]): Promise<TrainingExample[]> {
+  // Contract (#1686): each example is the reader's own, not a copy: it holds the observation, candidate_features and opponent_sheet it was built from
+  // (shared, read-only; the stream only prints them) and the examples are for printing or reading, never for editing.
   // `known` are the observations `readTrainingObserved` built while checking this very Episode: the same bytes, built once (#1192).
   const observations = known ?? (await decisionObservations(episode));
   const outcome = outcomeOf(episode);
@@ -476,10 +478,7 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
       }
       // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
       const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true);
-      // A file as the writer leaves it (canonical text and a newline) is its own hash's preimage: hashing the bytes proves the name, and
-      // the canonical form is not rebuilt. Any other file takes the definition (`episodeHash` of the parsed Episode).
-      const canonical = text.endsWith("\n") && (await nodeSha256(new TextEncoder().encode(text.slice(0, -1)))) === hash;
-      if (!canonical && (await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
+      if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
       yield [hash, episode, observations];
     }
   };
