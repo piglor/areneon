@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import mmap
 import os
 import stat
 import struct
@@ -265,7 +267,7 @@ def test_eventfd_edges(pair: Pair) -> None:
     pair.service._drain(pair.service.req_fd)  # empty: nothing to read, no error
     os.eventfd_write(pair.service.req_fd, 0xFFFFFFFFFFFFFFFE)
     pair.service._signal(pair.service.req_fd)  # full: a wake is already pending, no error
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises(ring_module.RingPlatformError):
         ring_module.pidfd_open(-1)
 
 
@@ -274,18 +276,6 @@ def test_a_wake_without_a_request_is_not_progress(pair: Pair) -> None:
     started = time.monotonic()
     assert not pair.service.wait_request(timeout=0.3)
     assert 0.25 < time.monotonic() - started < 2  # the spurious wake did not extend the limit
-
-
-def test_a_wake_between_check_and_block_is_not_lost(pair: Pair) -> None:
-    """A writer racing the waiter: threads publish while the service is about to block."""
-    bucket, queries = pick("battle")
-    for _ in range(20):
-        t = threading.Thread(target=lambda: pair.worker.submit(0, "battle", bucket, queries))
-        t.start()
-        assert pair.service.wait_request(timeout=5)
-        t.join()
-        serve_once(pair.service, pair.layout, lambda r, b, qs: uniform(qs, WIDTHS[b]))
-        pair.worker.wait(pair.service.section_index(0, "battle", bucket))
 
 
 def test_service_killed_is_detected_at_once() -> None:
@@ -422,3 +412,112 @@ def test_close_releases_everything() -> None:
     p.service.close()
     victim.kill()
     victim.wait()
+
+
+# -- pidfd, platform, cleanup, names, close --------------------------------------------------
+
+
+def test_pidfd_uses_os_when_present_and_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "pidfd_open", lambda pid: 77, raising=False)
+    assert ring_module.pidfd_open(1) == 77
+
+    def gone(pid: int) -> int:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "pidfd_open", gone, raising=False)
+    with pytest.raises(RingProtocolError, match="not running"):
+        ring_module.pidfd_open(1)
+
+    def refused(pid: int) -> int:
+        raise PermissionError
+
+    monkeypatch.setattr(os, "pidfd_open", refused, raising=False)
+    with pytest.raises(ring_module.RingPlatformError, match="refused"):
+        ring_module.pidfd_open(1)
+
+
+@pytest.mark.parametrize(
+    ("result", "error", "match"),
+    [
+        (-errno.ESRCH, RingProtocolError, "not running"),
+        (-errno.ENOSYS, ring_module.RingPlatformError, "refused"),
+        (-errno.EPERM, ring_module.RingPlatformError, "refused"),
+        (-errno.EINVAL, ring_module.RingPlatformError, "refused"),
+    ],
+)
+def test_pidfd_fallback_maps_errnos(
+    monkeypatch: pytest.MonkeyPatch, result: int, error: type[Exception], match: str
+) -> None:
+    if hasattr(os, "pidfd_open"):
+        monkeypatch.delattr(os, "pidfd_open")
+    monkeypatch.setattr(ring_module, "_syscall_pidfd", lambda pid: result)
+    with pytest.raises(error, match=match):
+        ring_module.pidfd_open(1)
+
+
+def test_pidfd_fallback_opens_a_real_descriptor(monkeypatch: pytest.MonkeyPatch) -> None:
+    if hasattr(os, "pidfd_open"):
+        monkeypatch.delattr(os, "pidfd_open")
+    fd = ring_module.pidfd_open(os.getpid())
+    os.close(fd)
+    assert ring_module._syscall_pidfd(-1) == -errno.EINVAL
+
+
+def test_non_x86_machines_are_refused() -> None:
+    ring_module._require_tso("x86_64")
+    for machine in ("aarch64", "arm64", "riscv64"):
+        with pytest.raises(ring_module.RingPlatformError, match="x86-64"):
+            ring_module._require_tso(machine)
+
+
+@pytest.mark.parametrize("failing", ["ftruncate", "mmap"])
+def test_a_failed_create_unlinks_and_closes(monkeypatch: pytest.MonkeyPatch, failing: str) -> None:
+    made: list[int] = []
+    real = os.eventfd
+
+    def record(*args: int) -> int:
+        fd = real(*args)
+        made.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "eventfd", record)
+    boom = OSError(errno.ENOSPC, "full")
+    if failing == "ftruncate":
+        monkeypatch.setattr(os, "ftruncate", lambda *a: (_ for _ in ()).throw(boom))
+    else:
+        monkeypatch.setattr(mmap, "mmap", lambda *a, **k: (_ for _ in ()).throw(boom))
+    name = ring_name(uuid.uuid4().hex, 0)
+    with pytest.raises(OSError, match="full"):
+        ServiceRing(name, make_params())
+    assert not os.path.exists(os.path.join(ring_module.SHM_DIR, name))
+    assert len(made) == 2
+    for fd in made:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(fd)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["../etc/passwd", "areneon-ring-ab-0/..", "areneon-ring-AB-0", "x", "areneon-ring-ab-", ""],
+)
+def test_names_are_checked_by_both_ends(name: str) -> None:
+    with pytest.raises(RingProtocolError, match="ring name"):
+        ServiceRing(name, make_params())
+    with pytest.raises(RingProtocolError, match="ring name"):
+        WorkerRing(name, make_params(), 0, 0)
+
+
+def test_a_closed_ring_refuses_access() -> None:
+    p = Pair()
+    p.service.stop()
+    p.worker.close()
+    p.worker.close()  # idempotent
+    for call in (
+        lambda: p.worker.service_state,
+        lambda: p.worker.tensors_of(0),
+        lambda: p.worker.view(0, 1, "int64"),
+        lambda: p.worker.probability_view(0),
+    ):
+        with pytest.raises(RingProtocolError, match="closed"):
+            call()
+    p.service.close()

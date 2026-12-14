@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import mmap
 import os
+import platform
 import re
 import select
 import struct
@@ -55,14 +57,60 @@ class RingTimeout(RingProtocolError):
 SYS_PIDFD_OPEN = 434  # the same number on x86-64 and aarch64 (the unified syscall table)
 
 
-def pidfd_open(pid: int) -> int:
-    """A pollable descriptor of a process (Linux 5.3+); ``os.pidfd_open`` is not in every build."""
+class RingPlatformError(RingProtocolError):
+    """The machine or kernel cannot give what the ring needs (the message states the rule)."""
+
+
+def _syscall_pidfd(pid: int) -> int:
+    """``pidfd_open`` by syscall: the descriptor, or ``-errno``."""
     libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_uint]
+    libc.syscall.restype = ctypes.c_long
     fd = int(libc.syscall(SYS_PIDFD_OPEN, pid, 0))
-    if fd < 0:
-        err = ctypes.get_errno()
-        raise ProcessLookupError(err, os.strerror(err))
-    return fd
+    return fd if fd >= 0 else -ctypes.get_errno()
+
+
+def pidfd_open(pid: int) -> int:
+    """A pollable descriptor of a process (Linux 5.3+).
+
+    Uses ``os.pidfd_open`` when this Python has it and the raw syscall otherwise. A process that
+    does not exist is ``RingProtocolError``; any other failure (no syscall, no permission, a bad
+    pid) is ``RingPlatformError``.
+    """
+    if hasattr(os, "pidfd_open"):
+        try:
+            return os.pidfd_open(pid)
+        except ProcessLookupError:
+            raise RingProtocolError("the service process is not running") from None
+        except OSError:
+            raise RingPlatformError("the kernel refused a pidfd for the service process") from None
+    result = _syscall_pidfd(pid)
+    if result >= 0:
+        return result
+    if -result == errno.ESRCH:
+        raise RingProtocolError("the service process is not running")
+    raise RingPlatformError("the kernel refused a pidfd for the service process")
+
+
+def _require_tso(machine: str) -> None:
+    """The ring's release/acquire pairs are plain stores in the order written: x86-64 only."""
+    if machine not in ("x86_64", "AMD64"):
+        raise RingPlatformError(
+            "ring/1 in Python relies on x86-64 store ordering; this machine is not x86-64"
+        )
+
+
+_require_tso(platform.machine())
+
+
+NAME = re.compile(r"^areneon-ring-[0-9a-f]{1,32}-[0-9]{1,9}$")
+
+
+def check_name(name: str) -> str:
+    """The object name, if it is exactly what ``ring_name`` makes (no ``/``, no ``..``)."""
+    if not NAME.match(name):
+        raise RingProtocolError("a ring name must be areneon-ring-<hex run id>-<worker index>")
+    return name
 
 
 def ring_name(run_id: str, index: int) -> str:
@@ -80,19 +128,27 @@ class _Ring:
         self.req_fd = req_fd
         self.done_fd = done_fd
         self.pidfd: int | None = None
+        self.closed = False
         holder = ctypes.c_char.from_buffer(mm)
         self.base = ctypes.addressof(holder)
         del holder  # the address stays valid for the mapping; the buffer export is released
 
     # -- control words ----------------------------------------------------------------------
 
+    def _live(self) -> None:
+        if self.closed:
+            raise RingProtocolError("the ring is closed")
+
     def _u32(self, offset: int) -> int:
+        self._live()
         return int(struct.unpack_from("<I", self.mm, offset)[0])
 
     def _u64(self, offset: int) -> int:
+        self._live()
         return int(struct.unpack_from("<Q", self.mm, offset)[0])
 
     def _set(self, fmt: str, offset: int, *values: int) -> None:
+        self._live()
         struct.pack_into(fmt, self.mm, offset, *values)
 
     @property
@@ -173,6 +229,7 @@ class _Ring:
 
     def tensors_of(self, section: int) -> list[tuple[str, str, int, int, int, str]]:
         """The section as an arena: ``(name, dtype, address, capacity, stride, per)`` per buffer."""
+        self._live()
         s = self.sections[section]
         out = []
         for (name, dtype, per), stride, (offset, values) in zip(
@@ -182,6 +239,7 @@ class _Ring:
         return out
 
     def view(self, address: int, values: int, dtype: str) -> torch.Tensor:
+        self._live()
         ctype, torch_dtype = _NP[dtype]
         array = (ctype * values).from_address(address)
         return torch.frombuffer(array, dtype=torch_dtype)
@@ -193,6 +251,12 @@ class _Ring:
         )
 
     def close(self) -> None:
+        """Unmap and close. Every tensor view taken from this ring (``view``, ``tensors_of``,
+        the queries ``serve_once`` read) points into the mapping and must not be used after this;
+        the ring's own accessors refuse (``RingProtocolError``)."""
+        if self.closed:
+            return
+        self.closed = True
         self.mm.close()
         if self.pidfd is not None:
             os.close(self.pidfd)
@@ -205,20 +269,26 @@ class ServiceRing(_Ring):
     """The service's end of one worker's ring."""
 
     def __init__(self, name: str, params: RingParams, timeout: float = DEFAULT_TIMEOUT_SECONDS):
-        path = os.path.join(SHM_DIR, name)
+        path = os.path.join(SHM_DIR, check_name(name))
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         self.path = path
         self.timeout = timeout
-        req_fd = os.eventfd(0, os.EFD_NONBLOCK)
-        done_fd = os.eventfd(0, os.EFD_NONBLOCK)
+        fds: list[int] = []
         try:
+            fds = [os.eventfd(0, os.EFD_NONBLOCK), os.eventfd(0, os.EFD_NONBLOCK)]
             image = params.image()
             os.ftruncate(fd, len(image))
             mm = mmap.mmap(fd, len(image))
+            mm[:] = bytes(image)
+        except BaseException:
+            for each in fds:
+                os.close(each)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+            raise
         finally:
             os.close(fd)
-        mm[:] = bytes(image)
-        super().__init__(mm, params, req_fd, done_fd)
+        super().__init__(mm, params, fds[0], fds[1])
 
     def set_ready(self) -> None:
         self._set("<I", self.params.control_offset() + rl.G_SERVICE_STATE, rl.SERVICE_READY)
@@ -332,11 +402,8 @@ class WorkerRing(_Ring):
     ) -> None:
         pidfd: int | None = None
         if service_pid is not None:
-            try:
-                pidfd = pidfd_open(service_pid)
-            except ProcessLookupError:
-                raise RingProtocolError("the service process is not running") from None
-        fd = os.open(os.path.join(SHM_DIR, name), os.O_RDWR)
+            pidfd = pidfd_open(service_pid)
+        fd = os.open(os.path.join(SHM_DIR, check_name(name)), os.O_RDWR)
         try:
             mm = mmap.mmap(fd, 0)
         finally:
