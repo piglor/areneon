@@ -16,6 +16,16 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::{Duration, Instant};
 
+/// A monotonic clock: the time since some fixed start. Production reads `Instant`; tests inject a fake one.
+pub type Clock = Box<dyn Fn() -> Duration>;
+
+/// The real clock.
+#[must_use]
+pub fn real_clock() -> Clock {
+    let start = Instant::now();
+    Box::new(move || start.elapsed())
+}
+
 use areneon_loop::encode::RowTensor;
 use areneon_loop::engine::Role;
 use areneon_loop::host::RowInfo;
@@ -106,6 +116,7 @@ pub struct RingPolicy<B: Backing, W: Wakeups> {
     environment: Json,
     replays: u64,
     timeout: Duration,
+    clock: Clock,
 }
 
 /// One section's request of a round: the rows it holds.
@@ -118,7 +129,7 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
     /// A client for a ring of `params` (its strides are filled in by [`PolicyPort::ready`] from the arena). The object
     /// is not touched until then.
     #[must_use]
-    pub const fn new(backing: B, wakes: W, params: RingParams, environment: Json) -> Self {
+    pub fn new(backing: B, wakes: W, params: RingParams, environment: Json) -> Self {
         Self {
             backing,
             wakes,
@@ -128,12 +139,20 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
             environment,
             replays: 0,
             timeout: WAKE_TIMEOUT,
+            clock: real_clock(),
         }
+    }
+
+    /// The clock the timeouts are measured with (tests inject a fake one).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The wake timeout (tests shorten it).
     #[must_use]
-    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
@@ -193,14 +212,16 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
     }
 
     fn wait_ready(&mut self, layout: &Layout) -> Result<(), PortError> {
-        let started = Instant::now();
+        let started = (self.clock)();
         loop {
             match self.service_state(layout)? {
                 SERVICE_READY => return Ok(()),
                 SERVICE_STOPPED => return refuse("the inference service stopped"),
                 _ => {}
             }
-            let left = self.timeout.saturating_sub(started.elapsed());
+            let left = self
+                .timeout
+                .saturating_sub((self.clock)().saturating_sub(started));
             if left.is_zero() {
                 return refuse("the inference service was not ready in time");
             }
@@ -341,7 +362,7 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
     fn wait_done(&mut self, pending: &[usize]) -> Result<(), PortError> {
         let layout = self.layout()?.clone();
         let mut left: Vec<usize> = pending.to_vec();
-        let mut since = Instant::now();
+        let mut since = (self.clock)();
         let mut timed_out = false;
         loop {
             let before = left.len();
@@ -353,9 +374,11 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
                 return refuse("the inference service did not answer in time");
             }
             if left.len() < before {
-                since = Instant::now();
+                since = (self.clock)();
             }
-            let remaining = self.timeout.saturating_sub(since.elapsed());
+            let remaining = self
+                .timeout
+                .saturating_sub((self.clock)().saturating_sub(since));
             if remaining.is_zero() {
                 timed_out = true;
                 continue;
@@ -610,9 +633,9 @@ mod tests {
         Gone,
         Stopped,
         Skips,
-        /// Each wait takes 250 ms and answers one pending section.
+        /// Each wait takes `pause` and answers one pending section.
         Trickle,
-        /// Each wait takes 250 ms and answers nothing.
+        /// Each wait takes `pause` and answers nothing.
         IdleWake,
         /// Answers every section, then reports a timeout.
         AnswerThenTimeout,
@@ -628,9 +651,21 @@ mod tests {
         wakes: Rc<Cell<u32>>,
         timeouts: Rc<RefCell<Vec<Duration>>>,
         ready_on_wait: bool,
+        /// How long a Trickle or IdleWake wait takes, on the fake clock or (with `real_time`) on the wall clock.
+        pause: Duration,
+        real_time: bool,
+        clock: Rc<Cell<Duration>>,
     }
 
     impl Fake {
+        fn pass(&self) {
+            if self.real_time {
+                std::thread::sleep(self.pause);
+            } else {
+                self.clock.set(self.clock.get() + self.pause);
+            }
+        }
+
         fn answer(&self, only_first: bool) {
             for s in &self.layout.sections {
                 let req = self.mem.load_u64(s.control_offset + C_REQ_SEQ).unwrap();
@@ -701,15 +736,21 @@ mod tests {
                     return Ok(WaitEvent::Woken);
                 }
                 Mode::Trickle => {
-                    std::thread::sleep(Duration::from_millis(250));
+                    self.pass();
                     self.answer(true);
                 }
-                Mode::IdleWake => std::thread::sleep(Duration::from_millis(250)),
+                Mode::IdleWake => self.pass(),
                 Mode::AnswerThenTimeout => {
                     self.answer(false);
                     return Ok(WaitEvent::Timeout);
                 }
-                _ => self.answer(false),
+                _ => {
+                    // an ordinary wait takes a little time on the fake clock, so a start-up wait can run out
+                    if !self.real_time {
+                        self.clock.set(self.clock.get() + Duration::from_millis(10));
+                    }
+                    self.answer(false);
+                }
             }
             Ok(WaitEvent::Woken)
         }
@@ -795,6 +836,17 @@ mod tests {
     }
 
     fn rig(mode: Mode, image: Vec<u8>, timeout: Duration) -> Rig {
+        rig_with(mode, image, timeout, Duration::from_millis(250), false)
+    }
+
+    fn rig_with(
+        mode: Mode,
+        image: Vec<u8>,
+        timeout: Duration,
+        pause: Duration,
+        real_time: bool,
+    ) -> Rig {
+        let clock = Rc::new(Cell::new(Duration::ZERO));
         let params = golden_params();
         let mem = Mem(Rc::new(RefCell::new(image)));
         let (waits, wakes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
@@ -807,8 +859,15 @@ mod tests {
             wakes: wakes.clone(),
             timeouts: timeouts.clone(),
             ready_on_wait: false,
+            pause,
+            real_time,
+            clock: clock.clone(),
         };
-        let policy = RingPolicy::new(mem.clone(), fake, params, Json::Null).with_timeout(timeout);
+        let mut policy =
+            RingPolicy::new(mem.clone(), fake, params, Json::Null).with_timeout(timeout);
+        if !real_time {
+            policy = policy.with_clock(Box::new(move || clock.get()));
+        }
         Rig {
             policy,
             mem,
@@ -1012,24 +1071,41 @@ mod tests {
     #[test]
     fn progress_restarts_the_timeout_and_a_wake_without_progress_does_not() {
         let (_arena, tensors) = arena();
-        // two sections pending (widths 2 and 4); each wait takes 250 ms
+        // two sections pending (widths 2 and 4); each wait takes 250 ms of the fake clock, the timeout is 400 ms
         let rows = [row(0, 0, 0, 2, 2), row(1, 1, 2, 4, 4)];
-        let mut trickle = rig(Mode::Trickle, golden(), Duration::from_millis(400));
+        let ms = Duration::from_millis;
+        let mut trickle = rig(Mode::Trickle, golden(), ms(400));
         trickle.policy.ready(&tensors).unwrap();
         trickle.timeouts.borrow_mut().clear();
         infer(&mut trickle, &tensors, &rows, &mut [0.0; 6]).unwrap();
-        let t = trickle.timeouts.borrow().clone();
-        assert_eq!(t.len(), 2);
-        assert!(t[0] > Duration::from_millis(300), "{t:?}");
         // one section was answered during the first wait: the second wait gets the whole timeout again, not 150 ms
-        assert!(t[1] > Duration::from_millis(300), "{t:?}");
-        let mut idle = rig(Mode::IdleWake, golden(), Duration::from_millis(400));
+        assert_eq!(*trickle.timeouts.borrow(), [ms(400), ms(400)]);
+        let mut idle = rig(Mode::IdleWake, golden(), ms(400));
         idle.policy.ready(&tensors).unwrap();
         idle.timeouts.borrow_mut().clear();
         assert!(message(infer(&mut idle, &tensors, &rows, &mut [0.0; 6])).contains("in time"));
-        let t = idle.timeouts.borrow().clone();
-        assert!(t[0] > Duration::from_millis(300), "{t:?}");
-        assert!(t[1] < Duration::from_millis(200), "{t:?}");
+        // no progress: the second wait gets what is left of the first one's timeout, then the timeout is spent
+        assert_eq!(*idle.timeouts.borrow(), [ms(400), ms(150)]);
+    }
+
+    #[test]
+    fn the_real_clock_smoke_progress_at_a_fifth_of_a_second_restarts_a_two_second_timeout() {
+        let (_arena, tensors) = arena();
+        let rows = [row(0, 0, 0, 2, 2), row(1, 1, 2, 4, 4)];
+        let mut smoke = rig_with(
+            Mode::Trickle,
+            golden(),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+            true,
+        );
+        smoke.policy.ready(&tensors).unwrap();
+        smoke.timeouts.borrow_mut().clear();
+        infer(&mut smoke, &tensors, &rows, &mut [0.0; 6]).unwrap();
+        let t = smoke.timeouts.borrow().clone();
+        assert_eq!(t.len(), 2);
+        // generous margins: the restart gives back nearly the whole 2 s, never the 1.8 s that is left without it
+        assert!(t[1] > Duration::from_millis(1900), "{t:?}");
     }
 
     #[test]
