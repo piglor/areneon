@@ -22,25 +22,15 @@ describe("the ledger delta", () => {
     expect(admissionHash(rebuilt)).toBe(admissionHash(revised));
     expect(newStanding(rebuilt).ledger.revoked.length).toBeGreaterThan(0);
   });
-  it("is the same delta whether the unchanged entities are the root's own objects or equal copies of them", async () => {
+  it("reports the pairs that fell out, and none when the pairs are as they were (the same list, a reordered one or a shorter one)", async () => {
     const report = await reportOf(root, 2, 1, "differs");
     const revised = withCorpus(root, report.tally);
-    const shared = ledgerDelta(root, revised);
-    const copied = ledgerDelta(root, structuredClone(revised));
-    expect(shared).not.toBeNull();
-    expect(JSON.stringify(copied)).toBe(JSON.stringify(shared));
-  });
-  it("finds an entity changed in any field, and takes a reordering of keys for no change", async () => {
-    const report = await reportOf(root, 2, 1, "differs");
-    const revised = withCorpus(root, report.tally);
-    const reordered = structuredClone(revised);
-    reordered.entities = reordered.entities.map((entity) => Object.fromEntries(Object.entries(entity).reverse()) as typeof entity);
-    expect(ledgerDelta(root, reordered)?.entities.map((entity) => entity.id)).toEqual(ledgerDelta(root, revised)?.entities.map((entity) => entity.id));
-    const touched = structuredClone(revised);
-    const changed = new Set(ledgerDelta(root, revised)?.entities.map((entity) => entity.id));
-    const untouched = touched.entities.find((entity) => !changed.has(entity.id)) as unknown as { [key: string]: unknown };
-    untouched.note = [1, { deeper: true }];
-    expect(ledgerDelta(root, touched)?.entities.length).toBe(changed.size + 1);
+    expect(ledgerDelta(root, { ...revised, pairs: [...root.pairs] })?.pairs_removed ?? []).toEqual([]);
+    const reversed = { ...revised, pairs: [...root.pairs].reverse() };
+    expect(ledgerDelta(root, reversed)?.pairs_removed ?? []).toEqual([]);
+    expect(root.pairs.length).toBeGreaterThan(0);
+    const dropped = { ...revised, pairs: root.pairs.slice(1) };
+    expect(ledgerDelta(root, dropped)?.pairs_removed).toEqual([[root.pairs[0]?.a, root.pairs[0]?.b]]);
   });
   it("gives another ledger for another root, which the log's hash then refuses", async () => {
     const report = await reportOf(root, 2, 1, "differs");
