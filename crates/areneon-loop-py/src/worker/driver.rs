@@ -131,14 +131,16 @@ fn answer<E: Engine>(
         Err(HostError::NoRows) => Vec::new(),
         Err(e) => return Err(failed("rows")(e)),
     };
-    let batch = Batch::new(half, temperature_ppm, &rows, &tensors);
+
     let answers = host.answers(half).map_err(failed("answers"))?;
     answers.fill(0.0);
+    // the batch holds the host's mutable borrow of the answer buffer: it cannot outlive the arena it points into
+    let mut batch = Batch::new(half, temperature_ppm, &rows, &tensors, answers);
     let start = Instant::now();
-    let result: Result<(), PortError> = policy.infer(&batch, answers);
+    let result: Result<(), PortError> = policy.infer(&mut batch);
     *policy_ns += u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     result.map_err(failed("answers"))?;
-    check_answers(&rows, answers)?;
+    check_answers(&rows, batch.answers)?;
     Ok(rows.len() as u64)
 }
 
@@ -277,21 +279,21 @@ mod tests {
         assert_eq!(played.records.len(), 2);
     }
 
-    struct Scripted(fn(&Batch<'_>, &mut [f32]) -> Result<(), PortError>);
+    struct Scripted(fn(usize, &mut [f32]) -> Result<(), PortError>);
 
     impl PolicyPort for Scripted {
         fn environment(&mut self) -> Result<areneon_loop::json::Json, PortError> {
             Ok(areneon_loop::json::Json::Null)
         }
-        fn infer(&mut self, batch: &Batch<'_>, answers: &mut [f32]) -> Result<(), PortError> {
-            (self.0)(batch, answers)
+        fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
+            (self.0)(batch.half, &mut *batch.answers)
         }
         fn replays(&self) -> u64 {
             0
         }
     }
 
-    fn refusal(play_with: fn(&Batch<'_>, &mut [f32]) -> Result<(), PortError>) -> AttemptFailed {
+    fn refusal(play_with: fn(usize, &mut [f32]) -> Result<(), PortError>) -> AttemptFailed {
         match play(&mut host(2, 2), &mut Scripted(play_with), 500_000) {
             Err(e) => e,
             Ok(_) => panic!("the attempt should fail"),

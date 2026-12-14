@@ -279,17 +279,18 @@ pub struct ArenaView<'a> {
     pub bytes: &'a [u8],
 }
 
-/// The arena's buffers of a parked half-wave as byte views, valid for the borrow of `batch`.
+/// The arena's buffers of a parked half-wave as byte views, valid for the batch's lifetime `'h`.
 ///
-/// The invariant that makes this sound is the batch's: a [`Batch`] is built only by the issuing loop
-/// (`driver::answer`, whose constructor is private to the worker) from `Host::row_tensors` of a half-wave that is parked.
+/// The invariant that makes this sound is the batch's: a [`Batch<'h>`] is built only by the issuing loop
+/// (`driver::answer`, whose constructor is private to the worker) from `Host::row_tensors` of a half-wave that is parked,
+/// and it holds the host's mutable borrow of the answer buffer for `'h`, so the arena outlives every view.
 /// The addresses are those of `RowArena::tensors`: the buffers are allocated once for the host's life and never
 /// reallocated (`host.rs`), and while the half-wave is parked no job writes its arena, so the bytes are stable for the
 /// call. The views are valid no longer than the batch's borrow, and the loop holds the host borrowed meanwhile.
 ///
 /// # Errors
 /// A buffer with a null or misaligned address, or with an unknown dtype.
-pub fn views<'a>(batch: &'a Batch<'a>) -> io::Result<Vec<ArenaView<'a>>> {
+pub fn views<'h>(batch: &Batch<'h>) -> io::Result<Vec<ArenaView<'h>>> {
     batch
         .tensors
         .iter()
@@ -302,12 +303,17 @@ pub fn views<'a>(batch: &'a Batch<'a>) -> io::Result<Vec<ArenaView<'a>>> {
             if (t.address == 0 && t.capacity > 0) || t.address % size != 0 {
                 return Err(invalid("an arena buffer's address is null or misaligned"));
             }
+            let bytes_len = t
+                .capacity
+                .checked_mul(size)
+                .filter(|n| isize::try_from(*n).is_ok())
+                .ok_or_else(|| invalid("an arena buffer's size overflows"))?;
             let bytes: &[u8] = if t.capacity == 0 {
                 &[]
             } else {
                 // SAFETY: the address and capacity (in values of `size` bytes) are those of a live, aligned `Vec` of the
                 // row arena, valid for reads of `capacity * size` bytes for the batch's borrow (see above).
-                unsafe { std::slice::from_raw_parts(t.address as *const u8, t.capacity * size) }
+                unsafe { std::slice::from_raw_parts(t.address as *const u8, bytes_len) }
             };
             Ok(ArenaView {
                 name: t.name,
@@ -492,7 +498,7 @@ mod tests {
             tensor("b", "float32", floats.as_ptr() as usize, 1),
             tensor("c", "int64", 0, 0),
         ];
-        let batch = Batch::new(0, 1_000_000, &[], &good);
+        let batch = Batch::new(0, 1_000_000, &[], &good, &mut []);
         let found = views(&batch).unwrap();
         assert_eq!(found[0].bytes.len(), 24);
         assert_eq!(found[0].bytes[..8], 1_i64.to_ne_bytes());
@@ -502,9 +508,10 @@ mod tests {
             tensor("x", "int32", ints.as_ptr() as usize, 3),
             tensor("x", "int64", 0, 3),
             tensor("x", "int64", ints.as_ptr() as usize + 1, 1),
+            tensor("x", "int64", ints.as_ptr() as usize, usize::MAX / 4),
         ] {
             let tensors = [bad];
-            assert!(views(&Batch::new(0, 1, &[], &tensors)).is_err());
+            assert!(views(&Batch::new(0, 1, &[], &tensors, &mut [])).is_err());
         }
     }
 }

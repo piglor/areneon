@@ -475,7 +475,7 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
         self.open()
     }
 
-    fn infer(&mut self, batch: &Batch<'_>, answers: &mut [f32]) -> Result<(), PortError> {
+    fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
         let views = views(batch).map_err(|e| PortError(e.to_string()))?;
         if views.len() != N_TENSORS {
             return refuse("the arena does not hold the eight ring tensors");
@@ -485,7 +485,9 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
             return refuse("a half-wave beyond the ring's");
         }
         let mut by_section: BTreeMap<usize, Vec<&RowInfo>> = BTreeMap::new();
-        for row in batch.rows {
+        let rows = batch.rows;
+        let answers = &mut *batch.answers;
+        for row in rows {
             let role = match row.role {
                 Role::Battle => 0,
                 Role::Preview => 1,
@@ -888,7 +890,7 @@ mod tests {
         answers: &mut [f32],
     ) -> Result<(), PortError> {
         rig.policy
-            .infer(&Batch::new(0, 1_000_000, rows, tensors), answers)
+            .infer(&mut Batch::new(0, 1_000_000, rows, tensors, answers))
     }
 
     fn message(r: Result<(), PortError>) -> String {
@@ -1142,7 +1144,9 @@ mod tests {
             ))
             .contains("outside the arena")
         );
-        let out = rig.policy.infer(&Batch::new(2, 1, &[], &tensors), &mut []);
+        let out = rig
+            .policy
+            .infer(&mut Batch::new(2, 1, &[], &tensors, &mut []));
         assert!(message(out).contains("beyond the ring's"));
         assert!(
             message(infer(
