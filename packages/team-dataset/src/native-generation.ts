@@ -170,6 +170,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const native = {
         route: () => routed,
         writers: input.writers,
+        ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
         play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => backend.play(entries, tools, { generation, attempt, ledger_hash }),
         ...(audit.mode === "off" || digest === undefined
           ? {}
