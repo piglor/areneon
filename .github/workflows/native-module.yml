@@ -121,6 +121,12 @@ jobs:
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           make native-loop-py
           test -f .tmp/loop-py/python/areneon_loop_py.abi3.so
+      # The Python-free game worker (crates/areneon-loop-py, bin areneon-wave-worker; ADR-034 I3), from the same checkout.
+      - name: the Python-free game worker (areneon-wave-worker)
+        run: |
+          set -euo pipefail
+          make native-loop-worker
+          test -x .tmp/loop-py/bin/areneon-wave-worker
       - name: stage the artifact (the layout of .tmp/ninjask, no build directory but the probe)
         id: stage
         run: |
@@ -135,7 +141,9 @@ jobs:
           # The wave host's extension, with a record of the commit of this repository it was built from.
           mkdir -p "$out/ninjask/loop-py/python"
           cp .tmp/loop-py/python/areneon_loop_py.abi3.so "$out/ninjask/loop-py/python/areneon_loop_py.abi3.so"
-          node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),fork_commit:b.fork_commit,file:'python/areneon_loop_py.abi3.so'})+'\\n')" > "$out/ninjask/loop-py/build.json"
+          mkdir -p "$out/ninjask/loop-py/bin"
+          cp .tmp/loop-py/bin/areneon-wave-worker "$out/ninjask/loop-py/bin/areneon-wave-worker"
+          node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),fork_commit:b.fork_commit,file:'python/areneon_loop_py.abi3.so',worker:'bin/areneon-wave-worker'})+'\\n')" > "$out/ninjask/loop-py/build.json"
           # Where the module came from: the commit of this repository that was built (the fetch script checks it).
           node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ref:process.env.REF,fork_commit:b.fork_commit})+'\n')" > "$out/ninjask/SOURCE.json"
           (cd "$out" && find ninjask -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)

@@ -105,3 +105,20 @@ fn the_core_is_free_of_python() {
     assert!(!code(&source("core.rs")).contains("pyo3"));
     assert!(!code(&source("lib.rs")).contains("pyo3"));
 }
+
+#[test]
+fn the_worker_is_free_of_python_and_names_no_log_channel_or_candidate_text() {
+    for name in [
+        "worker/mod.rs",
+        "worker/request.rs",
+        "worker/policy.rs",
+        "worker/driver.rs",
+        "worker/events.rs",
+    ] {
+        let text = source(name);
+        assert!(!code(&text).to_lowercase().contains("pyo3"), "{name}");
+        // the unit tests below the `#[cfg(test)]` line may build candidates; the worker proper may not
+        let proper = text.split("#[cfg(test)]").next().unwrap_or("");
+        assert_eq!(forbidden_uses(proper), Vec::<&str>::new(), "{name}");
+    }
+}
