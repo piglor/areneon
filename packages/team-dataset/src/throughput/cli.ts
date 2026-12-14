@@ -173,7 +173,7 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
 }
 
 /**
- * `--arm mc` (M-C): the native wave command (the positionals after `--`, with `{threads}` and `{report}` in its arguments) at each native thread count of
+ * `--arm mc` (M-C): the native wave command (the positionals after `--`, with `{threads}`, `{report}` and `{run}` (the run's id, for a per-run work directory) in its arguments) at each native thread count of
  * the sweep, interleaved with the Showdown baseline at 4 and 6 game processes (`--no-baseline` leaves the baseline out). Round r runs the baseline then the
  * sweep, round r + 1 the sweep then the baseline, so a drift of the machine does not favour one side.
  */
@@ -198,7 +198,7 @@ function mcSetup(values: Values, positionals: readonly string[], runId: string, 
     });
     const waves = threads.map((count) => {
       const id = `${runId}-t${count}-r${round}`;
-      return { id, arm: mcArm({ command, args, cwd: repoRoot, threads: count, reportPath: join(reports, `${id}.json`), poolId: pool.poolId, poolHash: pool.poolHash, gpu: values.gpu === true }) };
+      return { id, arm: mcArm({ command, args, cwd: repoRoot, threads: count, reportPath: join(reports, `${id}.json`), runId: id, poolId: pool.poolId, poolHash: pool.poolHash, gpu: values.gpu === true }) };
     });
     runs.push(...(round % 2 === 1 ? [...sd, ...waves] : [...waves, ...sd]));
   }

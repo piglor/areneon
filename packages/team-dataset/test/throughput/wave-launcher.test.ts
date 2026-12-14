@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
-import { classifyMc } from "../../src/throughput/mc-arm.ts";
+import { classifyMc, mcArm } from "../../src/throughput/mc-arm.ts";
+import { evaluateWindow, readWindowPlan } from "../../src/throughput/mc-window.ts";
+import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { nsToMs, runWaveLauncher, WaveLauncherError, type WaveLauncherIo } from "../../src/throughput/wave-launcher.ts";
 import { tempDir } from "./support.ts";
 
@@ -36,6 +38,33 @@ const voided = async (env: Record<string, string>, message: string): Promise<voi
   await expect(runWaveLauncher(argv(dir), { ...io(), env })).rejects.toBeInstanceOf(WaveLauncherError);
   expect(existsSync(join(dir, "report.json"))).toBe(false);
 };
+
+describe("the launcher's own report through mcArm and the window", () => {
+  const root = new URL("../../../../", import.meta.url);
+  const sample = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
+  const plan = readWindowPlan(readFileSync(new URL("config/throughput/mc-window.json", root), "utf8"));
+  const collect = async (env: Record<string, string>) => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(argv(dir), { ...io(), env });
+    const reportPath = join(dir, "report.json");
+    const arm = mcArm({ command: "x", args: [], cwd: dir, threads: 3, reportPath, poolId: "p", poolHash: null, gpu: false });
+    return arm.collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 });
+  };
+  const judge = (report: Awaited<ReturnType<typeof collect>>) => evaluateWindow(plan, [
+    { ...sample, run_id: "mc-t3-r1", report: { ...sample.report, arm: report.arm, plan: report.plan } },
+    { ...sample, run_id: "mc-gp4-r1", report: { ...sample.report, plan: report.plan } },
+  ]);
+  it("accepts the launcher's native_threads (the harness's value) and keeps its shadow counts, so the window is not void for them", async () => {
+    const report = await collect({});
+    expect(report.arm.parameters.map((p) => p.name)).toEqual(["native_threads", "seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"]);
+    expect(judge(report).reasons.filter((r) => /shadow|ArmReport|differ in|parameter/.test(r))).toEqual([]);
+  });
+  it("carries a nonzero shadow count through to the verdict", async () => {
+    const report = await collect({ FAKE_DIVERGENCES: "1" });
+    expect(judge(report).reasons).toContain("mc-t3-r1: shadow_differences is 1, not 0");
+  });
+});
 
 describe("runWaveLauncher: the report", () => {
   it("writes an ArmReport that validates, from the run record, the summary and the stage figures, and runs the standing first", async () => {

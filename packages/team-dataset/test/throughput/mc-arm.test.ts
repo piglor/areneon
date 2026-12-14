@@ -1,9 +1,11 @@
 // The M-C arm (#1539): the wave command with the thread count in its arguments and environment, the harness's own identity for every run of
 // the sweep, and the roles of the wave's processes.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { classifyMc, mcArm, NATIVE_WAVE_ARM } from "../../src/throughput/mc-arm.ts";
+import { classifyMc, McArmError, mcArm, NATIVE_WAVE_ARM } from "../../src/throughput/mc-arm.ts";
+import { evaluateWindow, readWindowPlan } from "../../src/throughput/mc-window.ts";
 import { tempDir } from "./support.ts";
 
 const options = (dir: string, extra: Partial<Parameters<typeof mcArm>[0]> = {}) => ({
@@ -64,6 +66,67 @@ describe("mcArm", () => {
     await expect(Promise.resolve().then(() => mcArm(options(dir)).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 }))).rejects.toThrow("no arm report");
     expect(() => mcArm(options(dir, { threads: 0 }))).toThrow("positive integer");
     expect(() => mcArm(options(dir, { threads: 1.5 }))).toThrow("positive integer");
+  });
+});
+
+const SHADOW = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"];
+const hash = "1".repeat(64);
+const commandReport = (parameters: { name: string; value: number }[]) => ({
+  schema_version: 1,
+  arm: { id: "own-name", label: "Own", parameters },
+  plan: { pool_id: "p", pool_hash: hash, plan_hash: hash, config_hash: null },
+  counts: { games: 2, games_forfeited: 0, games_on_showdown: 0, decisions: 70, scripted_decisions: 0 },
+  phases: [],
+  stages: [{ name: "engine", ms: 5 }],
+  gpu_used: true,
+});
+const context = (dir: string) => ({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 });
+
+describe("mcArm parameters", () => {
+  it("keeps the command's shadow parameters next to the harness's native_threads, sorted by name", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport(SHADOW.map((name) => ({ name, value: 0 })))));
+    const report = await mcArm(options(dir)).collect(context(dir));
+    expect(report.arm.parameters.map((p) => p.name)).toEqual([...SHADOW, "native_threads"].sort());
+    expect(report.arm.parameters.find((p) => p.name === "native_threads")?.value).toBe(3);
+    expect(report.arm.id).toBe(NATIVE_WAVE_ARM);
+  });
+
+  it("passes every parameter and value through to evaluateWindow: none void for missing shadow params, a nonzero value reported, native_threads alone void", async () => {
+    const root = new URL("../../../../", import.meta.url);
+    const sample = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
+    const plan = readWindowPlan(readFileSync(new URL("config/throughput/mc-window.json", root), "utf8"));
+    const verdictOf = async (parameters: { name: string; value: number }[]) => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport(parameters)));
+      const report = await mcArm(options(dir)).collect(context(dir));
+      return { report, verdict: evaluateWindow(plan, [{ ...sample, run_id: "mc-t3-r1", report: { ...sample.report, arm: report.arm } }]) };
+    };
+    const clean = await verdictOf(SHADOW.map((name) => ({ name, value: 0 })));
+    expect(clean.report.arm.parameters).toEqual([...SHADOW, "native_threads"].sort().map((name) => ({ name, value: name === "native_threads" ? 3 : 0 })));
+    expect(clean.verdict.reasons.filter((r) => /shadow|ArmReport/.test(r))).toEqual([]);
+    const one = await verdictOf(SHADOW.map((name) => ({ name, value: name === "shadow_differences" ? 1 : 0 })));
+    expect(one.verdict.reasons).toContain("mc-t3-r1: shadow_differences is 1, not 0");
+    const missing = await verdictOf([]);
+    expect(missing.report.arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    expect(missing.verdict.reasons.some((r) => r.startsWith("mc-t3-r1: the ArmReport has no seat_shadow_differences, "))).toBe(true);
+  });
+
+  it("accepts the command naming native_threads with the harness's own value and fails closed with a typed error on another value, never overwriting", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }])));
+    expect((await mcArm(options(dir)).collect(context(dir))).arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 99 }])));
+    await expect(mcArm(options(dir)).collect(context(dir))).rejects.toThrow(McArmError);
+  });
+});
+
+describe("the {run} placeholder", () => {
+  it("puts the run id in the arguments so every repeat can have its own work directory", () => {
+    const dir = tempDir();
+    const arm = mcArm(options(dir, { runId: "mc-t3-r2", args: ["--work-dir", "work/{threads}-{run}"] }));
+    expect(arm.args).toEqual(["--work-dir", "work/3-mc-t3-r2"]);
+    expect(() => mcArm(options(dir, { args: ["{run}"] }))).toThrow(McArmError);
   });
 });
 
