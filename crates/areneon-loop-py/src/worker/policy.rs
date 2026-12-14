@@ -26,15 +26,55 @@ impl fmt::Display for PortError {
 impl std::error::Error for PortError {}
 
 /// The parked rows of one half-wave, as the host describes them, with the half-wave's row buffers.
+///
+/// Only the worker's issuing loop builds one (the constructor is private to the worker): the tensors are the host's own
+/// arena buffers of this parked half-wave, which is what makes the ring client's views of them sound (`ring_sys::views`).
 pub struct Batch<'a> {
-    pub half: usize,
+    pub(super) half: usize,
+    pub(super) temperature_ppm: u32,
+    pub(super) rows: &'a [RowInfo],
+    pub(super) tensors: &'a [RowTensor],
+}
+
+impl<'a> Batch<'a> {
+    pub(super) const fn new(
+        half: usize,
+        temperature_ppm: u32,
+        rows: &'a [RowInfo],
+        tensors: &'a [RowTensor],
+    ) -> Self {
+        Self {
+            half,
+            temperature_ppm,
+            rows,
+            tensors,
+        }
+    }
+
+    /// The half-wave.
+    #[must_use]
+    pub const fn half(&self) -> usize {
+        self.half
+    }
+
     /// The request's sampling temperature in parts per million (1 to 1,000,000): the policy tempers its softmax with it
     /// (the fake policy ignores it).
-    pub temperature_ppm: u32,
-    /// In answer-buffer order: row after row, each row's candidates contiguous from its `offset`.
-    pub rows: &'a [RowInfo],
+    #[must_use]
+    pub const fn temperature_ppm(&self) -> u32 {
+        self.temperature_ppm
+    }
+
+    /// The rows in answer-buffer order: row after row, each row's candidates contiguous from its `offset`.
+    #[must_use]
+    pub const fn rows(&self) -> &[RowInfo] {
+        self.rows
+    }
+
     /// The encoder's buffers of the half-wave (fixed for the host's life); the rows' places index them.
-    pub tensors: &'a [RowTensor],
+    #[must_use]
+    pub const fn tensors(&self) -> &[RowTensor] {
+        self.tensors
+    }
 }
 
 /// Probabilities for parked rows.
@@ -241,14 +281,7 @@ mod tests {
         let mut policy = FakePolicy::new(&buckets());
         let mut answers = vec![0.0_f32; 15];
         policy
-            .infer(
-                &Batch {
-                    half: 0,
-                    rows: &rows,
-                    tensors: &[],
-                },
-                &mut answers,
-            )
+            .infer(&Batch::new(0, 1_000_000, &rows, &[]), &mut answers)
             .unwrap();
         for r in &rows {
             let total: f32 = answers[r.offset..r.offset + r.candidates].iter().sum();
@@ -266,14 +299,7 @@ mod tests {
         let mut short = vec![0.0_f32; 2];
         assert!(
             policy
-                .infer(
-                    &Batch {
-                        half: 0,
-                        rows: &rows,
-                        tensors: &[]
-                    },
-                    &mut short
-                )
+                .infer(&Batch::new(0, 1_000_000, &rows, &[]), &mut short)
                 .unwrap_err()
                 .0
                 .contains("outside")
@@ -282,14 +308,7 @@ mod tests {
         let mut answers = vec![0.0_f32; 3];
         assert!(
             policy
-                .infer(
-                    &Batch {
-                        half: 0,
-                        rows: &rows,
-                        tensors: &[]
-                    },
-                    &mut answers
-                )
+                .infer(&Batch::new(0, 1_000_000, &rows, &[]), &mut answers)
                 .unwrap_err()
                 .0
                 .contains("bucket")

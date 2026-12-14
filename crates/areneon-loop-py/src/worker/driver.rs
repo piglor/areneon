@@ -131,12 +131,7 @@ fn answer<E: Engine>(
         Err(HostError::NoRows) => Vec::new(),
         Err(e) => return Err(failed("rows")(e)),
     };
-    let batch = Batch {
-        half,
-        temperature_ppm,
-        rows: &rows,
-        tensors: &tensors,
-    };
+    let batch = Batch::new(half, temperature_ppm, &rows, &tensors);
     let answers = host.answers(half).map_err(failed("answers"))?;
     answers.fill(0.0);
     let start = Instant::now();

@@ -413,11 +413,13 @@ fn ring_policy(
         .write(true)
         .open(format!("/dev/shm/{}", ring.name.trim_start_matches('/')))
         .map_err(|_| failure("the ring object cannot be opened"))?;
+    let object =
+        ring_sys::Mapping::map(&object).map_err(|_| failure("the ring object cannot be mapped"))?;
     let to_u32 = |n: usize| u32::try_from(n).map_err(|_| failure("a ring parameter is too large"));
     let params = ring_layout::RingParams {
         encoder_format,
         encoder_digest,
-        halves: HALVES as u32,
+        halves: to_u32(HALVES)?,
         buckets: buckets.iter().map(|b| (b.max_candidates, b.rows)).collect(),
         max_picks,
         max_rows: to_u32(areneon_observe_core::encoder::MAX_ROWS)?,

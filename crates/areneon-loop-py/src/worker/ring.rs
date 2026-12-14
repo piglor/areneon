@@ -1,21 +1,19 @@
 //! The ring client: a [`PolicyPort`] over the `ring/1` shared-memory object (ADR-034 section 2,
 //! `docs/architecture/native-inference-ring.md`).
 //!
-//! The client writes a parked half-wave's rows into the ring's sections, one write per section for the row table and
-//! the eight tensor blocks, publishes them (`live_rows`, then `req_seq`), wakes the service once, waits for each
-//! section's `done_seq` in the order of the spec (load the word; else `poll`; on a wake drain, then re-read), and reads
-//! each section's probabilities with one read. The object is reached through [`Backing`] (positional reads and writes
-//! of the shared file: no mapping, so no `unsafe`) and the eventfds through [`Wakeups`]; `ring_sys.rs` holds the only
-//! `unsafe` code and `ring_layout.rs` the byte layout.
+//! The client writes a parked half-wave's rows into the ring's sections, one copy per section for the row table and the
+//! eight tensor blocks, publishes them (`live_rows`, then `req_seq` with a Release store), wakes the service once, waits
+//! for each section's `done_seq` in the order of the spec (load with Acquire; else `poll`; on a wake drain, then
+//! re-read), and reads each section's probabilities with one copy. The object is reached through [`Backing`] (the real
+//! one is the `MAP_SHARED` mapping of `ring_sys.rs`, with atomic control words) and the eventfds through [`Wakeups`];
+//! `ring_sys.rs` holds the only `unsafe` code and `ring_layout.rs` the byte layout.
 //!
 //! Fail closed: any header difference, row that does not fit its section, non-finite or out-of-range probability,
 //! sequence that moves wrongly, `status` of 1, stopped service, vanished service or wake timeout fails the attempt of
 //! the worker with a rule, never a value. The ring carries only what `RowArena::tensors` holds.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 
 use areneon_loop::encode::RowTensor;
@@ -25,40 +23,44 @@ use areneon_loop::json::Json;
 
 use super::policy::{Batch, PolicyPort, PortError};
 use super::ring_layout::{
-    C_DONE_SEQ, C_LIVE_ROWS, C_REQ_SEQ, C_STATUS, CONTROL_SIZE, G_SERVICE_STATE, G_WORKER_STATE,
-    Layout, MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED,
-    STATUS_OK, Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
+    C_DONE_SEQ, C_LIVE_ROWS, C_REQ_SEQ, C_STATUS, G_SERVICE_STATE, G_WORKER_STATE, Layout,
+    MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED, STATUS_OK,
+    Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
 };
-use super::ring_sys::{ArenaView, arena_views};
+use super::ring_sys::{ArenaView, views};
 
 /// How long a wait may go without progress (the spec's wake timeout).
 pub const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Positional reads and writes of the shared object.
+/// The shared object: bytes, and the control words as atomics (Release stores, Acquire loads).
 pub trait Backing {
+    fn size(&self) -> u64;
     /// # Errors
-    /// The read failed or ran past the end.
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
+    /// The range lies outside the object.
+    fn read_bytes(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
     /// # Errors
-    /// The write failed.
-    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()>;
+    /// The range lies outside the object.
+    fn write_bytes(&self, offset: u64, buf: &[u8]) -> io::Result<()>;
+    /// An Acquire load of the 8-byte word at `offset`.
+    ///
     /// # Errors
-    /// The size cannot be read.
-    fn size(&self) -> io::Result<u64>;
-}
-
-impl Backing for File {
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
-        self.read_exact_at(buf, offset)
-    }
-
-    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
-        self.write_all_at(buf, offset)
-    }
-
-    fn size(&self) -> io::Result<u64> {
-        self.metadata().map(|m| m.len())
-    }
+    /// The word lies outside the object or is misaligned.
+    fn load_u64(&self, offset: u64) -> io::Result<u64>;
+    /// A Release store of the 8-byte word at `offset`.
+    ///
+    /// # Errors
+    /// The word lies outside the object or is misaligned.
+    fn store_u64(&self, offset: u64, value: u64) -> io::Result<()>;
+    /// An Acquire load of the 4-byte word at `offset`.
+    ///
+    /// # Errors
+    /// The word lies outside the object or is misaligned.
+    fn load_u32(&self, offset: u64) -> io::Result<u32>;
+    /// A Release store of the 4-byte word at `offset`.
+    ///
+    /// # Errors
+    /// The word lies outside the object or is misaligned.
+    fn store_u32(&self, offset: u64, value: u32) -> io::Result<()>;
 }
 
 /// What a wait found.
@@ -91,20 +93,6 @@ fn refuse<T>(rule: &str) -> Result<T, PortError> {
 
 fn io_error(_: io::Error) -> PortError {
     PortError("the ring object cannot be read or written".to_owned())
-}
-
-fn le32(bytes: &[u8], at: usize) -> u32 {
-    bytes
-        .get(at..at + 4)
-        .and_then(|b| b.try_into().ok())
-        .map_or(0, u32::from_le_bytes)
-}
-
-fn le64(bytes: &[u8], at: usize) -> u64 {
-    bytes
-        .get(at..at + 8)
-        .and_then(|b| b.try_into().ok())
-        .map_or(0, u64::from_le_bytes)
 }
 
 /// The ring-backed policy of one worker.
@@ -157,16 +145,6 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         )
     }
 
-    fn read_control(&self, layout: &Layout) -> Result<Vec<u8>, PortError> {
-        let len = CONTROL_SIZE * (1 + layout.sections.len() as u64);
-        let mut block =
-            vec![0_u8; usize::try_from(len).map_err(|_| PortError("too large".to_owned()))?];
-        self.backing
-            .read_at(&mut block, layout.control_offset)
-            .map_err(io_error)?;
-        Ok(block)
-    }
-
     /// Validate the whole static region against the parameters, then wait for the service to be ready.
     fn open(&mut self) -> Result<(), PortError> {
         let layout = self
@@ -177,21 +155,26 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
             .params
             .static_image()
             .map_err(|e| PortError(e.0.to_owned()))?;
-        let mut found = vec![0_u8; expected.len()];
-        if self.backing.size().map_err(io_error)? != layout.file_size {
+        if self.backing.size() != layout.file_size {
             return refuse("the ring object's size differs from the one computed for this worker");
         }
-        self.backing.read_at(&mut found, 0).map_err(io_error)?;
+        let mut found = vec![0_u8; expected.len()];
+        self.backing.read_bytes(0, &mut found).map_err(io_error)?;
         if found != expected {
             return refuse(
                 "the ring header differs from the one computed for this worker (encoder, layout, strides, buckets or offsets)",
             );
         }
-        let control = self.read_control(&layout)?;
         let mut seq = Vec::new();
         for s in &layout.sections {
-            let line = usize::try_from(s.control_offset - layout.control_offset).unwrap_or(0);
-            let (req, done) = (le64(&control, line), le64(&control, line + 8));
+            let req = self
+                .backing
+                .load_u64(s.control_offset + C_REQ_SEQ)
+                .map_err(io_error)?;
+            let done = self
+                .backing
+                .load_u64(s.control_offset + C_DONE_SEQ)
+                .map_err(io_error)?;
             if req != done {
                 return refuse("a ring section has a request pending at start-up");
             }
@@ -204,11 +187,9 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
     }
 
     fn service_state(&self, layout: &Layout) -> Result<u32, PortError> {
-        let mut word = [0_u8; 4];
         self.backing
-            .read_at(&mut word, layout.control_offset + G_SERVICE_STATE)
-            .map_err(io_error)?;
-        Ok(u32::from_le_bytes(word))
+            .load_u32(layout.control_offset + G_SERVICE_STATE)
+            .map_err(io_error)
     }
 
     fn wait_ready(&mut self, layout: &Layout) -> Result<(), PortError> {
@@ -243,8 +224,9 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         views: &[ArenaView<'_>],
     ) -> Result<Vec<u8>, PortError> {
         let max_rows = self.params.max_rows as usize;
-        let mut buf =
-            vec![0_u8; usize::try_from(section.probs_offset - section.meta_offset).unwrap_or(0)];
+        let size = usize::try_from(section.probs_offset - section.meta_offset)
+            .map_err(|_| PortError("a section is too large".to_owned()))?;
+        let mut buf = vec![0_u8; size];
         for (r, row) in rows.iter().enumerate() {
             let place = row
                 .row
@@ -286,18 +268,17 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
                     .bytes
                     .get(src * es..(src + count) * es)
                     .ok_or_else(|| PortError("a row lies outside the arena".to_owned()))?;
-                let at = usize::try_from(section.tensor_offsets[t] - section.meta_offset)
-                    .unwrap_or(0)
-                    + dst * es;
-                put(&mut buf, at, from)?;
+                let base = usize::try_from(section.tensor_offsets[t] - section.meta_offset)
+                    .map_err(|_| PortError("a section is too large".to_owned()))?;
+                put(&mut buf, base + dst * es, from)?;
             }
         }
         Ok(buf)
     }
 
     fn publish(&mut self, request: &Request<'_>, views: &[ArenaView<'_>]) -> Result<(), PortError> {
-        let layout = self.layout()?;
-        let section = layout
+        let section = self
+            .layout()?
             .sections
             .get(request.section)
             .ok_or_else(|| PortError("a row names a ring section that does not exist".to_owned()))?
@@ -306,14 +287,15 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         let next = self.seq.get(request.section).copied().unwrap_or(0) + 1;
         let live =
             u32::try_from(request.rows.len()).map_err(|_| PortError("too many rows".to_owned()))?;
+        // data first, then `live_rows`, then the Release store of `req_seq` that publishes them
         self.backing
-            .write_at(&image, section.meta_offset)
+            .write_bytes(section.meta_offset, &image)
             .map_err(io_error)?;
         self.backing
-            .write_at(&live.to_le_bytes(), section.control_offset + C_LIVE_ROWS)
+            .store_u32(section.control_offset + C_LIVE_ROWS, live)
             .map_err(io_error)?;
         self.backing
-            .write_at(&next.to_le_bytes(), section.control_offset + C_REQ_SEQ)
+            .store_u64(section.control_offset + C_REQ_SEQ, next)
             .map_err(io_error)?;
         if let Some(slot) = self.seq.get_mut(request.section) {
             *slot = next;
@@ -321,49 +303,66 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         Ok(())
     }
 
+    /// Drop from `left` the sections that are answered; fail on a sequence that moved wrongly or a stopped service.
+    fn settle(&self, layout: &Layout, left: &mut Vec<usize>) -> Result<(), PortError> {
+        if self.service_state(layout)? == SERVICE_STOPPED {
+            return refuse("the inference service stopped");
+        }
+        let mut pending = Vec::new();
+        for &i in left.iter() {
+            let control = layout
+                .sections
+                .get(i)
+                .ok_or_else(|| PortError("a ring section does not exist".to_owned()))?
+                .control_offset;
+            // `done_seq` first (Acquire): it makes the probabilities and `status` visible
+            let done = self
+                .backing
+                .load_u64(control + C_DONE_SEQ)
+                .map_err(io_error)?;
+            let req = self
+                .backing
+                .load_u64(control + C_REQ_SEQ)
+                .map_err(io_error)?;
+            if done > req || req != self.seq.get(i).copied().unwrap_or(u64::MAX) {
+                return refuse("a ring sequence word moved by more than one");
+            }
+            if done != req {
+                pending.push(i);
+            }
+        }
+        *left = pending;
+        Ok(())
+    }
+
     /// Wait until every section of `pending` is answered, in the order of the spec: load, else poll, drain, re-load.
-    /// The timeout is one wait with no progress; a wake that leaves every word unchanged does not restart it.
+    /// The timeout is one wait with no progress; a wake that leaves every word unchanged does not restart it. After a
+    /// timeout the words are read once more before the wait fails.
     fn wait_done(&mut self, pending: &[usize]) -> Result<(), PortError> {
         let layout = self.layout()?.clone();
         let mut left: Vec<usize> = pending.to_vec();
         let mut since = Instant::now();
+        let mut timed_out = false;
         loop {
-            let control = self.read_control(&layout)?;
-            if le32(&control, usize::try_from(G_SERVICE_STATE).unwrap_or(0)) == SERVICE_STOPPED {
-                return refuse("the inference service stopped");
-            }
             let before = left.len();
-            let mut failure = None;
-            left.retain(|&i| {
-                let line = usize::try_from(CONTROL_SIZE).unwrap_or(0) * (1 + i);
-                let (req, done) = (
-                    le64(&control, line + C_REQ_SEQ as usize),
-                    le64(&control, line + C_DONE_SEQ as usize),
-                );
-                if done > req || req != self.seq.get(i).copied().unwrap_or(u64::MAX) {
-                    failure = Some("a ring sequence word moved by more than one");
-                    return false;
-                }
-                done != req
-            });
-            if let Some(rule) = failure {
-                return refuse(rule);
-            }
+            self.settle(&layout, &mut left)?;
             if left.is_empty() {
                 return Ok(());
+            }
+            if timed_out {
+                return refuse("the inference service did not answer in time");
             }
             if left.len() < before {
                 since = Instant::now();
             }
             let remaining = self.timeout.saturating_sub(since.elapsed());
             if remaining.is_zero() {
-                return refuse("the inference service did not answer in time");
+                timed_out = true;
+                continue;
             }
             match self.wakes.wait(remaining).map_err(io_error)? {
                 WaitEvent::Woken => {}
-                WaitEvent::Timeout => {
-                    return refuse("the inference service did not answer in time");
-                }
+                WaitEvent::Timeout => timed_out = true,
                 WaitEvent::ServiceGone => return refuse("the inference service exited"),
             }
         }
@@ -371,21 +370,24 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
 
     /// Read one answered section's probabilities into `answers`, checking them.
     fn collect(&self, request: &Request<'_>, answers: &mut [f32]) -> Result<(), PortError> {
-        let layout = self.layout()?;
-        let section = layout.sections.get(request.section).ok_or_else(|| {
-            PortError("a row names a ring section that does not exist".to_owned())
-        })?;
-        let mut line = [0_u8; CONTROL_SIZE as usize];
-        self.backing
-            .read_at(&mut line, section.control_offset)
+        let section = self
+            .layout()?
+            .sections
+            .get(request.section)
+            .ok_or_else(|| {
+                PortError("a row names a ring section that does not exist".to_owned())
+            })?;
+        let status = self
+            .backing
+            .load_u32(section.control_offset + C_STATUS)
             .map_err(io_error)?;
-        if le32(&line, C_STATUS as usize) != STATUS_OK {
+        if status != STATUS_OK {
             return refuse("the inference service reported an error for a section");
         }
         let width = section.max_candidates as usize;
         let mut bytes = vec![0_u8; request.rows.len() * width * 4];
         self.backing
-            .read_at(&mut bytes, section.probs_offset)
+            .read_bytes(section.probs_offset, &mut bytes)
             .map_err(io_error)?;
         for (r, row) in request.rows.iter().enumerate() {
             let probs: Vec<f32> = bytes
@@ -451,7 +453,7 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
     }
 
     fn infer(&mut self, batch: &Batch<'_>, answers: &mut [f32]) -> Result<(), PortError> {
-        let views = arena_views(batch.tensors).map_err(|e| PortError(e.to_string()))?;
+        let views = views(batch).map_err(|e| PortError(e.to_string()))?;
         if views.len() != N_TENSORS {
             return refuse("the arena does not hold the eight ring tensors");
         }
@@ -520,12 +522,19 @@ impl<B: Backing, W: Wakeups> Drop for RingPolicy<B, W> {
         if let Some(layout) = &self.layout {
             let _ = self
                 .backing
-                .write_at(&1_u32.to_le_bytes(), layout.control_offset + G_WORKER_STATE);
+                .store_u32(layout.control_offset + G_WORKER_STATE, 1);
         }
     }
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_lossless
+)]
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -536,29 +545,57 @@ mod tests {
     use super::super::ring_layout::tests::{golden, golden_params};
     use super::*;
 
-    /// The shared object in memory.
+    fn at(offset: u64) -> usize {
+        usize::try_from(offset).unwrap()
+    }
+
+    /// The shared object in memory (single-threaded tests: plain loads and stores).
     #[derive(Clone)]
     struct Mem(Rc<RefCell<Vec<u8>>>);
 
     impl Backing for Mem {
-        fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        fn size(&self) -> u64 {
+            self.0.borrow().len() as u64
+        }
+
+        fn read_bytes(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
             let data = self.0.borrow();
-            let at = offset as usize;
+            let from = at(offset);
             buf.copy_from_slice(
-                data.get(at..at + buf.len())
+                data.get(from..from + buf.len())
                     .ok_or(io::ErrorKind::UnexpectedEof)?,
             );
             Ok(())
         }
 
-        fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
-            let at = offset as usize;
-            self.0.borrow_mut()[at..at + buf.len()].copy_from_slice(buf);
+        fn write_bytes(&self, offset: u64, buf: &[u8]) -> io::Result<()> {
+            let to = at(offset);
+            self.0
+                .borrow_mut()
+                .get_mut(to..to + buf.len())
+                .ok_or(io::ErrorKind::UnexpectedEof)?
+                .copy_from_slice(buf);
             Ok(())
         }
 
-        fn size(&self) -> io::Result<u64> {
-            Ok(self.0.borrow().len() as u64)
+        fn load_u64(&self, offset: u64) -> io::Result<u64> {
+            let mut b = [0_u8; 8];
+            self.read_bytes(offset, &mut b)?;
+            Ok(u64::from_le_bytes(b))
+        }
+
+        fn store_u64(&self, offset: u64, value: u64) -> io::Result<()> {
+            self.write_bytes(offset, &value.to_le_bytes())
+        }
+
+        fn load_u32(&self, offset: u64) -> io::Result<u32> {
+            let mut b = [0_u8; 4];
+            self.read_bytes(offset, &mut b)?;
+            Ok(u32::from_le_bytes(b))
+        }
+
+        fn store_u32(&self, offset: u64, value: u32) -> io::Result<()> {
+            self.write_bytes(offset, &value.to_le_bytes())
         }
     }
 
@@ -573,6 +610,12 @@ mod tests {
         Gone,
         Stopped,
         Skips,
+        /// Each wait takes 250 ms and answers one pending section.
+        Trickle,
+        /// Each wait takes 250 ms and answers nothing.
+        IdleWake,
+        /// Answers every section, then reports a timeout.
+        AnswerThenTimeout,
     }
 
     /// The service, run synchronously inside `wait`: it answers every pending section, as the Python service does
@@ -583,57 +626,25 @@ mod tests {
         mode: Mode,
         waits: Rc<Cell<u32>>,
         wakes: Rc<Cell<u32>>,
+        timeouts: Rc<RefCell<Vec<Duration>>>,
         ready_on_wait: bool,
     }
 
-    fn u64_at(mem: &Mem, at: u64) -> u64 {
-        let mut b = [0_u8; 8];
-        mem.read_at(&mut b, at).unwrap();
-        u64::from_le_bytes(b)
-    }
-
-    impl Wakeups for Fake {
-        fn wake_req(&mut self) -> io::Result<()> {
-            self.wakes.set(self.wakes.get() + 1);
-            Ok(())
-        }
-
-        fn wait(&mut self, _timeout: Duration) -> io::Result<WaitEvent> {
-            self.waits.set(self.waits.get() + 1);
-            if self.ready_on_wait {
-                self.mem
-                    .write_at(&1_u32.to_le_bytes(), self.layout.control_offset)
-                    .unwrap();
-            }
-            match self.mode {
-                Mode::Silent => return Ok(WaitEvent::Timeout),
-                Mode::Gone => return Ok(WaitEvent::ServiceGone),
-                Mode::Stopped => {
-                    self.mem
-                        .write_at(&2_u32.to_le_bytes(), self.layout.control_offset)
-                        .unwrap();
-                    return Ok(WaitEvent::Woken);
-                }
-                _ => {}
-            }
+    impl Fake {
+        fn answer(&self, only_first: bool) {
             for s in &self.layout.sections {
-                let (req, done) = (
-                    u64_at(&self.mem, s.control_offset),
-                    u64_at(&self.mem, s.control_offset + 8),
-                );
+                let req = self.mem.load_u64(s.control_offset + C_REQ_SEQ).unwrap();
+                let done = self.mem.load_u64(s.control_offset + C_DONE_SEQ).unwrap();
                 if req == done {
                     continue;
                 }
-                let mut word = [0_u8; 4];
-                self.mem.read_at(&mut word, s.control_offset + 16).unwrap();
-                let live = u64::from(u32::from_le_bytes(word));
+                let live = self.mem.load_u32(s.control_offset + C_LIVE_ROWS).unwrap();
                 let width = s.max_candidates as usize;
-                for r in 0..live as usize {
-                    let mut meta = [0_u8; 4];
-                    self.mem
-                        .read_at(&mut meta, s.meta_offset + 16 * r as u64)
-                        .unwrap();
-                    let n = u32::from_le_bytes(meta) as usize;
+                for r in 0..u64::from(live) {
+                    let n = self
+                        .mem
+                        .load_u32(s.meta_offset + ROW_META_SIZE * r)
+                        .unwrap() as usize;
                     let mut row = vec![0.0_f32; width];
                     row.iter_mut().take(n).for_each(|p| *p = 1.0 / n as f32);
                     match self.mode {
@@ -644,12 +655,12 @@ mod tests {
                     }
                     let bytes: Vec<u8> = row.iter().flat_map(|p| p.to_le_bytes()).collect();
                     self.mem
-                        .write_at(&bytes, s.probs_offset + (r * width * 4) as u64)
+                        .write_bytes(s.probs_offset + r * width as u64 * 4, &bytes)
                         .unwrap();
                 }
                 let status = u32::from(self.mode == Mode::StatusError);
                 self.mem
-                    .write_at(&status.to_le_bytes(), s.control_offset + 20)
+                    .store_u32(s.control_offset + C_STATUS, status)
                     .unwrap();
                 let done = if self.mode == Mode::Skips {
                     req + 1
@@ -657,8 +668,48 @@ mod tests {
                     req
                 };
                 self.mem
-                    .write_at(&done.to_le_bytes(), s.control_offset + 8)
+                    .store_u64(s.control_offset + C_DONE_SEQ, done)
                     .unwrap();
+                if only_first {
+                    return;
+                }
+            }
+        }
+    }
+
+    impl Wakeups for Fake {
+        fn wake_req(&mut self) -> io::Result<()> {
+            self.wakes.set(self.wakes.get() + 1);
+            Ok(())
+        }
+
+        fn wait(&mut self, timeout: Duration) -> io::Result<WaitEvent> {
+            self.waits.set(self.waits.get() + 1);
+            self.timeouts.borrow_mut().push(timeout);
+            if self.ready_on_wait {
+                self.mem
+                    .store_u32(self.layout.control_offset + G_SERVICE_STATE, 1)
+                    .unwrap();
+            }
+            match self.mode {
+                Mode::Silent => return Ok(WaitEvent::Timeout),
+                Mode::Gone => return Ok(WaitEvent::ServiceGone),
+                Mode::Stopped => {
+                    self.mem
+                        .store_u32(self.layout.control_offset + G_SERVICE_STATE, 2)
+                        .unwrap();
+                    return Ok(WaitEvent::Woken);
+                }
+                Mode::Trickle => {
+                    std::thread::sleep(Duration::from_millis(250));
+                    self.answer(true);
+                }
+                Mode::IdleWake => std::thread::sleep(Duration::from_millis(250)),
+                Mode::AnswerThenTimeout => {
+                    self.answer(false);
+                    return Ok(WaitEvent::Timeout);
+                }
+                _ => self.answer(false),
             }
             Ok(WaitEvent::Woken)
         }
@@ -666,61 +717,52 @@ mod tests {
 
     /// The arena's buffers for tests: each value is `(tensor + 1) * 1000 + index`.
     struct Arena {
-        int: Vec<Vec<i64>>,
-        float: Vec<Vec<f32>>,
+        _int: Vec<Vec<i64>>,
+        _float: Vec<Vec<f32>>,
     }
 
     const STRIDES: [usize; 8] = [6, 3, 2, 1, 2, 4, 2, 1];
 
     fn arena() -> (Arena, Vec<RowTensor>) {
-        let values =
-            |t: usize| 40 * STRIDES[t].max(1) * if TENSOR_PER_CANDIDATE[t] { 4 } else { 1 };
+        let values = |t: usize| 40 * STRIDES[t] * if TENSOR_PER_CANDIDATE[t] { 4 } else { 1 };
         let mut a = Arena {
-            int: Vec::new(),
-            float: Vec::new(),
+            _int: Vec::new(),
+            _float: Vec::new(),
         };
-        let mut order = Vec::new();
+        let mut tensors = Vec::new();
         for t in 0..8 {
             let n = values(t);
-            if TENSOR_DTYPE[t] == 1 {
-                a.int
+            let (address, capacity) = if TENSOR_DTYPE[t] == 1 {
+                a._int
                     .push((0..n).map(|i| (t as i64 + 1) * 1000 + i as i64).collect());
-                order.push((t, a.int.len() - 1));
+                let v = a._int.last().unwrap();
+                (v.as_ptr() as usize, v.len())
             } else {
-                a.float.push(
+                a._float.push(
                     (0..n)
                         .map(|i| (t as f32 + 1.0) * 1000.0 + i as f32)
                         .collect(),
                 );
-                order.push((t, a.float.len() - 1));
-            }
-        }
-        let tensors = order
-            .iter()
-            .map(|&(t, i)| {
-                let (address, capacity) = if TENSOR_DTYPE[t] == 1 {
-                    (a.int[i].as_ptr() as usize, a.int[i].len())
+                let v = a._float.last().unwrap();
+                (v.as_ptr() as usize, v.len())
+            };
+            tensors.push(RowTensor {
+                name: TENSOR_NAMES[t],
+                dtype: if TENSOR_DTYPE[t] == 1 {
+                    "int64"
                 } else {
-                    (a.float[i].as_ptr() as usize, a.float[i].len())
-                };
-                RowTensor {
-                    name: TENSOR_NAMES[t],
-                    dtype: if TENSOR_DTYPE[t] == 1 {
-                        "int64"
-                    } else {
-                        "float32"
-                    },
-                    address,
-                    capacity,
-                    stride: STRIDES[t],
-                    per: if TENSOR_PER_CANDIDATE[t] {
-                        Per::Candidate
-                    } else {
-                        Per::Row
-                    },
-                }
-            })
-            .collect();
+                    "float32"
+                },
+                address,
+                capacity,
+                stride: STRIDES[t],
+                per: if TENSOR_PER_CANDIDATE[t] {
+                    Per::Candidate
+                } else {
+                    Per::Row
+                },
+            });
+        }
         (a, tensors)
     }
 
@@ -749,32 +791,35 @@ mod tests {
         mem: Mem,
         waits: Rc<Cell<u32>>,
         wakes: Rc<Cell<u32>>,
+        timeouts: Rc<RefCell<Vec<Duration>>>,
     }
 
-    fn rig(mode: Mode, image: Vec<u8>) -> Rig {
+    fn rig(mode: Mode, image: Vec<u8>, timeout: Duration) -> Rig {
         let params = golden_params();
         let mem = Mem(Rc::new(RefCell::new(image)));
         let (waits, wakes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let timeouts = Rc::new(RefCell::new(Vec::new()));
         let fake = Fake {
             mem: mem.clone(),
             layout: params.layout().unwrap(),
             mode,
             waits: waits.clone(),
             wakes: wakes.clone(),
+            timeouts: timeouts.clone(),
             ready_on_wait: false,
         };
-        let policy = RingPolicy::new(mem.clone(), fake, params, Json::Null)
-            .with_timeout(Duration::from_millis(50));
+        let policy = RingPolicy::new(mem.clone(), fake, params, Json::Null).with_timeout(timeout);
         Rig {
             policy,
             mem,
             waits,
             wakes,
+            timeouts,
         }
     }
 
-    fn ready(rig: &mut Rig, tensors: &[RowTensor]) -> Result<(), PortError> {
-        rig.policy.ready(tensors)
+    fn quick(mode: Mode, image: Vec<u8>) -> Rig {
+        rig(mode, image, Duration::from_millis(50))
     }
 
     fn infer(
@@ -783,15 +828,8 @@ mod tests {
         rows: &[RowInfo],
         answers: &mut [f32],
     ) -> Result<(), PortError> {
-        rig.policy.infer(
-            &Batch {
-                half: 0,
-                temperature_ppm: 1_000_000,
-                rows,
-                tensors,
-            },
-            answers,
-        )
+        rig.policy
+            .infer(&Batch::new(0, 1_000_000, rows, tensors), answers)
     }
 
     fn message(r: Result<(), PortError>) -> String {
@@ -801,8 +839,8 @@ mod tests {
     #[test]
     fn the_golden_ring_opens_and_a_round_trip_continues_its_sequence() {
         let (_arena, tensors) = arena();
-        let mut rig = rig(Mode::Normal, golden());
-        ready(&mut rig, &tensors).unwrap();
+        let mut rig = quick(Mode::Normal, golden());
+        rig.policy.ready(&tensors).unwrap();
         // golden: section (half 0, battle, bucket 0) is answered once (req = done = 1)
         let rows = [row(0, 5, 0, 2, 2), row(1, 7, 2, 1, 2)];
         let mut answers = [0.0_f32; 3];
@@ -812,15 +850,15 @@ mod tests {
         assert_eq!(rig.wakes.get(), 1);
         let layout = golden_params().layout().unwrap();
         let s = &layout.sections[0];
-        assert_eq!(u64_at(&rig.mem, s.control_offset), 2);
-        assert_eq!(u64_at(&rig.mem, s.control_offset + 8), 2);
+        assert_eq!(rig.mem.load_u64(s.control_offset).unwrap(), 2);
+        assert_eq!(rig.mem.load_u64(s.control_offset + 8).unwrap(), 2);
         // the row table of row 0: candidates, mon_rows, n_own, flags
         let mut meta = [0_u8; 16];
-        rig.mem.read_at(&mut meta, s.meta_offset).unwrap();
+        rig.mem.read_bytes(s.meta_offset, &mut meta).unwrap();
         assert_eq!(meta, [2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
         // tensor 0 (mon_cat, stride 6, per row): row 0 holds the arena's ordinal 5, its first 2 token rows of 2 values
         let mut block = [0_u8; 8 * 8];
-        rig.mem.read_at(&mut block, s.tensor_offsets[0]).unwrap();
+        rig.mem.read_bytes(s.tensor_offsets[0], &mut block).unwrap();
         let got: Vec<i64> = block
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -828,7 +866,9 @@ mod tests {
         assert_eq!(got, [1030, 1031, 1032, 1033, 0, 0, 0, 0]);
         // tensor 7 (pending, per candidate, stride 1): row 1 (arena offset 2) at r * max_candidates
         let mut pending = [0_u8; 4 * 4];
-        rig.mem.read_at(&mut pending, s.tensor_offsets[7]).unwrap();
+        rig.mem
+            .read_bytes(s.tensor_offsets[7], &mut pending)
+            .unwrap();
         let got: Vec<f32> = pending
             .chunks_exact(4)
             .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
@@ -839,8 +879,8 @@ mod tests {
     #[test]
     fn more_rows_than_a_section_holds_go_in_rounds() {
         let (_arena, tensors) = arena();
-        let mut rig = rig(Mode::Normal, golden());
-        ready(&mut rig, &tensors).unwrap();
+        let mut rig = quick(Mode::Normal, golden());
+        rig.policy.ready(&tensors).unwrap();
         // the width-2 bucket has 3 rows per graph: 5 rows are two rounds on one section; a width-4 row rides in round 0
         let mut rows: Vec<RowInfo> = (0..5).map(|i| row(i, i, i * 2, 2, 2)).collect();
         rows.push(row(9, 9, 10, 4, 4));
@@ -855,8 +895,8 @@ mod tests {
     #[test]
     fn a_wake_that_is_already_answered_is_not_waited_for() {
         let (_arena, tensors) = arena();
-        let mut rig = rig(Mode::Normal, golden());
-        ready(&mut rig, &tensors).unwrap();
+        let mut rig = quick(Mode::Normal, golden());
+        rig.policy.ready(&tensors).unwrap();
         // the first load finds nothing; one wait answers it, and the re-read after the wake finishes without another wait
         infer(&mut rig, &tensors, &[row(0, 0, 0, 2, 2)], &mut [0.0; 2]).unwrap();
         assert_eq!(rig.waits.get(), 1);
@@ -866,63 +906,59 @@ mod tests {
     fn the_service_is_waited_for_at_start_up_and_a_stopped_or_absent_one_fails() {
         let (_arena, tensors) = arena();
         let mut starting = golden();
-        let control = golden_params().layout().unwrap().control_offset as usize;
+        let control = at(golden_params().layout().unwrap().control_offset);
         starting[control..control + 4].copy_from_slice(&0_u32.to_le_bytes());
-        let mut rig1 = rig(Mode::Normal, starting.clone());
+        let mut rig1 = quick(Mode::Normal, starting.clone());
         rig1.policy.wakes.ready_on_wait = true;
-        ready(&mut rig1, &tensors).unwrap();
+        rig1.policy.ready(&tensors).unwrap();
         assert!(rig1.waits.get() >= 1);
-        let mut rig2 = rig(Mode::Normal, starting.clone());
-        assert!(message(ready(&mut rig2, &tensors)).contains("not ready in time"));
-        let mut rig3 = rig(Mode::Gone, starting.clone());
-        assert!(message(ready(&mut rig3, &tensors)).contains("exited"));
+        let mut rig2 = quick(Mode::Normal, starting.clone());
+        assert!(message(rig2.policy.ready(&tensors)).contains("not ready in time"));
+        let mut rig3 = quick(Mode::Gone, starting.clone());
+        assert!(message(rig3.policy.ready(&tensors)).contains("exited"));
         starting[control..control + 4].copy_from_slice(&2_u32.to_le_bytes());
-        let mut rig4 = rig(Mode::Normal, starting);
-        assert!(message(ready(&mut rig4, &tensors)).contains("stopped"));
+        let mut rig4 = quick(Mode::Normal, starting);
+        assert!(message(rig4.policy.ready(&tensors)).contains("stopped"));
     }
 
     #[test]
     fn any_difference_from_the_header_the_worker_computed_fails_closed() {
         let (_arena, tensors) = arena();
-        let control = golden_params().layout().unwrap().control_offset as usize;
-        let flips = [
-            9,   // format
-            16,  // encoder_format
-            30,  // encoder_digest
-            60,  // layout_hash
-            104, // max_picks
-            147, // a stride
-            180, // a dtype
-            300, // a section entry
-        ];
-        for at in flips {
+        let control = at(golden_params().layout().unwrap().control_offset);
+        // format, encoder_format, encoder_digest, layout_hash, max_picks, a stride, a dtype, a section entry
+        for byte in [9, 16, 30, 60, 104, 147, 180, 300] {
             let mut image = golden();
-            image[at] ^= 1;
-            let mut rig = rig(Mode::Normal, image);
+            image[byte] ^= 1;
+            let mut rig = quick(Mode::Normal, image);
             assert!(
-                message(ready(&mut rig, &tensors)).contains("header differs"),
-                "{at}"
+                message(rig.policy.ready(&tensors)).contains("header differs"),
+                "{byte}"
             );
         }
         let mut short = golden();
         short.truncate(short.len() - 64);
-        assert!(message(ready(&mut rig(Mode::Normal, short), &tensors)).contains("size differs"));
+        assert!(
+            message(quick(Mode::Normal, short).policy.ready(&tensors)).contains("size differs")
+        );
         // a request pending at start-up
         let mut image = golden();
         image[control + 64 + 8..control + 64 + 16].copy_from_slice(&0_u64.to_le_bytes());
         assert!(
-            message(ready(&mut rig(Mode::Normal, image), &tensors)).contains("pending at start-up")
+            message(quick(Mode::Normal, image).policy.ready(&tensors))
+                .contains("pending at start-up")
         );
         // arena tensors that are not the ring's
-        let mut wrong = arena().1;
+        let (_other, mut wrong) = arena();
         wrong[3].name = "seed";
         assert!(
-            message(ready(&mut rig(Mode::Normal, golden()), &wrong))
+            message(quick(Mode::Normal, golden()).policy.ready(&wrong))
                 .contains("not the ring's tensor")
         );
-        assert!(message(ready(&mut rig(Mode::Normal, golden()), &tensors[..7])).contains("eight"));
+        assert!(
+            message(quick(Mode::Normal, golden()).policy.ready(&tensors[..7])).contains("eight")
+        );
         // an infer before the ring was opened
-        let mut unopened = rig(Mode::Normal, golden());
+        let mut unopened = quick(Mode::Normal, golden());
         assert!(message(infer(&mut unopened, &tensors, &[], &mut [])).contains("not opened"));
     }
 
@@ -940,8 +976,8 @@ mod tests {
             (Mode::Skips, "moved by more than one"),
         ];
         for (mode, rule) in cases {
-            let mut rig = rig(mode, golden());
-            ready(&mut rig, &tensors).unwrap();
+            let mut rig = quick(mode, golden());
+            rig.policy.ready(&tensors).unwrap();
             let rows = [row(0, 0, 0, 1, 2)];
             let e = message(infer(&mut rig, &tensors, &rows, &mut [0.0; 1]));
             assert!(e.contains(rule), "{e}");
@@ -949,10 +985,58 @@ mod tests {
     }
 
     #[test]
+    fn a_timeout_is_followed_by_one_more_read_of_the_control_words() {
+        let (_arena, tensors) = arena();
+        // the service answered during the wait that reported the timeout: the re-read finds it
+        let mut rig = quick(Mode::AnswerThenTimeout, golden());
+        rig.policy.ready(&tensors).unwrap();
+        let mut answers = [0.0_f32; 2];
+        infer(&mut rig, &tensors, &[row(0, 0, 0, 2, 2)], &mut answers).unwrap();
+        assert_eq!(answers, [0.5, 0.5]);
+        // and with no answer the re-read finds nothing and the wait fails, after a single wait
+        let mut silent = quick(Mode::Silent, golden());
+        silent.policy.ready(&tensors).unwrap();
+        let before = silent.waits.get();
+        assert!(
+            message(infer(
+                &mut silent,
+                &tensors,
+                &[row(0, 0, 0, 2, 2)],
+                &mut [0.0; 2]
+            ))
+            .contains("in time")
+        );
+        assert_eq!(silent.waits.get() - before, 1);
+    }
+
+    #[test]
+    fn progress_restarts_the_timeout_and_a_wake_without_progress_does_not() {
+        let (_arena, tensors) = arena();
+        // two sections pending (widths 2 and 4); each wait takes 250 ms
+        let rows = [row(0, 0, 0, 2, 2), row(1, 1, 2, 4, 4)];
+        let mut trickle = rig(Mode::Trickle, golden(), Duration::from_millis(400));
+        trickle.policy.ready(&tensors).unwrap();
+        trickle.timeouts.borrow_mut().clear();
+        infer(&mut trickle, &tensors, &rows, &mut [0.0; 6]).unwrap();
+        let t = trickle.timeouts.borrow().clone();
+        assert_eq!(t.len(), 2);
+        assert!(t[0] > Duration::from_millis(300), "{t:?}");
+        // one section was answered during the first wait: the second wait gets the whole timeout again, not 150 ms
+        assert!(t[1] > Duration::from_millis(300), "{t:?}");
+        let mut idle = rig(Mode::IdleWake, golden(), Duration::from_millis(400));
+        idle.policy.ready(&tensors).unwrap();
+        idle.timeouts.borrow_mut().clear();
+        assert!(message(infer(&mut idle, &tensors, &rows, &mut [0.0; 6])).contains("in time"));
+        let t = idle.timeouts.borrow().clone();
+        assert!(t[0] > Duration::from_millis(300), "{t:?}");
+        assert!(t[1] < Duration::from_millis(200), "{t:?}");
+    }
+
+    #[test]
     fn rows_that_do_not_fit_are_refused_before_anything_is_published() {
         let (_arena, tensors) = arena();
-        let mut rig = rig(Mode::Normal, golden());
-        ready(&mut rig, &tensors).unwrap();
+        let mut rig = quick(Mode::Normal, golden());
+        rig.policy.ready(&tensors).unwrap();
         let mut bad = row(0, 0, 0, 2, 2);
         bad.row = None;
         assert!(
@@ -982,15 +1066,7 @@ mod tests {
             ))
             .contains("outside the arena")
         );
-        let out = rig.policy.infer(
-            &Batch {
-                half: 2,
-                temperature_ppm: 1,
-                rows: &[],
-                tensors: &tensors,
-            },
-            &mut [],
-        );
+        let out = rig.policy.infer(&Batch::new(2, 1, &[], &tensors), &mut []);
         assert!(message(out).contains("beyond the ring's"));
         assert!(
             message(infer(
@@ -1011,16 +1087,14 @@ mod tests {
     #[test]
     fn the_environment_and_the_worker_state_word() {
         let (_arena, tensors) = arena();
-        let mut rig = rig(Mode::Normal, golden());
+        let mut rig = quick(Mode::Normal, golden());
         assert_eq!(rig.policy.environment().unwrap(), Json::Null);
-        ready(&mut rig, &tensors).unwrap();
+        rig.policy.ready(&tensors).unwrap();
         let control = golden_params().layout().unwrap().control_offset;
         let mem = rig.mem.clone();
         drop(rig);
-        let mut word = [0_u8; 4];
-        mem.read_at(&mut word, control + 4).unwrap();
         assert_eq!(
-            u32::from_le_bytes(word),
+            mem.load_u32(control + G_WORKER_STATE).unwrap(),
             1,
             "a worker exit sets worker_state"
         );
