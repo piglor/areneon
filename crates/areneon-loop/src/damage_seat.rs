@@ -24,7 +24,8 @@ use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use areneon_observe::cache::{Key, LegalityCache, LegalityError, Limits, Outcome, Source};
@@ -458,24 +459,87 @@ impl Transport for LazyLine {
     }
 }
 
-/// One transport behind a lock, shared by every seat of the run (the pinned probe is a function of its query alone).
+/// The bytes the answers of a [`SharedTransport`] may hold in all (keys and outcomes); past it nothing more is remembered, which
+/// changes no answer, only whether one is asked again.
+pub const SHARED_MEMO_BUDGET: usize = 256 << 20;
+
+/// What a [`SharedTransport`]'s memo did: calls it answered itself, calls it passed to the service, and what it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub entries: u64,
+    pub bytes: u64,
+}
+
+#[derive(Default)]
+struct SharedMemo {
+    answers: RwLock<HashMap<String, Value>>,
+    bytes: AtomicU64,
+    hits: AtomicU64,
+    misses: AtomicU64,
+}
+
+/// One transport behind a lock, shared by every seat of the run (the pinned probe is a function of its query alone), with an exact
+/// memo in front of the lock: a query already answered, equal to the byte as the service is sent it, is answered from the memo
+/// without the lock, the pipe or the service. The pinned probe has no state a query can reach, so the answer is the service's;
+/// a failed call is never remembered, nothing is approximated, and the memo holds at most [`SHARED_MEMO_BUDGET`] bytes.
 #[derive(Clone)]
-pub struct SharedTransport(Arc<Mutex<Box<dyn Transport + Send>>>);
+pub struct SharedTransport {
+    inner: Arc<Mutex<Box<dyn Transport + Send>>>,
+    memo: Arc<SharedMemo>,
+    budget: usize,
+}
 
 impl SharedTransport {
     #[must_use]
     pub fn new(transport: Box<dyn Transport + Send>) -> Self {
-        Self(Arc::new(Mutex::new(transport)))
+        Self::with_budget(transport, SHARED_MEMO_BUDGET)
+    }
+
+    /// A shared transport whose memo holds at most `budget` bytes.
+    #[must_use]
+    pub fn with_budget(transport: Box<dyn Transport + Send>, budget: usize) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(transport)),
+            memo: Arc::new(SharedMemo::default()),
+            budget,
+        }
+    }
+
+    /// The memo's counts so far (for the run's report; no record holds them).
+    #[must_use]
+    pub fn stats(&self) -> MemoStats {
+        MemoStats {
+            hits: self.memo.hits.load(Ordering::Relaxed),
+            misses: self.memo.misses.load(Ordering::Relaxed),
+            entries: self.memo.answers.read().map_or(0, |a| a.len() as u64),
+            bytes: self.memo.bytes.load(Ordering::Relaxed),
+        }
     }
 }
 
 impl Transport for SharedTransport {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
-        let mut guard = self
-            .0
-            .lock()
-            .map_err(|_| TransportError("the pinned probe service is poisoned".to_owned()))?;
-        guard.call(query)
+        let poisoned = || TransportError("the pinned probe service is poisoned".to_owned());
+        let key = serde_json::to_string(query).map_err(|e| TransportError(e.to_string()))?;
+        if let Some(answer) = self.memo.answers.read().map_err(|_| poisoned())?.get(&key) {
+            self.memo.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(answer.clone());
+        }
+        self.memo.misses.fetch_add(1, Ordering::Relaxed);
+        let answer = {
+            let mut guard = self.inner.lock().map_err(|_| poisoned())?;
+            guard.call(query)?
+        };
+        let size = key.len() + answer.to_string().len();
+        if (self.memo.bytes.load(Ordering::Relaxed) as usize).saturating_add(size) <= self.budget {
+            let mut answers = self.memo.answers.write().map_err(|_| poisoned())?;
+            if answers.insert(key, answer.clone()).is_none() {
+                self.memo.bytes.fetch_add(size as u64, Ordering::Relaxed);
+            }
+        }
+        Ok(answer)
     }
 }
 
@@ -625,6 +689,10 @@ pub struct SharedAdmission(pub Arc<dyn Admission + Send + Sync>);
 impl Admission for SharedAdmission {
     fn admitted(&self, query: &ProbeQuery) -> bool {
         self.0.admitted(query)
+    }
+
+    fn refusal(&self, query: &ProbeQuery) -> String {
+        self.0.refusal(query)
     }
 }
 
@@ -777,6 +845,7 @@ impl SeatMaker for NativeSeatMaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -1087,6 +1156,85 @@ mod tests {
         let mut echo = SharedTransport::new(Box::new(LazyLine::new("cat".to_owned(), Vec::new())));
         let query = serde_json::json!({"kind": "stats"});
         assert_eq!(echo.call(&query).unwrap(), query);
+    }
+
+    /// Answers each query with itself and counts the calls that reach it; `fail` makes the call fail.
+    struct Counting {
+        calls: Arc<AtomicU64>,
+        fail: Arc<AtomicBool>,
+    }
+
+    impl Transport for Counting {
+        fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail.load(Ordering::Relaxed) {
+                return Err(TransportError("down".to_owned()));
+            }
+            Ok(serde_json::json!({"echo": query}))
+        }
+    }
+
+    fn counting(budget: usize) -> (SharedTransport, Arc<AtomicU64>, Arc<AtomicBool>) {
+        let (calls, fail) = (
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let transport = Counting {
+            calls: calls.clone(),
+            fail: fail.clone(),
+        };
+        (
+            SharedTransport::with_budget(Box::new(transport), budget),
+            calls,
+            fail,
+        )
+    }
+
+    #[test]
+    fn the_shared_transport_answers_an_equal_query_from_its_memo_and_never_a_failure() {
+        let (mut shared, calls, fail) = counting(SHARED_MEMO_BUDGET);
+        let (a, b) = (
+            serde_json::json!({"kind": "stats", "set": "a"}),
+            serde_json::json!({"kind": "stats", "set": "b"}),
+        );
+        let first = shared.call(&a).unwrap();
+        // a clone (another game's handle) shares the memo; the answer is the service's, byte for byte
+        let mut other = shared.clone();
+        assert_eq!(other.call(&a).unwrap(), first);
+        assert_eq!(shared.call(&a).unwrap(), first);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_ne!(shared.call(&b).unwrap(), first);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        let stats = shared.stats();
+        assert_eq!((stats.hits, stats.misses, stats.entries), (2, 2, 2));
+        assert!(stats.bytes > 0);
+        // a failed call is an error and is not remembered: the next call asks the service again
+        let c = serde_json::json!({"kind": "stats", "set": "c"});
+        fail.store(true, Ordering::Relaxed);
+        assert!(shared.call(&c).is_err());
+        fail.store(false, Ordering::Relaxed);
+        assert!(shared.call(&c).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(shared.stats().entries, 3);
+    }
+
+    #[test]
+    fn the_shared_transport_memo_stops_at_its_budget_and_still_answers() {
+        let (mut shared, calls, _) = counting(0);
+        let a = serde_json::json!({"kind": "stats", "set": "a"});
+        let first = shared.call(&a).unwrap();
+        assert_eq!(shared.call(&a).unwrap(), first);
+        // nothing fits: every call reaches the service, none is remembered
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            shared.stats(),
+            MemoStats {
+                hits: 0,
+                misses: 2,
+                entries: 0,
+                bytes: 0
+            }
+        );
     }
 
     #[test]
