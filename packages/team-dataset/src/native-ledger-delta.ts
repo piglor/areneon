@@ -13,7 +13,8 @@ export interface LedgerDelta {
   pairs_removed: [string, string][];
 }
 
-const same = (a: unknown, b: unknown): boolean => a !== undefined && b !== undefined && jcs(a as Json) === jcs(b as Json);
+// An entity the tally left alone is the very object the root holds: no need to print it twice to know it is the same.
+const same = (a: unknown, b: unknown): boolean => a !== undefined && b !== undefined && (a === b || jcs(a as Json) === jcs(b as Json));
 const byId = <T extends { id: string }>(a: T, b: T): number => (a.id < b.id ? -1 : 1);
 
 /** What `current` changed in `root`, or null when nothing. */

@@ -18,7 +18,7 @@ import {
   type Sha256,
 } from "./observation.ts";
 import { requestIdentityText } from "./request-bytes.ts";
-import { decodeRequest } from "./request.ts";
+import { decodeRequestShared } from "./request.ts";
 import type { BattleRecord, Player } from "./runner.ts";
 import { assertSheetBinding, sheetRegimeOf, type TeamSheets } from "./team-sheet-binding.ts";
 import type { BattleClass } from "./team-class.ts";
@@ -110,7 +110,7 @@ export function checkChannel(log: unknown, team_sheets: TeamSheets = "closed"): 
     }
     if (!line.startsWith("|request|")) continue;
     try {
-      const { player } = decodeRequest(line.slice("|request|".length));
+      const { player } = decodeRequestShared(line.slice("|request|".length));
       if (player !== channel.player) {
         return { rule: "V4", line: index, error: new ObservationError(`${channel.player}'s channel holds a request for ${player}`) };
       }

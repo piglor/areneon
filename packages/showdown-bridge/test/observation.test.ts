@@ -384,6 +384,11 @@ describe("buildObservation and its adapter", () => {
     await expect(
       buildObservation({ ...rest, team: { ...synthetic(), team: movesNotList as unknown as PrivateTeamSpec["team"] } }),
     ).rejects.toThrow(/observation\/team\/team\/0\/moves must be an array/);
+    // A list of leaves says which item is wrong (the check runs per item, the path is built only for the one that fails).
+    const moveNotText = synthetic().team.map((set, i) => (i === 0 ? { ...set, moves: [set.moves[0], 7, ...set.moves.slice(2)] } : set));
+    await expect(
+      buildObservation({ ...rest, team: { ...synthetic(), team: moveNotText as unknown as PrivateTeamSpec["team"] } }),
+    ).rejects.toThrow(/observation\/team\/team\/0\/moves\/1 must be a string/);
   });
 
   it("checks leaf types and copies its inputs, so no later change reaches the observation", async () => {

@@ -166,6 +166,7 @@ export {
 export {
   type DecodedRequest,
   decodeRequest,
+  decodeRequestShared,
   type JsonObject,
   type ParsedRequest,
   parseRequest,
