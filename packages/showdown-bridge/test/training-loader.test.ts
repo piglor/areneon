@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -384,6 +385,9 @@ describe("writeStoredTrainingStream (#1069)", () => {
       await writeStoredTrainingStream(stored([{ hash: a.hash, path }]), { path: out });
       expect(readFileSync(out, "utf8")).toBe(readFileSync(reference, "utf8"));
     }
+    // A non-canonical file named by the hash of its own bytes is not a stored Episode: the name must be the Episode's own hash.
+    const own = createHash("sha256").update(readFileSync(pretty)).digest("hex");
+    await refusal(writeStoredTrainingStream(stored([{ hash: own, path: pretty }]), { path: join(dir, "y.jsonl") }), "stored under a hash that is not its own");
     const wrong = join(dir, "pretty-wrong.json");
     writeFileSync(wrong, JSON.stringify(p2, null, 2));
     await refusal(writeStoredTrainingStream(stored([{ hash: a.hash, path: wrong }]), { path: join(dir, "x.jsonl") }), "stored under a hash that is not its own");
@@ -459,5 +463,19 @@ describe("readEpisodeObserved copies unless the caller owns the value (#1686)", 
     expect(owned.episode).toBe(value);
     expect(jcs(owned.episode as unknown as Json)).toBe(jcs(copied.episode as unknown as Json));
     expect(owned.observations).toEqual(copied.observations);
+  });
+});
+
+describe("examplesOf shares the observations it was given and changes none (#1686)", () => {
+  it("leaves the observations as they were and prints the same bytes on a second read", async () => {
+    const { episode, observations } = await readEpisodeObserved(structuredClone(p1), { known_synthetic: KNOWN });
+    const hash = await episodeHash(episode, nodeSha256);
+    const before = jcs(observations as unknown as Json);
+    const first = await examplesOf(episode, hash, undefined, undefined, undefined, observations);
+    expect(first[0]?.observation).toBe(observations?.[0]);
+    const lines = first.map((example) => jcs(example as unknown as Json));
+    expect(jcs(observations as unknown as Json)).toBe(before);
+    const second = await examplesOf(episode, hash, undefined, undefined, undefined, observations);
+    expect(second.map((example) => jcs(example as unknown as Json))).toEqual(lines);
   });
 });
