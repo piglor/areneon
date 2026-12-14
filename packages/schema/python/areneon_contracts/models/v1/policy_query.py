@@ -859,9 +859,9 @@ class SampleSampling(BaseModel):
     """
     Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.
     """
-    truncation: Annotated[
-        ThresholdTruncation | MISSING, Field(discriminator="kind")
-    ] = MISSING
+    truncation: (
+        Annotated[ThresholdTruncation, Field(discriminator="kind")] | MISSING
+    ) = MISSING
     """
     An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.
     """

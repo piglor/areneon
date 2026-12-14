@@ -6,13 +6,13 @@ import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts"
 import { assetLocation } from "../src/native-campaign-ledger-asset.ts";
 
 // Always runs (no engine, no build, no download): the committed routing form of the full-tier native-battle ledger (ADR-031 erratum
-// E31-1, item 6) names the full ledger by the hash of its report. The committed form is the one of the live pins (fork 0f453037,
-// Showdown 27c735b6, #1636). The form built at the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it unchanged as history
+// E31-1, item 6) names the full ledger by the hash of its report. The committed form is the one of the live pins (fork b50684fa,
+// Showdown 27c735b6, #1656). The form built at the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it unchanged as history
 // and the reader refuses it at the live pin. The full ledger is a Release asset: `native-campaign-ledger-asset-cli.test.ts` holds the
 // writer, the reader and the hash check.
 const DIR = new URL("../../../config/backends/", import.meta.url);
-const FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl", DIR);
-const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report.27c735b6.json", DIR);
+const FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl", DIR);
+const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report.27c735b6-b50684fa.json", DIR);
 const HISTORY_FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.jsonl", DIR);
 
 describe("the committed routing form of the full-tier native-battle ledger", () => {
@@ -51,8 +51,8 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     checkRouting(form, { routing_format: 2, tier: "full", experiment_arm: false });
     expect(() => checkRouting(form, { routing_format: 2, tier: "provisional", experiment_arm: true })).toThrow("tier");
     const view = routingView(form);
-    expect(view.admitted.size).toBe(1368);
-    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_366);
+    expect(view.admitted.size).toBe(1366);
+    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_655);
   });
   it("is small enough to commit: the full ledger lives in a Release asset named by the same hash", () => {
     expect(readFileSync(FORM).length).toBeLessThan(2 * 1024 * 1024);

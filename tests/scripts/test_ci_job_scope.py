@@ -46,7 +46,11 @@ GATED = {
 }
 # Jobs that read the whole tree or decide scope: they run on every run (dco has its own event
 # condition).
-ALWAYS_ON = {"scope", "sweep-scope", "team-guard", "gitleaks", "osv", "dco", "ci"}
+ALWAYS_ON = {"scope", "sweep-scope", "team-guard", "gitleaks", "osv", "dco", "ci", "dynamic-ci"}
+# Jobs with their own event condition. dco is the old exception. dynamic-ci only records Trunk
+# Dynamic CI verdicts for pull requests (Learning mode): no job needs it, so it cannot skip a
+# merge queue run.
+EVENT_CONDITION = {"dco", "dynamic-ci"}
 SWEEPS = {"native-sweep-light": "light", "native-sweep-heavy": "heavy"}
 
 
@@ -58,7 +62,7 @@ def test_every_job_is_always_on_or_gated_by_a_declared_flag() -> None:
         assert flag in declared, job
         assert JOBS[job]["if"] == f"needs.scope.outputs.{flag} == 'true'", job
         assert "scope" in _needs(JOBS[job]), job
-    for job in ALWAYS_ON - {"dco", "ci"}:
+    for job in ALWAYS_ON - EVENT_CONDITION - {"ci"}:
         assert "if" not in JOBS[job], job
     for job, flag in SWEEPS.items():
         assert JOBS[job]["if"] == f"needs.sweep-scope.outputs.{flag} == 'true'"
@@ -72,10 +76,10 @@ def _needs(job: dict[str, Any]) -> list[str]:
 def test_no_job_filters_on_the_event_or_the_branch_itself() -> None:
     # The only place that tells a pull request from the rest is scripts/ci_scope.py (whose outputs
     # are all "true" outside an ordinary pull request): a job with its own event condition could
-    # skip a merge queue run. dco is the old exception.
+    # skip a merge queue run. dco and dynamic-ci (which gates nothing) are the exceptions.
     for name, job in JOBS.items():
         condition = str(job.get("if", ""))
-        if name not in {"dco", "ci"}:
+        if name not in EVENT_CONDITION | {"ci"}:
             assert "github." not in condition, name
 
 
