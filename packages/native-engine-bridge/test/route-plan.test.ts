@@ -3,7 +3,7 @@
 import type { BackendAdmission } from "@areneon/differential";
 import type { FormTable } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
-import { newStanding, NATIVE_ACTOR_PREFIXES, type PlanGame, routePlan, setMode } from "../src/index.ts";
+import { detailCounts, newStanding, NATIVE_ACTOR_PREFIXES, type PlanGame, routePlan, setMode } from "../src/index.ts";
 import { entitiesOf, ledgerOf, traceNamed } from "./shadow-support.ts";
 
 const FORMS: FormTable = { schema_version: 1, showdown_commit: "0".repeat(40), format_id: "f", item_formes: {}, changers: [], move_changers: [], battle_formes: {}, abilities: {}, reached: {}, unbounded: [] };
@@ -123,5 +123,12 @@ describe("routePlan", () => {
 
   it("names the native actors as data: the pair, random-legal and actor-rule, not damage-aware", () => {
     expect(NATIVE_ACTOR_PREFIXES).toEqual(["actor-rule@", "policy:", "random-legal@"]);
+  });
+});
+
+describe("detailCounts", () => {
+  it("fails closed on a reason it does not know", () => {
+    expect(() => detailCounts([{ game: 0, route: "showdown", reason: "mystery" as never }])).toThrow("does not know");
+    expect(detailCounts([{ game: 0, route: "native" }])).toEqual([]);
   });
 });
