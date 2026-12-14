@@ -141,6 +141,17 @@ _BY_ROWS = ("token_mask", "own_mask", "mon_cat", "mon_num")
 _BY_CANDIDATES = ("cand_mask", "cand_cat", "cand_tok", "team_tok", "pending", "cand_num")
 _BY_THREATS = ("thr_idx", "thr_cat", "thr_num")
 _BY_FOES = ("foe_idx", "foe_cat", "foe_num")
+_GROUPS = {
+    "rows": _BY_ROWS,
+    "candidates": _BY_CANDIDATES,
+    "threats": _BY_THREATS,
+    "foes": _BY_FOES,
+}
+#: The padding value of the fields that are not padded with zero (the others are 0 or False).
+_FILL = {"cand_tok": -1, "team_tok": -1, "thr_idx": -1, "foe_idx": -1}
+
+#: Queries collated and copied to the device at a time when a store is built.
+BUILD_CHUNK = 256
 
 
 class ResidentQueries:
@@ -156,14 +167,7 @@ class ResidentQueries:
     def __init__(self, queries: Sequence[EncodedQuery], device: torch.device) -> None:
         if not queries:
             raise ValueError("a resident store needs at least one query")
-        whole = collate(queries)
         self.device = device
-        self.kind = whole.kind
-        self._fields: dict[str, torch.Tensor] = {
-            f.name: value.to(device)
-            for f in dataclasses.fields(Batch)
-            if f.name != "kind" and (value := getattr(whole, f.name)) is not None
-        }
         self._widths = {
             "rows": torch.tensor([q.mon_cat.shape[0] for q in queries]),
             "candidates": torch.tensor([q.pending.shape[0] for q in queries]),
@@ -171,6 +175,39 @@ class ResidentQueries:
         if queries[0].thr_idx is not None:
             self._widths["threats"] = torch.tensor([_count(q.thr_idx) for q in queries])
             self._widths["foes"] = torch.tensor([_count(q.foe_idx) for q in queries])
+        # Built chunk by chunk: each chunk is collated (to its own widest query) and copied into
+        # a store allocated on the device at the widest query of the set and filled with the
+        # padding values, so the host never holds the padded set and a copy is one chunk's size.
+        self._fields: dict[str, torch.Tensor] = {}
+        for start in range(0, len(queries), BUILD_CHUNK):
+            chunk = collate(queries[start : start + BUILD_CHUNK])
+            for field in dataclasses.fields(Batch):
+                part = getattr(chunk, field.name)
+                if field.name == "kind":
+                    self.kind = part
+                    continue
+                if part is None:
+                    continue
+                if field.name not in self._fields:
+                    self._fields[field.name] = torch.full(
+                        (len(queries), *self._full_shape(field.name, part)),
+                        _FILL.get(field.name, 0),
+                        dtype=part.dtype,
+                        device=device,
+                    )
+                corner = (
+                    slice(start, start + part.shape[0]),
+                    *(slice(0, n) for n in part.shape[1:]),
+                )
+                self._fields[field.name][corner] = part.to(device)
+
+    def _full_shape(self, name: str, part: torch.Tensor) -> tuple[int, ...]:
+        """The shape of a field after its first dimension, at the widest query of the set."""
+        shape = list(part.shape[1:])
+        for width, names in _GROUPS.items():
+            if name in names:
+                shape[0] = int(self._widths[width].max())
+        return tuple(shape)
 
     def __len__(self) -> int:
         return int(self._widths["rows"].shape[0])
@@ -185,16 +222,10 @@ class ResidentQueries:
             raise ValueError("a batch needs at least one query")
         rows = torch.tensor(list(index))
         pick = rows.to(self.device)
-        groups = {
-            "rows": _BY_ROWS,
-            "candidates": _BY_CANDIDATES,
-            "threats": _BY_THREATS,
-            "foes": _BY_FOES,
-        }
         out: dict[str, Any] = {"kind": self.kind}
         for name, tensor in self._fields.items():
             part = tensor.index_select(0, pick)
-            for width, names in groups.items():
+            for width, names in _GROUPS.items():
                 if name in names:
                     part = part[:, : int(self._widths[width][rows].max())]
             out[name] = part.contiguous()

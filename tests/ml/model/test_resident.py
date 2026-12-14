@@ -9,6 +9,7 @@ import random
 
 import pytest
 import torch
+from areneon_ml.model import batch
 from areneon_ml.model.batch import ResidentQueries, collate
 
 from tests.ml.learner.support import tiny_config
@@ -32,8 +33,14 @@ def same(a: object, b: object) -> None:
             assert x == y, field.name
 
 
+@pytest.fixture(params=[3, 256], ids=["built-in-chunks-of-3", "built-whole"])
+def chunk(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(batch, "BUILD_CHUNK", request.param)
+    return int(request.param)
+
+
 @pytest.mark.parametrize("role", ["battle", "preview"])
-def test_a_gathered_batch_is_the_collated_batch(role: str) -> None:
+def test_a_gathered_batch_is_the_collated_batch(role: str, chunk: int) -> None:
     found = queries(role)
     store = ResidentQueries(found, CPU)
     assert len(store) == len(found)
@@ -70,7 +77,7 @@ def with_rows(found: list) -> list:
     return out
 
 
-def test_threat_and_foe_rows_are_cut_to_the_width_collate_pads_to() -> None:
+def test_threat_and_foe_rows_are_cut_to_the_width_collate_pads_to(chunk: int) -> None:
     found = with_rows(queries("battle"))
     store = ResidentQueries(found, CPU)
     rng = random.Random(11)
