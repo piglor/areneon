@@ -507,6 +507,36 @@ jobs:
           set -euo pipefail
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           make native-loop-py native-loop-py-smoke
+      # Where the wave host's engine stage goes (ADR-034 C-7, #1688): the production call pattern (channels, branded records, row
+      # encoder) on the real engine with the engine port timed call by call, three plays of one plan. Operational only: nothing
+      # it prints enters a record or a hash. The numbers are in the log and the job summary; the perf profile (best effort: the
+      # runner's kernel may not offer perf) is uploaded with them.
+      - name: profile the engine stage of the wave host (timings per engine call; perf when the runner has it)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/engine-profile"
+          mkdir -p "$out"
+          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
+          cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example engine_profile
+          bin="$CARGO_TARGET_DIR/release/examples/engine_profile"
+          args=(".tmp/ninjask/data/format/gen9championsvgc2026regmc.json" .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json 600 64 2)
+          "$bin" "${args[@]}" | tee "$out/timings.txt"
+          { echo '### Engine stage profile (#1688)'; echo '```'; cat "$out/timings.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 \
+            && sudo sysctl -q kernel.perf_event_paranoid=-1 2>/dev/null \
+            && perf record -q -F 499 --call-graph dwarf,8192 -o "$out/perf.data" -- "$bin" "${args[@]}" >/dev/null 2>"$out/perf.err"; then
+            perf report -i "$out/perf.data" --no-children --sort symbol --stdio 2>/dev/null | head -150 > "$out/perf-flat.txt"
+            perf report -i "$out/perf.data" --children --sort symbol --stdio 2>/dev/null | head -250 > "$out/perf-children.txt"
+            rm -f "$out/perf.data"
+          else
+            echo "perf is not available on this runner" | tee "$out/perf-unavailable.txt"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-profile
+          path: ${{ runner.temp }}/engine-profile
+          retention-days: 14
+          if-no-files-found: error
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -530,6 +560,18 @@ jobs:
           test -x "$ARENEON_NINJASK_PROBE"
           PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
+      - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
+        # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:
+        # byte-equal record lines and equal counters. No skip (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          make native-loop-worker
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          PYTHONPATH="$PWD/.tmp/loop-py/python" uv run --no-sync pytest tests/ml/native_play/test_rust_worker_parity.py --no-cov -p no:cacheprovider
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
         # The full root ledger is the Release asset the committed routing form names (checked against its admission hash). No skip (ARENEON_REQUIRE_NINJASK=1).

@@ -151,6 +151,12 @@ pub trait NativeProbe {
 /// The differential ledger's verdict: whether the native probe is admitted for the entities a query names.
 pub trait Admission {
     fn admitted(&self, query: &ProbeQuery) -> bool;
+
+    /// Why `query` is not admitted, as a rule word (the first entity or pair the ledger refuses, never a path or a team); only
+    /// asked of a query [`Admission::admitted`] refused. Operational: it names a route in the run's counts and changes no answer.
+    fn refusal(&self, _query: &ProbeQuery) -> String {
+        "unadmitted".to_string()
+    }
 }
 
 /// Every query is admitted (tests, and a ledger that lists the whole content).
@@ -169,6 +175,8 @@ pub struct RouteCounts {
     pub native: u64,
     /// Queries the ledger does not admit, answered by the pinned probe.
     pub unadmitted: u64,
+    /// `unadmitted` by the reason [`Admission::refusal`] gives (not part of any record: a diagnostic of what the ledger lacks).
+    pub unadmitted_by: BTreeMap<String, u64>,
     /// Queries the native probe abstained on, by entity, answered by the pinned probe.
     pub abstained: BTreeMap<String, u64>,
 }
@@ -203,6 +211,8 @@ impl<N: NativeProbe, F: Probe, A: Admission> Probe for Routed<N, F, A> {
     fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, ProbeFailure> {
         if !self.admission.admitted(query) {
             self.counts.unadmitted += 1;
+            let why = self.admission.refusal(query);
+            *self.counts.unadmitted_by.entry(why).or_default() += 1;
             return self.fallback.ask(query);
         }
         match self.native.ask(query) {
@@ -1229,6 +1239,13 @@ mod tests {
         fn admitted(&self, query: &ProbeQuery) -> bool {
             matches!(query, ProbeQuery::Damage { mv, .. } if mv == self.0)
         }
+
+        fn refusal(&self, query: &ProbeQuery) -> String {
+            match query {
+                ProbeQuery::Damage { mv, .. } => format!("move:{mv}"),
+                _ => "unadmitted".to_string(),
+            }
+        }
     }
 
     #[test]
@@ -1240,6 +1257,8 @@ mod tests {
             field: field(),
         };
         let computed = ProbeResult::Computed(ProbeAnswer::Stats { hp: 5 });
+        // the default reason of an admission that gives none
+        assert_eq!(AllAdmitted.refusal(&query("a")), "unadmitted");
         // answered natively, admitted
         let mut routed = Routed::new(Fixed(Ok(computed.clone())), Fallback(0), AllAdmitted);
         assert_eq!(routed.ask(&query("a")), Ok(computed.clone()));
@@ -1248,6 +1267,7 @@ mod tests {
         let mut routed = Routed::new(Fixed(Ok(computed.clone())), Fallback(0), Only("a"));
         assert_eq!(routed.ask(&query("b")), Ok(ProbeResult::Unsupported));
         assert_eq!(routed.counts().unadmitted, 1);
+        assert_eq!(routed.counts().unadmitted_by.get("move:b"), Some(&1));
         assert_eq!(routed.counts().native, 0);
         // an abstention is counted by entity and answered by the pinned probe
         let mut routed = Routed::new(
