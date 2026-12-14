@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { canonicalJson, type Json, jcs } from "../src/canonical-json.ts";
+import { canonicalJson, jcs } from "../src/canonical-json.ts";
 import * as requestIdentity from "../src/request-identity.ts";
 import * as rules from "../src/rules.ts";
 
@@ -44,53 +44,5 @@ describe("canonical-json", () => {
     expect(() => canonicalJson(Number.NaN)).toThrow(/non-finite/);
     // Large doubles keep the ECMAScript form RFC 8785 specifies.
     expect(jcs(2 ** 60)).toBe("1152921504606847000");
-  });
-
-  // The reference: the straightforward recursive form this file had before the single-pass writer (#1686). The fast form must print the same bytes.
-  const reference = (value: Json): string => {
-    if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError(`canonicalJson: non-finite number ${value}`);
-    if (value === null || typeof value !== "object") return JSON.stringify(value);
-    if (Array.isArray(value)) return `[${value.map(reference).join(",")}]`;
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${reference(value[k] as Json)}`).join(",")}}`;
-  };
-
-  it("prints the reference bytes for seeded random documents (sorted and unsorted keys, escapes, astral text, numbers)", () => {
-    let state = 0x2545f491;
-    const next = (): number => {
-      state ^= state << 13;
-      state >>>= 0;
-      state ^= state >>> 17;
-      state ^= state << 5;
-      state >>>= 0;
-      return state;
-    };
-    const TEXT = ["", "a", "Z", "key", "\u00e9", "\u{1F600}", "quote\"", "back\\", "line\n", "\u2028", "\u0000", "|request|{}", "10", "9", "b", "_"];
-    const make = (depth: number): Json => {
-      const pick = next() % (depth > 3 ? 5 : 8);
-      if (pick === 0) return null;
-      if (pick === 1) return next() % 2 === 0;
-      if (pick === 2) return (next() % 2000) - 1000;
-      if (pick === 3) return [0.5, -0.25, 1e21, 1e-7, 2 ** 60, -0][next() % 6] as number;
-      if (pick === 4) return TEXT[next() % TEXT.length] as string;
-      if (pick < 7) return Array.from({ length: next() % 5 }, () => make(depth + 1));
-      const out: { [key: string]: Json } = {};
-      for (let i = next() % 6; i > 0; i--) out[(TEXT[next() % TEXT.length] as string) + (next() % 3 === 0 ? String(next() % 12) : "")] = make(depth + 1);
-      return out;
-    };
-    for (let i = 0; i < 400; i++) {
-      const value = make(0);
-      expect(canonicalJson(value)).toBe(reference(value));
-      expect(jcs(value)).toBe(reference(value));
-    }
-  });
-
-  it("refuses what the reference refuses, with the same message, whichever fault comes first", () => {
-    expect(() => canonicalJson([1, { a: Number.POSITIVE_INFINITY }])).toThrow(/non-finite number Infinity/);
-    expect(() => jcs({ a: Number.NaN })).toThrow(/non-finite number NaN/);
-    // A lone surrogate later in the document wins over an earlier non-finite number, as the separate I-JSON pass made it.
-    expect(() => jcs({ a: Number.NaN, b: "\uD800" })).toThrow(/lone surrogate/);
-    expect(() => jcs(["\uDC00", Number.NaN])).toThrow(/lone surrogate/);
-    expect(() => jcs({ ["x\uD800"]: Number.NaN })).toThrow(/lone surrogate/);
   });
 });

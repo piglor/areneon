@@ -18,7 +18,7 @@ import {
   type Sha256,
 } from "./observation.ts";
 import { requestIdentityText } from "./request-bytes.ts";
-import { decodeRequestShared } from "./request.ts";
+import { decodeRequestShared } from "./request-shared.ts";
 import type { BattleRecord, Player } from "./runner.ts";
 import { assertSheetBinding, sheetRegimeOf, type TeamSheets } from "./team-sheet-binding.ts";
 import type { BattleClass } from "./team-class.ts";

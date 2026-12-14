@@ -30,7 +30,8 @@ import { type Episode, episodeHash } from "./episode.ts";
 import { decisionObservations, readEpisodeObserved } from "./episode-io.ts";
 import type { Observation } from "./observation.ts";
 import { nodeSha256, playerChannel } from "./player-channel.ts";
-import { decodeRequest, decodeRequestShared, RequestDecodeError } from "./request.ts";
+import { decodeRequest, RequestDecodeError } from "./request.ts";
+import { decodeRequestShared } from "./request-shared.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 

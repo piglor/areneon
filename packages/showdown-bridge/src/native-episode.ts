@@ -12,7 +12,7 @@ import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
 import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
-import { decodeRequestShared } from "./request.ts";
+import { decodeRequestShared } from "./request-shared.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
