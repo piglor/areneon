@@ -1,0 +1,106 @@
+# Native inference ring (`ring/1`)
+
+The shared-memory protocol between a Rust game worker and the per-GPU inference service (ADR-034 §2). It is internal, not a contract (ADR-008): it is never written to disk, hashed into a record or sent over a network. The Rust worker (`crates/areneon-loop-*`) and the Python service (`ml/areneon_ml/native_play/`) code against this page and the golden image `fixtures/native-loop/ring-v1-tiny.hex` (lowercase hex, 64 bytes per line; binary files are not committed)` (description: `ring-v1-tiny.json`). The Python twin is `ring_layout.py`; its tests and the Rust tests read the same bytes.
+
+## What crosses
+
+Only what `RowArena::tensors` (`crates/areneon-loop/src/encode.rs`, restated as `arena.TENSORS`) holds: the eight encoder buffers of a row, a per-row index, control words and the float32 probabilities. The layout source is the arena: names, dtypes, order and strides below are not defined here. No field outside the arena allowlist exists in the ring: no seed, log, opponent team, hidden verdict or path (ADR-034 §4). A test builds the allowlist from `arena.TENSORS` and fails on any other named field, with a negative control.
+
+## Object and lifetime
+
+- One POSIX shm object per worker, created by the service with mode `0600`, named `/areneon-ring-<run id>-<worker index>` (run id: lowercase hex, at most 32 characters; index: decimal). Unlinked at service exit. A name that exists at creation is an error.
+- All integers are little-endian; every block starts on a 64-byte boundary; reserved bytes are zero and are checked by the hash.
+- Wake-ups: a pair of eventfds per worker, `req` (worker to service) and `done` (service to worker), both `EFD_NONBLOCK`. They are created by the service and inherited by the worker (`pass_fds`); their numbers go to the worker on its command line (`--ring-req-fd`, `--ring-done-fd`). A wake is a write of 1; the reader drains with a read. A wake is only a hint: the control words below are the truth and are always re-read after a wake. No socket is opened.
+- Memory order: the writer fills data, then publishes with a release store of the sequence word; the reader loads it with acquire.
+
+## Static header (offset 0, 256 bytes)
+
+| Offset | Size | Field | Value / rule |
+|---|---|---|---|
+| 0 | 8 | magic | `ARNRING\0` |
+| 8 | 4 | format | `1` |
+| 12 | 4 | static_end | `256 + 64 * n_sections` (end of the section table) |
+| 16 | 4 | encoder_format | the encoder's `ENCODER_FORMAT` |
+| 20 | 4 | reserved | 0 |
+| 24 | 32 | encoder_digest | the 32 bytes of the hex after `enc<format>:` in the encoder version string |
+| 56 | 32 | layout_hash | SHA-256 of bytes `[0, static_end)` with this field zeroed |
+| 88 | 4 | halves | half-waves in flight, at least 1 (2 today) |
+| 92 | 4 | roles | `2`: 0 `battle`, 1 `preview` (`network.ROLES` order) |
+| 96 | 4 | buckets | candidate buckets, 1 to 64 |
+| 100 | 4 | n_sections | `halves * roles * buckets` |
+| 104 | 4 | max_picks | `team_tok` stride |
+| 108 | 4 | max_rows | token rows per row (`MAX_ROWS`) |
+| 112 | 4 | slots | candidate slots (`SLOTS`) |
+| 116 | 4 | reserved | 0 |
+| 120 | 8 | file_size | total bytes, equal to the mapping's size |
+| 128 | 8 | control_offset | `align64(static_end)` |
+| 136 | 8 | sections_offset | `256` |
+| 144 | 32 | strides | 8 x u32, values per block, in tensor order (table below) |
+| 176 | 8 | dtypes | 8 x u8: 1 int64, 2 float32, in tensor order |
+| 184 | 72 | reserved | 0 |
+
+## Section table (offset 256, 64 bytes per section)
+
+Section index `i = (half * roles + role) * buckets + bucket`. The entry:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | rows (capacity of the bucket's graph, `buckets.py`: 512, or 128 for the 1,024 bucket) |
+| 4 | 4 | max_candidates (the bucket width) |
+| 8 | 8 | meta_offset |
+| 16 | 8 | tensors_offset |
+| 24 | 8 | probs_offset |
+| 32 | 8 | size (from meta_offset to the end of the section's last block, aligned) |
+| 40 | 24 | reserved, 0 |
+
+Rows and widths are the same for every half and role of one bucket.
+
+## Control block (at `control_offset`, one 64-byte line each)
+
+Global line (index 0): `service_state` u32 at 0 (0 starting, 1 ready, 2 stopped), `worker_state` u32 at 4 (0 running, 1 stopped). Section line `1 + i` (offset `control_offset + 64 * (1 + i)`):
+
+| Offset | Size | Field | Written by |
+|---|---|---|---|
+| 0 | 8 | req_seq | worker, release, after rows and `live_rows` |
+| 8 | 8 | done_seq | service, release, after probabilities and `status` |
+| 16 | 4 | live_rows | worker: rows `0..live_rows` of this section hold a request |
+| 20 | 4 | status | service: 0 ok, 1 error (the worker fails the attempt) |
+
+A half-wave round trip of a section: the worker writes rows, `live_rows`, then `req_seq = k + 1`, then wakes `req`. The service sees `req_seq != done_seq`, computes, writes probabilities, `status`, then `done_seq = req_seq`, then wakes `done`. The worker may rewrite the rows only once `done_seq == req_seq`. A section with `live_rows == 0` is never published. Sequence numbers start at 0 and only increase by 1.
+
+## Section data (from `meta_offset`)
+
+1. **Row table**, `rows * 16` bytes; row `r` is `candidates` u32, `mon_rows` u32, `n_own` u32, `flags` u32 (bit 0: preview, others 0). These are the `RowRef` fields the arena reader takes (`ordinal` is `r`; the candidate `offset` is `r * max_candidates`).
+2. **Tensors** at `tensors_offset`, eight blocks in `TENSORS` order, each starting on a 64-byte boundary. Block `t` holds `rows * stride[t]` values for a `row` buffer and `rows * max_candidates * stride[t]` for a `candidate` buffer. Row `r`'s values start at block value `r * stride` (row) or `r * max_candidates * stride` (candidate); its first `candidates * stride` values (for `mon_*`, its `mon_rows` token rows) are the content and the rest is undefined padding that the service never reads.
+
+| # | Name | dtype | Per | Stride (values) |
+|---|---|---|---|---|
+| 0 | mon_cat | int64 | row | `max_rows * len(layout.mon_cat)` |
+| 1 | mon_num | float32 | row | `max_rows * len(layout.mon_num)` |
+| 2 | field_cat | int64 | row | `len(layout.field_cat)` |
+| 3 | field_num | float32 | row | `len(layout.field_num)` |
+| 4 | cand_cat | int64 | candidate | `slots * len(layout.cand_cat)` |
+| 5 | cand_tok | int64 | candidate | `slots * len(layout.cand_tok)` |
+| 6 | team_tok | int64 | candidate | `max_picks` |
+| 7 | pending | float32 | candidate | `1` |
+
+3. **Probabilities** at `probs_offset`, `rows * max_candidates` float32: row `r`'s candidates `0..candidates` are the tempered masked softmax; the rest is `0.0`. The service writes every live row's whole `max_candidates` width.
+
+## Fail closed (ADR-034 §2)
+
+Each of these fails the attempt of every affected worker (nothing is committed; the attempt replays on the Showdown path), with a message that states a rule and no value:
+
+- the object is not a ring, or any header field, the hash, a section offset or the mapping size differs from what the peer computed for itself (`encoder_format`, `encoder_digest`, `layout_hash`, strides, buckets, rows);
+- a row's `candidates`, `mon_rows` or `n_own` does not fit its section, or `live_rows` exceeds `rows`, or `flags` has a reserved bit;
+- the probabilities of a live row are not all finite, not in `[0, 1]`, or nonzero past `candidates`;
+- `req_seq` moves by anything but 1, or `done_seq` exceeds `req_seq`;
+- `status` is 1, `service_state` is 2 or `worker_state` is 1 while a request is pending;
+- a wake timeout: the worker waits at most 30 s (and the service 30 s for a pending request to be taken) with no progress.
+
+## Registration and the copy path
+
+The service maps each ring and asks CUDA to page-lock it (`cudaHostRegister`, flag `cudaHostRegisterMapped`) so the host-to-device copy reads the shared pages directly. If registration fails it copies the used rows into its own pinned buffer instead. The mode is recorded as `host_register` (`zero_copy` or `copy`) in `inference-env.json`; it changes no result. Gate G-0' measures which one a machine gets (the G-0' script, added with the service).
+
+## Golden image
+
+`ring-v1-tiny` is the ring of `GOLDEN_PARAMS` in `ring_layout.py`: two halves, buckets `(2 candidates, 3 rows)` and `(4, 2)`, `max_rows 3`, `slots 2`, `max_picks 2`, strides `6 3 2 1 2 4 2 1`. Half 0, `battle`, bucket 0 holds one answered request: row 0 with 2 candidates, 2 token rows and 1 own; tensor `t` holds `(t + 1) * 100 + p` at value `p` of the row's used extent; probabilities `0.25, 0.75`; `req_seq = done_seq = 1`, `live_rows = 1`; the service is `ready`. `ring-v1-tiny.json` lists every offset and the image's SHA-256. Regenerate with `uv run python -m areneon_ml.native_play.ring_layout fixtures/native-loop/ring-v1-tiny`; a change to the layout is a new `ring/N`, never an edit of `ring/1`.
