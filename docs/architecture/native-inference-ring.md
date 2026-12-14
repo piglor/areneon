@@ -4,20 +4,25 @@ The shared-memory protocol between a Rust game worker and the per-GPU inference 
 
 ## What crosses
 
-Only what `RowArena::tensors` (`crates/areneon-loop/src/encode.rs`, restated as `arena.TENSORS`) holds: the eight encoder buffers of a row, a per-row index, control words and the float32 probabilities. The layout source is the arena: names, dtypes, order and strides below are not defined here. No field outside the arena allowlist exists in the ring: no seed, log, opponent team, hidden verdict or path (ADR-034 §4). A test builds the allowlist from `arena.TENSORS` and fails on any other named field, with a negative control.
+Only what `RowArena::tensors` (`crates/areneon-loop/src/encode.rs`, restated as `arena.TENSORS`) holds: the eight encoder buffers of a row, a per-row index, control words and the float32 probabilities. The layout source is the arena: names, dtypes, order and strides below are not defined here. No field outside the arena allowlist exists in the ring: no seed, log, opponent team, hidden verdict or path (ADR-034 §4). `ring_layout.ring_fields` lists every named field the layout lays out and `ring_layout.check_allowlist` fails on any name outside the allowlist (the structural names plus the names of `arena.TENSORS`); `test_ring_layout.py` runs it on the real layout and on a layout with a fake field added (the negative control, which must fail). `max_picks` and `max_rows` are exactly the values `RowArena::tensors` uses for its strides (`self.picks` and the `MAX_ROWS` constant, `crates/areneon-observe-core/src/encoder/mod.rs`, re-exported to `encode.rs`); the tensor names, dtypes, order, indexing and stride expressions of the table below are checked against the Rust source text by `test_ring_layout.py`, as `test_arena.py` does for the arena reader.
 
 ## Object and lifetime
 
 - One POSIX shm object per worker, created by the service with mode `0600`, named `/areneon-ring-<run id>-<worker index>` (run id: lowercase hex, at most 32 characters; index: decimal). Unlinked at service exit. A name that exists at creation is an error.
 - All integers are little-endian; every block starts on a 64-byte boundary; reserved bytes are zero and are checked by the hash.
-- Wake-ups: a pair of eventfds per worker, `req` (worker to service) and `done` (service to worker), both `EFD_NONBLOCK`. They are created by the service and inherited by the worker (`pass_fds`); their numbers go to the worker on its command line (`--ring-req-fd`, `--ring-done-fd`). A wake is a write of 1; the reader drains with a read. A wake is only a hint: the control words below are the truth and are always re-read after a wake. No socket is opened.
-- Memory order: the writer fills data, then publishes with a release store of the sequence word; the reader loads it with acquire.
+- Wake-ups: a pair of eventfds per worker, `req` (worker to service) and `done` (service to worker), both `EFD_NONBLOCK`. They are created by the service and inherited by the worker (`pass_fds`); their numbers go to the worker on its command line (`--ring-req-fd`, `--ring-done-fd`). A wake is a write of 1; the reader drains with a read. A wake is only a hint: the control words below are the truth and are always re-read after a wake (see the wake order below). No socket is opened.
+- Wake order (no lost wake): a waiter (a) first loads the control word it waits for and returns if it is already set; (b) otherwise blocks in `poll` on its eventfd (and on the liveness descriptor below) with the timeout; (c) on a wake it drains the eventfd with a read, and only then (d) re-reads the control word, going back to (b) only if it is still not set. A writer stores the control word before it writes the eventfd, so a wake that arrives between (a) and (b) leaves the eventfd readable and `poll` returns at once, and a wake drained in (c) was published before the re-read in (d). The 30 s limit is one `poll` timeout with no progress; it is not restarted by a wake that leaves the awaited word unchanged.
+- Memory order: the writer fills data, then publishes with a release store of the sequence word; the reader loads it with acquire. The same holds for the other control words: `service_state`, `worker_state` and `status` are written with release stores and read with acquire loads. `status` is stored before `done_seq`, so the acquire load of `done_seq` also makes `status` and the probabilities visible.
+
+## Liveness
+
+The service is the parent of every worker. A worker (a) calls `prctl(PR_SET_PDEATHSIG, SIGKILL)` first thing, having been spawned from the service's main thread (the signal follows the parent thread), then checks that `getppid()` equals the `--service-pid` it was given (closing the race of a service that died before the call) and exits if not; (b) opens `pidfd_open(service pid)` and polls it together with the `done` eventfd on every wait: a service killed by SIGKILL or the OOM killer makes the pidfd readable, so the worker fails its attempt at once and not after the 30 s wake timeout. The service in turn treats an exited worker as `worker_state == 1` or by `waitpid` of its child. A worker never outlives its service.
 
 ## Process start-up
 
 1. The Node generation driver spawns the **service** with `stdio` entries 0 to 2 as the driver likes, then two `pipe` entries per worker: for worker `i` (0-based) the service's fds `3 + 2i` and `4 + 2i` are the driver's pipes to that worker's stdin and stdout.
 2. The service creates the ring (shm object, mode `0600`) and the eventfd pair of each worker, then spawns worker `i` with `pass_fds` = its two eventfds. The service dup2s its fd `3 + 2i` onto the worker's fd 0 and `4 + 2i` onto its fd 1, so the driver still speaks `wave-request/1` to each worker directly. The service never relays game traffic and no socket is opened.
-3. The worker receives `--ring-name`, `--ring-req-fd` and `--ring-done-fd` on its command line, maps the ring, validates the whole static header against its own parameters and waits for `service_state == ready`. It starts no game before that.
+3. The worker receives `--ring-name`, `--ring-req-fd`, `--ring-done-fd` and `--service-pid` on its command line, maps the ring, validates the whole static header against its own parameters and waits for `service_state == ready`. It starts no game before that.
 4. At exit the service sets `service_state = 2`, wakes every `done` eventfd and unlinks the objects; a worker that sees `service_state == 2` fails its attempt. A worker exit sets `worker_state = 1`, which the service reports and ignores.
 
 ## Static header (offset 0, 256 bytes)
@@ -31,9 +36,9 @@ Only what `RowArena::tensors` (`crates/areneon-loop/src/encode.rs`, restated as 
 | 20 | 4 | reserved | 0 |
 | 24 | 32 | encoder_digest | the 32 bytes of the hex after `enc<format>:` in the encoder version string |
 | 56 | 32 | layout_hash | SHA-256 of bytes `[0, static_end)` with this field zeroed |
-| 88 | 4 | halves | half-waves in flight, at least 1 (2 today) |
+| 88 | 4 | halves | half-waves in flight, 1 to 64 (`MAX_HALVES`, a sanity cap against a corrupt header; 2 today) |
 | 92 | 4 | roles | `2`: 0 `battle`, 1 `preview` (`network.ROLES` order) |
-| 96 | 4 | buckets | candidate buckets, 1 to 64 |
+| 96 | 4 | buckets | candidate buckets, 1 to 64 (`MAX_BUCKETS`) |
 | 100 | 4 | n_sections | `halves * roles * buckets` |
 | 104 | 4 | max_picks | `team_tok` stride |
 | 108 | 4 | max_rows | token rows per row (`MAX_ROWS`) |
@@ -52,7 +57,7 @@ Section index `i = (half * roles + role) * buckets + bucket`. The entry:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | rows (capacity of the bucket's graph, `buckets.py`: 512, or 128 for the 1,024 bucket) |
+| 0 | 4 | rows (the capacity of the bucket's graph: `DEFAULT_ROWS` and `WIDE_ROWS` of `buckets.py`) |
 | 4 | 4 | max_candidates (the bucket width) |
 | 8 | 8 | meta_offset |
 | 16 | 8 | tensors_offset |

@@ -16,9 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from areneon_ml.native_play.arena import TENSORS, ArenaError
+from areneon_ml.model.candidates import SLOTS
+from areneon_ml.model.encoder import Layout
+from areneon_ml.native_play.arena import TENSORS, ArenaError, expected_strides
 
 RING_FORMAT = 1
 MAGIC = b"ARNRING\x00"
@@ -51,6 +54,47 @@ STATUS_OK, STATUS_ERROR = 0, 1
 
 class RingFormatError(ArenaError):
     """The bytes are not a ring/1 image this build can use (the message states a rule)."""
+
+
+# Every field the layout names: the protocol's own structure, then the arena's buffers and the
+# probabilities. Nothing else may be in a ring (ADR-034 §4: no field outside RowArena).
+HEADER_FIELDS = (
+    "magic", "format", "static_end", "encoder_format", "encoder_digest", "layout_hash",
+    "halves", "roles", "buckets", "n_sections", "max_picks", "max_rows", "slots",
+    "file_size", "control_offset", "sections_offset", "strides", "dtypes",
+)  # fmt: skip
+SECTION_FIELDS = (
+    "rows", "max_candidates", "meta_offset", "tensors_offset", "probs_offset", "size",
+)  # fmt: skip
+CONTROL_FIELDS = (
+    "service_state", "worker_state", "req_seq", "done_seq", "live_rows", "status",
+)  # fmt: skip
+ROW_META_FIELDS = ("candidates", "mon_rows", "n_own", "flags")
+STRUCTURE_FIELDS = frozenset(HEADER_FIELDS + SECTION_FIELDS + CONTROL_FIELDS + ROW_META_FIELDS)
+PROBABILITIES_FIELD = "probabilities"
+
+
+def ring_fields() -> list[str]:
+    """Every named field this build lays out in a ring."""
+    return [
+        *HEADER_FIELDS,
+        *SECTION_FIELDS,
+        *CONTROL_FIELDS,
+        *ROW_META_FIELDS,
+        *(name for name, _, _ in TENSORS),
+        PROBABILITIES_FIELD,
+    ]
+
+
+def allowed_fields() -> frozenset[str]:
+    """The structural names plus the names of ``arena.TENSORS`` and the probabilities."""
+    return STRUCTURE_FIELDS | {name for name, _, _ in TENSORS} | {PROBABILITIES_FIELD}
+
+
+def check_allowlist(names: Sequence[str]) -> None:
+    """Fail closed when a ring would carry a field outside the row arena and the protocol."""
+    if set(names) - allowed_fields():
+        raise RingFormatError("a ring field is outside the row arena allowlist")
 
 
 def align(n: int) -> int:
@@ -94,6 +138,36 @@ class RingParams:
     slots: int
     max_picks: int
     strides: tuple[int, ...]  # values per block, in TENSORS order (``arena.expected_strides``)
+
+    @classmethod
+    def for_layout(  # noqa: PLR0913, PLR0917
+        cls,
+        layout: Layout,
+        encoder_version: str,
+        halves: int,
+        buckets: tuple[tuple[int, int], ...],
+        max_rows: int,
+        max_picks: int,
+    ) -> RingParams:
+        """The params of an encoder layout: strides as ``RowArena::tensors`` computes them.
+
+        ``encoder_version`` is ``enc<format>:<64 hex>``; ``max_rows`` and ``max_picks`` are the
+        arena's ``MAX_ROWS`` and the encoder's ``max_picks``.
+        """
+        head, _, digest = encoder_version.partition(":")
+        if not head.startswith("enc") or not head[3:].isdigit() or len(digest) != 2 * DIGEST_BYTES:
+            raise RingFormatError("the encoder version is not enc<format>:<sha256 hex>")
+        strides = expected_strides(layout, max_picks, max_rows)
+        return cls(
+            int(head[3:]),
+            bytes.fromhex(digest),
+            halves,
+            buckets,
+            max_rows,
+            SLOTS,
+            max_picks,
+            tuple(strides[name] for name, _, _ in TENSORS),
+        )
 
     def __post_init__(self) -> None:
         if len(self.encoder_digest) != DIGEST_BYTES or len(self.strides) != N_TENSORS:

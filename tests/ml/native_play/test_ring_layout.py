@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from areneon_ml.model.encoder import Encoder
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play.arena import TENSORS
+from areneon_ml.native_play.arena import TENSORS, expected_strides
+
+from tests.ml.model.support import TINY_ENCODER, game
 
 REPO = Path(__file__).resolve().parents[3]
 GOLDEN = REPO / "fixtures" / "native-loop" / "ring-v1-tiny"
@@ -143,3 +147,156 @@ def test_main_writes_the_files(tmp_path: Path) -> None:
     assert bytes.fromhex((tmp_path / "ring.hex").read_text()) == bytes(rl.golden_image())
     with pytest.raises(SystemExit):
         rl.main([])
+
+
+# -- the allowlist, the Rust source, the spec ------------------------------------------------
+
+
+def test_ring_carries_only_arena_and_protocol_fields() -> None:
+    names = rl.ring_fields()
+    rl.check_allowlist(names)
+    assert {n for n, _, _ in TENSORS} <= set(names)
+    assert set(names) - {n for n, _, _ in TENSORS} == rl.STRUCTURE_FIELDS | {"probabilities"}
+    assert len(names) == len(set(names))
+
+
+@pytest.mark.parametrize("fake", ["opponent_team", "seed", "log", "foe_cat", "cand_num"])
+def test_allowlist_negative_control(fake: str) -> None:
+    with pytest.raises(rl.RingFormatError, match="allowlist"):
+        rl.check_allowlist([*rl.ring_fields(), fake])
+
+
+def _rust_tensors() -> str:
+    text = (REPO / "crates" / "areneon-loop" / "src" / "encode.rs").read_text(encoding="utf-8")
+    body = text[text.index("pub fn tensors(&self)") :]
+    return body[: body.index("    /// The row's slices")]
+
+
+def test_ring_tensors_match_the_rust_source() -> None:
+    body = _rust_tensors()
+    found = re.findall(
+        r'(int|float)\(\s*"(\w+)",\s*&self\.\w+,\s*([^,]+?),\s*Per::(Row|Candidate)', body
+    )
+    dtype = {"int": "int64", "float": "float32"}
+    assert [(n, dtype[d], p.lower()) for d, n, _, p in found] == list(TENSORS)
+    expected = {
+        "mon_cat": "MAX_ROWS * l.mon_cat",
+        "mon_num": "MAX_ROWS * l.mon_num",
+        "field_cat": "l.field_cat",
+        "field_num": "l.field_num",
+        "cand_cat": "SLOTS * l.cand_cat",
+        "cand_tok": "SLOTS * l.cand_tok",
+        "team_tok": "self.picks",
+        "pending": "1",
+    }
+    assert {n: e for _, n, e, _ in found} == expected
+    assert re.search(
+        r"pub const MAX_ROWS: usize = 2 \* ",
+        (REPO / "crates/areneon-observe-core/src/encoder/mod.rs").read_text(),
+    )
+
+
+def test_params_for_a_layout_use_the_arena_strides() -> None:
+    encoder = Encoder(game(), TINY_ENCODER)
+    version = "enc1:" + "ab" * 32
+    params = rl.RingParams.for_layout(encoder.layout, version, 2, ((16, 4),), 12, 4)
+    strides = expected_strides(encoder.layout, 4, 12)
+    assert params.strides == tuple(strides[n] for n, _, _ in TENSORS)
+    assert (params.max_rows, params.max_picks, params.encoder_format) == (12, 4, 1)
+    assert rl.parse_ring(params.image(), params) == params
+    for bad in ("enc1:ab", "x1:" + "ab" * 32, "encx:" + "ab" * 32):
+        with pytest.raises(rl.RingFormatError):
+            rl.RingParams.for_layout(encoder.layout, bad, 2, ((16, 4),), 12, 4)
+
+
+def _spec() -> str:
+    return (REPO / "docs" / "architecture" / "native-inference-ring.md").read_text(encoding="utf-8")
+
+
+def _table(heading: str) -> list[list[str]]:
+    text = _spec()
+    part = text[text.index(heading) :]
+    rows: list[list[str]] = []
+    for line in part.splitlines()[1:]:
+        if line.startswith("## ") and rows:
+            break
+        if line.startswith("|") and not line.startswith("|---") and "Offset" not in line:
+            rows.append([c.strip() for c in line.strip("|").split("|")])
+    return rows
+
+
+def test_spec_header_table_matches_the_layout_constants() -> None:
+    rows = _table("## Static header")
+    offsets = {r[2]: (int(r[0]), int(r[1])) for r in rows}
+    expected = {
+        "format": rl.H_FORMAT,
+        "static_end": rl.H_STATIC_END,
+        "encoder_format": rl.H_ENCODER_FORMAT,
+        "encoder_digest": rl.H_ENCODER_DIGEST,
+        "layout_hash": rl.H_LAYOUT_HASH,
+        "halves": rl.H_HALVES,
+        "roles": rl.H_ROLES,
+        "buckets": rl.H_BUCKETS,
+        "n_sections": rl.H_SECTIONS,
+        "max_picks": rl.H_MAX_PICKS,
+        "max_rows": rl.H_MAX_ROWS,
+        "slots": rl.H_SLOTS,
+        "file_size": rl.H_FILE_SIZE,
+        "control_offset": rl.H_CONTROL_OFFSET,
+        "sections_offset": rl.H_SECTIONS_OFFSET,
+        "strides": rl.H_STRIDES,
+        "dtypes": rl.H_DTYPES,
+    }
+    for name, offset in expected.items():
+        assert offsets[name][0] == offset
+    assert offsets["magic"] == (0, 8)
+    assert offsets["strides"][1] == 4 * rl.N_TENSORS
+    assert offsets["dtypes"][1] == rl.N_TENSORS
+    # the table tiles the 256 bytes without overlap
+    end = 0
+    for _, (o, size) in sorted(offsets.items(), key=lambda kv: kv[1][0]):
+        assert o >= end
+        end = o + size
+    assert rl.HEADER_SIZE == 256
+
+
+def test_spec_control_table_matches_the_layout_constants() -> None:
+    rows = _table("## Control block")
+    offsets = {r[2]: int(r[0]) for r in rows}
+    assert offsets == {
+        "req_seq": rl.C_REQ_SEQ,
+        "done_seq": rl.C_DONE_SEQ,
+        "live_rows": rl.C_LIVE_ROWS,
+        "status": rl.C_STATUS,
+    }
+    assert f"`service_state` u32 at {rl.G_SERVICE_STATE}" in _spec()
+    assert f"`worker_state` u32 at {rl.G_WORKER_STATE}" in _spec()
+
+
+def test_golden_json_offsets_follow_the_spec_rules() -> None:
+    """Recompute the golden offsets from the spec's rules alone, not from ring_layout."""
+    expected = json.loads(GOLDEN.with_suffix(".json").read_text())
+    strides = expected["strides"]
+
+    def al(n: int) -> int:
+        return -(-n // 64) * 64
+
+    n_sections = len(expected["sections"])
+    assert n_sections == expected["halves"] * 2 * len(expected["buckets"])
+    control = al(256 + 64 * n_sections)
+    assert expected["control_offset"] == control
+    cursor = control + 64 * (1 + n_sections)
+    sizes = [8, 4, 8, 4, 8, 8, 8, 4]
+    per = [r for _, _, r in TENSORS]
+    for i, s in enumerate(expected["sections"]):
+        assert s["control_offset"] == control + 64 * (1 + i)
+        assert s["meta_offset"] == cursor
+        at = al(cursor + 16 * s["rows"])
+        for t in range(8):
+            assert s["tensor_offsets"][t] == at
+            values = s["rows"] * strides[t] * (s["max_candidates"] if per[t] == "candidate" else 1)
+            at = al(at + values * sizes[t])
+        assert s["probs_offset"] == at
+        cursor = al(at + s["rows"] * s["max_candidates"] * 4)
+        assert s["size"] == cursor - s["meta_offset"]
+    assert expected["file_size"] == cursor
