@@ -1,16 +1,21 @@
-"""The R-inv result cache: a hit adopts the entry, any changed input is a miss (K1 round 2)."""
+"""The R-inv result cache: a hit re-checks the device, any changed input is a miss (K1 round 2)."""
 
 from __future__ import annotations
 
 import copy
 import io
 import json
+import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.native_play import fingerprint as fp
+from areneon_ml.native_play import host as host_module
 from areneon_ml.native_play import rinv, setup
 from areneon_ml.native_play import startup_cache as sc
 from areneon_ml.native_play import wave_host as wh
@@ -21,14 +26,17 @@ from tests.ml.model.support import game
 from tests.ml.native_play import test_wave_host as twh
 from tests.ml.native_play.support import inference, networks, pool
 
-PASSED = fp.r_inv_entry(True, 20, "a" * 64)
-FAILED = fp.r_inv_entry(False, 5, "a" * 64)
+CPU = torch.device("cpu")
+REPORT = rinv.RinvReport(queries=20, distinct=3, replays=4, digests={"d" * 64: "e" * 64})
+PASSED = fp.r_inv_entry(True, 20, REPORT.sha256())
+PROBE = {"a" * 64: "b" * 64}
 
 
 def key(**changes: Any) -> str:
     base = fp.fingerprint("b" * 64, fp.r_inv_entry(False, 0, "0" * 64))
     args: dict[str, Any] = {
         "base": base,
+        "runtime": sc.runtime_inputs(CPU),
         "networks": networks(),
         "fillers": setup.fillers(networks(), game()),
         "pool_identity": "pool",
@@ -84,49 +92,275 @@ def test_the_code_digest_names_every_module_source() -> None:
     assert len(sc.code_digest()) == 64
 
 
-def test_a_stored_entry_is_found_and_other_keys_miss(tmp_path: Path) -> None:
-    cache = sc.RinvCache(tmp_path / "cache")
-    cache.store(key(), PASSED)
-    assert cache.lookup(key()) == PASSED
+# -- the runtime part of the key: each input has a negative control --------------------------------
+
+
+CHANGES: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
+    "cudnn_benchmark": lambda mp: mp.setattr(
+        torch.backends.cudnn, "benchmark", not torch.backends.cudnn.benchmark
+    ),
+    "cudnn_deterministic": lambda mp: mp.setattr(
+        torch.backends.cudnn, "deterministic", not torch.backends.cudnn.deterministic
+    ),
+    "torch_threads": lambda mp: mp.setattr(torch, "get_num_threads", lambda: 99),
+    "torch_interop_threads": lambda mp: mp.setattr(torch, "get_num_interop_threads", lambda: 99),
+    "python": lambda mp: mp.setattr(sys, "version", "0.0.0 other"),
+    "numpy": lambda mp: mp.setattr(sc, "_package_version", lambda _name: "0.0"),
+    "torch_cuda": lambda mp: mp.setattr(torch.version, "cuda", "0.0"),
+    "torch_git_version": lambda mp: mp.setattr(torch.version, "git_version", "0" * 40),
+    "torch_config": lambda mp: mp.setattr(torch.__config__, "show", lambda: "other build"),
+    "gpu": lambda mp: mp.setattr(sc, "_gpu_identity", lambda _d: {"uuid": "GPU-other"}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CHANGES))
+def test_the_key_covers_each_runtime_input(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = key()
+    CHANGES[name](monkeypatch)
+    assert key() != before
+
+
+@pytest.mark.parametrize("name", ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "CUDA_VISIBLE_DEVICES"])
+def test_the_key_covers_the_thread_and_device_variables(name: str) -> None:
+    changed = sc.runtime_inputs(CPU, {name: "3"})
+    assert key(runtime=changed) != key(runtime=sc.runtime_inputs(CPU, {}))
+    assert key(runtime=changed) != key(runtime=sc.runtime_inputs(CPU, {name: "4"}))
+
+
+def test_the_key_covers_the_deterministic_algorithms_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = key()
+    flipped = not torch.are_deterministic_algorithms_enabled()
+    monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: flipped)
+    assert key() != before
+
+
+def test_the_key_covers_the_device_and_its_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sc, "_gpu_identity", lambda _d: None)
+    runtimes = [
+        sc.runtime_inputs(d)
+        for d in (CPU, torch.device("cpu", 0), torch.device("cuda", 0), torch.device("cuda", 1))
+    ]
+    assert len({key(runtime=r) for r in runtimes}) == 4
+
+
+# -- the entries: integrity ----------------------------------------------------------------------
+
+
+def make_cache(tmp_path: Path, log: list[str] | None = None) -> sc.RinvCache:
+    directory = tmp_path / "cache"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    notes = [] if log is None else log
+    return sc.RinvCache(directory, notes.append)
+
+
+def stored(cache: sc.RinvCache) -> dict[str, Any]:
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    document: dict[str, Any] = json.loads(
+        (cache.directory / f"{key()}.json").read_text(encoding="utf-8")
+    )
+    return document
+
+
+def rewrite(cache: sc.RinvCache, document: dict[str, Any]) -> None:
+    (cache.directory / f"{key()}.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_a_stored_result_is_found_and_other_keys_miss(tmp_path: Path) -> None:
+    cache = make_cache(tmp_path)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    found = cache.lookup(key())
+    assert found is not None
+    assert (found.r_inv, found.report, found.probe) == (PASSED, REPORT.as_dict(), PROBE)
     assert cache.lookup(key(seed=2)) is None
 
 
-def entry(r_inv: dict[str, Any], **more: Any) -> str:
-    return json.dumps({"format": sc.CACHE_FORMAT, "key": "K", "r_inv": r_inv, **more})
+def test_a_missing_directory_is_made_by_the_first_store(tmp_path: Path) -> None:
+    cache = sc.RinvCache(tmp_path / "new" / "cache")
+    assert cache.lookup(key()) is None
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    assert cache.lookup(key()) is not None
+    assert (cache.directory.stat().st_mode & 0o022) == 0
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "not json",
-        "[]",
-        json.dumps({"format": "other", "key": "K", "r_inv": PASSED}),
-        json.dumps({"format": sc.CACHE_FORMAT, "key": "other", "r_inv": PASSED}),
-        json.dumps(
-            {"format": sc.CACHE_FORMAT, "key": "K", "r_inv": fp.r_inv_entry(False, 5, "a" * 64)}
-        ),
-        json.dumps({"format": sc.CACHE_FORMAT, "key": "K", "r_inv": {**PASSED, "queries": 0}}),
-        json.dumps(
-            {"format": sc.CACHE_FORMAT, "key": "K", "r_inv": {**PASSED, "report_sha256": "x"}}
-        ),
-        json.dumps({"format": sc.CACHE_FORMAT, "key": "K", "r_inv": {"result": "passed"}}),
-        json.dumps({"format": sc.CACHE_FORMAT, "key": "K", "r_inv": PASSED, "extra": 1}),
-    ],
-)
-def test_a_malformed_or_failed_entry_is_a_miss(tmp_path: Path, body: str) -> None:
-    cache = sc.RinvCache(tmp_path)
-    (tmp_path / f"{key()}.json").write_text(body.replace('"K"', f'"{key()}"'), encoding="utf-8")
+def _failed_report(document: dict[str, Any]) -> None:
+    document["report"]["mismatch_count"] = 1
+    document["r_inv"]["report_sha256"] = sha256_hex(jcs(document["report"]))
+
+
+TAMPERS: dict[str, Callable[[dict[str, Any]], None]] = {
+    "report content": lambda d: d["report"].update(replays=d["report"]["replays"] + 1),
+    "report digest": lambda d: d["report"].update(digests={"f" * 64: "f" * 64}),
+    "report hash": lambda d: d["r_inv"].update(report_sha256="0" * 64),
+    "queries": lambda d: d["r_inv"].update(queries=d["r_inv"]["queries"] + 1),
+    "failed report": _failed_report,
+    "unhashable report": lambda d: d["report"].update(seed=float("nan")),
+    "no report": lambda d: d.update(report=None),
+    "empty probe": lambda d: d.update(probe={}),
+    "bad probe": lambda d: d.update(probe={"x": "y"}),
+    "format": lambda d: d.update(format="other"),
+    "key": lambda d: d.update(key="0" * 64),
+    "extra": lambda d: d.update(extra=1),
+    "failed entry": lambda d: d["r_inv"].update(result="failed"),
+}
+
+
+def tamper(document: dict[str, Any], how: str) -> dict[str, Any]:
+    document = copy.deepcopy(document)
+    TAMPERS[how](document)
+    return document
+
+
+@pytest.mark.parametrize("how", sorted(TAMPERS))
+def test_a_tampered_entry_is_a_miss(tmp_path: Path, how: str) -> None:
+    cache = make_cache(tmp_path)
+    rewrite(cache, tamper(stored(cache), how))
     assert cache.lookup(key()) is None
 
 
-def test_a_failed_entry_is_never_stored(tmp_path: Path) -> None:
+@pytest.mark.parametrize("body", ["not json", "[]", "{}"])
+def test_an_unreadable_entry_is_a_miss(tmp_path: Path, body: str) -> None:
+    cache = make_cache(tmp_path)
+    (cache.directory / f"{key()}.json").write_text(body, encoding="utf-8")
+    assert cache.lookup(key()) is None
+
+
+def test_a_failed_or_reportless_result_is_never_stored(tmp_path: Path) -> None:
+    cache = make_cache(tmp_path)
     with pytest.raises(ValueError, match="passed"):
-        sc.RinvCache(tmp_path).store(key(), fp.r_inv_entry(False, 5, "a" * 64))
+        cache.store(key(), fp.r_inv_entry(False, 20, REPORT.sha256()), REPORT.as_dict(), PROBE)
+    with pytest.raises(ValueError, match="report"):
+        cache.store(key(), PASSED, {**REPORT.as_dict(), "replays": 9}, PROBE)
+    with pytest.raises(ValueError, match="probe"):
+        cache.store(key(), PASSED, REPORT.as_dict(), {})
 
 
 def test_a_bad_key_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="64"):
-        sc.RinvCache(tmp_path).lookup("../x")
+        make_cache(tmp_path).lookup("../x")
+
+
+def test_a_group_or_world_writable_directory_is_not_used(tmp_path: Path) -> None:
+    notes: list[str] = []
+    cache = make_cache(tmp_path, notes)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    for mode in (0o770, 0o707, 0o777):
+        cache.directory.chmod(mode)
+        assert cache.lookup(key()) is None
+    cache.store(key(seed=2), PASSED, REPORT.as_dict(), PROBE)
+    assert not (cache.directory / f"{key(seed=2)}.json").exists()
+    cache.record({"kind": "x"})
+    assert not (cache.directory / sc.EVIDENCE_FILE).exists()
+    assert notes
+    assert all("writable by group or others" in n for n in notes[:3])
+    assert str(tmp_path) not in " ".join(notes)
+    cache.directory.chmod(0o700)
+    assert cache.lookup(key()) is not None
+
+
+def test_a_directory_of_another_owner_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes: list[str] = []
+    cache = make_cache(tmp_path, notes)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    me = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: me + 1)
+    assert cache.lookup(key()) is None
+    assert any("owned by the current user" in n for n in notes)
+
+
+def test_a_link_or_a_file_is_not_a_cache_directory(tmp_path: Path) -> None:
+    notes: list[str] = []
+    real = make_cache(tmp_path)
+    real.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    link = tmp_path / "link"
+    link.symlink_to(real.directory)
+    assert sc.RinvCache(link, notes.append).lookup(key()) is None
+    file = tmp_path / "file"
+    file.write_text("x", encoding="utf-8")
+    assert sc.RinvCache(file, notes.append).lookup(key()) is None
+    assert len(notes) == 2
+
+
+def test_a_path_under_a_file_is_not_a_cache_directory(tmp_path: Path) -> None:
+    notes: list[str] = []
+    file = tmp_path / "file"
+    file.write_text("x", encoding="utf-8")
+    assert sc.RinvCache(file / "cache", notes.append).lookup(key()) is None
+    assert notes == ["the R-inv cache directory cannot be inspected: not used"]
+
+
+def test_the_stored_file_is_private(tmp_path: Path) -> None:
+    cache = make_cache(tmp_path)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    assert (cache.directory / f"{key()}.json").stat().st_mode & 0o077 == 0
+
+
+def test_an_unwritable_events_file_is_noted_not_fatal(tmp_path: Path) -> None:
+    notes: list[str] = []
+    cache = make_cache(tmp_path, notes)
+    (cache.directory / sc.EVIDENCE_FILE).mkdir()
+    cache.record({"kind": "x"})
+    assert notes == ["the R-inv cache events file cannot be written"]
+
+
+# -- the probe ----------------------------------------------------------------------------------
+
+
+def test_the_probe_digests_are_stable_and_keyed_by_query() -> None:
+    inf = inference(rows=1)
+    queries = pool()[:5]
+    first = sc.probe_digests(inf, queries)
+    assert first is not None
+    assert first == sc.probe_digests(inf, queries)
+    assert set(first) == {rinv.query_key(q) for q in queries}
+
+
+def test_the_probe_differs_when_the_weights_do() -> None:
+    other = {role: copy.deepcopy(net) for role, net in networks().items()}
+    with torch.no_grad():
+        for net in other.values():
+            for parameter in net.parameters():
+                parameter.add_(0.5)
+    changed = inference(rows=1)
+    changed._networks = {role: net.eval() for role, net in other.items()}
+    queries = pool()[:5]
+    assert sc.probe_digests(changed, queries) != sc.probe_digests(inference(rows=1), queries)
+
+
+def test_a_probe_that_finds_the_rows_differ_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    inf = inference(rows=1)
+    real = inf.forward_rows
+
+    calls: list[int] = []
+
+    def skewed(role: str, index: int, queries: Any) -> Any:
+        logits, value, probabilities = real(role, index, queries)
+        calls.append(1)
+        if len(calls) % 2 == 0:  # the replay with the query in every row disagrees
+            logits = logits.clone()
+            logits[-1] += 1.0
+        return logits, value, probabilities
+
+    monkeypatch.setattr(inf, "forward_rows", skewed)
+    assert sc.probe_digests(inf, pool()[:3]) is None
+
+
+def test_the_default_probe_spans_the_candidate_counts() -> None:
+    args = wh.parse_args(["--dex", "d", "--rinv-views", "30"])
+    probe = wh.rinv_probe(args, networks(), game())
+    again = wh.rinv_probe(args, networks(), game())
+    assert [rinv.query_key(q) for q in probe] == [rinv.query_key(q) for q in again]
+    for role in ("preview", "battle"):
+        mine = [q for q in probe if q.kind == role]
+        assert 1 < len(mine) <= sc.PROBE_PER_ROLE
+        assert role == "preview" or len({q.pending.shape[0] for q in mine}) > 1
+
+
+# -- the driver ---------------------------------------------------------------------------------
 
 
 def test_the_driver_adopts_a_cached_entry_without_running_rinv(
@@ -141,12 +375,41 @@ def test_the_driver_adopts_a_cached_entry_without_running_rinv(
     environment = driver.ensure_environment(tmp_path, [], 20, 1, cached=PASSED)
     assert environment["r_inv"] == PASSED
     assert fp.read_fingerprint(tmp_path / fp.FINGERPRINT_FILE)["r_inv"] == PASSED
+    assert driver.report is None
 
 
-def test_the_driver_runs_rinv_without_a_cached_entry(tmp_path: Path) -> None:
+def test_the_driver_keeps_the_report_it_measured(tmp_path: Path) -> None:
     driver = NativeDriver(inference(rows=1), PoolQuerySource(pool()))
     environment = driver.ensure_environment(tmp_path, pool(), 20, 1)
-    assert environment["r_inv"]["result"] == "passed"
+    assert driver.report is not None
+    assert driver.report.sha256() == environment["r_inv"]["report_sha256"]
+
+
+def test_a_failed_rinv_raises_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = NativeDriver(inference(rows=1), PoolQuerySource(pool()))
+    monkeypatch.setattr(rinv, "run_rinv", lambda *_: rinv.RinvReport(queries=3, mismatch_count=1))
+    with pytest.raises(host_module.RinvFailed):
+        driver.ensure_environment(tmp_path, pool(), 20, 1)
+    assert not (tmp_path / fp.FINGERPRINT_FILE).exists()
+
+
+def test_a_changed_environment_is_refused_against_the_committed_file(tmp_path: Path) -> None:
+    committed = tmp_path / "committed"
+    committed.mkdir()
+    driver = NativeDriver(inference(rows=1), PoolQuerySource(pool()))
+    environment = driver.ensure_environment(committed, pool(), 20, 1)
+    other = {**environment, "torch_version": "0.0.0"}
+    (committed / fp.FINGERPRINT_FILE).unlink()
+    fp.write_fingerprint(committed, other)
+    with pytest.raises(host_module.EnvironmentChanged):
+        driver.ensure_environment(
+            tmp_path, pool(), 20, 1, committed=committed / fp.FINGERPRINT_FILE
+        )
+    driver.ensure_environment(
+        tmp_path, pool(), 20, 1, committed=committed / fp.FINGERPRINT_FILE, accept_change=True
+    )
 
 
 # -- the wave host with a cache ------------------------------------------------------------------
@@ -159,18 +422,9 @@ def cached_ports(calls: list[str], identity: str = "pool") -> wh.Ports:
         calls.append("pool")
         return base.pool_of(*args)
 
-    return wh.Ports(base.networks_of, pool_of, base.make_port, lambda *_: identity)
-
-
-def play(
-    tmp_path: Path, env_name: str, ports: wh.Ports, *extra: str
-) -> tuple[int, str, str, bytes]:
-    env = tmp_path / env_name / "inference-env.json"
-    out, err = io.StringIO(), io.StringIO()
-    argv = ["--dex", "dex.json", "--rows", "1", "--rinv-checks", "20", *extra]
-    text = json.dumps(twh.request(3, env)) + "\n"
-    code = wh.run(argv, io.StringIO(text), out, err, ports)
-    return code, out.getvalue(), err.getvalue(), env.read_bytes() if env.exists() else b""
+    return wh.Ports(
+        base.networks_of, pool_of, base.make_port, lambda *_: identity, lambda *_: pool()[:6]
+    )
 
 
 def counting(ran: list[int], real: Any) -> Any:
@@ -185,18 +439,44 @@ def without_timing(event: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in event.items() if k != "stages"}
 
 
+def play(
+    tmp_path: Path, env_name: str, ports: wh.Ports, *extra: str
+) -> tuple[int, str, str, bytes]:
+    env = tmp_path / env_name / "inference-env.json"
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["--dex", "dex.json", "--rows", "1", "--rinv-checks", "20", *extra]
+    text = json.dumps(twh.request(3, env)) + "\n"
+    code = wh.run(argv, io.StringIO(text), out, err, ports)
+    return code, out.getvalue(), err.getvalue(), env.read_bytes() if env.exists() else b""
+
+
+def evidence_of(err: str) -> list[dict[str, Any]]:
+    return [
+        json.loads(line[len(wh.EVIDENCE_PREFIX) :])
+        for line in err.splitlines()
+        if line.startswith(wh.EVIDENCE_PREFIX)
+    ]
+
+
+def cache_args(tmp_path: Path) -> tuple[str, str]:
+    directory = tmp_path / "cache"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    return "--rinv-cache", str(directory)
+
+
 def test_a_second_host_with_the_same_inputs_adopts_the_result_byte_for_byte(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cache = str(tmp_path / "cache")
+    extra = cache_args(tmp_path)
     calls: list[str] = []
-    first = play(tmp_path, "a", cached_ports(calls), "--rinv-cache", cache)
+    first = play(tmp_path, "a", cached_ports(calls), *extra)
     assert first[0] == 0, first[2]
     assert calls == ["pool"]
     real = rinv.run_rinv
     ran: list[int] = []
     monkeypatch.setattr(rinv, "run_rinv", counting(ran, real))
-    second = play(tmp_path, "b", cached_ports(calls), "--rinv-cache", cache)
+    second = play(tmp_path, "b", cached_ports(calls), *extra)
     assert second[0] == 0, second[2]
     assert calls == ["pool"], "the pool was encoded again"
     assert ran == [], "R-inv ran on a hit"
@@ -206,6 +486,54 @@ def test_a_second_host_with_the_same_inputs_adopts_the_result_byte_for_byte(
     assert second[3] == first[3]
 
 
+def test_a_hit_and_a_miss_are_visible_in_the_evidence(tmp_path: Path) -> None:
+    extra = cache_args(tmp_path)
+    calls: list[str] = []
+    first = play(tmp_path, "a", cached_ports(calls), *extra)
+    second = play(tmp_path, "b", cached_ports(calls), *extra)
+    (miss,), (hit,) = evidence_of(first[2]), evidence_of(second[2])
+    assert (miss["outcome"], hit["outcome"]) == ("miss", "hit")
+    assert miss["key"] == hit["key"]
+    assert len(hit["key"]) == 64
+    assert hit["probe"]["queries"] == hit["probe"]["matched"] > 0
+    logged = (Path(extra[1]) / sc.EVIDENCE_FILE).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["outcome"] for line in logged] == ["miss", "hit"]
+    assert b"cache" not in second[3]
+    assert b"probe" not in second[3]
+
+
+def test_a_probe_that_differs_on_this_device_is_a_miss_and_runs_rinv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extra = cache_args(tmp_path)
+    calls: list[str] = []
+    first = play(tmp_path, "a", cached_ports(calls), *extra)
+    real = sc.probe_digests
+    monkeypatch.setattr(
+        sc, "probe_digests", lambda inf, qs: {k: "0" * 64 for k in (real(inf, qs) or {})}
+    )
+    ran: list[int] = []
+    monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
+    second = play(tmp_path, "b", cached_ports(calls), *extra)
+    assert second[0] == 0, second[2]
+    assert ran == [1]
+    assert calls == ["pool", "pool"]
+    (event,) = evidence_of(second[2])
+    assert (event["outcome"], event["reason"]) == ("miss", "probe differs")
+    assert event["probe"]["matched"] == 0
+    assert second[3] == first[3]
+
+
+def test_an_unstable_probe_is_a_miss_and_is_not_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extra = cache_args(tmp_path)
+    monkeypatch.setattr(sc, "probe_digests", lambda *_: None)
+    calls: list[str] = []
+    assert play(tmp_path, "a", cached_ports(calls), *extra)[0] == 0
+    assert not list(Path(extra[1]).glob("*.json"))
+
+
 @pytest.mark.parametrize(
     ("extra", "identity"),
     [(("--rinv-checks", "21"), "pool"), (("--seed", "2"), "pool"), ((), "other-pool")],
@@ -213,18 +541,58 @@ def test_a_second_host_with_the_same_inputs_adopts_the_result_byte_for_byte(
 def test_a_changed_input_misses_the_cache_and_runs_rinv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], identity: str
 ) -> None:
-    cache = str(tmp_path / "cache")
+    where = cache_args(tmp_path)
     calls: list[str] = []
-    assert play(tmp_path, "a", cached_ports(calls), "--rinv-cache", cache)[0] == 0
-    real = rinv.run_rinv
+    assert play(tmp_path, "a", cached_ports(calls), *where)[0] == 0
     ran: list[int] = []
-    monkeypatch.setattr(rinv, "run_rinv", counting(ran, real))
-    code, _, err, _ = play(
-        tmp_path, "b", cached_ports(calls, identity), "--rinv-cache", cache, *extra
-    )
+    monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
+    ports = cached_ports(calls, identity)
+    code, _, err, _ = play(tmp_path, "b", ports, *where, *extra)
     assert code == 0, err
     assert ran == [1]
     assert calls == ["pool", "pool"]
+
+
+def test_a_changed_device_setting_misses_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = cache_args(tmp_path)
+    calls: list[str] = []
+    assert play(tmp_path, "a", cached_ports(calls), *where)[0] == 0
+    monkeypatch.setenv("OMP_NUM_THREADS", "7")
+    code, _, err, _ = play(tmp_path, "b", cached_ports(calls), *where)
+    assert code == 0, err
+    assert calls == ["pool", "pool"]
+
+
+def test_a_tampered_cache_entry_is_measured_again_and_rewritten(tmp_path: Path) -> None:
+    where = cache_args(tmp_path)
+    calls: list[str] = []
+    assert play(tmp_path, "a", cached_ports(calls), *where)[0] == 0
+    (entry,) = Path(where[1]).glob("*.json")
+    document = json.loads(entry.read_text(encoding="utf-8"))
+    document["report"]["replays"] += 1
+    entry.write_text(json.dumps(document), encoding="utf-8")
+    assert play(tmp_path, "b", cached_ports(calls), *where)[0] == 0
+    assert calls == ["pool", "pool"]
+    assert play(tmp_path, "c", cached_ports(calls), *where)[0] == 0
+    assert calls == ["pool", "pool"]
+
+
+def test_a_lax_cache_directory_runs_rinv_in_full_and_says_why(tmp_path: Path) -> None:
+    where = cache_args(tmp_path)
+    Path(where[1]).chmod(0o777)
+    calls: list[str] = []
+    results = [play(tmp_path, name, cached_ports(calls), *where) for name in ("a", "b")]
+    assert all(r[0] == 0 for r in results)
+    assert calls == ["pool", "pool"]
+    assert not list(Path(where[1]).glob("*.json"))
+    notes = [
+        e["note"] for r in results for e in evidence_of(r[2]) if e["kind"] == "rinv_cache_note"
+    ]
+    assert notes
+    assert "writable by group or others" in notes[0]
+    assert str(tmp_path) not in " ".join(notes)
 
 
 def test_without_a_cache_directory_rinv_always_runs(
@@ -233,40 +601,40 @@ def test_without_a_cache_directory_rinv_always_runs(
     monkeypatch.delenv(sc.CACHE_ENV, raising=False)
     calls: list[str] = []
     for name in ("a", "b"):
-        assert play(tmp_path, name, cached_ports(calls))[0] == 0
+        result = play(tmp_path, name, cached_ports(calls))
+        assert result[0] == 0
+        assert evidence_of(result[2]) == []
     assert calls == ["pool", "pool"]
 
 
 def test_the_environment_variable_names_the_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(sc.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv(sc.CACHE_ENV, cache_args(tmp_path)[1])
     calls: list[str] = []
     for name in ("a", "b"):
         assert play(tmp_path, name, cached_ports(calls))[0] == 0
     assert calls == ["pool"]
 
 
-def test_ports_without_a_pool_identity_never_use_the_cache(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing", ["identity", "probe"])
+def test_ports_without_an_identity_or_a_probe_never_use_the_cache(
+    tmp_path: Path, missing: str
+) -> None:
     calls: list[str] = []
     ports = cached_ports(calls)
-    bare = wh.Ports(ports.networks_of, ports.pool_of, ports.make_port)
+    bare = wh.Ports(
+        ports.networks_of,
+        ports.pool_of,
+        ports.make_port,
+        None if missing == "identity" else ports.pool_identity,
+        None if missing == "probe" else ports.probe_of,
+    )
+    where = cache_args(tmp_path)
     for name in ("a", "b"):
-        assert play(tmp_path, name, bare, "--rinv-cache", str(tmp_path / "cache"))[0] == 0
+        assert play(tmp_path, name, bare, *where)[0] == 0
     assert calls == ["pool", "pool"]
-    assert not (tmp_path / "cache").exists()
-
-
-def test_a_corrupt_cache_entry_is_measured_again_and_rewritten(tmp_path: Path) -> None:
-    cache = tmp_path / "cache"
-    calls: list[str] = []
-    assert play(tmp_path, "a", cached_ports(calls), "--rinv-cache", str(cache))[0] == 0
-    for entry in cache.glob("*.json"):
-        entry.write_text("{}", encoding="utf-8")
-    assert play(tmp_path, "b", cached_ports(calls), "--rinv-cache", str(cache))[0] == 0
-    assert calls == ["pool", "pool"]
-    assert play(tmp_path, "c", cached_ports(calls), "--rinv-cache", str(cache))[0] == 0
-    assert calls == ["pool", "pool"]
+    assert not list(Path(where[1]).glob("*"))
 
 
 def test_the_default_pool_identity_covers_views_seed_and_encoders() -> None:
@@ -274,15 +642,8 @@ def test_the_default_pool_identity_covers_views_seed_and_encoders() -> None:
     nets, g = networks(), game()
     base = wh.rinv_pool_identity(args, nets, g)
     assert wh.rinv_pool_identity(args, nets, g) == base
-    assert (
-        wh.rinv_pool_identity(wh.parse_args(["--dex", "d", "--rinv-views", "6"]), nets, g) != base
-    )
-    assert (
-        wh.rinv_pool_identity(
-            wh.parse_args(["--dex", "d", "--rinv-views", "5", "--seed", "2"]), nets, g
-        )
-        != base
-    )
+    for other in (["--rinv-views", "6"], ["--rinv-views", "5", "--seed", "2"]):
+        assert wh.rinv_pool_identity(wh.parse_args(["--dex", "d", *other]), nets, g) != base
 
 
 # -- bucket rows sized to the wave ----------------------------------------------------------------

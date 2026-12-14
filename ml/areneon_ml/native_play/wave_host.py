@@ -451,7 +451,7 @@ class Ports:
     """The seams of the process: where the networks come from, the R-inv pool and the host.
 
     ``pool_identity`` names the pool without encoding it (a hash of everything the pool is made
-    from); without it the R-inv result cache is not used.
+    from); without it, or without ``probe_of``, the R-inv result cache is not used.
     """
 
     networks_of: Callable[[argparse.Namespace], tuple[dict[str, PolicyNetwork], GameData]]
@@ -460,6 +460,12 @@ class Ports:
     pool_identity: (
         Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], str] | None
     ) = None
+    probe_of: (
+        Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
+        | None
+    ) = None
+    """The few queries a cache hit re-checks on this process's device; with ``pool_identity``,
+    what the R-inv result cache needs."""
 
 
 def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
@@ -509,9 +515,29 @@ def rinv_pool_identity(
     return hashlib.sha256(document.encode()).hexdigest()
 
 
-DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity)
+def rinv_probe(
+    args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
+) -> list[EncodedQuery]:
+    """The probe queries of a cache hit: per role, ``PROBE_PER_ROLE`` of the pool's views at even
+    steps of their candidate counts (so the probe reaches every bucket the pool does), encoded
+    for the role's own encoder. A pure function of what ``rinv_pool_identity`` hashes."""
+    views = corpus.sample_views() + corpus.corpus_views(args.rinv_views)
+    probe: list[EncodedQuery] = []
+    for role, net in sorted(nets.items()):
+        mine = sorted(
+            (v for v in views if v["observation"]["kind"] == role),
+            key=lambda v: len(v["candidates"]),
+        )
+        step = max(1, len(mine) // cache.PROBE_PER_ROLE)
+        encoder = Encoder(game, net.config.encoder)
+        probe += [encoder.encode(v) for v in mine[::step][: cache.PROBE_PER_ROLE]]
+    return probe
 
 
+DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe)
+
+
+EVIDENCE_PREFIX = "areneon wave host: evidence "
 AUTO_ROWS = "auto"
 SEATS_PER_GAME = len(SEATS)
 
@@ -573,7 +599,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 
 def play(
-    request: WaveRequest, args: argparse.Namespace, ports: Ports
+    request: WaveRequest,
+    args: argparse.Namespace,
+    ports: Ports,
+    evidence: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int], list[Any]]:
     """One attempt: the checked records, the host's counters, the stages, the damage-aware seats.
 
@@ -613,7 +642,7 @@ def play(
         made.append(port)
         return port
 
-    environment = ensure_environment(driver, inference, nets, game, args, ports)
+    environment = ensure_environment(driver, inference, nets, game, args, ports, evidence)
     write_environment(request.inference_env_path, environment)
     result = driver.run_attempt(make_host)
     records = checked_records(request, result.records)
@@ -635,35 +664,68 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
     game: GameData,
     args: argparse.Namespace,
     ports: Ports,
+    evidence: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """R-inv and the fingerprint, from the result cache when its exact key is there.
 
-    With ``--rinv-cache`` and a pool identity, the key covers every input of the measurement
-    (``startup_cache.rinv_key``). A hit adopts the passed entry a process stored under that key and
-    neither encodes the pool nor measures; a miss does both and stores the passed entry. A failed
-    R-inv raises and stores nothing.
+    With ``--rinv-cache`` and a pool identity and probe, the key covers every input of the
+    measurement (``startup_cache.rinv_key``). A hit is taken only when the probe re-run on this
+    process's device gives the digests the entry stored: it then neither encodes the pool nor
+    measures. Anything else (no entry, a refused directory, a probe that differs) runs R-inv in
+    full and stores the passed result. A failed R-inv raises and stores nothing. Every outcome is
+    reported to ``evidence`` (and appended to the cache directory's events file), never put into
+    the fingerprint.
     """
+    say = evidence or (lambda _event: None)
     store = None
     key = None
-    if args.rinv_cache and ports.pool_identity is not None:
-        store = cache.RinvCache(Path(args.rinv_cache))
+    probe = None
+    if args.rinv_cache and ports.pool_identity is not None and ports.probe_of is not None:
+        store = cache.RinvCache(
+            Path(args.rinv_cache), lambda m: say({"kind": "rinv_cache_note", "note": m})
+        )
         base = fp.fingerprint(inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT))
         key = cache.rinv_key(
             base=base,
+            runtime=cache.runtime_inputs(inference.device),
             networks=nets,
             fillers=setup.fillers(nets, game),
             pool_identity=ports.pool_identity(args, nets, game),
             checks=args.rinv_checks,
             seed=args.seed,
         )
-    hit = store.lookup(key) if store is not None and key is not None else None
+    found = store.lookup(key) if store is not None and key is not None else None
+    event: dict[str, Any] = {"kind": "rinv_cache", "outcome": "bypass", "key": key}
+    hit = None
+    if store is not None and ports.probe_of is not None:
+        probe = ports.probe_of(args, nets, game)
+        event["outcome"] = "miss"
+        event["reason"] = "no usable entry" if found is None else "probe differs"
+        if found is not None:
+            got = cache.probe_digests(inference, probe)
+            event["probe"] = {
+                "queries": len(probe),
+                "matched": sum(1 for k, v in (got or {}).items() if found.probe.get(k) == v),
+            }
+            if got is not None and got == found.probe:
+                hit = found
+                event["outcome"], event["reason"] = "hit", "probe matched"
     with tempfile.TemporaryDirectory() as scratch:
         pool = [] if hit is not None else ports.pool_of(args, nets, game)
         environment = driver.ensure_environment(
-            Path(scratch), pool, args.rinv_checks, args.seed, cached=hit
+            Path(scratch),
+            pool,
+            args.rinv_checks,
+            args.seed,
+            cached=None if hit is None else hit.r_inv,
         )
-    if store is not None and key is not None and hit is None:
-        store.store(key, environment["r_inv"])
+    if store is not None and key is not None and hit is None and driver.report is not None:
+        digests = cache.probe_digests(inference, probe or [])
+        if digests:
+            store.store(key, environment["r_inv"], driver.report.as_dict(), digests)
+    if store is not None:
+        say(event)
+        store.record(event)
     return environment
 
 
@@ -742,7 +804,11 @@ def run(
         if not request.entries:
             lines = events_of([], {}, {})
         else:
-            records, stats, stages, seats = play(request, args, ports)
+
+            def evidence(event: dict[str, Any]) -> None:
+                stderr.write(EVIDENCE_PREFIX + jcs(event).decode() + "\n")
+
+            records, stats, stages, seats = play(request, args, ports, evidence)
             lines = events_of(records, stats, stages, seats)
     except WaveRequestError as exc:
         stderr.write(f"areneon wave host: {exc}\n")

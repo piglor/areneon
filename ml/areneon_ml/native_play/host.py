@@ -224,6 +224,8 @@ class NativeDriver:
         self._phase = "start"
         self._rows = 0
         self._verified: dict[str, Any] | None = None
+        self.report: rinv.RinvReport | None = None
+        """The last R-inv report this driver measured (None after adopting a cached one)."""
 
     # -- one attempt -----------------------------------------------------------------------
 
@@ -397,9 +399,11 @@ class NativeDriver:
             raise EnvironmentChanged("the inference environment differs from the committed one")
         if self._verified is None or not fp.same_environment(base, self._verified):
             if cached is not None:
+                self.report = None
                 entry = dict(cached)
             else:
                 report = rinv.run_rinv(self.inference, pool, checks, seed)
+                self.report = report
                 if not report.passed:
                     raise RinvFailed("the row-invariance check did not pass")
                 entry = fp.r_inv_entry(True, report.queries, report.sha256())
