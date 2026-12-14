@@ -9,87 +9,87 @@ result depends on, and a process that finds its exact key adopts the entry inste
 again. It never skips the check for an input it has not seen: any change of an input is another
 key, and a missing, unreadable, malformed or failed entry is a miss (R-inv then runs).
 
-What the key covers: the cache format and the sources of every module whose code produces or
-shapes the measurement (``CODE_MODULES``); the environment fingerprint without its R-inv entry
-(GPU, drivers, torch, TF32 and workspace settings, and the graph configuration hash: buckets, row
-counts, token rows, model configs, temperature); the weights of both networks; the fillers; the
-pool's identity (the views, the seed and each role's encoder version); the number of checks and
-the seed; and the runtime (``runtime_inputs``): the device actually used with its index and GPU
-identity, the determinism and cuDNN flags, the thread counts and CUDA_VISIBLE_DEVICES, the Python,
-numpy and torch builds.
+What the key covers: the cache format and the source of the whole ``areneon_ml`` and
+``areneon_contracts`` package trees (``code_digest``: a change anywhere is another key, no hand-
+kept list to go stale); the engine data's hash and attribute digest; the environment fingerprint
+without its R-inv entry (GPU, drivers, torch, TF32 and workspace settings, and the graph
+configuration hash: buckets, row counts, token rows, model configs, temperature); the weights of
+both networks; the fillers; the pool's identity (the views, the seed and each role's encoder
+version); the number of checks and the seed; and the runtime (``runtime_inputs``): the device
+actually used with its index and GPU identity, the determinism and cuDNN flags, the thread counts
+and CUDA_VISIBLE_DEVICES, the Python, numpy and torch builds.
 
 A hit is never taken on the key alone. Every process that finds its key re-runs a small probe on
 its own device (``probe_digests``: ``PROBE_PER_ROLE`` queries per role, spread over the candidate
-counts, each alone in row 0 and repeated in every row) and adopts the entry only when the probe's
+counts, each placed as R-inv places it in all four modes at seeded random rows, and in every row
+of its ``rows`` replay) and adopts the entry only when the probe's
 digests equal the ones the entry stored; any difference is a miss and the full R-inv runs, so a
 nondeterministic or faulty device is caught in every process. The entry stores the whole R-inv
-report, whose hash must equal the ``report_sha256`` it carries, and the cache directory must be
+report, whose hash must equal the ``report_sha256`` it carries (the stored probe digests come
+from the very process that measured that passing R-inv, after it), and the cache directory must be
 owned by the current user and writable by nobody else, or it is not used.
 """
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import importlib.metadata
 import inspect
 import json
 import os
+import random
 import re
 import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import rinv
-from areneon_ml.native_play.buckets import bucket_index
-from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.buckets import Bucket, bucket_index
 
 CACHE_FORMAT = "rinv-cache/2"
 CACHE_ENV = "ARENEON_RINV_CACHE"
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
-#: Probe queries per role on a hit. Eight per role, taken at even steps of the candidate counts,
-#: reach every bucket width a pool has while costing about two dozen small forwards (well under a
-#: second on a GPU), against the 46 s of the full check they stand in for.
-PROBE_PER_ROLE = 8
+#: Probe queries per role on a hit: four, at even steps of the candidate counts, so the probe
+#: reaches narrow to wide buckets. Each costs a reference forward and four replays (``rows``,
+#: ``alone``, ``partial``, ``full``), about forty replays for both roles against the several
+#: hundred the full check makes: a fraction of its 46 s, while every mode of R-inv and every row
+#: of the ``rows`` replay is checked on this process's own device.
+PROBE_PER_ROLE = 4
+MIN_PARTIAL = 2  # a partial replay has at least two rows (when the bucket has more than two)
+PROBE_MODES = ("rows", "alone", "partial", "full")
 EVIDENCE_FILE = "rinv-cache-events.jsonl"
 
-#: The modules whose code decides what R-inv measures: the check itself, the forward it runs, the
-#: bucket shapes, the softmax, the collation and the network and encoder that make its queries.
-CODE_MODULES = (
-    "areneon_ml.native_play.rinv",
-    "areneon_ml.native_play.inference",
-    "areneon_ml.native_play.buckets",
-    "areneon_ml.native_play.softmax",
-    "areneon_ml.native_play.fingerprint",
-    "areneon_ml.native_play.queries",
-    "areneon_ml.native_play.setup",
-    "areneon_ml.native_play.startup_cache",
-    "areneon_ml.model.batch",
-    "areneon_ml.model.encoder",
-    "areneon_ml.model.network",
-    "areneon_ml.reducer.reducer",
-    "areneon_ml.worker.view",
+PACKAGE_ROOTS = (
+    Path(__file__).resolve().parents[1],  # areneon_ml
+    Path(inspect.getfile(jcs)).resolve().parent,  # areneon_contracts (the report's hash)
 )
 
 
-def code_digest() -> str:
-    """One hash of the source files of ``CODE_MODULES``."""
+def tree_digest(roots: Sequence[Path]) -> str:
+    """One hash over every ``.py`` file under ``roots``: path relative to its root, then content,
+    in sorted path order, so any added, removed, renamed or edited file changes it."""
     digest = hashlib.sha256()
-    for name in CODE_MODULES:
-        path = inspect.getsourcefile(importlib.import_module(name))
-        assert path is not None, name  # the modules are source files of this package
-        digest.update(name.encode())
-        digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        digest.update(b"|")
     return digest.hexdigest()
+
+
+def code_digest() -> str:
+    """The source of the ``areneon_ml`` and ``areneon_contracts`` packages, hashed."""
+    return tree_digest(PACKAGE_ROOTS)
 
 
 def weights_digest(network: PolicyNetwork) -> str:
@@ -161,6 +161,7 @@ def rinv_key(  # noqa: PLR0913
     *,
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
+    game: GameData,
     networks: Mapping[str, PolicyNetwork],
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
@@ -180,6 +181,10 @@ def rinv_key(  # noqa: PLR0913
                 "code": code_digest(),
                 "environment": environment,
                 "runtime": dict(runtime),
+                "game": {
+                    "engine_data_hash": game.engine_data_hash,
+                    "attribute_digest": game.attribute_digest,
+                },
                 "weights": {role: weights_digest(networks[role]) for role in sorted(networks)},
                 "fillers": {role: rinv.query_key(fillers[role]) for role in sorted(fillers)},
                 "pool": pool_identity,
@@ -190,22 +195,70 @@ def rinv_key(  # noqa: PLR0913
     )
 
 
+class RowForward(Protocol):
+    """What the probe needs of the inference: its buckets, the filler and ``forward_rows``."""
+
+    @property
+    def buckets(self) -> Sequence[Bucket]: ...
+
+    def filler(self, role: str) -> EncodedQuery: ...
+
+    def forward_rows(
+        self, role: str, index: int, queries: Sequence[EncodedQuery]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]: ...
+
+
+def _placements(
+    inference: RowForward,
+    query: EncodedQuery,
+    neighbours: Sequence[EncodedQuery],
+    rows: int,
+    rng: random.Random,
+) -> list[tuple[list[EncodedQuery], list[int]]]:
+    """The replays of one probe query: ``(queries, rows to check)`` per mode of ``PROBE_MODES``."""
+    role = query.kind
+    filler = inference.filler(role)
+    later = rng.randrange(1, rows) if rows > 1 else 0
+    low = MIN_PARTIAL if rows > MIN_PARTIAL else 1
+    partial = rng.randint(low, max(low, rows - 1))
+    spot = rng.randrange(partial)
+    inside = [rng.choice(neighbours) for _ in range(partial)]
+    inside[spot] = query
+    full = [rng.choice(neighbours) for _ in range(rows)]
+    place = rng.randrange(rows)
+    full[place] = query
+    return [
+        ([query] * rows, list(range(rows))),  # rows: every row of the replay
+        ([*([filler] * later), query], [later]),  # alone: filler padding, a random row
+        (inside, [spot]),  # partial: random neighbours, a random count
+        (full, [place]),  # full: every row real, random neighbours
+    ]
+
+
 def probe_digests(
-    inference: BucketedInference, queries: Sequence[EncodedQuery]
+    inference: RowForward, queries: Sequence[EncodedQuery], seed: int = 0
 ) -> dict[str, str] | None:
-    """The probe: each query's digest alone in row 0 of its bucket, held to the same answer when
-    the query fills every row (row 0 and the last row). None when a replay disagrees with the
-    reference: the device is not row-invariant now."""
+    """The probe: each query's digest alone in row 0 of its bucket (its reference), held to the
+    same answer in the four modes of R-inv at rows drawn from a PRNG seeded with ``seed``, and in
+    every row of the replay that repeats it. None when any answer differs from the reference: the
+    device is not row-invariant now."""
+    rng = random.Random(seed)
     found: dict[str, str] = {}
     for query in queries:
         role = query.kind
         index = bucket_index(query.pending.shape[0], inference.buckets)
-        rows = inference.buckets[index].rows
+        bucket = inference.buckets[index]
         logits, value, _ = inference.forward_rows(role, index, [query])
         want = (logits[0].clone(), value[0].clone())
-        logits, value, _ = inference.forward_rows(role, index, [query] * rows)
-        for row in (0, rows - 1):
-            if not (torch.equal(logits[row], want[0]) and torch.equal(value[row], want[1])):
+        neighbours = [
+            q for q in queries if q.kind == role and q.pending.shape[0] <= bucket.max_candidates
+        ]
+        for batch, checked in _placements(inference, query, neighbours, bucket.rows, rng):
+            got_logits, got_value, _ = inference.forward_rows(role, index, batch)
+            if not all(
+                torch.equal(got_logits[row], want[0]) and torch.equal(got_value[row], want[1])
+                for row in checked
+            ):
                 return None
         found[rinv.query_key(query)] = rinv._digest(*want)
     return found
@@ -332,7 +385,6 @@ class RinvCache:
         path = self._path(key)
         if not self.trusted():
             return
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         body = (
             jcs(
                 {
@@ -346,10 +398,15 @@ class RinvCache:
             + b"\n"
         )
         scratch = path.with_name(f".{key}.{os.getpid()}.tmp")
-        descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(body)
-        os.replace(scratch, path)
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(body)
+            os.replace(scratch, path)
+        except OSError:
+            scratch.unlink(missing_ok=True)
+            self._log("the R-inv cache entry cannot be written: not stored")
 
     def record(self, event: Mapping[str, Any]) -> None:
         """Append one evidence line (JCS) to the directory's events file; best effort."""

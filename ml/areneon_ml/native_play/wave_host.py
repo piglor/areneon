@@ -688,6 +688,7 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
         key = cache.rinv_key(
             base=base,
             runtime=cache.runtime_inputs(inference.device),
+            game=game,
             networks=nets,
             fillers=setup.fillers(nets, game),
             pool_identity=ports.pool_identity(args, nets, game),
@@ -702,7 +703,7 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
         event["outcome"] = "miss"
         event["reason"] = "no usable entry" if found is None else "probe differs"
         if found is not None:
-            got = cache.probe_digests(inference, probe)
+            got = cache.probe_digests(inference, probe, args.seed)
             event["probe"] = {
                 "queries": len(probe),
                 "matched": sum(1 for k, v in (got or {}).items() if found.probe.get(k) == v),
@@ -720,10 +721,12 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
             cached=None if hit is None else hit.r_inv,
         )
     if store is not None and key is not None and hit is None and driver.report is not None:
-        digests = cache.probe_digests(inference, probe or [])
+        digests = cache.probe_digests(inference, probe or [], args.seed)
         if digests:
             store.store(key, environment["r_inv"], driver.report.as_dict(), digests)
     if store is not None:
+        event["report_sha256"] = environment["r_inv"]["report_sha256"]
+        event["pid"] = os.getpid()
         say(event)
         store.record(event)
     return environment

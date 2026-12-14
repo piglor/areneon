@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import io
 import json
 import os
@@ -19,6 +20,7 @@ from areneon_ml.native_play import host as host_module
 from areneon_ml.native_play import rinv, setup
 from areneon_ml.native_play import startup_cache as sc
 from areneon_ml.native_play import wave_host as wh
+from areneon_ml.native_play.buckets import make_buckets
 from areneon_ml.native_play.fake_host import PoolQuerySource
 from areneon_ml.native_play.host import NativeDriver
 
@@ -37,6 +39,7 @@ def key(**changes: Any) -> str:
     args: dict[str, Any] = {
         "base": base,
         "runtime": sc.runtime_inputs(CPU),
+        "game": game(),
         "networks": networks(),
         "fillers": setup.fillers(networks(), game()),
         "pool_identity": "pool",
@@ -88,8 +91,50 @@ def test_the_key_covers_the_code(monkeypatch: pytest.MonkeyPatch) -> None:
     assert key() != before
 
 
-def test_the_code_digest_names_every_module_source() -> None:
+def test_the_code_digest_covers_the_whole_package_tree() -> None:
     assert len(sc.code_digest()) == 64
+    roots = [r.name for r in sc.PACKAGE_ROOTS]
+    assert roots == ["areneon_ml", "areneon_contracts"]
+    # modules the old hand-kept list missed are under the first root
+    ml = sc.PACKAGE_ROOTS[0]
+    for name in ("model/sheet.py", "model/candidates.py", "model/features.py", "model/history.py"):
+        assert (ml / name).is_file()
+
+
+def test_a_change_to_any_module_changes_the_tree_digest(tmp_path: Path) -> None:
+    tree = tmp_path / "pkg"
+    (tree / "model").mkdir(parents=True)
+    (tree / "model" / "sheet.py").write_text("A = 1\n", encoding="utf-8")
+    (tree / "other.py").write_text("B = 1\n", encoding="utf-8")
+    before = sc.tree_digest([tree])
+    assert sc.tree_digest([tree]) == before
+    (tree / "model" / "sheet.py").write_text("A = 2\n", encoding="utf-8")  # an edit
+    edited = sc.tree_digest([tree])
+    (tree / "new.py").write_text("", encoding="utf-8")  # an added file
+    added = sc.tree_digest([tree])
+    (tree / "new.py").rename(tree / "renamed.py")  # a rename
+    renamed = sc.tree_digest([tree])
+    assert len({before, edited, added, renamed}) == 4
+
+
+def test_the_key_misses_when_a_module_off_the_old_list_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "pkg"
+    tree.mkdir()
+    (tree / "sheet.py").write_text("A = 1\n", encoding="utf-8")
+    monkeypatch.setattr(sc, "PACKAGE_ROOTS", (tree,))
+    before = key()
+    (tree / "sheet.py").write_text("A = 2\n", encoding="utf-8")
+    assert key() != before
+
+
+def test_the_key_covers_the_game_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = key()
+    assert key(game=dataclasses.replace(game(), engine_data_hash="0" * 64)) != before
+    other = copy.copy(game())
+    monkeypatch.setattr(type(other), "attribute_digest", property(lambda _s: "other"))
+    assert key(game=other) != before
 
 
 # -- the runtime part of the key: each input has a negative control --------------------------------
@@ -293,6 +338,30 @@ def test_a_path_under_a_file_is_not_a_cache_directory(tmp_path: Path) -> None:
     assert notes == ["the R-inv cache directory cannot be inspected: not used"]
 
 
+def test_a_failed_write_is_noted_and_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes: list[str] = []
+    cache = make_cache(tmp_path, notes)
+
+    def broken(*_: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", broken)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    assert list(cache.directory.iterdir()) == []
+    assert notes == ["the R-inv cache entry cannot be written: not stored"]
+    assert "disk full" not in notes[0]
+
+
+def test_a_directory_that_cannot_be_made_is_noted_not_raised(tmp_path: Path) -> None:
+    notes: list[str] = []
+    file = tmp_path / "file"
+    file.write_text("x", encoding="utf-8")
+    sc.RinvCache(file / "sub", notes.append).store(key(), PASSED, REPORT.as_dict(), PROBE)
+    assert notes == ["the R-inv cache directory cannot be inspected: not used"]
+
+
 def test_the_stored_file_is_private(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
     cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
@@ -310,43 +379,96 @@ def test_an_unwritable_events_file_is_noted_not_fatal(tmp_path: Path) -> None:
 # -- the probe ----------------------------------------------------------------------------------
 
 
-def test_the_probe_digests_are_stable_and_keyed_by_query() -> None:
+ROWS = 6
+
+
+class Invariant:
+    """A row-invariant stand-in inference with ``ROWS``-row buckets: each row is its own query's
+    single-row answer. ``fault`` may perturb the logits of a replay (a device fault)."""
+
+    def __init__(self, fault: Callable[[Invariant, list[Any], Any], None] | None = None) -> None:
+        self.real = inference(rows=1)
+        self.buckets = make_buckets((16, 32, 64, 128, 384), ROWS)
+        self.fault = fault
+
+    def filler(self, role: str) -> Any:
+        return self.real.filler(role)
+
+    def forward_rows(self, role: str, index: int, queries: Any) -> Any:
+        parts = [self.real.forward_rows(role, index, [q]) for q in queries]
+        logits, value, probabilities = (torch.cat([p[i] for p in parts]) for i in range(3))
+        if self.fault is not None:
+            self.fault(self, list(queries), logits)
+        return logits, value, probabilities
+
+
+def probe_of(inf: Invariant, seed: int = 1) -> dict[str, str] | None:
+    return sc.probe_digests(inf, pool()[:12], seed)
+
+
+def test_an_invariant_device_passes_the_probe_in_every_mode() -> None:
+    first = probe_of(Invariant())
+    assert first is not None
+    assert first == probe_of(Invariant())
+    assert first == probe_of(Invariant(), seed=2)  # the digests are the references: seed-free
+
+
+def middle_row(inf: Invariant, queries: list[Any], logits: Any) -> None:
+    if len(queries) == ROWS and all(q is queries[0] for q in queries):
+        logits[ROWS // 2] += 1.0
+
+
+def partial_only(inf: Invariant, queries: list[Any], logits: Any) -> None:
+    if 1 < len(queries) < ROWS:
+        logits += 1.0
+
+
+def alone_only(inf: Invariant, queries: list[Any], logits: Any) -> None:
+    filler = inf.filler(queries[-1].kind)
+    if len(queries) > 1 and all(q is filler for q in queries[:-1]):
+        logits[-1] += 1.0
+
+
+def full_only(inf: Invariant, queries: list[Any], logits: Any) -> None:
+    if len(queries) == ROWS and len({id(q) for q in queries}) > 1:
+        logits += 1.0
+
+
+@pytest.mark.parametrize("fault", [middle_row, partial_only, alone_only, full_only])
+def test_a_fault_in_one_row_or_one_mode_makes_a_miss(
+    fault: Callable[[Invariant, list[Any], Any], None],
+) -> None:
+    assert probe_of(Invariant(fault)) is None
+
+
+def test_the_probe_checks_every_row_of_the_rows_replay() -> None:
+    for row in range(ROWS):
+
+        def one_row(inf: Invariant, queries: list[Any], logits: Any, row: int = row) -> None:
+            if len(queries) == ROWS and all(q is queries[0] for q in queries):
+                logits[row] += 1.0
+
+        assert probe_of(Invariant(one_row)) is None
+
+
+def test_the_probe_digests_follow_the_weights() -> None:
+    other = {role: copy.deepcopy(net) for role, net in networks().items()}
+    with torch.no_grad():
+        for net in other.values():
+            for parameter in net.parameters():
+                parameter.add_(0.5)
+    changed = Invariant()
+    changed.real._networks = {role: net.eval() for role, net in other.items()}
+    assert probe_of(changed) != probe_of(Invariant())
+
+
+def test_the_probe_works_on_one_row_buckets() -> None:
     inf = inference(rows=1)
     queries = pool()[:5]
     first = sc.probe_digests(inf, queries)
     assert first is not None
     assert first == sc.probe_digests(inf, queries)
     assert set(first) == {rinv.query_key(q) for q in queries}
-
-
-def test_the_probe_differs_when_the_weights_do() -> None:
-    other = {role: copy.deepcopy(net) for role, net in networks().items()}
-    with torch.no_grad():
-        for net in other.values():
-            for parameter in net.parameters():
-                parameter.add_(0.5)
-    changed = inference(rows=1)
-    changed._networks = {role: net.eval() for role, net in other.items()}
-    queries = pool()[:5]
-    assert sc.probe_digests(changed, queries) != sc.probe_digests(inference(rows=1), queries)
-
-
-def test_a_probe_that_finds_the_rows_differ_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    inf = inference(rows=1)
-    real = inf.forward_rows
-
-    calls: list[int] = []
-
-    def skewed(role: str, index: int, queries: Any) -> Any:
-        logits, value, probabilities = real(role, index, queries)
-        calls.append(1)
-        if len(calls) % 2 == 0:  # the replay with the query in every row disagrees
-            logits = logits.clone()
-            logits[-1] += 1.0
-        return logits, value, probabilities
-
-    monkeypatch.setattr(inf, "forward_rows", skewed)
-    assert sc.probe_digests(inf, pool()[:3]) is None
 
 
 def test_the_default_probe_spans_the_candidate_counts() -> None:
@@ -495,9 +617,14 @@ def test_a_hit_and_a_miss_are_visible_in_the_evidence(tmp_path: Path) -> None:
     assert (miss["outcome"], hit["outcome"]) == ("miss", "hit")
     assert miss["key"] == hit["key"]
     assert len(hit["key"]) == 64
+    assert hit["report_sha256"] == miss["report_sha256"]
+    assert len(hit["report_sha256"]) == 64
+    assert hit["pid"] == miss["pid"] == os.getpid()
     assert hit["probe"]["queries"] == hit["probe"]["matched"] > 0
     logged = (Path(extra[1]) / sc.EVIDENCE_FILE).read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["outcome"] for line in logged] == ["miss", "hit"]
+    assert all(json.loads(line)["report_sha256"] == hit["report_sha256"] for line in logged)
+    assert all(json.loads(line)["pid"] == os.getpid() for line in logged)
     assert b"cache" not in second[3]
     assert b"probe" not in second[3]
 
@@ -510,7 +637,9 @@ def test_a_probe_that_differs_on_this_device_is_a_miss_and_runs_rinv(
     first = play(tmp_path, "a", cached_ports(calls), *extra)
     real = sc.probe_digests
     monkeypatch.setattr(
-        sc, "probe_digests", lambda inf, qs: {k: "0" * 64 for k in (real(inf, qs) or {})}
+        sc,
+        "probe_digests",
+        lambda inf, qs, seed: {k: "0" * 64 for k in (real(inf, qs, seed) or {})},
     )
     ran: list[int] = []
     monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
