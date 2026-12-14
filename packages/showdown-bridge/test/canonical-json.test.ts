@@ -65,7 +65,7 @@ describe("canonical-json", () => {
       state >>>= 0;
       return state;
     };
-    const TEXT = ["", "a", "Z", "key", "\u00e9", "\u{1F600}", "quote\"", "back\\", "line\n", "\u2028", "\u0000", "|request|{}", "10", "9", "b", "_"];
+    const TEXT = ["\uE000", "\uFFFF", "\uFF5E", "\u{1F600}x", "x\u{10FFFF}", "\uD800", "a\uDC00b", "", "a", "Z", "key", "\u00e9", "\u{1F600}", "quote\"", "back\\", "line\n", "\u2028", "\u0000", "|request|{}", "10", "9", "b", "_"];
     const make = (depth: number): Json => {
       const pick = next() % (depth > 3 ? 5 : 8);
       if (pick === 0) return null;
@@ -78,10 +78,18 @@ describe("canonical-json", () => {
       for (let i = next() % 6; i > 0; i--) out[(TEXT[next() % TEXT.length] as string) + (next() % 3 === 0 ? String(next() % 12) : "")] = make(depth + 1);
       return out;
     };
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       const value = make(0);
       expect(canonicalJson(value)).toBe(reference(value));
-      expect(jcs(value)).toBe(reference(value));
+      let expected: string | undefined;
+      try {
+        expected = reference(value);
+        // jcs adds the I-JSON check: it throws exactly when a lone surrogate is anywhere in the document.
+        expect(jcs(value)).toBe(expected);
+      } catch (error) {
+        expect((error as Error).message).toMatch(/lone surrogate/);
+        expect(JSON.stringify(value)).toMatch(/\\ud[89ab]|\\ud[c-f]/i);
+      }
     }
   });
 
@@ -118,5 +126,32 @@ describe("canonical-json", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(100);
+  });
+
+  it("orders keys by UTF-16 code unit and keeps empty and astral keys, as the reference does", () => {
+    const value = JSON.parse('{"\u{1F600}":1,"\uE000":2,"\uFFFF":3,"\uFF5E":4,"":5,"a":6}') as Json;
+    expect(canonicalJson(value)).toBe(reference(value));
+    expect(Object.keys(JSON.parse(canonicalJson(value)) as object)).toBeDefined();
+    const withEmpty = { "\u{1F600}": 1, "": 2 } as Json;
+    expect(canonicalJson(withEmpty)).toBe(reference(withEmpty));
+  });
+
+  it("prints an undefined, a function or a hole in an array as nothing, as join did", () => {
+    const holes: unknown[] = [1, undefined, () => 1, 0, 2];
+    delete holes[3]; // a hole
+    const printed = holes as unknown as Json;
+    expect(canonicalJson(printed)).toBe(reference(printed));
+    expect(canonicalJson(printed)).toBe("[1,,,,2]");
+    expect(jcs(printed)).toBe("[1,,,,2]");
+  });
+
+  it("remembers short keys only up to its limit and never a key over 40 characters, with the same bytes", () => {
+    const long = "k".repeat(41);
+    const many: { [key: string]: Json } = { [long]: 1 };
+    for (let i = 0; i < 4200; i++) many[`key-${String(i).padStart(5, "0")}`] = i;
+    expect(canonicalJson(many)).toBe(reference(many));
+    expect(jcs(many)).toBe(reference(many));
+    expect(jcs({ [long]: [1], z: 2 })).toBe(reference({ [long]: [1], z: 2 }));
+    expect(() => jcs({ ["\uD800"]: 1 })).toThrow(/lone surrogate/);
   });
 });

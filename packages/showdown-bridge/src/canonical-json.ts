@@ -40,7 +40,7 @@ function write(value: Json, strict: boolean, root: Json): string {
   if (value === null) return "null";
   if (Array.isArray(value)) {
     let out = "[";
-    for (let i = 0; i < value.length; i++) out += (i === 0 ? "" : ",") + write(value[i] as Json, strict, root);
+    for (let i = 0; i < value.length; i++) out += (i === 0 ? "" : ",") + (write(value[i] as Json, strict, root) ?? ""); // an undefined, a function or a hole prints nothing, as join did
     return `${out}]`;
   }
   const keys = Object.keys(value);
