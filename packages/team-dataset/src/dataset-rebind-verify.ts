@@ -129,6 +129,8 @@ function flipped(hash: string): string {
 
 /** The negative control: corrupt records through `teamFact` and count the ones it flags. */
 export function negativeControl(engine: Engine, format: ResolvedFormat, labelSet: TeamLabelSet, sample: string): NegativeControl {
+  // The sample itself must pass, or "caught" would mean nothing.
+  if (!allOk(teamFact(engine, format, labelSet, sample))) bad("the negative control's sample is not clean");
   const record = JSON.parse(sample) as TeamRecord;
   const tampered = [{ ...record, team_hash: flipped(record.team_hash) }, { ...record, canonical_team_hash: flipped(record.canonical_team_hash) }];
   const sets = importPaste(engine, record.paste);
@@ -148,8 +150,6 @@ export function negativeControl(engine: Engine, format: ResolvedFormat, labelSet
   const facts = (records: TeamRecord[]): TeamFact[] => records.map((r) => teamFact(engine, format, labelSet, jcs(r as never)));
   const tamperedCaught = facts(tampered).filter((f) => f.hashes === 0 && f.record === 0).length;
   const illegalCaught = facts(illegal).filter((f) => f.valid === 0 && f.hashes === 1).length;
-  // The sample itself must pass, or "caught" would mean nothing.
-  if (!allOk(teamFact(engine, format, labelSet, sample))) bad("the negative control's sample is not clean");
   return { tampered: tampered.length, tampered_caught: tamperedCaught, illegal: illegal.length, illegal_caught: illegalCaught };
 }
 
@@ -176,6 +176,8 @@ export function collectPinFacts(engine: Engine, dir: string, formatId: string, l
   if (sample === undefined) bad("the dataset holds no team");
   const list = (split: RebindSplit): string[] => (splits[split] ?? []).map((f) => f.record_hash).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const dataset_hash = recordHash({ manifest_hash: recordHash(manifest), splits: { dev: list("dev"), validation: list("validation"), training: list("training") } } as never);
+  // Checked before the slow vocabulary export, so an unclean sample refuses at once.
+  const negative_control = negativeControl(engine, format, labelSet, sample as string);
   return {
     schema_version: 1,
     pin: engine.commit,
@@ -186,7 +188,7 @@ export function collectPinFacts(engine: Engine, dir: string, formatId: string, l
     dataset_vocabulary_hash: manifest.generator.vocabulary_hash,
     vocabulary: exportTeamVocabulary(engine, formatId),
     splits,
-    negative_control: negativeControl(engine, format, labelSet, sample as string),
+    negative_control,
   };
 }
 

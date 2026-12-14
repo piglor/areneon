@@ -105,3 +105,57 @@ fn the_core_is_free_of_python() {
     assert!(!code(&source("core.rs")).contains("pyo3"));
     assert!(!code(&source("lib.rs")).contains("pyo3"));
 }
+
+/// What the worker may not name: the engine's logs and viewers, a seat's channel, the engine's candidate type (the
+/// candidate text) and a game's request hashes. A row's candidate *count* (`row.candidates`) is not text.
+const WORKER_FORBIDDEN: [&str; 7] = [
+    "Viewer",
+    "LogEntry",
+    "omniscient",
+    ".channel(",
+    ".lines",
+    "engine::Candidate",
+    "request_hashes",
+];
+
+fn worker_forbidden_uses(text: &str) -> Vec<&'static str> {
+    let code = code(text).to_lowercase();
+    WORKER_FORBIDDEN
+        .iter()
+        .copied()
+        .filter(|t| code.contains(&t.to_lowercase()))
+        .collect()
+}
+
+#[test]
+fn the_worker_is_free_of_python_and_names_no_log_channel_or_candidate_text() {
+    for name in [
+        "worker/mod.rs",
+        "worker/request.rs",
+        "worker/policy.rs",
+        "worker/driver.rs",
+        "worker/events.rs",
+    ] {
+        let text = source(name);
+        assert!(!code(&text).to_lowercase().contains("pyo3"), "{name}");
+        // the unit tests below the `#[cfg(test)]` line may build records; the worker proper may not name these
+        let proper = text.split("#[cfg(test)]").next().unwrap_or("");
+        assert_eq!(worker_forbidden_uses(proper), Vec::<&str>::new(), "{name}");
+    }
+}
+
+#[test]
+fn the_worker_scan_flags_a_plant_and_passes_a_candidate_count() {
+    assert_eq!(
+        worker_forbidden_uses("use areneon_loop::engine::Candidate;"),
+        vec!["engine::Candidate"]
+    );
+    assert_eq!(
+        worker_forbidden_uses("let c = engine.channel(slot, seat);"),
+        vec![".channel("]
+    );
+    assert!(
+        worker_forbidden_uses("let n = row.candidates; // candidate text stays in the engine")
+            .is_empty()
+    );
+}
