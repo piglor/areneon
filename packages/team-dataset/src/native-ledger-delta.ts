@@ -2,9 +2,8 @@
 // only the hash of each revised ledger (`ledger` events), and the revised ledger is what the shadow's tally made of the root, so a
 // resumed run must be handed it. The delta is small (the corpora a run added, the entity rows that changed, the revoked list and the
 // pairs that fell out of admission); `applyLedgerDelta` rebuilds the ledger and the caller checks its hash against the log.
-import { type BackendAdmission, jcs, readBackendAdmission } from "@areneon/differential";
+import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 
-type Json = Parameters<typeof jcs>[0];
 export interface LedgerDelta {
   corpora: BackendAdmission["corpora"];
   entities: BackendAdmission["entities"];
@@ -13,8 +12,21 @@ export interface LedgerDelta {
   pairs_removed: [string, string][];
 }
 
-// An entity the tally left alone is the very object the root holds: no need to print it twice to know it is the same.
-const same = (a: unknown, b: unknown): boolean => a !== undefined && b !== undefined && (a === b || jcs(a as Json) === jcs(b as Json));
+/**
+ * Whether two ledger entities hold the same JSON, whatever the order of their keys (what comparing their canonical forms says, without
+ * printing both: an entity of the ledger is plain, finite JSON). The tally leaves almost all of them alone, so most calls end at the first leaf.
+ */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((item, i) => sameJson(item, (b as unknown[])[i]));
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
+const same = (a: unknown, b: unknown): boolean => a !== undefined && b !== undefined && sameJson(a, b);
 const byId = <T extends { id: string }>(a: T, b: T): number => (a.id < b.id ? -1 : 1);
 
 /** What `current` changed in `root`, or null when nothing. */

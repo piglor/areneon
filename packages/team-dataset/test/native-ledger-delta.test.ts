@@ -30,6 +30,18 @@ describe("the ledger delta", () => {
     expect(shared).not.toBeNull();
     expect(JSON.stringify(copied)).toBe(JSON.stringify(shared));
   });
+  it("finds an entity changed in any field, and takes a reordering of keys for no change", async () => {
+    const report = await reportOf(root, 2, 1, "differs");
+    const revised = withCorpus(root, report.tally);
+    const reordered = structuredClone(revised);
+    reordered.entities = reordered.entities.map((entity) => Object.fromEntries(Object.entries(entity).reverse()) as typeof entity);
+    expect(ledgerDelta(root, reordered)?.entities.map((entity) => entity.id)).toEqual(ledgerDelta(root, revised)?.entities.map((entity) => entity.id));
+    const touched = structuredClone(revised);
+    const changed = new Set(ledgerDelta(root, revised)?.entities.map((entity) => entity.id));
+    const untouched = touched.entities.find((entity) => !changed.has(entity.id)) as unknown as { [key: string]: unknown };
+    untouched.note = [1, { deeper: true }];
+    expect(ledgerDelta(root, touched)?.entities.length).toBe(changed.size + 1);
+  });
   it("gives another ledger for another root, which the log's hash then refuses", async () => {
     const report = await reportOf(root, 2, 1, "differs");
     const revised = withCorpus(root, report.tally);
