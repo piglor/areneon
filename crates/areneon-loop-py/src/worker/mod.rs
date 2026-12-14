@@ -166,7 +166,9 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         root: need("root")?,
         encoder_config: need("encoder-config")?,
         policy,
-        rows: number("rows")?.and_then(|n| u32::try_from(n).ok()),
+        rows: number("rows")?
+            .map(|n| u32::try_from(n).map_err(|_| usage("--rows is at most 4294967295")))
+            .transpose()?,
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
         regime: regime.to_owned(),
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
@@ -288,12 +290,29 @@ fn make_policy(args: &Args, buckets: &[Bucket]) -> Box<dyn PolicyPort> {
     }
 }
 
+/// The request's `inference_env_path` names `inference-env.json` (a request error, as in the Python host).
+fn check_environment_name(path: &str) -> Result<(), Fail> {
+    if std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        == Some(events::FINGERPRINT_FILE)
+    {
+        Ok(())
+    } else {
+        Err(Fail::Request(format!(
+            "the inference_env_path names {}",
+            events::FINGERPRINT_FILE
+        )))
+    }
+}
+
 /// One attempt over a request: the stdout lines of the finished wave.
 ///
 /// # Errors
 /// [`Fail`]: nothing is committed.
 pub fn play(request: &WaveRequest, args: &Args) -> Result<Vec<String>, Fail> {
     let damage = damage_aware_config(request, args)?;
+    check_environment_name(&request.inference_env_path)?;
     let buckets = buckets_with(args.rows);
     let mut policy = make_policy(args, &buckets);
     write_environment(
@@ -332,8 +351,8 @@ pub fn play(request: &WaveRequest, args: &Args) -> Result<Vec<String>, Fail> {
     let mut host = setup
         .build_with(damage_text.as_deref())
         .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?;
-    let played =
-        driver::play(&mut host, policy.as_mut()).map_err(|e| Fail::Failure(e.to_string()))?;
+    let played = driver::play(&mut host, policy.as_mut(), request.sampling.temperature_ppm)
+        .map_err(|e| Fail::Failure(e.to_string()))?;
     let records = checked_records(request, played.records)?;
     let (stats, stages) = split_stats(
         host.stats(),
@@ -505,6 +524,21 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("--policy")
+        );
+    }
+
+    #[test]
+    fn rows_beyond_32_bits_are_refused_and_a_bad_environment_name_is_a_request_error() {
+        let refused = parse_args(&argv(&["--rows", "4294967296"])).unwrap_err();
+        assert_eq!(refused.code(), EXIT_REQUEST);
+        assert!(refused.to_string().contains("--rows"));
+        let ok = parse_args(&argv(&["--rows", "4294967295"])).unwrap();
+        assert_eq!(ok.rows, Some(u32::MAX));
+        assert!(check_environment_name("/x/inference-env.json").is_ok());
+        let e = check_environment_name("/x/env.json").unwrap_err();
+        assert_eq!(
+            (e.code(), e.to_string().contains("inference-env.json")),
+            (EXIT_REQUEST, true)
         );
     }
 

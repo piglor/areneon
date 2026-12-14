@@ -16,6 +16,8 @@ use serde_json::Value;
 use super::request::WaveRequest;
 
 pub const FINGERPRINT_FILE: &str = "inference-env.json";
+const MAX_STATS: usize = 64;
+const EXTRA_STATS: usize = 2; // policy_rows and replays
 const STAGE_KEYS: [&str; 4] = ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"];
 
 /// A record, stat or environment the worker cannot write; the message states the rule.
@@ -137,7 +139,29 @@ pub fn split_stats(
         .iter()
         .map(|k| Ok(((*k).to_owned(), int(by_name.get(k).copied().unwrap_or(0))?)))
         .collect::<Result<Vec<_>, ContractError>>()?;
+    check_counters(&counters)?;
     Ok((Json::Obj(counters), Json::Obj(stages)))
+}
+
+/// The counters as the Python host holds them: at most 64 (the host's, plus the two the loop adds), each a lowercase
+/// name (`[a-z][a-z0-9_]*`) with a whole number.
+///
+/// # Errors
+/// More counters than that, a name outside the pattern or a value that is not a non-negative integer.
+pub fn check_counters(counters: &[(String, Json)]) -> Result<(), ContractError> {
+    let named = |name: &str| {
+        let mut chars = name.chars();
+        chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    if counters.len() > MAX_STATS - EXTRA_STATS
+        || !counters
+            .iter()
+            .all(|(k, v)| named(k) && matches!(v, Json::Int(n) if *n >= 0))
+    {
+        return contract("the host's stats are whole numbers under lowercase names, at most 64");
+    }
+    Ok(())
 }
 
 /// What a finished attempt reports besides its records.
@@ -314,6 +338,25 @@ mod tests {
             ..Stats::default()
         };
         assert!(split_stats(&too_big, 0, 0, 0).is_err());
+    }
+
+    #[test]
+    fn counters_are_held_to_the_python_hosts_rules() {
+        let ok = vec![("games_started".to_owned(), Json::Int(1))];
+        assert!(check_counters(&ok).is_ok());
+        for bad in [
+            vec![("Games".to_owned(), Json::Int(1))],
+            vec![("1x".to_owned(), Json::Int(1))],
+            vec![(String::new(), Json::Int(1))],
+            vec![("x-y".to_owned(), Json::Int(1))],
+            vec![("x".to_owned(), Json::Int(-1))],
+            vec![("x".to_owned(), Json::str("1"))],
+        ] {
+            assert!(check_counters(&bad).is_err());
+        }
+        let many: Vec<(String, Json)> = (0..63).map(|i| (format!("c{i}"), Json::Int(0))).collect();
+        assert!(check_counters(&many).is_err());
+        assert!(check_counters(&many[..62]).is_ok());
     }
 
     #[test]

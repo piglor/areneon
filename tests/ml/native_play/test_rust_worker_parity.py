@@ -41,8 +41,6 @@ pytestmark = pytest.mark.skipif(
     not HAVE, reason="needs the extension, the engine data and the worker"
 )
 
-ROWS = 1
-
 
 def request(env: Path, games: int, seats: tuple[int, int] = (0, 0)) -> dict[str, Any]:
     assert TEAMS is not None
@@ -85,13 +83,13 @@ def fake_probabilities(row: Any) -> list[float]:
 
 
 def python_events(
-    document: dict[str, Any], encoder_text: str, args: argparse.Namespace
+    document: dict[str, Any], encoder_text: str, args: argparse.Namespace, rows: int | None
 ) -> list[Any]:
     """The Python host's events with the fake policy in place of the forwards."""
     nets, game = wh.load_networks(args)
     encoder = nets["battle"].config.encoder
     assert encoder.as_dict() == json.loads(encoder_text)
-    buckets = make_buckets(rows=ROWS)
+    buckets = make_buckets(rows=rows)
     req = wh.parse_request(json.dumps(document))
     context = wh.PortContext(
         dex=Path(args.dex),
@@ -147,7 +145,7 @@ def _f32(values: list[float]) -> Any:
 
 
 def worker_events(
-    tmp_path: Path, document: dict[str, Any], encoder_text: str
+    tmp_path: Path, document: dict[str, Any], encoder_text: str, rows: int | None = 1
 ) -> tuple[int, list[Any], str]:
     assert DATA is not None
     assert WORKER is not None
@@ -160,7 +158,7 @@ def worker_events(
             "--root", str(REPO),
             "--encoder-config", str(config),
             "--policy", "fake",
-            "--rows", str(ROWS),
+            *(["--rows", str(rows)] if rows is not None else []),
         ],
         input=json.dumps(document) + "\n",
         capture_output=True,
@@ -177,7 +175,6 @@ def setup_args() -> tuple[argparse.Namespace, str]:
         [
             "--dex", f"{DATA}/format/{FORMAT}.json",
             "--seeded-config", str(REPO / "fixtures" / "native-loop" / "wave-host-tiny.json"),
-            "--rows", str(ROWS),
             "--device", "cpu",
         ]
     )  # fmt: skip
@@ -185,18 +182,19 @@ def setup_args() -> tuple[argparse.Namespace, str]:
     return args, json.dumps(nets["battle"].config.encoder.as_dict(), sort_keys=True)
 
 
+@pytest.mark.parametrize("rows", [1, None])
 @pytest.mark.parametrize(("games", "seats"), [(4, (0, 0)), (3, (0, 2)), (1, (0, 1))])
 def test_the_rust_worker_equals_the_python_host_on_the_fake_policy(
-    tmp_path: Path, games: int, seats: tuple[int, int]
+    tmp_path: Path, games: int, seats: tuple[int, int], rows: int | None
 ) -> None:
     args, encoder_text = setup_args()
     (tmp_path / "py").mkdir()
     (tmp_path / "rs").mkdir()
     py = python_events(
-        request(tmp_path / "py" / "inference-env.json", games, seats), encoder_text, args
+        request(tmp_path / "py" / "inference-env.json", games, seats), encoder_text, args, rows
     )
     code, rs, err = worker_events(
-        tmp_path, request(tmp_path / "rs" / "inference-env.json", games, seats), encoder_text
+        tmp_path, request(tmp_path / "rs" / "inference-env.json", games, seats), encoder_text, rows
     )
     assert code == 0, err
     assert [e for e in rs if e["kind"] == "record"] == [e for e in py if e["kind"] == "record"]
@@ -206,6 +204,14 @@ def test_the_rust_worker_equals_the_python_host_on_the_fake_policy(
     assert rs[-1]["stats"]["policy_rows"] > 0
     assert set(rs[-1]["stages"]) == set(py[-1]["stages"])
     assert (tmp_path / "rs" / "inference-env.json").is_file()
+
+
+def test_a_bad_environment_file_name_exits_two(tmp_path: Path) -> None:
+    _, encoder_text = setup_args()
+    code, events, err = worker_events(tmp_path, request(tmp_path / "env.json", 2), encoder_text)
+    assert code == 2
+    assert events == []
+    assert "inference-env.json" in err
 
 
 def test_a_bad_request_exits_two_and_writes_nothing(tmp_path: Path) -> None:

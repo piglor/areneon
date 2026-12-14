@@ -28,6 +28,9 @@ impl std::error::Error for PortError {}
 /// The parked rows of one half-wave, as the host describes them, with the half-wave's row buffers.
 pub struct Batch<'a> {
     pub half: usize,
+    /// The request's sampling temperature in parts per million (1 to 1,000,000): the policy tempers its softmax with it
+    /// (the fake policy ignores it).
+    pub temperature_ppm: u32,
     /// In answer-buffer order: row after row, each row's candidates contiguous from its `offset`.
     pub rows: &'a [RowInfo],
     /// The encoder's buffers of the half-wave (fixed for the host's life); the rows' places index them.

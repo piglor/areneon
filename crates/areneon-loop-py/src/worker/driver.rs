@@ -119,6 +119,7 @@ fn answer<E: Engine>(
     host: &mut Host<E>,
     policy: &mut dyn PolicyPort,
     half: usize,
+    temperature_ppm: u32,
     waited: &Waited,
     policy_ns: &mut u64,
 ) -> Result<u64, AttemptFailed> {
@@ -132,6 +133,7 @@ fn answer<E: Engine>(
     };
     let batch = Batch {
         half,
+        temperature_ppm,
         rows: &rows,
         tensors: &tensors,
     };
@@ -158,13 +160,14 @@ fn retired_from_the_start(error: &HostError) -> bool {
     )
 }
 
-/// Play the host's whole plan, answering every parked row through `policy`.
+/// Play the host's whole plan, answering every parked row through `policy` (which tempers with `temperature_ppm`).
 ///
 /// # Errors
 /// [`AttemptFailed`]: the attempt is over and nothing is committed.
 pub fn play<E: Engine>(
     host: &mut Host<E>,
     policy: &mut dyn PolicyPort,
+    temperature_ppm: u32,
 ) -> Result<Played, AttemptFailed> {
     let mut retired = [false; HALVES];
     let mut records = Vec::new();
@@ -190,7 +193,7 @@ pub fn play<E: Engine>(
             retired[half] = !host.advance(half).map_err(failed("advance"))?;
             continue;
         }
-        rows += answer(host, policy, half, &waited, &mut policy_ns)?;
+        rows += answer(host, policy, half, temperature_ppm, &waited, &mut policy_ns)?;
         host.apply(half).map_err(failed("apply"))?;
     }
     records.extend(host.take_records());
@@ -256,7 +259,7 @@ mod tests {
         let mut runs = Vec::new();
         for _ in 0..2 {
             let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
-            let played = play(&mut host(6, 4), &mut policy).unwrap();
+            let played = play(&mut host(6, 4), &mut policy, 1_000_000).unwrap();
             assert_eq!(played.records.len(), 6);
             assert!(played.rows > 0);
             assert!(policy.replays() > 0);
@@ -268,7 +271,7 @@ mod tests {
     #[test]
     fn a_single_slot_leaves_the_second_half_wave_retired_from_the_start() {
         let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
-        let played = play(&mut host(2, 1), &mut policy).unwrap();
+        let played = play(&mut host(2, 1), &mut policy, 1_000_000).unwrap();
         assert_eq!(played.records.len(), 2);
     }
 
@@ -287,7 +290,7 @@ mod tests {
     }
 
     fn refusal(play_with: fn(&Batch<'_>, &mut [f32]) -> Result<(), PortError>) -> AttemptFailed {
-        match play(&mut host(2, 2), &mut Scripted(play_with)) {
+        match play(&mut host(2, 2), &mut Scripted(play_with), 500_000) {
             Err(e) => e,
             Ok(_) => panic!("the attempt should fail"),
         }
