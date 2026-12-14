@@ -17,6 +17,7 @@ from areneon_ml.model.network import ROLES
 
 from tests.ml.learner.support import networks, tiny_config
 from tests.ml.learner.test_micro_batch import CASES, CPU, MICRO, run
+from tests.ml.learner.test_trainer import trajs
 
 BIG = 1 << 40
 
@@ -79,3 +80,28 @@ def test_the_store_is_read_exactly_when_the_decisions_fit(
     monkeypatch.setattr(ResidentQueries, "gather", spy)
     run(CASES["plain"](), None, tmp_path, budget)
     assert bool(calls) is used
+
+
+def test_one_budget_covers_every_store_of_the_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["plain"]()
+    work = trajs(case.config)
+    sizes = {
+        role: ResidentQueries.estimate([s.query for t in work if t.role == role for s in t.steps])
+        for role in ROLES
+    }
+    built: list[int] = []
+    original = ResidentQueries.__init__
+
+    def record(self: ResidentQueries, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        built.append(self.nbytes)  # only a store that was built
+
+    monkeypatch.setattr(ResidentQueries, "__init__", record)
+    # each role fits alone; both together do not: the second to be built is refused
+    run(case, None, tmp_path, sum(sizes.values()) - 1)
+    assert len(built) == 1
+    built.clear()
+    run(case, None, tmp_path, sum(sizes.values()))
+    assert sorted(built) == sorted(sizes.values())

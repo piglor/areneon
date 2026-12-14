@@ -7,6 +7,7 @@ so a batch of one has no padding and the same tensors as the query itself.
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -47,6 +48,20 @@ class Batch:
         return int(self.token_mask.shape[0])
 
 
+def check_layout(queries: Sequence[EncodedQuery]) -> None:
+    """Refuse queries that cannot share a batch: one kind, one candidate feature layout (numbers
+    and threat rows all present or all absent) and one candidate token width."""
+    kinds = {q.kind for q in queries}
+    if len(kinds) != 1:
+        raise ValueError(f"a batch holds one kind of query, not {sorted(kinds)}")
+    if len({q.cand_num is not None for q in queries}) != 1:
+        raise ValueError("a batch holds queries of one candidate feature layout")
+    if len({q.thr_idx is not None for q in queries}) != 1:
+        raise ValueError("a batch holds queries of one candidate feature layout")
+    if len({q.cand_tok.shape[2] for q in queries}) != 1:
+        raise ValueError("a batch holds queries of one candidate token layout")
+
+
 def collate(
     queries: Sequence[EncodedQuery],
     token_rows: int | None = None,
@@ -60,9 +75,7 @@ def collate(
     """
     if not queries:
         raise ValueError("a batch needs at least one query")
-    kinds = {q.kind for q in queries}
-    if len(kinds) != 1:
-        raise ValueError(f"a batch holds one kind of query, not {sorted(kinds)}")
+    check_layout(queries)
     rows = max(q.mon_cat.shape[0] for q in queries)
     count = max(q.pending.shape[0] for q in queries)
     if token_rows is not None:
@@ -91,15 +104,8 @@ def collate(
         token_mask[b, : q.mon_cat.shape[0]] = True
         own_mask[b, : q.n_own] = True
         cand_mask[b, : q.pending.shape[0]] = True
-    with_numbers = {q.cand_num is not None for q in queries}
-    if len(with_numbers) != 1:
-        raise ValueError("a batch holds queries of one candidate feature layout")
     with_rows = {q.thr_idx is not None for q in queries}
-    if len(with_rows) != 1:
-        raise ValueError("a batch holds queries of one candidate feature layout")
     tok_width = queries[0].cand_tok.shape[2]
-    if {q.cand_tok.shape[2] for q in queries} != {tok_width}:
-        raise ValueError("a batch holds queries of one candidate token layout")
     first = queries[0].cand_num
     numbers = stack("cand_num", (count, slots, first.shape[2]), 0.0) if first is not None else None
     return Batch(
@@ -154,6 +160,10 @@ _FILL = {"cand_tok": -1, "team_tok": -1, "thr_idx": -1, "foe_idx": -1}
 BUILD_CHUNK = 256
 
 
+class ResidentBudgetError(ValueError):
+    """A resident store would be larger than the budget it was given (nothing was allocated)."""
+
+
 class ResidentQueries:
     """A set of queries padded once to its widest query and held on one device (#1689).
 
@@ -164,9 +174,21 @@ class ResidentQueries:
     It replaces the per-minibatch Python stacking and the host-to-device copy of a minibatch.
     """
 
-    def __init__(self, queries: Sequence[EncodedQuery], device: torch.device) -> None:
+    def __init__(
+        self,
+        queries: Sequence[EncodedQuery],
+        device: torch.device,
+        max_bytes: int | None = None,
+    ) -> None:
         if not queries:
             raise ValueError("a resident store needs at least one query")
+        # The checks of every batch, over the whole set (the chunks below see only their own),
+        # and the size, before the first allocation.
+        check_layout(queries)
+        if max_bytes is not None and (size := self.estimate(queries)) > max_bytes:
+            raise ResidentBudgetError(
+                f"a resident store of {size} bytes does not fit the budget of {max_bytes}"
+            )
         self.device = device
         self._widths = {
             "rows": torch.tensor([q.mon_cat.shape[0] for q in queries]),
@@ -200,6 +222,26 @@ class ResidentQueries:
                     *(slice(0, n) for n in part.shape[1:]),
                 )
                 self._fields[field.name][corner] = part.to(device)
+
+    @staticmethod
+    def estimate(queries: Sequence[EncodedQuery]) -> int:
+        """The bytes the store of ``queries`` holds, from their widths alone (no allocation)."""
+        first = queries[0]
+        wide = {
+            "rows": max(q.mon_cat.shape[0] for q in queries),
+            "candidates": max(q.pending.shape[0] for q in queries),
+        }
+        if first.thr_idx is not None:
+            wide["threats"] = max(_count(q.thr_idx) for q in queries)
+            wide["foes"] = max(_count(q.foe_idx) for q in queries)
+        total = len(queries) * (2 * wide["rows"] + wide["candidates"])  # the bool masks
+        for name, tensor in first.tensors().items():
+            shape = list(tensor.shape)
+            for width, names in _GROUPS.items():
+                if name in names:
+                    shape[0] = wide[width]
+            total += len(queries) * math.prod(shape) * tensor.element_size()
+        return total
 
     def _full_shape(self, name: str, part: torch.Tensor) -> tuple[int, ...]:
         """The shape of a field after its first dimension, at the widest query of the set."""

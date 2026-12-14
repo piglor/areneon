@@ -10,7 +10,7 @@ import random
 import pytest
 import torch
 from areneon_ml.model import batch
-from areneon_ml.model.batch import ResidentQueries, collate
+from areneon_ml.model.batch import ResidentBudgetError, ResidentQueries, collate
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_trainer import trajs
@@ -97,3 +97,71 @@ def test_the_store_says_how_many_bytes_it_holds() -> None:
         if isinstance(getattr(whole, f.name), torch.Tensor)
     )
     assert store.nbytes == expected
+
+
+def test_the_estimate_is_the_size_of_the_store_it_builds() -> None:
+    for found in (queries("battle"), queries("preview"), with_rows(queries("battle"))):
+        assert ResidentQueries.estimate(found) == ResidentQueries(found, CPU).nbytes
+
+
+def test_a_store_over_its_budget_is_refused_before_anything_is_allocated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = queries("battle")
+    size = ResidentQueries.estimate(found)
+
+    def allocated(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the store allocated before the budget check")
+
+    monkeypatch.setattr(batch.torch, "full", allocated)
+    with pytest.raises(ResidentBudgetError, match="does not fit the budget"):
+        ResidentQueries(found, CPU, max_bytes=size - 1)
+    monkeypatch.undo()
+    assert ResidentQueries(found, CPU, max_bytes=size).nbytes == size
+
+
+def mixed(first: list, later: list) -> list:
+    return [*first[:3], *later[:3]]
+
+
+@pytest.mark.parametrize("how", ["kind", "numbers", "rows", "token layout"])
+def test_a_set_that_is_mixed_across_chunk_boundaries_is_refused_as_collate_refuses(
+    how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(batch, "BUILD_CHUNK", 3)  # the first chunk alone is uniform
+    found = queries("battle")
+    odd = {
+        "kind": queries("preview"),
+        "numbers": [dataclasses.replace(q, cand_num=torch.zeros(1, 1, 1)) for q in found],
+        "rows": with_rows(found),
+        "token layout": [
+            dataclasses.replace(
+                q, cand_tok=torch.zeros(*q.cand_tok.shape[:2], 5, dtype=torch.int64)
+            )
+            for q in found
+        ],
+    }[how]
+    # ``cand_num`` is None throughout the plain queries, so `numbers` mixes absent with present
+    both = mixed(found, odd)
+    with pytest.raises(ValueError, match="a batch holds") as built:
+        ResidentQueries(both, CPU)
+    with pytest.raises(ValueError, match="a batch holds") as collated:
+        collate(both)
+    assert str(built.value) == str(collated.value)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_on_cuda_the_gathered_batch_is_the_collated_batch_copied() -> None:
+    device = torch.device("cuda")
+    found = with_rows(queries("battle"))
+    store = ResidentQueries(found, device)
+    rng = random.Random(3)
+    for size in (1, 4, len(found)):
+        index = rng.sample(range(len(found)), size)
+        got = store.gather(index)
+        want = collate([found[i] for i in index])
+        for field in dataclasses.fields(got):
+            x, y = getattr(got, field.name), getattr(want, field.name)
+            if isinstance(x, torch.Tensor):
+                assert x.device.type == "cuda"
+                assert torch.equal(x.cpu(), y), field.name

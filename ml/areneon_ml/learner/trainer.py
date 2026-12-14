@@ -47,7 +47,7 @@ from areneon_ml.learner.ppo import (
     uniform_kl,
 )
 from areneon_ml.learner.shaping import phi, shaped
-from areneon_ml.model.batch import Batch, ResidentQueries, collate
+from areneon_ml.model.batch import Batch, ResidentBudgetError, ResidentQueries, collate
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_trunk_of, tie_trunk
 
 
@@ -308,6 +308,7 @@ class Learner:
         #: batches (and every gradient, checkpoint and report) are the bytes of the default path.
         #: ``None`` (or a role that does not fit) keeps ``collate`` and the host-to-device copy.
         self.resident_bytes = resident_bytes
+        self._resident_used = 0  # bytes of the stores of the update in progress
         #: Operational (``--learner-micro-batch``, not a config field): a minibatch is run through
         #: the network in chunks of at most this many decisions, each backpropagated at once and
         #: scaled by its share (gradient accumulation), so the activations of one optimiser step
@@ -505,6 +506,7 @@ class Learner:
         if (teacher is None) != (self.config.ppo.imitation is None):
             raise LearnerError("teacher steps are given exactly when the config has ppo.imitation")
         roles = {}
+        self._resident_used = 0
         schedule = self.config.ppo.schedule
         if schedule is not None:
             # ADR-010 erratum A1: the rate is a function of the config and the update index (the
@@ -565,8 +567,16 @@ class Learner:
         """The decisions held on the device, or ``None`` when the budget is off or too small."""
         if self.resident_bytes is None or not steps:
             return None
-        store = ResidentQueries([s.query for s in steps], self.device)
-        return store if store.nbytes <= self.resident_bytes else None
+        # One budget for every store alive in this update (a table keeps its role's until the
+        # update ends), checked from the widths before anything is allocated.
+        try:
+            store = ResidentQueries(
+                [s.query for s in steps], self.device, self.resident_bytes - self._resident_used
+            )
+        except ResidentBudgetError:
+            return None
+        self._resident_used += store.nbytes
+        return store
 
     def _batch(
         self,
