@@ -365,16 +365,18 @@ fn encode_seat(
         return Err(EncodeError::Request("a policy seat has no rows to fill").into());
     };
     let channel = channel?;
-    if !channel
+    // The channel is the tail the reader has not taken (`build_rows` asked from `fed`): it ends in the seat's request, or
+    // is empty and the reader's last line is that request.
+    let ends_in_request = channel
         .lines
         .last()
-        .is_some_and(|l| l.starts_with("|request|"))
-    {
+        .map_or_else(|| reader.ends_in_request(), |l| l.starts_with("|request|"));
+    if !ends_in_request {
         return Err(
             EncodeError::Reader("the channel does not end in the seat's request".into()).into(),
         );
     }
-    reader.sync(&channel.lines)?;
+    reader.sync_tail(reader.fed(), &channel.lines)?;
     let kind = reader.kind()?;
     let want = match request.role {
         Role::Preview => "preview",
@@ -803,10 +805,14 @@ impl<E: Engine> Half<E> {
                 let bucket = bucket_for(&cfg.buckets, n).expect("checked when parked");
                 // A parked seat's channel ends in its request: nothing moves until it is answered. The engine is
                 // asked here, in row order; what it said is judged with the row.
-                let reader = game.seats[seat.index()].is_some();
+                // Only the lines the seat's reader has not taken: each line of a channel is read once, not once per
+                // decision (the reader's cursor is the start).
+                let fed = game.seats[seat.index()].as_ref().map(SeatRows::fed);
                 channels.push(
-                    (encoder.is_some() && self.arena.is_some() && reader)
-                        .then(|| self.engine.channel(slot, seat)),
+                    (encoder.is_some() && self.arena.is_some())
+                        .then_some(fed)
+                        .flatten()
+                        .map(|fed| self.engine.channel_from(slot, seat, fed)),
                 );
                 self.rows.push(RowMeta {
                     slot,

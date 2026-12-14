@@ -85,6 +85,15 @@ impl Engine for PortEngine {
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
         self.live()?.channel(slot, seat)
     }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Channel, EngineError> {
+        self.live()?.channel_from(slot, seat, start)
+    }
 }
 
 /// Why a host could not be set up. Messages state the rule, never a path or a team.

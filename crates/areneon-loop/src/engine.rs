@@ -111,4 +111,22 @@ pub trait Engine: Send + 'static {
     /// # Errors
     /// The slot holds no game.
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError>;
+
+    /// The seat's stream from line `start` on: `channel(slot, seat)` without its first `start` lines (empty past the
+    /// end), so a reader that has taken `start` lines reads each line once. The request hashes are as `channel` gives
+    /// them. The default cuts the whole stream; an engine that can read a tail overrides it.
+    ///
+    /// # Errors
+    /// The slot holds no game.
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Channel, EngineError> {
+        let mut channel = self.channel(slot, seat)?;
+        let cut = start.min(channel.lines.len());
+        channel.lines.drain(..cut);
+        Ok(channel)
+    }
 }

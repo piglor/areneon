@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use areneon_loop::encode::{EncodeError, RowEncoder};
 use areneon_loop::engine::{
@@ -657,4 +658,86 @@ fn the_rows_and_records_are_the_same_on_one_worker_and_on_many() {
             );
         }
     }
+}
+
+/// Counts the lines the loop reads for the decisions' rows: the lines `channel_from` returns, and the calls that
+/// read a whole channel (`channel`, which a game's end uses once per seat).
+struct Reading {
+    inner: Script,
+    tail_lines: Arc<AtomicUsize>,
+    whole_reads: Arc<AtomicUsize>,
+}
+
+impl Engine for Reading {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.inner.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.inner.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        self.inner.requests(which)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.inner.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.inner.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.whole_reads.fetch_add(1, Ordering::Relaxed);
+        self.inner.channel(slot, seat)
+    }
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Channel, EngineError> {
+        let channel = self.inner.channel_from(slot, seat, start)?;
+        self.tail_lines
+            .fetch_add(channel.lines.len(), Ordering::Relaxed);
+        Ok(channel)
+    }
+}
+
+#[test]
+fn each_line_of_a_channel_is_read_once_for_the_rows_and_the_digests_do_not_move() {
+    let games = Arc::new(recorded(3));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let wants: Vec<[Vec<String>; 2]> = games
+        .iter()
+        .map(|game| [expected(game, Player::P1), expected(game, Player::P2)])
+        .collect();
+    let tail_lines = Arc::new(AtomicUsize::new(0));
+    let whole_reads = Arc::new(AtomicUsize::new(0));
+    let (made, tail, whole) = (games.clone(), tail_lines.clone(), whole_reads.clone());
+    let mut h = Host::new(pool(), &cfg, (0..3).map(entry).collect(), 3, move |n| {
+        Reading {
+            inner: Script::new(&made, n),
+            tail_lines: tail.clone(),
+            whole_reads: whole.clone(),
+        }
+    })
+    .unwrap();
+    let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    for (record, wanted) in records.iter().zip(&wants) {
+        for seat in Player::BOTH {
+            assert_eq!(&recorded_digests(record, seat), &wanted[seat.index()]);
+        }
+    }
+    // The rows read, per seat, the lines up to its last decision request once; the game's end reads each seat's channel whole.
+    let up_to_last_request: usize = games
+        .iter()
+        .flat_map(|g| g.lines.iter())
+        .map(|lines| {
+            lines
+                .iter()
+                .rposition(|l| decision_kind(l).is_some())
+                .unwrap()
+                + 1
+        })
+        .sum();
+    assert_eq!(tail_lines.load(Ordering::Relaxed), up_to_last_request);
+    assert_eq!(whole_reads.load(Ordering::Relaxed), 2 * games.len());
 }
