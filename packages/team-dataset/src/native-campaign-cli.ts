@@ -1,6 +1,6 @@
 // The commands of the native campaign (`scripts/native-campaign.ts`; docs/architecture/native-battle.md):
 //
-//   shard  --fork-commit SHA --shard K/S --battles N --out SHARD.jsonl [--max-turns 100] [--pool fixtures|dataset:DIR] (--dataset DIR is dataset:DIR) [--native-python PY --native-data DIR --native-module DIR]
+//   shard  --fork-commit SHA --shard K/S --battles N [--from F] --out SHARD.jsonl [--max-turns 100] [--pool fixtures|dataset:DIR] (--dataset DIR is dataset:DIR) [--native-python PY --native-data DIR --native-module DIR]
 //          battles K, K+S, ... below N of the fresh corpus: each recorded on the unmodified pinned engine, replayed on the native backend
 //          natural-seed and forced-draw, compared at every step; one compact line per battle, each naming the corpus it was drawn from
 //          (fork commit, pool, format, turn cap). Resumable: lines already in --out are kept if they are of this corpus and shard
@@ -33,6 +33,8 @@ const FORMAT = "gen9championsvgc2026regmc";
 const OPTIONS = {
   "fork-commit": { type: "string" },
   shard: { type: "string" },
+  // The first battle a shard plays (default 0): a corpus extended past an earlier campaign's `--battles` plays only the added battles; the ledger takes every line.
+  from: { type: "string", default: "0" },
   shards: { type: "string" },
   battles: { type: "string" },
   out: { type: "string" },
@@ -133,17 +135,20 @@ export interface ShardPorts {
 }
 
 /** Compare battles `k, k + s, ...` below `battles`, appending a line per battle to `out`; battles already there are kept, if they are this corpus's and this shard's. */
-export async function runShard(ports: ShardPorts, shard: [number, number], battles: number, out: string): Promise<number> {
+export async function runShard(ports: ShardPorts, shard: [number, number], battles: number, out: string, from = 0): Promise<number> {
   const [k, s] = shard;
+  if (!Number.isSafeInteger(from) || from < 0 || from > battles) throw new CampaignError(`the first battle ${from} is not an integer from 0 to the ${battles} battles`);
   const mine = jcs(ports.source as unknown as Json);
   const done = new Set<number>();
   for (const b of readShard(out, true)) {
     if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format or turn cap differ): not resumed`);
     if (b.index % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
+    if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
     done.add(b.index);
   }
   let written = 0;
-  for (let index = k; index < battles; index += s) {
+  // The first index of this shard at or after `from`: an extension of a corpus plays only the battles it adds, and the ledger (`campaignLedger`) takes the old and the new lines together.
+  for (let index = k + Math.max(0, Math.ceil((from - k) / s)) * s; index < battles; index += s) {
     if (done.has(index)) continue;
     let recorded: Awaited<ReturnType<ShardPorts["record"]>>;
     try {
@@ -283,7 +288,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
-      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out);
+      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out, count("from", values.from, 0));
       return { written };
     } finally {
       natural.close();
