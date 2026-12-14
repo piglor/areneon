@@ -86,13 +86,7 @@ function assertClosed(value: unknown, schema: Schema, at: string): void {
     }
   } else if (items) {
     if (!Array.isArray(value)) throw new ObservationError(`${at} must be an array`);
-    // The channel's lines (strings): checked in a loop, the path of an item built only if it fails (this runs for every line of every observation).
-    const leaf = items.type === undefined || items.$ref !== undefined || items.properties || items.items ? undefined : LEAF[items.type];
-    if (leaf) {
-      for (let i = 0; i < value.length; i++) if (!leaf(value[i])) throw new ObservationError(`${at}/${i} must be a ${items.type}`);
-    } else {
-      value.forEach((item, i) => assertClosed(item, items, `${at}/${i}`));
-    }
+    value.forEach((item, i) => assertClosed(item, items, `${at}/${i}`));
   }
 }
 
