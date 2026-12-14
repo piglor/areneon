@@ -38,13 +38,13 @@ describe("run --arm mc, the sweep alone", () => {
     expect(order(run.out)).toEqual(["mc-t1-r1", "mc-t2-r1", "mc-t1-r2", "mc-t2-r2"]);
     const two = record(out, "mc-t2-r1");
     expect(two.report.arm.id).toBe("native-wave");
-    expect(two.report.arm.parameters).toEqual([{ name: "native_threads", value: 2 }]);
+    expect(two.report.arm.parameters).toEqual([{ name: "children", value: 0 }, { name: "native_threads", value: 2 }]);
     expect(two.report.counts).toMatchObject({ decisions: 50, games: 5 });
     expect(two.report.plan).toMatchObject({ pool_id: "train-v1", pool_hash: "7".repeat(64) });
     expect(two.cpu.by_role.some((role) => role.role === "wave_host")).toBe(true);
     expect(JSON.parse(readFileSync(join(out, ".wave-reports", "mc-t2-r1.json.env"), "utf8"))).toEqual({ rayon: "2", native: "2" });
-    expect(run.out).toContain("native-wave native_threads=1");
-    expect(run.out).toContain("native-wave native_threads=2");
+    expect(run.out).toContain("native-wave children=0,native_threads=1");
+    expect(run.out).toContain("native-wave children=0,native_threads=2");
   });
 
   it("sweeps 1 to 8 by default and removes the wave reports it asked for unless told to keep them", async () => {
@@ -79,7 +79,7 @@ describe("run --arm mc, the sweep alone", () => {
     const run = await cli(argv(out, ["--profile", "--native-threads", "1", ...wave()]));
     expect(run.code).toBe(0);
     expect(run.out).toContain("# Phase split per decision");
-    expect(run.out).toContain("| native-wave native_threads=1 | 1 |");
+    expect(run.out).toContain("| native-wave children=0,native_threads=1 | 1 |");
     expect(run.out).toContain("**NON-IDLE**");
     expect(record(out, "mc-t1-r1").conditions.mode).toBe("non-idle");
     const idle = await cli(argv(join(tempDir(), "out"), ["--profile", "--mode", "idle", "--native-threads", "1", ...wave()]));
@@ -131,7 +131,7 @@ describe("run --arm mc, with the Showdown baseline", () => {
     expect(record(out, "mc-t1-r1").report.plan).toMatchObject({ pool_id: "train-v1", pool_hash: "7".repeat(64) });
     expect(existsSync(join(out, "mc-gp4-r1", "arm"))).toBe(false);
     expect(run.out).toContain("showdown game_processes=4,generation=1,policy_workers=1");
-    expect(run.out).toContain("native-wave native_threads=2");
+    expect(run.out).toContain("native-wave children=0,native_threads=2");
   });
 
   it("takes the baseline's game processes from the command line and needs the Showdown arm's inputs", async () => {
@@ -156,8 +156,8 @@ describe("profile", () => {
     expect(make.code).toBe(0);
     const run = await cli(["profile", out]);
     expect(run.code).toBe(0);
-    expect(run.out).toContain("| native-wave native_threads=1 | 1 |");
-    expect(run.out).toContain("| native-wave native_threads=2 | 1 |");
+    expect(run.out).toContain("| native-wave children=0,native_threads=1 | 1 |");
+    expect(run.out).toContain("| native-wave children=0,native_threads=2 | 1 |");
     expect(run.out).toContain("## Host CPU by role (microseconds per decision)");
     expect(run.out).toContain("wave_host");
     const one = await cli(["profile", join(out, "mc-t1-r1")]);

@@ -11,6 +11,16 @@ export const NATIVE_WAVE_ARM = "native-wave";
 /** The placeholders of the wave command's arguments: the engine's thread count and the path the command writes its ArmReport to. */
 export const THREADS_PLACEHOLDER = "{threads}";
 export const REPORT_PLACEHOLDER = "{report}";
+/** The run's id (one per repeat of a thread point): a work or summary location with it in its path is the run's own, so no run overwrites another's files. */
+export const RUN_PLACEHOLDER = "{run}";
+
+/** The harness and the command's report disagree, or the options are unusable: the run is void, never repaired by choosing one side silently. */
+export class McArmError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "McArmError";
+  }
+}
 
 export interface McArmOptions {
   /** The wave launcher and its arguments, with `{threads}` and `{report}` where they go. */
@@ -20,6 +30,8 @@ export interface McArmOptions {
   /** The engine's thread count of this run (the sweep runs 1 to 8). */
   threads: number;
   reportPath: string;
+  /** The run's id, for `{run}` in the arguments; a command that uses `{run}` needs it. */
+  runId?: string;
   poolId: string;
   poolHash: string | null;
   gpu: boolean;
@@ -47,7 +59,8 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
     plan: { pool_id: options.poolId, pool_hash: options.poolHash, plan_hash: null, config_hash: null },
     gpu_used: options.gpu,
   };
-  const values = { [THREADS_PLACEHOLDER]: String(options.threads), [REPORT_PLACEHOLDER]: options.reportPath };
+  if (options.runId === undefined && options.args.some((arg) => arg.includes(RUN_PLACEHOLDER))) throw new McArmError(`the arguments use ${RUN_PLACEHOLDER} but the run has no id`);
+  const values: Record<string, string> = { [THREADS_PLACEHOLDER]: String(options.threads), [REPORT_PLACEHOLDER]: options.reportPath, ...(options.runId === undefined ? {} : { [RUN_PLACEHOLDER]: options.runId }) };
   const own = commandArm({
     command: options.command,
     args: options.args.map((arg) => substitute(arg, values)),
@@ -60,7 +73,12 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
   return { ...own, description, collect: async (context) => {
       const report = await own.collect(context);
       // the arm and the pool are the harness's, so the sweep and the baseline are told apart and compared on the pool they were given; the plan and config hashes are the command's
-      return { ...report, arm: description.arm, plan: { ...report.plan, pool_id: description.plan.pool_id, pool_hash: description.plan.pool_hash } };
+      // the command's own parameters (its shadow counts) stay beside the harness's `native_threads`; a name in both is a conflict, and the contract wants them sorted by name
+      const mine = new Set(description.arm.parameters.map((p) => p.name));
+      const clash = report.arm.parameters.find((p) => mine.has(p.name));
+      if (clash !== undefined) throw new McArmError(`the command's report names the harness's parameter ${clash.name}: the run is void`);
+      const parameters = [...description.arm.parameters, ...report.arm.parameters].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { ...report, arm: { ...description.arm, parameters }, plan: { ...report.plan, pool_id: description.plan.pool_id, pool_hash: description.plan.pool_hash } };
     },
   };
 }
