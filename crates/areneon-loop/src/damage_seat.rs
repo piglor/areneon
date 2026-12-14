@@ -274,6 +274,8 @@ pub struct AdmissionExpect<'a> {
     pub probe_commit: &'a str,
     pub showdown_commit: &'a str,
     pub ledger_sha256: &'a str,
+    /// SHA-256 of the engine's form table the record was made under; empty for a record made without one (no Mega Evolution named).
+    pub forms_sha256: &'a str,
 }
 
 /// A verified admission record of the native `damage-aware@v3` seat: the one line `{record, record_hash}` that
@@ -373,6 +375,13 @@ impl SeatAdmission {
         }
         if !text_is(&["ledger_sha256"], expect.ledger_sha256)? {
             return Err(refused("the record was made under another ledger"));
+        }
+        let forms = record
+            .get("form_table_sha256")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if forms != expect.forms_sha256 {
+            return Err(refused("the record was made under another form table"));
         }
         let mut differences: u64 = 0;
         for path in [
@@ -872,6 +881,7 @@ mod tests {
             probe_commit: COMMIT,
             showdown_commit: COMMIT,
             ledger_sha256: "ledger",
+            forms_sha256: "",
         }
     }
 
@@ -994,6 +1004,11 @@ mod tests {
             "another backend version",
         );
         check(|r| r["ledger_sha256"] = "other".into(), "another ledger");
+        // a record made under an engine forme table is not one for a run without it (nor the other way round)
+        check(
+            |r| r["form_table_sha256"] = "table".into(),
+            "another form table",
+        );
         check(
             |r| r["queries"]["compared"] = (-1).into(),
             "not a non-negative integer",

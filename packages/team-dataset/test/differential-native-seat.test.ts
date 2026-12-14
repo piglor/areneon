@@ -64,6 +64,10 @@ describe("the native seat admission record", () => {
   it("binds the ledger it was made under, and the ledger must verify", () => {
     expect(() => readSeatAdmission(line(record()), { ...expected, ledger: `${LEDGER}\n` })).toThrow(/another ledger/);
     expect(() => readSeatAdmission(line(record()), { ...expected, showdown_commit: "9".repeat(40) })).toThrow(/version/);
+    // a record made under an engine form table is for a run holding that table, and a record without one for a run without it
+    expect(() => readSeatAdmission(line(record({ form_table_sha256: sha("{}") })), expected)).toThrow(/form table/);
+    expect(() => readSeatAdmission(line(record()), { ...expected, form_table: "{}" })).toThrow(/form table/);
+    expect(readSeatAdmission(line(record({ form_table_sha256: sha("{}") })), { ...expected, form_table: "{}" }).admitted).toBe(true);
     // a doctored ledger (an entity's admitted flag flipped) with a record made under it
     const doctored = LEDGER.replace('{"entity":{"admitted":true,', '{"entity":{"admitted":false,');
     expect(doctored).not.toBe(LEDGER);

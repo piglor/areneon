@@ -35,7 +35,7 @@ if (args[0] === "record") {
   writeFileSync(flag("out"), `${jcs(shard as unknown as Json)}\n`);
   console.error(`shard ${index}/${of}: ${shard.games.length} games`);
 } else if (args[0] === "verify") {
-  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit"), showdown_commit: flag("showdown-commit"), ledger: readFileSync(flag("ledger"), "utf8") });
+  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit"), showdown_commit: flag("showdown-commit"), ledger: readFileSync(flag("ledger"), "utf8"), ...(args.includes("--forms") ? { form_table: readFileSync(flag("forms"), "utf8") } : {}) });
   console.log(`decisions ${r.decisions} (floor ${ADMISSION_FLOOR}), differences ${seatDifferences(r)}, admitted ${r.admitted}`);
   process.exit(r.admitted ? 0 : 1);
 } else {
