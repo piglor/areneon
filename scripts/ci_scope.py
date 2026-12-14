@@ -232,6 +232,8 @@ DIR_JOBS: dict[str, frozenset[str]] = {
     "db": frozenset({"database", "importer", "ninjask", "licences"}),
     "docs": frozenset(),
     "ml": frozenset({"py_static", "rust", "ninjask"}),
+    # Notebooks are linted by ruff (py_static) and read by no other job.
+    "notebooks": frozenset({"py_static"}),
     "tests": frozenset({"py_static", "rust", "ninjask"}),
 }
 # Every job runs for these top-level directories and files: the workflows, the pins, the toolchains
