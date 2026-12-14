@@ -1018,6 +1018,8 @@ export interface NativePlay {
   /** Yields the records of the games it is given; `tools` builds the guarded actors of a game, as a Showdown game's are built. */
   play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | NativeForfeit>;
   writers: number;
+  /** The counts of a game's native damage-aware seat, readable once `play` has ended (a wave host reports them in its done line). Absent for a host that seats none: a damage-aware game it plays then has no baseline report. */
+  seat_counts?: (plan_index: number) => Readonly<Record<string, number>> | undefined;
   /** With `audit`: the writers recompute each audited seat's tensor digest (an audit mismatch is a `NativeAuditError`). `game` narrows it to some plan indices (a sampled audit). */
   audit?: { digest: NonNullable<NativeWriterOptions["audit"]>; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
   /** Called with the writers' result once the attempt's Episodes are written (the audit's count). */
@@ -1097,6 +1099,27 @@ function checkNativeEpisodesDir(episodes_dir: string | undefined): asserts episo
   if (episodes_dir === undefined || basename(episodes_dir) !== "episodes") throw new GenerationError("the native play seam needs episodes_dir to be the generation's episodes directory");
 }
 
+/**
+ * The baseline report of a game a native host played against the damage-aware seat: the identity of the baseline (from a fresh actor, which plays nothing)
+ * and the counts the host reported for its seat, so the run record lists every damage-aware game whichever engine played it. Nothing for any other game.
+ */
+function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: GamePlan): { baseline?: BaselineGameReport } {
+  if (native.seat_counts === undefined || entry.opponent === "self" || entry.opponent.actor !== "damage-aware") return {};
+  const reported = native.seat_counts(entry.game);
+  if (reported === undefined) throw new GenerationError(`the native host reported no damage-aware seat for game ${entry.game}`);
+  const { preview_ms, battle_ms } = options.config.generation.latency_budget_ms;
+  const fresh = baselineActor(options, entry.opponent, entry, { preview_ms, battle_ms }).report?.();
+  if (fresh === undefined) throw new GenerationError("a damage-aware baseline has a report");
+  const counts = { ...fresh.counts };
+  for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+    const value = reported[key];
+    if (!Number.isSafeInteger(value) || (value as number) < 0) throw new GenerationError(`the native damage-aware seat's report has no whole number for ${key}`);
+    counts[key] = value as number;
+  }
+  if (Number.isSafeInteger(reported.probe_refusals) && (reported.probe_refusals as number) > 0) counts.probe_refusals = reported.probe_refusals as number;
+  return { baseline: { policy_id: fresh.policy_id, identity_hash: fresh.identity_hash, counts } };
+}
+
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
 async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[]): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
@@ -1127,16 +1150,18 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
     if (finished.size + forfeited.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size} of the ${plan.length} games it was given`);
   }
+  // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
+  const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
   const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
   const played = result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
     const record = finished.get(plan_index) as NativeGameRecord;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const }, episodes: [], stored };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
   });
   const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
     const entry = byGame.get(plan_index) as GamePlan;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [] };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [], ...(native.seat_counts?.(plan_index) === undefined ? {} : nativeBaseline(withRecords, native, entry)) };
   });
   return [...played, ...lost].sort((a, b) => a.game - b.game);
 }

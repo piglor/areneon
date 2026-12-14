@@ -46,6 +46,15 @@ describe("the done line's stats and stages", () => {
     await expect(collect(host([bare]), plan, { counters })).rejects.toThrow(/names its differences/);
   });
 
+  it("hand a game's damage-aware seat counts to the generation once the attempt has played", async () => {
+    const plan = entries(2);
+    const seat = (plan_index: number, decisions: number) => ({ plan_index, seat: "p1" as const, counts: { decisions }, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences: 0, reference_errors: 0 } });
+    const host = (reports: ReturnType<typeof seat>[]): WaveHost => scriptedHost((request) => [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), { kind: "done", games: 2, seat_reports: reports }]);
+    const { backend } = await collect(host([seat(plan[0]?.game as number, 7)]), plan);
+    expect(backend.seat_counts?.(plan[0]?.game as number)).toEqual({ decisions: 7 });
+    expect(backend.seat_counts?.(plan[1]?.game as number)).toBeUndefined();
+  });
+
   it("count the damage-aware seats the request seats and report the ones no report came back for (missing evidence is never clean)", async () => {
     const counters = new WaveCounters();
     const plan = entries(2).map((entry) => ({ ...entry, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1" }) as unknown as GamePlan);

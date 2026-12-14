@@ -13,7 +13,7 @@ const PLAN = readWindowPlan(PLAN_TEXT);
 describe("the committed window plan", () => {
   it("is the ADR-031 floor and target, 3 repeats of at least 2,000 games, and every M-C slice", () => {
     expect(PLAN).toMatchObject({ floor_permille: 10_000, target_permille: 20_000, repeats: 3, min_games: 2000, max_game_processes: 6, min_free_ram_gib: 3, game_processes: [4, 6] });
-    expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-5", "MC-9", "MC-10", "MC-11", "MC-12", "MC-DA"]));
+    expect(PLAN.slices.map((s) => s.id)).toEqual(expect.arrayContaining(["MC-1", "MC-9", "MC-10", "MC-11", "MC-12", "MC-GATES", "MC-DA"]));
   });
   it("is closed: a missing or extra field, a bad number, a floor above the target, another format are refused", () => {
     const edit = (change: (plan: Record<string, unknown>) => void): string => {
@@ -106,6 +106,12 @@ describe("checkPreconditions", () => {
     expect(failed({ battle_ledger: lines({}, "c".repeat(40)) })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: form({ showdown_commit: "8".repeat(40) }) })).toEqual(["battle ledger"]);
     expect(failed({ battle_ledger: lines({ corpora: [{ id: "other" }] }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: lines({ corpora: [{ ...CORPORA[0], battles: 1 }] }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: lines({ corpora: [...CORPORA, { id: "more" }] }) })).toEqual(["battle ledger"]);
+    expect(failed({ battle_ledger: lines({ corpora: "none" }) })).toEqual(["battle ledger"]);
+    // the full ledger's corpora carry more than the form's identity of them (hashes, tallies): the form's fields must match, the rest is the ledger's
+    const rich = [{ ...CORPORA[0], content_hash: "c".repeat(64), items: 3 }];
+    expect(failed({ battle_form: form({}, NINJASK, hashOf({ corpora: rich })), battle_ledger: lines({ corpora: rich }) })).toEqual([]);
     expect(failed({ battle_form: "not json\n" })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: "[]" })).toEqual(["battle ledger"]);
     // no corpora on either side, no hash, a hash that is not the ledger's, a ledger body that is altered or garbled

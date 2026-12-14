@@ -79,6 +79,8 @@ export interface NativeGenerationInput {
   last_committed?: number;
   /** Test seams: the routing (default `routePlan`), a game's entities (default the forms table's), the shadow check. */
   route?: (plan: readonly { game: number }[], standing: Standing) => ReadonlySet<number>;
+  /** The actor-id prefixes the backend plays natively (default the router's: the learned pair, `random-legal` and `actor-rule`); the wave path adds the native damage-aware seat. */
+  native_actors?: readonly string[];
   entities?: (entry: { game: number; teams: { p1: number; p2: number } }) => string[];
   shadow?: GenerationPorts["shadow"];
   /** Called with what each attempt's probe-rows shadow saw, as it is seen (the runner's operational stats line sums them, also for an aborted generation). */
@@ -137,7 +139,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const route =
     input.route ??
     ((entries, standing) => {
-      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool) });
+      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }) });
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });
 
@@ -168,6 +170,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const native = {
         route: () => routed,
         writers: input.writers,
+        ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
         play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => backend.play(entries, tools, { generation, attempt, ledger_hash }),
         ...(audit.mode === "off" || digest === undefined
           ? {}

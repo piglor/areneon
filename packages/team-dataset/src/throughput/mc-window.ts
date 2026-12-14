@@ -139,6 +139,11 @@ function ledgerHash(text: string): string {
   return createHash("sha256").update(jcs(ledger as unknown as Json)).digest("hex");
 }
 
+/** The routing form keeps the identity of each corpus (id, kind, battles, actor mix); the full ledger's corpora carry more (hashes, tallies). Same corpora: same count, and every field of the form's corpus equal in the ledger's. */
+function sameCorpora(form: unknown[], ledger: unknown): boolean {
+  return Array.isArray(ledger) && ledger.length === form.length && form.every((corpus, i) => isObject(corpus) && isObject(ledger[i]) && Object.entries(corpus).every(([key, value]) => JSON.stringify((ledger[i] as Record<string, unknown>)[key]) === JSON.stringify(value)));
+}
+
 const GIB_KIB = 1024 * 1024;
 
 /** Every precondition of the window as one check each, in the runbook's order. */
@@ -165,7 +170,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
         : fail("module build", `the native module is of fork commit ${build.fork_commit.slice(0, 8)}${build.fork_clean ? "" : " (not clean)"}, not the pinned ${ninjask.slice(0, 8)}`),
   );
 
-  checks.push(facts.wave_extension ? pass("wave extension", "the wave host's Python extension is built") : fail("wave extension", "the wave host's Python extension is not built (make native-loop-py, on the owner's machine)"));
+  checks.push(facts.wave_extension ? pass("wave extension", "the wave host's Python extension is built") : fail("wave extension", "the wave host's Python extension is not built (scripts/fetch-native-module.sh installs it at .tmp/loop-py from the CI-built artifact)"));
   checks.push(
     facts.battle_form === null
       ? fail("battle ledger", "the battle routing form is missing")
@@ -176,7 +181,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
           if (facts.battle_ledger === null) throw new Error("the full battle ledger is missing (fetch it with the ledger asset tool, which holds its hash)");
           const ledger = headerOf(facts.battle_ledger, "the full ledger");
           if (ledger.backend?.backend_commit !== ninjask || ledger.showdown_commit !== showdown || ledger.tier !== "full") throw new Error("the full ledger is not of the pinned commits and the full tier");
-          if (!Array.isArray(form.corpora) || form.corpora.length === 0 || JSON.stringify(ledger.corpora) !== JSON.stringify(form.corpora)) throw new Error("the full ledger's corpora are not the routing form's");
+          if (!Array.isArray(form.corpora) || form.corpora.length === 0 || !sameCorpora(form.corpora, ledger.corpora)) throw new Error("the full ledger's corpora are not the routing form's");
           if (typeof form.admission_hash !== "string" || !/^[0-9a-f]{64}$/.test(form.admission_hash)) throw new Error("the routing form names no admission hash");
           if (ledgerHash(facts.battle_ledger) !== form.admission_hash) throw new Error("the full ledger's admission hash is not the routing form's");
           return `full-tier battle ledger ${form.admission_hash.slice(0, 8)} for the pins, hash recomputed`;

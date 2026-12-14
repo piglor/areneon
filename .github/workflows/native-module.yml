@@ -5,7 +5,8 @@ name: Native module
 # locally (scripts/fetch-native-module.sh downloads and verifies it). Manual only. Built on ubuntu-22.04 (glibc 2.35) with the
 # fork's pinned toolchain and CPython 3.12.9, so the module and the probe load on the same kind of machine. The artifact is
 # named `native-module-<fork commit short>` and holds `ninjask/` (python, data, target/release/ninjask-probe, build.json, SOURCE.json)
-# and SHA256SUMS; it is kept for 30 days.
+# and SHA256SUMS; it is kept for 30 days. `ninjask/loop-py/` carries the wave host's Python extension (areneon_loop_py.abi3.so and its
+# build.json), which fetch-native-module.sh moves to .tmp/loop-py.
 run-name: native module @ ${{ inputs.ref }}
 
 on:
@@ -112,6 +113,14 @@ jobs:
           test -n "$pinned" && test "$built" = "$pinned" && test "$clean" = "true"
           showdown=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
           test "$showdown" = "$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)"
+      # The wave host's Python extension (`make native-loop-py`: CPython 3.12 abi3, a plain copy of the cdylib), built from the same
+      # checkout against the module just built, so the one artifact and its checks carry both and the window needs no local Rust.
+      - name: the wave host's Python extension (crates/areneon-loop-py)
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          make native-loop-py
+          test -f .tmp/loop-py/python/areneon_loop_py.abi3.so
       - name: stage the artifact (the layout of .tmp/ninjask, no build directory but the probe)
         id: stage
         run: |
@@ -123,6 +132,10 @@ jobs:
           find "$out" -name __pycache__ -type d -prune -exec rm -rf {} +
           cp .tmp/ninjask/build.json "$out/ninjask/build.json"
           cp .tmp/ninjask/target/release/ninjask-probe "$out/ninjask/target/release/ninjask-probe"
+          # The wave host's extension, with a record of the commit of this repository it was built from.
+          mkdir -p "$out/ninjask/loop-py/python"
+          cp .tmp/loop-py/python/areneon_loop_py.abi3.so "$out/ninjask/loop-py/python/areneon_loop_py.abi3.so"
+          node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),fork_commit:b.fork_commit,file:'python/areneon_loop_py.abi3.so'})+'\\n')" > "$out/ninjask/loop-py/build.json"
           # Where the module came from: the commit of this repository that was built (the fetch script checks it).
           node -e "const {execFileSync:x}=require('child_process');const b=require('./.tmp/ninjask/build.json');process.stdout.write(JSON.stringify({monorepo_commit:x('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ref:process.env.REF,fork_commit:b.fork_commit})+'\n')" > "$out/ninjask/SOURCE.json"
           (cd "$out" && find ninjask -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)

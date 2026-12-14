@@ -1623,13 +1623,13 @@ ps -eo pid,ppid,etime,cmd --sort=start_time | grep -E 'areneon_ml|play-generatio
 kill -TERM <pid> ...                                       # each, by number; then repeat the ps until none is left
 ```
 
-1.2 Main at a commit with every M-C slice, the pins as ledgers and admissions name them, the module and the wave host's extension built from them:
+1.2 Main at a commit with every M-C slice, the pins as ledgers and admissions name them, the module and the wave host's extension built (in CI, never locally) from them:
 
 ```bash
 git pull --ff-only && git status --short && git submodule status      # clean; vendor/pokemon-showdown and vendor/ninjask at the pins
 make showdown                                                         # the pinned Showdown build
 scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq); its build.json names the pinned fork commit, clean
-make native-loop-py                                                   # .tmp/loop-py/python/areneon_loop_py.abi3.so (a local Rust build, the owner's machine only; no CI artifact carries it yet)
+ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the same fetch installed the wave host's extension from the CI artifact (native-module.yml builds it); build.json names the commit
 ```
 
 1.3 The ledgers and the damage-aware admission, for those pins: the full-tier battle ledger from the Release asset (held to the committed routing form), the committed native probe ledger, and the admission record of the damage-aware seat (`seat-record.json` of the `native-seat-admission-<sha8>` artifact of the 200,000-decision run, kept at `.tmp/mc/seat-record.json`):
@@ -1682,12 +1682,23 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
   --standing .tmp/mc/work/{threads}/native-state.json --policy-id "$POLICY" --encoder-version "$ENC" \
   --config .tmp/mc/config.json --run-dir .tmp/mc/run --preview $P --battle $B --engine-data $ED --worker-python .venv/bin/python --ids-python .venv/bin/python \
   --backend-ledger .tmp/native-ledger.jsonl --gpu \
-  --wave-host-command '["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python",".venv/bin/python","-m","areneon_ml.native_play.wave_host","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json"]'
+  --wave-host-command '["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python",".venv/bin/python","-m","areneon_ml.native_play.wave_host","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
 
-`<repo>`, `<P>` and `<B>` are written out (the host command is a JSON list, not expanded by the shell). `ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_DATA` and `ARENEON_NINJASK_PYTHONPATH` are exported as in the M-A command (the play inherits them); the audit's digest process is the launcher's default (`ARENEON_AUDIT_COMMAND` is built from `--ids-python`, the config and the engine data). The harness refuses to start unless the guard passes (exit 3) and waits up to 10 minutes for it. The host takes the GPU by default (`--device cuda`); its R-inv environment gate writes `inference-env.json` per attempt.
+`<repo>`, `<P>` and `<B>` are written out (the host command is a JSON list, not expanded by the shell). The wave host takes the GPU, so its interpreter is the CUDA torch of the owner's local `ml/gpu-env/.venv/bin/python` (the repository's `.venv` is CPU torch, which would run the host on the CPU): write that path for the host's `.venv/bin/python` in the JSON list; the config's `learner.device` is `cpu` (generation 0 and the ids need no GPU). `ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_DATA` and `ARENEON_NINJASK_PYTHONPATH` are exported as in the M-A command (the play inherits them); the audit's digest process is the launcher's default (`ARENEON_AUDIT_COMMAND` is built from `--ids-python`, the config and the engine data). The harness refuses to start unless the guard passes (exit 3) and waits up to 10 minutes for it. The host takes the GPU by default (`--device cuda`); its R-inv environment gate writes `inference-env.json` per attempt.
 
-*Open before the window (flag to the coordinator, not guessed here):* the wave request still refuses a damage-aware seat ("a damage-aware baseline is not a wave seat"), and the routing flip and the host flag that hands MC-DA's admission record to the wave host are not on `main` yet. Until they are, a config with a damage-aware baseline cannot play natively, and the window cannot include it; the preconditions check the admission, not that wiring.
+The damage-aware baseline plays natively: the wave path routes `damage-aware@v3` games to the native host (`native_actors` of `playNativeGeneration`, set by `native-run.ts`; every other path keeps the router's default actors), `native-wave-request.ts` maps `damage-aware@v3` to seat code 3 (MC-DA, #665), and the wave host takes the seat's configuration, which names the admission record, with `--damage-aware-config` (it refuses a plan that seats the damage-aware without one). The host command above carries it; write the file once, after step 1.3 (the pins and the paths are written out, the file is local):
+
+```bash
+SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
+jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
+  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.27c735b6-b50684fa.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
+  '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
+    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
+    ledger:$ledger, admission:$adm,
+    pinned:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/probe-service.ts")]},
+    legality:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/legality-service.ts")]}}' > .tmp/mc/damage-aware.json
+```
 
 **4. Collecting the ArmReports and the ratio.** Each arm leaves its `record.json` under `.tmp/mc/out/<run id>/`; the native arm's ArmReport (the launcher's) is read into it. The gate reads them all:
 
