@@ -1046,6 +1046,11 @@ class PopulationLoop:
                 else (),
             )
         teacher = self._teacher_set()
+        if teacher is not None:
+            # The teacher draw is encoded in the train phase: by as many workers as the load.
+            teacher.processes = load_workers(
+                self.load_processes, self.load_auto, self.load_memory_mb
+            )
         bring_up(learner, self.device)
         guard = health.Guard(learner)
         cause: str | None = None
