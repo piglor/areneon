@@ -512,6 +512,7 @@ jobs:
       # it prints enters a record or a hash. The numbers are in the log and the job summary; the perf profile (best effort: the
       # runner's kernel may not offer perf) is uploaded with them.
       - name: profile the engine stage of the wave host (timings per engine call; perf when the runner has it)
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/engine-profile"
