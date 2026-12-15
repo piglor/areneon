@@ -3,8 +3,12 @@
 # `make ninjask` makes), so a campaign or a training run can use a CI-built module without a local Rust build.
 #   scripts/fetch-native-module.sh REF [--dest DIR]
 # REF is a branch, tag or commit of this repository. This script only finds and downloads: it takes a successful run of
-# native-module.yml that was dispatched on main (never one from another branch or a push) and names REF's commit, whose artifact
-# has not expired, or dispatches one on main and waits. All verification and the install are scripts/native_module_artifact.py
+# native-module.yml that was dispatched by hand on exactly REF's commit (the run's head SHA, so the workflow file that ran is the
+# commit's own; never a push) and whose artifact has not expired, or dispatches one on a branch whose head is that commit and
+# waits. All verification and the install are scripts/native_module_artifact.py
+# TRUST: a run of any branch is accepted when its head SHA is the requested commit, so for a commit that is not on main, that
+# commit's own workflow built the artifact (its code ran in CI and produced what is installed). Fetch only commits you trust:
+# your own reviewed branches or main. A commit that is not an ancestor of origin/main is fetched with a warning on stderr.
 # (stdlib Python, run isolated): exact file set, no links, hashes, build and source commits, atomic swap. Needs gh
 # (authenticated), git, jq and python3; no Rust, no Node.
 set -euo pipefail
@@ -31,12 +35,16 @@ sha=$(git rev-parse --verify --end-of-options "$ref^{commit}" 2>/dev/null || git
 pinned=$(git show "$sha:packages/showdown-bridge/src/ninjask-pin.ts" | sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p')
 [[ "$pinned" =~ $HEX40 ]] || die "no PINNED_NINJASK_COMMIT at $ref"
 
+if ! git merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
+  echo "fetch-native-module: warning: $sha is not an ancestor of origin/main; its own workflow built the module, so fetch only commits you trust" >&2
+fi
+
 title="native module @ $sha"
-# Only runs of the reviewed workflow on main, started by hand: a branch could carry its own copy of the workflow.
-RUNS='.headBranch == "main" and .event == "workflow_dispatch"'
+# Only runs started by hand on exactly this commit: a run of another commit could carry a modified copy of the workflow.
+RUNS='.headSha == "'"$sha"'" and .event == "workflow_dispatch"'
 list_runs() { # the runs of this commit's title above run id $1 that succeeded (ids, one per line)
-  gh run list --repo "$repo" --workflow native-module.yml --branch main --event workflow_dispatch --limit 100 \
-    --json databaseId,displayTitle,conclusion,headBranch,event \
+  gh run list --repo "$repo" --workflow native-module.yml --event workflow_dispatch --limit 100 \
+    --json databaseId,displayTitle,conclusion,headSha,event \
     --jq ".[] | select($RUNS and .displayTitle == \"$title\" and .conclusion == \"success\" and .databaseId > $1) | .databaseId"
 }
 numeric() { [[ "$1" =~ ^[0-9]+$ ]] || die "unexpected answer from gh: $1"; }
@@ -53,20 +61,22 @@ find_run() { # the newest such run whose artifact has not expired; empty if none
 
 run=$(find_run)
 if [[ -z "$run" ]]; then
-  echo "no usable run for $sha: dispatching on main" >&2
+  # The workflow builds the commit it is dispatched on, so the dispatch names a branch whose head is this commit.
+  branch=$(git for-each-ref --format='%(refname:short)' --points-at "$sha" refs/remotes/origin refs/heads | sed 's#^origin/##' | grep -vxE 'HEAD|origin' | head -n 1 || true)
+  [[ -n "$branch" ]] || die "no usable run for $sha and no branch of $repo has it as its head: push a branch at it"
+  echo "no usable run for $sha: dispatching on $branch" >&2
   before=$(gh run list --repo "$repo" --workflow native-module.yml --limit 100 --json databaseId --jq 'map(.databaseId) | (max // 0)')
   numeric "$before"
-  # workflow_dispatch takes a branch or tag for --ref (the workflow file comes from main), the commit goes in as the input.
-  gh workflow run native-module.yml --repo "$repo" --ref main -f ref="$sha"
+  gh workflow run native-module.yml --repo "$repo" --ref "$branch"
   id=""
   for _ in $(seq 1 "${FETCH_NM_POLLS:-30}"); do
     sleep "${FETCH_NM_POLL_SECS:-10}"
-    id=$(gh run list --repo "$repo" --workflow native-module.yml --branch main --event workflow_dispatch --limit 50 \
-      --json databaseId,displayTitle,headBranch,event \
+    id=$(gh run list --repo "$repo" --workflow native-module.yml --event workflow_dispatch --limit 50 \
+      --json databaseId,displayTitle,headSha,event \
       --jq "[.[] | select($RUNS and .displayTitle == \"$title\" and .databaseId > $before)] | (.[0].databaseId // empty)")
     [[ -n "$id" ]] && break
   done
-  [[ -n "$id" ]] || die "the dispatched run did not appear"
+  [[ -n "$id" ]] || die "the dispatched run did not appear (the commit's native-module.yml may predate the input-less workflow, so an older commit cannot be built this way)"
   numeric "$id"
   gh run watch "$id" --repo "$repo" >&2 || true
   [[ "$(gh run view "$id" --repo "$repo" --json conclusion --jq .conclusion)" == "success" ]] || die "run $id did not succeed"
