@@ -367,7 +367,14 @@ fn a_wrapped_engine_plays_the_same_bytes_as_the_plain_one() {
 
 fn channel_engine(inputs: &common::Inputs, slots: usize) -> NinjaskEngine {
     let dex = Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap();
-    NinjaskEngine::new(Arc::new(dex), Arc::new(inputs.teams.clone()), slots, true, 100).unwrap()
+    NinjaskEngine::new(
+        Arc::new(dex),
+        Arc::new(inputs.teams.clone()),
+        slots,
+        true,
+        100,
+    )
+    .unwrap()
 }
 
 fn plan_entry(index: u32, pool: usize) -> PlanEntry {
