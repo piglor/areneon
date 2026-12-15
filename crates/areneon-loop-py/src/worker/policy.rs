@@ -99,6 +99,15 @@ pub trait PolicyPort {
     /// The policy cannot state its environment.
     fn environment(&mut self) -> Result<Json, PortError>;
 
+    /// Whether this policy can play at the request's sampling temperature (parts per million), asked once before any
+    /// game starts. A policy whose temperature is not the request's to set refuses here.
+    ///
+    /// # Errors
+    /// The policy cannot play at this temperature.
+    fn accepts_temperature(&self, _temperature_ppm: u32) -> Result<(), PortError> {
+        Ok(())
+    }
+
     /// Called once, before the first game starts, with the encoder's buffers of the first half-wave (empty when the host
     /// encodes no rows): a port that holds a shared object checks its layout against them and waits for its peer here.
     ///

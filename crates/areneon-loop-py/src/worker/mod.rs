@@ -475,6 +475,9 @@ pub fn play(
     check_environment_name(&request.inference_env_path)?;
     let buckets = buckets_with(args.rows);
     let mut policy = make_policy(args, &buckets, wakes)?;
+    policy
+        .accepts_temperature(request.sampling.temperature_ppm)
+        .map_err(|e| Fail::Failure(e.0))?;
     write_environment(
         &request.inference_env_path,
         &policy.environment().map_err(|e| Fail::Failure(e.0))?,

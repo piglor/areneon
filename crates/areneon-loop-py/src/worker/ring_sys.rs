@@ -29,6 +29,9 @@ fn invalid(rule: &'static str) -> io::Error {
 }
 
 /// The ring object mapped into this process.
+///
+/// The service never truncates the shared object after creating it: shrinking a file under a live `MAP_SHARED` mapping
+/// makes an access past the new end raise `SIGBUS` in this process, and the bounds checks cannot see it.
 pub struct Mapping {
     base: *mut u8,
     len: usize,

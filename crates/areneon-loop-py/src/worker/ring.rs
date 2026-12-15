@@ -11,6 +11,9 @@
 //! Fail closed: any header difference, row that does not fit its section, non-finite or out-of-range probability,
 //! sequence that moves wrongly, `status` of 1, stopped service, vanished service or wake timeout fails the attempt of
 //! the worker with a rule, never a value. The ring carries only what `RowArena::tensors` holds.
+//!
+//! Temperature: `ring/1` carries none; the service samples at 1.0. A request at any other `temperature_ppm` is refused
+//! by [`PolicyPort::accepts_temperature`] before the first game (and again in `infer`), never played at the service's.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -99,6 +102,19 @@ pub trait Wakeups {
 
 fn refuse<T>(rule: &str) -> Result<T, PortError> {
     Err(PortError(rule.to_owned()))
+}
+
+/// `ring/1` carries no temperature: the service samples its softmax at 1.0, so a request at any other temperature
+/// cannot be honoured and is refused rather than played at the service's.
+const TEMPERATURE_RULE: &str =
+    "the ring policy plays at temperature 1.0 only: ring/1 carries no temperature, so a tempered request is refused";
+
+fn check_temperature(temperature_ppm: u32) -> Result<(), PortError> {
+    if temperature_ppm == 1_000_000 {
+        Ok(())
+    } else {
+        refuse(TEMPERATURE_RULE)
+    }
 }
 
 fn io_error(_: io::Error) -> PortError {
@@ -470,12 +486,17 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
         Ok(self.environment.clone())
     }
 
+    fn accepts_temperature(&self, temperature_ppm: u32) -> Result<(), PortError> {
+        check_temperature(temperature_ppm)
+    }
+
     fn ready(&mut self, tensors: &[RowTensor]) -> Result<(), PortError> {
         self.params.strides = strides_of(tensors)?;
         self.open()
     }
 
     fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
+        check_temperature(batch.temperature_ppm)?;
         let views = views(batch).map_err(|e| PortError(e.to_string()))?;
         if views.len() != N_TENSORS {
             return refuse("the arena does not hold the eight ring tensors");
@@ -895,6 +916,25 @@ mod tests {
 
     fn message(r: Result<(), PortError>) -> String {
         r.unwrap_err().0
+    }
+
+    #[test]
+    fn a_tempered_request_is_refused_before_and_during_play() {
+        let (_arena, tensors) = arena();
+        let mut rig = quick(Mode::Normal, golden());
+        assert!(rig.policy.accepts_temperature(1_000_000).is_ok());
+        for t in [1, 500_000, 999_999] {
+            assert!(message(rig.policy.accepts_temperature(t)).contains("temperature 1.0 only"));
+        }
+        rig.policy.ready(&tensors).unwrap();
+        let rows = [row(0, 5, 0, 2, 2)];
+        let mut answers = [0.0_f32; 2];
+        let tempered = rig
+            .policy
+            .infer(&mut Batch::new(0, 500_000, &rows, &tensors, &mut answers));
+        assert!(message(tempered).contains("temperature 1.0 only"));
+        assert_eq!(rig.wakes.get(), 0, "nothing was published");
+        infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
     }
 
     #[test]

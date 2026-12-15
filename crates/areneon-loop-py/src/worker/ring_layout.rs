@@ -183,14 +183,17 @@ impl RingParams {
     ///
     /// # Errors
     /// Parameters outside the format's limits.
+    ///
+    /// # Panics
+    /// A header field lies outside the image: the layout and the writer disagree (a bug, not an input).
     pub fn static_image(&self) -> Result<Vec<u8>, LayoutError> {
         let layout = self.layout()?;
         let mut out =
             vec![0_u8; usize::try_from(layout.static_end).map_err(|_| LayoutError("too large"))?];
         let mut put = |at: usize, bytes: &[u8]| {
-            if let Some(dst) = out.get_mut(at..at + bytes.len()) {
-                dst.copy_from_slice(bytes);
-            }
+            let end = at + bytes.len();
+            assert!(end <= out.len(), "a static image field lies inside the image");
+            out[at..end].copy_from_slice(bytes);
         };
         let word = |n: u32| n.to_le_bytes();
         put(0, &MAGIC);
