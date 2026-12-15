@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
+use areneon_loop::engine::{
+    Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start, Tail,
+};
 use areneon_loop::host::run_with_policy;
 use areneon_loop::policy::NullPolicy;
 use areneon_loop::sampler::Player;
@@ -34,8 +36,8 @@ const CALLS: [&str; 6] = [
 
 #[derive(Default)]
 struct Counters {
-    ns: [AtomicU64; 6],
-    calls: [AtomicU64; 6],
+    ns: [AtomicU64; 7],
+    calls: [AtomicU64; 7],
     channel_lines: AtomicU64,
     channel_bytes: AtomicU64,
     candidates: AtomicU64,
@@ -105,6 +107,27 @@ impl<E: Engine> Engine for Timed<E> {
             self.counters
                 .channel_lines
                 .fetch_add(channel.lines.len() as u64, Ordering::Relaxed);
+            self.counters
+                .channel_bytes
+                .fetch_add(bytes as u64, Ordering::Relaxed);
+        }
+        out
+    }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Tail, EngineError> {
+        let t = Instant::now();
+        let out = self.inner.channel_from(slot, seat, start);
+        self.note(6, t);
+        if let Ok(tail) = &out {
+            let bytes: usize = tail.lines.iter().map(String::len).sum();
+            self.counters
+                .channel_lines
+                .fetch_add(tail.lines.len() as u64, Ordering::Relaxed);
             self.counters
                 .channel_bytes
                 .fetch_add(bytes as u64, Ordering::Relaxed);
@@ -204,13 +227,14 @@ fn play(inputs: &Inputs, label: &str, record: &str, rows: bool) {
             us(counters.ns[k].load(Ordering::Relaxed))
         );
     }
+    let reads = (counters.calls[5].load(Ordering::Relaxed)
+        + counters.calls[6].load(Ordering::Relaxed))
+    .max(1) as f64;
     println!(
-        "  candidates/dec {:.1}, channel lines/call {:.1}, channel bytes/call {:.0}",
+        "  candidates/dec {:.1}, channel lines/read {:.1}, channel bytes/read {:.0}",
         counters.candidates.load(Ordering::Relaxed) as f64 / decisions,
-        counters.channel_lines.load(Ordering::Relaxed) as f64
-            / counters.calls[5].load(Ordering::Relaxed).max(1) as f64,
-        counters.channel_bytes.load(Ordering::Relaxed) as f64
-            / counters.calls[5].load(Ordering::Relaxed).max(1) as f64,
+        counters.channel_lines.load(Ordering::Relaxed) as f64 / reads,
+        counters.channel_bytes.load(Ordering::Relaxed) as f64 / reads,
     );
 }
 
