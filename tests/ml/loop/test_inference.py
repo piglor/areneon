@@ -260,3 +260,10 @@ def test_the_play_script_line_is_read_and_anything_else_ignored() -> None:
     assert _divergence_line(out) == found
     assert _divergence_line("") == {}
     assert _divergence_line(json.dumps({"inference_divergence": 3})) == {}
+
+
+def test_the_resident_budget_reaches_the_learner(tmp_path: Path) -> None:
+    loop = noisy_run(tmp_path)
+    assert loop._new_learner().resident_bytes is None
+    loop.learner_resident_mb = 3
+    assert loop._new_learner().resident_bytes == 3 << 20

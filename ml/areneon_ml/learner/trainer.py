@@ -47,7 +47,7 @@ from areneon_ml.learner.ppo import (
     uniform_kl,
 )
 from areneon_ml.learner.shaping import phi, shaped
-from areneon_ml.model.batch import Batch, collate
+from areneon_ml.model.batch import Batch, ResidentBudgetError, ResidentQueries, collate
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_trunk_of, tie_trunk
 
 
@@ -250,6 +250,8 @@ class _Table:
     #: without the block or on a value warm-up update.
     uniform_valid: list[bool] | None = None
     uniform_floor_ppm: int | None = None
+    #: The role's decisions held on the device (``resident_bytes``); ``None`` when off or too big.
+    resident: ResidentQueries | None = None
 
 
 @dataclass(frozen=True)
@@ -287,16 +289,26 @@ def value_warmup_active(config: RunConfig, generation: int) -> bool:
 class Learner:
     """Both networks, their optimisers and the generator of one run."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         config: RunConfig,
         networks: Mapping[str, PolicyNetwork],
         device: torch.device,
         anchors: Mapping[str, PolicyNetwork] | None = None,
         micro_batch: int | None = None,
+        resident_bytes: int | None = None,
     ) -> None:
         if micro_batch is not None and micro_batch < 1:
             raise LearnerError("the learner micro-batch must be at least 1")
+        if resident_bytes is not None and resident_bytes < 1:
+            raise LearnerError("the learner resident budget must be at least 1 byte")
+        #: Operational (``--learner-resident-mb``, not a config field): a role's decisions are
+        #: padded once and held on the learner's device when they fit this many bytes, and each
+        #: minibatch is gathered there and cut to the width ``collate`` would pad it to, so the
+        #: batches (and every gradient, checkpoint and report) are the bytes of the default path.
+        #: ``None`` (or a role that does not fit) keeps ``collate`` and the host-to-device copy.
+        self.resident_bytes = resident_bytes
+        self._resident_used = 0  # bytes of the stores of the update in progress
         #: Operational (``--learner-micro-batch``, not a config field): a minibatch is run through
         #: the network in chunks of at most this many decisions, each backpropagated at once and
         #: scaled by its share (gradient accumulation), so the activations of one optimiser step
@@ -494,6 +506,7 @@ class Learner:
         if (teacher is None) != (self.config.ppo.imitation is None):
             raise LearnerError("teacher steps are given exactly when the config has ppo.imitation")
         roles = {}
+        self._resident_used = 0
         schedule = self.config.ppo.schedule
         if schedule is not None:
             # ADR-010 erratum A1: the rate is a function of the config and the update index (the
@@ -550,7 +563,36 @@ class Learner:
         size = self.config.ppo.minibatch_size
         return size if self.micro_batch is None else min(size, self.micro_batch)
 
-    def _score(self, role: str, steps: Sequence[Step]) -> tuple[torch.Tensor, torch.Tensor]:
+    def _resident(self, steps: Sequence[Step]) -> ResidentQueries | None:
+        """The decisions held on the device, or ``None`` when the budget is off or too small."""
+        if self.resident_bytes is None or not steps:
+            return None
+        # One budget for every store alive in this update (a table keeps its role's until the
+        # update ends), checked from the widths before anything is allocated.
+        try:
+            store = ResidentQueries(
+                [s.query for s in steps], self.device, self.resident_bytes - self._resident_used
+            )
+        except ResidentBudgetError:
+            return None
+        self._resident_used += store.nbytes
+        return store
+
+    def _batch(
+        self,
+        steps: Sequence[Step],
+        store: ResidentQueries | None,
+        index: Sequence[int],
+    ) -> Batch:
+        """The batch of ``steps[i]`` for ``i`` in ``index``, on the device: gathered from
+        ``store`` (which holds ``steps``) or collated and copied; the same bytes either way."""
+        if store is not None:
+            return store.gather(index)
+        return to_device(collate([steps[i].query for i in index]), self.device)
+
+    def _score(
+        self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Log-probability of the chosen candidate and the value of each step, no gradient."""
         network = self.networks[role]
         size = self._pass_size()
@@ -560,7 +602,7 @@ class Learner:
         with torch.no_grad():
             for start in range(0, len(steps), size):
                 chunk = steps[start : start + size]
-                batch = to_device(collate([s.query for s in chunk]), self.device)
+                batch = self._batch(steps, store, range(start, start + len(chunk)))
                 out = network(batch)
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
                 log_probs.append(policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob)
@@ -604,7 +646,9 @@ class Learner:
             raise LearnerError("ppo.shaping needs the Battle steps read with their potential")
         return phi(step.potential_d, shaping.coef_micro)
 
-    def _anchor_scores(self, role: str, steps: Sequence[Step]) -> list[torch.Tensor]:
+    def _anchor_scores(
+        self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
+    ) -> list[torch.Tensor]:
         """The anchor's log-probabilities over each step's real candidates, no gradient."""
         network = self.anchors[role]
         size = self._pass_size()
@@ -612,9 +656,7 @@ class Learner:
         out: list[torch.Tensor] = []
         with torch.no_grad():
             for start in range(0, len(steps), size):
-                batch = to_device(
-                    collate([s.query for s in steps[start : start + size]]), self.device
-                )
+                batch = self._batch(steps, store, range(start, min(start + size, len(steps))))
                 floor = torch.finfo(torch.float32).min
                 logits = temper(network(batch).logits, tau)
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
@@ -655,12 +697,13 @@ class Learner:
                         "of every Battle example: a decision has none"
                     )
         self._check_labels(role, steps)
+        resident = self._resident(steps)
         if role == "battle" and frozen is not None and frozen.values is not None:
             # The same frozen pass the Preview returns were read from (no second forward pass).
             assert frozen.log_probs is not None
             old_log_prob, values = frozen.log_probs, frozen.values
         else:
-            old_log_prob, values = self._score(role, steps)
+            old_log_prob, values = self._score(role, steps, resident)
         values = values.cpu()
         # Preview return under ppo.preview_bootstrap_micro: the terminal reward is
         # (1 - w) * score + w * V_battle(first Battle decision of the Episode), the Battle value
@@ -712,7 +755,7 @@ class Learner:
             all_returns.to(self.device),
             explained_variance(all_returns.double().tolist(), value_list),
             calibration(calibrated, scores),
-            self._anchor_scores(role, steps) if anchor else None,
+            self._anchor_scores(role, steps, resident) if anchor else None,
             labels,
             self._label_kl(labels)
             if role == "battle" and self.config.ppo.search_distill is not None
@@ -721,11 +764,12 @@ class Learner:
             stream,
             ce_before,
             int(shaped_abs / len(steps) * MICRO) if shaping and steps else (0 if shaping else None),
-            *self._uniform_frozen(role, steps, warm),
+            *self._uniform_frozen(role, steps, warm, resident),
+            resident=resident,
         )
 
     def _uniform_frozen(
-        self, role: str, steps: Sequence[Step], warm: bool
+        self, role: str, steps: Sequence[Step], warm: bool, store: ResidentQueries | None = None
     ) -> tuple[list[bool] | None, int | None]:
         """Which Battle steps have a ``ppo.uniform_kl`` term, and the share (ppm) of their support
         candidates below 1/(100 n) at the frozen weights, one no-gradient pass; ``(None, None)``
@@ -740,9 +784,7 @@ class Learner:
         network.eval()
         with torch.no_grad():
             for start in range(0, len(steps), size):
-                batch = to_device(
-                    collate([s.query for s in steps[start : start + size]]), self.device
-                )
+                batch = self._batch(steps, store, range(start, min(start + size, len(steps))))
                 logits = network(batch).logits
                 _, has = uniform_kl(logits, batch.cand_mask, batch.pending, tau)
                 valid.extend(bool(v) for v in has.cpu().tolist())
@@ -874,7 +916,7 @@ class Learner:
         tau = self.config.generation.temperature_ppm
         beta_micro = self.last_anchor_beta_micro if role in self.anchors else None
         beta = 0.0 if beta_micro is None else beta_micro / MICRO
-        batch = to_device(collate([table.steps[i].query for i in index]), self.device)
+        batch = self._batch(table.steps, table.resident, index)
         aux = self.config.ppo.aux_moves if role == "battle" else None
         out, aux_ce, opp_ce = self._forward(role, table, index, batch)
         chosen = torch.tensor([table.steps[i].chosen for i in index], device=self.device)
