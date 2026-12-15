@@ -165,7 +165,9 @@ LEDGER = REPO / "config" / "backends" / f"{FORMAT}.native-probe.admission.27c735
 BACKEND_COMMIT = "b" * 40
 
 
-def admission_line(tamper: bool = False, admitted: bool = True) -> str:
+def admission_line(
+    tamper: bool = False, admitted: bool = True, form_table: Path | None = None
+) -> str:
     """A self-consistent test record (the real one is the 200,000-decision admission run)."""
     record: dict[str, Any] = {
         "rule": "admission/1",
@@ -188,13 +190,15 @@ def admission_line(tamper: bool = False, admitted: bool = True) -> str:
         "min_decisions": 200_000,
         "admitted": admitted,
     }
+    if form_table is not None:
+        record["form_table_sha256"] = hashlib.sha256(form_table.read_bytes()).hexdigest()
     digest = hashlib.sha256(jcs(record)).hexdigest()
     if tamper:
         record["decisions"] = 1
     return json.dumps({"record": record, "record_hash": digest})
 
 
-def damage_config(tmp_path: Path, admission: str | None) -> Path:
+def damage_config(tmp_path: Path, admission: str | None, form_table: object = None) -> Path:
     assert DATA is not None
     path = tmp_path / "damage-aware.json"
     config: dict[str, Any] = {
@@ -215,6 +219,8 @@ def damage_config(tmp_path: Path, admission: str | None) -> Path:
             "args": ["packages/showdown-bridge/scripts/legality-service.ts"],
         },
     }
+    if form_table is not None:
+        config["form_table"] = form_table
     if admission is not None:
         record = tmp_path / "admission.json"
         record.write_text(admission + "\n", encoding="utf-8")
@@ -282,4 +288,45 @@ def test_a_wave_seating_the_damage_aware_without_an_admitted_record_is_refused(
         assert code == 1, name
         assert events == [], name
         assert "admission" in err, (name, err)
+        assert str(tmp_path) not in err, name
+
+
+FORM_TABLE = REPO / "fixtures" / "showdown" / FORMAT / "form-table.json"
+
+
+@pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
+def test_a_configured_form_table_is_read_and_bound_by_the_admission_record(tmp_path: Path) -> None:
+    """With `form_table` the ledger holds the engine's forme table (a declared Mega is named by
+    its Mega forme and answered natively where the ledger admits it); the record must then bind
+    the table's hash, which only a table that was read has."""
+    config = damage_config(tmp_path, admission_line(form_table=FORM_TABLE), str(FORM_TABLE))
+    code, events, err = play_seat(tmp_path, config, "forms")
+    assert code == 0, err
+    assert [e["kind"] for e in events] == ["record"] * 4 + ["done"]
+    assert len(events[-1]["seat_reports"]) == 4
+    # a record that does not bind the table, or binds one the config omits, is refused
+    (tmp_path / "unbound").mkdir()
+    unbound = damage_config(tmp_path / "unbound", admission_line(), str(FORM_TABLE))
+    code, events, err = play_seat(tmp_path, unbound, "run-unbound")
+    assert (code, events) == (1, [])
+    assert "admission" in err
+    (tmp_path / "absent").mkdir()
+    absent = damage_config(tmp_path / "absent", admission_line(form_table=FORM_TABLE))
+    code, events, err = play_seat(tmp_path, absent, "run-absent")
+    assert (code, events) == (1, [])
+    assert "admission" in err
+
+
+@pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
+def test_a_form_table_that_is_not_a_readable_path_is_refused(tmp_path: Path) -> None:
+    for name, value, rule in (
+        ("number", 7, "form_table is a string"),
+        ("list", [str(FORM_TABLE)], "form_table is a string"),
+        ("missing", str(tmp_path / "no-such-table.json"), "the form table does not read"),
+    ):
+        (tmp_path / name).mkdir()
+        config = damage_config(tmp_path / name, admission_line(form_table=FORM_TABLE), value)
+        code, events, err = play_seat(tmp_path, config, f"run-{name}")
+        assert (code, events) == (1, []), name
+        assert rule in err, (name, err)
         assert str(tmp_path) not in err, name
