@@ -13,17 +13,19 @@ import {
   jcs,
   resolveFormat,
   teamHash,
+  type TeamRecord,
   type TrainingRunConfig,
   validateTeam,
 } from "@areneon/showdown-bridge";
-import { afterAll, describe, expect, it } from "vitest";
-import { MANIFEST_FILE, readDataset, teamsFile } from "../src/dataset-reader.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { MANIFEST_FILE, readDataset, takeJudgedTeam, teamsFile } from "../src/dataset-reader.ts";
 import { writeDataset } from "../src/dataset-io.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot } from "../src/fixtures.ts";
 import { generate } from "../src/generate.ts";
 import { KnownHashes, referencePoolHash } from "../src/dedupe.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { datasetPoolSource, datasetTeamPool } from "../src/loop-pool.ts";
+import * as reader from "../src/dataset-reader.ts";
+import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail } from "../src/loop-pool.ts";
 import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -87,6 +89,64 @@ describe("the committed fixtures as a team pool", () => {
     const paste = JSON.parse(readFileSync(join(SOURCE, teamsFile("validation")), "utf8").split("\n")[0] as string).paste as string;
     expect(stampTeam(importPaste(engine, paste) as never, pool.known_synthetic).data_class).toBe("private");
     expect(stampTeam(pool.teams[0] as never, pool.known_synthetic).data_class).toBe("synthetic");
+  });
+
+  it("has the pinned validator judge each record once: the pool reuses the reader's normalised team, to the same pool", () => {
+    const judge = vi.spyOn(Object.getPrototypeOf(engine.sim.TeamValidator.get(FORMAT)) as { validateTeam: (team: unknown) => unknown }, "validateTeam");
+    try {
+      const again = datasetTeamPool(engine, config);
+      const records = [dev.length, validation.length].reduce((a, b) => a + b, 0);
+      expect(judge.mock.calls.length).toBe(records);
+      expect(again.hashes).toEqual(pool.hashes);
+      expect(again.teams).toEqual(pool.teams);
+    } finally {
+      judge.mockRestore();
+    }
+  });
+
+  it("still refuses a record the validator refuses, through the kept validator", () => {
+    const proto = Object.getPrototypeOf(engine.sim.TeamValidator.get(FORMAT)) as { validateTeam: (team: unknown) => unknown };
+    const real = proto.validateTeam;
+    let calls = 0;
+    const judge = vi.spyOn(proto, "validateTeam").mockImplementation(function (this: unknown, team: unknown) {
+      calls++;
+      return calls === 3 ? ["the pinned validator says no"] : real.call(this, team);
+    });
+    try {
+      expect(() => readDataset(SOURCE, inputs)).toThrow(/the pinned validator refuses the team: the pinned validator says no/);
+      expect(calls).toBe(3);
+    } finally {
+      judge.mockRestore();
+    }
+    expect(() => readDataset(SOURCE, inputs)).not.toThrow();
+  });
+
+  it("hands a judged team over once, and only under the format it was judged for", () => {
+    const record = readDataset(SOURCE, inputs).splits.dev[0] as TeamRecord;
+    expect(takeJudgedTeam(record, "gen9other")).toBeUndefined();
+    expect(takeJudgedTeam(record, FORMAT)?.length).toBeGreaterThan(0);
+    expect(takeJudgedTeam(record, FORMAT)).toBeUndefined();
+  });
+
+  it("pools a directory whose hash the caller does not know: the same pool and the hash the reader computes", () => {
+    const config = configFor(SOURCE);
+    const named = datasetPoolDetail(engine, config);
+    const read = readPoolDetail(engine, config, SOURCE);
+    expect(read.pool).toEqual(named.pool);
+    expect(read.dataset_hash).toBe(pinned(SOURCE));
+    expect(read.records_before).toBe(named.records_before);
+  });
+
+  it("judges and normalises the record itself when the reader kept no judgement of it, to the same pool", () => {
+    const config = configFor(SOURCE);
+    const kept = datasetTeamPool(engine, config);
+    const none = vi.spyOn(reader, "takeJudgedTeam").mockReturnValue(undefined);
+    try {
+      expect(datasetTeamPool(engine, config)).toEqual(kept);
+      expect(none).toHaveBeenCalled();
+    } finally {
+      none.mockRestore();
+    }
   });
 
   it("leaves out teams with an excluded ability, and refuses a pool that is empty after it", () => {

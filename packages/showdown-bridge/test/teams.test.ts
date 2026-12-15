@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   TEAM_VERDICTS,
   type TeamVerdictLog,
@@ -112,5 +112,68 @@ describe("team fixtures", () => {
   it("match the committed validator log", () => {
     const committed = JSON.parse(paste(TEAM_VERDICTS)) as TeamVerdictLog;
     expect(committed).toEqual(teamVerdicts(engine));
+  });
+});
+
+describe("validateTeam over many teams", () => {
+  const manifest = teamFixtureManifest();
+  const format = resolveFormat(engine, manifest.format_id);
+
+  it("builds the pinned validator once per format and gives each team the verdict a fresh validator gives", () => {
+    const get = vi.spyOn(engine.sim.TeamValidator, "get");
+    try {
+      const files = Object.keys(manifest.fixtures);
+      let built = 0;
+      for (const round of [0, 1]) {
+        for (const file of files) {
+          const team = importPaste(engine, paste(file));
+          const fresh = engine.sim.TeamValidator.get(format.formatId).validateTeam(structuredClone(team)) ?? [];
+          get.mockClear();
+          const verdict = validateTeam(engine, format, team);
+          expect(verdict.problems, `${file} round ${round}`).toEqual(fresh);
+          built += get.mock.calls.length;
+        }
+      }
+      // At most one (none when an earlier call already holds it), not one per team.
+      expect(built).toBeLessThanOrEqual(1);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("drops a validator whose judgement threw, so the next team meets a fresh one", () => {
+    const team = importPaste(engine, paste(Object.keys(manifest.fixtures)[0] as string));
+    const proto = Object.getPrototypeOf(engine.sim.TeamValidator.get(manifest.format_id)) as { validateTeam: (team: unknown) => unknown };
+    const real = proto.validateTeam;
+    const boom = vi.spyOn(proto, "validateTeam").mockImplementationOnce(() => {
+      throw new Error("engine fault");
+    });
+    try {
+      expect(() => validateTeam(engine, format, team)).toThrow("engine fault");
+    } finally {
+      boom.mockRestore();
+    }
+    expect(proto.validateTeam).toBe(real);
+    const get = vi.spyOn(engine.sim.TeamValidator, "get");
+    try {
+      validateTeam(engine, format, importPaste(engine, paste(Object.keys(manifest.fixtures)[0] as string)));
+      expect(get.mock.calls.length).toBe(1);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("still refuses an illegal team on the kept validator, every time, also after a legal one", () => {
+    const entries = Object.entries(manifest.fixtures);
+    const legal = entries.find(([, fixture]) => fixture.expect === "legal")?.[0] as string;
+    const illegal = entries.filter(([, fixture]) => fixture.expect === "illegal").map(([file]) => file);
+    expect(illegal.length).toBeGreaterThan(0);
+    expect(validateTeam(engine, format, importPaste(engine, paste(legal))).valid).toBe(true);
+    for (const file of [...illegal, ...illegal]) {
+      const verdict = validateTeam(engine, format, importPaste(engine, paste(file)));
+      expect(verdict.valid, file).toBe(false);
+      expect(verdict.problems.length, file).toBeGreaterThan(0);
+      expect(validateTeam(engine, format, importPaste(engine, paste(legal))).valid, `${file} then legal`).toBe(true);
+    }
   });
 });
