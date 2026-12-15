@@ -1713,6 +1713,17 @@ class EncoderSession:
         """The last ``|request|`` line fed (``None`` before one)."""
         return self._last_request
 
+    def continues(self, query: Mapping[str, Any]) -> bool:
+        """Whether ``query``'s channel extends what this session has fed (same player and
+        team, the lines fed are a prefix of its log): ``encode`` then reduces only the new lines."""
+        observation = query["observation"]
+        fed = self._fed
+        return (
+            self._reducer is not None
+            and self._key == (observation["player"], observation["team"]["team"])
+            and observation["log"][: len(fed)] == fed
+        )
+
     def encode(self, query: Mapping[str, Any], value_only: bool = False) -> EncodedQuery:
         observation = query["observation"]
         log = observation["log"]
