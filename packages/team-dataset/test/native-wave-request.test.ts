@@ -40,6 +40,19 @@ describe("the wave request", () => {
     expect(built.entries.map((e) => e.seats)).toEqual([{ p1: 0, p2: 0 }, { p1: 1, p2: 0 }, { p1: 0, p2: 2 }]);
   });
 
+  it("carries max_turns when given and is byte for byte the old request when it is absent", () => {
+    const text = readFileSync(FIXTURE, "utf8");
+    const base = fixture();
+    expect("max_turns" in base).toBe(false);
+    expect("max_turns" in parseWaveRequest(base)).toBe(false);
+    expect(JSON.stringify(parseWaveRequest(base))).toBe(JSON.stringify(JSON.parse(text)));
+    expect(parseWaveRequest({ ...base, max_turns: 6 }).max_turns).toBe(6);
+    for (const bad of [0, -1, 1.5, "6", null, 2 ** 32]) expect(() => parseWaveRequest({ ...base, max_turns: bad })).toThrow(/max_turns/);
+    const common = { engine: stubEngine, teams: stubTeams, team_hashes: stubHashes, ctx: { generation: 1, attempt: 1, ledger_hash: "l" }, policy_id: "p", threads: 1, sampling: SAMPLING, inference_env_path: "e.json", plan: [selfEntry(0)] };
+    expect(buildWaveRequest({ ...common, max_turns: 6 }).max_turns).toBe(6);
+    expect("max_turns" in buildWaveRequest(common)).toBe(false);
+  });
+
   it("refuses a request without teams, with a team no entry uses, or an entry whose team is missing", () => {
     const base = fixture();
     const { teams: _gone, ...without } = base;

@@ -70,6 +70,7 @@ fn setup(inputs: &common::Inputs, games: u32, config: &str) -> Setup {
         plan: plan(games, inputs.teams.len()),
         slots: 4,
         threads: 2,
+        max_turns: 100,
         policy_id: "policy:test".to_owned(),
         record: "closed".to_owned(),
         argmax: true,
@@ -265,7 +266,7 @@ fn the_records_carry_the_digest_of_the_engines_own_channel_and_candidates() {
             .unwrap(),
     );
     let mut reference = Host::new(threads, &cfg, entries, 4, move |n| Recording {
-        inner: PortEngine::new(&dex, &pool, n, true),
+        inner: PortEngine::new(&dex, &pool, n, true, 100),
         seen: kept.clone(),
         game: vec![0; n],
         teams: vec![[0, 0]; n],
