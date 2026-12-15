@@ -948,7 +948,10 @@ mod tests {
         let rows = [row(0, 5, 0, 2, 2), row(1, 7, 2, 1, 2)];
         let mut answers = [0.0_f32; 3];
         infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
-        assert_eq!(answers.map(f32::to_bits), [0.5_f32, 0.5, 1.0].map(f32::to_bits));
+        assert_eq!(
+            answers.map(f32::to_bits),
+            [0.5_f32, 0.5, 1.0].map(f32::to_bits)
+        );
         assert_eq!(rig.policy.replays(), 1);
         assert_eq!(rig.wakes.get(), 1);
         let layout = golden_params().layout().unwrap();
@@ -991,8 +994,16 @@ mod tests {
         infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
         assert_eq!(rig.policy.replays(), 3);
         assert_eq!(rig.wakes.get(), 2);
-        assert!(answers[..10].iter().all(|p| p.to_bits() == 0.5_f32.to_bits()));
-        assert!(answers[10..].iter().all(|p| p.to_bits() == 0.25_f32.to_bits()));
+        assert!(
+            answers[..10]
+                .iter()
+                .all(|p| p.to_bits() == 0.5_f32.to_bits())
+        );
+        assert!(
+            answers[10..]
+                .iter()
+                .all(|p| p.to_bits() == 0.25_f32.to_bits())
+        );
     }
 
     #[test]
