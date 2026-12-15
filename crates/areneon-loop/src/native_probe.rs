@@ -11,8 +11,9 @@
 //!   [`MAX_DEATHS`] times in a row, as the TypeScript backend does.
 //! * [`LedgerAdmission`] is the differential ledger's verdict ([`Admission`]): the entities of a query (its kind, each Pokemon's species,
 //!   ability, item, status and moves, the used moves and the declared field), routed by the rule of `admissionRouter`
-//!   (`packages/differential/src/admission.ts`). A declared Mega Evolution names a forme the loop has no table for, so such a query is
-//!   not admitted here and the pinned probe answers it.
+//!   (`packages/differential/src/admission.ts`). A declared Mega Evolution names the Mega forme the engine's own forme table gives for
+//!   the held stone ([`LedgerAdmission::with_form_table`]); without the table, or for a stone or species it lacks, the query is not
+//!   admitted and the pinned probe answers it.
 //!
 //! No game rule is written here: names and ids come from the pastes and the ledger, every number from the probe.
 
@@ -598,6 +599,10 @@ pub struct LedgerAdmission {
     blocked: HashSet<String>,
     /// SHA-256 of the file's bytes (a record binds the ledger it was made under by this).
     sha256: String,
+    /// The engine's forme table, held stone to species to Mega forme (empty without one: a declared Mega Evolution is then not named).
+    forms: HashMap<String, HashMap<String, String>>,
+    /// SHA-256 of the form table's bytes; empty without one.
+    forms_sha256: String,
 }
 
 impl LedgerAdmission {
@@ -670,6 +675,50 @@ impl LedgerAdmission {
         Ok(ledger)
     }
 
+    /// Read the engine's forme table (`fixtures/showdown/<format>/form-table.json`, exported by the bridge from the pinned engine's own
+    /// `megaStone` data) so that a declared Mega Evolution names the Mega forme the held stone makes of the species. Nothing here
+    /// knows a forme: a stone or species the table lacks leaves the query unnamed (the pinned probe answers it).
+    ///
+    /// # Errors
+    /// The file is unreadable, not a form table, or of another pinned engine.
+    pub fn with_form_table(mut self, path: &Path, expected_showdown: &str) -> Result<Self, String> {
+        let text = fs::read(path).map_err(|e| format!("the form table is unreadable: {e}"))?;
+        let value: Value = serde_json::from_slice(&text)
+            .map_err(|e| format!("the form table is not JSON: {e}"))?;
+        if value["showdown_commit"].as_str() != Some(expected_showdown) {
+            return Err("the form table is for another pinned engine".to_string());
+        }
+        let items = value["item_formes"]
+            .as_object()
+            .ok_or("the form table has no item_formes")?;
+        let mut forms = HashMap::new();
+        for (item, formes) in items {
+            let formes = formes
+                .as_object()
+                .ok_or("a form table item does not map species to formes")?;
+            let mut by_species = HashMap::new();
+            for (species, forme) in formes {
+                let forme = forme.as_str().ok_or("a form table forme is not a string")?;
+                by_species.insert(species.clone(), forme.to_string());
+            }
+            forms.insert(item.clone(), by_species);
+        }
+        self.forms = forms;
+        self.forms_sha256 = Sha256::digest(&text)
+            .iter()
+            .fold(String::new(), |mut out, b| {
+                out.push_str(&format!("{b:02x}"));
+                out
+            });
+        Ok(self)
+    }
+
+    /// SHA-256 of the form table's bytes, hex; empty when none was read (a record binds the table it was made under by this).
+    #[must_use]
+    pub fn forms_sha256(&self) -> &str {
+        &self.forms_sha256
+    }
+
     /// SHA-256 of the ledger file's bytes, hex.
     #[must_use]
     pub fn sha256(&self) -> &str {
@@ -725,22 +774,47 @@ impl LedgerAdmission {
         Ok(())
     }
 
-    /// The entities of a query, sorted and unique; `None` when one cannot be named (a declared Mega Evolution, a paste the layer's
-    /// wire does not read, an id outside the ledger's alphabet): such a query is not admitted.
+    /// The entities of a query with no form table: a declared Mega Evolution is never named.
     #[must_use]
     pub fn entities(query: &ProbeQuery) -> Option<Vec<String>> {
+        Self::name(&HashMap::new(), query)
+    }
+
+    /// The entities of a query under this ledger's form table, sorted and unique; `None` when one cannot be named (a Mega
+    /// Evolution the table has no forme for, a paste the layer's wire does not read, an id outside the ledger's alphabet): such a
+    /// query is not admitted. A declared Mega Evolution names the Mega forme of the fighter's species and held stone, as the
+    /// TypeScript rule does (`queryFacts`); the own action's declared Mega Evolution of a speed order names no entity of its own.
+    #[must_use]
+    pub fn entities_of(&self, query: &ProbeQuery) -> Option<Vec<String>> {
+        Self::name(&self.forms, query)
+    }
+
+    fn name(
+        forms: &HashMap<String, HashMap<String, String>>,
+        query: &ProbeQuery,
+    ) -> Option<Vec<String>> {
         let mut out = Vec::new();
-        // a declared Mega Evolution of the own action (a speed order's) is declared state the ledger's entities do not name
+        // without a form table a declared Mega Evolution of the own action (a speed order's) is not named either
         let own_mega = matches!(query, ProbeQuery::Speed { own_mega: true, .. });
+        if own_mega && forms.is_empty() {
+            return None;
+        }
         // The entities are what the answer can depend on (#1614, `mechanics-level.ts`): the other moves of a set are not entities,
         // because the probe runs only the declared move (damage) or reads the actions' speed and priority (speed order), and a
         // stats answer reads the species forme alone.
         let mut mon = |paste: &str, fighter: Option<&Fighter>| -> Option<()> {
-            if fighter.is_some_and(|f| f.mega) || own_mega {
-                return None;
-            }
             let set = wire_set(paste).ok()?;
-            out.push(format!("species:{}", to_id(set["species"].as_str()?)));
+            let species = to_id(set["species"].as_str()?);
+            // the forme the held stone makes of the species, from the engine's own data
+            let species = if fighter.is_some_and(|f| f.mega) {
+                forms
+                    .get(&to_id(set["item"].as_str()?))?
+                    .get(&species)?
+                    .clone()
+            } else {
+                species
+            };
+            out.push(format!("species:{species}"));
             // the set must still be one the wire reads in full, as the probe's envelope validates every move
             set["moves"]
                 .as_array()?
@@ -907,11 +981,12 @@ impl<A: Admission + ?Sized> Admission for &A {
 
 impl Admission for LedgerAdmission {
     fn admitted(&self, query: &ProbeQuery) -> bool {
-        Self::entities(query).is_some_and(|entities| self.routes(&entities))
+        self.entities_of(query)
+            .is_some_and(|entities| self.routes(&entities))
     }
 
     fn refusal(&self, query: &ProbeQuery) -> String {
-        match Self::entities(query) {
+        match self.entities_of(query) {
             None if declares_mega(query) => "mega".to_string(),
             None => "unnamed".to_string(),
             Some(entities) => self
@@ -1291,8 +1366,8 @@ mod tests {
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
     /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. Since #1614 a query's entities are
-    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 1,274 of the 1,336 (718 at the 0f453037 ledger, 958 at the 10f88a12 one) recorded
-    /// queries without a declared Mega Evolution (3 before), and `admission-entities.json` (held by the TypeScript test over the real
+    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 1,717 of the 1,794 recorded queries (1,274 of the 1,336 without a declared Mega
+    /// Evolution; 718 at the 0f453037 ledger, 958 at the 10f88a12 one; 3 before), and `admission-entities.json` (held by the TypeScript test over the real
     /// `queryFacts`) names the entities of each one: this side reproduces them all.
     #[test]
     fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
@@ -1309,7 +1384,12 @@ mod tests {
             header["backend"]["backend_commit"].as_str().unwrap(),
             header["showdown_commit"].as_str().unwrap(),
         )
-        .expect("the committed ledger reads under its own commits");
+        .expect("the committed ledger reads under its own commits")
+        .with_form_table(
+            &root.join("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+            header["showdown_commit"].as_str().unwrap(),
+        )
+        .expect("the engine's form table");
         let games: Value = serde_json::from_str(
             &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/games.json")).unwrap(),
         )
@@ -1332,9 +1412,9 @@ mod tests {
             let query = crate::wire::query_from_value(&serde_json::from_str(key).unwrap())
                 .expect("a recorded query");
             queries += 1;
-            // every recorded query without a declared Mega Evolution has nameable entities, in the ledger's alphabet
-            // the entities are the very ones the TypeScript rule names (null for a declared Mega Evolution)
-            let names = LedgerAdmission::entities(&query);
+            // every recorded query has nameable entities, in the ledger's alphabet, and they are the very ones the TypeScript rule
+            // names (a declared Mega Evolution names the Mega forme)
+            let names = ledger.entities_of(&query);
             assert_eq!(
                 serde_json::to_value(&names).unwrap(),
                 expected["entities"][&hash],
@@ -1342,7 +1422,7 @@ mod tests {
             );
             if key.contains("\"mega\":true") {
                 declared_mega += 1;
-                assert_eq!(names, None);
+                assert!(names.is_some(), "{key}");
             } else if names.is_some() {
                 named += 1;
             }
@@ -1354,20 +1434,111 @@ mod tests {
                 *reasons.entry(kind).or_default() += 1;
             }
         }
-        // the recorded queries the ledger refuses: 458 declare a Mega Evolution, the rest (62) name an entity or pair it lacks
-        assert_eq!(reasons.get("mega"), Some(&458), "{reasons:?}");
-        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1274, "{reasons:?}");
-        assert!(!reasons.contains_key("admitted") && !reasons.contains_key("unnamed"));
+        // the recorded queries the ledger refuses (77 of 1,794) name an entity or pair it lacks; none is refused for want of a name
+        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1717, "{reasons:?}");
+        assert!(!reasons.contains_key("mega") && !reasons.contains_key("unnamed"));
+        assert!(!reasons.contains_key("admitted"));
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 1274,
-            "the router's rule admits 1274 of the recorded queries"
+            admitted, 1717,
+            "the router's rule admits 1717 of the recorded queries"
         );
         assert_eq!(
-            expected["admitted_by_committed_ledger"], 1274,
+            expected["admitted_by_committed_ledger"], 1717,
             "the fixture names the same count"
         );
+    }
+
+    #[test]
+    fn a_declared_mega_evolution_names_the_forme_the_engines_table_gives() {
+        let dir = std::env::temp_dir().join(format!("areneon-forms-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("form-table.json");
+        let table = |engine: &str, items: &str| {
+            fs::write(
+                &path,
+                format!(r#"{{"showdown_commit":"{engine}","item_formes":{items}}}"#),
+            )
+            .unwrap();
+        };
+        table(ENGINE, r#"{"glimmoranite":{"glimmora":"glimmoramega"}}"#);
+        let ledger = LedgerAdmission::default()
+            .with_form_table(&path, ENGINE)
+            .unwrap();
+        assert_eq!(ledger.forms_sha256().len(), 64);
+        assert_eq!(LedgerAdmission::default().forms_sha256(), "");
+        // the Mega forme replaces the species, the ability, the stone and the rest stay as declared
+        let names = ledger.entities_of(&damage(true, None)).unwrap();
+        assert!(names.contains(&"species:glimmoramega".to_string()));
+        assert!(!names.contains(&"species:glimmora".to_string()));
+        assert!(names.contains(&"item:glimmoranite".to_string()));
+        assert!(names.contains(&"ability:corrosion".to_string()));
+        // a fighter that did not Mega Evolve is named by its own species
+        let plain = ledger.entities_of(&damage(false, None)).unwrap();
+        assert!(plain.contains(&"species:glimmora".to_string()));
+        // the own action's declared Mega Evolution of a speed order names no entity of its own once a table is held
+        let speed = |own_mega: bool| ProbeQuery::Speed {
+            own: fighter(PASTE, false, None),
+            foe: fighter("Hatterene\nAbility: Healer\n", false, None),
+            own_move: "toxic".to_string(),
+            own_mega,
+            foe_move: "facade".to_string(),
+            field: field(),
+        };
+        assert_eq!(
+            ledger.entities_of(&speed(true)),
+            ledger.entities_of(&speed(false))
+        );
+        assert!(ledger.entities_of(&speed(true)).is_some());
+        // a stone or species the table lacks is not named: the pinned probe answers it
+        table(ENGINE, r#"{"other":{"glimmora":"glimmoramega"}}"#);
+        let other = LedgerAdmission::default()
+            .with_form_table(&path, ENGINE)
+            .unwrap();
+        assert_eq!(other.entities_of(&damage(true, None)), None);
+        table(ENGINE, r#"{"glimmoranite":{"hatterene":"hatteremega"}}"#);
+        let other = LedgerAdmission::default()
+            .with_form_table(&path, ENGINE)
+            .unwrap();
+        assert_eq!(other.entities_of(&damage(true, None)), None);
+        // no table: nothing Mega is named
+        assert_eq!(
+            LedgerAdmission::default().entities_of(&damage(true, None)),
+            None
+        );
+        // a table of another engine, an unreadable one and a malformed one are refused
+        table(&"9".repeat(40), "{}");
+        assert!(
+            LedgerAdmission::default()
+                .with_form_table(&path, ENGINE)
+                .is_err()
+        );
+        assert!(
+            LedgerAdmission::default()
+                .with_form_table(&dir.join("missing.json"), ENGINE)
+                .is_err()
+        );
+        fs::write(&path, "not json").unwrap();
+        assert!(
+            LedgerAdmission::default()
+                .with_form_table(&path, ENGINE)
+                .is_err()
+        );
+        for bad in [
+            r#"{"showdown_commit":"E"}"#,
+            r#"{"showdown_commit":"E","item_formes":{"a":1}}"#,
+            r#"{"showdown_commit":"E","item_formes":{"a":{"b":2}}}"#,
+        ] {
+            fs::write(&path, bad.replace('E', ENGINE)).unwrap();
+            assert!(
+                LedgerAdmission::default()
+                    .with_form_table(&path, ENGINE)
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
