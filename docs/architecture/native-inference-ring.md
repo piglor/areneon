@@ -1,6 +1,6 @@
 # Native inference ring (`ring/1`)
 
-The shared-memory protocol between a Rust game worker and the per-GPU inference service (ADR-034 §2). It is internal, not a contract (ADR-008): it is never written to disk, hashed into a record or sent over a network. The Rust worker (`crates/areneon-loop-*`) and the Python service (`ml/areneon_ml/native_play/`) code against this page and the golden image `fixtures/native-loop/ring-v1-tiny.hex` (lowercase hex, 64 bytes per line; binary files are not committed; description: `ring-v1-tiny.json`). The Python twin is `ring_layout.py`; its tests and the Rust tests read the same bytes.
+The shared-memory protocol between a Rust game worker and the per-GPU inference service (ADR-034 §2). It is internal, not a contract (ADR-008): it is never written to disk, hashed into a record or sent over a network. The Rust worker (`crates/areneon-loop-*`) and the Python service (`ml/areneon_ml/native_play/`) code against this page and the golden image `fixtures/native-loop/ring-v1-tiny.hex` (lowercase hex, 64 bytes per line; binary files are not committed; description: `ring-v1-tiny.json`). The Python twin is `ring_layout.py` (layout) and `ring.py` (reader and writer); the Python twin keeps the release/acquire pairs below as plain stores in the order written, which is correct only on x86-64 (total store order), so `ring.py` refuses to import on any other machine (the Rust worker uses real atomics); its tests and the Rust tests read the same bytes.
 
 ## What crosses
 
