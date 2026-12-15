@@ -14,7 +14,7 @@ use areneon_loop::damage_seat::{
 };
 use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
 use areneon_loop::engine::{
-    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
 use areneon_loop::host::{Host, HostError, RowInfo};
 use areneon_loop::native_port::NativeProbe;
@@ -91,6 +91,15 @@ impl Engine for PortEngine {
 
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
         self.live()?.channel(slot, seat)
+    }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Tail, EngineError> {
+        self.live()?.channel_from(slot, seat, start)
     }
 }
 

@@ -9,9 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
 use areneon_loop::host::run_with_policy;
+use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::NullPolicy;
 use areneon_loop::sampler::Player;
+use areneon_loop_ninjask::NinjaskEngine;
 use areneon_loop_py::core::{PlanRow, Setup, stats_pairs};
+use ninjask::Dex;
 
 fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
     (0..games)
@@ -360,4 +363,106 @@ fn a_wrapped_engine_plays_the_same_bytes_as_the_plain_one() {
         calls.load(Ordering::Relaxed) > 0,
         "every engine call went through the wrapper"
     );
+}
+
+fn channel_engine(inputs: &common::Inputs, slots: usize) -> NinjaskEngine {
+    let dex = Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap();
+    NinjaskEngine::new(Arc::new(dex), Arc::new(inputs.teams.clone()), slots, true).unwrap()
+}
+
+fn plan_entry(index: u32, pool: usize) -> PlanEntry {
+    let (a, b) = (index as usize % pool, (index as usize + 1) % pool);
+    PlanEntry {
+        index,
+        seed: common::seed(index),
+        attempt: 0,
+        ledger_hash: format!("ledger-{index}"),
+        team_indices: [a, b],
+        team_hashes: [format!("team-{a}"), format!("team-{b}")],
+        seats: [SeatKind::Policy, SeatKind::Policy],
+    }
+}
+
+fn request_lines(lines: &[String]) -> u32 {
+    u32::try_from(lines.iter().filter(|l| l.starts_with("|request|")).count()).unwrap()
+}
+
+/// What a step's check sees: the engine, the pending decisions and the requests answering them.
+type Check<'a> = dyn FnMut(&mut NinjaskEngine, &[(Slot, Player)], &[Request]) + 'a;
+
+/// Plays the slot's game to its end on the first candidate of every request, calling `check` with the engine before each
+/// step; returns the number of steps.
+fn play_out(engine: &mut NinjaskEngine, check: &mut Check<'_>) -> usize {
+    let mut steps = 0;
+    loop {
+        let pending = engine.pending();
+        if pending.is_empty() {
+            return steps;
+        }
+        let requests = engine.requests(&pending).unwrap();
+        check(engine, &pending, &requests);
+        let picks: Vec<(Slot, Player, usize)> = pending
+            .iter()
+            .map(|(slot, seat)| (*slot, *seat, 0))
+            .collect();
+        engine.choose(&picks).unwrap();
+        steps += 1;
+    }
+}
+
+#[test]
+fn a_channel_tail_is_the_whole_channel_without_its_prefix_and_never_reads_past_the_end() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let mut engine = channel_engine(&inputs, 1);
+    let entry = plan_entry(0, inputs.teams.len());
+    engine
+        .start(&[Start {
+            slot: 0,
+            entry: &entry,
+        }])
+        .unwrap();
+    let mut checked = 0;
+    play_out(&mut engine, &mut |engine, _, _| {
+        for seat in Player::BOTH {
+            let whole = engine.channel(0, seat).unwrap().lines;
+            for start in [0, 1, whole.len() / 2, whole.len()] {
+                let tail = engine.channel_from(0, seat, start).unwrap();
+                assert_eq!(tail.lines, whole[start..], "start {start}");
+                assert_eq!(tail.total, whole.len());
+            }
+            assert!(
+                engine.channel_from(0, seat, whole.len() + 1).is_err(),
+                "a start past the end is an error, not an empty tail"
+            );
+            checked += 1;
+        }
+    });
+    assert!(checked > 0, "the game had steps");
+}
+
+#[test]
+fn request_numbering_is_the_channels_own_across_a_slot_reset() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let mut engine = channel_engine(&inputs, 1);
+    for game in 0..3 {
+        let entry = plan_entry(game, inputs.teams.len());
+        engine
+            .start(&[Start {
+                slot: 0,
+                entry: &entry,
+            }])
+            .unwrap();
+        let steps = play_out(&mut engine, &mut |engine, pending, requests| {
+            for ((slot, seat), request) in pending.iter().zip(requests) {
+                // Every request is numbered by the request lines its seat's whole channel holds; a reset game starts from 1.
+                let lines = engine.channel(*slot, *seat).unwrap().lines;
+                assert_eq!(request.request_seq, request_lines(&lines), "game {game}");
+            }
+        });
+        assert!(steps > 0, "game {game} was played");
+    }
 }
