@@ -1,6 +1,6 @@
 // The commands of the native campaign (`scripts/native-campaign.ts`; docs/architecture/native-battle.md):
 //
-//   shard  --fork-commit SHA --shard K/S --battles N --out SHARD.jsonl [--max-turns 100] [--pool fixtures|dataset:DIR] (--dataset DIR is dataset:DIR) [--native-python PY --native-data DIR --native-module DIR]
+//   shard  --fork-commit SHA --shard K/S --battles N [--from F] --out SHARD.jsonl [--max-turns 100] [--pool fixtures|dataset:DIR] (--dataset DIR is dataset:DIR) [--native-python PY --native-data DIR --native-module DIR]
 //          battles K, K+S, ... below N of the fresh corpus: each recorded on the unmodified pinned engine, replayed on the native backend
 //          natural-seed and forced-draw, compared at every step; one compact line per battle, each naming the corpus it was drawn from
 //          (fork commit, pool, format, turn cap). Resumable: lines already in --out are kept if they are of this corpus and shard
@@ -27,12 +27,14 @@ import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableVerifier, unplayableWord, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const OPTIONS = {
   "fork-commit": { type: "string" },
   shard: { type: "string" },
+  // The first battle a shard plays (default 0): a corpus extended past an earlier campaign's `--battles` plays only the added battles; the ledger takes every line.
+  from: { type: "string", default: "0" },
   shards: { type: "string" },
   battles: { type: "string" },
   out: { type: "string" },
@@ -101,6 +103,12 @@ export function readShard(path: string, repair = false): CampaignLine[] {
     });
 }
 
+/** A forfeit a line names: exactly the runner's player, request_seq, cause `crash` and the policy actor's detail. */
+function forfeitOk(v: unknown): boolean {
+  const f = v as Record<string, unknown> | null;
+  return typeof f === "object" && f !== null && Object.keys(f).sort().join() === "cause,detail,player,request_seq" && f.cause === "crash" && (f.player === "p1" || f.player === "p2") && typeof f.request_seq === "number" && Number.isSafeInteger(f.request_seq) && f.request_seq >= 0 && typeof f.detail === "string" && /^no candidate features: [a-z_]+$/.test(f.detail);
+}
+
 /** An unplayable line is exactly `{source, index, unplayable: {phase, engine_error, turn?, request_seq?}}` with the words the verifier knows: any other shape is refused. */
 function assertUnplayableShape(line: UnplayableBattle, at: number): void {
   const claim = line.unplayable as unknown;
@@ -110,13 +118,14 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
     Object.keys(line).sort().join() !== "index,source,unplayable" ||
     typeof claim !== "object" ||
     claim === null ||
-    !Object.keys(c).every((k) => ["phase", "engine_error", "turn", "request_seq"].includes(k)) ||
+    !Object.keys(c).every((k) => ["phase", "engine_error", "forfeit", "turn", "request_seq"].includes(k)) ||
     c.phase !== "record" ||
-    c.engine_error !== UNPLAYABLE_ENGINE_ERROR ||
+    (c.engine_error !== UNPLAYABLE_ENGINE_ERROR && c.engine_error !== PAIR_ACTOR_FORFEIT) ||
+    (c.engine_error === PAIR_ACTOR_FORFEIT ? !forfeitOk(c.forfeit) : c.forfeit !== undefined) ||
     !ok(c.turn) ||
     !ok(c.request_seq)
   )
-    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, integer turn and request_seq only)`);
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
@@ -133,27 +142,31 @@ export interface ShardPorts {
 }
 
 /** Compare battles `k, k + s, ...` below `battles`, appending a line per battle to `out`; battles already there are kept, if they are this corpus's and this shard's. */
-export async function runShard(ports: ShardPorts, shard: [number, number], battles: number, out: string): Promise<number> {
+export async function runShard(ports: ShardPorts, shard: [number, number], battles: number, out: string, from = 0): Promise<number> {
   const [k, s] = shard;
+  if (!Number.isSafeInteger(from) || from < 0 || from > battles) throw new CampaignError(`the first battle ${from} is not an integer from 0 to the ${battles} battles`);
   const mine = jcs(ports.source as unknown as Json);
   const done = new Set<number>();
   for (const b of readShard(out, true)) {
     if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format or turn cap differ): not resumed`);
     if (b.index % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
+    if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
     done.add(b.index);
   }
   let written = 0;
-  for (let index = k; index < battles; index += s) {
+  // The first index of this shard at or after `from`: an extension of a corpus plays only the battles it adds, and the ledger (`campaignLedger`) takes the old and the new lines together.
+  for (let index = k + Math.max(0, Math.ceil((from - k) / s)) * s; index < battles; index += s) {
     if (done.has(index)) continue;
     let recorded: Awaited<ReturnType<ShardPorts["record"]>>;
     try {
       recorded = await ports.record(index);
     } catch (error) {
-      // ONLY the engine's own "Choices are done immediately after a request", ONLY from the record step (#1539): the referee cannot play this battle. Anything else crashes the shard.
-      const engine_error = unplayableWord(error);
-      if (engine_error === undefined) throw error;
+      // ONLY the engine's own "Choices are done immediately after a request" (#1539: the referee cannot play this battle) or ONLY a pair actor's forfeit (#1684), ONLY from the record step. Anything else crashes the shard.
+      const claim = unplayableClaim(error);
+      if (claim === undefined) throw error;
+      const { engine_error } = claim;
       const { turn, request_seq } = ports.progress?.() ?? {};
-      const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
+      const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(claim.forfeit === undefined ? {} : { forfeit: claim.forfeit }), ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
       appendFileSync(out, `${JSON.stringify(line)}\n`);
       written += 1;
       ports.log?.(`shard ${k}/${s} battle ${index}: unplayable (${engine_error})`);
@@ -283,7 +296,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
-      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out);
+      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out, count("from", values.from, 0));
       return { written };
     } finally {
       natural.close();
