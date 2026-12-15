@@ -1,0 +1,441 @@
+//! What the worker writes: the records held to the plan, the counters and stages, the stdout lines, and the
+//! `inference-env.json` of the attempt. The shapes and the bytes are those of `wave_host.py` (`checked_records`,
+//! `split_stats`, `events_of`, `write_environment`): the generation's wave backend reads both the same.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use areneon_loop::json::Json;
+use areneon_loop::record::NativeGameRecord;
+use areneon_loop::wave::Stats;
+use serde_json::Value;
+
+use super::request::WaveRequest;
+
+pub const FINGERPRINT_FILE: &str = "inference-env.json";
+const MAX_STATS: usize = 64;
+const EXTRA_STATS: usize = 2; // policy_rows and replays
+const STAGE_KEYS: [&str; 4] = ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"];
+
+/// A record, stat or environment the worker cannot write; the message states the rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractError(pub String);
+
+impl fmt::Display for ContractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ContractError {}
+
+fn contract<T>(rule: &str) -> Result<T, ContractError> {
+    Err(ContractError(rule.to_owned()))
+}
+
+/// A JSON value as the integers-only [`Json`] of the contracts. Any float is refused.
+///
+/// # Errors
+/// A number that is not an integer of 64 bits.
+pub fn json_of(value: &Value) -> Result<Json, ContractError> {
+    Ok(match value {
+        Value::Null => Json::Null,
+        Value::Bool(b) => Json::Bool(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Json::Int(i),
+            None => return contract("a number in a hashed document is an integer"),
+        },
+        Value::String(s) => Json::Str(s.clone()),
+        Value::Array(items) => Json::Arr(items.iter().map(json_of).collect::<Result<_, _>>()?),
+        Value::Object(map) => Json::Obj(
+            map.iter()
+                .map(|(k, v)| Ok((k.clone(), json_of(v)?)))
+                .collect::<Result<_, ContractError>>()?,
+        ),
+    })
+}
+
+fn int(n: u64) -> Result<Json, ContractError> {
+    i64::try_from(n)
+        .map(Json::Int)
+        .map_err(|_| ContractError("a counter is a whole number of 63 bits".to_owned()))
+}
+
+/// The attempt's records, held to the plan (every game once, none it did not ask for), with each record's dense team
+/// numbers (the host's pool is the request's teams in order) mapped back to the request's pool indices, sorted by
+/// plan index.
+///
+/// # Errors
+/// A record the plan did not ask for, or twice, or one missing; a record naming a team the request does not carry.
+pub fn checked_records(
+    request: &WaveRequest,
+    records: Vec<NativeGameRecord>,
+) -> Result<Vec<Json>, ContractError> {
+    let pool: Vec<u64> = request.teams.iter().map(|t| t.index).collect();
+    let games: BTreeSet<u32> = request.entries.iter().map(|e| e.game).collect();
+    let mut seen = BTreeSet::new();
+    let mut checked = Vec::new();
+    for mut record in records {
+        if !games.contains(&record.plan_index) || !seen.insert(record.plan_index) {
+            return contract("the host returned a record the plan did not ask for, or twice");
+        }
+        let mut placed = [0_usize; 2];
+        for (seat, dense) in record.team_indices.iter().enumerate() {
+            let Some(index) = pool.get(*dense).and_then(|i| usize::try_from(*i).ok()) else {
+                return contract("a record names a team the request does not carry");
+            };
+            placed[seat] = index;
+        }
+        record.team_indices = placed;
+        checked.push((record.plan_index, record.to_json()));
+    }
+    if seen != games {
+        return contract("the host did not return a record for every game of the plan");
+    }
+    checked.sort_by_key(|(game, _)| *game);
+    Ok(checked.into_iter().map(|(_, json)| json).collect())
+}
+
+/// The host's counters (every stat but the three stage timers, plus the policy rows and replays) and the four
+/// stages in nanoseconds (`policy_ns` is measured by the loop).
+///
+/// # Errors
+/// A counter beyond 63 bits.
+pub fn split_stats(
+    stats: &Stats,
+    policy_rows: u64,
+    replays: u64,
+    policy_ns: u64,
+) -> Result<(Json, Json), ContractError> {
+    let counters = vec![
+        ("games_started".to_owned(), int(stats.games_started)?),
+        ("games_finished".to_owned(), int(stats.games_finished)?),
+        ("policy_decisions".to_owned(), int(stats.policy_decisions)?),
+        (
+            "scripted_decisions".to_owned(),
+            int(stats.scripted_decisions)?,
+        ),
+        ("refusals".to_owned(), int(stats.refusals)?),
+        ("advances".to_owned(), int(stats.advances)?),
+        ("live_slots".to_owned(), int(stats.live_slots)?),
+        ("total_slots".to_owned(), int(stats.total_slots)?),
+        (
+            "advances_under_quarter".to_owned(),
+            int(stats.advances_under_quarter)?,
+        ),
+        ("policy_rows".to_owned(), int(policy_rows)?),
+        ("replays".to_owned(), int(replays)?),
+    ];
+    let by_name: BTreeMap<&str, u64> = BTreeMap::from([
+        ("engine_ns", stats.engine_ns),
+        ("reducer_encoder_ns", stats.reducer_encoder_ns),
+        ("policy_ns", policy_ns),
+        ("sampler_ns", stats.sampler_ns),
+    ]);
+    let stages = STAGE_KEYS
+        .iter()
+        .map(|k| Ok(((*k).to_owned(), int(by_name.get(k).copied().unwrap_or(0))?)))
+        .collect::<Result<Vec<_>, ContractError>>()?;
+    check_counters(&counters)?;
+    Ok((Json::Obj(counters), Json::Obj(stages)))
+}
+
+/// The counters as the Python host holds them: at most 64 (the host's, plus the two the loop adds), each a lowercase
+/// name (`[a-z][a-z0-9_]*`) with a whole number.
+///
+/// # Errors
+/// More counters than that, a name outside the pattern or a value that is not a non-negative integer.
+pub fn check_counters(counters: &[(String, Json)]) -> Result<(), ContractError> {
+    let named = |name: &str| {
+        let mut chars = name.chars();
+        chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    if counters.len() > MAX_STATS - EXTRA_STATS
+        || !counters
+            .iter()
+            .all(|(k, v)| named(k) && matches!(v, Json::Int(n) if *n >= 0))
+    {
+        return contract("the host's stats are whole numbers under lowercase names, at most 64");
+    }
+    Ok(())
+}
+
+/// What a finished attempt reports besides its records.
+pub struct Report {
+    pub stats: Json,
+    pub stages: Json,
+    /// Each damage-aware seat's report; empty unless a damage-aware seat played.
+    pub seats: Vec<Json>,
+}
+
+fn any_stage(stages: &Json) -> bool {
+    matches!(stages, Json::Obj(pairs) if pairs.iter().any(|(_, v)| *v != Json::Int(0)))
+}
+
+/// The stdout lines of a finished attempt: each record, then `done` last. `stats` and `stages` are in `done` only
+/// when there are any, and `seat_reports` only when a damage-aware seat played, so every other wave keeps its bytes.
+#[must_use]
+pub fn events_of(records: &[Json], report: Option<&Report>) -> Vec<String> {
+    let mut lines: Vec<String> = records
+        .iter()
+        .map(|r| Json::obj([("kind", Json::str("record")), ("record", r.clone())]).jcs())
+        .collect();
+    let games = i64::try_from(records.len()).unwrap_or(i64::MAX);
+    let mut done = vec![
+        ("kind".to_owned(), Json::str("done")),
+        ("games".to_owned(), Json::Int(games)),
+    ];
+    if let Some(report) = report {
+        let has_stats = matches!(&report.stats, Json::Obj(p) if !p.is_empty());
+        if has_stats || any_stage(&report.stages) {
+            done.push(("stats".to_owned(), report.stats.clone()));
+            done.push(("stages".to_owned(), report.stages.clone()));
+        }
+        if !report.seats.is_empty() {
+            done.push(("seat_reports".to_owned(), Json::Arr(report.seats.clone())));
+        }
+    }
+    lines.push(Json::Obj(done).jcs());
+    lines
+}
+
+fn without_r_inv(document: &Json) -> Json {
+    match document {
+        Json::Obj(pairs) => Json::Obj(
+            pairs
+                .iter()
+                .filter(|(k, _)| k != "r_inv")
+                .cloned()
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// `inference-env.json` at the request's path; an attempt rerun must find it the same (the R-inv entry is an outcome,
+/// not part of the environment).
+///
+/// # Errors
+/// The path does not name the file, an existing file cannot be read or differs, or the file cannot be written.
+pub fn write_environment(path: &str, document: &Json) -> Result<(), ContractError> {
+    let target = Path::new(path);
+    if target.file_name().and_then(|n| n.to_str()) != Some(FINGERPRINT_FILE) {
+        return Err(ContractError(format!(
+            "the inference_env_path names {FINGERPRINT_FILE}"
+        )));
+    }
+    if target.exists() {
+        let found = fs::read_to_string(target)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| json_of(&v).ok())
+            .ok_or_else(|| {
+                ContractError("the generation's inference environment cannot be read".to_owned())
+            })?;
+        if without_r_inv(&found).jcs() != without_r_inv(document).jcs() {
+            return contract("the inference environment differs from the generation's own");
+        }
+        return Ok(());
+    }
+    let unwritable = |_| ContractError("the inference environment cannot be written".to_owned());
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(unwritable)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(unwritable)?;
+    file.write_all(format!("{}\n", document.jcs()).as_bytes())
+        .map_err(unwritable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::policy::fake_environment;
+    use crate::worker::request::tests_support::request_value;
+    use serde_json::json;
+
+    fn request() -> WaveRequest {
+        crate::worker::request::parse_request(&request_value().to_string()).unwrap()
+    }
+
+    fn record(game: u32, teams: [usize; 2]) -> NativeGameRecord {
+        NativeGameRecord {
+            plan_index: game,
+            seed: "s".to_owned(),
+            attempt: 0,
+            ledger_hash: "l".to_owned(),
+            team_indices: teams,
+            channels: [Vec::new(), Vec::new()],
+            team_hashes: ["a".to_owned(), "b".to_owned()],
+            request_hashes: [Vec::new(), Vec::new()],
+            choices: Vec::new(),
+            decisions: Vec::new(),
+            winner: None,
+            turns: 1,
+        }
+    }
+
+    #[test]
+    fn json_keeps_integers_and_refuses_floats() {
+        let v = json!({"b": [1, -2, null, true, "x"], "a": {"c": 3}});
+        assert_eq!(
+            json_of(&v).unwrap().jcs(),
+            r#"{"a":{"c":3},"b":[1,-2,null,true,"x"]}"#
+        );
+        assert!(json_of(&json!(1.5)).unwrap_err().0.contains("integer"));
+        assert!(json_of(&json!(u64::MAX)).is_err());
+    }
+
+    #[test]
+    fn records_are_mapped_back_to_the_pool_and_sorted() {
+        let request = request();
+        // the request's teams are 3 and 5: dense 1 is team 5
+        let out = checked_records(&request, vec![record(1, [1, 0]), record(0, [0, 1])]).unwrap();
+        let games: Vec<String> = out.iter().map(Json::jcs).collect();
+        assert!(
+            games[0].contains(r#""plan_index":0"#)
+                && games[0].contains(r#""team_indices":{"p1":3,"p2":5}"#)
+        );
+        assert!(games[1].contains(r#""team_indices":{"p1":5,"p2":3}"#));
+    }
+
+    #[test]
+    fn records_are_held_to_the_plan() {
+        let request = request();
+        let rule = |records| checked_records(&request, records).unwrap_err().0;
+        assert!(rule(vec![record(0, [0, 1]), record(0, [0, 1])]).contains("or twice"));
+        assert!(rule(vec![record(7, [0, 1])]).contains("did not ask for"));
+        assert!(rule(vec![record(0, [0, 9])]).contains("names a team"));
+        assert!(rule(vec![record(0, [0, 1])]).contains("every game"));
+    }
+
+    #[test]
+    fn stats_split_into_counters_and_four_stages() {
+        let stats = Stats {
+            games_started: 2,
+            engine_ns: 5,
+            sampler_ns: 7,
+            ..Stats::default()
+        };
+        let (counters, stages) = split_stats(&stats, 9, 3, 11).unwrap();
+        assert_eq!(
+            counters.jcs(),
+            r#"{"advances":0,"advances_under_quarter":0,"games_finished":0,"games_started":2,"live_slots":0,"policy_decisions":0,"policy_rows":9,"refusals":0,"replays":3,"scripted_decisions":0,"total_slots":0}"#
+        );
+        assert_eq!(
+            stages.jcs(),
+            r#"{"engine_ns":5,"policy_ns":11,"reducer_encoder_ns":0,"sampler_ns":7}"#
+        );
+        let too_big = Stats {
+            games_started: u64::MAX,
+            ..Stats::default()
+        };
+        assert!(split_stats(&too_big, 0, 0, 0).is_err());
+    }
+
+    #[test]
+    fn counters_are_held_to_the_python_hosts_rules() {
+        let ok = vec![("games_started".to_owned(), Json::Int(1))];
+        assert!(check_counters(&ok).is_ok());
+        for bad in [
+            vec![("Games".to_owned(), Json::Int(1))],
+            vec![("1x".to_owned(), Json::Int(1))],
+            vec![(String::new(), Json::Int(1))],
+            vec![("x-y".to_owned(), Json::Int(1))],
+            vec![("x".to_owned(), Json::Int(-1))],
+            vec![("x".to_owned(), Json::str("1"))],
+        ] {
+            assert!(check_counters(&bad).is_err());
+        }
+        let many: Vec<(String, Json)> = (0..63).map(|i| (format!("c{i}"), Json::Int(0))).collect();
+        assert!(check_counters(&many).is_err());
+        assert!(check_counters(&many[..62]).is_ok());
+    }
+
+    #[test]
+    fn done_comes_last_and_carries_only_what_there_is() {
+        let records = vec![Json::obj([("plan_index", Json::Int(0))])];
+        let empty = events_of(&[], None);
+        assert_eq!(empty, [r#"{"games":0,"kind":"done"}"#]);
+        let stats = Stats::default();
+        let (counters, stages) = split_stats(&stats, 0, 0, 0).unwrap();
+        let report = Report {
+            stats: counters,
+            stages,
+            seats: vec![Json::obj([("seat", Json::str("p2"))])],
+        };
+        let lines = events_of(&records, Some(&report));
+        assert_eq!(lines[0], r#"{"kind":"record","record":{"plan_index":0}}"#);
+        assert!(
+            lines[1].starts_with(
+                r#"{"games":1,"kind":"done","seat_reports":[{"seat":"p2"}],"stages":"#
+            )
+        );
+        // no stats, no stages and no seats: the bare done line
+        let bare = Report {
+            stats: Json::Obj(Vec::new()),
+            stages: Json::Obj(vec![("engine_ns".to_owned(), Json::Int(0))]),
+            seats: Vec::new(),
+        };
+        assert_eq!(
+            events_of(&records, Some(&bare))[1],
+            r#"{"games":1,"kind":"done"}"#
+        );
+    }
+
+    #[test]
+    fn the_environment_is_written_once_and_a_rerun_must_find_it_the_same() {
+        let dir = std::env::temp_dir().join(format!("areneon-env-{}", std::process::id()));
+        let path = dir.join("nested").join(FINGERPRINT_FILE);
+        let path = path.to_str().unwrap();
+        let document = fake_environment();
+        write_environment(path, &document).unwrap();
+        let text = fs::read_to_string(path).unwrap();
+        assert_eq!(text, format!("{}\n", document.jcs()));
+        // a rerun: the same environment passes whatever its R-inv outcome
+        let mut rerun = fake_environment();
+        if let Json::Obj(pairs) = &mut rerun {
+            pairs.retain(|(k, _)| k != "r_inv");
+        }
+        write_environment(path, &rerun).unwrap();
+        // a different environment, a different file name and an unreadable file are refused
+        let mut other = fake_environment();
+        if let Json::Obj(pairs) = &mut other {
+            pairs[0].1 = Json::str("gpu");
+        }
+        assert!(
+            write_environment(path, &other)
+                .unwrap_err()
+                .0
+                .contains("differs")
+        );
+        assert!(
+            write_environment("/x/other.json", &document)
+                .unwrap_err()
+                .0
+                .contains(FINGERPRINT_FILE)
+        );
+        fs::write(path, "not json").unwrap();
+        assert!(
+            write_environment(path, &document)
+                .unwrap_err()
+                .0
+                .contains("cannot be read")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        // a path that cannot be created
+        assert!(
+            write_environment("/proc/nope/inference-env.json", &document)
+                .unwrap_err()
+                .0
+                .contains("cannot be written")
+        );
+    }
+}

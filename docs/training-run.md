@@ -1460,6 +1460,8 @@ ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp
   --worker-python .venv/bin/python --node node   # the flags the end-to-end test passes
 ```
 
+Trust model of `fetch-native-module.sh`: it accepts the artifact of a `workflow_dispatch` run of any branch whose head SHA equals the requested commit, so for a commit that is not on main, that commit's own `native-module.yml` built the module (its code ran in CI and produced what lands in `.tmp/ninjask` and `.tmp/loop-py`). Fetch only commits you trust: your own reviewed branches or main. The script warns on stderr when the commit is not an ancestor of `origin/main`. An older commit whose workflow predates the input-less `native-module.yml` cannot be built this way. The installer sets mode 0755 on `ninjask-probe` and on `areneon-wave-worker` (the artifact zip drops mode bits).
+
 Each generation plays the games its routing admits on the native engine and the rest on Showdown under the routed id, shadow-checks a weighted sample against the pinned engine, and commits only an attempt whose shadow is clean (a difference revokes the entities involved, taints earlier generations that held them, and re-runs the generation as the next attempt). `RUN/backend-events.jsonl` is the hash-chained log of those events; `RUN/native/g<N>.json` holds each generation's summary (attempts, what each shadow saw, tensor audit, the ledger delta); the ledger in force is kept as a delta from the root ledger in each generation (`native-ledger-delta.json`) and in `RUN/native/ledger-delta.json` for a generation that did not commit, which is what a resume rebuilds the standing from.
 
 The end-to-end test is `packages/team-dataset/test/native-loop.python.test.ts` (skipped without the module, the ledger at `.tmp/native-ledger.jsonl` or `ARENEON_NATIVE_LEDGER`, and the Python environment; required under `ARENEON_REQUIRE_NINJASK=1`; about 10 minutes).
@@ -1629,7 +1631,7 @@ kill -TERM <pid> ...                                       # each, by number; th
 ```bash
 git pull --ff-only && git status --short && git submodule status      # clean; vendor/pokemon-showdown and vendor/ninjask at the pins
 make showdown                                                         # the pinned Showdown build
-scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq); its build.json names the pinned fork commit, clean
+scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq; with no run of that commit it dispatches native-module.yml on a branch whose head is it); its build.json names the pinned fork commit, clean
 ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the same fetch installed the wave host's extension from the CI artifact (native-module.yml builds it); build.json names the commit
 ```
 

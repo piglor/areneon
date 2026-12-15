@@ -18,6 +18,13 @@ publish = false
 name = "areneon_loop_py"
 crate-type = ["cdylib", "rlib"]
 
+# The Python-free game worker (ADR-034 section 1): `wave-request/1` on stdin, records on stdout, the policy behind a port. It
+# is the `worker` module of this library over the same engine setup, with no PyO3 (the `python` feature stays off for it).
+# The extension build is `--lib` (`make native-loop-py`); the worker is `make native-loop-worker`.
+[[bin]]
+name = "areneon-wave-worker"
+path = "src/bin/areneon_wave_worker.rs"
+
 [features]
 default = []
 python = ["dep:pyo3"]
@@ -36,6 +43,8 @@ areneon-observe = { path = "../areneon-observe", version = "=0.0.0" }
 areneon-observe-core = { path = "../areneon-observe-core", version = "=0.0.0" }
 ninjask = { path = "../../vendor/ninjask" }
 rayon = "=1.12.0"
+sha2 = "=0.11.3"
+libc = "=0.2.190"
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"], optional = true }
 
