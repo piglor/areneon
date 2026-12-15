@@ -11,6 +11,7 @@ import pytest
 import torch
 from areneon_ml.model import batch
 from areneon_ml.model.batch import ResidentBudgetError, ResidentQueries, collate
+from areneon_ml.model.encoder import EncodedQuery
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_trainer import trajs
@@ -18,7 +19,7 @@ from tests.ml.learner.test_trainer import trajs
 CPU = torch.device("cpu")
 
 
-def queries(role: str) -> list:
+def queries(role: str) -> list[EncodedQuery]:
     return [s.query for t in trajs(tiny_config()) if t.role == role for s in t.steps]
 
 
@@ -58,7 +59,7 @@ def test_an_empty_gather_is_refused() -> None:
         ResidentQueries([], CPU)
 
 
-def with_rows(found: list) -> list:
+def with_rows(found: list[EncodedQuery]) -> list[EncodedQuery]:
     """The queries given threat and foe rows of their own lengths, as probe-damage/2 has."""
     out = []
     for i, q in enumerate(found):
@@ -113,14 +114,14 @@ def test_a_store_over_its_budget_is_refused_before_anything_is_allocated(
     def allocated(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("the store allocated before the budget check")
 
-    monkeypatch.setattr(batch.torch, "full", allocated)
+    monkeypatch.setattr(torch, "full", allocated)
     with pytest.raises(ResidentBudgetError, match="does not fit the budget"):
         ResidentQueries(found, CPU, max_bytes=size - 1)
     monkeypatch.undo()
     assert ResidentQueries(found, CPU, max_bytes=size).nbytes == size
 
 
-def mixed(first: list, later: list) -> list:
+def mixed(first: list[EncodedQuery], later: list[EncodedQuery]) -> list[EncodedQuery]:
     return [*first[:3], *later[:3]]
 
 
