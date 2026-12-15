@@ -25,16 +25,69 @@ impl fmt::Display for PortError {
 
 impl std::error::Error for PortError {}
 
-/// The parked rows of one half-wave, as the host describes them, with the half-wave's row buffers.
-pub struct Batch<'a> {
-    pub half: usize,
+/// The parked rows of one half-wave, as the host describes them, with the half-wave's row buffers and its answer buffer.
+///
+/// Only the worker's issuing loop builds one (the constructor is private to the worker), from the host it holds
+/// mutably borrowed: `answers` is that borrow of the host's answer buffer, so a `Batch<'h>` cannot outlive the host's
+/// arena the tensors point into, and the host cannot be advanced or applied while a batch exists. That lifetime is what
+/// makes the ring client's views of the arena sound (`ring_sys::views`). A compile-fail doc test of "a batch outlives
+/// its host" is not feasible: the constructor is crate-private, so no doc test (an external crate) can name it, and
+/// the in-crate tests are all compiled, not failing; the loop's own borrow of `host.answers` enforces it.
+pub struct Batch<'h> {
+    pub(super) half: usize,
+    pub(super) temperature_ppm: u32,
+    pub(super) rows: &'h [RowInfo],
+    pub(super) tensors: &'h [RowTensor],
+    /// Where the probabilities go: `answer_len` values, row after row.
+    pub(super) answers: &'h mut [f32],
+}
+
+impl<'h> Batch<'h> {
+    pub(super) const fn new(
+        half: usize,
+        temperature_ppm: u32,
+        rows: &'h [RowInfo],
+        tensors: &'h [RowTensor],
+        answers: &'h mut [f32],
+    ) -> Self {
+        Self {
+            half,
+            temperature_ppm,
+            rows,
+            tensors,
+            answers,
+        }
+    }
+
+    /// The answer buffer to fill: the sum of the rows' candidates, in the rows' order.
+    pub fn answers_mut(&mut self) -> &mut [f32] {
+        self.answers
+    }
+
+    /// The half-wave.
+    #[must_use]
+    pub const fn half(&self) -> usize {
+        self.half
+    }
+
     /// The request's sampling temperature in parts per million (1 to 1,000,000): the policy tempers its softmax with it
     /// (the fake policy ignores it).
-    pub temperature_ppm: u32,
-    /// In answer-buffer order: row after row, each row's candidates contiguous from its `offset`.
-    pub rows: &'a [RowInfo],
+    #[must_use]
+    pub const fn temperature_ppm(&self) -> u32 {
+        self.temperature_ppm
+    }
+
+    /// The rows in answer-buffer order: row after row, each row's candidates contiguous from its `offset`.
+    #[must_use]
+    pub const fn rows(&self) -> &[RowInfo] {
+        self.rows
+    }
+
     /// The encoder's buffers of the half-wave (fixed for the host's life); the rows' places index them.
-    pub tensors: &'a [RowTensor],
+    #[must_use]
+    pub const fn tensors(&self) -> &[RowTensor] {
+        self.tensors
+    }
 }
 
 /// Probabilities for parked rows.
@@ -46,12 +99,30 @@ pub trait PolicyPort {
     /// The policy cannot state its environment.
     fn environment(&mut self) -> Result<Json, PortError>;
 
+    /// Whether this policy can play at the request's sampling temperature (parts per million), asked once before any
+    /// game starts. A policy whose temperature is not the request's to set refuses here.
+    ///
+    /// # Errors
+    /// The policy cannot play at this temperature.
+    fn accepts_temperature(&self, _temperature_ppm: u32) -> Result<(), PortError> {
+        Ok(())
+    }
+
+    /// Called once, before the first game starts, with the encoder's buffers of the first half-wave (empty when the host
+    /// encodes no rows): a port that holds a shared object checks its layout against them and waits for its peer here.
+    ///
+    /// # Errors
+    /// The peer is not what this worker was built for, or is not ready in time.
+    fn ready(&mut self, _tensors: &[RowTensor]) -> Result<(), PortError> {
+        Ok(())
+    }
+
     /// Write each row's probabilities over its candidates into `answers` at the row's offset
     /// (`answers.len()` is the sum of the rows' candidates).
     ///
     /// # Errors
     /// The forward pass failed or the policy's reply broke its contract.
-    fn infer(&mut self, batch: &Batch<'_>, answers: &mut [f32]) -> Result<(), PortError>;
+    fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError>;
 
     /// The forward passes issued so far (one per replay of a (role, bucket) graph).
     fn replays(&self) -> u64;
@@ -133,9 +204,11 @@ impl PolicyPort for FakePolicy {
     }
 
     #[allow(clippy::cast_precision_loss)] // weights are at most 8 and sums far below 2^24
-    fn infer(&mut self, batch: &Batch<'_>, answers: &mut [f32]) -> Result<(), PortError> {
+    fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
+        let rows = batch.rows;
+        let answers = &mut *batch.answers;
         let mut graphs = std::collections::BTreeMap::<(Role, u32), u64>::new();
-        for row in batch.rows {
+        for row in rows {
             let weights = fake_weights(row);
             let total: u32 = weights.iter().sum();
             let out = answers
@@ -232,15 +305,7 @@ mod tests {
         let mut policy = FakePolicy::new(&buckets());
         let mut answers = vec![0.0_f32; 15];
         policy
-            .infer(
-                &Batch {
-                    half: 0,
-                    temperature_ppm: 1_000_000,
-                    rows: &rows,
-                    tensors: &[],
-                },
-                &mut answers,
-            )
+            .infer(&mut Batch::new(0, 1_000_000, &rows, &[], &mut answers))
             .unwrap();
         for r in &rows {
             let total: f32 = answers[r.offset..r.offset + r.candidates].iter().sum();
@@ -258,15 +323,7 @@ mod tests {
         let mut short = vec![0.0_f32; 2];
         assert!(
             policy
-                .infer(
-                    &Batch {
-                        half: 0,
-                        temperature_ppm: 1_000_000,
-                        rows: &rows,
-                        tensors: &[]
-                    },
-                    &mut short
-                )
+                .infer(&mut Batch::new(0, 1_000_000, &rows, &[], &mut short))
                 .unwrap_err()
                 .0
                 .contains("outside")
@@ -275,15 +332,7 @@ mod tests {
         let mut answers = vec![0.0_f32; 3];
         assert!(
             policy
-                .infer(
-                    &Batch {
-                        half: 0,
-                        temperature_ppm: 1_000_000,
-                        rows: &rows,
-                        tensors: &[]
-                    },
-                    &mut answers
-                )
+                .infer(&mut Batch::new(0, 1_000_000, &rows, &[], &mut answers))
                 .unwrap_err()
                 .0
                 .contains("bucket")
