@@ -31,6 +31,7 @@ import { decisionObservations, readEpisodeObserved } from "./episode-io.ts";
 import type { Observation } from "./observation.ts";
 import { nodeSha256, playerChannel } from "./player-channel.ts";
 import { decodeRequest, RequestDecodeError } from "./request.ts";
+import { decodeRequestShared } from "./request-shared.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
@@ -127,9 +128,10 @@ export function readTrainingSet(value: unknown): TrainingSet {
  * it carries `candidates`, its `choice` is one of them (ADR-010 §5). Whether
  * a stream's examples all carry them is the stream check's (learner_ready).
  */
-export function readTrainingExample(value: unknown): TrainingExample {
+export function readTrainingExample(value: unknown, owned = false): TrainingExample {
   if (!validExample(value)) throw new TrainingLoaderError(`invalid TrainingExample: ${JSON.stringify(validExample.errors)}`);
-  const example = structuredClone(value) as unknown as TrainingExample;
+  // `owned`: the caller built `value` for this call and keeps no other reference, so it is returned as it is (the stream's examples, #1686).
+  const example = (owned ? value : structuredClone(value)) as unknown as TrainingExample;
   if (example.candidate_features !== undefined) {
     const problem = featureRowsProblem(example.candidate_features);
     if (problem !== null) throw new TrainingLoaderError(`${problem} (${example.episode_hash} #${example.observation.identity.request_seq})`);
@@ -267,20 +269,23 @@ const outcomeOf = ({ player, result }: Episode): NonNullable<TrainingExample["ou
  */
 export function trainingExample(
   { observation, choice, outcome, episode_hash, candidate_features, opponent_sheet }: Pick<TrainingExample, "observation" | "choice" | "episode_hash" | "candidate_features" | "opponent_sheet"> & { outcome: NonNullable<TrainingExample["outcome"]> },
+  owned = false,
 ): TrainingExample {
   const line = observation.log.at(-1) as string;
   let candidates;
   try {
-    candidates = enumerateCandidates(decodeRequest(line.slice("|request|".length))).candidates;
+    candidates = enumerateCandidates(decodeRequestShared(line.slice("|request|".length))).candidates;
   } catch (error) {
     if (!(error instanceof EnumerationError || error instanceof RequestDecodeError)) throw error;
     throw new TrainingLoaderError(`the request of ${episode_hash} #${observation.identity.request_seq} has no candidates: ${error.message}`, { cause: error });
   }
-  return readTrainingExample({ schema_version: 1, episode_hash, observation, choice, candidates, ...(candidate_features === undefined ? {} : { candidate_features }), ...(opponent_sheet === undefined ? {} : { opponent_sheet }), outcome });
+  return readTrainingExample({ schema_version: 1, episode_hash, observation, choice, candidates, ...(candidate_features === undefined ? {} : { candidate_features }), ...(opponent_sheet === undefined ? {} : { opponent_sheet }), outcome }, owned);
 }
 
 /** The Episode's TrainingExamples, one per decision (only those of `only`'s request numbers when given: the label stream, #1290). */
 export async function examplesOf(episode: Episode, hash: string, features: TrainingInput["features"], sheet: TrainingInput["sheet"], only?: ReadonlySet<number>, known?: readonly Observation[]): Promise<TrainingExample[]> {
+  // Contract (#1686): each example is the reader's own, not a copy: it holds the observation, candidate_features and opponent_sheet it was built from
+  // (shared, read-only; the stream only prints them) and the examples are for printing or reading, never for editing.
   // `known` are the observations `readTrainingObserved` built while checking this very Episode: the same bytes, built once (#1192).
   const observations = known ?? (await decisionObservations(episode));
   const outcome = outcomeOf(episode);
@@ -300,7 +305,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
       episode_hash: hash,
       ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo) }),
       ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
-    })];
+    }, true)];
   });
 }
 
@@ -464,12 +469,15 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
     const order = episodes.map((stored, index) => ({ ...stored, index })).sort((a, b) => (a.hash < b.hash ? -1 : 1));
     for (const { hash, path, index } of order) {
       let stored: unknown;
+      let text: string;
       try {
-        stored = JSON.parse(readFileSync(path, "utf8")) as unknown;
+        text = readFileSync(path, "utf8");
+        stored = JSON.parse(text) as unknown;
       } catch (error) {
         throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
       }
-      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id);
+      // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
+      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true);
       if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
       yield [hash, episode, observations];
     }
@@ -536,8 +544,9 @@ export async function readTrainingObserved(
   known_synthetic: SyntheticTeamHashes,
   behaviour_policy_id: string,
   routed_behaviour_policy_id?: string,
+  owned = false,
 ): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
-  const { episode, observations } = await readEpisodeObserved(value, { known_synthetic }).catch((error: Error) => {
+  const { episode, observations } = await readEpisodeObserved(value, { known_synthetic, owned }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
   });
   const collection = episode.provenance.collection;
