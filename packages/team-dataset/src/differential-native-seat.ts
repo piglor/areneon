@@ -8,6 +8,7 @@
 // module reads (`readSeatAdmission`). The backend version is the areneon commit of the code under test and the vendored fork's commit
 // the native probe is built from: a new commit is a new corpus, never a reused one.
 import { createHash } from "node:crypto";
+import { jcs } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, readAdmissionLines, sha256Jcs, type Json } from "@areneon/differential";
 import {
   type DamageAwareConfig,
@@ -112,6 +113,26 @@ export async function recordFreshShard(options: FreshShardOptions): Promise<Fres
   return { schema_version: 1, kind: "damage-aware-games", data_class: "synthetic", policy_id: "damage-aware@v3", format_id: GOLDEN_FORMAT, engine_commit: engine.commit, max_turns: options.max_turns, fresh, shard, games, legality: tables.legality, probe: tables.probe };
 }
 
+/** The longest shard text written: V8's string limit is 2^29 - 24 UTF-16 units (about 536 million); a shard of that size is too big to read back in one piece too. */
+export const MAX_SHARD_CHARS = 2 ** 29 - 24;
+
+/**
+ * The bytes of a shard file: its canonical form and a newline (the same bytes the script always wrote). A shard is one string, so one with
+ * too many decisions passes the engine's string limit; that fails closed here with the rule, never with a bare `RangeError` out of `jcs`.
+ */
+export function shardText(shard: FreshShard, maxChars: number = MAX_SHARD_CHARS): string {
+  const rule = new SeatAdmissionError("a shard is one string and must stay under the engine's string limit: record it with fewer decisions (more shards)");
+  let text: string;
+  try {
+    text = `${jcs(shard as unknown as Json)}\n`;
+  } catch (error) {
+    if (error instanceof RangeError && error.message.includes("Invalid string length")) throw rule;
+    throw error;
+  }
+  if (text.length > maxChars) throw rule;
+  return text;
+}
+
 /** The record the Rust example writes, as one line `{record, record_hash}`. */
 export interface SeatAdmission {
   schema_version: 1;
@@ -121,6 +142,8 @@ export interface SeatAdmission {
   backend: { kind: typeof NATIVE_SEAT_KIND; backend_format: number; backend_commit: string; probe_commit: string };
   /** SHA-256 of the bytes of the ledger the run routed by (the verifier reads that ledger in full). */
   ledger_sha256: string;
+  /** SHA-256 of the bytes of the engine's form table the run named Mega formes by (#1687); absent when the run named none. */
+  form_table_sha256?: string;
   showdown_commit: string;
   fresh: ReturnType<typeof seatFresh>;
   games: number;
@@ -163,7 +186,7 @@ export function nativeParticipated(r: SeatAdmission): boolean {
  * evidence that the native probe took part (`nativeParticipated`). The record's `min_decisions` may be lower than the floor (a smoke
  * run) but then it is not admitted.
  */
-export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string; showdown_commit: string; ledger: string }): SeatAdmission {
+export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string; showdown_commit: string; ledger: string; form_table?: string }): SeatAdmission {
   const lines = text.split("\n").filter((line) => line !== "");
   if (lines.length !== 1) throw new SeatAdmissionError("an admission record is one line");
   const wrapped = JSON.parse(lines[0] as string) as { record: SeatAdmission; record_hash: string };
@@ -172,6 +195,8 @@ export function readSeatAdmission(text: string, expected: { backend_commit: stri
   if (r.rule !== SEAT_RULE || r.policy_id !== "damage-aware@v3" || r.backend.kind !== NATIVE_SEAT_KIND || r.backend.backend_format !== NATIVE_SEAT_FORMAT) throw new SeatAdmissionError("the record is of another backend or rule");
   if (r.backend.backend_commit !== expected.backend_commit || r.backend.probe_commit !== expected.probe_commit || r.showdown_commit !== expected.showdown_commit) throw new SeatAdmissionError("the record is of another backend version");
   if (createHash("sha256").update(expected.ledger).digest("hex") !== r.ledger_sha256) throw new SeatAdmissionError("the record was made under another ledger");
+  const forms = expected.form_table === undefined ? undefined : createHash("sha256").update(expected.form_table).digest("hex");
+  if (r.form_table_sha256 !== forms) throw new SeatAdmissionError("the record was made under another form table");
   try {
     readAdmissionLines(expected.ledger, { showdown_commit: expected.showdown_commit });
   } catch (error) {
