@@ -240,6 +240,11 @@ pub mod tests {
     use super::*;
 
     /// The golden image of `fixtures/native-loop/ring-v1-tiny.hex` (lowercase hex, 64 bytes per line).
+    ///
+    /// # Panics
+    ///
+    /// When the fixture is missing or is not valid hex.
+    #[must_use]
     pub fn golden() -> Vec<u8> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -252,6 +257,7 @@ pub mod tests {
             .collect()
     }
 
+    #[must_use]
     pub fn golden_params() -> RingParams {
         let image = golden();
         let mut digest = [0_u8; 32];
@@ -273,11 +279,11 @@ pub mod tests {
         let params = golden_params();
         let image = golden();
         let layout = params.layout().unwrap();
-        assert_eq!(layout.file_size as usize, image.len());
+        assert_eq!(usize::try_from(layout.file_size).unwrap(), image.len());
         assert_eq!(layout.control_offset, 768);
         assert_eq!(
             params.static_image().unwrap(),
-            image[..layout.static_end as usize]
+            image[..usize::try_from(layout.static_end).unwrap()]
         );
         // spot checks against `ring-v1-tiny.json`
         let s = &layout.sections[0];
