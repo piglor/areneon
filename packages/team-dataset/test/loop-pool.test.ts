@@ -24,7 +24,8 @@ import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot } from "
 import { generate } from "../src/generate.ts";
 import { KnownHashes, referencePoolHash } from "../src/dedupe.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { datasetPoolSource, datasetTeamPool } from "../src/loop-pool.ts";
+import * as reader from "../src/dataset-reader.ts";
+import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail } from "../src/loop-pool.ts";
 import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -125,6 +126,27 @@ describe("the committed fixtures as a team pool", () => {
     expect(takeJudgedTeam(record, "gen9other")).toBeUndefined();
     expect(takeJudgedTeam(record, FORMAT)?.length).toBeGreaterThan(0);
     expect(takeJudgedTeam(record, FORMAT)).toBeUndefined();
+  });
+
+  it("pools a directory whose hash the caller does not know: the same pool and the hash the reader computes", () => {
+    const config = configFor(SOURCE);
+    const named = datasetPoolDetail(engine, config);
+    const read = readPoolDetail(engine, config, SOURCE);
+    expect(read.pool).toEqual(named.pool);
+    expect(read.dataset_hash).toBe(pinned(SOURCE));
+    expect(read.records_before).toBe(named.records_before);
+  });
+
+  it("judges and normalises the record itself when the reader kept no judgement of it, to the same pool", () => {
+    const config = configFor(SOURCE);
+    const kept = datasetTeamPool(engine, config);
+    const none = vi.spyOn(reader, "takeJudgedTeam").mockReturnValue(undefined);
+    try {
+      expect(datasetTeamPool(engine, config)).toEqual(kept);
+      expect(none).toHaveBeenCalled();
+    } finally {
+      none.mockRestore();
+    }
   });
 
   it("leaves out teams with an excluded ability, and refuses a pool that is empty after it", () => {

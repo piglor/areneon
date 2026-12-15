@@ -73,7 +73,11 @@ function poolOf(engine: Engine, config: PoolRequest, dataset: ReturnType<typeof 
     const record = drawTrainingTeam(pool, index);
     // readDataset already round-tripped the paste, checked both hashes and had the validator accept it.
     // The reader's judgement of this very record, when it kept one; else the engine judges and normalises it here.
-    const played = takeJudgedTeam(record, format.formatId) ?? ((team) => (validateTeam(engine, format, team), team))(importPaste(engine, record.paste));
+    let played = takeJudgedTeam(record, format.formatId);
+    if (played === undefined) {
+      played = importPaste(engine, record.paste);
+      validateTeam(engine, format, played);
+    }
     if (!played.some((set) => excluded.has(set.ability))) {
       const key = teamHash(played);
       byHash.set(key, played);
