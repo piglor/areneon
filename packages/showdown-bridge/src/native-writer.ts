@@ -12,7 +12,6 @@ import { join } from "node:path";
 import type { FeatureConfigs } from "./candidate-features.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
-import { episodeHash } from "./episode.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
@@ -104,10 +103,12 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
   const stored: StoredRef[] = [];
   for (const [index, episode] of episodes.entries()) {
     const player = PLAYERS[index] as Player;
-    const hash = await episodeHash(episode, nodeSha256);
+    // The Episode is canonicalised once: its hash is the SHA-256 of the same text the file holds (`episodeHash`'s definition).
+    const text = jcs(episode as unknown as Json);
+    const hash = await nodeSha256(new TextEncoder().encode(text));
     const path = join(options.dir, "episodes", `${hash}.json`);
     const tmp = join(options.dir, "episodes", `.${hash}.tmp`);
-    await fs.write(tmp, `${jcs(episode as unknown as Json)}\n`);
+    await fs.write(tmp, `${text}\n`);
     fs.rename(tmp, path);
     stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {

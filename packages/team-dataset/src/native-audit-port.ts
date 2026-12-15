@@ -8,7 +8,7 @@
 // query is an `AuditPortError` naming the rule that broke, never a message of the child's stderr.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { decodeRequest, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
+import { decodeRequestShared, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
 
 export class AuditPortError extends Error {
   override name = "AuditPortError";
@@ -48,7 +48,7 @@ export function auditQuery(observation: Observation): AuditQuery {
   if (!last.startsWith(REQUEST)) throw new AuditPortError("the audit observation's channel does not end in a request");
   let candidates: AuditQuery["candidates"];
   try {
-    candidates = enumerateCandidates(decodeRequest(last.slice(REQUEST.length))).candidates.map(({ choice, pending }) => ({ choice, pending }));
+    candidates = enumerateCandidates(decodeRequestShared(last.slice(REQUEST.length))).candidates.map(({ choice, pending }) => ({ choice, pending }));
   } catch {
     throw new AuditPortError("the candidates of the audit observation's request cannot be enumerated");
   }
