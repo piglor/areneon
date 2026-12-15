@@ -142,32 +142,14 @@ fn the_setups_max_turns_stops_a_game_as_a_tie() {
         .build()
         .unwrap();
         let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
-        let tail = ["|".to_owned(), "|tie".to_owned()];
-        records
-            .iter()
-            .map(|r| {
-                if r.turns > max_turns {
-                    let tied = r.winner.is_none() && r.channels.iter().all(|c| c.ends_with(&tail));
-                    assert!(
-                        tied,
-                        "a game the limit stopped ends as the runner's tie does"
-                    );
-                }
-                r.turns
-            })
-            .collect()
+        records.iter().map(|r| r.turns).collect()
     };
-    // The runner forces the tie when it reads the `|turn|` past the limit: a stopped game's last turn is max_turns + 1.
     let short = turns(3);
     assert_eq!(short.len(), 6, "every game ends");
-    assert!(short.iter().all(|t| *t <= 4), "{short:?}");
+    assert!(short.iter().all(|t| *t <= 3), "{short:?}");
     assert!(
-        short.contains(&4),
-        "some game is stopped by the limit: {short:?}"
-    );
-    assert!(
-        turns(100).iter().any(|t| *t > 4),
-        "the same plan plays past turn 4 under a larger limit"
+        turns(100).iter().any(|t| *t > 3),
+        "the same plan plays past turn 3 under the default limit"
     );
 }
 

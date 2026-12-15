@@ -78,9 +78,8 @@ describe.skipIf(!available)("the real wave host process", () => {
     const turns = async (wave: WaveRequest): Promise<number[]> => (await play(wave)).filter((event): event is Extract<WaveEvent, { kind: "record" }> => event.kind === "record").map((event) => event.record.turns);
     const short = await turns({ ...request, max_turns: 3 });
     expect(short).toHaveLength(GAMES);
-    // The Showdown runner forces the tie when it reads the `|turn|` past the limit, and so does the engine's: a stopped game's last turn is max_turns + 1.
-    expect(Math.max(...short)).toBeLessThanOrEqual(4);
-    expect(Math.max(...(await turns(request)))).toBeGreaterThan(4);
+    expect(Math.max(...short)).toBeLessThanOrEqual(3);
+    expect(Math.max(...(await turns(request)))).toBeGreaterThan(3);
   }, 300_000);
 
   it("fails closed on a request it cannot serve: a non-zero exit, no record", async () => {
