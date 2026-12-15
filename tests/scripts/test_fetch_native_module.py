@@ -613,8 +613,11 @@ def run_shell(
     )
 
 
+OTHER = "e" * 40  # the head of a run of some other commit (a modified copy of the workflow)
+
+
 def runs_for(
-    sha: str, *, evil_branch: str = "evil", evil_event: str = "workflow_dispatch"
+    sha: str, *, evil_sha: str = OTHER, evil_event: str = "workflow_dispatch"
 ) -> list[dict[str, object]]:
     title = f"native module @ {sha}"
     return [
@@ -622,21 +625,21 @@ def runs_for(
             "databaseId": 200,
             "displayTitle": title,
             "conclusion": "success",
-            "headBranch": evil_branch,
+            "headSha": evil_sha,
             "event": evil_event,
         },
         {
             "databaseId": 100,
             "displayTitle": title,
             "conclusion": "success",
-            "headBranch": "main",
+            "headSha": sha,
             "event": "workflow_dispatch",
         },
     ]
 
 
 def s_branch(tmp: Path, script: Path) -> None:
-    """A run of another branch (a modified copy of the workflow) is never used; the one on main is."""
+    """A run of another commit (a modified copy of the workflow) is never used; the one on this commit is."""
     repo, env, sha = shell_env(tmp, [])
     (tmp / "runs.json").write_text(json.dumps(runs_for(sha)))
     r = run_shell(script, repo, env, tmp / "dest")
@@ -649,8 +652,8 @@ def s_branch(tmp: Path, script: Path) -> None:
 def s_event(tmp: Path, script: Path) -> None:
     repo, env, sha = shell_env(tmp, [])
     runs = runs_for(sha)
-    runs[1]["event"] = "push"  # the run on main was not a dispatch: nothing usable remains
-    runs[0]["headBranch"] = "evil"
+    runs[1]["event"] = "push"  # the run of this commit was not a dispatch: nothing usable remains
+    runs[0]["headSha"] = OTHER
     (tmp / "runs.json").write_text(json.dumps(runs))
     r = run_shell(script, repo, env, tmp / "dest")
     assert r.returncode != 0
@@ -659,7 +662,7 @@ def s_event(tmp: Path, script: Path) -> None:
 
 
 def s_poll(tmp: Path, script: Path) -> None:
-    """After a dispatch, only a main/dispatch run of the title above the earlier ids counts."""
+    """After a dispatch, only a dispatch run of this commit with the title above the earlier ids counts."""
     repo, env, sha = shell_env(tmp, [], dispatch_rc=0)
     title = f"native module @ {sha}"
     (tmp / "runs.json").write_text(
@@ -669,13 +672,13 @@ def s_poll(tmp: Path, script: Path) -> None:
                     "databaseId": 300,
                     "displayTitle": title,
                     "conclusion": "success",
-                    "headBranch": "evil",
+                    "headSha": OTHER,
                     "event": "workflow_dispatch",
                 }
             ]
         )
     )
-    # a run from another branch is "newer" than nothing: the earlier max id (300) is not above itself
+    # a run of another commit is "newer" than nothing: the earlier max id (300) is not above itself
     env["GH_RUNS"] = str(tmp / "runs.json")
     r = run_shell(script, repo, env, tmp / "dest")
     assert r.returncode != 0
@@ -683,7 +686,7 @@ def s_poll(tmp: Path, script: Path) -> None:
 
 
 @pytest.mark.parametrize("case", [s_branch, s_event, s_poll])
-def test_the_run_must_be_a_dispatch_on_main(
+def test_the_run_must_be_a_dispatch_on_this_commit(
     case: Callable[[Path, Path], None], tmp_path: Path
 ) -> None:
     case(tmp_path, SHELL)
@@ -758,7 +761,7 @@ def test_each_check_is_tested(tmp_path: Path) -> None:
 
 
 def test_the_run_filter_of_the_shell_is_tested(tmp_path: Path) -> None:
-    """Drop the branch/event filter from a copy of the shell script: the stubbed-gh tests must go red."""
+    """Drop the commit/event filter from a copy of the shell script: the stubbed-gh tests must go red."""
     text = SHELL.read_text()
     marker = "select($RUNS and "
     assert text.count(marker) == 2
@@ -781,7 +784,7 @@ def test_the_run_filter_of_the_shell_is_tested(tmp_path: Path) -> None:
 
 
 def s_poll_listing(tmp: Path, script: Path) -> None:
-    """The polling loop after a dispatch: a run of another branch that appears is not the dispatched one."""
+    """The polling loop after a dispatch: a run of another commit that appears is not the dispatched one."""
     repo, env, sha = shell_env(tmp, [], dispatch_rc=0)
     title = f"native module @ {sha}"
     runs = [
@@ -789,7 +792,7 @@ def s_poll_listing(tmp: Path, script: Path) -> None:
             "databaseId": 1,
             "displayTitle": "old",
             "conclusion": "success",
-            "headBranch": "main",
+            "headSha": sha,
             "event": "push",
         }
     ]
@@ -809,7 +812,7 @@ def s_poll_listing(tmp: Path, script: Path) -> None:
             "databaseId": 500,
             "displayTitle": title,
             "conclusion": "success",
-            "headBranch": "evil",
+            "headSha": OTHER,
             "event": "workflow_dispatch",
         }
     )

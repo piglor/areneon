@@ -4,7 +4,7 @@
 //! port ([`policy::PolicyPort`]) instead of torch: it reads one request line, builds the host over the request's plan
 //! (the ADR-033 encoder on, so every parked policy row is encoded into the host's row arena), plays the whole plan with
 //! the issuing loop ([`driver`]), and writes one `record` event per game, then `done` with the counters and the four
-//! stages in nanoseconds. It has no PyO3, CUDA, torch or network dependency.
+//! stages in nanoseconds. It has no `PyO3`, CUDA, torch or network dependency.
 //!
 //! Fail closed. A malformed request exits with code 2, any other failure with code 1, the message a rule sentence
 //! (never a value of the request); nothing is written to stdout in either case. The records are written only after the
@@ -520,7 +520,7 @@ pub fn play(
         policy.replays(),
         played.policy_ns,
     )?;
-    let seats = host
+    let per_seat = host
         .seat_reports()
         .iter()
         .map(areneon_loop::damage_seat::GameReport::to_json)
@@ -530,7 +530,7 @@ pub fn play(
         Some(&Report {
             stats,
             stages,
-            seats,
+            seats: per_seat,
         }),
     ))
 }
@@ -543,9 +543,9 @@ pub fn run(
     stderr: &mut dyn Write,
 ) -> i32 {
     let lines = (|| {
-        let args = parse_args(argv)?;
+        let parsed_args = parse_args(argv)?;
         // the ring worker's liveness rule comes first, before any request is read
-        let wakes = open_wakes(&args)?;
+        let wakes = open_wakes(&parsed_args)?;
         let mut first = String::new();
         let mut second = String::new();
         let read = |buf: &mut String, input: &mut dyn BufRead| {
@@ -564,12 +564,16 @@ pub fn run(
         if request.entries.is_empty() {
             Ok(events_of(&[], None))
         } else {
-            play(&request, &args, wakes)
+            play(&request, &parsed_args, wakes)
         }
     })();
     match lines {
         Ok(lines) => {
-            let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            let mut body = String::new();
+            for text in &lines {
+                body.push_str(text);
+                body.push('\n');
+            }
             if stdout
                 .write_all(body.as_bytes())
                 .and_then(|()| stdout.flush())

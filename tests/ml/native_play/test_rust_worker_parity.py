@@ -121,17 +121,17 @@ def python_events(
             if not port.advance(half):
                 retired.add(half)
             continue
-        rows = port.rows(half)
+        parked = port.rows(half)
         out = port.answers(half)
         groups: dict[tuple[str, int], int] = {}
-        for row in rows:
+        for row in parked:
             out[row.offset : row.offset + row.candidates] = memoryview(
                 _f32(fake_probabilities(row))
             )
             key = (row.role, index[row.bucket])
             groups[key] = groups.get(key, 0) + 1
         replays += sum(-(-n // buckets[i].rows) for (_, i), n in groups.items())
-        rows_done += len(rows)
+        rows_done += len(parked)
         port.apply(half)
     records.extend(port.take_records())
     checked = wh.checked_records(req, records)

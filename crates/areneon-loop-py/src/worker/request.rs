@@ -291,6 +291,7 @@ pub fn parse_request(line: &str) -> Result<WaveRequest, RequestError> {
 pub mod tests_support {
     use serde_json::{Value, json};
 
+    #[must_use]
     pub fn request_value() -> Value {
         json!({
             "request_format": "wave-request/1",
