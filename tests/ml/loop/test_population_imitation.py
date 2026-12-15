@@ -290,3 +290,30 @@ def test_a_quarantined_then_copied_member_gets_no_teacher_hash_it_did_not_train_
     assert digest in hashes(3, "m1")
     # a resumed driver re-checks every record against its manifest, copies included
     make_population(run_dir, four).run(4)
+
+
+def test_a_members_teacher_draw_is_fetched_by_as_many_workers_as_the_load(
+    tmp_path: Path,
+    clone_dir: Path,
+    teacher_out: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from areneon_ml.learner.imitation import TeacherSet  # noqa: PLC0415
+
+    seen: list[int] = []
+    original = TeacherSet.fetch
+
+    def spy(self: TeacherSet, indices: Any) -> Any:
+        seen.append(self.processes)
+        return original(self, indices)
+
+    monkeypatch.setattr(TeacherSet, "fetch", spy)
+    config = config_for(clone_ids(clone_dir), teacher_out[1])
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir, ("battle",))
+    import_teacher(teacher_out[0], run_dir)
+    loop = make_population(run_dir, config)
+    loop.load_processes = 3
+    loop.run(2)
+    assert seen
+    assert set(seen) == {3}
