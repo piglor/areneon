@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
 // (fixtures/loop/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
-// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 1,274 of the
-// 1,336 non-Mega queries where it admitted 3 when every move of a set counted.
+// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 1,717 of the
+// 1,794 queries (1,274 of the 1,336 without a declared Mega Evolution, where it admitted 3 when every move of a set counted).
+// A declared Mega Evolution names the Mega forme from the engine's `megaStone` data (#1687).
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -30,18 +31,14 @@ describe("the entities of the recorded damage-aware queries", () => {
       const query = JSON.parse(key) as Record<string, unknown>;
       const hash = sha(key);
       const named = expected.entities[hash];
-      if (key.includes('"mega":true')) {
-        // a declared Mega Evolution is never native: the Rust side names no entities for it
-        expect(named).toBeNull();
-        continue;
-      }
       const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
       expect(entities, key).toEqual(named);
       if (router.route(entities) === null) admitted += 1;
     }
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
-    expect(admitted).toBe(1274);
+    // 443 of the 458 queries that declare a Mega Evolution are admitted (#1687): the Mega forme is the species entity
+    expect(admitted).toBe(1717);
   });
 
   it("refused only for an unused move before: a recorded damage query whose used move and combatants are admitted now routes", () => {
