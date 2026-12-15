@@ -94,6 +94,13 @@ the packages the sweep does not read (`scripts/native_sweep_scope.py`). Only an 
 of a test pull request). A base whose script predates a flag runs that job, and `ci` fails on a job that was skipped without its
 flag saying so.
 
+Every push to `main` has its own concurrency group (`ci-refs/heads/main-<sha>`), so a burst of merges never cancels a waiting
+run. A push run whose commit is no longer the head of `main` (`git ls-remote origin refs/heads/main` in the `scope` job, decided
+by `is_superseded` in `scripts/ci_scope.py`) is superseded: the `superseded` output is `true`, every flag is `false`, the
+suite, the sweeps, the secret scan, osv and the PokePaste guard skip, and `ci` passes only if exactly those skipped. The merge
+queue already tested that commit; the run on the latest commit of `main` runs the whole suite and saves the caches. A failed
+lookup is not superseded.
+
 A change to a shared root is checked on the whole suite before it merges. Every merge is also checked on the whole suite
 on `main` and in the merge queue, where the thresholds apply to the full run; that is where a regression that an
 affected-only pull request could not see would surface. The merge queue itself (Trunk or

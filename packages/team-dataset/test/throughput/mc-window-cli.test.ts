@@ -1,5 +1,5 @@
 // `mc-window.ts`: the collector over a fake /proc, a scripted git and guard, and real files; and the verdict over a records directory.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -48,6 +48,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
 }
 
+const verifyCalls: string[][] = [];
 interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
 function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = { ARENEON_NATIVE_AUDIT: "sampled:13" }): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
@@ -55,6 +56,7 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
   return {
     lines, errors, repoRoot: repo, env, proc, out: (l) => lines.push(l), err: (l) => errors.push(l),
     run: (command, args) => {
+      if (args.includes("verify")) verifyCalls.push([...args]);
       if (command !== "git") return args.includes("verify") ? { code: script.verify ?? 0, stdout: "decisions 200000 (floor 200000), differences 0, admitted true\n" } : { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
       const rest = args.slice(2);
       const key = rest.join(" ");
@@ -83,6 +85,15 @@ describe("mc-window preconditions", () => {
     expect(fake.errors).toEqual([]);
     expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
     expect(JSON.parse(fake.lines.at(-1) as string)).toEqual({ format: "mc-window-preconditions/1", ok: true, head: "f".repeat(40), showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT, audit_mode: "sampled:13", plan_audit_mode: "sampled:13", plan_hash: expect.stringMatching(/^[0-9a-f]{64}$/), failed: [] });
+  });
+  it("holds the seat record to the engine's form table (#1687): `verify` gets --forms, so a record made without the table is refused", () => {
+    verifyCalls.length = 0;
+    const f = files();
+    expect(runMcWindowCli(args(f), io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" }))).toBe(0);
+    const call = verifyCalls[0] as string[];
+    const forms = call[call.indexOf("--forms") + 1] as string;
+    expect(forms.endsWith("fixtures/showdown/gen9championsvgc2026regmc/form-table.json")).toBe(true);
+    expect(existsSync(forms)).toBe(true);
   });
   it("refuses, naming every failure: a live l1, other work, too many game processes, low RAM, a failed guard, a dirty tree", () => {
     const f = files();

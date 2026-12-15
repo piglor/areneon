@@ -14,7 +14,7 @@ use areneon_loop::damage_seat::{
 };
 use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
 use areneon_loop::engine::{
-    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
 use areneon_loop::host::{Host, HostError, RowInfo};
 use areneon_loop::native_port::NativeProbe;
@@ -84,6 +84,15 @@ impl Engine for PortEngine {
 
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
         self.live()?.channel(slot, seat)
+    }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Tail, EngineError> {
+        self.live()?.channel_from(slot, seat, start)
     }
 }
 
@@ -500,7 +509,7 @@ pub fn damage_maker(
     let Value::Object(map) = &value else {
         return Err(config_error("config is an object"));
     };
-    let optional = ["shadow_seed", "shadow_rate_ppm"];
+    let optional = ["shadow_seed", "shadow_rate_ppm", "form_table"];
     if map
         .keys()
         .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !optional.contains(&k.as_str()))
@@ -546,6 +555,15 @@ pub fn damage_maker(
     .map_err(|_| {
         config_error("the ledger does not verify for the fork's commit and the pinned engine")
     })?;
+    // the engine's forme table, when configured: a declared Mega Evolution is then named by its Mega forme and answered natively
+    // where the ledger admits it; without one every Mega query goes to the pinned probe
+    let ledger = match map.get("form_table").map(Value::as_str) {
+        None => ledger,
+        Some(Some(path)) => ledger
+            .with_form_table(std::path::Path::new(path), engine)
+            .map_err(|_| config_error("the form table does not read for the pinned engine"))?,
+        Some(None) => return Err(config_error("form_table is a string")),
+    };
     let record = SeatAdmission::read(
         std::path::Path::new(admission),
         &AdmissionExpect {
@@ -553,6 +571,7 @@ pub fn damage_maker(
             probe_commit: probe,
             showdown_commit: engine,
             ledger_sha256: ledger.sha256(),
+            forms_sha256: ledger.forms_sha256(),
         },
     )
     .map_err(SetupError::DamageAware)?;

@@ -7,11 +7,11 @@
 //   node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit SHA --probe-commit SHA --showdown-commit SHA --ledger LEDGER.jsonl --record RECORD.json
 //       read the Rust example's record (`native_seat_admission`): hash, backend version, fresh draw, verdict; exit 1 unless admitted.
 import { readFileSync, writeFileSync } from "node:fs";
-import { jcs, type Json, loadEngine, loadRulesSnapshot, goldenTeamVocabulary } from "@areneon/showdown-bridge";
+import { loadEngine, loadRulesSnapshot, goldenTeamVocabulary } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
-import { ADMISSION_FLOOR, readSeatAdmission, recordFreshShard, seatDifferences } from "../src/differential-native-seat.ts";
+import { ADMISSION_FLOOR, readSeatAdmission, recordFreshShard, seatDifferences, shardText } from "../src/differential-native-seat.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const args = process.argv.slice(2);
@@ -32,10 +32,10 @@ if (args[0] === "record") {
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
   const [index, of] = flag("shard").split("/").map(Number) as [number, number];
   const shard = await recordFreshShard({ engine, vocabulary: goldenTeamVocabulary(), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: flag("backend-commit"), shard: { index, of }, decisions: Number(flag("decisions")), max_turns: 100 });
-  writeFileSync(flag("out"), `${jcs(shard as unknown as Json)}\n`);
+  writeFileSync(flag("out"), shardText(shard));
   console.error(`shard ${index}/${of}: ${shard.games.length} games`);
 } else if (args[0] === "verify") {
-  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit"), showdown_commit: flag("showdown-commit"), ledger: readFileSync(flag("ledger"), "utf8") });
+  const r = readSeatAdmission(readFileSync(flag("record"), "utf8"), { backend_commit: flag("backend-commit"), probe_commit: flag("probe-commit"), showdown_commit: flag("showdown-commit"), ledger: readFileSync(flag("ledger"), "utf8"), ...(args.includes("--forms") ? { form_table: readFileSync(flag("forms"), "utf8") } : {}) });
   console.log(`decisions ${r.decisions} (floor ${ADMISSION_FLOOR}), differences ${seatDifferences(r)}, admitted ${r.admitted}`);
   process.exit(r.admitted ? 0 : 1);
 } else {

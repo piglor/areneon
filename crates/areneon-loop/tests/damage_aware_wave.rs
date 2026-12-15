@@ -342,6 +342,7 @@ fn expect(ledger_sha256: &str) -> AdmissionExpect<'_> {
         probe_commit: COMMIT,
         showdown_commit: COMMIT,
         ledger_sha256,
+        forms_sha256: "",
     }
 }
 
