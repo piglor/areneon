@@ -131,7 +131,7 @@ class InferenceService:
             self.encoder_version,
             halves,
             tuple((b.max_candidates, b.rows) for b in self.inference.buckets),
-            self.inference.token_rows,
+            rl.MAX_ROWS,  # the arena's rows (the worker's), not the networks' token rows
             encoder.max_picks,
         )
         self.run_id = run_id
