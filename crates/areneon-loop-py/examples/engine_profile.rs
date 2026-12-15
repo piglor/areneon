@@ -150,6 +150,7 @@ fn play(inputs: &Inputs, label: &str, record: &str, rows: bool) {
         plan: plan(inputs.games, inputs.teams.len()),
         slots: inputs.slots,
         threads: inputs.threads,
+        max_turns: 100,
         policy_id: "policy:profile".to_owned(),
         record: record.to_owned(),
         argmax: true,

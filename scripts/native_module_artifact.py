@@ -35,6 +35,7 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMPONENT = re.compile(r"[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}")
 PROBE = "ninjask/target/release/ninjask-probe"
+WORKER = "ninjask/loop-py/bin/areneon-wave-worker"
 
 
 class Refused(Exception):
@@ -250,6 +251,11 @@ def install(art: Path, files: list[str], dest: Path) -> None:
         probe = new / PROBE.removeprefix("ninjask/")
         ensure(bool(stat.S_ISREG(os.lstat(probe).st_mode)), "the probe is not a regular file")
         os.chmod(probe, 0o755)
+        # upload-artifact zips drop mode bits: the worker, when present, is made executable too.
+        worker = new / WORKER.removeprefix("ninjask/")
+        if os.path.lexists(worker):
+            ensure(bool(stat.S_ISREG(os.lstat(worker).st_mode)), "the worker is not a regular file")
+            os.chmod(worker, 0o755)
         # The swap is not interrupted: INT and TERM wait until both renames are done (or undone).
         mask = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, mask)

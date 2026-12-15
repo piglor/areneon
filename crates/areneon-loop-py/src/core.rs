@@ -43,13 +43,20 @@ pub struct PortEngine {
 impl PortEngine {
     /// `slots` empty slots over the shared pool of packed teams. `channels` keeps each seat's stream.
     #[must_use]
-    pub fn new(dex: &Arc<Dex>, pool: &Arc<Vec<String>>, slots: usize, channels: bool) -> Self {
+    pub fn new(
+        dex: &Arc<Dex>,
+        pool: &Arc<Vec<String>>,
+        slots: usize,
+        channels: bool,
+        max_turns: u32,
+    ) -> Self {
         Self {
             inner: areneon_loop_ninjask::NinjaskEngine::new(
                 dex.clone(),
                 pool.clone(),
                 slots,
                 channels,
+                max_turns,
             ),
         }
     }
@@ -223,6 +230,8 @@ pub struct Setup {
     pub plan: Vec<PlanRow>,
     pub slots: usize,
     pub threads: usize,
+    /// The turn after which a game is stopped as a tie: the run config's `max_turns`.
+    pub max_turns: u32,
     pub policy_id: String,
     /// `null`, `closed` or `open`: the last two record the seats' channels, validated.
     pub record: String,
@@ -500,7 +509,7 @@ pub fn damage_maker(
     let Value::Object(map) = &value else {
         return Err(config_error("config is an object"));
     };
-    let optional = ["shadow_seed", "shadow_rate_ppm"];
+    let optional = ["shadow_seed", "shadow_rate_ppm", "form_table"];
     if map
         .keys()
         .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !optional.contains(&k.as_str()))
@@ -546,6 +555,15 @@ pub fn damage_maker(
     .map_err(|_| {
         config_error("the ledger does not verify for the fork's commit and the pinned engine")
     })?;
+    // the engine's forme table, when configured: a declared Mega Evolution is then named by its Mega forme and answered natively
+    // where the ledger admits it; without one every Mega query goes to the pinned probe
+    let ledger = match map.get("form_table").map(Value::as_str) {
+        None => ledger,
+        Some(Some(path)) => ledger
+            .with_form_table(std::path::Path::new(path), engine)
+            .map_err(|_| config_error("the form table does not read for the pinned engine"))?,
+        Some(None) => return Err(config_error("form_table is a string")),
+    };
     let record = SeatAdmission::read(
         std::path::Path::new(admission),
         &AdmissionExpect {
@@ -553,6 +571,7 @@ pub fn damage_maker(
             probe_commit: probe,
             showdown_commit: engine,
             ledger_sha256: ledger.sha256(),
+            forms_sha256: ledger.forms_sha256(),
         },
     )
     .map_err(SetupError::DamageAware)?;
@@ -689,8 +708,9 @@ impl Setup {
         });
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
+        let max_turns = self.max_turns;
         Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            wrap(PortEngine::new(&dex, &teams, n, channels))
+            wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
         })?)
     }
 }
@@ -894,6 +914,7 @@ mod tests {
             plan: vec![row([0, 0], [0, 0])],
             slots: 2,
             threads: 1,
+            max_turns: 100,
             policy_id: "policy:test".to_owned(),
             record: "null".to_owned(),
             argmax: true,

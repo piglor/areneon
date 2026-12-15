@@ -320,17 +320,14 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const script = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
-    const host = defaultWaveHost(100);
+    const host = defaultWaveHost();
     const entries = [selfEntry(0, { p1: 0, p2: 1 })];
     const kinds: string[] = [];
     for await (const event of host.play(requestOf(entries, undefined, 1))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "done"]);
     await host.close();
-    // The engine port stops a game at turn 100 and the shadow replays under the config's limit: another limit is refused before a host starts.
-    expect(() => defaultWaveHost(6)).toThrow(/generation\.max_turns is 100 for native-wave runs/);
     stub();
     vi.stubEnv("ARENEON_AUDIT_COMMAND", JSON.stringify(["audit-digest"]));
-    await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/generation\.max_turns is 100 for native-wave runs/);
     // A missing forced-mode server variable fails before the first game, and the host the runner started is closed.
     stub({ ARENEON_NINJASK_PYTHON: "", ARENEON_NINJASK_PYTHONPATH: "", ARENEON_NINJASK_DATA: "" });
     const unused = fakeHost();
