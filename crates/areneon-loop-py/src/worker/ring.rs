@@ -962,14 +962,15 @@ mod tests {
         let mut meta = [0_u8; 16];
         rig.mem.read_bytes(s.meta_offset, &mut meta).unwrap();
         assert_eq!(meta, [2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
-        // tensor 0 (mon_cat, stride 6, per row): row 0 holds the arena's ordinal 5, its first 2 token rows of 2 values
+        // tensor 0 (mon_cat, stride 6, per row): row 0 holds the arena's ordinal 5, its first 2 token rows of 2
+        // values and zeros after; row 1 starts at the next stride (6) with the arena's ordinal 7
         let mut block = [0_u8; 8 * 8];
         rig.mem.read_bytes(s.tensor_offsets[0], &mut block).unwrap();
         let got: Vec<i64> = block
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
             .collect();
-        assert_eq!(got, [1030, 1031, 1032, 1033, 0, 0, 0, 0]);
+        assert_eq!(got, [1030, 1031, 1032, 1033, 0, 0, 1042, 1043]);
         // tensor 7 (pending, per candidate, stride 1): row 1 (arena offset 2) at r * max_candidates
         let mut pending = [0_u8; 4 * 4];
         rig.mem
@@ -1199,7 +1200,7 @@ mod tests {
         );
         let out = rig
             .policy
-            .infer(&mut Batch::new(2, 1, &[], &tensors, &mut []));
+            .infer(&mut Batch::new(2, 1_000_000, &[], &tensors, &mut []));
         assert!(message(out).contains("beyond the ring's"));
         assert!(
             message(infer(
