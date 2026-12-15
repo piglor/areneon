@@ -449,6 +449,33 @@ def test_a_good_artifact_is_installed_over_an_old_tree(tmp_path: Path) -> None:
     assert not stages(tmp_path)
 
 
+def test_the_wave_worker_is_made_executable(tmp_path: Path) -> None:
+    """upload-artifact zips drop mode bits: the installer sets 0755 on the Python-free worker as on the probe."""
+    dl = make(tmp_path)
+    art = the(dl)
+    worker = art / "ninjask" / "loop-py" / "bin" / "areneon-wave-worker"
+    worker.parent.mkdir(parents=True)
+    worker.write_text("worker\n")
+    worker.chmod(0o644)
+    write_sums(art)
+    dest = tmp_path / "dest"
+    r = install(HELPER, dl, dest)
+    assert r.returncode == 0, r.stderr
+    assert stat.S_IMODE((dest / "loop-py" / "bin" / "areneon-wave-worker").stat().st_mode) == 0o755
+
+
+def test_a_worker_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
+    dl = make(tmp_path)
+    art = the(dl)
+    worker = art / "ninjask" / "loop-py" / "bin" / "areneon-wave-worker"
+    worker.parent.mkdir(parents=True)
+    worker.mkdir()
+    write_sums(art)
+    r = install(HELPER, dl, tmp_path / "dest")
+    assert r.returncode != 0
+    assert "worker" in r.stderr
+
+
 def test_a_json_stream_of_two_documents_is_refused(tmp_path: Path) -> None:
     dl = make(tmp_path)
     art = the(dl)
@@ -683,6 +710,9 @@ def s_poll(tmp: Path, script: Path) -> None:
     r = run_shell(script, repo, env, tmp / "dest")
     assert r.returncode != 0
     assert "run download" not in (tmp / "gh.log").read_text()
+    assert "predate" in r.stderr, (
+        "the error says an older commit's workflow cannot be built this way"
+    )
 
 
 @pytest.mark.parametrize("case", [s_branch, s_event, s_poll])
@@ -690,6 +720,21 @@ def test_the_run_must_be_a_dispatch_on_this_commit(
     case: Callable[[Path, Path], None], tmp_path: Path
 ) -> None:
     case(tmp_path, SHELL)
+
+
+def test_a_commit_off_main_is_fetched_with_a_warning(tmp_path: Path) -> None:
+    """Only main's history is trusted by default: any other commit warns on stderr; one on origin/main does not."""
+    repo, env, sha = shell_env(tmp_path, [])
+    (tmp_path / "runs.json").write_text(json.dumps(runs_for(sha)[1:]))
+    r = run_shell(SHELL, repo, env, tmp_path / "dest")
+    assert r.returncode == 0, r.stderr
+    assert "not an ancestor of origin/main" in r.stderr
+    subprocess.run(
+        ["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", sha], check=True
+    )
+    r = run_shell(SHELL, repo, env, tmp_path / "dest2")
+    assert r.returncode == 0, r.stderr
+    assert "not an ancestor" not in r.stderr
 
 
 def test_the_wave_extension_is_moved_beside_the_module(tmp_path: Path) -> None:
