@@ -106,7 +106,7 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     mkdirSync(work);
     await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
 
-    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; wave: { stages: Record<string, number> } }>(work, "work", "native-summary.json");
+    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; routing: { games: number; native: number; showdown: number; details: { reason: string; detail: string; count: number }[] } | null; wave: { stages: Record<string, number> } }>(work, "work", "native-summary.json");
     expect(summary.attempts).toHaveLength(1);
     expect(summary.tensor_audit.mode).toBe("full");
     // A wave game's decisions all go through the audit: a full audit that checked nothing voids the attempt, and a mismatch (the TS and the Rust candidate enumeration disagreeing, say) voids it too.
@@ -115,6 +115,10 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     expect(summary.native.native_games).toBeGreaterThan(0);
     expect(summary.native.shadow_games).toBeGreaterThan(0);
     expect(summary.native.divergences).toBe(0);
+    // The summary says why each routed game went to Showdown (#1684): counts agree with the run record's, and the details add up.
+    expect(summary.routing?.native).toBe(summary.native.native_games);
+    expect(summary.routing?.showdown).toBe(summary.native.routed_games);
+    expect(summary.routing?.details.reduce((sum, row) => sum + row.count, 0)).toBe(summary.native.routed_games);
     for (const stage of ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"]) expect(summary.wave.stages[stage], stage).toBeGreaterThan(0);
 
     const report = readArmReport(json(work, "report.json"));
