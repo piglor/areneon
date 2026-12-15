@@ -127,10 +127,10 @@ export async function readEpisode(
  */
 export async function readEpisodeObserved(
   value: unknown,
-  { known_synthetic, engine }: { known_synthetic: SyntheticTeamHashes; engine?: Engine },
+  { known_synthetic, engine, owned }: { known_synthetic: SyntheticTeamHashes; engine?: Engine; /** The caller built `value` for this call and keeps no other reference: it is checked and returned as it is, not copied. */ owned?: boolean },
 ): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
   try {
-    const checked = await read(structuredClone(value), engine);
+    const checked = await read(owned === true ? value : structuredClone(value), engine);
     assertProven(checked.episode.team, known_synthetic);
     return checked;
   } catch (error) {
@@ -161,7 +161,7 @@ async function read(value: unknown, engine: Engine | undefined): Promise<{ episo
   }
   const preview = cut(channel, 1);
   if (!preview) throw new EpisodeError("the channel holds no request");
-  await observeAt(episode, channel, 1);
+  const previewObservation = await observeAt(episode, channel, 1);
   assertSupportedFormat(sim, episode.provenance.manifest.format_id);
   assertOwnTeamStats(sim, episode.provenance.manifest.format_id, episode.team, preview);
   let last = 0;
@@ -170,7 +170,8 @@ async function read(value: unknown, engine: Engine | undefined): Promise<{ episo
     const { identity } = decision;
     if (identity.request_seq <= last) throw new EpisodeError(`decision ${identity.request_seq} is out of request order`);
     last = identity.request_seq;
-    const observation = await observeAt(episode, channel, identity.request_seq);
+    // The first request's observation is the one just built for the team check: the same prefix builds the same observation.
+    const observation = identity.request_seq === 1 ? previewObservation : await observeAt(episode, channel, identity.request_seq);
     if (observation?.identity.request_hash !== identity.request_hash) {
       throw new EpisodeError(`decision ${identity.request_seq} does not answer that request of the channel`);
     }

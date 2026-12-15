@@ -21,12 +21,14 @@ export function ledgerDelta(root: BackendAdmission, current: BackendAdmission): 
   if (root === current) return null;
   const rootCorpora = new Set(root.corpora.map((c) => c.id));
   const rootEntities = new Map(root.entities.map((e) => [e.id, e]));
-  const kept = new Set(current.pairs.map((p) => `${p.a}\0${p.b}`));
+  // A tally that revoked nothing leaves the pairs as they were, in the same order: no key to build for each.
+  const unchanged = root.pairs.length === current.pairs.length && root.pairs.every((p, i) => p.a === current.pairs[i]?.a && p.b === current.pairs[i]?.b);
+  const kept = unchanged ? new Set<string>() : new Set(current.pairs.map((p) => `${p.a}\0${p.b}`));
   const delta: LedgerDelta = {
     corpora: current.corpora.filter((c) => !rootCorpora.has(c.id)),
     entities: current.entities.filter((e) => !same(e, rootEntities.get(e.id))),
     revoked: current.revoked,
-    pairs_removed: root.pairs.filter((p) => !kept.has(`${p.a}\0${p.b}`)).map((p) => [p.a, p.b]),
+    pairs_removed: unchanged ? [] : root.pairs.filter((p) => !kept.has(`${p.a}\0${p.b}`)).map((p) => [p.a, p.b]),
   };
   const empty = delta.corpora.length === 0 && delta.entities.length === 0 && delta.revoked.length === root.revoked.length && delta.pairs_removed.length === 0;
   return empty ? null : delta;
