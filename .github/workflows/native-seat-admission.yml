@@ -8,6 +8,8 @@ name: Native seat admission
 # admission record (`seat-record.json`), the verify output, the inputs' identities (`RUN.json`) and SHA256SUMS; the record and the
 # routing flip are committed afterwards, by hand, never by this workflow. A run with fewer than 200,000 decisions in all is a smoke
 # run: it still must show zero differences, but its record carries `min_decisions: 1` and is not an admission (RUN.json says `full: false`). Retention 30 days. Synthetic data only.
+# The real run is 16 shards of 12,750 decisions, not 6 of 34,000: a shard is one JSON string, and a 34,000-decision shard passed V8's string
+# limit (`RangeError: Invalid string length` in `jcs`); `shardText` now refuses such a shard with a rule, and 12,750 stays well under it.
 run-name: native seat admission @ ${{ inputs.ref }} (${{ inputs.shards }} x ${{ inputs.decisions }})
 
 on:
@@ -19,14 +21,14 @@ on:
         default: main
         type: string
       decisions:
-        description: Decisions per shard (the real run is 34000 over 6 shards)
+        description: Decisions per shard (the real run is 12750 over 16 shards)
         required: true
-        default: "34000"
+        default: "12750"
         type: string
       shards:
-        description: Number of shards (the real run is 6)
+        description: Number of shards (the real run is 16)
         required: true
-        default: "6"
+        default: "16"
         type: string
 
 permissions:
@@ -242,10 +244,11 @@ jobs:
             --games "$games" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" \
             --mechanics config/mechanics/gen9championsvgc2026regmc.json \
             --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl \
+            --forms fixtures/showdown/gen9championsvgc2026regmc/form-table.json \
             --ninjask-commit "$ninjask" --showdown-commit "$showdown" --backend-commit "$SHA" --out out/seat-record.json ${floor[@]+"${floor[@]}"}
           if [[ "$full" == true ]]; then
             node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit "$SHA" --probe-commit "$ninjask" --showdown-commit "$showdown" \
-              --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl --record out/seat-record.json | tee out/verify.txt
+              --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl --forms fixtures/showdown/gen9championsvgc2026regmc/form-table.json --record out/seat-record.json | tee out/verify.txt
           else
             echo "smoke run (fewer than 200000 decisions): not an admission, verify skipped" | tee out/verify.txt
           fi
