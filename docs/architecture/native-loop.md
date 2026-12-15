@@ -105,7 +105,7 @@ Outside the root workspace like the adapter (it needs `make ninjask`). `core` is
 format export, the pool of packed teams, the plan, slots, threads, the generation's configuration) builds a `Host` over a
 `PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation,
 or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c below). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
-`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
+`Host(dex_path, teams, plan, slots, threads, max_turns, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
 offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
 buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
@@ -231,7 +231,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   (a `NativeProbe`) drives the fork's `ninjask-probe` over named pipes (sets registered by number, a watchdog per request, a death
   budget of three restarts, every start failure or timeout an abstention, never a guess); `LedgerAdmission` reads the committed
   native-probe ledger for the vendored fork's commit and `Routed` sends a query to the process only where it admits every entity of
-  the query (a declared Mega is never admitted: the forme table is not in Rust). Everything else goes to the pinned TypeScript probe,
+  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, and admitted when the ledger admits its entities; with no table, or a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
   `packages/showdown-bridge/scripts/probe-service.ts` behind `wire::LineTransport` (one JSON line in, one out). The seat with the
   real probe equals the TypeScript actor's choices, nine counts and per-decision `probe_keys` on the committed games and on a fresh
   smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
@@ -245,8 +245,9 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   binds the ledger by `ledger_sha256` and the pinned engine by `showdown_commit`; `LedgerAdmission::read` and `verify` both check
   the ledger (its commit, the engine, the 200,000-item fresh floor, no count mismatch, and every entity's flag recomputed from its
   counts; `verify` runs the full `readAdmissionLines`), so a doctored ledger is refused. A query with a declared Mega Evolution
-  (either combatant's, or the own action's in a speed order) is never routed native. `verify` reads it back.
-  Run offline: record 6 shards (`--shard K/6 --decisions 34000`, about 25 minutes in parallel), then the example (about 15 minutes
+  (either combatant's, or the own action's in a speed order) is routed native only when the form table names its Mega forme and the ledger
+  admits that entity; with no table, or a stone or species the table lacks, it goes to the pinned probe (the own action's declared Mega adds no entity). `verify` reads it back.
+  Run offline: record 16 shards (`--shard K/16 --decisions 12750`; a larger shard passes the engine's string limit), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **MC-DA (`damage_seat`, #1588, #1538)**: the seat as a scripted seat of the wave. The plan has a seat kind `DamageAware`; the run's
   `Observer` hands the wave a `SeatMaker` (`Observer::damage_aware`, default none), which opens one `ShadowedSeat` per game and seat
@@ -331,6 +332,9 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
   is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
 - `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
 - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
+- `max_turns` (optional): the turn at which the engine stops a game, the run config's `generation.max_turns`; the request builder always sends it, so the
+  config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; no Rust constant holds it). A request without the field is byte for byte
+  a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. The engine stops a battle once its turn counter reaches the limit and writes no result line, so a game the limit stops has no `|tie` in its channels (the Showdown runner's cap writes one); the adapter never types protocol lines (`tests/producer_rule.rs`), so ending such a game as the runner does needs the fork to write the tie itself.
 - `threads`: the Rust pool's threads (see below).
 
 Player perspective only: the request is what the host plays, the two seats' teams as the engine's input. It holds no observation, log, verdict or battle seed
