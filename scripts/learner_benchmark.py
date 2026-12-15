@@ -14,6 +14,10 @@ that were copied to the device once (padding is to the widest query of the whole
 the masks make equal in value, so the loss is the same but the work per row can be larger).
 AMP is not an option of the learner, so it is reported as unsupported and not measured.
 
+The Colab notebook (``notebooks/learner-benchmark.ipynb``) pins the commit it runs in its first
+cell. Until the PR that adds it merges the pin is that PR branch's fix commit e2041021; after the
+merge the pin moves to the squash commit on ``main``.
+
 ``python -m scripts.learner_benchmark --help``, from the repo root, runs the same sweep.
 """
 
@@ -29,7 +33,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -44,6 +47,7 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 
+from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import POLICY, make_stream
 from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
 
@@ -70,15 +74,8 @@ def head_commit(root: Path = ROOT) -> str:
 
 
 def runtime_requirements(root: Path = ROOT) -> list[str]:
-    """The pinned third-party requirements of the learner, read from the repo's own manifests.
-
-    torch is left out on purpose: Colab brings the CUDA build that matches its driver.
-    """
-    found: list[str] = []
-    for manifest in ("ml/pyproject.toml", "packages/schema/python/pyproject.toml"):
-        project = tomllib.loads((root / manifest).read_text())["project"]
-        found += [d for d in project["dependencies"] if not d.startswith(("torch", "areneon-"))]
-    return sorted(found)
+    """The pinned third-party requirements of the learner (stdlib-only reader, see its module)."""
+    return requirements.runtime_requirements(root)
 
 
 # ---------------------------------------------------------------- synthetic data
