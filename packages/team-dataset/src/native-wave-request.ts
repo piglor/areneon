@@ -169,3 +169,19 @@ export function buildWaveRequest(input: BuildWaveRequestInput): WaveRequest {
   const entries = input.plan.map((entry) => ({ game: entry.game, seed: entry.seed, teams: { p1: entry.teams.p1, p2: entry.teams.p2 }, seats: seatCodes(entry), baseline_seed: entry.baseline_seed }));
   return parseWaveRequest({ request_format: WAVE_REQUEST_FORMAT, generation: input.ctx.generation, attempt: input.ctx.attempt, ledger_hash: input.ctx.ledger_hash, policy_id: input.policy_id, threads: input.threads, sampling: input.sampling, inference_env_path: input.inference_env_path, teams, entries });
 }
+
+/**
+ * The request cut into `shards` requests for the workers of the ADR-034 path: the entries dealt round-robin by their position in the request (so a worker's share is
+ * a spread of the plan, not a block of it), each shard keeping plan order and carrying exactly the teams its entries use. The engine threads are shared out
+ * (at least 1 each). Every shard is a request `parseWaveRequest` accepts, so a worker reads it as it reads a whole one. A game's answer does not depend on which worker plays it.
+ * `shards` is at least 1 and at most the number of entries (a request without entries is one empty shard).
+ */
+export function splitWaveRequest(request: WaveRequest, shards: number): WaveRequest[] {
+  if (!Number.isSafeInteger(shards) || shards < 1 || (request.entries.length > 0 && shards > request.entries.length) || (request.entries.length === 0 && shards !== 1)) throw new WaveRequestError("a wave request is cut into 1 to as many shards as it has entries");
+  const threads = Math.max(1, Math.floor(request.threads / shards));
+  return Array.from({ length: shards }, (_, shard) => {
+    const entries = request.entries.filter((_entry, position) => position % shards === shard);
+    const used = new Set(entries.flatMap((entry) => [entry.teams.p1, entry.teams.p2]));
+    return parseWaveRequest({ ...request, threads, teams: request.teams.filter((team) => used.has(team.index)), entries });
+  });
+}

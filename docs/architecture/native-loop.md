@@ -344,6 +344,15 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+`--native-workers N` (1 to 999, only with `--native-wave`; ADR-034, #1683) plays each attempt through the per-GPU inference service and N Rust game workers
+(`areneon-wave-worker`) instead of one Python wave host process (`native-wave-ring.ts`; the default stays the in-process host). `ARENEON_WAVE_SERVICE_COMMAND`
+(a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`) names the service; the driver adds
+`--run-id`, `--workers`, `--environment-dir` and `--stdio-base 3`, deals the request's entries round-robin to the workers (`splitWaveRequest`), speaks `wave-request/1`
+to each worker over the pipes the service passes on, merges the `done` lines, and hands on the records only after every worker and the service ended cleanly (a failed
+attempt yields no record). It is an operational flag, not a run-config field: the games are the same function of the plan under either host (R-inv), so no output byte,
+hash or identity depends on it, and `run_config_hash` is unchanged. `native-wave-ring-real.test.ts` (CI, the `ninjask` job) requires byte-equal record lines from the
+in-process host and from the service with one and with three workers. Limit: one service lives for one attempt (a service across attempts needs a weight reload step).
+
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
 
 `python -m areneon_ml.native_play.wave_host --dex <format export> (--run-dir D --preview ID --battle ID | --seeded-config C)` is the program

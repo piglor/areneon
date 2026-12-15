@@ -572,6 +572,18 @@ jobs:
           export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           PYTHONPATH="$PWD/.tmp/loop-py/python" uv run --no-sync pytest tests/ml/native_play/test_rust_worker_parity.py --no-cov -p no:cacheprovider
+      - name: the inference service with Rust workers plays the in-process wave host's records (ADR-034, #1683)
+        # The same request through `python -m areneon_ml.native_play.wave_host` and through the per-GPU service with one and with three
+        # `areneon-wave-worker` processes (built by the step above): byte-equal record lines. No skip (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
         # The full root ledger is the Release asset the committed routing form names (checked against its admission hash). No skip (ARENEON_REQUIRE_NINJASK=1).
