@@ -112,6 +112,22 @@ def test_the_example_request_parses() -> None:
     assert parsed.generation == 3
     assert parsed.entries[1].seats == (1, 0)
     assert parsed.sampling.temperature_ppm == 500_000
+    assert "max_turns" not in EXAMPLE
+    assert parsed.max_turns == wh.DEFAULT_MAX_TURNS == 100
+
+
+def test_a_request_names_the_limit_it_plays() -> None:
+    document = copy.deepcopy(EXAMPLE)
+    document["max_turns"] = 6
+    assert wh.parse_request(json.dumps(document)).max_turns == 6
+
+
+@pytest.mark.parametrize("bad", [0, -1, 1.5, "6", None, True, 2**32])
+def test_a_max_turns_that_is_not_a_positive_whole_number_is_refused(bad: Any) -> None:
+    document = copy.deepcopy(EXAMPLE)
+    document["max_turns"] = bad
+    with pytest.raises(wh.WaveRequestError, match="max_turns"):
+        wh.parse_request(json.dumps(document))
 
 
 def mutate(path: str, value: Any) -> str:
@@ -344,6 +360,7 @@ def test_the_native_port_builds_the_host_from_the_request(
         "temperature_ppm": 500_000,
         "truncation_min_ppm": 20_000,
     }
+    document["max_turns"] = 6
     parsed = wh.parse_request(json.dumps(document))
     inference_networks = networks()
     from areneon_ml.model.encoder import Encoder  # noqa: PLC0415
@@ -363,7 +380,20 @@ def test_the_native_port_builds_the_host_from_the_request(
     assert isinstance(source, ArenaQuerySource)
     assert port.buffer(0).capacity == 0
     (args,) = FakeNative.Host.built
-    dex, teams, plan, slots, threads, policy_id, record, argmax, truncation, buckets, enc = args
+    (
+        dex,
+        teams,
+        plan,
+        slots,
+        threads,
+        max_turns,
+        policy_id,
+        record,
+        argmax,
+        truncation,
+        buckets,
+        enc,
+    ) = args
     assert (dex, teams, slots, threads, policy_id, record) == (
         "dex.json",
         ["packed0", "packed1"],
@@ -373,6 +403,7 @@ def test_the_native_port_builds_the_host_from_the_request(
         "closed",
     )
     assert (argmax, truncation, buckets) == (False, 20_000, [(16, 1), (32, 1)])
+    assert max_turns == 6
     assert len(plan) == 3
     assert enc[0] == str(REPO)
     assert json.loads(enc[1])["max_picks"] == context.max_picks

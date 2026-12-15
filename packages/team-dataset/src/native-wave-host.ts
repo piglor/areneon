@@ -240,7 +240,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         seen.add(game);
         return entry;
       };
-      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path });
+      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns });
       options.counters?.expectSeats(request.entries.reduce((n, e) => n + (e.seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (e.seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0), 0));
       for await (const raw of options.host.play(request)) {
         const event = parseWaveEvent(raw);

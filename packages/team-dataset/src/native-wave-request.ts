@@ -5,7 +5,9 @@
 //  - per entry: the seat code of each seat (0 policy, 1 actor-rule, 2 random-legal, 3 the native `damage-aware@v3`; anything else is refused; a request that seats 3 is served only by a host given the seat's admitted record, which the host checks and the request does not carry) and the
 //    `baseline_seed` that seeds a scripted seat's stream;
 //  - `sampling`: how the policy seats choose (mode, temperature in ppm, truncation threshold in ppm, 0 for none), from the run config;
-//  - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4) inside the generation.
+//  - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4) inside the generation;
+//  - `max_turns` (optional): the turn after which the engine stops a game as a tie, the run config's `generation.max_turns`. Absent, the host plays
+//    `WAVE_DEFAULT_MAX_TURNS` (100) and the request is byte for byte what it was before the field existed.
 //
 // Player perspective only: the request is what the host PLAYS (both seats' teams are the host's to play, as they are the engine's input); it holds no
 // observation, no log, no verdict and no hidden information of any seat, and the host builds each seat's model input from that seat's own channel alone.
@@ -14,6 +16,9 @@
 import type { Engine, GamePlan, PokemonSet } from "@areneon/showdown-bridge";
 
 export const WAVE_REQUEST_FORMAT = "wave-request/1";
+
+/** What a host plays when the request names no `max_turns`: the limit of every request written before the field existed. */
+export const WAVE_DEFAULT_MAX_TURNS = 100;
 
 /** Seat codes of a plan entry. */
 export const SEAT_POLICY = 0;
@@ -63,6 +68,8 @@ export interface WaveRequest {
   threads: number;
   sampling: WaveSampling;
   inference_env_path: string;
+  /** The turn after which a game is stopped as a tie; absent means `WAVE_DEFAULT_MAX_TURNS`. */
+  max_turns?: number;
   /** Sorted by index, unique, exactly the indices the entries use. */
   teams: WaveTeam[];
   entries: WaveEntry[];
@@ -97,11 +104,12 @@ const samplingOf = (value: unknown): WaveSampling => {
 export function parseWaveRequest(value: unknown): WaveRequest {
   if (!isObject(value)) throw new WaveRequestError("a wave request is an object");
   if (value.request_format !== WAVE_REQUEST_FORMAT) throw new WaveRequestError(`the request_format of a wave request is ${WAVE_REQUEST_FORMAT}`);
-  closed("a wave request", value, ["request_format", "generation", "attempt", "ledger_hash", "policy_id", "threads", "sampling", "inference_env_path", "teams", "entries"]);
+  closed("a wave request", value, ["request_format", "generation", "attempt", "ledger_hash", "policy_id", "threads", "sampling", "inference_env_path", "max_turns", "teams", "entries"]);
   if (!isCount(value.generation) || !isCount(value.attempt)) throw new WaveRequestError("the generation and the attempt of a wave request are whole numbers");
   if (!isText(value.ledger_hash) || !isText(value.policy_id)) throw new WaveRequestError("the ledger_hash and the policy_id of a wave request are text");
   if (!isCount(value.threads) || value.threads < 1) throw new WaveRequestError("the threads of a wave request are a whole number of at least 1");
   if (!isText(value.inference_env_path)) throw new WaveRequestError("the inference_env_path of a wave request is a path");
+  if (value.max_turns !== undefined && (!isCount(value.max_turns) || value.max_turns < 1 || value.max_turns > 0xffffffff)) throw new WaveRequestError("the max_turns of a wave request is a 32-bit whole number of at least 1");
   const sampling = samplingOf(value.sampling);
   if (!Array.isArray(value.teams) || !Array.isArray(value.entries)) throw new WaveRequestError("a wave request carries the teams its entries use, and its entries");
   if (value.teams.length === 0 && value.entries.length > 0) throw new WaveRequestError("a wave request carries the teams its entries use");
@@ -130,7 +138,7 @@ export function parseWaveRequest(value: unknown): WaveRequest {
     return { game: raw.game, seed: raw.seed, teams: named as WaveEntry["teams"], seats: { p1: seatCode(raw.seats.p1), p2: seatCode(raw.seats.p2) }, baseline_seed: raw.baseline_seed };
   });
   for (const index of held) if (!used.has(index)) throw new WaveRequestError("a wave request carries a team no entry uses");
-  return { request_format: WAVE_REQUEST_FORMAT, generation: value.generation, attempt: value.attempt, ledger_hash: value.ledger_hash, policy_id: value.policy_id, threads: value.threads, sampling, inference_env_path: value.inference_env_path, teams, entries };
+  return { request_format: WAVE_REQUEST_FORMAT, generation: value.generation, attempt: value.attempt, ledger_hash: value.ledger_hash, policy_id: value.policy_id, threads: value.threads, sampling, inference_env_path: value.inference_env_path, ...(value.max_turns === undefined ? {} : { max_turns: value.max_turns }), teams, entries };
 }
 
 /** The seat codes of a plan entry: self-play is both seats the policy; a baseline game gives the policy seat 0 and the other seat the baseline's code. */
@@ -155,6 +163,8 @@ export interface BuildWaveRequestInput {
   threads: number;
   sampling: WaveSampling;
   inference_env_path: string;
+  /** The run config's `generation.max_turns`; left out, the request names none and the host plays its default. */
+  max_turns?: number;
 }
 
 /** The request for an attempt's natively routed plan entries; checked by `parseWaveRequest` before it is handed out. */
@@ -167,5 +177,5 @@ export function buildWaveRequest(input: BuildWaveRequestInput): WaveRequest {
     return { index, hash, packed: input.engine.sim.Teams.pack(sets as PokemonSet[]), sets: structuredClone(sets) as PokemonSet[] };
   });
   const entries = input.plan.map((entry) => ({ game: entry.game, seed: entry.seed, teams: { p1: entry.teams.p1, p2: entry.teams.p2 }, seats: seatCodes(entry), baseline_seed: entry.baseline_seed }));
-  return parseWaveRequest({ request_format: WAVE_REQUEST_FORMAT, generation: input.ctx.generation, attempt: input.ctx.attempt, ledger_hash: input.ctx.ledger_hash, policy_id: input.policy_id, threads: input.threads, sampling: input.sampling, inference_env_path: input.inference_env_path, teams, entries });
+  return parseWaveRequest({ request_format: WAVE_REQUEST_FORMAT, generation: input.ctx.generation, attempt: input.ctx.attempt, ledger_hash: input.ctx.ledger_hash, policy_id: input.policy_id, threads: input.threads, sampling: input.sampling, inference_env_path: input.inference_env_path, ...(input.max_turns === undefined ? {} : { max_turns: input.max_turns }), teams, entries });
 }
