@@ -29,6 +29,12 @@ const SEATS: readonly Seat[] = ["p1", "p2"];
 
 export class TraceRecordError extends Error {
   override name = "TraceRecordError";
+  /** The forfeit that made the battle untraceable, when it was one (a seat's actor threw `ForfeitSignal`): the runner's own record of it. */
+  readonly forfeit: BattleRecord["forfeit"];
+  constructor(message: string, forfeit?: BattleRecord["forfeit"]) {
+    super(message);
+    this.forfeit = forfeit;
+  }
 }
 
 /** The members of the engine's PRNG that draw nothing and are passed through. */
@@ -339,7 +345,7 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
     maxTurns: spec.max_turns,
     ...(spec.snapshot === undefined ? {} : { snapshot: spec.snapshot }),
   });
-  if (record.forfeit !== undefined || writes.some((w) => w.unsupported)) throw new TraceRecordError("a forfeit or another harness command cannot be traced");
+  if (record.forfeit !== undefined || writes.some((w) => w.unsupported)) throw new TraceRecordError("a forfeit or another harness command cannot be traced", record.forfeit);
   const trace = buildTrace(engine, spec, record, writes);
   agreesWithRecord(trace, record);
   return { trace, record };

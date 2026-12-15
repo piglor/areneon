@@ -35,12 +35,15 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from areneon_ml.learner.config import RunConfigError, read_run_config
-from areneon_ml.model.encoder import Encoder, EncodingError
+from areneon_ml.model.encoder import Encoder, EncoderSession, EncodingError
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.query_digest import DigestError, query_digest
 from areneon_ml.reducer import ReducerError
 
 EXIT_FRAME = 2
+# Channels reduced at once: the writers' concurrent games interleave their queries on this one
+# service, and a decision's query continues the channel of that game's previous one.
+MAX_CHANNELS = 32
 
 _QUERY_KEYS = frozenset({"observation", "candidates"})
 _OBSERVATION_KEYS = frozenset({"kind", "player", "log", "team"})
@@ -91,17 +94,38 @@ def _checked(query: object) -> Mapping[str, Any]:
 
 
 class DigestService:
-    """The whole-query digest of one seat's own view, by the reference encoder."""
+    """The whole-query digest of one seat's own view, by the reference encoder.
+
+    Each query holds a seat's channel up to a request, and a game's queries are growing prefixes
+    of one channel. The service keeps a bounded set of encoder sessions (one reduction per
+    channel, most recently used first) and hands a query to the one whose channel it extends, so
+    a decision costs its new lines only. The tensors, and so the digest, are those of
+    ``Encoder.encode`` on the query alone (a session restarts on any log that is not an
+    extension); a refusal leaves no state behind.
+    """
 
     def __init__(self, encoder: Encoder) -> None:
         self._encoder = encoder
         self.version = encoder.version
+        self._sessions: list[EncoderSession] = []
+
+    def _session_for(self, query: Mapping[str, Any]) -> EncoderSession:
+        found = next((s for s in self._sessions if s.continues(query)), None)
+        if found is None:
+            if len(self._sessions) < MAX_CHANNELS:
+                found = self._encoder.session()
+            else:
+                found = self._sessions.pop()  # the least recently used restarts on this query
+        else:
+            self._sessions.remove(found)
+        self._sessions.insert(0, found)
+        return found
 
     def digest(self, query: object) -> str:
         """The digest of ``query`` (``{observation, candidates}``), or ``DigestRefused``."""
         checked = _checked(query)
         try:
-            return query_digest(self._encoder.encode(checked))
+            return query_digest(self._session_for(checked).encode(checked))
         except (
             EncodingError,
             ReducerError,
