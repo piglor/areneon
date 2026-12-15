@@ -9,6 +9,9 @@ and, when GITHUB_OUTPUT is set, writes it there. Outputs:
   py        "true" when the Python tests run (always true when full)
   ts_args   affected-only: the vitest path filters ("packages/a/ packages/b/"), else empty
   ts_cov    affected-only: the coverage include globs of the changed packages, else empty
+  superseded  "true" when a push run's commit is no longer the head of main (#1702): every flag
+            below is then "false" and the suite's jobs skip, because the merge queue tested that
+            commit and the run on main's latest commit runs the whole suite
   reason    one line saying why
 
 and one flag per job that used to run on every pull request (#1530), "true" when this run
@@ -326,6 +329,33 @@ def job_flags(changed: list[str], graph: dict[str, set[str]]) -> dict[str, str]:
     return {job: str(job in needed).lower() for job in JOBS}
 
 
+def main_head(ls_remote: str) -> str:
+    """The commit on the `refs/heads/main` line of `git ls-remote` output, else empty."""
+    for line in ls_remote.splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref.strip() == "refs/heads/main" and sha:
+            return sha
+    return ""
+
+
+def is_superseded(event: str, sha: str, head: str) -> bool:
+    """A push run behind main's head; without a head (lookup failed) it is not superseded."""
+    return event == "push" and bool(head) and bool(sha) and sha != head
+
+
+def superseded_result() -> dict[str, str]:
+    return {
+        "full": "false",
+        "ts": "false",
+        "py": "false",
+        "ts_args": "",
+        "ts_cov": "",
+        **{job: "false" for job in JOBS},
+        "superseded": "true",
+        "reason": "superseded push: main has moved on, the merge queue tested this commit",
+    }
+
+
 def full(reason: str) -> dict[str, str]:
     return {
         "full": "true",
@@ -334,6 +364,7 @@ def full(reason: str) -> dict[str, str]:
         "ts_args": "",
         "ts_cov": "",
         **{job: "true" for job in JOBS},
+        "superseded": "false",
         "reason": reason,
     }
 
@@ -343,8 +374,11 @@ def decide(
     head_ref: str,
     changed: list[str] | None,
     graph: dict[str, set[str]],
+    superseded: bool = False,
 ) -> dict[str, str]:
-    """`decide_tests` and the job flags; only an ordinary pull request skips a job."""
+    """`decide_tests` and the job flags; only an ordinary pull request or a superseded push skip."""
+    if superseded:
+        return superseded_result()
     result = decide_tests(event, head_ref, changed, graph)
     if event != "pull_request" or head_ref.startswith("trunk-merge/") or not changed:
         return result
@@ -396,6 +430,7 @@ def decide_tests(  # noqa: PLR0911
         "ts_args": " ".join(f"packages/{p}/" for p in ordered),
         "ts_cov": " ".join(cov),
         **{job: "false" for job in JOBS},
+        "superseded": "false",
         "reason": f"affected only: changed {sorted(packages)}, tests of {ordered}"
         if ts or py
         else "no test affected by this change",
@@ -426,7 +461,10 @@ def main() -> int:
             if event == "pull_request"
             else None
         )
-        result = decide(event, env.get("HEAD_REF", ""), changed, workspace())
+        superseded = is_superseded(
+            event, env.get("GITHUB_SHA", ""), main_head(env.get("MAIN_LS_REMOTE", ""))
+        )
+        result = decide(event, env.get("HEAD_REF", ""), changed, workspace(), superseded)
     except Exception as error:  # fail closed on anything unexpected
         result = full(f"scope could not be decided ({type(error).__name__})")
     for key, value in result.items():

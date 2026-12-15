@@ -1,0 +1,761 @@
+"""The inference service on the CPU twin with fake workers (ADR-034 I0/I2, #1682)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.model.network import PolicyNetwork, init_network
+from areneon_ml.native_play import fingerprint as fp
+from areneon_ml.native_play import rinv, setup, wave_host
+from areneon_ml.native_play import service as service_module
+from areneon_ml.native_play.buckets import bucket_index, make_buckets
+from areneon_ml.native_play.host import RinvFailed
+from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
+from areneon_ml.native_play.service import InferenceService, ServiceError
+
+from tests.ml.model.support import TINY_MODEL, game
+from tests.ml.native_play.support import networks, pool, tiny_config
+
+WIDTHS = (16, 32, 64, 128, 384)
+ROWS = 4
+CPU = torch.device("cpu")
+
+
+def other_networks(seed: int = 99) -> dict[str, PolicyNetwork]:
+    return {
+        role: init_network(role, game(), TINY_MODEL, seed + n)
+        for n, role in enumerate(("preview", "battle"))
+    }
+
+
+def make_service(
+    workers: int = 1,
+    nets: dict[str, PolicyNetwork] | None = None,
+    mix: bool = True,
+    stdio_base: int | None = None,
+) -> InferenceService:
+    nets = nets if nets is not None else networks()
+    return InferenceService(
+        nets,
+        setup.fillers(nets, game()),
+        game(),
+        run_id=uuid.uuid4().hex,
+        workers=workers,
+        device=CPU,
+        rows=ROWS,
+        widths=WIDTHS,
+        timeout=5,
+        mix_workers=mix,
+        stdio_base=stdio_base,
+    )
+
+
+def oracle(service: InferenceService) -> None:
+    """Make the forward row-invariant by construction (each row alone), so the gather, the
+    replay plan and the scatter are tested apart from the CPU's batch-dependent rounding. The
+    card's own row invariance is R-inv's and gate G-s's measurement."""
+    real = service.inference.forward_rows
+
+    def per_row(role: str, index: int, queries: Any) -> Any:
+        parts = [real(role, index, [q]) for q in queries]
+        return tuple(torch.cat([p[i] for p in parts]) for i in range(3))
+
+    service.inference.forward_rows = per_row  # type: ignore[method-assign]
+
+
+def wave_host_ports() -> Any:
+    return wave_host.DEFAULT_PORTS
+
+
+def attach(service: InferenceService, index: int = 0) -> WorkerRing:
+    ring = service.rings[index]
+    return WorkerRing(
+        os.path.basename(ring.path), service.params, ring.req_fd, ring.done_fd, timeout=5
+    )
+
+
+def bucket_queries(role: str, count: int, skip: int = 0) -> tuple[int, list[EncodedQuery]]:
+    buckets = make_buckets(WIDTHS, ROWS)
+    by: dict[int, list[EncodedQuery]] = {}
+    for q in pool():
+        if q.kind == role and q.pending.shape[0] <= WIDTHS[-1]:
+            by.setdefault(bucket_index(int(q.pending.shape[0]), buckets), []).append(q)
+    index = min(i for i, qs in by.items() if len(qs) >= count + skip)
+    return index, by[index][skip : skip + count]
+
+
+def digest(answers: list[torch.Tensor]) -> str:
+    h = hashlib.sha256()
+    for a in answers:
+        h.update(rinv.tensor_bytes(a))
+    return h.hexdigest()
+
+
+@pytest.fixture
+def service() -> Any:
+    s = make_service()
+    s.set_ready()
+    yield s
+    s.stop()
+
+
+# -- weights --------------------------------------------------------------------------------
+
+
+def test_reload_is_a_copy_into_the_captured_storage_and_equals_a_fresh_capture(
+    service: Any,
+) -> None:
+    bucket, queries = bucket_queries("battle", 3)
+    before = service.inference.forward_rows("battle", bucket, queries)
+    pointers = {
+        role: {n: t.data_ptr() for n, t in net.state_dict().items()}
+        for role, net in service.inference._networks.items()
+    }
+    fresh_nets = other_networks()
+    service.reload(fresh_nets)
+    after = service.inference.forward_rows("battle", bucket, queries)
+    fresh = make_service(1, fresh_nets)
+    try:
+        expected = fresh.inference.forward_rows("battle", bucket, queries)
+    finally:
+        fresh.stop()
+    for got, want in zip(after, expected, strict=True):
+        assert torch.equal(got, want)
+    assert not torch.equal(after[0], before[0])  # the weights really changed
+    assert pointers == {
+        role: {n: t.data_ptr() for n, t in net.state_dict().items()}
+        for role, net in service.inference._networks.items()
+    }
+
+
+def test_a_reload_that_changes_the_configuration_is_refused(service: Any) -> None:
+    bigger = TINY_MODEL.__class__(
+        encoder=TINY_MODEL.encoder, d_model=32, n_layers=1, n_heads=2, d_ff=32
+    )
+    nets = {r: init_network(r, game(), bigger, 3) for r in ("preview", "battle")}
+    with pytest.raises(ServiceError, match="configuration"):
+        service.reload(nets)
+    with pytest.raises(ServiceError, match="configuration"):
+        service.reload({"battle": networks()["battle"]})
+
+
+# -- serving: R-inv across workers, S = 1 versus S = 3 -------------------------------------------
+
+
+def drive(
+    service: InferenceService,
+    workers: list[WorkerRing],
+    work: list[tuple[int, str, int, list[EncodedQuery]]],
+) -> list[list[torch.Tensor]]:
+    """Each worker submits its item (half, role, bucket, queries); one serve step; all wait."""
+    sections = [w.submit(h, r, b, qs) for w, (h, r, b, qs) in zip(workers, work, strict=True)]
+    served = 0
+    while served < len(workers):
+        served += service.serve_step(timeout=1)
+    return [w.wait(s) for w, s in zip(workers, sections, strict=True)]
+
+
+def test_rows_of_two_workers_in_one_replay_give_each_row_its_own_answer() -> None:
+    bucket, queries = bucket_queries("battle", 4)
+    a, b = queries[:2], queries[2:]
+    service = make_service(2)
+    oracle(service)
+    try:
+        service.set_ready()
+        w0, w1 = attach(service, 0), attach(service, 1)
+        alone = [service.inference.forward_rows("battle", bucket, [q])[2][0] for q in queries]
+
+        together = drive(service, [w0, w1], [(0, "battle", bucket, a), (0, "battle", bucket, b)])
+        replays_together = service.replays_served
+        assert replays_together == 1  # both sections shared one replay
+        swapped = drive(service, [w0, w1], [(0, "battle", bucket, b), (0, "battle", bucket, a)])
+        for got, want in zip(together[0] + together[1], alone, strict=True):
+            assert torch.equal(got, want[: got.shape[0]])
+        assert [torch.equal(x, y) for x, y in zip(together[0], swapped[1], strict=True)] == [
+            True,
+            True,
+        ]
+        assert [torch.equal(x, y) for x, y in zip(together[1], swapped[0], strict=True)] == [
+            True,
+            True,
+        ]
+    finally:
+        service.stop()
+
+
+def test_rows_of_three_workers_in_one_replay_give_each_worker_exactly_its_own_answers() -> None:
+    bucket, queries = bucket_queries("battle", 3)
+    parts = [[queries[0]], [queries[1]], [queries[2]]]
+    service = make_service(3)
+    oracle(service)
+    try:
+        service.set_ready()
+        workers = [attach(service, i) for i in range(3)]
+        alone = [service.inference.forward_rows("battle", bucket, p)[2][0] for p in parts]
+        before = service.replays_served
+        for order in ((0, 1, 2), (2, 0, 1), (1, 2, 0)):
+            got = drive(service, workers, [(0, "battle", bucket, parts[i]) for i in order])
+            for position, which in enumerate(order):  # the section that worker was given
+                assert len(got[position]) == 1
+                assert torch.equal(got[position][0], alone[which][: got[position][0].shape[0]])
+        assert service.replays_served - before == 3  # one shared replay per order
+    finally:
+        service.stop()
+
+
+def test_a_full_replay_splits_sections_without_cutting_them() -> None:
+    bucket, queries = bucket_queries("battle", ROWS)
+    service = make_service(2)
+    oracle(service)
+    try:
+        service.set_ready()
+        w0, w1 = attach(service, 0), attach(service, 1)
+        out = drive(
+            service,
+            [w0, w1],
+            [(0, "battle", bucket, queries[:3]), (0, "battle", bucket, queries[:3])],
+        )
+        assert service.replays_served == 2  # 3 + 3 rows do not fit 4 rows: two replays
+        assert digest(out[0]) == digest(out[1])
+    finally:
+        service.stop()
+
+
+def games() -> list[list[tuple[str, int, list[EncodedQuery]]]]:
+    """Six fixed 'games' of three rounds each, over both roles and several buckets."""
+    out = []
+    for g in range(6):
+        rounds = []
+        for r in range(3):
+            role = "battle" if (g + r) % 2 == 0 else "preview"
+            bucket, qs = bucket_queries(role, 1 + (g + r) % 2, skip=(g + r) % 2)
+            rounds.append((role, bucket, qs))
+        out.append(rounds)
+    return out
+
+
+def play_games(workers: int) -> dict[int, str]:
+    """Play every game through ``workers`` rings; the digest of each game's answers."""
+    service = make_service(workers, mix=False)
+    try:
+        service.set_ready()
+        rings = [attach(service, i) for i in range(workers)]
+        schedule = games()
+        results: dict[int, list[torch.Tensor]] = {g: [] for g in range(len(schedule))}
+        for start in range(0, len(schedule), workers):
+            batch = list(range(start, min(start + workers, len(schedule))))
+            for r in range(3):
+                sections = {
+                    g: rings[i].submit(
+                        r % 2, schedule[g][r][0], schedule[g][r][1], schedule[g][r][2]
+                    )
+                    for i, g in enumerate(batch)
+                }
+                served = 0
+                while served < len(batch):
+                    served += service.serve_step(timeout=1)
+                for i, g in enumerate(batch):
+                    results[g] += rings[i].wait(sections[g])
+        return {g: digest(v) for g, v in results.items()}
+    finally:
+        service.stop()
+
+
+def test_one_worker_and_three_workers_play_byte_identical_games() -> None:
+    one = play_games(1)
+    three = play_games(3)
+    assert one == three
+    assert play_games(3) == three  # and a rerun is byte-identical
+    assert len(set(one.values())) > 1  # the games differ from each other (a live comparison)
+
+
+# -- failure ------------------------------------------------------------------------------------
+
+
+def test_a_failing_forward_fails_the_sections_and_raises(
+    service: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("device lost")
+
+    monkeypatch.setattr(service.inference, "forward_rows", boom)
+    with pytest.raises(RuntimeError, match="device lost"):
+        service.serve_step(timeout=1)
+    with pytest.raises(RingProtocolError, match="error"):
+        worker.wait(section)
+
+
+def test_a_quiet_step_returns_zero(service: Any) -> None:
+    assert service.serve_step(timeout=0.05) == 0
+
+
+def test_run_stops_when_the_workers_have_exited_and_serves_meanwhile(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)
+
+    class Proc:
+        polls = 0
+        returncode = 0
+
+        def poll(self) -> int | None:
+            Proc.polls += 1
+            return None if Proc.polls < 3 else 0
+
+        def terminate(self) -> None: ...
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    service.processes = [Proc()]
+    service.run()
+    assert len(worker.wait(section)) == 2
+
+
+def test_run_without_workers_ends_after_the_idle_time(service: Any) -> None:
+    service.run(until_idle=0.05)
+
+
+def test_a_service_needs_a_worker_and_cleans_up_when_a_ring_cannot_be_made() -> None:
+    with pytest.raises(ServiceError, match="at least one"):
+        make_service(0)
+    run = uuid.uuid4().hex
+    blocker = Path(service_module.__file__)  # any existing name: make ring 1 collide
+    del blocker
+    first = ring_name(run, 1)
+    open(os.path.join("/dev/shm", first), "x").close()
+    try:
+        nets = networks()
+        with pytest.raises(FileExistsError):
+            InferenceService(
+                nets,
+                setup.fillers(nets, game()),
+                game(),
+                run_id=run,
+                workers=2,
+                device=CPU,
+                rows=ROWS,
+                widths=WIDTHS,
+            )
+        assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
+    finally:
+        os.unlink(os.path.join("/dev/shm", first))
+
+
+def test_encoder_configurations_must_agree() -> None:
+    nets = dict(networks())
+    odd = TINY_MODEL.encoder.__class__(**{**TINY_MODEL.encoder.__dict__, "max_moves": 3})
+    model = TINY_MODEL.__class__(encoder=odd, d_model=16, n_layers=1, n_heads=2, d_ff=32)
+    nets["preview"] = init_network("preview", game(), model, 5)
+    with pytest.raises(ServiceError, match="encoder"):
+        InferenceService(
+            nets,
+            setup.fillers(networks(), game()),
+            game(),
+            run_id="ab",
+            workers=1,
+            device=CPU,
+            rows=ROWS,
+            widths=WIDTHS,
+        )
+
+
+# -- spawning -----------------------------------------------------------------------------------
+
+
+def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
+    ring = service.rings[0]
+    command = service.worker_command(0, "/bin/worker", "/tmp/inference-env.json")
+    assert command == [
+        "/bin/worker", "--policy", "ring",
+        "--ring-name", os.path.basename(ring.path),
+        "--ring-req-fd", str(ring.req_fd), "--ring-done-fd", str(ring.done_fd),
+        "--service-pid", str(os.getpid()),
+        "--encoder-version", service.encoder_version,
+        "--environment", "/tmp/inference-env.json",
+    ]  # fmt: skip
+    assert service.encoder_version.startswith("enc1:")
+    assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
+    assert stat.S_IMODE(os.stat(ring.path).st_mode) == 0o600
+
+
+def pipes_at(base: int, count: int) -> list[tuple[int, int]]:
+    """``count`` pipes whose service-side ends are the descriptors ``base``, ``base + 1``, ...
+    (the driver's ends are returned: read end of the worker's stdout, write end of its stdin)."""
+    ours = []
+    for i in range(count):
+        read_in, write_in = os.pipe()  # the driver writes the worker's stdin
+        read_out, write_out = os.pipe()  # the driver reads the worker's stdout
+        os.dup2(read_in, base + 2 * i)
+        os.dup2(write_out, base + 2 * i + 1)
+        os.close(read_in)
+        os.close(write_out)
+        ours.append((write_in, read_out))
+    return ours
+
+
+def is_open(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError:
+        return False
+    return True
+
+
+def test_spawn_gives_each_worker_its_pipes_and_eventfds_and_closes_our_copies() -> None:
+    ours = pipes_at(80, 2)
+    service = make_service(2, stdio_base=80)
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def popen(command: list[str], **kwargs: Any) -> Any:
+        calls.append((command, kwargs))
+        return object()
+
+    try:
+        service.spawn_workers("/bin/w", "/e/inference-env.json", popen=popen)
+        assert [(k["stdin"], k["stdout"]) for _, k in calls] == [(80, 81), (82, 83)]
+        for (_, kwargs), ring in zip(calls, service.rings, strict=True):
+            assert kwargs["pass_fds"] == (ring.req_fd, ring.done_fd)
+        assert not any(is_open(fd) for fd in range(80, 84))  # the driver sees EOF when they die
+        assert (
+            calls[0][0][calls[0][0].index("--ring-name") + 1]
+            != calls[1][0][calls[1][0].index("--ring-name") + 1]
+        )
+    finally:
+        service.processes = []
+        service.stop()
+        for pair in ours:
+            for fd in pair:
+                os.close(fd)
+
+
+def test_a_failed_spawn_leaves_the_pipes_to_stop_and_a_missing_base_is_refused() -> None:
+    ours = pipes_at(84, 1)
+    service = make_service(1, stdio_base=84)
+
+    def refuse(command: list[str], **kwargs: Any) -> Any:
+        raise FileNotFoundError("missing")
+
+    try:
+        with pytest.raises(ServiceError, match="could not be started"):
+            service.spawn_workers("/nope", "e", popen=refuse)
+        assert is_open(84)
+        service.stop()
+        assert not is_open(84)
+        assert not is_open(85)
+        bare = make_service(1)
+        with pytest.raises(ServiceError, match="pipe descriptors"):
+            bare.spawn_workers("/nope", "e")
+        bare.stop()
+    finally:
+        for pair in ours:
+            for fd in pair:
+                os.close(fd)
+
+
+def test_the_driver_pipes_must_exist_before_any_eventfd_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[int] = []
+    real = os.eventfd
+
+    def counting(*args: int) -> int:
+        made.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(os, "eventfd", counting)
+    with pytest.raises(ServiceError, match="pipe descriptor"):
+        make_service(2, stdio_base=200)
+    assert made == []  # failed closed before creating anything
+
+
+def test_a_real_spawn_passes_the_arguments_and_the_stdio(tmp_path: Path) -> None:
+    script = tmp_path / "worker.sh"
+    script.write_text('#!/bin/sh\necho "$@"\nexit 3\n')
+    script.chmod(0o700)
+    ours = pipes_at(60, 1)
+    service = make_service(1, stdio_base=60)
+    try:
+        service.spawn_workers(str(script), "env.json")
+        service.processes[0].wait()
+        text = os.read(ours[0][1], 4096).decode()
+        assert "--policy ring --ring-name areneon-ring-" in text
+        assert "--environment env.json" in text
+        assert os.read(ours[0][1], 1) == b""  # EOF: nobody holds the write end any more
+        assert service.run(until_idle=0.01) == 1  # worker 0 exited with 3
+    finally:
+        for fd in ours[0]:
+            os.close(fd)
+        service.stop()
+
+
+def test_run_names_the_failed_worker(capsys: pytest.CaptureFixture[str]) -> None:
+    service = make_service(2)
+    done = [subprocess.Popen(["true"]), subprocess.Popen(["sh", "-c", "exit 7"])]
+    for p in done:
+        p.wait()
+    service.processes = done
+    try:
+        assert service.run() == 1
+    finally:
+        service.stop()
+    err = capsys.readouterr().err
+    assert "worker 1 exited with code 7" in err
+    assert "worker 0" not in err
+
+
+# -- environment and main -----------------------------------------------------------------------
+
+
+def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path: Path) -> None:
+    config = tiny_config(tmp_path / "cfg.json")
+    script = tmp_path / "w.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o700)
+    ours = pipes_at(70, 1)
+    run = uuid.uuid4().hex
+    try:
+        code = service_module.main(
+            [
+                "--run-id", run, "--workers", "1", "--worker-bin", str(script),
+                "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
+                "--seeded-config", str(config), "--rows", "1",
+                "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "70",
+            ]
+        )  # fmt: skip
+    finally:
+        for fd in ours[0]:
+            os.close(fd)
+    assert code == 0
+    document = fp.read_fingerprint(tmp_path / "env" / fp.FINGERPRINT_FILE)
+    assert document["r_inv"]["result"] == "passed"
+    assert {k: document[k] for k in fp.SERVICE_FIELDS} == {
+        "transport": "service",
+        "workers": 1,
+        "gpus": 1,
+        "host_register": "copy",
+        "batching": "mixed",
+    }
+    assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
+    json.dumps(document)
+
+
+def test_stop_terminates_workers_still_running() -> None:
+    service = make_service(1)
+    sleeper = subprocess.Popen(["sleep", "30"])
+    service.processes = [sleeper]
+    service.stop()
+    assert sleeper.returncode is not None
+    assert service.rings == []
+
+
+def test_stop_kills_a_worker_that_ignores_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service_module, "STOP_GRACE_SECONDS", 0.3)
+    service = make_service(1)
+    code = (
+        "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('up', flush=True); time.sleep(60)"
+    )
+    stubborn = subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE)
+    assert stubborn.stdout is not None
+    stubborn.stdout.readline()  # the handler is installed
+    service.processes = [stubborn]
+    started = time.monotonic()
+    service.stop()
+    assert time.monotonic() - started < 10
+    assert stubborn.returncode == -signal.SIGKILL
+    stubborn.stdout.close()
+
+
+# -- cross-worker R-inv and the §3 fallback -------------------------------------------------------
+
+
+def probe_queries() -> list[EncodedQuery]:
+    return [q for q in pool() if q.pending.shape[0] <= WIDTHS[-1]][:40]
+
+
+def test_the_cross_worker_check_passes_for_a_row_invariant_forward_and_fails_for_a_leaky_one() -> (
+    None
+):
+    service = make_service(1)
+    try:
+        oracle(service)
+        assert service.cross_worker_check(probe_queries(), 60, seed=3)
+        assert service.cross_worker_check([], 60, seed=3)  # nothing to mix
+        real = service.inference._forward
+
+        def leaky(role: str, batch: Any) -> Any:
+            logits, value, probabilities = real(role, batch)
+            return logits + value.sum() * 1e-2, value, probabilities
+
+        del service.inference.forward_rows  # the real forward again, now leaky
+        service.inference._forward = leaky  # type: ignore[method-assign]
+        assert not service.cross_worker_check(probe_queries(), 60, seed=3)
+    finally:
+        service.stop()
+
+
+def batch_dependent(service: InferenceService) -> None:
+    """A forward whose bits depend on how many rows share the replay (what a card's batched
+    matmul may do), made deterministic so no test relies on the machine's BLAS rounding."""
+    real = service.inference.forward_rows
+
+    def varying(role: str, index: int, queries: Any) -> Any:
+        logits, value, probabilities = real(role, index, queries)
+        return logits + len(queries) * 1e-3, value, probabilities
+
+    service.inference.forward_rows = varying  # type: ignore[method-assign]
+
+
+def test_a_batch_dependent_forward_is_what_the_cross_worker_check_catches() -> None:
+    service = make_service(1)
+    try:
+        batch_dependent(service)
+        assert not service.cross_worker_check(probe_queries(), 200, seed=1)
+    finally:
+        service.stop()
+
+
+class FakePorts:
+    def __init__(self) -> None:
+        self.probe_of = lambda args, nets, game: probe_queries()
+        self.pool_of = lambda args, nets, game: probe_queries()
+
+
+def env_args(tmp_path: Path) -> Any:
+    return argparse.Namespace(
+        rinv_cache=None, rinv_checks=10, seed=1, device="cpu", rinv_views=None
+    )
+
+
+@pytest.mark.parametrize("cross_ok", [True, False])
+def test_the_environment_records_the_batching_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cross_ok: bool
+) -> None:
+    service = make_service(2)
+    try:
+        monkeypatch.setattr(
+            wave_host,
+            "ensure_environment",
+            lambda *a, **k: fp.fingerprint("ab" * 32, fp.r_inv_entry(True, 1, "cd" * 32)),
+        )
+        monkeypatch.setattr(service, "cross_worker_check", lambda *a, **k: cross_ok)
+        document = service.ensure_environment(env_args(tmp_path), FakePorts(), tmp_path)
+        assert document["batching"] == ("mixed" if cross_ok else "per_worker")
+        assert service.mix_workers is cross_ok
+        assert fp.read_fingerprint(tmp_path / fp.FINGERPRINT_FILE) == document
+    finally:
+        service.stop()
+
+
+def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
+    service = make_service(1)
+    try:
+        batch_dependent(service)
+        ports = wave_host_ports()
+        args = service_module.parse_args(
+            ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
+             "--seeded-config", str(tiny_config(tmp_path / "c.json")), "--rinv-checks", "60",
+             "--rinv-views", "30", "--device", "cpu"]
+        )  # fmt: skip
+        with pytest.raises(RinvFailed):
+            service.ensure_environment(args, ports, tmp_path)  # rows vary with the batch
+    finally:
+        service.stop()
+
+
+# -- reload checks ------------------------------------------------------------------------------
+
+
+def test_reload_refuses_a_wrong_dtype_shape_name_or_device_before_changing_anything(
+    service: Any,
+) -> None:
+    bucket, queries = bucket_queries("battle", 2)
+    before = service.inference.forward_rows("battle", bucket, queries)[0].clone()
+    for mutate, rule in (
+        (lambda sd, k: sd.__setitem__(k, sd[k].double()), "dtype or shape"),
+        (lambda sd, k: sd.__setitem__(k, sd[k].reshape(-1)[:-1]), "dtype or shape"),
+        (lambda sd, k: sd.pop(k), "names"),
+        (lambda sd, k: sd.__setitem__("extra.weight", sd[k]), "names"),
+    ):
+        fresh = other_networks()
+        original = fresh["battle"]
+
+        class Wrapped:
+            """A network whose state_dict is altered; config as the original."""
+
+            config = original.config
+
+            def state_dict(self, m: Any = mutate, source: Any = original) -> Any:
+                sd = dict(source.state_dict())
+                m(sd, next(iter(sd)))
+                return sd
+
+        with pytest.raises(ServiceError, match=rule):
+            service.reload({"preview": fresh["preview"], "battle": Wrapped()})
+    assert torch.equal(service.inference.forward_rows("battle", bucket, queries)[0], before)
+
+
+def test_reload_refuses_a_device_that_is_neither_cpu_nor_served(service: Any) -> None:
+    fresh = other_networks()
+
+    class Meta:
+        config = fresh["battle"].config
+
+        def state_dict(self) -> Any:
+            return {k: v.to("meta") for k, v in fresh["battle"].state_dict().items()}
+
+    with pytest.raises(ServiceError, match="CPU or the served device"):
+        service.reload({"preview": fresh["preview"], "battle": Meta()})
+
+
+def test_reload_is_refused_while_a_half_wave_is_pending(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)
+    with pytest.raises(ServiceError, match="answered first"):
+        service.reload(other_networks())
+    service.serve_step(timeout=1)
+    worker.wait(section)
+    service.reload(other_networks())  # fine once everything is answered
+
+
+def test_the_wake_is_drained_even_when_the_first_gather_is_not_empty(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    section = worker.submit(0, "battle", bucket, queries)  # published and signalled
+    assert service.serve_step(timeout=1) == 1
+    worker.wait(section)
+    assert service.rings[0].wait_request(timeout=0.05) is False  # no stale wake is left behind
+
+
+def test_a_request_published_while_the_service_waits_is_served(service: Any) -> None:
+    worker = attach(service)
+    bucket, queries = bucket_queries("battle", 2)
+    box: list[int] = []
+    timer = threading.Timer(0.2, lambda: box.append(worker.submit(0, "battle", bucket, queries)))
+    timer.start()
+    started = time.monotonic()
+    assert service.serve_step(timeout=10) == 1
+    assert time.monotonic() - started < 5
+    timer.join()
+    assert len(worker.wait(box[0])) == 2
