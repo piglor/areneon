@@ -194,3 +194,80 @@ def test_a_relative_source_import_is_a_dependency(tmp_path: Path) -> None:
 def test_real_opponent_model_tests_count_as_dependents_of_the_bridge() -> None:
     graph = ci_scope.workspace()
     assert "opponent-model" in ci_scope.dependents({"showdown-bridge"}, graph)
+
+
+# A push run whose commit is no longer the head of main is superseded (#1702): its commit was
+# tested by the merge queue and the run on main's latest commit covers the rest.
+HEAD_A = "a" * 40
+HEAD_B = "b" * 40
+
+
+def test_main_head_reads_the_ls_remote_line() -> None:
+    assert ci_scope.main_head(f"{HEAD_A}\trefs/heads/main\n") == HEAD_A
+    assert ci_scope.main_head("") == ""
+    assert ci_scope.main_head("garbage\n") == ""
+    assert ci_scope.main_head(f"{HEAD_A}\trefs/heads/other\n") == ""
+
+
+@pytest.mark.parametrize(
+    ("event", "sha", "head", "expected"),
+    [
+        ("push", HEAD_A, HEAD_B, True),
+        ("push", HEAD_A, HEAD_A, False),
+        ("push", HEAD_A, "", False),  # ls-remote failed: fail closed, run everything
+        ("pull_request", HEAD_A, HEAD_B, False),
+        ("merge_group", HEAD_A, HEAD_B, False),
+        ("workflow_dispatch", HEAD_A, HEAD_B, False),
+    ],
+)
+def test_only_a_push_behind_main_is_superseded(
+    event: str, sha: str, head: str, expected: bool
+) -> None:
+    assert ci_scope.is_superseded(event, sha, head) is expected
+
+
+def test_a_superseded_run_turns_every_flag_off() -> None:
+    result = ci_scope.decide("push", "main", None, GRAPH, superseded=True)
+    assert result["superseded"] == "true"
+    assert result["full"] == "false"
+    flags = {k: v for k, v in result.items() if k not in {"ts_args", "ts_cov", "reason"}}
+    assert {v for k, v in flags.items() if k != "superseded"} == {"false"}
+    assert "superseded" in result["reason"]
+
+
+def test_every_other_run_is_not_superseded() -> None:
+    assert ci_scope.decide("push", "main", None, GRAPH)["superseded"] == "false"
+    assert pr(["README.md"])["superseded"] == "false"
+
+
+def test_main_decides_superseded_from_the_ls_remote_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    monkeypatch.setenv("EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_SHA", HEAD_A)
+    monkeypatch.setenv("MAIN_LS_REMOTE", f"{HEAD_B}\trefs/heads/main")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(ci_scope, "workspace", lambda: GRAPH)
+    assert ci_scope.main() == 0
+    assert "superseded=true" in out.read_text()
+    out.write_text("")
+    monkeypatch.setenv("MAIN_LS_REMOTE", f"{HEAD_A}\trefs/heads/main")
+    assert ci_scope.main() == 0
+    assert "superseded=false" in out.read_text()
+
+
+def test_push_runs_on_main_have_a_group_per_commit() -> None:
+    assert (
+        "ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}"
+        in WORKFLOW
+    )
+    assert "git ls-remote origin refs/heads/main" in WORKFLOW
+
+
+def test_every_job_the_aggregate_needs_skips_when_superseded() -> None:
+    assert "outputs.superseded" in WORKFLOW
+    for job in ("team-guard", "gitleaks", "osv"):
+        block = WORKFLOW.split(f"\n  {job}:\n", 1)[1].split("\n\n", 1)[0]
+        assert "needs: scope" in block, job
+        assert "needs.scope.outputs.superseded != 'true'" in block, job

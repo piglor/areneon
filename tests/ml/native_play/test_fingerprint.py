@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from areneon_contracts.contracts import jcs
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play.inference import configure_native_inference
 
@@ -93,3 +94,82 @@ def test_the_driver_version_reads_cuda_bindings_and_fails_soft(
 def test_the_cudnn_version_is_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(torch.backends.cudnn, "version", lambda: 92400)
     assert fp._cudnn_version() == "92400"
+
+
+# -- ADR-034 §3: the optional service fields -------------------------------------------------
+
+IN_PROCESS_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "fixtures"
+    / "native-loop"
+    / "inference-env-in-process.json"
+)
+
+
+def fixed_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A machine-independent environment: no GPU, fixed versions."""
+    configure_native_inference(torch.device("cpu"))
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch, "__version__", "0.0.0+fixture")
+    monkeypatch.setattr(fp, "_package_version", lambda *names: None)
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+
+
+def test_in_process_bytes_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixed_machine(monkeypatch)
+    document = fp.fingerprint(HASH, PASSED)
+    assert set(document) == set(fp.FIELDS)
+    assert jcs(document) + b"\n" == IN_PROCESS_FIXTURE.read_bytes()
+
+
+def test_service_fields_are_added_as_a_whole(tmp_path: Path) -> None:
+    base = fp.fingerprint(HASH, PASSED)
+    service = fp.service_entry(3, 1, "copy", "mixed")
+    document = fp.with_service(base, service)
+    assert list(document)[-5:] == list(fp.SERVICE_FIELDS)
+    assert {k: v for k, v in document.items() if k not in fp.SERVICE_FIELDS} == base
+    path = fp.write_fingerprint(tmp_path, document)
+    assert fp.read_fingerprint(path) == document
+    assert not fp.same_environment(base, document)  # another transport is another environment
+    assert fp.same_environment(document, {**document, "r_inv": fp.r_inv_entry(False, 1, "ee" * 32)})
+
+
+def test_a_partial_or_unknown_service_set_fails_closed(tmp_path: Path) -> None:
+    document = fp.with_service(
+        fp.fingerprint(HASH, PASSED), fp.service_entry(2, 1, "zero_copy", "per_worker")
+    )
+    for name, value in (
+        ("partial", None),
+        ("transport", "pipe"),
+        ("workers", 0),
+        ("batching", "x"),
+    ):
+        broken = dict(document)
+        if name == "partial":
+            del broken["batching"]
+        else:
+            broken[name] = value
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(broken))
+        with pytest.raises(ValueError, match=r"fingerprint|transport|positive|batching"):
+            fp.read_fingerprint(path)
+
+
+def test_service_entry_and_with_service_refuse_bad_input() -> None:
+    for args in (
+        (0, 1, "copy", "mixed"),
+        (1, 0, "copy", "mixed"),
+        (True, 1, "copy", "mixed"),
+        (1, 1, "pinned", "mixed"),
+        (1, 1, "copy", "shared"),
+    ):
+        with pytest.raises(ValueError, match=r"positive|host_register|batching"):
+            fp.service_entry(*args)
+    base = fp.fingerprint(HASH, PASSED)
+    with pytest.raises(ValueError, match="exactly"):
+        fp.with_service(base, {"transport": "service"})
+    with pytest.raises(ValueError, match="already"):
+        fp.with_service(
+            fp.with_service(base, fp.service_entry(1, 1, "copy", "mixed")),
+            fp.service_entry(1, 1, "copy", "mixed"),
+        )

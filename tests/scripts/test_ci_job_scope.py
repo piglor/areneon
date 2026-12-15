@@ -51,6 +51,8 @@ ALWAYS_ON = {"scope", "sweep-scope", "team-guard", "gitleaks", "osv", "dco", "ci
 # Dynamic CI verdicts for pull requests (Learning mode): no job needs it, so it cannot skip a
 # merge queue run.
 EVENT_CONDITION = {"dco", "dynamic-ci"}
+# Jobs that read the whole tree and skip only when the scope calls the push run superseded.
+SUPERSEDED_SKIP = {"team-guard", "gitleaks", "osv"}
 SWEEPS = {"native-sweep-light": "light", "native-sweep-heavy": "heavy"}
 
 
@@ -62,8 +64,12 @@ def test_every_job_is_always_on_or_gated_by_a_declared_flag() -> None:
         assert flag in declared, job
         assert JOBS[job]["if"] == f"needs.scope.outputs.{flag} == 'true'", job
         assert "scope" in _needs(JOBS[job]), job
-    for job in ALWAYS_ON - EVENT_CONDITION - {"ci"}:
+    for job in ALWAYS_ON - EVENT_CONDITION - SUPERSEDED_SKIP - {"ci"}:
         assert "if" not in JOBS[job], job
+    # The jobs no flag gates skip only on a superseded push run (#1702).
+    for job in SUPERSEDED_SKIP:
+        assert JOBS[job]["if"] == "needs.scope.outputs.superseded != 'true'", job
+        assert "scope" in _needs(JOBS[job]), job
     for job, flag in SWEEPS.items():
         assert JOBS[job]["if"] == f"needs.sweep-scope.outputs.{flag} == 'true'"
 
@@ -242,6 +248,9 @@ def run_ci(
         if scope.get(flag) == "false":
             results[job] = "skipped"
     results["native-sweep-heavy"] = "success" if heavy == "true" else "skipped"
+    superseded = scope.get("superseded") == "true"
+    if superseded:
+        results.update(dict.fromkeys([*SUPERSEDED_SKIP, *SWEEPS], "skipped"))
     results.update(overrides or {})
     env = {
         "PATH": os.environ["PATH"],
@@ -253,7 +262,7 @@ def run_ci(
         if "needs.scope.outputs." in expr:
             env[key] = scope[expr.split("needs.scope.outputs.")[1].split(" ")[0]]
         elif ".outputs.light" in expr:
-            env[key] = "true"
+            env[key] = "false" if superseded else "true"
         else:
             env[key] = heavy
     proc = subprocess.run(
@@ -262,7 +271,22 @@ def run_ci(
     return proc.returncode
 
 
-ON = {flag: "true" for flag in [*ci_scope.JOBS, "ts", "py"]}
+ON = {**{flag: "true" for flag in [*ci_scope.JOBS, "ts", "py"]}, "superseded": "false"}
+SUPERSEDED = {**dict.fromkeys([*ci_scope.JOBS, "ts", "py"], "false"), "superseded": "true"}
+
+
+def test_ci_passes_a_superseded_push_that_skipped_everything() -> None:
+    assert run_ci(SUPERSEDED) == 0
+
+
+@pytest.mark.parametrize("job", sorted([*SUPERSEDED_SKIP, *GATED, *SWEEPS]))
+def test_ci_fails_a_superseded_push_where_a_job_ran(job: str) -> None:
+    assert run_ci(SUPERSEDED, {job: "success"}) != 0, job
+
+
+def test_a_superseded_run_is_not_a_license_to_skip_when_the_flag_is_false() -> None:
+    # not superseded: the always-on jobs must have passed
+    assert run_ci(ON, {"osv": "skipped"}) != 0
 
 
 def test_ci_passes_when_every_job_ran_and_passed() -> None:
