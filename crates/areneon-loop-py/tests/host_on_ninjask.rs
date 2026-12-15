@@ -129,7 +129,7 @@ fn seat_code_two_plays_legal_choices_deterministically_from_its_seed() {
 }
 
 #[test]
-fn the_setups_max_turns_stops_a_game_as_a_tie() {
+fn the_setups_max_turns_stops_a_game() {
     let Some(inputs) = common::inputs() else {
         return;
     };

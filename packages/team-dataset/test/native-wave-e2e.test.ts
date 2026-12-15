@@ -34,7 +34,6 @@ const available = HAVE_NATIVE && python !== undefined && loopPy !== undefined &&
 if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the native module, ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH and ARENEON_NATIVE_LEDGER (a fetched ledger) are needed");
 
 const GAMES = 6;
-const MAX_TURNS = 6;
 // A host whose records the negative control corrupts on the way to the generation: every recorded tensor digest has its first hex digit changed.
 const CORRUPTING_HOST = `
 const { spawn } = require("node:child_process");
@@ -82,9 +81,9 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
       team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
-      // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number: a short limit makes the games end as ties at turn 6
-      // on the engine, so a host that played another limit would diverge from the shadow.
-      generation: { ...tiny.generation, games: GAMES, max_turns: MAX_TURNS, backends },
+      // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number. It stays 100, as the production configs do:
+      // a game the engine's limit stops ends without the runner's `|tie` (docs/architecture/native-loop.md), so a limit these games reach would diverge from the shadow.
+      generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
     };
     configPath = join(dir, "config.json");
     writeFileSync(configPath, JSON.stringify(config));

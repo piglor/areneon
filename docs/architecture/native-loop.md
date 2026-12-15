@@ -331,7 +331,7 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
   is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
 - `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
 - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
-- `max_turns` (optional): the turn after which the engine stops a game as a tie, the run config's `generation.max_turns`; the request builder always sends it, so the
+- `max_turns` (optional): the turn at which the engine stops a game, the run config's `generation.max_turns`; the request builder always sends it, so the
   config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; no Rust constant holds it). A request without the field is byte for byte
   a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. The engine stops a battle once its turn counter reaches the limit and writes no result line, so a game the limit stops has no `|tie` in its channels (the Showdown runner's cap writes one); the adapter never types protocol lines (`tests/producer_rule.rs`), so ending such a game as the runner does needs the fork to write the tie itself.
 - `threads`: the Rust pool's threads (see below).

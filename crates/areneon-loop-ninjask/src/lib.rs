@@ -40,7 +40,7 @@ pub struct NinjaskEngine {
 
 impl NinjaskEngine {
     /// `slots` empty slots. `channels` keeps each battle's streams (slower; the record's channels). `max_turns` is the
-    /// turn after which a game is stopped as a tie: the run config's `max_turns`, carried by the caller.
+    /// turn at which the engine stops a game (it writes no result line): the run config's `max_turns`, carried by the caller.
     ///
     /// # Errors
     /// The format export cannot keep channels.
@@ -231,7 +231,7 @@ pub struct IndexedEngine {
 }
 
 impl IndexedEngine {
-    /// `slots` empty slots; a game is stopped as a tie after `max_turns` turns.
+    /// `slots` empty slots; the engine stops a game when its turn counter reaches `max_turns` (no result line).
     ///
     /// # Errors
     /// The batch cannot be built.
