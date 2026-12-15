@@ -5,7 +5,7 @@
 //!   --games SHARD0.json,SHARD1.json,... --bin $ARENEON_NINJASK_PROBE --dex $ARENEON_NINJASK_DATA/format/<format>.json \
 //!   --mechanics config/mechanics/<format>.json --ledger config/backends/<format>.native-probe.admission.27c735b6-b50684fa.jsonl \
 //!   --ninjask-commit <gitlink sha> --showdown-commit <pinned engine sha> --backend-commit <areneon sha of the code under test> --out RECORD.json \
-//!   [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
+//!   [--forms fixtures/showdown/<format>/form-table.json] [--shadow-ppm 10000] [--min-decisions 200000] [--root .]
 //! ```
 //!
 //! The games are fresh records from `packages/team-dataset/scripts/differential-native-seat.ts record`: seeded battles of the
@@ -143,11 +143,15 @@ fn run() -> Result<ExitCode, String> {
     let ninjask_commit = flag("ninjask-commit")?.clone();
     let backend_commit = flag("backend-commit")?.clone();
     let showdown_commit = flag("showdown-commit")?.clone();
-    let ledger = LedgerAdmission::read(
+    let mut ledger = LedgerAdmission::read(
         Path::new(flag("ledger")?),
         &ninjask_commit,
         &showdown_commit,
     )?;
+    // the engine's forme table (`--forms`): a declared Mega Evolution is named by its Mega forme and answered natively where admitted
+    if let Some(forms) = flags.get("forms") {
+        ledger = ledger.with_form_table(Path::new(forms), &showdown_commit)?;
+    }
     let shadow_ppm = number("shadow-ppm", 10_000)?;
     let min_decisions = number("min-decisions", 200_000)?;
     let tables = SeatTables::shared(&root).map_err(|e| e.to_string())?;
@@ -246,7 +250,7 @@ fn run() -> Result<ExitCode, String> {
             <= u128::from(attempted) * u128::from(MAX_PROCESS_FAILURE_PPM);
     let admitted =
         differences == 0 && totals.decisions >= min_decisions && fresh.is_object() && participated;
-    let record = json!({
+    let mut record = json!({
         "schema_version": 1,
         "kind": "native-seat-admission",
         "rule": "admission/1",
@@ -289,6 +293,9 @@ fn run() -> Result<ExitCode, String> {
         "min_decisions": min_decisions,
         "admitted": admitted,
     });
+    if !ledger.forms_sha256().is_empty() {
+        record["form_table_sha256"] = json!(ledger.forms_sha256());
+    }
     let hash = hex(&Sha256::digest(
         canonicalize(&record)
             .map_err(|e| format!("{e:?}"))?
