@@ -1191,12 +1191,12 @@ mod tests {
     }
 
     /// Answers each query with itself and counts the calls that reach it; `fail` makes the call fail.
-    struct Counting {
+    struct CountingTransport {
         calls: Arc<AtomicU64>,
         fail: Arc<AtomicBool>,
     }
 
-    impl Transport for Counting {
+    impl Transport for CountingTransport {
         fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             if self.fail.load(Ordering::Relaxed) {
@@ -1211,7 +1211,7 @@ mod tests {
             Arc::new(AtomicU64::new(0)),
             Arc::new(AtomicBool::new(false)),
         );
-        let transport = Counting {
+        let transport = CountingTransport {
             calls: calls.clone(),
             fail: fail.clone(),
         };

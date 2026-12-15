@@ -1313,8 +1313,22 @@ mod tests {
         assert!(!ledger.admitted(&unlisted));
         assert_eq!(ledger.refusal(&unlisted), "entity:species:rotom");
         assert!(!ledger.routes(&["kind:stats".to_string(), "kind:damage".to_string()]));
+        // `kind:damage` is not in this ledger, so the unadmitted entity is named before the number of kinds, as in the router
         assert_eq!(
             ledger.refusal_of(&["kind:stats".to_string(), "kind:damage".to_string()]),
+            Some("entity:kind:damage".to_string())
+        );
+        assert_eq!(
+            ledger.refusal_of(&["species:glimmora".to_string()]),
+            Some("kinds:0".to_string())
+        );
+        // with both kinds admitted, two kinds are refused as `kinds:2`
+        let mut both = ledger_lines(&commit, true, 200_000);
+        both.insert(1, entity("kind:damage", true, 30, 9));
+        fs::write(&path, text(&both)).unwrap();
+        let both = LedgerAdmission::read(&path, &commit, ENGINE).unwrap();
+        assert_eq!(
+            both.refusal_of(&["kind:stats".to_string(), "kind:damage".to_string()]),
             Some("kinds:2".to_string())
         );
         assert!(!ledger.routes(&[]));
