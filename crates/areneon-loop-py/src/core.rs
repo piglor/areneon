@@ -632,6 +632,19 @@ impl Setup {
     /// As [`Setup::build`], and [`SetupError::DamageAware`] / [`SetupError::DamageAwareConfig`] for the seat: the admission
     /// record is the first thing checked.
     pub fn build_with(self, damage_aware: Option<&str>) -> Result<Host<PortEngine>, SetupError> {
+        self.build_wrapped(damage_aware, |engine| engine)
+    }
+
+    /// [`Setup::build_with`] over an engine of the caller's making from each port engine (a timing or counting wrapper
+    /// of a profile): the wrapper sees every call and the host plays exactly as it does over the port itself.
+    ///
+    /// # Errors
+    /// As [`Setup::build_with`].
+    pub fn build_wrapped<E: Engine>(
+        self,
+        damage_aware: Option<&str>,
+        wrap: impl Fn(PortEngine) -> E,
+    ) -> Result<Host<E>, SetupError> {
         if self.teams.is_empty() {
             return Err(SetupError::NoTeams);
         }
@@ -687,7 +700,7 @@ impl Setup {
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
         Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            PortEngine::new(&dex, &teams, n, channels)
+            wrap(PortEngine::new(&dex, &teams, n, channels))
         })?)
     }
 }

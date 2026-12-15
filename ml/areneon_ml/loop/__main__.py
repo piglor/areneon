@@ -274,6 +274,15 @@ def _add_run(commands: Any) -> None:
         "pass; recorded in metrics/g*.json)",
     )
     run.add_argument(
+        "--learner-resident-mb",
+        type=_positive,
+        default=None,
+        help="hold a role's decisions on the learner's device when they fit this many MB and "
+        "gather each minibatch there instead of collating and copying it (operational: the "
+        "batches, gradients, checkpoints and reports are the same bytes as without it; "
+        "a role that does not fit keeps the default path)",
+    )
+    run.add_argument(
         "--load-memory-mb",
         type=_positive,
         help="cap the memory the load workers may add (about 400 MB each): fewer workers run "
@@ -952,12 +961,14 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         pop.load_auto = auto
         pop.load_memory_mb = args.load_memory_mb
         pop.learner_micro_batch = args.learner_micro_batch
+        pop.learner_resident_mb = args.learner_resident_mb
         return pop.run(args.generations).as_dict(pop.frozen)
     loop = Loop(config, args.run_dir.resolve(), game, player)
     loop.load_processes = load_processes
     loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
     loop.learner_micro_batch = args.learner_micro_batch
+    loop.learner_resident_mb = args.learner_resident_mb
     loop.profile = args.profile
     loop.native = native
     result = loop.run(args.generations)
