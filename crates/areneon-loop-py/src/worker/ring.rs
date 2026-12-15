@@ -106,8 +106,7 @@ fn refuse<T>(rule: &str) -> Result<T, PortError> {
 
 /// `ring/1` carries no temperature: the service samples its softmax at 1.0, so a request at any other temperature
 /// cannot be honoured and is refused rather than played at the service's.
-const TEMPERATURE_RULE: &str =
-    "the ring policy plays at temperature 1.0 only: ring/1 carries no temperature, so a tempered request is refused";
+const TEMPERATURE_RULE: &str = "the ring policy plays at temperature 1.0 only: ring/1 carries no temperature, so a tempered request is refused";
 
 fn check_temperature(temperature_ppm: u32) -> Result<(), PortError> {
     if temperature_ppm == 1_000_000 {

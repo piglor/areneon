@@ -192,7 +192,10 @@ impl RingParams {
             vec![0_u8; usize::try_from(layout.static_end).map_err(|_| LayoutError("too large"))?];
         let mut put = |at: usize, bytes: &[u8]| {
             let end = at + bytes.len();
-            assert!(end <= out.len(), "a static image field lies inside the image");
+            assert!(
+                end <= out.len(),
+                "a static image field lies inside the image"
+            );
             out[at..end].copy_from_slice(bytes);
         };
         let word = |n: u32| n.to_le_bytes();
