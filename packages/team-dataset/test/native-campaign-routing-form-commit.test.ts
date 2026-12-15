@@ -11,8 +11,9 @@ import { assetLocation } from "../src/native-campaign-ledger-asset.ts";
 // and the reader refuses it at the live pin. The full ledger is a Release asset: `native-campaign-ledger-asset-cli.test.ts` holds the
 // writer, the reader and the hash check.
 const DIR = new URL("../../../config/backends/", import.meta.url);
-const FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl", DIR);
-const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report.27c735b6-b50684fa.json", DIR);
+const FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl", DIR);
+const PREVIOUS_FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl", DIR);
+const REPORT = new URL("gen9championsvgc2026regmc.native-battle.admission-report.27c735b6-b50684fa-c50d7fe32bcd.json", DIR);
 const HISTORY_FORM = new URL("gen9championsvgc2026regmc.native-battle.routing.jsonl", DIR);
 
 describe("the committed routing form of the full-tier native-battle ledger", () => {
@@ -21,7 +22,7 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
   const form = readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT });
   const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; tier: string; revoked: number; fresh: { differences: number; battles: number; first_differences: { battle_id: string }[] } };
 
-  // The form is the 200,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at the fork commit of the gitlink with the
+  // The form is the 400,000-battle full-tier ledger's of the train-v1 pool (#1539, #1620), built at the fork commit of the gitlink with the
   // learned pair among the actors.
   it("is refused at the pin before: the history form of the fork and Showdown commits before #1636 is refused at the live pin, and read at its own", () => {
     expect(() => readRoutingForm(readFileSync(FORM, "utf8"), { showdown_commit: HISTORY_SHOWDOWN })).toThrow("another pinned engine");
@@ -39,9 +40,10 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     expect(report.fresh.differences).toBe(0);
     expect(report.fresh.first_differences).toEqual([]);
     expect(report.revoked).toBe(0);
-    expect(report.fresh.battles).toBe(200_000);
+    // battle 368427 cannot be played by the pair (pair-actor-forfeit): recorded unplayable, counted nowhere
+    expect(report.fresh.battles).toBe(399_999);
     const fresh = form.corpora.find((c) => c.kind === "fresh");
-    expect(fresh?.battles).toBe(200_000);
+    expect(fresh?.battles).toBe(399_999);
     expect(fresh?.actor_mix).toHaveLength(4);
     expect(fresh?.actor_mix?.filter((id) => id.startsWith("policy:"))).toHaveLength(1);
     expect(fresh?.actor_mix?.filter((id) => !id.startsWith("policy:"))).toEqual(["pending-first", "random-legal", "uniform-all"]);
@@ -51,8 +53,14 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
     checkRouting(form, { routing_format: 2, tier: "full", experiment_arm: false });
     expect(() => checkRouting(form, { routing_format: 2, tier: "provisional", experiment_arm: true })).toThrow("tier");
     const view = routingView(form);
-    expect(view.admitted.size).toBe(1366);
-    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(46_655);
+    expect(view.admitted.size).toBe(1369);
+    expect([...view.pairs.values()].reduce((n, bs) => n + bs.length, 0)).toBe(21_299);
+  });
+  it("leaves the earlier ledger of the same pins in place as history: its own hash, the same pins", () => {
+    const previous = readRoutingForm(readFileSync(PREVIOUS_FORM, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT });
+    expect(previous.admission_hash).toBe("005a1dcbed88c4ed7e57ec7f3d2e4ce983baea016d60e906a9bb41fbc9271820");
+    expect(previous.admission_hash).not.toBe(form.admission_hash);
+    expect(previous.backend.backend_commit).toBe(form.backend.backend_commit);
   });
   it("is small enough to commit: the full ledger lives in a Release asset named by the same hash", () => {
     expect(readFileSync(FORM).length).toBeLessThan(2 * 1024 * 1024);
