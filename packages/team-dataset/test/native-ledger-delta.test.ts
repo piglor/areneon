@@ -22,6 +22,16 @@ describe("the ledger delta", () => {
     expect(admissionHash(rebuilt)).toBe(admissionHash(revised));
     expect(newStanding(rebuilt).ledger.revoked.length).toBeGreaterThan(0);
   });
+  it("reports the pairs that fell out, and none when the pairs are as they were (the same list, a reordered one or a shorter one)", async () => {
+    const report = await reportOf(root, 2, 1, "differs");
+    const revised = withCorpus(root, report.tally);
+    expect(ledgerDelta(root, { ...revised, pairs: [...root.pairs] })?.pairs_removed ?? []).toEqual([]);
+    const reversed = { ...revised, pairs: [...root.pairs].reverse() };
+    expect(ledgerDelta(root, reversed)?.pairs_removed ?? []).toEqual([]);
+    expect(root.pairs.length).toBeGreaterThan(0);
+    const dropped = { ...revised, pairs: root.pairs.slice(1) };
+    expect(ledgerDelta(root, dropped)?.pairs_removed).toEqual([[root.pairs[0]?.a, root.pairs[0]?.b]]);
+  });
   it("gives another ledger for another root, which the log's hash then refuses", async () => {
     const report = await reportOf(root, 2, 1, "differs");
     const revised = withCorpus(root, report.tally);
