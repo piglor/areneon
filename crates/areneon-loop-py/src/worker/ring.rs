@@ -673,7 +673,7 @@ mod tests {
         wakes: Rc<Cell<u32>>,
         timeouts: Rc<RefCell<Vec<Duration>>>,
         ready_on_wait: bool,
-        /// How long a Trickle or IdleWake wait takes, on the fake clock or (with `real_time`) on the wall clock.
+        /// How long a `Trickle` or `IdleWake` wait takes, on the fake clock or (with `real_time`) on the wall clock.
         pause: Duration,
         real_time: bool,
         clock: Rc<Cell<Duration>>,
@@ -780,8 +780,8 @@ mod tests {
 
     /// The arena's buffers for tests: each value is `(tensor + 1) * 1000 + index`.
     struct Arena {
-        _int: Vec<Vec<i64>>,
-        _float: Vec<Vec<f32>>,
+        ints: Vec<Vec<i64>>,
+        floats: Vec<Vec<f32>>,
     }
 
     const STRIDES: [usize; 8] = [6, 3, 2, 1, 2, 4, 2, 1];
@@ -789,24 +789,24 @@ mod tests {
     fn arena() -> (Arena, Vec<RowTensor>) {
         let values = |t: usize| 40 * STRIDES[t] * if TENSOR_PER_CANDIDATE[t] { 4 } else { 1 };
         let mut a = Arena {
-            _int: Vec::new(),
-            _float: Vec::new(),
+            ints: Vec::new(),
+            floats: Vec::new(),
         };
         let mut tensors = Vec::new();
         for t in 0..8 {
             let n = values(t);
             let (address, capacity) = if TENSOR_DTYPE[t] == 1 {
-                a._int
+                a.ints
                     .push((0..n).map(|i| (t as i64 + 1) * 1000 + i as i64).collect());
-                let v = a._int.last().unwrap();
+                let v = a.ints.last().unwrap();
                 (v.as_ptr() as usize, v.len())
             } else {
-                a._float.push(
+                a.floats.push(
                     (0..n)
                         .map(|i| (t as f32 + 1.0) * 1000.0 + i as f32)
                         .collect(),
                 );
-                let v = a._float.last().unwrap();
+                let v = a.floats.last().unwrap();
                 (v.as_ptr() as usize, v.len())
             };
             tensors.push(RowTensor {
@@ -945,7 +945,7 @@ mod tests {
         let rows = [row(0, 5, 0, 2, 2), row(1, 7, 2, 1, 2)];
         let mut answers = [0.0_f32; 3];
         infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
-        assert_eq!(answers, [0.5, 0.5, 1.0]);
+        assert_eq!(answers.map(f32::to_bits), [0.5_f32, 0.5, 1.0].map(f32::to_bits));
         assert_eq!(rig.policy.replays(), 1);
         assert_eq!(rig.wakes.get(), 1);
         let layout = golden_params().layout().unwrap();
@@ -988,8 +988,8 @@ mod tests {
         infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
         assert_eq!(rig.policy.replays(), 3);
         assert_eq!(rig.wakes.get(), 2);
-        assert!(answers[..10].iter().all(|p| *p == 0.5));
-        assert!(answers[10..].iter().all(|p| *p == 0.25));
+        assert!(answers[..10].iter().all(|p| p.to_bits() == 0.5_f32.to_bits()));
+        assert!(answers[10..].iter().all(|p| p.to_bits() == 0.25_f32.to_bits()));
     }
 
     #[test]
@@ -1092,7 +1092,7 @@ mod tests {
         rig.policy.ready(&tensors).unwrap();
         let mut answers = [0.0_f32; 2];
         infer(&mut rig, &tensors, &[row(0, 0, 0, 2, 2)], &mut answers).unwrap();
-        assert_eq!(answers, [0.5, 0.5]);
+        assert_eq!(answers.map(f32::to_bits), [0.5_f32, 0.5].map(f32::to_bits));
         // and with no answer the re-read finds nothing and the wait fails, after a single wait
         let mut silent = quick(Mode::Silent, golden());
         silent.policy.ready(&tensors).unwrap();
