@@ -1628,7 +1628,7 @@ kill -TERM <pid> ...                                       # each, by number; th
 ```bash
 git pull --ff-only && git status --short && git submodule status      # clean; vendor/pokemon-showdown and vendor/ninjask at the pins
 make showdown                                                         # the pinned Showdown build
-scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq); its build.json names the pinned fork commit, clean
+scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/ninjask (needs gh and jq; with no run of that commit it dispatches native-module.yml on a branch whose head is it); its build.json names the pinned fork commit, clean
 ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the same fetch installed the wave host's extension from the CI artifact (native-module.yml builds it); build.json names the commit
 ```
 

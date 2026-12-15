@@ -1,8 +1,13 @@
 """A workflow that builds a caller-chosen ref guards the ref and never writes a cache.
 
-`native-module.yml` is dispatched on main but builds `inputs.ref`. Its job runs with main's
-cache scope, so code from an untrusted ref (a fork's pull request head) could plant a cache
-entry that CI on main restores. Two lines hold against that:
+`native-module.yml` builds exactly the commit it is dispatched on (no `ref` input, a checkout
+with no `ref:`), so its job runs in the dispatched branch's own cache scope and no other
+branch's code can reach main's. It still saves no cache and runs no local action.
+
+The other workflows below build a ref chosen by the caller: they are dispatched on main and
+check out an input. Their job runs with main's cache scope, so code from an untrusted ref (a
+fork's pull request head) could plant a cache entry that CI on main restores. Two lines hold
+against that:
 
 1. the ref is resolved and refused, before any checkout, unless it is on main or the head of a
    branch of this repository: the checkout takes the guarded commit, never the raw input;
@@ -49,10 +54,31 @@ def builds_a_caller_ref(doc: dict[str, Any]) -> bool:
     return False
 
 
-def cache_scope_violations(doc: dict[str, Any]) -> list[str]:
+NATIVE_MODULE = ROOT / ".github/workflows/native-module.yml"
+
+
+def own_commit_violations(doc: dict[str, Any]) -> list[str]:
+    """A workflow that builds the commit it was dispatched on, and nothing a caller chooses."""
+    found = cache_scope_violations(doc, guarded=False)
+    # PyYAML reads the key `on` as True.
+    raw: dict[Any, Any] = doc
+    trigger = raw.get("on", raw.get(True)) or {}
+    inputs = (trigger.get("workflow_dispatch") or {}).get("inputs") or {}
+    if "ref" in inputs:
+        found.append("takes a ref input")
+    for step in steps_of(doc):
+        if uses_of(step).startswith("actions/checkout@") and "ref" in (step.get("with") or {}):
+            found.append("checks out a named ref")
+    if any(name in str(step.get("run") or "") for step in steps_of(doc) for name in ("inputs.",)):
+        found.append("reads an input in a script")
+    return found
+
+
+def cache_scope_violations(doc: dict[str, Any], *, guarded: bool = True) -> list[str]:
     found: list[str] = []
     checked_out = False
-    guarded = False
+    need_guard = guarded
+    guarded = not need_guard
     for step in steps_of(doc):
         target = uses_of(step)
         name = target.split("@")[0]
@@ -78,7 +104,7 @@ def cache_scope_violations(doc: dict[str, Any]) -> list[str]:
             checked_out = True
         if not checked_out and "branches-where-head" in str(step.get("run") or ""):
             guarded = True
-    if not guarded:
+    if need_guard and not guarded:
         found.append("has no ref guard before the checkout")
     return found
 
@@ -90,10 +116,17 @@ def load(path: Path) -> dict[str, Any]:
 
 
 REF_BUILDERS = [p for p in WORKFLOWS if builds_a_caller_ref(load(p))]
+DISPATCHED = [*REF_BUILDERS, NATIVE_MODULE]
 
 
-def test_the_native_module_workflow_is_found_as_a_ref_builder() -> None:
-    assert ROOT / ".github/workflows/native-module.yml" in REF_BUILDERS
+def test_the_native_module_workflow_builds_only_its_own_commit() -> None:
+    assert NATIVE_MODULE not in REF_BUILDERS
+    assert own_commit_violations(load(NATIVE_MODULE)) == []
+    # The cache-poisoning pattern is a checkout of a caller-chosen commit: none is left to name.
+    steps = steps_of(load(NATIVE_MODULE))
+    checkouts = [s for s in steps if uses_of(s).startswith("actions/checkout@")]
+    assert len(checkouts) == 1
+    assert checkouts[0]["with"] == {"submodules": True, "persist-credentials": False}
 
 
 def test_the_native_campaign_workflow_is_found_as_a_ref_builder() -> None:
@@ -114,14 +147,14 @@ def test_the_seat_admission_workflow_is_found_as_a_ref_builder() -> None:
     assert ROOT / ".github/workflows/native-seat-admission.yml" in REF_BUILDERS
 
 
-@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", DISPATCHED, ids=lambda p: p.name)
 def test_a_ref_builder_has_read_only_permissions(path: Path) -> None:
     doc = load(path)
     assert doc.get("permissions") == {"contents": "read"}
     assert all("permissions" not in job for job in doc["jobs"].values())
 
 
-@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", DISPATCHED, ids=lambda p: p.name)
 def test_a_ref_builder_pins_every_action_by_sha(path: Path) -> None:
     for step in steps_of(load(path)):
         target = str(step.get("uses") or "")
@@ -129,7 +162,7 @@ def test_a_ref_builder_pins_every_action_by_sha(path: Path) -> None:
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", target), target
 
 
-@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", DISPATCHED, ids=lambda p: p.name)
 def test_a_ref_builder_never_inlines_an_input_into_a_script(path: Path) -> None:
     for step in steps_of(load(path)):
         assert "${{ inputs." not in str(step.get("run") or "")
@@ -140,13 +173,34 @@ def test_a_ref_builder_guards_the_ref_and_only_restores_caches(path: Path) -> No
     assert cache_scope_violations(load(path)) == []
 
 
+def test_own_commit_violations_are_caught() -> None:
+    bad = {
+        "on": {"workflow_dispatch": {"inputs": {"ref": {"type": "string"}}}},
+        "jobs": {
+            "b": {
+                "steps": [
+                    {"uses": "actions/checkout@0", "with": {"ref": "main"}},
+                    {"run": "echo ${{ inputs.ref }}"},
+                    {"uses": "actions/cache@0"},
+                ]
+            }
+        },
+    }
+    assert own_commit_violations(bad) == [
+        "can save a cache with actions/cache",
+        "takes a ref input",
+        "checks out a named ref",
+        "reads an input in a script",
+    ]
+
+
 def composite_keys(name: str) -> list[str]:
     doc = load(ROOT / f".github/actions/{name}/action.yml")
     steps = doc["runs"]["steps"]
     return [str(s["with"]["key"]) for s in steps if uses_of(s).startswith("actions/cache@")]
 
 
-@pytest.mark.parametrize("path", REF_BUILDERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", DISPATCHED, ids=lambda p: p.name)
 def test_the_restored_keys_are_the_keys_ci_saves(path: Path) -> None:
     restored = [
         str(s["with"]["key"])
