@@ -231,7 +231,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   (a `NativeProbe`) drives the fork's `ninjask-probe` over named pipes (sets registered by number, a watchdog per request, a death
   budget of three restarts, every start failure or timeout an abstention, never a guess); `LedgerAdmission` reads the committed
   native-probe ledger for the vendored fork's commit and `Routed` sends a query to the process only where it admits every entity of
-  the query (a declared Mega is never admitted: the forme table is not in Rust). Everything else goes to the pinned TypeScript probe,
+  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, and admitted when the ledger admits its entities; with no table, or a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
   `packages/showdown-bridge/scripts/probe-service.ts` behind `wire::LineTransport` (one JSON line in, one out). The seat with the
   real probe equals the TypeScript actor's choices, nine counts and per-decision `probe_keys` on the committed games and on a fresh
   smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
@@ -245,7 +245,8 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   binds the ledger by `ledger_sha256` and the pinned engine by `showdown_commit`; `LedgerAdmission::read` and `verify` both check
   the ledger (its commit, the engine, the 200,000-item fresh floor, no count mismatch, and every entity's flag recomputed from its
   counts; `verify` runs the full `readAdmissionLines`), so a doctored ledger is refused. A query with a declared Mega Evolution
-  (either combatant's, or the own action's in a speed order) is never routed native. `verify` reads it back.
+  (either combatant's, or the own action's in a speed order) is routed native only when the form table names its Mega forme and the ledger
+  admits that entity; with no table, or a stone or species the table lacks, it goes to the pinned probe (the own action's declared Mega adds no entity). `verify` reads it back.
   Run offline: record 16 shards (`--shard K/16 --decisions 12750`; a larger shard passes the engine's string limit), then the example (about 15 minutes
   per pass), roughly one hour. The `on_big_stack` spawn cost per decision is measured by `the_big_stack_spawns_are_cheap_next_to_a_decision`.
 - **MC-DA (`damage_seat`, #1588, #1538)**: the seat as a scripted seat of the wave. The plan has a seat kind `DamageAware`; the run's
