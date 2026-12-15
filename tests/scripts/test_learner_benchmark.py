@@ -281,3 +281,21 @@ def test_the_notebook_imports_the_project_only_after_the_install() -> None:
 def test_the_notebook_pins_a_full_commit() -> None:
     first = json.loads(NOTEBOOK.read_text())["cells"][0]["source"]
     assert re.search(r'COMMIT = "[0-9a-f]{40}"', "".join(first))
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    root = NOTEBOOK.parent.parent
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+
+
+def test_the_notebook_pin_is_in_the_history_of_head() -> None:
+    source = "".join(json.loads(NOTEBOOK.read_text())["cells"][0]["source"])
+    pin = re.search(r'COMMIT = "([0-9a-f]{40})"', source)
+    assert pin is not None
+    if _git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+        pytest.skip("shallow or no git history: the pin cannot be checked")
+    if _git("cat-file", "-e", f"{pin[1]}^{{commit}}").returncode != 0:
+        pytest.skip("the pinned commit is not fetched in this checkout")
+    assert _git("merge-base", "--is-ancestor", pin[1], "HEAD").returncode == 0, (
+        "the pinned commit is not an ancestor of HEAD"
+    )

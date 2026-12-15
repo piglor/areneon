@@ -14,6 +14,10 @@ that were copied to the device once (padding is to the widest query of the whole
 the masks make equal in value, so the loss is the same but the work per row can be larger).
 AMP is not an option of the learner, so it is reported as unsupported and not measured.
 
+The Colab notebook (``notebooks/learner-benchmark.ipynb``) pins the commit it runs in its first
+cell. Until the PR that adds it merges the pin is that PR branch's fix commit e2041021; after the
+merge the pin moves to the squash commit on ``main``.
+
 ``python -m scripts.learner_benchmark --help``, from the repo root, runs the same sweep.
 """
 
