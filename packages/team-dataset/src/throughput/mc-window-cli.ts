@@ -1,6 +1,6 @@
 // `mc-window.ts preconditions|verdict`: the runbook's two gates (docs/training-run.md, "The M-C measurement window"). The CLI only reads: git, files,
 // /proc and the harness's own `guard`; it starts and stops nothing (l1 is stopped by its PID, by the owner, before this runs).
-//   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] --module-root DIR --wave-extension-dir DIR
+//   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] [--form-table T] --module-root DIR --wave-extension-dir DIR
 //       exit 0: every precondition holds; 1: at least one fails (each is printed); 2: usage
 //   verdict OUT_DIR [--plan P]
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
@@ -27,6 +27,7 @@ const OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window.json" },
   config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl" },
   "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl" },
+  "form-table": { type: "string", default: "fixtures/showdown/gen9championsvgc2026regmc/form-table.json" },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
 } as const;
 
@@ -61,8 +62,9 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
       return null;
     }
   })();
-  // The admission tool's own `verify` holds the record to its hash, ledger, both pins, zero differences and the 200,000-decision floor.
-  const verified = seatBackend === null ? null : io.run(process.execPath, [join(root, "packages/team-dataset/scripts/differential-native-seat.ts"), "verify", "--backend-commit", seatBackend, "--probe-commit", PINNED_NINJASK_COMMIT, "--showdown-commit", PINNED_SHOWDOWN_COMMIT, "--ledger", path("probe-ledger"), "--record", path("seat-admission")], root);
+  // The admission tool's own `verify` holds the record to its hash, ledger, the engine's form table (the seat answers a declared Mega natively, #1687),
+  // both pins, zero differences and the 200,000-decision floor.
+  const verified = seatBackend === null ? null : io.run(process.execPath, [join(root, "packages/team-dataset/scripts/differential-native-seat.ts"), "verify", "--backend-commit", seatBackend, "--probe-commit", PINNED_NINJASK_COMMIT, "--showdown-commit", PINNED_SHOWDOWN_COMMIT, "--ledger", path("probe-ledger"), "--forms", path("form-table"), "--record", path("seat-admission")], root);
   const guard = io.run(process.execPath, [join(root, "packages/team-dataset/scripts/throughput-bench.ts"), "guard"], root);
   let build: Facts["module_build"] = null;
   try {
