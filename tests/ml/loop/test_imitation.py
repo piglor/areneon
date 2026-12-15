@@ -325,3 +325,27 @@ def test_two_runs_on_one_teacher_set_are_not_independent(
     warm_loop(plain, edited_config(edit)).run(1)
     graph, (first, third) = _graph([run_dir, plain], tmp_path / "b")
     assert teacher_out[1] not in graph.independent(first, third).shared_sources
+
+
+def test_the_teacher_draw_is_fetched_by_as_many_workers_as_the_load(
+    tmp_path: Path, clone_dir: Path, teacher_out: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from areneon_ml.learner.imitation import TeacherSet  # noqa: PLC0415
+
+    seen: list[int] = []
+    original = TeacherSet.fetch
+
+    def spy(self: TeacherSet, indices: Any) -> Any:
+        seen.append(self.processes)
+        return original(self, indices)
+
+    monkeypatch.setattr(TeacherSet, "fetch", spy)
+    config = imitation_config(clone_ids(clone_dir), teacher_out[1], key="fw")
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir, BATTLE)
+    import_teacher(teacher_out[0], run_dir)
+    loop = warm_loop(run_dir, config)
+    loop.load_processes = 3
+    loop.run(2)  # the warm-up generation draws nothing; the next one does
+    assert seen
+    assert set(seen) == {3}
