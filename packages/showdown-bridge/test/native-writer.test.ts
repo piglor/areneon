@@ -1,9 +1,10 @@
 // The native Episode writer (ADR-032 section 6): bounded concurrent writers, whole files only, and a failed attempt leaves nothing.
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { episodeHash } from "../src/episode.ts";
 import { decisionObservations } from "../src/episode-io.ts";
 import { nodeSha256 } from "../src/player-channel.ts";
-import { episodeFeatureRows } from "../src/training-loader.ts";
+import { episodeFeatureRows, writeStoredTrainingStream } from "../src/training-loader.ts";
 import type { FeatureConfigs } from "../src/candidate-features.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -268,3 +269,22 @@ describe("writeNativeAttempt", () => {
     await expect(writeNativeAttempt(records, await withManifest(scratch(), { concurrency: 0 }))).rejects.toThrow("concurrency");
   });
 });
+
+// The bytes of a whole small native attempt, pinned: the Episode files (sorted by name) and the training stream the stored feed makes of them.
+// These digests were taken before the writer and stream optimisations of #1686 and must not move with them.
+describe("the bytes of a native attempt are pinned (#1686)", () => {
+  const digest = (parts: string[]): string => createHash("sha256").update(parts.join("\n")).digest("hex");
+  it("the Episode files and the training stream keep their bytes", async () => {
+    const dir = scratch();
+    const out = await writeNativeAttempt(records, await withManifest(dir));
+    const names = readdirSync(join(dir, "episodes")).filter((n) => n.endsWith(".json")).sort();
+    const files = names.map((n) => readFileSync(join(dir, "episodes", n), "utf8"));
+    const stream = join(dir, "stream.jsonl");
+    const set = await writeStoredTrainingStream(
+      { episodes: out.games.flatMap((g) => g.stored).map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) })), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: sides.p1, routed_behaviour_policy_id: sides.p2 },
+      { path: stream },
+    );
+    expect({ episodes: names.length, files: digest(files), stream: digest([readFileSync(stream, "utf8")]), examples: set.examples, set: set.stream_sha256 }).toEqual(PINNED);
+  }, 120_000);
+});
+const PINNED = { episodes: 8, files: "e09aa373709a652017b24f75b37e1e5c7c4e198b04568f7080947b9c3351d67e", stream: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7", examples: 129, set: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7" };
