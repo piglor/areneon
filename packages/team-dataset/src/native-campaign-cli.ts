@@ -27,7 +27,7 @@ import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableVerifier, unplayableWord, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 
 const FORMAT = "gen9championsvgc2026regmc";
 const OPTIONS = {
@@ -103,6 +103,12 @@ export function readShard(path: string, repair = false): CampaignLine[] {
     });
 }
 
+/** A forfeit a line names: exactly the runner's player, request_seq, cause `crash` and the policy actor's detail. */
+function forfeitOk(v: unknown): boolean {
+  const f = v as Record<string, unknown> | null;
+  return typeof f === "object" && f !== null && Object.keys(f).sort().join() === "cause,detail,player,request_seq" && f.cause === "crash" && (f.player === "p1" || f.player === "p2") && typeof f.request_seq === "number" && Number.isSafeInteger(f.request_seq) && f.request_seq >= 0 && typeof f.detail === "string" && /^no candidate features: [a-z_]+$/.test(f.detail);
+}
+
 /** An unplayable line is exactly `{source, index, unplayable: {phase, engine_error, turn?, request_seq?}}` with the words the verifier knows: any other shape is refused. */
 function assertUnplayableShape(line: UnplayableBattle, at: number): void {
   const claim = line.unplayable as unknown;
@@ -112,13 +118,14 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
     Object.keys(line).sort().join() !== "index,source,unplayable" ||
     typeof claim !== "object" ||
     claim === null ||
-    !Object.keys(c).every((k) => ["phase", "engine_error", "turn", "request_seq"].includes(k)) ||
+    !Object.keys(c).every((k) => ["phase", "engine_error", "forfeit", "turn", "request_seq"].includes(k)) ||
     c.phase !== "record" ||
-    c.engine_error !== UNPLAYABLE_ENGINE_ERROR ||
+    (c.engine_error !== UNPLAYABLE_ENGINE_ERROR && c.engine_error !== PAIR_ACTOR_FORFEIT) ||
+    (c.engine_error === PAIR_ACTOR_FORFEIT ? !forfeitOk(c.forfeit) : c.forfeit !== undefined) ||
     !ok(c.turn) ||
     !ok(c.request_seq)
   )
-    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, integer turn and request_seq only)`);
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
@@ -154,11 +161,12 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
     try {
       recorded = await ports.record(index);
     } catch (error) {
-      // ONLY the engine's own "Choices are done immediately after a request", ONLY from the record step (#1539): the referee cannot play this battle. Anything else crashes the shard.
-      const engine_error = unplayableWord(error);
-      if (engine_error === undefined) throw error;
+      // ONLY the engine's own "Choices are done immediately after a request" (#1539: the referee cannot play this battle) or ONLY a pair actor's forfeit (#1684), ONLY from the record step. Anything else crashes the shard.
+      const claim = unplayableClaim(error);
+      if (claim === undefined) throw error;
+      const { engine_error } = claim;
       const { turn, request_seq } = ports.progress?.() ?? {};
-      const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
+      const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(claim.forfeit === undefined ? {} : { forfeit: claim.forfeit }), ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
       appendFileSync(out, `${JSON.stringify(line)}\n`);
       written += 1;
       ports.log?.(`shard ${k}/${s} battle ${index}: unplayable (${engine_error})`);
