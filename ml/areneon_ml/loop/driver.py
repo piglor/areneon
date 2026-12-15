@@ -665,6 +665,10 @@ class Loop:
                 settings.training_set_hash,
                 self._encoders,
             )
+        # The draw is encoded in the train phase: by as many workers as the load (operational).
+        self._teacher.processes = load_workers(
+            self.load_processes, self.load_auto, self.load_memory_mb
+        )
         return self._teacher, tuple(sorted({*label_sets, settings.training_set_hash}))
 
     def _load_labels(
