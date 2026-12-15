@@ -198,6 +198,26 @@ def test_rows_of_two_workers_in_one_replay_give_each_row_its_own_answer() -> Non
         service.stop()
 
 
+def test_rows_of_three_workers_in_one_replay_give_each_worker_exactly_its_own_answers() -> None:
+    bucket, queries = bucket_queries("battle", 3)
+    parts = [[queries[0]], [queries[1]], [queries[2]]]
+    service = make_service(3)
+    oracle(service)
+    try:
+        service.set_ready()
+        workers = [attach(service, i) for i in range(3)]
+        alone = [service.inference.forward_rows("battle", bucket, p)[2][0] for p in parts]
+        before = service.replays_served
+        for order in ((0, 1, 2), (2, 0, 1), (1, 2, 0)):
+            got = drive(service, workers, [(0, "battle", bucket, parts[i]) for i in order])
+            for position, which in enumerate(order):  # the section that worker was given
+                assert len(got[position]) == 1
+                assert torch.equal(got[position][0], alone[which][: got[position][0].shape[0]])
+        assert service.replays_served - before == 3  # one shared replay per order
+    finally:
+        service.stop()
+
+
 def test_a_full_replay_splits_sections_without_cutting_them() -> None:
     bucket, queries = bucket_queries("battle", ROWS)
     service = make_service(2)
@@ -594,9 +614,22 @@ def test_the_cross_worker_check_passes_for_a_row_invariant_forward_and_fails_for
         service.stop()
 
 
-def test_the_cpu_twins_batch_variance_is_what_the_check_catches() -> None:
+def batch_dependent(service: InferenceService) -> None:
+    """A forward whose bits depend on how many rows share the replay (what a card's batched
+    matmul may do), made deterministic so no test relies on the machine's BLAS rounding."""
+    real = service.inference.forward_rows
+
+    def varying(role: str, index: int, queries: Any) -> Any:
+        logits, value, probabilities = real(role, index, queries)
+        return logits + len(queries) * 1e-3, value, probabilities
+
+    service.inference.forward_rows = varying  # type: ignore[method-assign]
+
+
+def test_a_batch_dependent_forward_is_what_the_cross_worker_check_catches() -> None:
     service = make_service(1)
     try:
+        batch_dependent(service)
         assert not service.cross_worker_check(probe_queries(), 200, seed=1)
     finally:
         service.stop()
@@ -637,6 +670,7 @@ def test_the_environment_records_the_batching_choice(
 def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
     service = make_service(1)
     try:
+        batch_dependent(service)
         ports = wave_host_ports()
         args = service_module.parse_args(
             ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
@@ -644,7 +678,7 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
              "--rinv-views", "30", "--device", "cpu"]
         )  # fmt: skip
         with pytest.raises(RinvFailed):
-            service.ensure_environment(args, ports, tmp_path)  # rows=4 on the CPU twin varies
+            service.ensure_environment(args, ports, tmp_path)  # rows vary with the batch
     finally:
         service.stop()
 
