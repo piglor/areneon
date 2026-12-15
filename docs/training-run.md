@@ -1452,7 +1452,7 @@ The native backend plays training generations only (ADR-031); evaluation, progre
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1633,11 +1633,11 @@ scripts/fetch-native-module.sh "$(git rev-parse HEAD)"                # .tmp/nin
 ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the same fetch installed the wave host's extension from the CI artifact (native-module.yml builds it); build.json names the commit
 ```
 
-1.3 The ledgers and the damage-aware admission, for those pins: the full-tier battle ledger from the Release asset (held to the committed routing form), the committed native probe ledger, and the admission record of the damage-aware seat (`seat-record.json` of the `native-seat-admission-<sha8>` artifact of the 200,000-decision run, kept at `.tmp/mc/seat-record.json`):
+1.3 The ledgers and the damage-aware admission, for those pins: the full-tier battle ledger (the 400,000-battle ledger `c50d7fe3`, Release `native-battle-ledger-c50d7fe32bcd`, #1684; the config's `backends` entry names `admission_hash` `c50d7fe32bcd4ab471f05d5efa716a40bd48ce6a87cf9e980374a23ce82b742d`) from the Release asset (held to the committed routing form), the committed native probe ledger, and the admission record of the damage-aware seat (`seat-record.json` of the `native-seat-admission-<sha8>` artifact of the 200,000-decision run, kept at `.tmp/mc/seat-record.json`):
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
