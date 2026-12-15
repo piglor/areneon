@@ -11,7 +11,10 @@ const argv = process.argv.slice(2);
 if (process.env.ARGV_LOG !== undefined) appendFileSync(process.env.ARGV_LOG, `${JSON.stringify(argv)}\n`);
 const value = (name: string): string => argv[argv.indexOf(name) + 1] as string;
 const mode = process.env.MODE ?? "ok";
-if (mode === "service-crash") process.exit(5);
+if (mode === "service-crash") {
+  process.stderr.write("fake service: a worker could not map its ring\n");
+  process.exit(5);
+}
 if (mode === "service-signal") process.kill(process.pid, "SIGKILL");
 if (mode === "service-hang") {
   process.stderr.write(`pid ${process.pid}\n`);

@@ -42,6 +42,9 @@ export interface RingWaveHostOptions {
 }
 
 const ignore = (): void => undefined;
+/** How much of the service's (and its workers') stderr an error carries: the last bytes, enough to name what broke. */
+const STDERR_TAIL = 4096;
+const SETTLE_MS = 1000;
 const sum = (parts: readonly (Record<string, number> | undefined)[]): Record<string, number> | undefined => {
   const named = parts.filter((part): part is Record<string, number> => part !== undefined);
   if (named.length === 0) return undefined;
@@ -94,14 +97,20 @@ export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
       const directory = mkdtempSync(join(tmpdir(), "areneon-ring-"));
       const stdio: ("ignore" | "pipe")[] = ["ignore", "ignore", "pipe", ...shares.flatMap(() => ["pipe", "pipe"] as const)];
       let service: ChildProcess | undefined;
+      let tail = "";
+      let finished: Promise<unknown> = Promise.resolve();
       try {
         service = spawn(options.command, [...(options.args ?? []), "--run-id", runId, "--workers", String(shares.length), "--environment-dir", directory, "--stdio-base", String(SERVICE_STDIO_BASE)], { stdio, ...(options.env === undefined ? {} : { env: options.env }), ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
         const child = service;
         services.add(child);
         const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
+        finished = ended;
         const unstarted = new Promise<never>((_resolve, reject) => child.once("error", () => reject(new WaveHostError("the inference service could not be started"))));
         unstarted.catch(ignore); // raced below; an unread rejection must not end the process
-        createInterface({ input: child.stderr as Readable }).on("line", (line) => options.onStderr?.(line));
+        createInterface({ input: child.stderr as Readable }).on("line", (line) => {
+          tail = `${tail}${line}\n`.slice(-STDERR_TAIL);
+          options.onStderr?.(line);
+        });
         const readers = shares.map((share, index) => {
           const toWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable | null | undefined;
           const fromWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable | null | undefined;
@@ -117,6 +126,12 @@ export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
         // Everything finished cleanly: only now does a line leave this host.
         for (const answer of answers) yield* answer.lines;
         yield mergedDone(answers.map((answer) => answer.done));
+      } catch (error) {
+        // The workers' stderr is the service's (they inherit it): what they said before they died is here, the driver's own words are not enough to find the cause.
+        // A service that is dying has its last words still in the pipe: give it a moment to end before they are read.
+        await Promise.race([finished, new Promise((resolve) => setTimeout(resolve, SETTLE_MS))]);
+        if (error instanceof WaveHostError && tail !== "") throw new WaveHostError(`${error.message}; stderr of the service and its workers, last ${STDERR_TAIL} characters:\n${tail}`);
+        throw error;
       } finally {
         if (service !== undefined) {
           services.delete(service);

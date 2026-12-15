@@ -103,7 +103,7 @@ describe("ringWaveHost", () => {
     expect(got).toEqual([]); // worker 0 finished, worker 1 did not: nothing of the wave left the host
     await expect(events(hostFor("crash", 2))).rejects.toThrow(/without its done line/);
     await expect(events(hostFor("service-fail", 2))).rejects.toThrow(/inference service exited with code 1/);
-    await expect(events(hostFor("service-crash", 2))).rejects.toThrow(WaveHostError);
+    await expect(events(hostFor("service-crash", 2))).rejects.toThrow(/without its done line[\s\S]*stderr of the service and its workers[\s\S]*a worker could not map its ring/);
     await expect(events(hostFor("service-signal", 2))).rejects.toThrow(WaveHostError);
     await expect(events(hostFor("signal", 2))).rejects.toThrow(WaveHostError);
   });
