@@ -581,6 +581,18 @@ jobs:
           test -x "$ARENEON_NINJASK_PROBE"
           PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
+      - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
+        # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:
+        # byte-equal record lines and equal counters. No skip (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          make native-loop-worker
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          PYTHONPATH="$PWD/.tmp/loop-py/python" uv run --no-sync pytest tests/ml/native_play/test_rust_worker_parity.py --no-cov -p no:cacheprovider
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
         # The full root ledger is the Release asset the committed routing form names (checked against its admission hash). No skip (ARENEON_REQUIRE_NINJASK=1).
