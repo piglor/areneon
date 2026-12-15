@@ -82,6 +82,16 @@ describe("a shard", () => {
     }
     expect(readFileSync(out, "utf8")).toBe(before);
   }, 300_000);
+  it("with a first battle (an extension of a corpus) plays only the battles from there, and refuses a line below it", async () => {
+    const out = join(tmp(), "ext.jsonl");
+    expect(await runShard(ports(), [1, 2], 8, out, 4)).toBe(2);
+    expect(readShard(out).map((b) => b.index)).toEqual([5, 7]);
+    expect(await runShard(ports(), [1, 2], 8, out, 4)).toBe(0);
+    const whole = join(tmp(), "whole.jsonl");
+    await runShard(ports(), [1, 2], 8, whole);
+    await expect(runShard(ports(), [1, 2], 8, whole, 4)).rejects.toThrow("below the first battle 4");
+    await expect(runShard(ports(), [1, 2], 8, out, 9)).rejects.toThrow("first battle");
+  }, 300_000);
   it("refuses lines of another shard or past the last battle", async () => {
     const out = join(tmp(), "s.jsonl");
     await runShard(ports(), [0, 2], 4, out);
@@ -146,6 +156,19 @@ describe("the commands over a stand-in backend", () => {
     const unjudged = () => Object.assign(stand(), { judge: "none" as const });
     await expect(runCampaign(["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(tmp(), "s.jsonl")], ROOT, undefined, { native: unjudged as never })).rejects.toThrow(CampaignError);
   }, 120_000);
+  it("extends a corpus: the old lines and a shard from the first added battle make one ledger, and a gap or a repeated battle is refused", async () => {
+    const d = tmp();
+    const common = ["--fork-commit", COMMIT, "--max-turns", "30"];
+    await runCampaign(["shard", ...common, "--shard", "0/1", "--battles", "3", "--out", join(d, "old.jsonl")], ROOT, undefined, seams);
+    const added = (await runCampaign(["shard", ...common, "--shard", "0/1", "--battles", "5", "--from", "3", "--out", join(d, "new.jsonl")], ROOT, undefined, seams)) as { written: number };
+    expect(added.written).toBe(2);
+    expect(readShard(join(d, "new.jsonl")).map((b) => b.index)).toEqual([3, 4]);
+    const ledger = (shards: string[]) => ["ledger", ...common, "--shards", shards.map((f) => join(d, f)).join(","), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir];
+    await runCampaign(ledger(["old.jsonl", "new.jsonl"]), ROOT, undefined, seams);
+    await expect(runCampaign(ledger(["new.jsonl"]), ROOT, undefined, seams)).rejects.toThrow("without a gap");
+    await expect(runCampaign(ledger(["old.jsonl", "new.jsonl", "old.jsonl"]), ROOT, undefined, seams)).rejects.toThrow("without a gap");
+    await expect(runCampaign(["shard", ...common, "--shard", "0/1", "--battles", "5", "--from", "x", "--out", join(d, "z.jsonl")], ROOT, undefined, seams)).rejects.toThrow(CampaignUsageError);
+  }, 600_000);
   it("runs a shard and a ledger (held to the corpus) with a regression corpus of the committed battles", async () => {
     const d = tmp();
     const common = ["--fork-commit", COMMIT, "--max-turns", "30"];

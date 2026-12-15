@@ -25,7 +25,7 @@ import {
   teamEntities,
 } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
-import { type GenerationTeamPool, teamHash } from "@areneon/showdown-bridge";
+import { type GenerationTeamPool, teamHash, TraceRecordError } from "@areneon/showdown-bridge";
 import { type FreshMix, freshSpec } from "./differential-battle.ts";
 import type { PairIdentity } from "./native-campaign-pair.ts";
 
@@ -83,6 +83,16 @@ export interface CampaignBattle {
 export const CHOICES_DONE_MESSAGE = "Choices are done immediately after a request";
 /** The fixed word a shard line and the report use for it. */
 export const UNPLAYABLE_ENGINE_ERROR = "choices-done-after-request";
+/** The fixed word for a battle a pair actor forfeits while it is recorded (#1684): the runner ends a forfeit with `>forcewin`, which a trace cannot hold. */
+export const PAIR_ACTOR_FORFEIT = "pair-actor-forfeit";
+export type UnplayableWord = typeof UNPLAYABLE_ENGINE_ERROR | typeof PAIR_ACTOR_FORFEIT;
+/** The forfeit a line names: the runner's record of it (a fixed word and a request number, never content). */
+export interface ActorForfeit {
+  player: "p1" | "p2";
+  request_seq: number;
+  cause: "crash";
+  detail: string;
+}
 
 /**
  * A battle the referee cannot play (#1539): the unmodified pinned engine throws `Choices are done immediately after a request` while
@@ -94,7 +104,7 @@ export const UNPLAYABLE_ENGINE_ERROR = "choices-done-after-request";
 export interface UnplayableBattle {
   source: CampaignSource;
   index: number;
-  unplayable: { phase: "record"; engine_error: typeof UNPLAYABLE_ENGINE_ERROR; turn?: number; request_seq?: number };
+  unplayable: { phase: "record"; engine_error: UnplayableWord; forfeit?: ActorForfeit; turn?: number; request_seq?: number };
 }
 
 /** A line of a shard: a compared battle or an unplayable one. */
@@ -102,8 +112,19 @@ export type CampaignLine = CampaignBattle | UnplayableBattle;
 
 export const isUnplayable = (line: CampaignLine): line is UnplayableBattle => "unplayable" in line;
 
-/** The fixed word for an engine error a shard may turn into an unplayable line: only the one exact message, never a similar one. */
-export const unplayableWord = (error: unknown): typeof UNPLAYABLE_ENGINE_ERROR | undefined => (error instanceof Error && error.message === CHOICES_DONE_MESSAGE ? UNPLAYABLE_ENGINE_ERROR : undefined);
+/**
+ * What a shard may turn a recording failure into: ONLY the engine's one exact message, or ONLY a pair actor's own forfeit (a
+ * `TraceRecordError` carrying the runner's forfeit with cause `crash` and the policy actor's `no candidate features: <code>` detail,
+ * #1684: no scripted actor throws that). Any other error is no unplayable battle.
+ */
+export function unplayableClaim(error: unknown): { engine_error: UnplayableWord; forfeit?: ActorForfeit } | undefined {
+  if (error instanceof TraceRecordError) {
+    const f = error.forfeit;
+    if (f === undefined || f.cause !== "crash" || (f.player !== "p1" && f.player !== "p2") || !/^no candidate features: [a-z_]+$/.test(f.detail)) return undefined;
+    return { engine_error: PAIR_ACTOR_FORFEIT, forfeit: { player: f.player, request_seq: f.request_seq, cause: "crash", detail: f.detail } };
+  }
+  return error instanceof Error && error.message === CHOICES_DONE_MESSAGE ? { engine_error: UNPLAYABLE_ENGINE_ERROR } : undefined;
+}
 
 export class CampaignError extends Error {
   override name = "CampaignError";
@@ -117,8 +138,10 @@ export async function reRecordUnplayable(line: UnplayableBattle, record: (index:
   try {
     await record(line.index);
   } catch (error) {
-    if (unplayableWord(error) === line.unplayable.engine_error) return;
-    throw error;
+    const again = unplayableClaim(error);
+    if (again === undefined) throw error;
+    if (again.engine_error === line.unplayable.engine_error && jcs((again.forfeit ?? null) as unknown as Json) === jcs((line.unplayable.forfeit ?? null) as unknown as Json)) return;
+    throw new CampaignError(`battle ${line.index} is claimed unplayable, and its re-recording does not reproduce the claim`);
   }
   throw new CampaignError(`battle ${line.index} is claimed unplayable, and its re-recording does not crash`);
 }
