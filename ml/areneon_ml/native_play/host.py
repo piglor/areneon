@@ -21,7 +21,7 @@ a new attempt on a new host; nothing is restarted within an attempt. The environ
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -224,6 +224,8 @@ class NativeDriver:
         self._phase = "start"
         self._rows = 0
         self._verified: dict[str, Any] | None = None
+        self.report: rinv.RinvReport | None = None
+        """The last R-inv report this driver measured (None after adopting a cached one)."""
 
     # -- one attempt -----------------------------------------------------------------------
 
@@ -374,6 +376,7 @@ class NativeDriver:
         seed: int,
         committed: Path | None = None,
         accept_change: bool = False,
+        cached: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Check the environment and write ``inference-env.json`` into ``generation_dir``.
 
@@ -381,6 +384,10 @@ class NativeDriver:
         failed R-inv raises ``RinvFailed`` and writes nothing. A fingerprint that differs from the
         committed generations' (``committed``, an earlier ``inference-env.json``) raises
         ``EnvironmentChanged`` unless ``accept_change`` (``--accept-environment-change``).
+
+        ``cached`` is a *passed* R-inv entry that an earlier process measured under the very same
+        inputs (``startup_cache.rinv_key``: the caller holds the proof); it stands in for the
+        measurement, and the fingerprint is written from it exactly as from a fresh one.
         """
         config_hash = self.inference.config_hash
         base = fp.fingerprint(config_hash, fp.r_inv_entry(False, 0, NO_REPORT))
@@ -391,11 +398,15 @@ class NativeDriver:
         ):
             raise EnvironmentChanged("the inference environment differs from the committed one")
         if self._verified is None or not fp.same_environment(base, self._verified):
-            report = rinv.run_rinv(self.inference, pool, checks, seed)
-            if not report.passed:
-                raise RinvFailed("the row-invariance check did not pass")
-            self._verified = fp.fingerprint(
-                config_hash, fp.r_inv_entry(True, report.queries, report.sha256())
-            )
+            if cached is not None:
+                self.report = None
+                entry = dict(cached)
+            else:
+                report = rinv.run_rinv(self.inference, pool, checks, seed)
+                self.report = report
+                if not report.passed:
+                    raise RinvFailed("the row-invariance check did not pass")
+                entry = fp.r_inv_entry(True, report.queries, report.sha256())
+            self._verified = fp.fingerprint(config_hash, entry)
         fp.write_fingerprint(generation_dir, self._verified)
         return dict(self._verified)

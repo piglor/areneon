@@ -3,7 +3,7 @@
 import type { BackendAdmission } from "@areneon/differential";
 import type { FormTable } from "@areneon/differential/battle";
 import { beforeAll, describe, expect, it } from "vitest";
-import { newStanding, NATIVE_ACTOR_PREFIXES, type PlanGame, routePlan, setMode } from "../src/index.ts";
+import { detailCounts, newStanding, NATIVE_ACTOR_PREFIXES, type PlanGame, routePlan, setMode } from "../src/index.ts";
 import { entitiesOf, ledgerOf, traceNamed } from "./shadow-support.ts";
 
 const FORMS: FormTable = { schema_version: 1, showdown_commit: "0".repeat(40), format_id: "f", item_formes: {}, changers: [], move_changers: [], battle_formes: {}, abilities: {}, reached: {}, unbounded: [] };
@@ -27,7 +27,7 @@ describe("routePlan", () => {
   it("routes a game whose entities are all admitted and whose seats are native actors", () => {
     const out = routePlan({ games: [game(0, [0, 1]), game(1, [1, 0], [PAIR, "random-legal@v1"]), game(2, [0, 0], ["actor-rule@v1", PAIR])], standing: newStanding(ledger), teams: POOL, forms: FORMS, pool_hash: FRESH_POOL });
     expect(out.routes.map((r) => r.route)).toEqual(["native", "native", "native"]);
-    expect(out.counts).toEqual({ games: 3, native: 3, showdown: 0, reasons: [] });
+    expect(out.counts).toEqual({ games: 3, native: 3, showdown: 0, reasons: [], details: [] });
   });
 
   it("sends a game with an unadmitted entity to Showdown, naming the entity", () => {
@@ -45,9 +45,11 @@ describe("routePlan", () => {
     const off = setMode(newStanding(ledger), { generation: 2, attempt: 1, at: 1_800_000_000 }, "showdown", "operator_off");
     const out = routePlan({ games: [game(0, [0, 1]), game(1, [0, 1])], standing: off, teams: POOL, forms: FORMS, pool_hash: FRESH_POOL });
     expect(out.routes.map((r) => r.route === "showdown" && r.reason)).toEqual(["mode", "mode"]);
-    expect(out.counts).toEqual({ games: 2, native: 0, showdown: 2, reasons: [{ reason: "mode", count: 2 }] });
+    expect(out.counts).toEqual({ games: 2, native: 0, showdown: 2, reasons: [{ reason: "mode", count: 2 }], details: [{ reason: "mode", detail: "", count: 2 }] });
     const mixed = routePlan({ games: [game(0, [0, 2]), game(1, [0, 1], [PAIR, "damage-aware@v3"]), game(2, [0, 2])], standing: newStanding(ledger), teams: POOL, forms: FORMS, pool_hash: FRESH_POOL });
     expect(mixed.counts.reasons).toEqual([{ reason: "entity", count: 2 }, { reason: "scripted_actor", count: 1 }]);
+    // The detail names what routed the game (the first unadmitted entity, the foreign actor id): the ticket-1684 breakdown reads these.
+    expect(mixed.counts.details).toEqual([{ reason: "entity", detail: "move:brandnewmove", count: 2 }, { reason: "scripted_actor", detail: "damage-aware@v3", count: 1 }]);
   });
 
   it("is a function of each plan entry alone: order and neighbours change nothing", () => {
@@ -121,5 +123,12 @@ describe("routePlan", () => {
 
   it("names the native actors as data: the pair, random-legal and actor-rule, not damage-aware", () => {
     expect(NATIVE_ACTOR_PREFIXES).toEqual(["actor-rule@", "policy:", "random-legal@"]);
+  });
+});
+
+describe("detailCounts", () => {
+  it("fails closed on a reason it does not know", () => {
+    expect(() => detailCounts([{ game: 0, route: "showdown", reason: "mystery" as never }])).toThrow("does not know");
+    expect(detailCounts([{ game: 0, route: "native" }])).toEqual([]);
   });
 });
