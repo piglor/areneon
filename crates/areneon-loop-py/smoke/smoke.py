@@ -18,6 +18,7 @@ import areneon_loop_py as native
 GAMES = 6
 SLOTS = 4
 THREADS = 2
+MAX_TURNS = 100
 SCRIPTED_EVERY = 3
 SURFACE = {
     "advance",
@@ -60,7 +61,15 @@ def play(
     dex: str, teams: list[str], record: str, encoder: tuple[str, str, str, int] | None = None
 ) -> list[str]:
     host = native.Host(
-        dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", record, encoder=encoder
+        dex,
+        teams,
+        make_plan(len(teams)),
+        SLOTS,
+        THREADS,
+        MAX_TURNS,
+        "policy:smoke",
+        record,
+        encoder=encoder,
     )
     addresses = [host.buffer(half)[0] for half in (0, 1)]
     retired = [False, False]
@@ -92,7 +101,9 @@ def play(
 def check_surface(dex: str, teams: list[str]) -> None:
     assert set(native.EXPORTS) == SURFACE | {"new"}
     assert {name for name in dir(native.Host) if not name.startswith("_")} == SURFACE
-    host = native.Host(dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", "closed")
+    host = native.Host(
+        dex, teams, make_plan(len(teams)), SLOTS, THREADS, MAX_TURNS, "policy:smoke", "closed"
+    )
     try:
         host.rows(0)
     except native.HostError:
@@ -106,7 +117,7 @@ def check_surface(dex: str, teams: list[str]) -> None:
     else:
         raise AssertionError("a null observation encodes no rows")
     try:
-        native.Host(dex, [], make_plan(1), SLOTS, THREADS, "policy:smoke")
+        native.Host(dex, [], make_plan(1), SLOTS, THREADS, MAX_TURNS, "policy:smoke")
     except ValueError:
         pass
     else:
@@ -126,7 +137,15 @@ def check_rows(dex: str, teams: list[str], sets: str) -> None:
     root = str(Path(__file__).resolve().parents[3])
     encoder = (root, ENCODER_CONFIG, sets, 40_000)
     host = native.Host(
-        dex, teams, make_plan(len(teams)), SLOTS, THREADS, "policy:smoke", "closed", encoder=encoder
+        dex,
+        teams,
+        make_plan(len(teams)),
+        SLOTS,
+        THREADS,
+        MAX_TURNS,
+        "policy:smoke",
+        "closed",
+        encoder=encoder,
     )
     assert len(host.row_tensors(0)) == ROW_BUFFERS
     assert host.advance(0)
@@ -148,6 +167,7 @@ def check_rows(dex: str, teams: list[str], sets: str) -> None:
             make_plan(1),
             SLOTS,
             THREADS,
+            MAX_TURNS,
             "policy:smoke",
             "closed",
             encoder=(root, features, sets, 1),
