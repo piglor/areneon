@@ -70,6 +70,7 @@ describe("mcArm", () => {
 });
 
 const SHADOW = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"];
+const AUDIT = [{ name: "audit_checked", value: 4000 }, { name: "audit_eligible", value: 40_000 }, { name: "audit_ms", value: 5 }, { name: "audit_stride", value: 13 }];
 const hash = "1".repeat(64);
 const commandReport = (parameters: { name: string; value: number }[]) => ({
   schema_version: 1,
@@ -102,9 +103,9 @@ describe("mcArm parameters", () => {
       const report = await mcArm(options(dir)).collect(context(dir));
       return { report, verdict: evaluateWindow(plan, [{ ...sample, run_id: "mc-t3-r1", report: { ...sample.report, arm: report.arm } }]) };
     };
-    const clean = await verdictOf(SHADOW.map((name) => ({ name, value: 0 })));
-    expect(clean.report.arm.parameters).toEqual([...SHADOW, "native_threads"].sort().map((name) => ({ name, value: name === "native_threads" ? 3 : 0 })));
-    expect(clean.verdict.reasons.filter((r) => /shadow|ArmReport/.test(r))).toEqual([]);
+    const clean = await verdictOf([...AUDIT, ...SHADOW.map((name) => ({ name, value: 0 }))]);
+    expect(clean.report.arm.parameters).toEqual([...AUDIT.map((p) => p.name), ...SHADOW, "native_threads"].sort().map((name) => ({ name, value: name === "native_threads" ? 3 : (AUDIT.find((p) => p.name === name)?.value ?? 0) })));
+    expect(clean.verdict.reasons.filter((r) => /shadow|ArmReport|audit/.test(r))).toEqual([]);
     const one = await verdictOf(SHADOW.map((name) => ({ name, value: name === "shadow_differences" ? 1 : 0 })));
     expect(one.verdict.reasons).toContain("mc-t3-r1: shadow_differences is 1, not 0");
     const missing = await verdictOf([]);
