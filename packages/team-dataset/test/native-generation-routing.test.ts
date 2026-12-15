@@ -4,14 +4,16 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type BackendAdmission } from "@areneon/differential";
-import type { BattleBackend } from "@areneon/differential/battle";
 import { gameEntities, newStanding, routePlan, type Standing } from "@areneon/native-engine-bridge";
 import { actorRule, GOLDEN_FORMAT, loadEngine, planGeneration, type PolicyClient, poolShape, readFormTable, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
+
+/** The core's types, named through the composition root's own seams (the packaging rule keeps this file off the core package). */
+type BackendAdmission = ReturnType<typeof ledgerOf>;
+type BattleBackend = ReturnType<NonNullable<Parameters<typeof nativeHost>[0]["natural"]>>;
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
