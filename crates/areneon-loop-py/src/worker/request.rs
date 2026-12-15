@@ -229,7 +229,10 @@ pub fn parse_request(line: &str) -> Result<WaveRequest, RequestError> {
         "entries",
     ];
     // optional: absent, the request is what it was before the field
-    if value.as_object().is_some_and(|o| o.contains_key("max_turns")) {
+    if value
+        .as_object()
+        .is_some_and(|o| o.contains_key("max_turns"))
+    {
         keys.push("max_turns");
     }
     let found = closed("a wave request", &value, &keys)?;
