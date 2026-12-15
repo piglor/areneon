@@ -21,6 +21,14 @@ Data parallelism assigns chunk `j` of every minibatch to rank `j mod K`. Each ra
 
     g = (((g_0 + g_1) + g_2) + ... ) + g_{n-1}
 
+This equals `_accumulate`'s result bit for bit only under these conditions, each of which the build must keep (they are read off `_accumulate`, `_minibatch_loss` and `_epochs` / `_train_joint` as they stand):
+
+1. **A plain left fold of the raw `.grad`, no extra arithmetic.** `_accumulate` zeroes the gradients once per minibatch (`zero_grad(set_to_none=True)`), then backpropagates chunk after chunk into the same `.grad`, so `.grad` is `((g_0 + g_1) + g_2) + ...` in fp32 with `g_0` assigned, not added to a zero. The fold therefore starts from `g_0` (adding it to a zero buffer could only flip the sign of a `-0.0`), skips a chunk whose gradient for a parameter is absent (a `None`, not a zero), and leaves a parameter that no chunk touched at `None`, because Adam skips a `None` gradient but a zero one still moves its state. The buffers are the raw chunk gradients: no division by `K` or the world size (DDP's averaging), no cast to a lower precision, no clipping before the fold; `clip_grad_norm_` runs once, after the fold, on the folded `.grad`, as in `_epochs`.
+2. **The per-chunk scaling is the one already in the loss, computed the same everywhere.** The shares (decisions, label steps, teacher steps, move-reveal, zero-avoiding and opponent-head targets) are applied inside `_minibatch_loss` (`scaled(...)`) from counts over the whole minibatch index; they are pure functions of the index and the table, so each rank computes them itself from the same permutation (section 4). Nothing is rescaled after the backward.
+3. **The same chunk order, from the same chunk cut.** The chunks are `index[s : s + C]` in minibatch order; the fold order is the chunk index, never the rank. Under `shared_trunk` with a micro-batch the joint step is the sequential Battle chunks then Preview chunks into one `.grad` (the micro-batched branch of `_train_joint`). The unchunked joint branch (`micro_batch is None`) sums the two roles' losses inside one autograd graph, a different association: tier A is bit-identical to the micro-batched step with the same `C` only, never to the unchunked step.
+4. **Each chunk's gradient is the same bits wherever it is computed.** Same parameters at the start of the step (guaranteed by the replicated Adam), same rows in the same order and the same padded width (the resident store pads to the widest query of the whole set, so the one-device reference must use the same data path), deterministic algorithms, the fixed cuBLAS workspace, the same GPU model and software (section 5). Within one chunk's graph autograd already sums a parameter's several uses in a fixed order; that is the same on every rank.
+5. **The non-gradient sums are folded the same way.** `_accumulate` also builds the report's loss terms as a left fold from zero (`fields[j] = fields[j] + term.cpu() * main`), the anchor KL the same way, and the aux and opponent tallies as Python float `+=` per chunk. The gathered per-chunk scalars must be folded in chunk order with the same expressions, or the report, `approx_kl` and with it the `target_kl` stop can differ in the last bit.
+
 Every rank performs the same fold on the same gathered buffers, so every rank holds the identical bits and runs the identical clip and Adam step. The result does not depend on K (nor on the fabric, the NCCL algorithm, the ring order or the rank that owned a chunk): it is the single-device micro-batched step with `C`, and `K` is operational exactly as `--learner-micro-batch` already is. This is the rule that makes the all-reduce order deterministic: not a property of the collective, but a fold order fixed by the chunk index, with the collective used only to move bytes (`all_gather` or, equivalently, point-to-point copies).
 
 Why not a plain `all_reduce(SUM)`: the sum's association is then the library's (ring or tree, per message size and topology), different for different K, and not promised stable across NCCL versions. Using it would make the weights a function of K and of the box, so a 4-GPU run could not be replayed on 8, nor on one GPU. Two weaker tiers exist and are named so the owner can choose:
@@ -32,7 +40,7 @@ Why not a plain `all_reduce(SUM)`: the sum's association is then the library's (
 
 Tier B changes the weights relative to a one-GPU run and therefore needs K and the NCCL build in the run record; tier A needs nothing new. The first implementation builds A and only adds B if the measured step shows the gather is the limit (section 6).
 
-Parameter and gradient size: the l1 learner state is 199 MB of fp32 tensors (about 50 M parameters over both roles). With `C = 64`, `n = 4`: a step moves up to 4 x 100 MB per role on the Battle trunk. Over NVLink that is well below a millisecond per GB-scale transfer budget; over PCIe 4.0 x16 (about 25 GB/s) it is on the order of 20 to 30 ms per step, which is small beside a step that takes about 0.3 s (section 6). Boxes without NVLink should use `C` such that `n` stays at 4 or 8.
+Parameter and gradient size: the l1 networks are about 50 M fp32 parameters over both roles, 199 MB (`learner/state.py` tensors), so one chunk's gradient buffer is also about 200 MB (one fp32 value per parameter; a chunk buffer is the whole gradient, not a share of it). With `C = 64`, `n = 4` and `K = 4` each rank owns one chunk and receives the other three: 3 x 200 MB = 600 MB per step. Over NVLink (hundreds of GB/s) that is a few milliseconds; over PCIe 4.0 x16 at 25 GB/s it is about 24 ms per step, small beside the minibatch part of a step (about 0.3 s, section 6) but not negligible: it is the 1.6 s gather of the table in section 6 over 68 steps. The 25 GB/s is a best case. Consumer multi-GPU boxes often have no peer-to-peer access between cards (GeForce parts, or a PCIe topology through the CPU), so NCCL stages every transfer through host memory, which roughly halves the usable bandwidth and shares the CPU root complex between all ranks at once; simultaneous all-gathers by every rank therefore will not each see 25 GB/s. The gather terms below are a lower bound on a PCIe box and the section 7 item 6 measurement replaces them. Boxes without NVLink should use `C` such that `n` stays at 4 or 8.
 
 Under `shared_trunk` (the l1 config) the joint step sums the Battle and Preview chunk gradients into one `.grad` of the union and clips over the union (`_train_joint`). The fold order is extended with the role order of `_train_joint` (Battle chunks `0..n-1`, then Preview chunks), the same order its sequential accumulation uses.
 
@@ -82,16 +90,20 @@ Basis: the measured split of the l1 g300 train phase (section 8), after the two 
 | report, optimiser step, clip, Python between steps (replicated) | about 1.2 | does not |
 | gradient gather, 68 steps | 0.1 (NVLink) to 1.6 (PCIe 4.0 x16) at `K = 4`, `C = 64`, 200 MB of gradient | grows with the remote chunks |
 
+The gather term of a row is (remote chunks per rank) x 200 MB x 68 steps / 25 GB/s, the chunks a rank receives being the `n` of the step minus the `ceil(n / K)` it owns (each step also has one small Preview chunk under the shared trunk, which adds one more buffer and is left out). The 68 steps are the g300 generation's own count (section 8); the parts above add to 37.3 s of the measured 37.6 s, and the 0.3 s is left out of the rows below.
+
 The speed-up of the minibatch part is `n / ceil(n / K)` (4 chunks at `C = 64`, 8 at `C = 32`), not `K`. Estimate, to be replaced by the measurement of section 7 item 6 and not a claim:
 
-| K | train phase | speed-up of the phase |
-| --- | --- | --- |
-| 1 | 37.6 s | 1.0 |
-| 2 | about 20 s | 1.9 |
-| 4 (`C = 64`) | about 11.5 s (PCIe) to 10 s (NVLink) | 3.3 to 3.7 |
-| 8 (`C = 32`) | about 8.5 s | 4.4, with each chunk's kernels half as wide (lower GPU efficiency not modelled) |
+| K | compute (parts above, scaled) | remote chunks x 68 steps x 200 MB | gather at 25 GB/s | train phase | speed-up of the phase |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 37.6 s (measured) | 0 | 0 | 37.6 s | 1.0 |
+| 2 (`C = 64`, `n = 4`) | 19.3 s | 2 x 13.6 GB = 27.2 GB | 1.1 s | about 20.3 s | 1.8 |
+| 4 (`C = 64`, `n = 4`) | 10.2 s | 3 x 13.6 GB = 40.8 GB | 1.6 s (PCIe), 0.1 s (NVLink) | about 11.8 s (PCIe) to 10.3 s (NVLink) | 3.2 to 3.7 |
+| 8 (`C = 32`, `n = 8`) | 5.7 s | 7 x 13.6 GB = 95.2 GB | 3.8 s (PCIe) | about 9.5 s | 3.9, with each chunk's kernels half as wide (lower GPU efficiency not modelled) |
 
-The replicated 1.2 s and the gather bound the phase near a 20x speed-up in theory; the chunk count bounds it first.
+An earlier version of this table left the gather out of the K = 2 and K = 8 rows (K = 8 read 8.5 s, 4.4x, which the parts above do not give either: they sum to 5.7 s at K = 8 before the gather). On a box without peer-to-peer the gather is slower than shown, and its share grows with K, so K = 8 is the row most at risk (at half the bandwidth it would be about 13 s, 2.8x).
+
+The replicated 1.2 s alone bounds the phase near a 31x speed-up in theory (37.6 / 1.2); with the 1.6 s PCIe gather of `K = 4` it is near 13x (37.6 / 2.8); the chunk count bounds it first, since the minibatch part speeds up by `n / ceil(n / K)`, at most 4 or 8.
 
 What it buys a generation is smaller than it looks. The l1 g300 generation took about 450 s (play 313, load 48, train 78, write 6.2, seal 0.8). Train is 17% of it; a 3.5x faster train phase makes the generation about 1.14x faster, and the load phase (48 s, CPU, outside the learner) is then the larger part. Data parallelism pays when the learner is the bottleneck, that is when play is fast enough (the native wave, ADR-032) or the model is larger than the l1 one; the order of work for a rented box is therefore (1) the cuts of #1689 on one GPU, (2) the load phase, (3) this design.
 
@@ -106,7 +118,7 @@ What it buys a generation is smaller than it looks. The l1 g300 generation took 
 
 ## 8. Measured basis
 
-Profile of `Learner.train` on the l1 g300 inputs (the run config of `public-l1-lineage-001`: d_model 256, 6 layers, shared trunk, anchor, teacher imitation, minibatch 256, micro-batch 64, 2 epochs), one RTX 5070 Ti shared with other jobs, wrapper timers with `cuda.synchronize` around each call, exclusive times, 9,474 Battle decisions, 68 optimiser steps (the run's own train phase took 78 s; the machine was busier then and the run took 136 steps):
+Profile of `Learner.train` on the l1 g300 inputs (the run config of `public-l1-lineage-001`: d_model 256, 6 layers, shared trunk, anchor, teacher imitation, minibatch 256, micro-batch 64, 2 epochs), one RTX 5070 Ti shared with other jobs, wrapper timers with `cuda.synchronize` around each call, exclusive times, 9,474 decisions and 68 optimiser steps (the run's own train phase took 78 s; the machine was busier then). The 9,474 are the generation's two roles added: 8,514 Battle plus 960 Preview decisions (`train-report.json` of g300). Under `shared_trunk` `_train_joint` cuts the leading role (Battle) into `ceil(8,514 / 256) = 34` minibatches per epoch and spreads Preview over the same 34, so one epoch is 34 joint optimiser steps and two epochs are 68. The run's metrics file counts 136 optimiser steps because it adds the Battle and Preview reports' counters (68 each, `sum(r.optimiser_steps for r in roles)` in `loop/driver.py`); there were 68 `optimiser.step()` calls. A Battle-only set of 9,474 decisions would be `ceil(9,474 / 256) = 38` per epoch, 76 steps, and every step-count term in section 6 would scale by 76 / 68:
 
 | | default | resident store | teacher fetch by 4 | both |
 | --- | --- | --- | --- | --- |
