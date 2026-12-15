@@ -331,7 +331,7 @@ class InferenceService:
             "--policy",
             "ring",
             "--ring-name",
-            os.path.basename(ring.path),
+            "/" + os.path.basename(ring.path),  # the worker names the object with a leading slash
             "--ring-req-fd",
             str(ring.req_fd),
             "--ring-done-fd",

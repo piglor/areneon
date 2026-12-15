@@ -18,6 +18,8 @@ if (mode === "service-hang") {
   setInterval(() => undefined, 1000);
 } else {
   const count = Number(value("--workers"));
+  // The ring name the real service gives worker i, held to what the worker accepts (`ring_name_ok` of worker/mod.rs): a leading slash, a lowercase hex run id of at most 32, a decimal index.
+  for (let i = 0; i < count; i++) if (!/^\/areneon-ring-[0-9a-f]{1,32}-[0-9]+$/.test(`/areneon-ring-${value("--run-id")}-${i}`)) process.exit(6);
   const base = Number(value("--stdio-base"));
   const worker = fileURLToPath(new URL("./fake-wave-process.ts", import.meta.url));
   const codes = await Promise.all(

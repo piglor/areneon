@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -387,12 +388,14 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     command = service.worker_command(0, "/bin/worker", "/tmp/inference-env.json")
     assert command == [
         "/bin/worker", "--policy", "ring",
-        "--ring-name", os.path.basename(ring.path),
+        "--ring-name", "/" + os.path.basename(ring.path),
         "--ring-req-fd", str(ring.req_fd), "--ring-done-fd", str(ring.done_fd),
         "--service-pid", str(os.getpid()),
         "--encoder-version", service.encoder_version,
         "--environment", "/tmp/inference-env.json",
     ]  # fmt: skip
+    name = command[command.index("--ring-name") + 1]
+    assert re.fullmatch(r"/areneon-ring-[0-9a-f]{1,32}-[0-9]+", name)  # the worker's ring_name_ok
     assert service.worker_command(0, "/bin/worker", "e.json", ["--dex", "d"])[-2:] == ["--dex", "d"]
     assert service.encoder_version.startswith("enc1:")
     assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
@@ -499,7 +502,7 @@ def test_a_real_spawn_passes_the_arguments_and_the_stdio(tmp_path: Path) -> None
         service.spawn_workers(str(script), "env.json")
         service.processes[0].wait()
         text = os.read(ours[0][1], 4096).decode()
-        assert "--policy ring --ring-name areneon-ring-" in text
+        assert "--policy ring --ring-name /areneon-ring-" in text
         assert "--environment env.json" in text
         assert os.read(ours[0][1], 1) == b""  # EOF: nobody holds the write end any more
         assert service.run(until_idle=0.01) == 1  # worker 0 exited with 3

@@ -141,7 +141,7 @@ const FLAGS = {
   "native-routed": { type: "string" },
   // Operational, only with --native-wave: the Rust pool's threads, replacing the budget's share. No hashed record or identity carries it.
   "native-threads": { type: "string" },
-  // Operational, only with --native-wave: play the wave with the per-GPU inference service and this many Rust game workers (ADR-034) instead of one Python host process. The records, Episodes and hashes are the same; no hashed record or identity carries it.
+  // Operational, only with --native-wave: play the wave with the per-GPU inference service and this many Rust game workers (ADR-034) instead of one Python host process. The records, Episodes and hashes are the same while R-inv holds (tested: argmax, row-invariant batches); no hashed record or identity carries it.
   "native-workers": { type: "string" },
 } as const;
 

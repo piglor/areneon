@@ -349,8 +349,11 @@ requires the same training set hash and the same summary outside the `wave` bloc
 (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`) names the service; the driver adds
 `--run-id`, `--workers`, `--environment-dir` and `--stdio-base 3`, deals the request's entries round-robin to the workers (`splitWaveRequest`), speaks `wave-request/1`
 to each worker over the pipes the service passes on, merges the `done` lines, and hands on the records only after every worker and the service ended cleanly (a failed
-attempt yields no record). It is an operational flag, not a run-config field: the games are the same function of the plan under either host (R-inv), so no output byte,
-hash or identity depends on it, and `run_config_hash` is unchanged. `native-wave-ring-real.test.ts` (CI, the `ninjask` job) requires byte-equal record lines from the
+attempt yields no record). It is an operational flag, not a run-config field: when R-inv holds (the service
+checks it at start, across workers too, and otherwise serves each section alone) a game's answer does not depend on which worker plays it or which rows share its replay,
+so the records are those of the in-process host and no hash or identity depends on the flag. That identity is tested for argmax sampling with one row per replay
+(row-invariant by construction) on an untrained CPU pair, not for every batch shape or sampling mode; a configuration where R-inv fails is not covered by the claim.
+Concurrent workers write one shared `inference-env.json` through a temporary file and an atomic link (`write_environment`), each holding the file to its own document. `native-wave-ring-real.test.ts` (CI, the `ninjask` job) requires byte-equal record lines from the
 in-process host and from the service with one and with three workers. Limit: one service lives for one attempt (a service across attempts needs a weight reload step).
 
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
