@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { candidateFeaturesOutcome } from "../src/candidate-features-outcome.ts";
 import { createFeatureMemo, type FeatureConfigs } from "../src/candidate-features.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
@@ -60,13 +60,32 @@ describe("the probe caches change no row", () => {
   }, 600_000);
 });
 
-/** A battle as canonical JSON: key order is not part of a battle. */
-const canon = (battle: { toJSON(): object }): string => jcs(JSON.parse(JSON.stringify(battle.toJSON())) as Json);
+/**
+ * A battle as canonical JSON: key order is not part of a battle, and neither is the engine's wall-clock stamp. The engine logs `|t:|<unix
+ * seconds>` when a battle starts, so two starts a second apart differ in that one line and nowhere else (the flake this guards against).
+ */
+const canon = (battle: { toJSON(): object }): string => {
+  const state = JSON.parse(JSON.stringify(battle.toJSON())) as { log?: string[] };
+  if (state.log !== undefined) state.log = state.log.filter((line) => !line.startsWith("|t:|"));
+  return jcs(state as Json);
+};
 
 describe("the kept scenario", () => {
   const set = (corpus[0] as (typeof corpus)[number]).teams.p1.slice(0, 2);
   const teams = { p1: set, p2: set };
   const scenarioId = scenarioFormatId(mechanics);
+
+  afterEach(() => vi.useRealTimers());
+
+  it("answers the same battle whatever second each start ran in", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_700_000_000_000);
+    const kept = keptScenario(engine, scenarioId, teams);
+    vi.setSystemTime(1_700_000_001_000);
+    const fresh = startScenario(engine, scenarioId, teams);
+    expect(JSON.stringify(kept.toJSON())).not.toBe(JSON.stringify(fresh.toJSON()));
+    expect(canon(kept)).toBe(canon(fresh));
+  });
 
   it("builds a battle equal to a fresh start, and every call its own battle", () => {
     const fresh = JSON.stringify(startScenario(engine, scenarioId, teams).toJSON());
