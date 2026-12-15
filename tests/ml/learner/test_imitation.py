@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml.learner import imitation
 from areneon_ml.learner.config import ImitationSettings, RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.data import LearnerDataError, Step, trajectories
 from areneon_ml.learner.imitation import (
@@ -284,8 +286,11 @@ def test_the_learners_evaluation_equals_the_hand_formula(tau: int | None, tmp_pa
 # -- the term in the update ---------------------------------------------------------------------
 
 
-def trained(config: RunConfig, tmp_path: Path, updates: int = 1, start: int = 0) -> Any:
+def trained(
+    config: RunConfig, tmp_path: Path, updates: int = 1, start: int = 0, workers: int = 1
+) -> Any:
     steps = teacher_steps(config, tmp_path)
+    steps.processes = workers
     student = learner(config)
     student.generation = start
     report = None
@@ -530,3 +535,62 @@ def test_a_small_seed_draw_is_the_one_main_gave_before_the_population_change() -
     # Computed with hashlib and torch outside DrawStream, and equal to main's DrawStream before
     # #1437: the JCS bytes of {"purpose","seed","update"} -> first 8 bytes of SHA-256 -> seed.
     assert DrawStream(13, 4).draw(40, 10) == [15, 21, 12, 32, 4, 11, 36, 8, 13, 6]
+
+
+def same_steps(got: tuple[Step, ...], want: tuple[Step, ...]) -> None:
+    assert len(got) == len(want)
+    for one, other in zip(got, want, strict=True):
+        assert one.chosen == other.chosen
+        assert one.query.tensors().keys() == other.query.tensors().keys()
+        for name, tensor in one.query.tensors().items():
+            assert tensor.dtype == other.query.tensors()[name].dtype
+            assert torch.equal(tensor, other.query.tensors()[name]), name
+
+
+def die(_indices: Any) -> bytes:
+    os._exit(1)
+
+
+@pytest.mark.parametrize("workers", [2, 3])
+def test_a_parallel_fetch_is_the_serial_fetch_in_the_same_order(
+    workers: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    source = teacher_steps(imitating(), tmp_path)
+    picked = [54, 0, 17, 17, 3, 40, 41, 9]  # any order, a repeat too
+    serial = source.fetch(picked)
+    source.processes = workers
+    same_steps(source.fetch(picked), serial)
+
+
+def test_a_fetch_too_small_for_its_workers_is_read_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 4
+    called: list[int] = []
+    monkeypatch.setattr(imitation, "_fetch_piece", lambda piece: called.append(len(piece)))
+    same_steps(source.fetch([1, 2, 3]), source._read([1, 2, 3]))
+    assert not called
+
+
+def test_a_fetch_worker_that_dies_is_a_data_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    monkeypatch.setattr(imitation, "_fetch_piece", die)
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 2
+    with pytest.raises(LearnerDataError, match="fetch worker died"):
+        source.fetch([1, 2, 3, 4])
+
+
+def test_the_update_with_fetch_workers_is_the_update_without(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    config = imitating(share=1_000_000)
+    plain, report = trained(config, tmp_path)
+    forked, forked_report = trained(config, tmp_path, workers=3)
+    assert pack_state(forked) == pack_state(plain)
+    assert forked_report.as_dict() == report.as_dict()
