@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import re
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -22,7 +25,8 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.training import TrainingStreamError, check_stream_digest, check_stream_file
 
 from areneon_ml.learner import teacher_marker
-from areneon_ml.learner.data import LearnerDataError, Step, _Collector
+from areneon_ml.learner.data import Collected, LearnerDataError, Step, _Collector
+from areneon_ml.learner.parallel import _Piece, pack_piece, unpack_piece
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncodingError
 from areneon_ml.worker.view import IncrementalView
 
@@ -75,6 +79,16 @@ class TeacherSource(Protocol):
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]: ...
 
 
+#: The fewest examples a fetch worker is given: below this the fork costs more than it saves.
+MIN_FETCH_PER_WORKER = 128
+
+#: A fetch with fewer workers than this is read in place.
+MIN_FETCH_WORKERS = 2
+
+#: The set a forked fetch worker reads (set before the pool starts, cleared after).
+_FETCHING: list[TeacherSet] = []
+
+
 class TeacherSet:
     """The teacher stream's Battle examples as a light index: their byte offsets in the stream
     file, in stream order. Nothing encoded is kept: ``fetch`` reads and encodes only the examples
@@ -84,11 +98,33 @@ class TeacherSet:
         self._stream = stream
         self._offsets = tuple(offsets)
         self._encoder = encoder
+        #: Worker processes a ``fetch`` may use (operational: the steps are the same bytes for
+        #: any number, in the same order); 1 reads them here.
+        self.processes = 1
 
     def __len__(self) -> int:
         return len(self._offsets)
 
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]:
+        workers = min(self.processes, len(indices) // MIN_FETCH_PER_WORKER)
+        if workers < MIN_FETCH_WORKERS or "fork" not in multiprocessing.get_all_start_methods():
+            return self._read(indices)
+        # Contiguous pieces in the drawn order, joined in that order: the same steps as one read.
+        bounds = [round(k * len(indices) / workers) for k in range(workers + 1)]
+        pieces = [list(indices[bounds[k] : bounds[k + 1]]) for k in range(workers)]
+        _FETCHING.append(self)
+        try:
+            context = multiprocessing.get_context("fork")
+            # An executor, not a Pool: a worker the operating system kills raises here.
+            with ProcessPoolExecutor(workers, mp_context=context) as pool:
+                blobs = list(pool.map(_fetch_piece, pieces))
+        except BrokenProcessPool as exc:
+            raise LearnerDataError("a teacher fetch worker died before it finished") from exc
+        finally:
+            _FETCHING.clear()
+        return tuple(step for blob in blobs for step in _steps_of(unpack_piece(blob)))
+
+    def _read(self, indices: Sequence[int]) -> tuple[Step, ...]:
         out = []
         with self._stream.open("rb") as handle:
             for i in indices:
@@ -101,6 +137,21 @@ class TeacherSet:
                 chosen = [c["choice"] for c in example["candidates"]].index(example["choice"])
                 out.append(Step(_encode(self._encoder, example), chosen))
         return tuple(out)
+
+
+_KEY = ("teacher", "battle")
+
+
+def _fetch_piece(indices: list[int]) -> bytes:
+    """One worker's share of a fetch, as the loader's byte blob (a tensor sent as an object costs
+    a file descriptor each; see ``parallel._run_piece``)."""
+    torch.set_num_threads(1)
+    steps = list(_FETCHING[0]._read(indices))
+    return pack_piece(_Piece(Collected(["teacher"], {"teacher": 0.0}, {_KEY: steps}), set(), set()))
+
+
+def _steps_of(piece: _Piece) -> list[Step]:
+    return piece.collected.steps[_KEY]
 
 
 def _encode(encoder: Encoder, example: dict[str, Any]) -> EncodedQuery:
