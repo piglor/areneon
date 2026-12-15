@@ -81,6 +81,29 @@ export function importPaste(engine: Engine, paste: string): PokemonSet[] {
  * exactly the engine's.
  */
 export function validateTeam(engine: Engine, format: ResolvedFormat, team: PokemonSet[]): TeamVerdict {
-  const problems = engine.sim.TeamValidator.get(format.formatId).validateTeam(team) ?? [];
+  const validator = validatorFor(engine, format.formatId);
+  let problems: string[];
+  try {
+    problems = validator.validateTeam(team) ?? [];
+  } catch (error) {
+    // A validator that threw is not trusted again: the next team meets a fresh one, as it did when each call built its own.
+    validators.get(engine.sim.TeamValidator)?.delete(format.formatId);
+    throw error;
+  }
   return { valid: problems.length === 0, problems };
+}
+
+/**
+ * The engine's validator for a format, built on first use and kept: building it (resolving the format and its rule table) cost more than judging a
+ * team, and a validator holds no state between judgements (the pool of 20,000 teams asked for 40,000 of them). Kept per engine class, so another
+ * engine (or a test double) never sees this one's.
+ */
+const validators = new WeakMap<object, Map<string, ReturnType<Engine["sim"]["TeamValidator"]["get"]>>>();
+function validatorFor(engine: Engine, formatId: string): ReturnType<Engine["sim"]["TeamValidator"]["get"]> {
+  const cls = engine.sim.TeamValidator;
+  let byFormat = validators.get(cls);
+  if (byFormat === undefined) validators.set(cls, (byFormat = new Map()));
+  let validator = byFormat.get(formatId);
+  if (validator === undefined) byFormat.set(formatId, (validator = cls.get(formatId)));
+  return validator;
 }

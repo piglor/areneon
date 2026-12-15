@@ -17,7 +17,7 @@ export class WindowPlanError extends Error {
 }
 
 export interface WindowPlan {
-  format: "mc-window/1";
+  format: "mc-window/2";
   floor_permille: number;
   target_permille: number;
   floor_source: string;
@@ -29,9 +29,15 @@ export interface WindowPlan {
   game_processes: number[];
   max_game_processes: number;
   min_free_ram_gib: number;
+  /** The audit mode every native run of the window plays under: `sampled:<stride>` (ADR-032 section 5.4 steady state) or `full` (an admission or correctness run). */
+  audit_mode: string;
+  /** The ADR-032 section 5.4 floor of a sampled audit: a native run checks at least max(`audit_min_share_permille` of its decisions, `audit_min_decisions`). */
+  audit_floor_source: string;
+  audit_min_share_permille: number;
+  audit_min_decisions: number;
 }
 
-const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "game_processes", "max_game_processes", "min_free_ram_gib"];
+const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
 const isCount = (value: unknown, min = 1): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 const isCounts = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.every((v) => isCount(v)) && new Set(value).size === value.length;
 
@@ -46,12 +52,18 @@ export function readWindowPlan(text: string): WindowPlan {
   const plan = value as Record<string, unknown>;
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new WindowPlanError("the window plan is an object");
   if (Object.keys(plan).length !== KEYS.length || !KEYS.every((key) => key in plan)) throw new WindowPlanError("the window plan has exactly its fields");
-  if (plan.format !== "mc-window/1") throw new WindowPlanError("the window plan is of an unknown format");
+  if (plan.format !== "mc-window/2") throw new WindowPlanError("the window plan is of an unknown format");
   const slices = plan.slices;
   const slicesOk = Array.isArray(slices) && slices.length > 0 && slices.every((s) => typeof s === "object" && s !== null && Object.keys(s).length === 2 && typeof (s as { id: unknown }).id === "string" && isCount((s as { pr: unknown }).pr));
-  const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib"].every((key) => isCount(plan[key]));
-  if (!slicesOk || !counts || typeof plan.floor_source !== "string" || !isCounts(plan.native_threads) || !isCounts(plan.game_processes)) throw new WindowPlanError("the window plan's fields are whole numbers, a source and a list of slices");
+  const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib", "audit_min_share_permille", "audit_min_decisions"].every((key) => isCount(plan[key]));
+  if (!slicesOk || !counts || typeof plan.floor_source !== "string" || typeof plan.audit_floor_source !== "string" || !isCounts(plan.native_threads) || !isCounts(plan.game_processes)) throw new WindowPlanError("the window plan's fields are whole numbers, a source and a list of slices");
   if ((plan.floor_permille as number) > (plan.target_permille as number)) throw new WindowPlanError("the window plan's floor is above its target");
+  if (typeof plan.audit_mode !== "string" || plan.audit_mode === "") throw new WindowPlanError("the window plan names its audit mode, full or sampled:<stride>");
+  try {
+    auditModeOf(plan.audit_mode);
+  } catch {
+    throw new WindowPlanError("the window plan's audit mode is full or sampled:<stride>, never off");
+  }
   return plan as unknown as WindowPlan;
 }
 
@@ -98,12 +110,18 @@ const attempt = (name: string, ok: string, body: () => string): Check => {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const at = (value: unknown, ...path: string[]): unknown => path.reduce<unknown>((v, key) => (isObject(v) ? v[key] : undefined), value);
 
-/** The audit mode of the window: `full` by default (owner decision pending), `sampled:<stride>` for a chosen stride; `off` and anything else are refused. */
+/** The audit mode a shell would run under: `full` when ARENEON_NATIVE_AUDIT is unset (the run's own default), `sampled:<stride>` for a chosen stride; `off` and anything else are refused. */
 export function auditModeOf(value: string | undefined): string {
   const mode = value === undefined || value === "" ? "full" : value;
   if (mode === "full" || /^sampled:[1-9][0-9]{0,8}$/.test(mode)) return mode;
   throw new Error(`the audit mode is full or sampled:<stride>, never off`);
 }
+
+/** The `audit_stride` an ArmReport carries for an audit mode: 0 for full, the stride for sampled:<stride>. */
+export const auditStrideOf = (mode: string): number => (mode === "full" ? 0 : Number(mode.slice("sampled:".length)));
+
+/** The hash of a window plan (SHA-256 of its JCS): a change of any field, the audit mode included, is a new plan hash, which the journal and the verdict carry. */
+export const planHashOf = (plan: WindowPlan): string => createHash("sha256").update(jcs(plan as unknown as Json)).digest("hex");
 
 interface LedgerHeader {
   backend?: { backend_commit?: unknown };
@@ -237,7 +255,13 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
               : `generation.games is not a number of at least ${plan.min_games}`,
         ),
   );
-  checks.push(attempt("audit mode", "", () => `ARENEON_NATIVE_AUDIT is ${auditModeOf(facts.audit_mode)}`));
+  checks.push(
+    attempt("audit mode", "", () => {
+      const mode = auditModeOf(facts.audit_mode);
+      if (mode !== plan.audit_mode) throw new Error(`ARENEON_NATIVE_AUDIT is ${mode} (unset means full) but the window plan's audit mode is ${plan.audit_mode}: export ARENEON_NATIVE_AUDIT=${plan.audit_mode}`);
+      return `ARENEON_NATIVE_AUDIT is ${mode}, the plan's audit mode`;
+    }),
+  );
   return checks;
 }
 
@@ -263,6 +287,10 @@ export interface WindowVerdict {
   ratio_by_baseline_permille: { game_processes: number; ratio_permille: number | null }[];
   floor_permille: number;
   target_permille: number;
+  /** The plan's audit mode, the decisions the native runs audited (summed) and, where the runs carry it, the audit's own time in ms (reported, never gated; the cost of a full audit is read here). */
+  audit_mode: string;
+  audited_decisions: number;
+  audit_ms: number | null;
 }
 
 const param = (record: ThroughputRecord, name: string): number | null => {
@@ -270,6 +298,8 @@ const param = (record: ThroughputRecord, name: string): number | null => {
   return typeof found === "number" ? found : null;
 };
 
+/** The audit's own ArmReport parameters of a native wave run: the stride (0 is full), the decisions it checked and the decisions it could have checked (the native games' decisions of the audited seats, the audit's own filter); `audit_ms` is optional. */
+const AUDIT_PARAMS = ["audit_checked", "audit_eligible", "audit_stride"] as const;
 /** The counts a native wave run's ArmReport carries of its shadow checks (the generation's and the damage-aware seats'): a window with any above 0, or without them, is void. */
 const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"] as const;
 
@@ -295,6 +325,23 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     if (values.some(([, v]) => v === null)) reasons.push(`${r.run_id}: the ArmReport has no ${SHADOW_PARAMS.join(", ")}`);
     else for (const [name, v] of values) if (v !== 0) reasons.push(`${r.run_id}: ${name} is ${v}, not 0`);
   }
+  const stride = auditStrideOf(plan.audit_mode);
+  let audited = 0;
+  let auditMs: number | null = null;
+  for (const r of nativeRuns) {
+    const [checked, eligible, own] = [param(r, "audit_checked"), param(r, "audit_eligible"), param(r, "audit_stride")];
+    if (checked === null || eligible === null || own === null) reasons.push(`${r.run_id}: the ArmReport has no ${AUDIT_PARAMS.join(", ")}: the audit mode of the run is unknown`);
+    else if (own !== stride) reasons.push(`${r.run_id}: audited in ${own === 0 ? "full" : `sampled:${own}`} mode, but the window plan's audit mode is ${plan.audit_mode}`);
+    else if (checked === 0) reasons.push(`${r.run_id}: no decision was audited`);
+    else {
+      // A sampled audit checks at least max(its share of the decisions it could audit (the native games' decisions of the audited seats, not the games routed to Showdown), the minimum count); a full audit is every decision, so it has no such floor.
+      const floor = Math.max(Math.ceil((eligible * plan.audit_min_share_permille) / 1000), plan.audit_min_decisions);
+      if (stride > 0 && checked < floor) reasons.push(`${r.run_id}: ${checked} decisions audited, below the sampled audit's floor of ${floor} (${plan.audit_floor_source})`);
+      else audited += checked;
+    }
+    const ms = param(r, "audit_ms");
+    if (ms !== null) auditMs = (auditMs ?? 0) + ms;
+  }
   const seen = new Set<string>();
   for (const r of records) {
     if (seen.has(r.run_id)) reasons.push(`${r.run_id}: the run id appears twice (a copied record)`);
@@ -319,7 +366,7 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   };
   const baseline = plan.game_processes.map((gp) => point(baselineRuns, "game_processes", gp));
   const native = plan.native_threads.map((t) => point(nativeRuns, "native_threads", t));
-  const empty = { baseline, native, best_native: null, reference: null, ratio_permille: null, ratio_by_baseline_permille: [], floor_permille: plan.floor_permille, target_permille: plan.target_permille };
+  const empty = { baseline, native, best_native: null, reference: null, ratio_permille: null, ratio_by_baseline_permille: [], floor_permille: plan.floor_permille, target_permille: plan.target_permille, audit_mode: plan.audit_mode, audited_decisions: audited, audit_ms: auditMs };
   if (reasons.length > 0) return { status: "void", reasons, ...empty };
   for (const [kind, points] of [["Showdown baseline game_processes", baseline], ["native-wave native_threads", native]] as const) {
     for (const p of points) if (p.runs < plan.repeats) reasons.push(`${kind} ${p.value}: ${p.runs} valid runs of ${plan.repeats}`);
@@ -340,6 +387,9 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     ratio_by_baseline_permille: baseline.map((b) => ({ game_processes: b.value, ratio_permille: ratio(best, b) })),
     floor_permille: plan.floor_permille,
     target_permille: plan.target_permille,
+    audit_mode: plan.audit_mode,
+    audited_decisions: audited,
+    audit_ms: auditMs,
   };
 }
 
@@ -369,6 +419,10 @@ export function renderVerdict(verdict: WindowVerdict, plan: WindowPlan): string 
       "",
     );
   }
+  lines.push(
+    `Audit mode: ${verdict.audit_mode}; ${num(verdict.audited_decisions)} decisions audited across the native runs${verdict.audit_ms === null ? "" : `; audit time ${num(verdict.audit_ms)} ms (reported separately, not part of a gate)`}. Plan hash: ${planHashOf(plan)}.`,
+    "",
+  );
   lines.push(`Floor source: ${plan.floor_source}. The ratio is the native arm's median over the Showdown baseline's on the same plan, both measured as the CPU of the whole process tree; the GPU-hour column is reported, not gated.`);
   return `${lines.join("\n")}\n`;
 }

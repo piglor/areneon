@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use areneon_loop::damage_seat::{
-    AdmissionExpect, DamageAwareError, Factory, NativeSeatMaker, SeatAdmission, SeatMaker,
-    SeatParts, Seated, SharedSource, SharedTransport, check_plan, pinned_probe,
+    AdmissionExpect, DamageAwareError, Factory, NativeSeatMaker, SHARED_MEMO_BUDGET, SeatAdmission,
+    SeatMaker, SeatParts, Seated, SharedSource, SharedTransport, check_plan, pinned_probe,
 };
 use areneon_loop::engine::{
     Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
@@ -342,6 +342,7 @@ fn expect(ledger_sha256: &str) -> AdmissionExpect<'_> {
         probe_commit: COMMIT,
         showdown_commit: COMMIT,
         ledger_sha256,
+        forms_sha256: "",
     }
 }
 
@@ -352,6 +353,15 @@ fn parts(
 ) -> SeatParts {
     // one pinned probe and one legality source for the whole run, as the host gives them
     let pinned = SharedTransport::new(Box::new(RecordedTransport::new(record).unwrap()));
+    parts_over(record, native, ledger, pinned)
+}
+
+fn parts_over(
+    record: &'static Value,
+    native: Factory<Box<dyn NativeProbe + Send>>,
+    ledger: Arc<dyn Admission + Send + Sync>,
+    pinned: SharedTransport,
+) -> SeatParts {
     let source = SharedSource::new(Box::new(Verdicts::new(record).unwrap()));
     SeatParts {
         tables: SeatTables::shared(&root()).expect("the seat tables"),
@@ -475,6 +485,12 @@ fn check_every_game(games: &Arc<Vec<Rec>>, cfg: &Arc<Config>) -> (u64, u64, u64,
         assert_eq!(shadow.reference_errors, 0, "{at}");
         assert!(shadow.differences.is_empty(), "{at}");
         let routing = &report.report.routing;
+        // every unadmitted query has exactly one reason
+        assert_eq!(
+            routing.unadmitted_by.values().sum::<u64>(),
+            routing.unadmitted,
+            "{at}"
+        );
         native += routing.native;
         unadmitted += routing.unadmitted;
         abstained += routing.abstained.values().sum::<u64>();
@@ -573,6 +589,51 @@ fn records_and_reports_are_equal_for_any_slot_and_thread_count() {
             seen.push((bytes, reports));
         }
         assert!(seen.windows(2).all(|w| w[0] == w[1]));
+    });
+}
+
+/// The cross-game memo of the pinned service changes nothing a run writes: the records and the reports of a run with the memo and of
+/// one whose budget is zero (it remembers nothing) are byte-equal, and the memo did answer queries by itself.
+#[test]
+fn the_pinned_memo_changes_no_record_and_no_report() {
+    on_a_worker(|| {
+        let record = fixture();
+        let games = Arc::new(recorded(record));
+        // two rounds over the recorded games: the second round's queries repeat the first's
+        let picks: Vec<usize> = (0..40).map(|k| k % games.len()).collect();
+        let plan = plan(&games, &picks);
+        let run_with = |budget: usize| {
+            let pinned = SharedTransport::with_budget(
+                Box::new(RecordedTransport::new(record).unwrap()),
+                budget,
+            );
+            let maker = NativeSeatMaker::new(
+                parts_over(
+                    record,
+                    Box::new(|| -> Box<dyn NativeProbe + Send> { Box::new(Abstaining) }),
+                    Arc::new(areneon_loop::native_port::AllAdmitted),
+                    pinned.clone(),
+                ),
+                Some(&admission("test-ledger")),
+            )
+            .unwrap();
+            let result = play(&games, &config(Arc::new(maker)), &plan, 6, 2, false).unwrap();
+            let bytes: Vec<String> = result.records.iter().map(|r| r.to_json().jcs()).collect();
+            let reports: Vec<String> = result
+                .stats
+                .damage_aware
+                .iter()
+                .map(|r| format!("{r:?}"))
+                .collect();
+            (bytes, reports, pinned.stats())
+        };
+        let (bytes_on, reports_on, on) = run_with(SHARED_MEMO_BUDGET);
+        let (bytes_off, reports_off, off) = run_with(0);
+        assert_eq!(bytes_on, bytes_off);
+        assert_eq!(reports_on, reports_off);
+        assert!(on.hits > 0, "the memo answered nothing");
+        assert_eq!((off.hits, off.entries, off.bytes), (0, 0, 0));
+        assert_eq!(on.hits + on.misses, off.misses);
     });
 }
 

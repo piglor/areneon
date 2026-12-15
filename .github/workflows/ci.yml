@@ -11,8 +11,14 @@ on:
 permissions:
   contents: read
 
+# Concurrency. A pull request run is cancelled by the next push to its branch; a Trunk test pull request, the merge queue
+# and manual runs never are. A push to main gets a group per commit: GitHub keeps one running and one pending run per
+# group, so a shared group would cancel every waiting main run during a burst of merges and leave red "cancelled" runs
+# with no job on good commits. Per commit, every main run starts. To keep a burst cheap, the scope job (below) marks a
+# push run "superseded" when its commit is no longer the head of main: its jobs skip and `ci` passes, since the merge
+# queue already tested that commit. The run on main's latest commit runs the whole suite and saves the caches.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   # Only cancel superseded PR runs; a cancelled main run would show red on a good commit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'trunk-merge/') }}
 
@@ -61,6 +67,7 @@ jobs:
       database: ${{ steps.scope.outputs.database }}
       importer: ${{ steps.scope.outputs.importer }}
       licences: ${{ steps.scope.outputs.licences }}
+      superseded: ${{ steps.scope.outputs.superseded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +81,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # A push run is superseded when main has moved past its commit (the repository is public: no credentials needed).
+          # A failed lookup leaves it empty and the run does everything.
+          if [[ "$EVENT_NAME" == push ]]; then
+            MAIN_LS_REMOTE=$(git ls-remote origin refs/heads/main || true)
+            export MAIN_LS_REMOTE
+          fi
           if [[ "$EVENT_NAME" == pull_request ]]; then
             if git cat-file -e "$BASE_SHA:scripts/ci_scope.py" 2>/dev/null; then
               git show "$BASE_SHA:scripts/ci_scope.py" > scripts/ci_scope.py
@@ -88,11 +101,13 @@ jobs:
           for flag in ts_static py_static rust ninjask database importer licences; do
             grep -q "^${flag}=" "$GITHUB_OUTPUT" || echo "${flag}=true" >> "$GITHUB_OUTPUT"
           done
+          grep -q "^superseded=" "$GITHUB_OUTPUT" || echo "superseded=false" >> "$GITHUB_OUTPUT"
 
   # Which native observation sweeps this run needs (#1591, ADR-033 section 3): the light one on every run but a
   # documentation-only pull request, the heavy one on a release pull request. The decision script is the BASE branch's
   # copy, so a pull request cannot edit its own scope; a base without it uses the pull request's own (once, at the bootstrap).
   sweep-scope:
+    needs: scope
     runs-on: ubuntu-24.04
     outputs:
       light: ${{ steps.scope.outputs.light }}
@@ -108,8 +123,14 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SUPERSEDED: ${{ needs.scope.outputs.superseded }}
         run: |
           set -euo pipefail
+          # A superseded push run (see scope) runs no sweep.
+          if [[ "$SUPERSEDED" == true ]]; then
+            printf 'light=false\nheavy=false\nreason=superseded push\n' | tee -a "$GITHUB_STEP_SUMMARY" "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$EVENT_NAME" == pull_request ]] && git cat-file -e "$BASE_SHA:scripts/native_sweep_scope.py" 2>/dev/null; then
             git show "$BASE_SHA:scripts/native_sweep_scope.py" > scripts/native_sweep_scope.py
           fi
@@ -507,6 +528,36 @@ jobs:
           set -euo pipefail
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           make native-loop-py native-loop-py-smoke
+      # Where the wave host's engine stage goes (ADR-034 C-7, #1688): the production call pattern (channels, branded records, row
+      # encoder) on the real engine with the engine port timed call by call, three plays of one plan. Operational only: nothing
+      # it prints enters a record or a hash. The numbers are in the log and the job summary; the perf profile (best effort: the
+      # runner's kernel may not offer perf) is uploaded with them.
+      - name: profile the engine stage of the wave host (timings per engine call; perf when the runner has it)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/engine-profile"
+          mkdir -p "$out"
+          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
+          cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example engine_profile
+          bin="$CARGO_TARGET_DIR/release/examples/engine_profile"
+          args=(".tmp/ninjask/data/format/gen9championsvgc2026regmc.json" .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json 600 64 2)
+          "$bin" "${args[@]}" | tee "$out/timings.txt"
+          { echo '### Engine stage profile (#1688)'; echo '```'; cat "$out/timings.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 \
+            && sudo sysctl -q kernel.perf_event_paranoid=-1 2>/dev/null \
+            && perf record -q -F 499 --call-graph dwarf,8192 -o "$out/perf.data" -- "$bin" "${args[@]}" >/dev/null 2>"$out/perf.err"; then
+            perf report -i "$out/perf.data" --no-children --sort symbol --stdio 2>/dev/null | head -150 > "$out/perf-flat.txt"
+            perf report -i "$out/perf.data" --children --sort symbol --stdio 2>/dev/null | head -250 > "$out/perf-children.txt"
+            rm -f "$out/perf.data"
+          else
+            echo "perf is not available on this runner" | tee "$out/perf-unavailable.txt"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-profile
+          path: ${{ runner.temp }}/engine-profile
+          retention-days: 14
+          if-no-files-found: error
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -631,6 +682,8 @@ jobs:
       - run: make rust-deny
 
   team-guard:
+    needs: scope
+    if: needs.scope.outputs.superseded != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -691,6 +744,8 @@ jobs:
         run: make db-down
 
   gitleaks:
+    needs: scope
+    if: needs.scope.outputs.superseded != 'true'
     runs-on: ubuntu-24.04
     env:
       GITLEAKS_VERSION: 8.30.1
@@ -746,6 +801,8 @@ jobs:
       - run: ./gitleaks git --redact --verbose .
 
   osv:
+    needs: scope
+    if: needs.scope.outputs.superseded != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -818,6 +875,7 @@ jobs:
           SCOPE_DATABASE: ${{ needs.scope.outputs.database }}
           SCOPE_IMPORTER: ${{ needs.scope.outputs.importer }}
           SCOPE_LICENCES: ${{ needs.scope.outputs.licences }}
+          SUPERSEDED: ${{ needs.scope.outputs.superseded }}
           SWEEP_LIGHT: ${{ needs.sweep-scope.outputs.light }}
           SWEEP_HEAVY: ${{ needs.sweep-scope.outputs.heavy }}
         run: |
@@ -852,7 +910,11 @@ jobs:
           want database "$SCOPE_DATABASE"
           want importer-image "$SCOPE_IMPORTER"
           want licences "$SCOPE_LICENCES"
-          # These read the whole tree and always run.
+          # These read the whole tree and always run, except on a superseded push run (see scope), which skips them.
           for job in team-guard gitleaks osv; do
-            test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
+            if [[ "$SUPERSEDED" == true ]]; then
+              test "$(result "$job")" = skipped || { echo "$job ran though the push is superseded"; exit 1; }
+            else
+              test "$(result "$job")" = success || { echo "$job must have passed"; exit 1; }
+            fi
           done

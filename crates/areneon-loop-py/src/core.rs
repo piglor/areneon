@@ -500,7 +500,7 @@ pub fn damage_maker(
     let Value::Object(map) = &value else {
         return Err(config_error("config is an object"));
     };
-    let optional = ["shadow_seed", "shadow_rate_ppm"];
+    let optional = ["shadow_seed", "shadow_rate_ppm", "form_table"];
     if map
         .keys()
         .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !optional.contains(&k.as_str()))
@@ -546,6 +546,15 @@ pub fn damage_maker(
     .map_err(|_| {
         config_error("the ledger does not verify for the fork's commit and the pinned engine")
     })?;
+    // the engine's forme table, when configured: a declared Mega Evolution is then named by its Mega forme and answered natively
+    // where the ledger admits it; without one every Mega query goes to the pinned probe
+    let ledger = match map.get("form_table").map(Value::as_str) {
+        None => ledger,
+        Some(Some(path)) => ledger
+            .with_form_table(std::path::Path::new(path), engine)
+            .map_err(|_| config_error("the form table does not read for the pinned engine"))?,
+        Some(None) => return Err(config_error("form_table is a string")),
+    };
     let record = SeatAdmission::read(
         std::path::Path::new(admission),
         &AdmissionExpect {
@@ -553,6 +562,7 @@ pub fn damage_maker(
             probe_commit: probe,
             showdown_commit: engine,
             ledger_sha256: ledger.sha256(),
+            forms_sha256: ledger.forms_sha256(),
         },
     )
     .map_err(SetupError::DamageAware)?;
@@ -622,6 +632,19 @@ impl Setup {
     /// As [`Setup::build`], and [`SetupError::DamageAware`] / [`SetupError::DamageAwareConfig`] for the seat: the admission
     /// record is the first thing checked.
     pub fn build_with(self, damage_aware: Option<&str>) -> Result<Host<PortEngine>, SetupError> {
+        self.build_wrapped(damage_aware, |engine| engine)
+    }
+
+    /// [`Setup::build_with`] over an engine of the caller's making from each port engine (a timing or counting wrapper
+    /// of a profile): the wrapper sees every call and the host plays exactly as it does over the port itself.
+    ///
+    /// # Errors
+    /// As [`Setup::build_with`].
+    pub fn build_wrapped<E: Engine>(
+        self,
+        damage_aware: Option<&str>,
+        wrap: impl Fn(PortEngine) -> E,
+    ) -> Result<Host<E>, SetupError> {
         if self.teams.is_empty() {
             return Err(SetupError::NoTeams);
         }
@@ -677,7 +700,7 @@ impl Setup {
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
         Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            PortEngine::new(&dex, &teams, n, channels)
+            wrap(PortEngine::new(&dex, &teams, n, channels))
         })?)
     }
 }

@@ -256,6 +256,9 @@ class Loop:
         #: ``--learner-micro-batch`` (operational, not a config field): the learner runs each
         #: minibatch in chunks of at most this many decisions. ``None``: one pass.
         self.learner_micro_batch: int | None = None
+        #: ``--learner-resident-mb`` (operational): the megabytes of device memory the learner may
+        #: use to hold a role's decisions; the weights are the same bytes with or without it.
+        self.learner_resident_mb: int | None = None
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         #: Wall-clock source for the run-metrics record; a test replaces it.
         self.clock: Clock = time.monotonic
@@ -299,7 +302,8 @@ class Loop:
             # second copy, never the learner's own networks) and checked as at generation 0.
             assert self.config.warm_start is not None  # the reader requires warm_start
             anchors = self._warm_pair(self.config.warm_start).networks
-        return Learner(self.config, built, self.device, anchors, self.learner_micro_batch)
+        resident = None if self.learner_resident_mb is None else self.learner_resident_mb << 20
+        return Learner(self.config, built, self.device, anchors, self.learner_micro_batch, resident)
 
     # -- run -----------------------------------------------------------------
 
@@ -665,6 +669,10 @@ class Loop:
                 settings.training_set_hash,
                 self._encoders,
             )
+        # The draw is encoded in the train phase: by as many workers as the load (operational).
+        self._teacher.processes = load_workers(
+            self.load_processes, self.load_auto, self.load_memory_mb
+        )
         return self._teacher, tuple(sorted({*label_sets, settings.training_set_hash}))
 
     def _load_labels(
