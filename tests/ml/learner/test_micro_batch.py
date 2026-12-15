@@ -136,7 +136,7 @@ CASES: dict[str, Callable[[], Case]] = {
 
 
 def run(
-    case: Case, micro: int | None, tmp_path: Path
+    case: Case, micro: int | None, tmp_path: Path, resident: int | None = None
 ) -> tuple[Any, dict[str, Any], list[list[torch.Tensor]]]:
     """One update; the report and the gradients each optimiser step saw (before clipping)."""
     student = Learner(
@@ -145,6 +145,7 @@ def run(
         CPU,
         None if case.anchors is None else dict(case.anchors),
         micro_batch=micro,
+        resident_bytes=resident,
     )
     student.generation = case.generation
     teacher = (

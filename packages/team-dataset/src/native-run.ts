@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
-import { nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
+import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
@@ -23,6 +23,7 @@ import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
+import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
 import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
 import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
@@ -220,6 +221,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },
       routed_policy_id: context.routed_policy_id,
+      // The wave host seats the admitted damage-aware@v3 natively (MC-DA); every other host plays only the router's default actors.
+      ...(waveHost === undefined ? {} : { native_actors: [...NATIVE_ACTOR_PREFIXES, DAMAGE_AWARE_POLICY_ID] }),
       out,
       standing,
       root_ledger: root,

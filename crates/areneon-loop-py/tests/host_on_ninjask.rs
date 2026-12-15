@@ -4,8 +4,13 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
 use areneon_loop::host::run_with_policy;
 use areneon_loop::policy::NullPolicy;
+use areneon_loop::sampler::Player;
 use areneon_loop_py::core::{PlanRow, Setup, stats_pairs};
 
 fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
@@ -314,4 +319,63 @@ mod serde_like {
             has_request_hashes: non_empty("request_hashes"),
         }
     }
+}
+
+/// An engine that counts the calls it forwards, to the engine it wraps and nothing else.
+struct Counting<E> {
+    inner: E,
+    calls: Arc<AtomicU64>,
+}
+
+impl<E: Engine> Engine for Counting<E> {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.requests(which)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.channel(slot, seat)
+    }
+}
+
+#[test]
+fn a_wrapped_engine_plays_the_same_bytes_as_the_plain_one() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let calls = Arc::new(AtomicU64::new(0));
+    let counter = calls.clone();
+    let mut host = setup(&inputs, 6, "closed")
+        .build_wrapped(None, move |inner| Counting {
+            inner,
+            calls: counter.clone(),
+        })
+        .unwrap();
+    let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+    let wrapped: Vec<String> = records.iter().map(|r| r.to_json().jcs()).collect();
+    assert_eq!(
+        wrapped,
+        play(&inputs, 6, "closed"),
+        "a wrapper changes no byte"
+    );
+    assert!(
+        calls.load(Ordering::Relaxed) > 0,
+        "every engine call went through the wrapper"
+    );
 }

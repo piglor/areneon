@@ -216,10 +216,13 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     if (difference !== null) throw new WaveHostError(`the native replay of a wave record does not reproduce its channels and request hashes (game ${record.plan_index}, ${difference})`);
     game.steps = played.steps;
   };
+  const seatCounts = new Map<number, Record<string, number>>();
   return {
     backend_commit: options.backend_commit,
     id,
+    seat_counts: (game) => seatCounts.get(game),
     async *play(entries, _tools, ctx) {
+      seatCounts.clear();
       const wanted = new Map<number, GamePlan>();
       for (const entry of entries) {
         if (wanted.has(entry.game)) throw new WaveHostError("the plan names a game twice");
@@ -248,6 +251,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           if (event.games !== entries.length) throw new WaveHostError("the wave host's game count is not the plan's");
           options.counters?.host(event.stats, event.stages);
           options.counters?.seats(event.seat_reports);
+          for (const report of event.seat_reports ?? []) seatCounts.set(report.plan_index, report.counts);
           done = true;
         } else if (event.kind === "forfeit") {
           take(event.forfeit.plan_index, "forfeit");

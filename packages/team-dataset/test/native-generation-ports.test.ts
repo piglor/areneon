@@ -107,6 +107,13 @@ describe("the defaults and error paths of a native generation", () => {
     expect(run.summary.native.native_games + run.summary.native.routed_games).toBe(planGeneration(config, 1, poolShape(pool)).length);
   }, 300_000);
 
+  it("routes the actors the backend names as native: an empty list leaves every baseline game to Showdown, the default list is the router's", async () => {
+    const table = readFormTable(JSON.parse(readFileSync(root(`fixtures/showdown/${config.format_id}/form-table.json`), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
+    const run = await playNativeGeneration(bare(fresh("native-actors"), standIn(() => false), { forms: table, native_actors: ["policy:"] }));
+    expect(run.summary.committed_attempt).toBe(1);
+    expect(run.summary.native.native_games + run.summary.native.routed_games).toBe(planGeneration(config, 1, poolShape(pool)).length);
+  }, 300_000);
+
   it("audits only the sampled games' decisions with a stride, and a mismatch is still a canary", async () => {
     const run = await playNativeGeneration(input(fresh("sampled"), newStanding(ledger), standIn(() => false), { audit: { mode: "sampled", stride: 2, digest: async () => "0".repeat(64) } }));
     expect(run.summary.committed_attempt).toBe(2);

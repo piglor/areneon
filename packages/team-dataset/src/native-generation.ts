@@ -19,6 +19,7 @@ import {
   runGeneration,
   runShadow,
   type ShadowInput,
+  type RouteCounts,
   type ShadowReport,
   type Standing,
 } from "@areneon/native-engine-bridge";
@@ -79,6 +80,8 @@ export interface NativeGenerationInput {
   last_committed?: number;
   /** Test seams: the routing (default `routePlan`), a game's entities (default the forms table's), the shadow check. */
   route?: (plan: readonly { game: number }[], standing: Standing) => ReadonlySet<number>;
+  /** The actor-id prefixes the backend plays natively (default the router's: the learned pair, `random-legal` and `actor-rule`); the wave path adds the native damage-aware seat. */
+  native_actors?: readonly string[];
   entities?: (entry: { game: number; teams: { p1: number; p2: number } }) => string[];
   shadow?: GenerationPorts["shadow"];
   /** Called with what each attempt's probe-rows shadow saw, as it is seen (the runner's operational stats line sums them, also for an aborted generation). */
@@ -95,6 +98,8 @@ export interface NativeSummary {
   /** The tensor audit of the committed attempt: its mode, the decisions checked and mismatched, and the time the recomputation took. */
   tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
   native: NonNullable<GenerationResult["run_record"]["native"]>;
+  /** Why the committed attempt's Showdown games were routed there (a diagnostic outside every hash and record): games by reason and detail. Null when a test seam routed. */
+  routing: RouteCounts | null;
   /** The ledger in force after this generation, as a delta from the root (null when it is the root): a resume rebuilds the standing from it. */
   ledger_delta: LedgerDelta | null;
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
@@ -134,10 +139,13 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
 
   const entitiesOf = input.entities ?? ((entry) => gameEntities(pool.teams[entry.teams.p1] as never, pool.teams[entry.teams.p2] as never, input.forms));
   const sideId = (entry: (typeof plan)[number], seat: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== seat ? entry.opponent.policy_id : options.policy_id);
+  // The default router's counts of its latest call: the committed attempt's routing is the latest (a rerun routes again from the revised standing).
+  let routing: RouteCounts | null = null;
   const route =
     input.route ??
     ((entries, standing) => {
-      const { routes } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool) });
+      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }) });
+      routing = counts;
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });
 
@@ -168,6 +176,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const native = {
         route: () => routed,
         writers: input.writers,
+        ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
         play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => backend.play(entries, tools, { generation, attempt, ledger_hash }),
         ...(audit.mode === "off" || digest === undefined
           ? {}
@@ -269,6 +278,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       history: kept.natives.length === 0 ? null : { generation, entities },
       tensor_audit: { mode: audit.mode, checked: kept.audit.checked, mismatched: 0, ms: kept.audit.ms },
       native: counts,
+      routing,
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
       shadow: shadowSeen,
       probe_rows: rowsSeen,

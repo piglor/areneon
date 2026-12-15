@@ -154,3 +154,39 @@ describe("the native play seam", () => {
     expect(existsSync(join(dir, "short", "episodes"))).toBe(false);
   }, 300_000);
 });
+
+describe("a native game against the damage-aware seat", () => {
+  const raw = sample("tiny") as { generation: Record<string, unknown> };
+  const dConfig = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 2 }] } });
+  const COUNTS = { decisions: 7, preview_decisions: 2, scored_decisions: 5, queries: 9, probe_runs: 4, unsupported_queries: 0, reader_fallbacks: 1, assumed_set_fallbacks: 0, epsilon_plays: 0, probe_refusals: 3 };
+  const dOpts = (name: string, change: Partial<GenerationOptions>): GenerationOptions => ({ ...opts(name, { routed_policy_id: ROUTED }), config: dConfig, ...change });
+  const everything = (entries: readonly { game: number }[]): ReadonlySet<number> => new Set(entries.map((e) => e.game));
+
+  it("lists the game in the run's baselines with the counts the host reported, so the record names every damage-aware game whichever engine played it", async () => {
+    const plan = planGeneration(dConfig, 1, poolShape(pool));
+    const dGames = plan.filter((e) => e.opponent !== "self");
+    const played = await playEntries(dOpts("da", { native: { route: everything, play: nativePlay, writers: 2, seat_counts: () => COUNTS } }));
+    const withBaseline = played.filter((e) => e.baseline !== undefined);
+    expect(withBaseline.map((e) => e.game)).toEqual(dGames.map((e) => e.game));
+    expect(withBaseline[0]?.baseline).toMatchObject({ policy_id: "damage-aware@v3", counts: COUNTS });
+    expect(played.filter((e) => e.baseline === undefined).every((e) => !dGames.some((d) => d.game === e.game))).toBe(true);
+  }, 300_000);
+
+  it("keeps a forfeited game's report, refuses a damage-aware game the host reported nothing for, and a count that is not a whole number", async () => {
+    const plan = planGeneration(dConfig, 1, poolShape(pool));
+    const first = plan.find((e) => e.opponent !== "self") as GamePlan;
+    async function* forfeit(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | import("../src/index.ts").NativeForfeit> {
+      for (const entry of entries) {
+        if (entry.game === first.game) yield { plan_index: entry.game, loser: "p1", winner: "p2", cause: "crash", request_seq: 1, detail: "x", turns: 1 };
+        else yield* nativePlay([entry]);
+      }
+    }
+    const lost = await playEntries(dOpts("da-forfeit", { native: { route: everything, play: forfeit, writers: 2, seat_counts: () => COUNTS } }));
+    expect(lost.find((e) => e.game === first.game)?.baseline?.counts).toEqual(COUNTS);
+    await expect(playEntries(dOpts("da-none", { native: { route: everything, play: nativePlay, writers: 2, seat_counts: () => undefined } }))).rejects.toThrow(/reported no damage-aware seat/);
+    const { decisions: _d, ...short } = COUNTS;
+    await expect(playEntries(dOpts("da-bad", { native: { route: everything, play: nativePlay, writers: 2, seat_counts: () => short } }))).rejects.toThrow(/whole number for decisions/);
+    const plain = await playEntries(dOpts("da-plain", { native: { route: everything, play: nativePlay, writers: 2 } }));
+    expect(plain.every((e) => e.baseline === undefined)).toBe(true);
+  }, 300_000);
+});

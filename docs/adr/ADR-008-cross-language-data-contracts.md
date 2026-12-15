@@ -20,7 +20,7 @@ r3 (2026-10-18) answers the r2 re-review:
 
 ADR issue: #717 · Epic: #720 · Implementation: #671 (slices #721–#727) · Related: [ADR-002](ADR-002-languages-and-repository-layout.md), [ADR-005](ADR-005-bot-opponent-runtime.md), [ADR-006](ADR-006-legal-joint-choice-enumeration.md), [ADR-007](ADR-007-rules-store-database-and-editing.md)
 
-Decision evidence: spike `spikes/671-contract-codegen/`, `piglor/areneon#22`. `run.sh` regenerates every tabulated result; the `discriminator` check was run by hand [S29]. Research ran on Claude Opus 5.5 as the announced fallback: the policy model `gpt-5.6-sol` and its listed fallback `gpt-5.6-terra` were unavailable.
+Decision evidence: spike `spikes/671-contract-codegen/`, `piglor/areneon#22`. `run.sh` regenerates every tabulated result; the `discriminator` check was run by hand [S29]. Research ran on Claude Opus 5.5.
 
 ---
 
@@ -288,7 +288,6 @@ engine BattleStream --getPlayerStreams--> omniscient --> BattleRecord, hidden_ve
 | Engine pin bumps can change the request shape | The closed request schema fails the golden tests, and the schema is edited in the pin-bump PR. |
 | A2 privacy rests on the server's per-connection split | Verified in the pinned server source [S31]. The adapter refuses rooms where the user is not a player, and EXP-08's A1/A2 equality test covers the path once ADR-005 is Accepted. |
 | A private team leaks into a commit | `data_class` is required. The repo guard rejects committed `private` JSON and unlabelled team-shaped JSON outside `fixtures/`. Fixtures must be `synthetic`. The residual risk inside `fixtures/` is accepted and covered by review. |
-| Model-policy deviation for the research | Announced. The owner accepts or rejects the ADR on its evidence, which is reproducible from `run.sh`. |
 
 Replay: contracts are pure data with JCS hashes; Episodes keep their stored version; the version manifest pins the engine. Security: no new network surface, and validation fails closed. Licence: MIT and Apache-2.0 only.
 

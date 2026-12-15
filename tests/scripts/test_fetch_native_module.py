@@ -689,6 +689,34 @@ def test_the_run_must_be_a_dispatch_on_main(
     case(tmp_path, SHELL)
 
 
+def test_the_wave_extension_is_moved_beside_the_module(tmp_path: Path) -> None:
+    """An artifact that carries ninjask/loop-py/ leaves it at <dest dir>/loop-py, not inside the module; one without is fine."""
+    repo, env, sha = shell_env(tmp_path, [])
+    art = Path(env["GH_ARTIFACT"]) / the(Path(env["GH_ARTIFACT"])).name
+    loop = art / "ninjask" / "loop-py"
+    (loop / "python").mkdir(parents=True)
+    (loop / "python" / "areneon_loop_py.abi3.so").write_text("so\n")
+    (loop / "build.json").write_text(json.dumps({"monorepo_commit": sha}))
+    write_sums(art)
+    (tmp_path / "runs.json").write_text(json.dumps(runs_for(sha)[1:]))
+    stale = tmp_path / "loop-py"
+    stale.mkdir()
+    (stale / "old").write_text("old\n")
+    r = run_shell(SHELL, repo, env, tmp_path / "ninjask")
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "loop-py" / "python" / "areneon_loop_py.abi3.so").is_file()
+    assert json.loads((tmp_path / "loop-py" / "build.json").read_text())["monorepo_commit"] == sha
+    assert not (tmp_path / "loop-py" / "old").exists()
+    assert not (tmp_path / "ninjask" / "loop-py").exists()
+    (tmp_path / "plain").mkdir()
+    plain_repo, plain_env, plain_sha = shell_env(tmp_path / "plain", [])
+    (tmp_path / "plain" / "runs.json").write_text(json.dumps(runs_for(plain_sha)[1:]))
+    r = run_shell(SHELL, plain_repo, plain_env, tmp_path / "plain" / "ninjask")
+    assert r.returncode == 0, r.stderr
+    assert "carries no wave host extension" in r.stderr
+    assert not (tmp_path / "plain" / "loop-py").exists()
+
+
 def test_shell_arguments_are_checked(tmp_path: Path) -> None:
     for args in (["--nope"], ["main", "--nope"], ["main", "--dest"], []):
         r = subprocess.run(

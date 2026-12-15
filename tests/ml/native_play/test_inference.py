@@ -134,3 +134,148 @@ def test_the_default_collate_is_unchanged_and_the_fixed_one_widens() -> None:
     assert wide.token_mask.shape[1] == 12
     assert wide.cand_mask[0, : query.pending.shape[0]].all()
     assert not wide.cand_mask[0, query.pending.shape[0] :].any()
+
+
+def test_a_forward_returns_only_its_own_rows_and_equals_the_full_padded_replay() -> None:
+    """The live-rows path (copy and read back the queries' rows only) against the full path.
+
+    The sequence shrinks and grows the row count so that stale rows of a larger earlier forward
+    must be reset to the filler: the answers are bit-equal to ``prepare`` and ``replay`` of the
+    whole padded batch, which is what every forward used to be.
+    """
+    inf = inference(rows=4)
+    small = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16]
+    assert len(small) >= 3
+    first, second, third = small[:3]
+    for queries in (
+        [first, second, third],
+        [first],
+        [third, first, second, second],
+        [second, third],
+        [first, second, third, first],
+        [third],
+    ):
+        logits, value, probabilities = inf.forward_rows("battle", 0, queries)
+        n = len(queries)
+        want = inf.replay("battle", 0, inf.prepare("battle", 0, queries))
+        assert logits.shape[0] == value.shape[0] == probabilities.shape[0] == n
+        assert torch.equal(logits, want[0][:n])
+        assert torch.equal(value, want[1][:n])
+        assert torch.equal(probabilities, want[2][:n])
+
+
+def test_a_forward_of_no_query_is_refused() -> None:
+    with pytest.raises(InferenceError, match="at least one query"):
+        inference(rows=2).forward_rows("battle", 0, [])
+
+
+def test_collate_equals_padding_each_query_and_stacking() -> None:
+    """The single allocation per field against the pad-then-stack it replaced, bit for bit."""
+
+    def padded(tensor: torch.Tensor, shape: tuple[int, ...], value: float) -> torch.Tensor:
+        out = torch.full(shape, value, dtype=tensor.dtype)
+        out[tuple(slice(0, n) for n in tensor.shape)] = tensor
+        return out
+
+    queries = [q for q in pool() if q.kind == "battle"][:7]
+    rows, count = 14, max(q.pending.shape[0] for q in queries) + 5
+    batch = collate(queries, rows, count)
+    slots, parts = queries[0].cand_cat.shape[1], queries[0].cand_cat.shape[2]
+    tok = queries[0].cand_tok.shape[2]
+    picks = queries[0].team_tok.shape[1]
+    want = {
+        "mon_cat": ("mon_cat", (rows, queries[0].mon_cat.shape[1]), 0),
+        "mon_num": ("mon_num", (rows, queries[0].mon_num.shape[1]), 0.0),
+        "cand_cat": ("cand_cat", (count, slots, parts), 0),
+        "cand_tok": ("cand_tok", (count, slots, tok), -1),
+        "team_tok": ("team_tok", (count, picks), -1),
+        "pending": ("pending", (count,), 0.0),
+    }
+    for name in ("field_cat", "field_num"):
+        assert torch.equal(getattr(batch, name), torch.stack([getattr(q, name) for q in queries]))
+    assert batch.cand_num is None
+    numbers = [
+        dataclasses.replace(
+            q, cand_num=torch.full((q.pending.shape[0], q.cand_cat.shape[1], 2), 3.0)
+        )
+        for q in queries
+    ]
+    with_numbers = collate(numbers, rows, count).cand_num
+    assert with_numbers is not None
+    wide = (count, queries[0].cand_cat.shape[1], 2)
+    stacked_numbers = torch.stack([padded(q.cand_num, wide, 0.0) for q in numbers])  # type: ignore[arg-type]
+    assert torch.equal(with_numbers, stacked_numbers)
+    for field, (name, shape, fill) in want.items():
+        stacked = torch.stack([padded(getattr(q, name), shape, fill) for q in queries])
+        assert getattr(batch, field).dtype == stacked.dtype
+        assert torch.equal(getattr(batch, field), stacked)
+
+
+def _leaky(inf: BucketedInference) -> None:
+    """A forward whose every row also reads the batch's values: stale rows then change answers."""
+    real = inf._forward
+
+    def leaky(role: str, batch: object) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, value, probabilities = real(role, batch)  # type: ignore[arg-type]
+        return logits + value.sum() * 1e-2, value, probabilities
+
+    inf._forward = leaky  # type: ignore[method-assign]
+
+
+def _carried_sequence(
+    inf: BucketedInference, reference: BucketedInference, queries: list[object]
+) -> list[bool]:
+    """Equality of each consecutive forward (grow, shrink, shrink, grow) with the full replay."""
+    first, second, third = queries[:3]
+    equal = []
+    for batch in (
+        [first],
+        [second, third, first, second],
+        [third, first],
+        [second],
+        [first, third, second],
+    ):
+        got = inf.forward_rows("battle", 0, batch)  # type: ignore[arg-type]
+        n = len(batch)
+        want = reference.replay(
+            "battle",
+            0,
+            reference.prepare("battle", 0, batch),  # type: ignore[arg-type]
+        )
+        equal.append(all(torch.equal(g, w[:n]) for g, w in zip(got, want, strict=True)))
+    return equal
+
+
+def _small_battle_queries() -> list[object]:
+    small = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16]
+    assert len(small) >= 3
+    return list(small[:3])
+
+
+def test_consecutive_forwards_carry_their_live_rows_and_match_a_separate_full_replay() -> None:
+    inf, reference = inference(rows=4), inference(rows=4)
+    _leaky(inf)
+    _leaky(reference)
+    assert all(_carried_sequence(inf, reference, _small_battle_queries()))
+
+
+def test_a_broken_stale_row_reset_is_caught_by_the_same_sequence() -> None:
+    """The negative control: forgetting the stale rows changes a row-coupled forward's answers."""
+    inf, reference = inference(rows=4), inference(rows=4)
+    _leaky(inf)
+    _leaky(reference)
+    real_load = inf._load
+
+    def forgetful(slot: object, host: object, count: int, stale: int) -> None:
+        real_load(slot, host, count, 0)  # type: ignore[arg-type]  # nothing is ever stale
+
+    inf._load = forgetful  # type: ignore[method-assign]
+    assert not all(_carried_sequence(inf, reference, _small_battle_queries()))
+
+
+def test_queries_whose_layout_differs_from_the_static_buffers_are_refused() -> None:
+    inf = inference(rows=2)
+    battle = next(q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16)
+    numbers = torch.zeros(battle.pending.shape[0], battle.cand_cat.shape[1], 2)
+    with pytest.raises(InferenceError, match="layout"):
+        inf.forward_rows("battle", 0, [dataclasses.replace(battle, cand_num=numbers)])

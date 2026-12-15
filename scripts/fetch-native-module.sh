@@ -79,3 +79,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 gh run download "$run" --repo "$repo" --dir "$tmp/dl" >&2
 python3 -I "$here/native_module_artifact.py" install --download "$tmp/dl" --pinned "$pinned" --sha "$sha" --dest "$dest" $mkparent
+# The wave host's Python extension rides in the same artifact as ninjask/loop-py/ (python/areneon_loop_py.abi3.so and build.json, which
+# names the commit of this repository it was built from), covered by the same SHA256SUMS and SOURCE.json checks. It belongs beside the
+# module, at the layout `make native-loop-py` makes (.tmp/loop-py), so it is moved out of the installed module. An artifact without
+# one (built before the extension was added) is fine for campaigns; the window's gate refuses it.
+if [[ -d "$dest/loop-py" ]]; then
+  loop_dest="$(dirname -- "$dest")/loop-py"
+  rm -rf -- "$loop_dest"
+  mv -- "$dest/loop-py" "$loop_dest"
+  echo "installed the wave host's extension at $loop_dest" >&2
+else
+  echo "this artifact carries no wave host extension" >&2
+fi
