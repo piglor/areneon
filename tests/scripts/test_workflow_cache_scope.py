@@ -71,6 +71,15 @@ def own_commit_violations(doc: dict[str, Any]) -> list[str]:
             found.append("checks out a named ref")
     if any(name in str(step.get("run") or "") for step in steps_of(doc) for name in ("inputs.",)):
         found.append("reads an input in a script")
+    jobs = doc.get("jobs") or {}
+    scopes = [step.get("env") or {} for step in steps_of(doc)]
+    scopes += [step.get("with") or {} for step in steps_of(doc)]
+    scopes += [job.get("env") or {} for job in jobs.values()]
+    scopes.append(doc.get("env") or {})
+    if any("inputs." in str(v) for scope in scopes for v in scope.values()):
+        found.append("reads an input in env or with")
+    if inputs:
+        found.append("declares inputs")
     return found
 
 
@@ -182,6 +191,8 @@ def test_own_commit_violations_are_caught() -> None:
                     {"uses": "actions/checkout@0", "with": {"ref": "main"}},
                     {"run": "echo ${{ inputs.ref }}"},
                     {"uses": "actions/cache@0"},
+                    {"run": "true", "env": {"X": "${{ inputs.x }}"}},
+                    {"uses": "actions/foo@0", "with": {"y": "${{ inputs.y }}"}},
                 ]
             }
         },
@@ -191,6 +202,8 @@ def test_own_commit_violations_are_caught() -> None:
         "takes a ref input",
         "checks out a named ref",
         "reads an input in a script",
+        "reads an input in env or with",
+        "declares inputs",
     ]
 
 
