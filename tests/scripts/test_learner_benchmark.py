@@ -1,0 +1,213 @@
+"""The Colab learner benchmark: tiny sizes on CPU, the real learner step, synthetic data."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import torch
+from areneon_ml.learner import trainer
+from areneon_ml.model.batch import collate
+from areneon_ml.model.gamedata import GameData
+
+from scripts import learner_benchmark as lb
+from tests.ml.model.support import FORMAT_DIR
+
+
+def game() -> GameData:
+    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+
+
+def small_set() -> list:  # type: ignore[type-arg]
+    config = lb.benchmark_config("tiny", 16, 1, "cpu")
+    found, per_role = lb.synthetic_set(config, game(), 1)
+    assert set(per_role) == {"preview", "battle"}
+    return found
+
+
+def test_the_set_is_repeated_to_the_asked_size() -> None:
+    config = lb.benchmark_config("tiny", 16, 1, "cpu")
+    one, _ = lb.synthetic_set(config, game(), 1)
+    two, per_role = lb.synthetic_set(config, game(), sum(len(t.steps) for t in one) + 1)
+    assert len(two) == 2 * len(one)
+    assert len({(t.role, t.episode) for t in two}) == len(two)
+    assert sum(per_role.values()) == sum(len(t.steps) for t in two)
+
+
+def test_the_public_config_takes_its_sizes_from_the_committed_record() -> None:
+    config = lb.benchmark_config("public", 1024, 2, "cpu")
+    record = json.loads((lb.ROOT / "config/training/public-gpu16.json").read_text())
+    assert config.model.d_model == record["model"]["d_model"]
+    assert (config.ppo.minibatch_size, config.ppo.epochs) == (1024, 2)
+    with pytest.raises(lb.BenchmarkError, match="public or tiny"):
+        lb.benchmark_config("huge", 16, 1, "cpu")
+
+
+def test_the_requirements_come_from_the_manifests_without_torch() -> None:
+    found = lb.runtime_requirements()
+    assert any(r.startswith("safetensors==") for r in found)
+    assert any(r.startswith("pydantic==") for r in found)
+    assert not any(r.startswith(("torch", "areneon")) for r in found)
+
+
+def test_head_commit_is_a_sha() -> None:
+    assert len(lb.head_commit()) == 40
+
+
+def test_the_resident_gather_equals_the_collate_it_replaces() -> None:
+    steps = small_set()
+    queries = [s.query for t in steps if t.role == "battle" for s in t.steps][:5]
+    resident = lb.ResidentCollate(steps, torch.device("cpu"))
+    got = resident(queries)
+    assert got.size == 5
+    assert resident.bytes > 0
+    want = collate(queries)
+    rows = want.token_mask.shape[1]
+    assert torch.equal(got.mon_cat[:, :rows], want.mon_cat)
+    assert torch.equal(got.token_mask[:, :rows], want.token_mask)
+    assert not got.token_mask[:, rows:].any()
+
+
+def test_the_resident_gather_refuses_strangers_and_mixed_kinds() -> None:
+    steps = small_set()
+    resident = lb.ResidentCollate(steps, torch.device("cpu"))
+    with pytest.raises(lb.BenchmarkError, match="not in the resident set"):
+        resident([steps[0].steps[0].query.__class__.__new__(type(steps[0].steps[0].query))])
+    preview = next(t.steps[0].query for t in steps if t.role == "preview")
+    battle = next(t.steps[0].query for t in steps if t.role == "battle")
+    with pytest.raises(lb.BenchmarkError, match="one kind"):
+        resident([preview, battle])
+
+
+def test_the_placement_patches_collate_and_restores_it() -> None:
+    steps = small_set()
+    original = vars(trainer)["collate"]
+    with lb.placement("host", steps, torch.device("cpu")) as host_bytes:
+        assert host_bytes is None
+        assert vars(trainer)["collate"] is original
+    with lb.placement("resident", steps, torch.device("cpu")) as kept:
+        assert kept
+        assert vars(trainer)["collate"] is not original
+    assert vars(trainer)["collate"] is original
+    with (
+        pytest.raises(lb.BenchmarkError, match="placement"),
+        lb.placement("moon", steps, torch.device("cpu")),
+    ):
+        pass
+
+
+def test_the_sampler_collects_and_stops_on_a_failing_meter() -> None:
+    calls = iter([10, 20])
+
+    def read() -> int:
+        return next(calls)
+
+    with lb.UtilisationSampler(read, interval=0.001) as sampler:
+        while len(sampler.readings) < 2:
+            pass
+    assert sampler.readings[:2] == [10, 20]
+    assert lb.thin(list(range(1000)), 10) == [i * 100 for i in range(10)]
+    assert lb.thin([1, 2], 10) == [1, 2]
+
+
+def test_no_meter_off_cuda() -> None:
+    assert lb.cuda_meter(torch.device("cpu")) is None
+
+
+def test_a_cuda_meter_is_none_when_nvml_is_unusable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_device: object) -> int:
+        raise RuntimeError("no pynvml")
+
+    monkeypatch.setattr(torch.cuda, "utilization", refuse)
+    assert lb.cuda_meter(torch.device("cuda")) is None
+    monkeypatch.setattr(torch.cuda, "utilization", lambda _device: 42)
+    meter = lb.cuda_meter(torch.device("cuda"))
+    assert meter is not None
+    assert meter() == 42
+
+
+def test_the_timing_is_the_median_of_synchronised_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    log: list[str] = []
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda _d: log.append("sync"))
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats", lambda _d: log.append("reset"))
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda _d: 77)
+    ticks = iter([0.0, 1.0, 1.0, 4.0, 4.0, 6.0])
+    report = trainer.TrainReport({"battle": trainer.RoleReport(10, 5, 0.0, 0.0, 0.0, 0.0, 0.0)})
+    found = lb.time_iterations(
+        lambda: report, torch.device("cuda"), 3, 1, clock=lambda: next(ticks), meter=lambda: 50
+    )
+    assert found["iteration_seconds"] == [1.0, 3.0, 2.0]
+    assert found["median_seconds"] == 2.0
+    assert found["samples_per_second"] == 5.0
+    assert found["steps_per_second"] == 2.5
+    assert found["peak_memory_bytes"] == 77
+    assert log[0] == "sync"
+    assert log.count("sync") == 1 + 6
+    with pytest.raises(lb.BenchmarkError, match="iterations"):
+        lb.time_iterations(lambda: report, torch.device("cpu"), 0, 0)
+
+
+def test_an_out_of_memory_is_a_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_a: object, **_k: object) -> None:
+        raise torch.cuda.OutOfMemoryError("full")
+
+    monkeypatch.setattr(lb, "time_iterations", boom)
+    entry = lb.measure(
+        model="tiny", minibatch=16, placement_name="host", epochs=1, device_name="cpu",
+        steps=small_set(), game=game(), iterations=1, warmup=0,
+    )  # fmt: skip
+    assert entry["status"] == "out_of_memory"
+
+
+def test_the_sweep_runs_the_real_learner_on_cpu_and_the_budget_skips(tmp_path: Path) -> None:
+    seen: list[dict[str, object]] = []
+    clock_values = iter(range(0, 10_000, 100))
+    record = lb.run_sweep(
+        commit="c" * 40, device_name="cpu", model="tiny", minibatches=(16, 64),
+        decisions=1, epochs=1, iterations=2, warmup=1, budget_seconds=150.0,
+        clock=lambda: float(next(clock_values)), progress=seen.append,
+    )  # fmt: skip
+    statuses = [(r["minibatch_size"], r["placement"], r["status"]) for r in record["results"]]
+    assert statuses[0] == (16, "host", "ok")
+    assert all(s[2] == "skipped_time_budget" for s in statuses[1:])
+    assert len(seen) == 4
+    first = record["results"][0]
+    assert first["optimiser_steps_per_iteration"] > 0
+    assert record["environment"]["commit"] == "c" * 40
+    assert record["environment"]["gpu_name"] is None
+    assert "not measured" in record["amp"]
+    json.dumps(record)
+
+
+def test_the_resident_placement_trains_to_the_same_losses_as_host() -> None:
+    reports = {}
+    for name in lb.PLACEMENTS:
+        record = lb.run_sweep(
+            commit="d" * 40, device_name="cpu", model="tiny", minibatches=(16,),
+            placements=(name,), decisions=1, epochs=1, iterations=1, warmup=0,
+        )  # fmt: skip
+        entry = record["results"][0]
+        assert entry["status"] == "ok"
+        reports[name] = entry["decisions_per_iteration"], entry["optimiser_steps_per_iteration"]
+    assert reports["host"] == reports["resident"]
+
+
+def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:
+    out = tmp_path / "r.json"
+    code = lb.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--minibatches", "16",
+         "--decisions", "1", "--epochs", "1", "--iterations", "1", "--warmup", "0"]
+    )  # fmt: skip
+    assert code == 0
+    assert json.loads(out.read_text())["results"][0]["status"] == "ok"
+
+
+def test_the_environment_names_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Props:
+        name = "A GPU"
+        total_memory = 1234
+
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _d: Props())
+    facts = lb.environment(torch.device("cuda"), "e" * 40)
+    assert (facts["gpu_name"], facts["gpu_memory_bytes"]) == ("A GPU", 1234)
