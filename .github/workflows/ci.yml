@@ -601,7 +601,7 @@ jobs:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
           set -euo pipefail
-          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
+          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
