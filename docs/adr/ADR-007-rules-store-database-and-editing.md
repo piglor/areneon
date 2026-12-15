@@ -4,7 +4,7 @@
 
 ADR issue: #702 · Epic: #703 (slices #701, #704, #705) · Related: [ADR-002](ADR-002-languages-and-repository-layout.md), [ADR-003](ADR-003-pinned-showdown-reference-simulator.md) · Implementation: #701 (blocked by #702)
 
-Research and both independent reviews ran on Opus sub-agents. The policy models (`gpt-5.6-sol` / `gpt-5.6-terra` for research, `gpt-5.3-codex-spark` / `gpt-5.4-mini` for review) are unavailable in this runtime.
+Research and both independent reviews ran on Opus sub-agents.
 
 **Revisions:** r1 (2026-10-18) first proposal. r2 (2026-10-18) addresses the Standards and Spec reviews on #702: byte-exact snapshot identity, a behavioural per-format hash in the manifest, an honest tamper-evidence claim, attested import, reviewed channel activation, self-contained replay, the owner deviation stated explicitly. r3 (2026-10-18) addresses the r2 re-review: channel changes publish as their own attested artifact, rollback is bounded by the engine pin, `reason` text leaves the replay hash, migration role and token named. r4 (2026-10-18) lets the channel check accept the PR's own build (so a pin bump can activate in one PR), names the historical builder, orders channel changes by `seq`, requires up-to-date branches on `main` and re-checks the channel on `main` before publishing; adds Convex to the alternatives.
 
