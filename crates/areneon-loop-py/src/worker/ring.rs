@@ -263,6 +263,8 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         let size = usize::try_from(section.probs_offset - section.meta_offset)
             .map_err(|_| PortError("a section is too large".to_owned()))?;
         let mut buf = vec![0_u8; size];
+        let meta_size = usize::try_from(ROW_META_SIZE)
+            .map_err(|_| PortError("a row table entry is too large".to_owned()))?;
         for (r, row) in rows.iter().enumerate() {
             let place = row
                 .row
@@ -273,7 +275,7 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
             {
                 return refuse("a row does not fit its ring section");
             }
-            let meta = r * ROW_META_SIZE as usize;
+            let meta = r * meta_size;
             let words = [
                 u32::try_from(row.candidates).unwrap_or(u32::MAX),
                 u32::try_from(place.mon_rows).unwrap_or(u32::MAX),
@@ -284,7 +286,8 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
                 put(&mut buf, meta + 4 * i, &w.to_le_bytes())?;
             }
             for (t, view) in views.iter().enumerate() {
-                let es = dtype_bytes(t) as usize;
+                let es = usize::try_from(dtype_bytes(t))
+                    .map_err(|_| PortError("a tensor element is too large".to_owned()))?;
                 let stride = view.stride;
                 let (src, dst, count) = if TENSOR_PER_CANDIDATE[t] {
                     (
