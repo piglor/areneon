@@ -105,7 +105,7 @@ Outside the root workspace like the adapter (it needs `make ninjask`). `core` is
 format export, the pool of packed teams, the plan, slots, threads, the generation's configuration) builds a `Host` over a
 `PortEngine` (the Ninjask adapter that keeps a construction failure and answers it on every call), with the null observation,
 or with a `RowEncoder` when the setup carries an `EncoderSetup` (MC-2: see L3c below). `python` (feature `python`) is the thin binding of `Host::EXPORTS` and nothing else:
-`Host(dex_path, teams, plan, slots, threads, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
+`Host(dex_path, teams, plan, slots, threads, max_turns, policy_id, record="null", argmax=True, truncation_min_ppm=None, buckets=None, encoder=None)`,
 `advance`, `wait` (releases the GIL), `rows` (tuples of role word, bucket, slot, seat, `request_seq`, candidate count,
 offset and the row's place `(ordinal, mon_rows, n_own, preview)` or `None` without an encoder; no candidate text), `answers` and `buffer` (an address and a length or capacity in float32 values: the pinned answer
 buffer, one address for the host's life, which Python registers once and fills in place; each buffer starts on a 4096-byte page boundary and is padded to whole pages, so `cudaHostRegister` never sees a shared page, and a buffer is at least one page even for an empty half-wave), `apply`, `take_records` (JCS JSON
@@ -332,6 +332,9 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
   is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
 - `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
 - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
+- `max_turns` (optional): the turn at which the engine stops a game, the run config's `generation.max_turns`; the request builder always sends it, so the
+  config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; no Rust constant holds it). A request without the field is byte for byte
+  a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. The engine stops a battle once its turn counter reaches the limit and writes no result line, so a game the limit stops has no `|tie` in its channels (the Showdown runner's cap writes one); the adapter never types protocol lines (`tests/producer_rule.rs`), so ending such a game as the runner does needs the fork to write the tie itself. The Rust game worker (`crates/areneon-loop-py/src/worker/request.rs`) reads the field the same way as `wave_host.py` (same rule wording, `DEFAULT_MAX_TURNS` 100 when absent) and sets `Setup.max_turns` from it.
 - `threads`: the Rust pool's threads (see below).
 
 Player perspective only: the request is what the host plays, the two seats' teams as the engine's input. It holds no observation, log, verdict or battle seed
@@ -345,17 +348,10 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
-`--native-workers N` (1 to 999, only with `--native-wave`; ADR-034, #1683) plays each attempt through the per-GPU inference service and N Rust game workers
-(`areneon-wave-worker`) instead of one Python wave host process (`native-wave-ring.ts`; the default stays the in-process host). `ARENEON_WAVE_SERVICE_COMMAND`
-(a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`) names the service; the driver adds
-`--run-id`, `--workers`, `--environment-dir` and `--stdio-base 3`, deals the request's entries round-robin to the workers (`splitWaveRequest`), speaks `wave-request/1`
-to each worker over the pipes the service passes on, merges the `done` lines, and hands on the records only after every worker and the service ended cleanly (a failed
-attempt yields no record). It is an operational flag, not a run-config field: when R-inv holds (the service
-checks it at start, across workers too, and otherwise serves each section alone) a game's answer does not depend on which worker plays it or which rows share its replay,
-so the records are those of the in-process host and no hash or identity depends on the flag. That identity is tested for argmax sampling with one row per replay
-(row-invariant by construction) on an untrained CPU pair, not for every batch shape or sampling mode; a configuration where R-inv fails is not covered by the claim.
-Concurrent workers write one shared `inference-env.json` through a temporary file and an atomic link (`write_environment`), each holding the file to its own document. `native-wave-ring-real.test.ts` (CI, the `ninjask` job) requires byte-equal record lines from the
-in-process host and from the service with one and with three workers. Limit: one service lives for one attempt (a service across attempts needs a weight reload step).
+`--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
+instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
+names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
+Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt.
 
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
 

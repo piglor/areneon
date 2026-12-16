@@ -16,6 +16,10 @@ pub const SEAT_RANDOM_LEGAL: u8 = 2;
 pub const SEAT_DAMAGE_AWARE: u8 = 3;
 const MAX_TEMPERATURE_PPM: u64 = 1_000_000;
 const MAX_TRUNCATION_PPM: u64 = 999_999;
+/// What a request without `max_turns` plays: the limit of requests written before the field
+/// (`WAVE_DEFAULT_MAX_TURNS` in `packages/team-dataset/src/native-wave-request.ts`, `DEFAULT_MAX_TURNS` in
+/// `ml/areneon_ml/native_play/wave_host.py`).
+pub const DEFAULT_MAX_TURNS: u32 = 100;
 
 /// The request is not a `wave-request/1` this worker serves; the message states the rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +70,7 @@ pub struct WaveRequest {
     pub threads: usize,
     pub sampling: Sampling,
     pub inference_env_path: String,
+    pub max_turns: u32,
     pub teams: Vec<Team>,
     pub entries: Vec<Entry>,
 }
@@ -211,22 +216,26 @@ pub fn parse_request(line: &str) -> Result<WaveRequest, RequestError> {
             "the request_format of a wave request is {REQUEST_FORMAT}"
         )));
     }
-    let found = closed(
-        "a wave request",
-        &value,
-        &[
-            "request_format",
-            "generation",
-            "attempt",
-            "ledger_hash",
-            "policy_id",
-            "threads",
-            "sampling",
-            "inference_env_path",
-            "teams",
-            "entries",
-        ],
-    )?;
+    let mut keys = vec![
+        "request_format",
+        "generation",
+        "attempt",
+        "ledger_hash",
+        "policy_id",
+        "threads",
+        "sampling",
+        "inference_env_path",
+        "teams",
+        "entries",
+    ];
+    // optional: absent, the request is what it was before the field
+    if value
+        .as_object()
+        .is_some_and(|o| o.contains_key("max_turns"))
+    {
+        keys.push("max_turns");
+    }
+    let found = closed("a wave request", &value, &keys)?;
     let (Some(generation), Some(attempt)) = (
         count(field(found, "generation")),
         count(field(found, "attempt")).and_then(|n| u32::try_from(n).ok()),
@@ -245,6 +254,15 @@ pub fn parse_request(line: &str) -> Result<WaveRequest, RequestError> {
         .and_then(|n| usize::try_from(n).ok())
     else {
         return refuse("the threads are a whole number of at least 1");
+    };
+    let max_turns = match found.get("max_turns") {
+        None => Some(DEFAULT_MAX_TURNS),
+        Some(raw) => count(raw)
+            .filter(|n| *n >= 1)
+            .and_then(|n| u32::try_from(n).ok()),
+    };
+    let Some(max_turns) = max_turns else {
+        return refuse("the max_turns are a 32-bit whole number of at least 1");
     };
     let (Value::Array(raw_teams), Value::Array(raw_entries)) =
         (field(found, "teams"), field(found, "entries"))
@@ -281,6 +299,7 @@ pub fn parse_request(line: &str) -> Result<WaveRequest, RequestError> {
         threads,
         sampling: sampling(field(found, "sampling"))?,
         inference_env_path: env_path.to_owned(),
+        max_turns,
         teams,
         entries,
     })
@@ -336,6 +355,34 @@ mod tests {
         assert_eq!(parsed.entries[0].baseline_seed, 7);
         assert!(parsed.sampling.argmax);
         assert_eq!(parsed.threads, 2);
+    }
+
+    #[test]
+    fn max_turns_is_optional_and_checked() {
+        let parsed = parse_request(&request().to_string()).unwrap();
+        assert_eq!(parsed.max_turns, DEFAULT_MAX_TURNS);
+        assert_eq!(DEFAULT_MAX_TURNS, 100);
+        let mut r = request();
+        r["max_turns"] = json!(40);
+        assert_eq!(parse_request(&r.to_string()).unwrap().max_turns, 40);
+        r["max_turns"] = json!(4_294_967_295_u64);
+        assert_eq!(parse_request(&r.to_string()).unwrap().max_turns, u32::MAX);
+        for bad in [
+            json!(0),
+            json!(4_294_967_296_u64),
+            json!(-1),
+            json!(1.5),
+            json!("40"),
+            json!(null),
+        ] {
+            let mut r = request();
+            r["max_turns"] = bad;
+            assert!(rule(&r).contains("max_turns are a 32-bit whole number"));
+        }
+        let mut r = request();
+        r["max_turns"] = json!(40);
+        r["extra"] = json!(1);
+        assert!(rule(&r).contains("exactly the fields"));
     }
 
     #[test]

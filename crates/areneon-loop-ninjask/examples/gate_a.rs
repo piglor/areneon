@@ -193,7 +193,7 @@ fn the_loop(
             &cfg,
             &plan,
             slots,
-            |n| IndexedEngine::new(dex.clone(), teams.clone(), n).unwrap(),
+            |n| IndexedEngine::new(dex.clone(), teams.clone(), n, 100).unwrap(),
             &mut NullPolicy,
         )
     } else if indexed {
@@ -202,7 +202,7 @@ fn the_loop(
             &cfg,
             &plan,
             slots,
-            |n| IndexedEngine::new(dex.clone(), teams.clone(), n).unwrap(),
+            |n| IndexedEngine::new(dex.clone(), teams.clone(), n, 100).unwrap(),
             &mut NullPolicy,
         )
     } else {
@@ -211,7 +211,7 @@ fn the_loop(
             &cfg,
             &plan,
             slots,
-            |n| NinjaskEngine::new(dex.clone(), teams.clone(), n, false).unwrap(),
+            |n| NinjaskEngine::new(dex.clone(), teams.clone(), n, false, 100).unwrap(),
             &mut NullPolicy,
         )
     }

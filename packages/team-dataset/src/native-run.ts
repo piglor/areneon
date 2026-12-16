@@ -44,9 +44,6 @@ const need = (name: string): string => {
   return value;
 };
 
-/** The turn after which the wave host's engine port stops a game as a tie (`MAX_TURNS` of `areneon-loop-ninjask`): the shadow replays under the config's `max_turns`, so the two must be the same number until the request carries it. */
-export const WAVE_HOST_MAX_TURNS = 100;
-
 const commandList = (name: string, what: string): string[] => {
   const text = process.env[name];
   if (text === undefined || text === "") throw new NativeRunError(`${name} names the ${what} and is not set`);
@@ -62,15 +59,15 @@ const commandList = (name: string, what: string): string[] => {
 
 /**
  * The wave host of the composition root. By default the in-process host: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments (one Python process plays the wave).
- * With `workers` (`--native-workers`, ADR-034) the service-and-workers host instead: `ARENEON_WAVE_SERVICE_COMMAND` is the JSON list of the per-GPU inference service's program and its fixed
+ * With `workers` (`--native-workers`) the service-and-workers host instead: `ARENEON_WAVE_SERVICE_COMMAND` is the JSON list of the per-GPU inference service's program and its fixed
  * arguments (the networks, the format export, `--worker-bin`), and the host starts that service with `workers` Rust game workers per attempt. The two hosts answer the same request with the same records.
- * `max_turns` is the run config's: the host cannot play another limit.
+ * The run config's `max_turns` reaches the host in each wave request.
  */
-export function defaultWaveHost(max_turns: number, workers?: number): WaveHost {
+export function defaultWaveHost(workers?: number): WaveHost {
   const list = commandList(workers === undefined ? "ARENEON_WAVE_HOST_COMMAND" : "ARENEON_WAVE_SERVICE_COMMAND", workers === undefined ? "wave host program" : "inference service program");
-  if (max_turns !== WAVE_HOST_MAX_TURNS) throw new NativeRunError(`the wave host's engine stops a game at turn ${WAVE_HOST_MAX_TURNS}: generation.max_turns is ${WAVE_HOST_MAX_TURNS} for native-wave runs`);
   return workers === undefined ? processWaveHost({ command: list[0] as string, args: list.slice(1) }) : ringWaveHost({ command: list[0] as string, args: list.slice(1), workers });
 }
+
 
 /** The seats the audit checks: the run's own policy seats (an Episode's `behaviour_policy_id` is the run's policy id or its routed one), the decisions it trains on. */
 export const auditedSeat = (policy_id: string, routed_policy_id?: string): ((side: string) => boolean) => (side) => side === policy_id || (routed_policy_id !== undefined && side === routed_policy_id);
@@ -202,7 +199,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost(config.generation.max_turns, wave?.workers) : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost(wave?.workers) : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined

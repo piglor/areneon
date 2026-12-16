@@ -81,7 +81,8 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
       team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
-      // The engine port stops a native game at turn 100 (`MAX_TURNS` of areneon-loop-ninjask), and the shadow replays it under the config's max_turns: the config says 100, as the production configs do.
+      // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number. It stays 100, as the production configs do:
+      // a game the engine's limit stops ends without the runner's `|tie` (docs/architecture/native-loop.md), so a limit these games reach would diverge from the shadow.
       generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
     };
     configPath = join(dir, "config.json");

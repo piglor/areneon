@@ -879,6 +879,8 @@ pub struct SeatRows {
     player: String,
     fed: usize,
     last: Option<String>,
+    /// The line number of `last`.
+    last_at: Option<usize>,
 }
 
 impl SeatRows {
@@ -900,6 +902,7 @@ impl SeatRows {
             player: player.to_owned(),
             fed: 0,
             last: None,
+            last_at: None,
         })
     }
 
@@ -920,21 +923,43 @@ impl SeatRows {
     /// # Errors
     /// The channel shrank, the validator refused a line, or the reducer did.
     pub fn sync(&mut self, lines: &[String]) -> Result<(), EncodeError> {
-        if lines.len() < self.fed {
+        self.sync_tail(0, lines)
+    }
+
+    /// [`SeatRows::sync`] for the lines of the channel from line `start` on (`tail`): the lines already fed are skipped,
+    /// so a caller that asks the engine for `fed()` onward reads each line once. The result is the one `sync` gives
+    /// the whole channel.
+    ///
+    /// # Errors
+    /// The tail starts after the lines taken (a gap), the channel shrank, the validator refused a line, or the reducer
+    /// did.
+    pub fn sync_tail(&mut self, start: usize, tail: &[String]) -> Result<(), EncodeError> {
+        if start > self.fed {
+            return Err(EncodeError::Reader("the channel skips lines".into()));
+        }
+        if start + tail.len() < self.fed {
             return Err(EncodeError::Reader(
                 "the channel is shorter than it was".into(),
             ));
         }
-        for (at, line) in lines.iter().enumerate().skip(self.fed) {
+        for (at, line) in tail.iter().enumerate().skip(self.fed - start) {
+            let at = start + at;
             self.channel.push(line).map_err(EncodeError::Channel)?;
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| EncodeError::Reader(record.jcs))?;
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
+                self.last_at = Some(at);
             }
             self.fed = at + 1;
         }
         Ok(())
+    }
+
+    /// Whether the last line taken is a request: the channel of a parked seat ends in its request.
+    #[must_use]
+    pub fn ends_in_request(&self) -> bool {
+        self.fed > 0 && self.last_at == Some(self.fed - 1)
     }
 
     /// The number of lines taken.

@@ -44,6 +44,9 @@ describe("splitWaveRequest", () => {
     expect(shares.map((share) => share.threads)).toEqual([3, 3]);
     for (const share of shares) expect(share.teams.map((t) => t.index)).toEqual([...new Set(share.entries.flatMap((e) => [e.teams.p1, e.teams.p2]))].sort((a, b) => a - b));
     expect(shares[0]?.attempt).toBe(1);
+    const limited = splitWaveRequest({ ...request(4), max_turns: 60 }, 2);
+    expect(limited.map((share) => share.max_turns)).toEqual([60, 60]);
+    expect(shares.map((share) => share.max_turns)).toEqual([undefined, undefined]);
     expect(splitWaveRequest(request(3, 1), 3).map((share) => share.threads)).toEqual([1, 1, 1]);
   });
 

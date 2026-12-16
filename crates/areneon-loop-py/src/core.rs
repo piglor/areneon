@@ -14,7 +14,7 @@ use areneon_loop::damage_seat::{
 };
 use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
 use areneon_loop::engine::{
-    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start,
+    Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
 use areneon_loop::host::{Host, HostError, RowInfo};
 use areneon_loop::native_port::NativeProbe;
@@ -43,13 +43,20 @@ pub struct PortEngine {
 impl PortEngine {
     /// `slots` empty slots over the shared pool of packed teams. `channels` keeps each seat's stream.
     #[must_use]
-    pub fn new(dex: &Arc<Dex>, pool: &Arc<Vec<String>>, slots: usize, channels: bool) -> Self {
+    pub fn new(
+        dex: &Arc<Dex>,
+        pool: &Arc<Vec<String>>,
+        slots: usize,
+        channels: bool,
+        max_turns: u32,
+    ) -> Self {
         Self {
             inner: areneon_loop_ninjask::NinjaskEngine::new(
                 dex.clone(),
                 pool.clone(),
                 slots,
                 channels,
+                max_turns,
             ),
         }
     }
@@ -84,6 +91,15 @@ impl Engine for PortEngine {
 
     fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
         self.live()?.channel(slot, seat)
+    }
+
+    fn channel_from(
+        &mut self,
+        slot: Slot,
+        seat: Player,
+        start: usize,
+    ) -> Result<Tail, EngineError> {
+        self.live()?.channel_from(slot, seat, start)
     }
 }
 
@@ -223,6 +239,8 @@ pub struct Setup {
     pub plan: Vec<PlanRow>,
     pub slots: usize,
     pub threads: usize,
+    /// The turn after which a game is stopped as a tie: the run config's `max_turns`.
+    pub max_turns: u32,
     pub policy_id: String,
     /// `null`, `closed` or `open`: the last two record the seats' channels, validated.
     pub record: String,
@@ -699,8 +717,9 @@ impl Setup {
         });
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
+        let max_turns = self.max_turns;
         Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            wrap(PortEngine::new(&dex, &teams, n, channels))
+            wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
         })?)
     }
 }
@@ -904,6 +923,7 @@ mod tests {
             plan: vec![row([0, 0], [0, 0])],
             slots: 2,
             threads: 1,
+            max_turns: 100,
             policy_id: "policy:test".to_owned(),
             record: "null".to_owned(),
             argmax: true,
