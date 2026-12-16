@@ -10,8 +10,23 @@ the replay plan itself is a pure function of the published sections (ring order,
 order), never of timing.
 
 Weights are replaced by ``reload``: a copy into the parameters the captured graphs read in place,
-no re-capture. R-inv is a property of the environment and the graph configuration, not of the
-weights' values, and runs once at start (``ensure_environment``, with the R-inv result cache).
+no re-capture. R-inv is a property of the device, drivers, shapes and kernel configuration, not of
+the weights' values: it runs in full at start (``ensure_environment``, with the R-inv result cache)
+and again only if the environment fingerprint or the graph configuration changes, which a reload
+cannot do. Instead every reload is followed by ``reload_gate`` before any half-wave is served: a
+probe of every (role, bucket) graph on rows the service served in the previous generation (the
+row's own answer alone in row 0 equals its answer at other rows, and is finite), the sampled
+cross-worker check the first time a checkpoint pair is served, and the full R-inv with the full
+cross-worker check on the first reload after start and on every 25th reload, or at once when the
+probe fails. A failing full R-inv raises (the run stops); a failing cross-worker check falls back
+to ``per_worker`` batching as at start.
+
+After a gate, ``inference-env.json`` keeps its fields and its fingerprint; its R-inv entry's
+``report_sha256`` becomes the SHA-256 of the JCS document ``{"prev": <report_sha256 of the start
+report>, "gate": <the gate's report>}``, where the gate's report holds the generation, the kind of
+gate that ran, the checkpoint ids and weight digests served, and the answer digests of the probe
+(and the full R-inv report's own hash when it ran). It is the same for the same inputs and
+differs for every generation; timings are reported as evidence only, never hashed.
 
 Spawn contract (the Rust worker, ``areneon-wave-worker``): ``spawn_workers`` starts worker ``i``
 with ``--policy ring --ring-name <n> --ring-req-fd <fd> --ring-done-fd <fd> --service-pid <pid>
@@ -24,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import random
@@ -37,16 +53,17 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.model.encoder import EncodedQuery, Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play import setup
+from areneon_ml.native_play import rinv, setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
-from areneon_ml.native_play.host import NO_REPORT, NativeDriver
+from areneon_ml.native_play.host import NO_REPORT, NativeDriver, RinvFailed
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
@@ -58,6 +75,7 @@ STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
+RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
 
 
 class ServiceError(RuntimeError):
@@ -69,6 +87,43 @@ class _Pending:
     ring: int
     section: int
     queries: list[EncodedQuery]
+
+
+@dataclass(frozen=True)
+class _Started:
+    """What ``ensure_environment`` left for the reload gate: the arguments and ports of the
+    start, where ``inference-env.json`` is, what it holds and its start report's hash."""
+
+    args: argparse.Namespace
+    ports: Any
+    directory: Path
+    document: dict[str, Any]
+    report_sha256: str
+
+
+@dataclass(frozen=True)
+class _Reloaded:
+    """The reload the next gate checks: its number, checkpoint ids and weights' digests."""
+
+    number: int
+    ids: tuple[str, str]
+    digests: dict[str, str]
+
+
+def _generation_seed(seed: int, generation: int) -> int:
+    """The gate's PRNG seed: a pure function of the run's seed and the generation index."""
+    return int.from_bytes(hashlib.sha256(f"{seed}:{generation}".encode()).digest()[:8], "big")
+
+
+def _replace_environment(directory: Path, document: Mapping[str, Any]) -> None:
+    """Replace ``inference-env.json`` in ``directory`` with ``document`` in one step, so a reader
+    sees the old file or the new one, never part of either."""
+    scratch = directory / f".{fp.FINGERPRINT_FILE}.{os.getpid()}.tmp"
+    try:
+        scratch.write_bytes(jcs(dict(document)) + b"\n")
+        os.replace(scratch, directory / fp.FINGERPRINT_FILE)
+    finally:
+        scratch.unlink(missing_ok=True)
 
 
 def _same_config(a: Mapping[str, PolicyNetwork], b: Mapping[str, PolicyNetwork]) -> bool:
@@ -154,6 +209,15 @@ class InferenceService:
             raise
         self.sources = [ring.query_source(self.layout) for ring in self.rings]
         self.replays_served = 0
+        self.reloads = 0  # reloads by checkpoint id since start
+        self._reservoirs: dict[
+            tuple[str, int], cache.Reservoir
+        ] = {}  # rows served, this generation
+        self._previous: dict[tuple[str, int], cache.Reservoir] = {}  # ... and in the one before
+        self._started: _Started | None = None
+        self._reloaded: _Reloaded | None = None  # a reload that has not been gated yet
+        self._pairs_checked: set[tuple[str, str]] = set()  # pairs whose cross-worker check ran
+        self._full_gate_done = False
 
     # -- environment --------------------------------------------------------------------------
 
@@ -178,6 +242,7 @@ class InferenceService:
             fp.service_entry(len(self.rings), self.gpus, self.host_register, self.batching),
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
+        self._started = _Started(args, ports, scratch, document, found["r_inv"]["report_sha256"])
         return document
 
     def _cross_worker_gate(
@@ -290,6 +355,8 @@ class InferenceService:
                     raise ServiceError("a reload tensor's dtype or shape is not the captured one")
                 if source.device.type not in ("cpu", target.device.type):
                     raise ServiceError("a reload tensor is not on the CPU or the served device")
+                if source.is_floating_point() and not bool(torch.isfinite(source).all()):
+                    raise ServiceError("a reload tensor holds a value that is not finite")
             staged.append((served, want))
         stream = self.inference.stream
         if stream is not None:  # pragma: no cover (CUDA)
@@ -319,7 +386,136 @@ class InferenceService:
         served = {role: cache.weights_digest(self.inference._networks[role]) for role in fresh}
         if served != expected:
             raise ServiceError("the served weights' digest is not the checkpoint's")
+        self.reloads += 1
+        self._reloaded = _Reloaded(self.reloads, (preview, battle), dict(served))
         return served
+
+    def reload_gate(
+        self, generation: int, evidence: Callable[[dict[str, Any]], None] | None = None
+    ) -> dict[str, Any]:
+        """The gate every reload passes before any half-wave is served; returns the gate's report.
+
+        Row invariance belongs to the environment, so a reload does not repeat R-inv; this checks
+        that it still holds, on the weights now served. Always, first: the self-referential probe
+        (``startup_cache.gate_probe``) on every (role, bucket) graph, on rows served in the
+        previous generation (the filler, and the start-up probe's queries where nothing was served),
+        seeded from the generation. The full R-inv and the full cross-worker check then run on the
+        first reload after start and on every ``RELOAD_FULL_EVERY``-th reload, and at once when the
+        probe fails; a failing full R-inv raises ``RinvFailed`` (the run stops). The first reload of
+        each distinct checkpoint pair also runs the sampled cross-worker check
+        (``CROSS_PROBE_CHECKS`` placements, the full one when the sample fails); a failing full
+        cross-worker check turns ``mix_workers`` off, as at start. On a pass
+        ``inference-env.json`` is rewritten: same fields and fingerprint, ``r_inv.report_sha256``
+        chained to the start report (see the module docstring), ``batching`` as now. Each outcome
+        goes to ``evidence`` as a ``reload_gate`` event with its kind and timing; the timing is
+        never part of the hashed report.
+        """
+        started, reloaded = self._started, self._reloaded
+        if started is None or reloaded is None:
+            raise ServiceError("a reload gate follows ensure_environment and a reload by id")
+        args, ports = started.args, started.ports
+        say = evidence or (lambda _event: None)
+        began = time.perf_counter()
+        probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
+        fallback = probe_of(args, self.networks, self.game)
+        plan = cache.gate_plan(
+            self.inference, self._take_reservoirs(), fallback, sorted(self.networks)
+        )
+        probe = cache.gate_probe(self.inference, plan, _generation_seed(args.seed, generation))
+        scheduled = not self._full_gate_done or reloaded.number % RELOAD_FULL_EVERY == 0
+        full = scheduled or probe is None
+        report: dict[str, Any] = {
+            "generation": generation,
+            "gate": "full" if full else "probe",
+            "checkpoints": {"preview": reloaded.ids[0], "battle": reloaded.ids[1]},
+            "weights": dict(reloaded.digests),
+            "probe": probe or {},
+            "probe_passed": probe is not None,
+        }
+        event: dict[str, Any] = {
+            "kind": "reload_gate",
+            "generation": generation,
+            "gate": report["gate"],
+        }
+
+        def finish(passed: bool) -> None:
+            event["passed"] = passed
+            event["seconds"] = round(time.perf_counter() - began, 3)
+            event["pid"] = os.getpid()
+            say(event)
+            if args.rinv_cache:
+                cache.RinvCache(Path(args.rinv_cache)).record(event)
+
+        queries = len(probe or {})
+        if full:
+            result = rinv.run_rinv(
+                self.inference,
+                ports.pool_of(args, self.networks, self.game),
+                args.rinv_checks,
+                args.seed,
+            )
+            report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
+            queries = result.queries
+            if not result.passed:
+                finish(False)
+                raise RinvFailed("the row-invariance check did not pass after a reload")
+            self._full_gate_done = True
+        report["cross_checks"] = self._reload_cross(
+            reloaded, full, fallback, plan, args, generation
+        )
+        report["batching"] = "mixed" if self.mix_workers else "per_worker"
+        chained = sha256_hex(jcs({"prev": started.report_sha256, "gate": report}))
+        document = dict(started.document)
+        document["r_inv"] = fp.r_inv_entry(True, max(queries, 1), chained)
+        document["batching"] = report["batching"]
+        _replace_environment(started.directory, document)
+        self._reloaded = None
+        event["report_sha256"] = chained
+        finish(True)
+        return report
+
+    def _take_reservoirs(self) -> dict[tuple[str, int], cache.Reservoir]:
+        """The rows served since the last gate, or those of the generation before when none were."""
+        fresh, self._reservoirs = self._reservoirs, {}
+        if any(len(r) for r in fresh.values()):
+            self._previous = fresh
+        return self._previous
+
+    def _reload_cross(  # noqa: PLR0913, PLR0917
+        self,
+        reloaded: _Reloaded,
+        full: bool,
+        fallback: Sequence[EncodedQuery],
+        plan: Mapping[tuple[str, int], Sequence[EncodedQuery]],
+        args: argparse.Namespace,
+        generation: int,
+    ) -> int:
+        """The cross-worker checks of a gate; returns the placements the last check ran (0: none).
+
+        The full check runs with a full gate; otherwise the sample runs the first time a pair of
+        checkpoint ids is served, and the full check follows a failing sample. A full check that
+        fails turns mixing off.
+        """
+        first = reloaded.ids not in self._pairs_checked
+        self._pairs_checked.add(reloaded.ids)
+        if not self.mix_workers or not (full or first):
+            return 0
+        ran = CROSS_CHECKS
+        if full:
+            passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+        else:
+            served = [q for queries in plan.values() for q in queries]
+            ran = CROSS_PROBE_CHECKS
+            passed = self.cross_worker_check(
+                served, CROSS_PROBE_CHECKS, _generation_seed(args.seed, generation)
+            )
+            if not passed:
+                ran = CROSS_CHECKS
+                passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+        if not passed:
+            self.mix_workers = False  # R-inv holds per worker, not across workers
+            self.batching = "per_worker"
+        return ran
 
     # -- serving ------------------------------------------------------------------------------
 
@@ -384,6 +580,9 @@ class InferenceService:
     def _replay(self, role: str, bucket: int, batch: list[_Pending]) -> None:
         queries = [q for item in batch for q in item.queries]
         _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
+        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
+        for query in queries:
+            reservoir.offer(query)
         self.replays_served += 1
         at = 0
         for item in batch:

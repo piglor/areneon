@@ -79,11 +79,14 @@ def test_the_cross_key_covers_each_input() -> None:
         cross(pool_identity="other"),
         cross(buckets=make_buckets((16, 32), 8)),
         cross(buckets=make_buckets((16, 64), 4)),
-        cross(networks=other()),
         cross(base=fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))),
     }
     assert cross() not in changed
-    assert len(changed) == 7
+    assert len(changed) == 6
+
+
+def test_the_cross_key_does_not_depend_on_the_weights() -> None:
+    assert cross(networks=other()) == cross()
 
 
 def other() -> dict[str, Any]:
@@ -108,12 +111,12 @@ def test_a_cross_pass_is_found_only_under_its_key(tmp_path: Path) -> None:
     [
         "not json",
         "[]",
-        '{"format": "cross-cache/1"}',
+        '{"format": "cross-cache/2"}',
         '{"format": "x", "key": "K", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/1", "key": "other", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/1", "key": "K", "checks": 200, "passed": false}',
-        '{"format": "cross-cache/1", "key": "K", "checks": 0, "passed": true}',
-        '{"format": "cross-cache/1", "key": "K", "checks": true, "passed": true}',
+        '{"format": "cross-cache/2", "key": "other", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/2", "key": "K", "checks": 200, "passed": false}',
+        '{"format": "cross-cache/2", "key": "K", "checks": 0, "passed": true}',
+        '{"format": "cross-cache/2", "key": "K", "checks": true, "passed": true}',
     ],
 )
 def test_a_damaged_or_failed_cross_entry_is_a_miss(tmp_path: Path, body: str) -> None:
@@ -169,11 +172,34 @@ def test_the_key_ignores_only_the_r_inv_entry_of_the_fingerprint() -> None:
     assert key(base=a) == key(base=b)
 
 
-def test_the_key_covers_the_weights() -> None:
-    nets = {role: copy.deepcopy(net) for role, net in networks().items()}
-    with torch.no_grad():
-        next(iter(nets["battle"].parameters())).add_(1.0)
-    assert key(networks=nets) != key()
+def test_the_key_does_not_depend_on_the_weights() -> None:
+    assert key(networks=other()) == key()
+
+
+def test_the_key_covers_the_graph_configuration() -> None:
+    changed = fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))
+    assert changed["graph_config_hash"] != fp.fingerprint("b" * 64, PASSED)["graph_config_hash"]
+    assert key(base=changed) != key()
+    assert cross(base=changed) != cross()
+
+
+def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Path) -> None:
+    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/2")
+    cache = make_cache(tmp_path)
+    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store_cross(cross(), 200)
+    assert cache.lookup(key()) is not None
+    assert cache.lookup_cross(cross())
+    for path, old in (
+        (cache.directory / f"{key()}.json", "rinv-cache/2"),
+        (cache.directory / f"cross-{cross()}.json", "cross-cache/1"),
+    ):
+        current = path.read_text(encoding="utf-8")
+        path.write_text(
+            current.replace("rinv-cache/3", old).replace("cross-cache/2", old), encoding="utf-8"
+        )
+    assert cache.lookup(key()) is None
+    assert not cache.lookup_cross(cross())
 
 
 def test_the_key_covers_the_fillers() -> None:
@@ -950,3 +976,117 @@ def test_the_rows_are_never_more_than_the_default() -> None:
 def test_a_bad_rows_value_is_refused(value: str) -> None:
     with pytest.raises(SystemExit):
         wh.parse_args(["--dex", "d", "--rows", value])
+
+
+# -- the reload gate's pieces ------------------------------------------------------------------
+
+
+def served_rows() -> list[Any]:
+    return [q for q in pool() if q.pending.shape[0] <= 384]
+
+
+def reservoir_of(rows: list[Any], size: int = 3, seed: int = 0) -> sc.Reservoir:
+    reservoir = sc.Reservoir(size, seed)
+    for row in rows:
+        reservoir.offer(row)
+    return reservoir
+
+
+def test_the_reservoir_keeps_the_same_rows_for_any_arrival_order() -> None:
+    import random  # noqa: PLC0415
+
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    assert len({rinv.query_key(q) for q in rows}) > 3
+    want = [rinv.query_key(q) for q in reservoir_of(rows).rows()]
+    assert len(want) == 3
+    for seed in range(5):
+        shuffled = list(rows)
+        random.Random(seed).shuffle(shuffled)
+        assert [rinv.query_key(q) for q in reservoir_of(shuffled).rows()] == want
+    assert [rinv.query_key(q) for q in reservoir_of(rows + rows).rows()] == want  # repeats
+    by_rank = sorted(rows, key=sc.row_rank)
+    assert [rinv.query_key(q) for q in by_rank[:3]] == want  # the k smallest of the ranking
+    other = [rinv.query_key(q) for q in reservoir_of(rows, seed=1).rows()]
+    assert other != want  # the seed is part of the ranking
+    assert len(reservoir_of(rows)) == 3
+
+
+def test_a_reservoir_keeps_at_least_one_row() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        sc.Reservoir(0)
+
+
+def test_the_gate_plan_probes_every_graph_and_spreads_over_the_candidate_counts() -> None:
+    inf = Invariant()
+    plan = sc.gate_plan(inf, {}, pool(), ("preview", "battle"))
+    assert set(plan) == {(r, i) for r in ("preview", "battle") for i in range(len(inf.buckets))}
+    for role in ("preview", "battle"):
+        mine = [(i, q) for (r, i), qs in plan.items() if r == role for q in qs]
+        real = {rinv.query_key(q) for _, q in mine if q is not inf.filler(role)}
+        assert len(real) >= sc.GATE_MIN_PER_ROLE
+        assert all(plan[(role, i)][-1] is inf.filler(role) for i in range(len(inf.buckets)))
+        for (r, i), qs in plan.items():
+            assert r != role or all(q.pending.shape[0] <= inf.buckets[i].max_candidates for q in qs)
+
+
+def test_the_gate_plan_prefers_served_rows_and_ignores_arrival_order() -> None:
+    inf = Invariant()
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    index = bucket_index_of(inf, rows[0])
+    here = [q for q in rows if bucket_index_of(inf, q) == index]
+    forward = {("battle", index): reservoir_of(here, sc.RESERVOIR_ROWS)}
+    backward = {("battle", index): reservoir_of(here[::-1], sc.RESERVOIR_ROWS)}
+
+    def keys(plan: dict[Any, list[Any]]) -> dict[Any, list[str]]:
+        return {k: [rinv.query_key(q) for q in qs] for k, qs in plan.items()}
+
+    plan = sc.gate_plan(inf, forward, [], ("battle",))
+    assert keys(plan) == keys(sc.gate_plan(inf, backward, [], ("battle",)))
+    served = plan[("battle", index)]
+    assert served[-1] is inf.filler("battle")
+    assert {rinv.query_key(q) for q in served[:-1]} <= {rinv.query_key(q) for q in here}
+    assert len(served) == sc.GATE_PER_BUCKET + 1 or len(here) < sc.GATE_PER_BUCKET
+
+
+def bucket_index_of(inf: Invariant, query: Any) -> int:
+    from areneon_ml.native_play.buckets import bucket_index  # noqa: PLC0415
+
+    return bucket_index(int(query.pending.shape[0]), inf.buckets)
+
+
+def test_the_gate_probe_passes_an_invariant_device_and_names_each_graph() -> None:
+    inf = Invariant()
+    plan = sc.gate_plan(inf, {}, pool(), ("preview", "battle"))
+    found = sc.gate_probe(inf, plan, 5)
+    assert found is not None
+    assert found == sc.gate_probe(inf, plan, 5)
+    assert {k.split(":")[:2] and tuple(k.split(":")[:2]) for k in found} == {
+        (r, str(i)) for (r, i) in plan
+    }
+
+
+@pytest.mark.parametrize("fault", [middle_row, partial_only, alone_only, full_only])
+def test_the_gate_probe_catches_a_row_dependent_device(
+    fault: Callable[[Invariant, list[Any], Any], None],
+) -> None:
+    inf = Invariant(fault)
+    assert sc.gate_probe(inf, sc.gate_plan(inf, {}, pool(), ("battle",)), 5) is None
+
+
+def test_a_non_finite_answer_fails_the_probe() -> None:
+    def poison(inf: Invariant, queries: list[Any], logits: Any) -> None:
+        logits += float("nan")
+
+    inf = Invariant(poison)
+    assert sc.gate_probe(inf, sc.gate_plan(inf, {}, pool(), ("battle",)), 5) is None
+    assert probe_of(Invariant(poison)) is None
+
+
+def test_a_kept_row_owns_its_tensors() -> None:
+    row = copy.deepcopy(served_rows()[0])
+    reservoir = sc.Reservoir(2)
+    reservoir.offer(row)
+    key = rinv.query_key(reservoir.rows()[0])
+    row.pending.zero_()  # a ring section's memory is overwritten by the next half-wave
+    row.mon_cat.fill_(7)
+    assert rinv.query_key(reservoir.rows()[0]) == key
