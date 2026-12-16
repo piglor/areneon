@@ -595,6 +595,11 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          # the damage-aware seat's real native probe and the pins its test record is bound to (the session test seats it)
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          test -x "$ARENEON_NINJASK_PROBE"
           PYTHONPATH="$PWD/.tmp/loop-py/python" uv run --no-sync pytest tests/ml/native_play/test_rust_worker_parity.py --no-cov -p no:cacheprovider
       - name: the inference service with Rust workers plays the in-process wave host's records (ADR-034, #1683)
         # The same request through `python -m areneon_ml.native_play.wave_host` and through the per-GPU service with one and with three
