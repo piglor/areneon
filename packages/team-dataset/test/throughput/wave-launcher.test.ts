@@ -42,7 +42,7 @@ const voided = async (env: Record<string, string>, message: string): Promise<voi
 describe("the launcher's own report through mcArm and the window", () => {
   const root = new URL("../../../../", import.meta.url);
   const sample = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
-  const plan = readWindowPlan(readFileSync(new URL("config/throughput/mc-window.json", root), "utf8"));
+  const plan = readWindowPlan(readFileSync(new URL("packages/team-dataset/test/throughput/mc-window-3.plan.json", root), "utf8"));
   const collect = async (env: Record<string, string>) => {
     const dir = tempDir();
     withConfig(dir);

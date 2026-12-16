@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 
 const repo = new URL("../../../../", import.meta.url).pathname;
 const SAMPLE = readFileSync(join(repo, "fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json"), "utf8");
-const plan = JSON.parse(readFileSync(join(repo, "config/throughput/mc-window.json"), "utf8")) as { slices: { pr: number }[]; game_processes: number[]; native_threads: number[] };
+const V3_PLAN = join(repo, "packages/team-dataset/test/throughput/mc-window-3.plan.json");
+const plan = JSON.parse(readFileSync(V3_PLAN, "utf8")) as { slices: { pr: number }[]; game_processes: number[]; native_threads: number[] };
 
 const statLine = (pid: number, comm: string, state = "S", ppid = 1): string => `${pid} (${comm}) ${[state, ppid, pid, pid, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 1, 0, 1000, 0, 0, ...Array.from({ length: 28 }, () => 0)].join(" ")}\n`;
 /** A fake /proc: the given processes (pid, comm, command line), MemAvailable in KiB. */
@@ -71,7 +72,7 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
   };
 }
 const args = (f: ReturnType<typeof files>, extra: string[] = []): string[] => [
-  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", ...extra,
+  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", "--plan", V3_PLAN, ...extra,
 ];
 
 /** A plan with workers, and the install the worker facts are read from: `<dir>/bin/areneon-wave-worker` and `<dir>/build.json` beside the extension directory `<dir>/ext`. */
@@ -82,7 +83,7 @@ function withWorkers(f: ReturnType<typeof files>, over: { build?: object | null;
   if (over.chmod !== null) chmodSync(worker, over.chmod ?? 0o755);
   if (over.build !== null) writeFileSync(join(f.dir, "build.json"), JSON.stringify(over.build ?? { fork_commit: probeHeader.backend.backend_commit, worker: "bin/areneon-wave-worker" }));
   const planPath = join(f.dir, "plan.json");
-  writeFileSync(planPath, JSON.stringify({ ...JSON.parse(readFileSync(join(repo, "config/throughput/mc-window.json"), "utf8")) as object, native_workers: over.workers ?? 6 }));
+  writeFileSync(planPath, JSON.stringify({ ...JSON.parse(readFileSync(V3_PLAN, "utf8")) as object, native_workers: over.workers ?? 6 }));
   return { plan: planPath, worker, env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", join(f.dir, "bin", "areneon-wave-worker"), "--run-dir", "r"]) } };
 }
 const failedOf = (fake: { lines: string[] }): string[] => (JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed;
@@ -234,26 +235,33 @@ describe("mc-window verdict", () => {
   };
   it("exits 0 for a go, 1 for a no-go, 3 for a void window, and prints the journal text", () => {
     const go = io(fakeProc([]));
-    const code = runMcWindowCli(["verdict", window(250_000)], go);
+    const code = runMcWindowCli(["verdict", window(250_000), "--plan", V3_PLAN], go);
     expect(go.errors).toEqual([]);
     expect(code).toBe(0);
     expect(go.lines.join("\n")).toContain("**GO**");
     const nogo = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", window(150_000)], nogo)).toBe(1);
+    expect(runMcWindowCli(["verdict", window(150_000), "--plan", V3_PLAN], nogo)).toBe(1);
     expect(nogo.lines.join("\n")).toContain("**NO-GO**");
     const voided = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", window(250_000, true)], voided)).toBe(3);
+    expect(runMcWindowCli(["verdict", window(250_000, true), "--plan", V3_PLAN], voided)).toBe(3);
     expect(voided.lines.join("\n")).toContain("nat-1-1: void (arm_failed)");
   });
   it("reads a single record's own directory, and refuses a directory with none, a file, or no argument", () => {
     const own = mkdtempSync(join(tmpdir(), "mc-window-one-"));
     writeFileSync(join(own, "record.json"), SAMPLE);
     const one = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", own], one)).toBe(3);
+    expect(runMcWindowCli(["verdict", own, "--plan", V3_PLAN], one)).toBe(3);
     const empty = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-empty-"))], empty)).toBe(2);
+    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-empty-")), "--plan", V3_PLAN], empty)).toBe(2);
     expect(empty.errors[0]).toMatch(/holds no record/);
-    expect(runMcWindowCli(["verdict", join(own, "record.json")], io(fakeProc([])))).toBe(2);
+    expect(runMcWindowCli(["verdict", join(own, "record.json"), "--plan", V3_PLAN], io(fakeProc([])))).toBe(2);
     expect(runMcWindowCli(["verdict"], io(fakeProc([])))).toBe(2);
+  });
+});
+
+describe("mc-window verdict with an mc-window/4 plan", () => {
+  it("refuses it: its generations are judged from generation reports, not one record per run", () => {
+    const fake = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-v4-"))], fake)).toBe(2);
   });
 });

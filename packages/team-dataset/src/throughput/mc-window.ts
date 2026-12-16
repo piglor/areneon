@@ -16,7 +16,8 @@ export class WindowPlanError extends Error {
   override name = "WindowPlanError";
 }
 
-export interface WindowPlan {
+/** The fields every window plan format carries. */
+export interface WindowPlanV3 {
   format: "mc-window/3";
   floor_permille: number;
   target_permille: number;
@@ -39,9 +40,40 @@ export interface WindowPlan {
   audit_min_decisions: number;
 }
 
-const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
+/**
+ * The window plan of format `mc-window/4`: the fields of `mc-window/3` (`min_games` and `min_decisions` now bind each warm generation) and the shape of a run of generations.
+ * Every native run is one cold generation and `generations.warm` warm ones; the verdict reads them one by one (`evaluateGenerationWindow`).
+ */
+export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
+  format: "mc-window/4";
+  generations: { cold: number; warm: number };
+  /** The games each generation of a native run plays through the native play itself (not routed to Showdown); fewer voids the run. */
+  min_native_games_per_generation: number;
+  /** The battle shadow of a native generation checks at least max(`shadow_min_share_permille` of its native games, `shadow_min_games`), with no difference. */
+  shadow_min_share_permille: number;
+  shadow_min_games: number;
+  /** The seat shadow every native run plays under, set explicitly: its sampling rate in parts per million and its seed. */
+  seat_shadow: { rate_ppm: number; seed: number };
+  /** The ceilings of a native run's cold generation: its fixed CPU (cold CPU less the warm CPU per game over the cold games) and its fixed wall time, in ms. */
+  cold_fixed_cpu_ms_max: number;
+  cold_wall_ms_max: number;
+  /** A long run restarts its loop this often; the amortised ratio charges one cold fixed CPU per restart. */
+  restart_hours: number;
+  /** The generations of the real run, for the amortised ratio (the ratio is also given at 7 and 100). */
+  planned_run_generations: number;
+  /** The K1 pass line of the amortised ratio at `planned_run_generations`, in parts per thousand. */
+  amortised_floor_permille: number;
+  /** The optimisations both arms share in this window, named in the record. */
+  shared_improvements: string[];
+}
+
+export type WindowPlan = WindowPlanV3 | WindowPlanV4;
+
+const KEYS_V3 = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
+const KEYS_V4 = [...KEYS_V3, "generations", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille", "shared_improvements"];
 /** The most workers a run takes (`--native-workers` of the play script). */
 export const MAX_NATIVE_WORKERS = 999;
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isCount = (value: unknown, min = 1): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 const isCounts = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.every((v) => isCount(v)) && new Set(value).size === value.length;
 
@@ -55,8 +87,9 @@ export function readWindowPlan(text: string): WindowPlan {
   }
   const plan = value as Record<string, unknown>;
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new WindowPlanError("the window plan is an object");
-  if (Object.keys(plan).length !== KEYS.length || !KEYS.every((key) => key in plan)) throw new WindowPlanError("the window plan has exactly its fields");
-  if (plan.format !== "mc-window/3") throw new WindowPlanError("the window plan is of an unknown format");
+  if (plan.format !== "mc-window/3" && plan.format !== "mc-window/4") throw new WindowPlanError("the window plan is of an unknown format");
+  const keys = plan.format === "mc-window/4" ? KEYS_V4 : KEYS_V3;
+  if (Object.keys(plan).length !== keys.length || !keys.every((key) => key in plan)) throw new WindowPlanError("the window plan has exactly its fields");
   const slices = plan.slices;
   const slicesOk = Array.isArray(slices) && slices.length > 0 && slices.every((s) => typeof s === "object" && s !== null && Object.keys(s).length === 2 && typeof (s as { id: unknown }).id === "string" && isCount((s as { pr: unknown }).pr));
   const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib", "audit_min_share_permille", "audit_min_decisions"].every((key) => isCount(plan[key]));
@@ -69,7 +102,22 @@ export function readWindowPlan(text: string): WindowPlan {
   } catch {
     throw new WindowPlanError("the window plan's audit mode is full or sampled:<stride>, never off");
   }
+  if (plan.format === "mc-window/4") checkGenerationFields(plan);
   return plan as unknown as WindowPlan;
+}
+
+/** The fields `mc-window/4` adds: whole numbers, one cold generation, two native-thread points, a seat shadow of a rate and a seed, and the shared improvements named. */
+function checkGenerationFields(plan: Record<string, unknown>): void {
+  const generations = plan.generations;
+  const shape = isObject(generations) && Object.keys(generations).length === 2 && generations.cold === 1 && isCount(generations.warm);
+  const shadow = plan.seat_shadow;
+  const shadowOk = isObject(shadow) && Object.keys(shadow).length === 2 && isCount(shadow.rate_ppm) && shadow.rate_ppm <= 1_000_000 && isCount(shadow.seed, 0);
+  const counts = ["min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "cold_fixed_cpu_ms_max", "cold_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille"].every((key) => isCount(plan[key]));
+  if (!shape || !shadowOk || !counts) throw new WindowPlanError("the window plan's generations are one cold and a number of warm, its seat shadow a rate and a seed, the rest whole numbers");
+  if ((plan.native_threads as number[]).length !== 2) throw new WindowPlanError("the window plan sweeps the native threads over two points");
+  if ((plan.planned_run_generations as number) < 1 + (generations as { warm: number }).warm) throw new WindowPlanError("the window plan's planned run is shorter than one window's generations");
+  const improvements = plan.shared_improvements;
+  if (!Array.isArray(improvements) || !improvements.every((s) => typeof s === "string" && s !== "")) throw new WindowPlanError("the window plan's shared improvements are a list of names");
 }
 
 export interface Check {
@@ -123,7 +171,6 @@ const attempt = (name: string, ok: string, body: () => string): Check => {
   }
 };
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const at = (value: unknown, ...path: string[]): unknown => path.reduce<unknown>((v, key) => (isObject(v) ? v[key] : undefined), value);
 
 /** The audit mode a shell would run under: `full` when ARENEON_NATIVE_AUDIT is unset (the run's own default), `sampled:<stride>` for a chosen stride; `off` and anything else are refused. */
@@ -356,6 +403,7 @@ const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports",
  * at or above the floor. A GPU-hour rate is reported where the records carry one; it is not a gate.
  */
 export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRecord[]): WindowVerdict {
+  if (plan.format !== "mc-window/3") throw new WindowPlanError("a mc-window/4 plan is judged over generation reports (evaluateGenerationWindow), not one record per run");
   const reasons: string[] = [];
   const baselineRuns = records.filter((r) => r.report.arm.id === "showdown");
   const nativeRuns = records.filter((r) => r.report.arm.id === "native-wave");
@@ -477,5 +525,248 @@ export function renderVerdict(verdict: WindowVerdict, plan: WindowPlan): string 
     "",
   );
   lines.push(`Floor source: ${plan.floor_source}. The ratio is the native arm's median over the Showdown baseline's on the same plan, both measured as the CPU of the whole process tree; the GPU-hour column is reported, not gated.`);
+  return `${lines.join("\n")}\n`;
+}
+
+// ---- the verdict over generations (mc-window/4) ----
+
+/** What one generation of a run reports; the launcher that fills it is not part of this file. Whole numbers only. */
+export interface GenerationReport {
+  /** The games the generation played, and the ones the native play itself played (0 for a Showdown run). */
+  games: number;
+  native_games: number;
+  decisions: number;
+  /** CPU of the whole process tree and wall time of the generation, in ms. */
+  cpu_ms: number;
+  wall_ms: number;
+  /** The battle shadow's games and differences (0 for a Showdown run). */
+  shadow_games: number;
+  shadow_diffs: number;
+  /** The audit: its stride (0 is full), the decisions it checked and the decisions it could have checked (0 for a Showdown run). */
+  audit_stride: number;
+  audit_checked: number;
+  audit_eligible: number;
+}
+
+/** One run of an arm: its generations in order, the cold one first. `setting` is its `game_processes` (Showdown) or `native_threads` (native-wave). */
+export interface GenerationRun {
+  run_id: string;
+  arm: "showdown" | "native-wave";
+  setting: number;
+  generations: GenerationReport[];
+}
+
+export class WindowReportError extends Error {
+  override name = "WindowReportError";
+}
+
+const REPORT_FIELDS = ["games", "native_games", "decisions", "cpu_ms", "wall_ms", "shadow_games", "shadow_diffs", "audit_stride", "audit_checked", "audit_eligible"] as const;
+
+/** The generation reports, closed: a run with a missing, extra or non-integer field is refused, not judged. */
+export function readGenerationRuns(value: unknown): GenerationRun[] {
+  if (!Array.isArray(value)) throw new WindowReportError("the generation reports are a list of runs");
+  return value.map((run: unknown) => {
+    if (!isObject(run) || Object.keys(run).length !== 4 || typeof run.run_id !== "string" || (run.arm !== "showdown" && run.arm !== "native-wave") || !isCount(run.setting) || !Array.isArray(run.generations)) throw new WindowReportError("a run has exactly a run_id, an arm, a setting and its generations");
+    for (const gen of run.generations as unknown[]) {
+      if (!isObject(gen) || Object.keys(gen).length !== REPORT_FIELDS.length || !REPORT_FIELDS.every((key) => isCount(gen[key], 0))) throw new WindowReportError(`${run.run_id}: a generation has exactly ${REPORT_FIELDS.join(", ")}, whole numbers`);
+    }
+    return run as unknown as GenerationRun;
+  });
+}
+
+/** The ratios of the native arm over the Showdown baseline in parts per thousand, each from the arm's best setting under that same measure (the setting with the highest median rate); `null` where the baseline rate is 0. */
+export interface RatioPoint {
+  permille: number | null;
+  native_setting: number;
+  showdown_setting: number;
+  native_rate: number;
+  showdown_rate: number;
+}
+
+export interface ColdRun {
+  run_id: string;
+  arm: "showdown" | "native-wave";
+  setting: number;
+  cold_cpu_ms: number;
+  cold_wall_ms: number;
+  fixed_cpu_ms: number;
+  fixed_wall_ms: number;
+}
+
+export interface GenerationVerdict {
+  status: "go" | "no-go" | "void" | "incomplete";
+  reasons: string[];
+  /** (i) the warm generations, (ii) all generations, (iv) the cold generation alone; (iii) is `amortised`, one entry per run length (7, 100 and the plan's). */
+  warm: RatioPoint | null;
+  all: RatioPoint | null;
+  cold: RatioPoint | null;
+  amortised: ({ generations: number } & RatioPoint)[];
+  cold_runs: ColdRun[];
+  /** The largest cold fixed CPU and cold fixed wall of the native runs, against the plan's ceilings. */
+  native_cold_fixed_cpu_ms_max: number | null;
+  native_cold_fixed_wall_ms_max: number | null;
+  ceilings_ok: boolean;
+  k1: { warm_ok: boolean; amortised_ok: boolean; ceilings_ok: boolean; pass: boolean };
+  floor_permille: number;
+  target_permille: number;
+  amortised_floor_permille: number;
+  planned_run_generations: number;
+  plan_hash: string;
+}
+
+const MS_PER_HOUR = 3_600_000n;
+/** Decisions per host-core-hour from decisions and CPU ms, floored; `null` for no CPU. */
+const perCoreHour = (decisions: bigint, cpuMs: bigint): number | null => (cpuMs <= 0n ? null : Number((decisions * MS_PER_HOUR) / cpuMs));
+const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
+
+/** The CPU (or wall) the cold generation costs beyond what its games would cost warm: cold less the median warm figure per game times the cold games, never below 0. */
+function coldFixed(cold: GenerationReport, warm: readonly GenerationReport[], pick: (g: GenerationReport) => number): number {
+  const perGameMicro = medianInt(warm.map((g) => Math.floor((pick(g) * 1000) / g.games))) as number;
+  return Math.max(0, pick(cold) - Math.floor((perGameMicro * cold.games) / 1000));
+}
+
+interface RunMetrics {
+  warm: number | null;
+  all: number | null;
+  cold: number | null;
+  amortised: Map<number, number | null>;
+  fixed_cpu_ms: number;
+  fixed_wall_ms: number;
+}
+
+/** The rates of one run, its generations already checked: warm 2..N, all, cold, and the amortised rate of an N-generation run. */
+function metricsOf(plan: WindowPlanV4, run: GenerationRun, lengths: readonly number[]): RunMetrics {
+  const [cold, ...warm] = run.generations as [GenerationReport, ...GenerationReport[]];
+  const decisionsOf = (gens: readonly GenerationReport[]): number => sum(gens.map((g) => g.decisions));
+  const cpuOf = (gens: readonly GenerationReport[]): number => sum(gens.map((g) => g.cpu_ms));
+  const fixedCpu = coldFixed(cold, warm, (g) => g.cpu_ms);
+  const fixedWall = coldFixed(cold, warm, (g) => g.wall_ms);
+  const [w, coldDecisions, coldCpu, warmDecisions, warmCpu, totalWall, gens, fixed, restartMs] = [warm.length, cold.decisions, cold.cpu_ms, decisionsOf(warm), cpuOf(warm), sum(run.generations.map((g) => g.wall_ms)), run.generations.length, fixedCpu, plan.restart_hours * 3_600_000].map((v) => BigInt(v)) as [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
+  const amortised = new Map<number, number | null>();
+  for (const length of lengths) {
+    const n = BigInt(length);
+    // N generations: one cold, N-1 at the warm mean, and a restart (one cold fixed CPU) for each restart_hours of the mean generation's wall time; every term is scaled by the warm generation count so the means stay whole numbers.
+    const restarts = (n * totalWall) / (gens * restartMs);
+    amortised.set(length, perCoreHour(coldDecisions * w + (n - 1n) * warmDecisions, coldCpu * w + (n - 1n) * warmCpu + restarts * fixed * w));
+  }
+  return { warm: perCoreHour(warmDecisions, warmCpu), all: perCoreHour(BigInt(decisionsOf(run.generations)), BigInt(cpuOf(run.generations))), cold: perCoreHour(coldDecisions, coldCpu), amortised, fixed_cpu_ms: fixedCpu, fixed_wall_ms: fixedWall };
+}
+
+/** The checks of one generation of a run; each failure is one reason. */
+function checkGeneration(plan: WindowPlanV4, run: GenerationRun, index: number): string[] {
+  const g = run.generations[index] as GenerationReport;
+  const at = `${run.run_id} generation ${index + 1}`;
+  const out: string[] = [];
+  if (g.games === 0 || g.cpu_ms === 0 || g.wall_ms === 0) out.push(`${at}: ${g.games} games, ${g.cpu_ms} ms of CPU and ${g.wall_ms} ms of wall time are not a measurement`);
+  if (index >= plan.generations.cold && (g.games < plan.min_games || g.decisions < plan.min_decisions)) out.push(`${at}: ${g.games} games and ${g.decisions} decisions, below the warm generation's ${plan.min_games} and ${plan.min_decisions}`);
+  if (run.arm === "showdown") return out;
+  if (g.native_games < plan.min_native_games_per_generation) out.push(`${at}: ${g.native_games} natively played games, below ${plan.min_native_games_per_generation}`);
+  const shadowFloor = Math.max(Math.ceil((g.native_games * plan.shadow_min_share_permille) / 1000), plan.shadow_min_games);
+  if (g.shadow_games < shadowFloor) out.push(`${at}: the battle shadow checked ${g.shadow_games} games, below the floor of ${shadowFloor}`);
+  if (g.shadow_diffs !== 0) out.push(`${at}: the battle shadow found ${g.shadow_diffs} differences, not 0`);
+  const stride = auditStrideOf(plan.audit_mode);
+  if (g.audit_stride !== stride) out.push(`${at}: audited in ${g.audit_stride === 0 ? "full" : `sampled:${g.audit_stride}`} mode, but the window plan's audit mode is ${plan.audit_mode}`);
+  else if (g.audit_checked === 0) out.push(`${at}: no decision was audited`);
+  else {
+    const floor = Math.max(Math.ceil((g.audit_eligible * plan.audit_min_share_permille) / 1000), plan.audit_min_decisions);
+    if (stride > 0 && g.audit_checked < floor) out.push(`${at}: ${g.audit_checked} decisions audited, below the sampled audit's floor of ${floor}`);
+  }
+  return out;
+}
+
+const median = (values: readonly (number | null)[]): number | null => medianInt(values.filter((v): v is number => v !== null));
+
+/**
+ * The verdict of a finished mc-window/4 window over the generations of every run. A run is void when its generation count is not the plan's, a warm generation is
+ * under the minimums, a native generation played fewer than the plan's native games, its battle shadow is under its floor or found a difference, or its audit is
+ * not the plan's; the window is void when any run is, and incomplete while a setting has fewer runs than the plan's repeats. Otherwise four ratios of
+ * native over Showdown in decisions per host-core-hour are given (warm, all generations, amortised, cold) and K1 passes when the warm ratio is at or above the floor,
+ * the amortised ratio at the planned run length is at or above the amortised floor, and every native run's cold fixed CPU and fixed wall time are within their ceilings.
+ */
+export function evaluateGenerationWindow(plan: WindowPlanV4, runs: readonly GenerationRun[]): GenerationVerdict {
+  const reasons: string[] = [];
+  const expected = plan.generations.cold + plan.generations.warm;
+  const seen = new Set<string>();
+  for (const run of runs) {
+    if (seen.has(run.run_id)) reasons.push(`${run.run_id}: the run id appears twice`);
+    seen.add(run.run_id);
+    const allowed = run.arm === "showdown" ? plan.game_processes : plan.native_threads;
+    if (!allowed.includes(run.setting)) reasons.push(`${run.run_id}: ${run.arm === "showdown" ? "game_processes" : "native_threads"} ${run.setting} is not a point of the plan`);
+    if (run.generations.length !== expected) reasons.push(`${run.run_id}: ${run.generations.length} generations, not the plan's ${expected}`);
+    else run.generations.forEach((_, index) => reasons.push(...checkGeneration(plan, run, index)));
+  }
+  const lengths = [...new Set([7, 100, plan.planned_run_generations])].sort((a, b) => a - b);
+  const base = { floor_permille: plan.floor_permille, target_permille: plan.target_permille, amortised_floor_permille: plan.amortised_floor_permille, planned_run_generations: plan.planned_run_generations, plan_hash: planHashOf(plan) };
+  const empty = { warm: null, all: null, cold: null, amortised: [], cold_runs: [], native_cold_fixed_cpu_ms_max: null, native_cold_fixed_wall_ms_max: null, ceilings_ok: false, k1: { warm_ok: false, amortised_ok: false, ceilings_ok: false, pass: false }, ...base };
+  if (reasons.length > 0) return { status: "void", reasons, ...empty };
+  for (const [arm, points] of [["showdown", plan.game_processes], ["native-wave", plan.native_threads]] as const) {
+    for (const setting of points) {
+      const own = runs.filter((r) => r.arm === arm && r.setting === setting).length;
+      if (own < plan.repeats) reasons.push(`${arm} ${setting}: ${own} runs of ${plan.repeats}`);
+    }
+  }
+  if (reasons.length > 0) return { status: "incomplete", reasons, ...empty };
+
+  const metrics = new Map(runs.map((run) => [run, metricsOf(plan, run, lengths)] as const));
+  // One ratio: each arm's best setting under the same measure, the setting whose median over its repeats is highest.
+  const ratio = (measure: (m: RunMetrics) => number | null): RatioPoint => {
+    const best = (arm: GenerationRun["arm"], settings: readonly number[]): { setting: number; rate: number } =>
+      settings.map((setting) => ({ setting, rate: median(runs.filter((r) => r.arm === arm && r.setting === setting).map((r) => measure(metrics.get(r) as RunMetrics))) ?? 0 })).reduce((a, b) => (b.rate > a.rate ? b : a));
+    const native = best("native-wave", plan.native_threads);
+    const showdown = best("showdown", plan.game_processes);
+    return { permille: showdown.rate === 0 ? null : Math.floor((native.rate * 1000) / showdown.rate), native_setting: native.setting, showdown_setting: showdown.setting, native_rate: native.rate, showdown_rate: showdown.rate };
+  };
+  const warm = ratio((m) => m.warm);
+  const amortised = lengths.map((generations) => ({ generations, ...ratio((m) => m.amortised.get(generations) ?? null) }));
+  const cold_runs = [...runs].sort((a, b) => (a.run_id < b.run_id ? -1 : a.run_id > b.run_id ? 1 : 0)).map((r): ColdRun => {
+    const cold = r.generations[0] as GenerationReport;
+    const m = metrics.get(r) as RunMetrics;
+    return { run_id: r.run_id, arm: r.arm, setting: r.setting, cold_cpu_ms: cold.cpu_ms, cold_wall_ms: cold.wall_ms, fixed_cpu_ms: m.fixed_cpu_ms, fixed_wall_ms: m.fixed_wall_ms };
+  });
+  const nativeCold = cold_runs.filter((c) => c.arm === "native-wave");
+  const cpuMax = Math.max(...nativeCold.map((c) => c.fixed_cpu_ms));
+  const wallMax = Math.max(...nativeCold.map((c) => c.fixed_wall_ms));
+  const ceilings_ok = cpuMax <= plan.cold_fixed_cpu_ms_max && wallMax <= plan.cold_wall_ms_max;
+  const planned = amortised.find((a) => a.generations === plan.planned_run_generations) as RatioPoint;
+  const warm_ok = warm.permille !== null && warm.permille >= plan.floor_permille;
+  const amortised_ok = planned.permille !== null && planned.permille >= plan.amortised_floor_permille;
+  const pass = warm_ok && amortised_ok && ceilings_ok;
+  return { status: pass ? "go" : "no-go", reasons: [], warm, all: ratio((m) => m.all), cold: ratio((m) => m.cold), amortised, cold_runs, native_cold_fixed_cpu_ms_max: cpuMax, native_cold_fixed_wall_ms_max: wallMax, ceilings_ok, k1: { warm_ok, amortised_ok, ceilings_ok, pass }, ...base };
+}
+
+/** The journal text of a generation verdict: every ratio, the cold breakdown and the K1 reading, from whole numbers only. */
+export function renderGenerationVerdict(verdict: GenerationVerdict, plan: WindowPlanV4): string {
+  const head: Record<GenerationVerdict["status"], string> = {
+    go: "**K1 PASS**: the warm ratio and the amortised ratio are at their floors and the cold ceilings hold.",
+    "no-go": "**K1 NOT PASSED**: see the readings below.",
+    void: "**WINDOW VOID**: no verdict is given; journal the reasons, keep the output directory and re-run the window.",
+    incomplete: "**INCOMPLETE**: a setting has too few runs; no verdict is given.",
+  };
+  const lines = ["# M-C window verdict (generations)", "", head[verdict.status], ""];
+  if (verdict.reasons.length > 0) lines.push(...verdict.reasons.map((reason) => `- ${reason}`), "");
+  const row = (name: string, point: RatioPoint | null): string => (point === null ? `| ${name} | n/a | n/a | n/a | n/a | n/a |` : `| ${name} | ${x(point.permille)} | ${point.native_setting} | ${num(point.native_rate)} | ${point.showdown_setting} | ${num(point.showdown_rate)} |`);
+  if (verdict.warm !== null && verdict.all !== null && verdict.cold !== null) {
+    lines.push(
+      "## Ratios, native over Showdown, decisions per host-core-hour", "",
+      "| measure | ratio | native threads | native rate | game processes | Showdown rate |", "| --- | --- | --- | --- | --- | --- |",
+      row("warm generations 2 to " + String(plan.generations.cold + plan.generations.warm), verdict.warm),
+      row(`all ${plan.generations.cold + plan.generations.warm} generations`, verdict.all),
+      ...verdict.amortised.map((a) => row(`amortised over ${a.generations} generations`, a)),
+      row("cold generation alone", verdict.cold),
+      "",
+      "## Cold generation", "",
+      "| run | arm | setting | cold CPU ms | cold wall ms | fixed CPU ms | fixed wall ms |", "| --- | --- | --- | --- | --- | --- | --- |",
+      ...verdict.cold_runs.map((c) => `| ${c.run_id} | ${c.arm} | ${c.setting} | ${num(c.cold_cpu_ms)} | ${num(c.cold_wall_ms)} | ${num(c.fixed_cpu_ms)} | ${num(c.fixed_wall_ms)} |`),
+      "",
+      `Native cold fixed CPU, largest: ${num(verdict.native_cold_fixed_cpu_ms_max)} ms against the ceiling ${num(plan.cold_fixed_cpu_ms_max)} ms. Native cold fixed wall, largest: ${num(verdict.native_cold_fixed_wall_ms_max)} ms against the ceiling ${num(plan.cold_wall_ms_max)} ms. Ceilings ${verdict.ceilings_ok ? "hold" : "BREACHED"}.`,
+      "",
+      `K1: warm ratio ${verdict.k1.warm_ok ? "at or above" : "below"} the floor ${x(plan.floor_permille)} (target ${x(plan.target_permille)}); amortised ratio at ${plan.planned_run_generations} generations ${verdict.k1.amortised_ok ? "at or above" : "below"} ${x(plan.amortised_floor_permille)}; ceilings ${verdict.k1.ceilings_ok ? "hold" : "breached"}: ${verdict.k1.pass ? "pass" : "not passed"}.`,
+      "",
+    );
+  }
+  lines.push(
+    `Native workers per run: ${plan.native_workers}. Seat shadow: rate ${plan.seat_shadow.rate_ppm} ppm, seed ${plan.seat_shadow.seed}. Restart every ${plan.restart_hours} hours. Shared improvements: ${plan.shared_improvements.length === 0 ? "none" : plan.shared_improvements.join("; ")}.`,
+    `Plan hash: ${verdict.plan_hash}. Floor source: ${plan.floor_source}.`,
+  );
   return `${lines.join("\n")}\n`;
 }

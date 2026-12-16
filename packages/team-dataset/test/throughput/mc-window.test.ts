@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { auditModeOf, auditStrideOf, checkPreconditions, evaluateWindow, type Facts, planHashOf, readWindowPlan, renderVerdict, WindowPlanError } from "../../src/throughput/mc-window.ts";
 
 const root = new URL("../../../../", import.meta.url);
-const PLAN_TEXT = readFileSync(new URL("config/throughput/mc-window.json", root), "utf8");
+const PLAN_TEXT = readFileSync(new URL("packages/team-dataset/test/throughput/mc-window-3.plan.json", root), "utf8");
 const PLAN = readWindowPlan(PLAN_TEXT);
 
 describe("the committed window plan", () => {
