@@ -195,3 +195,33 @@ export class Proc {
     return this.machine("cpuinfo", parseCpuinfo);
   }
 }
+
+/** What the tree walk reads of /proc: the pids and each one's stat (`Proc` is one). */
+export interface TreeSource {
+  pids(): number[];
+  stat(pid: number): ProcStat | null;
+}
+
+/**
+ * The CPU of a process and all its descendants, in ms: utime + stime + cutime + cstime of each, summed. The children a process has reaped are in its own
+ * cutime and cstime and the live ones in theirs, so a child counts once whether it is gone or not. `null` when the root is gone. A process that exits
+ * between the listing and its read is skipped (its CPU is in its parent's cutime and cstime once reaped).
+ */
+export function treeCpuMs(source: TreeSource, root: number): number | null {
+  const stats = new Map<number, ProcStat>();
+  for (const pid of source.pids()) {
+    const stat = source.stat(pid);
+    if (stat !== null) stats.set(pid, stat);
+  }
+  if (!stats.has(root)) return null;
+  const children = new Map<number, number[]>();
+  for (const stat of stats.values()) children.set(stat.ppid, [...(children.get(stat.ppid) ?? []), stat.pid]);
+  let ticks = 0;
+  const pending = [root];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    const stat = stats.get(pid) as ProcStat;
+    ticks += stat.utime + stat.stime + stat.cutime + stat.cstime;
+    pending.push(...(children.get(pid) ?? []));
+  }
+  return ticksToMs(ticks);
+}

@@ -10,6 +10,7 @@
 // are read as plain JSON, and the damage-aware record is verified by the admission tool's own `verify` command (its exit code is a fact given here).
 import { createHash } from "node:crypto";
 import { jcs, type Json, type ThroughputRecord } from "@areneon/showdown-bridge";
+import { type GenerationFacts, generationChecks } from "./generation-facts.ts";
 import { medianInt } from "./summary.ts";
 
 export class WindowPlanError extends Error {
@@ -165,6 +166,8 @@ export interface Facts {
   other_runs: readonly string[];
   run_config: unknown;
   audit_mode: string | undefined;
+  /** A `mc-window/4` plan's own facts: the two checkpoints, the seat shadow's configuration and the service command (`generation-facts.ts`). */
+  generation?: GenerationFacts;
 }
 
 const pass = (name: string, detail: string): Check => ({ name, ok: true, detail });
@@ -338,18 +341,20 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const games = at(facts.run_config, "generation", "games");
   const options = at(facts.run_config, "model", "encoder", "options");
   const featureKeys = isObject(options) ? ["candidate_features", "opponent_sheet"].filter((key) => key in options) : [];
+  // A generation of a `mc-window/4` window is the config's `generation.games`: it must reach the plan's native games per generation (the plan's size, not the whole window's).
+  const sizeMin = plan.format === "mc-window/4" ? plan.min_native_games_per_generation : plan.min_games;
   const baselines = at(facts.run_config, "generation", "baseline_games");
   const damageAware = Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3");
   checks.push(
-    isObject(facts.run_config) && typeof games === "number" && games >= plan.min_games && featureKeys.length === 0 && damageAware
-      ? pass("run config", `generation.games ${games} (at least ${plan.min_games}), features off, damage-aware@v3 among the baseline games`)
+    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
+      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)
       : fail(
           "run config",
           featureKeys.length > 0
             ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off`
-            : typeof games === "number" && games >= plan.min_games
+            : typeof games === "number" && games >= sizeMin
               ? "the baseline games lack damage-aware@v3: the first window includes the damage-aware seat"
-              : `generation.games is not a number of at least ${plan.min_games}`,
+              : `generation.games is not a number of at least ${sizeMin}`,
         ),
   );
   checks.push(
@@ -359,6 +364,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
       return `ARENEON_NATIVE_AUDIT is ${mode}, the plan's audit mode`;
     }),
   );
+  if (plan.format === "mc-window/4") checks.push(...generationChecks(plan, facts.generation));
   return checks;
 }
 

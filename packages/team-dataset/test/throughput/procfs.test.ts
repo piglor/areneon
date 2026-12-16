@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cmdlineOf, parseCpuStat, parseCpuinfo, parseLoadavg, parseMeminfo, parseStat, Proc, ProcfsError, TICKS_PER_SECOND, ticksToMs } from "../../src/throughput/procfs.ts";
+import { cmdlineOf, parseCpuStat, parseCpuinfo, parseLoadavg, parseMeminfo, parseStat, Proc, ProcfsError, TICKS_PER_SECOND, ticksToMs, treeCpuMs } from "../../src/throughput/procfs.ts";
 
 /** A /proc/<pid>/stat line: fields 1..52, the comm in parentheses (it may hold spaces and parentheses). */
 const statLine = (pid: number, comm: string, f: { state?: string; ppid?: number; pgrp?: number; session?: number; utime?: number; stime?: number; cutime?: number; cstime?: number; threads?: number; starttime?: number; rss?: number }): string => {
@@ -146,5 +146,22 @@ describe("Proc over a fake /proc", () => {
     expect(self?.comm.length).toBeGreaterThan(0);
     expect(proc.cmdline(process.pid)?.length).toBeGreaterThan(0);
     expect(proc.meminfo().availableKib).toBeGreaterThan(0);
+  });
+});
+
+describe("treeCpuMs", () => {
+  const tree = (rows: { pid: number; ppid: number; own: number; reaped: number }[], hidden: number[] = []) => ({
+    pids: () => [...rows.map((r) => r.pid), ...hidden],
+    stat: (pid: number) => {
+      const r = rows.find((row) => row.pid === pid);
+      return r === undefined ? null : parseStat(statLine(pid, "p", { ppid: r.ppid, utime: r.own, stime: 0, cutime: r.reaped, cstime: 0 }));
+    },
+  });
+  it("sums utime, stime, cutime and cstime over the root and its descendants only, in ms", () => {
+    const source = tree([{ pid: 10, ppid: 1, own: 5, reaped: 1 }, { pid: 11, ppid: 10, own: 3, reaped: 0 }, { pid: 12, ppid: 11, own: 2, reaped: 4 }, { pid: 20, ppid: 1, own: 99, reaped: 0 }], [30]);
+    expect(treeCpuMs(source, 10)).toBe((5 + 1 + 3 + 2 + 4) * 10);
+  });
+  it("is null when the root is gone", () => {
+    expect(treeCpuMs(tree([{ pid: 20, ppid: 1, own: 1, reaped: 0 }]), 10)).toBeNull();
   });
 });
