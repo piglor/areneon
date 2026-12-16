@@ -24,6 +24,7 @@ else {
   if (mode === "hang") setInterval(() => undefined, 1000);
   else {
     for (const more of rest) say(record(more));
-    say({ kind: "done", games: request.entries.length, ...(mode === "stages" ? { stats: { cycles: request.threads }, stages: { engine_ns: 1, reducer_encoder_ns: 2, policy_ns: 3, sampler_ns: 4 } } : {}) });
+    say({ kind: "done", games: request.entries.length + (mode === "wrongcount" ? 1 : 0), ...(mode === "reports" ? { seat_reports: [] } : {}), ...(mode === "stages" ? { stats: { cycles: request.threads }, stages: { engine_ns: 1, reducer_encoder_ns: 2, policy_ns: 3, sampler_ns: 4 } } : {}) });
   }
 }
+if (mode === "afterdone") say({ kind: "done", games: request.entries.length });

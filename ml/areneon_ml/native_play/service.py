@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import random
 import select
@@ -52,6 +53,7 @@ WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3
 IDLE_SECONDS = 1.0
 STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
+ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 
 
@@ -129,7 +131,7 @@ class InferenceService:
             self.encoder_version,
             halves,
             tuple((b.max_candidates, b.rows) for b in self.inference.buckets),
-            self.inference.token_rows,
+            rl.MAX_ROWS,  # the arena's rows (the worker's), not the networks' token rows
             encoder.max_picks,
         )
         self.run_id = run_id
@@ -318,14 +320,18 @@ class InferenceService:
 
     # -- workers ------------------------------------------------------------------------------
 
-    def worker_command(self, index: int, binary: str, environment: str) -> list[str]:
+    def worker_command(
+        self, index: int, binary: str, environment: str, extra: Sequence[str] = ()
+    ) -> list[str]:
+        """The worker's command line; ``extra`` are the arguments every worker shares beside its
+        ring (the format export, the engine data root, the encoder configuration, ...)."""
         ring = self.rings[index]
         return [
             binary,
             "--policy",
             "ring",
             "--ring-name",
-            os.path.basename(ring.path),
+            "/" + os.path.basename(ring.path),  # the worker names the object with a leading slash
             "--ring-req-fd",
             str(ring.req_fd),
             "--ring-done-fd",
@@ -336,6 +342,7 @@ class InferenceService:
             self.encoder_version,
             "--environment",
             environment,
+            *extra,
         ]
 
     def spawn_workers(
@@ -343,6 +350,7 @@ class InferenceService:
         binary: str,
         environment: str,
         popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+        extra: Sequence[str] = (),
     ) -> None:
         """Start every worker (from this, the service's main thread: PR_SET_PDEATHSIG follows it).
 
@@ -358,7 +366,7 @@ class InferenceService:
             try:
                 self.processes.append(
                     popen(
-                        self.worker_command(i, binary, environment),
+                        self.worker_command(i, binary, environment, extra),
                         stdin=stdin,
                         stdout=stdout,
                         pass_fds=(ring.req_fd, ring.done_fd),
@@ -444,12 +452,36 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="GPUs of the run (recorded in inference-env.json); default: the visible devices",
     )
     parser.add_argument("--stdio-base", type=int, default=WORKER_STDIO_BASE)
+    parser.add_argument("--dex", help="the format export (dex.json) every worker reads")
+    parser.add_argument("--root", help="the root of the engine data (default: the repository)")
+    parser.add_argument("--slots", type=int, default=None, help="game slots of each worker")
+    parser.add_argument("--regime", choices=["closed", "open"], default=None)
+    parser.add_argument("--damage-aware-config", help="the damage-aware seat's configuration")
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
     return parser.parse_args(list(argv))
 
 
+def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) -> list[str]:
+    """What every worker is told beside its ring: the data it plays on, the encoder configuration
+    the service serves (a worker's rows are the service's buckets, so ``--rows`` is shared) and
+    the optional play settings. Paths and numbers only; nothing of a game."""
+    out = ["--root", root, "--encoder-config", str(encoder_config)]
+    if args.dex is not None:
+        out += ["--dex", args.dex]
+    if args.rows is not None:
+        out += ["--rows", str(args.rows)]
+    if args.slots is not None:
+        out += ["--slots", str(args.slots)]
+    if args.regime is not None:
+        out += ["--regime", args.regime]
+    if args.damage_aware_config is not None:
+        out += ["--damage-aware-config", args.damage_aware_config]
+    return out
+
+
 def main(argv: Sequence[str], ports: Any = None) -> int:
     """Start the service: networks, rings, R-inv, the workers, then serve until they exit."""
+    from areneon_ml.native_play import queries as corpus  # noqa: PLC0415
     from areneon_ml.native_play import setup, wave_host  # noqa: PLC0415
 
     args = parse_args(argv)
@@ -472,7 +504,16 @@ def main(argv: Sequence[str], ports: Any = None) -> int:
         directory = Path(args.environment_dir)
         directory.mkdir(parents=True, exist_ok=True)
         service.ensure_environment(args, ports, directory)
-        service.spawn_workers(args.worker_bin, str(directory / fp.FINGERPRINT_FILE))
+        config = directory / ENCODER_CONFIG_FILE
+        config.write_text(
+            json.dumps(service.networks["battle"].config.encoder.as_dict(), sort_keys=True),
+            encoding="utf-8",
+        )
+        service.spawn_workers(
+            args.worker_bin,
+            str(directory / fp.FINGERPRINT_FILE),
+            extra=worker_arguments(args, config, args.root or str(corpus.REPO)),
+        )
         service.set_ready()
         code = service.run()
     finally:

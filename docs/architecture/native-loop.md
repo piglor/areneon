@@ -333,7 +333,7 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
 - `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
 - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
 - `max_turns` (optional): the turn at which the engine stops a game, the run config's `generation.max_turns`; the request builder always sends it, so the
-  config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; no Rust constant holds it). A request without the field is byte for byte
+  config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; the worker's `DEFAULT_MAX_TURNS` only supplies the default of an absent field, as the TS and Python readers do, and never the limit of a configured run). A request without the field is byte for byte
   a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. The engine stops a battle once its turn counter reaches the limit and writes no result line, so a game the limit stops has no `|tie` in its channels (the Showdown runner's cap writes one); the adapter never types protocol lines (`tests/producer_rule.rs`), so ending such a game as the runner does needs the fork to write the tie itself. The Rust game worker (`crates/areneon-loop-py/src/worker/request.rs`) reads the field the same way as `wave_host.py` (same rule wording, `DEFAULT_MAX_TURNS` 100 when absent) and sets `Setup.max_turns` from it.
 - `threads`: the Rust pool's threads (see below).
 
@@ -347,6 +347,11 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `--native-threads N` (1 to 1024, only with `--native-wave`) replaces the Rust pool's share of the thread budget (`budget.rust`, so `request.threads` and the summary's
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
+
+`--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
+instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
+names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
+Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt.
 
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
 
