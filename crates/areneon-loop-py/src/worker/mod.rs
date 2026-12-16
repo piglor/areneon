@@ -1,4 +1,4 @@
-//! The Python-free game worker (ADR-034 section 1, step I3): `wave-request/1` on stdin, records on stdout.
+//! The Python-free game worker: `wave-request/1` on stdin, records on stdout.
 //!
 //! The process does what `python -m areneon_ml.native_play.wave_host` does, byte for byte, with the policy behind a
 //! port ([`policy::PolicyPort`]) instead of torch: it reads one request line, builds the host over the request's plan
@@ -10,6 +10,13 @@
 //! (never a value of the request); nothing is written to stdout in either case. The records are written only after the
 //! whole attempt finished and every record was checked against the plan, then `done` last, so a stream without `done`
 //! is never a complete wave.
+//!
+//! `--requests single` (the default) serves one request line and requires the input to end after it. `--requests
+//! session` serves request lines until the input ends: the policy (for a ring worker, the mapped and validated ring
+//! and its liveness watch) is set up once before the first request, then each line is played, its events and `done`
+//! written and flushed, and the process exits 0 at the end of the input. A malformed or failed request ends the
+//! session with its exit code after the output of the requests before it. The host, the engine threads and the
+//! environment file are per request; the ring's sequence numbers go on across requests.
 
 pub mod driver;
 pub mod events;
@@ -96,10 +103,21 @@ pub struct Args {
     /// One row count for every bucket; `None` is the defaults.
     pub rows: Option<u32>,
     pub slots: usize,
+    /// One request per process, or many.
+    pub requests: RequestMode,
     pub regime: String,
     pub damage_aware_config: Option<String>,
     /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
     pub ring: Option<RingArgs>,
+}
+
+/// How many request lines a process serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestMode {
+    /// One line, then the input must end.
+    Single,
+    /// Lines until the input ends.
+    Session,
 }
 
 /// What the inference service tells a worker it spawned (`docs/architecture/native-inference-ring.md`, start-up).
@@ -151,6 +169,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         "policy",
         "rows",
         "slots",
+        "requests",
         "regime",
         "damage-aware-config",
         "ring-name",
@@ -206,6 +225,11 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     if !matches!(regime, "closed" | "open") {
         return Err(usage("--regime is closed or open"));
     }
+    let requests = match found.get("requests").copied().unwrap_or("single") {
+        "single" => RequestMode::Single,
+        "session" => RequestMode::Session,
+        _ => return Err(usage("--requests is single or session")),
+    };
     Ok(Args {
         dex: need("dex")?,
         root: need("root")?,
@@ -215,6 +239,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
             .map(|n| u32::try_from(n).map_err(|_| usage("--rows is at most 4294967295")))
             .transpose()?,
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
+        requests,
         regime: regime.to_owned(),
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
         ring,
@@ -376,6 +401,16 @@ fn open_wakes(args: &Args) -> Result<Option<ring_sys::Eventfds>, Fail> {
     Ok(Some(wakes))
 }
 
+/// The environment document of the inference service (a JSON file), read as it is now.
+fn read_environment(path: &str) -> Result<Json, Fail> {
+    let value: Value = serde_json::from_str(&read_text(
+        path,
+        "the environment document is a readable file",
+    )?)
+    .map_err(|_| failure("the environment document is JSON"))?;
+    Ok(events::json_of(&value)?)
+}
+
 fn ring_policy(
     args: &Args,
     ring: &RingArgs,
@@ -403,11 +438,7 @@ fn ring_policy(
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| failure("the encoder configuration has a max_picks"))?;
-    let environment: Value = serde_json::from_str(&read_text(
-        &ring.environment,
-        "the environment document is a readable file",
-    )?)
-    .map_err(|_| failure("the environment document is JSON"))?;
+    let environment = read_environment(&ring.environment)?;
     let object = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -430,7 +461,7 @@ fn ring_policy(
         object,
         wakes,
         params,
-        events::json_of(&environment)?,
+        environment,
     )))
 }
 
@@ -475,6 +506,32 @@ pub fn play(
     check_environment_name(&request.inference_env_path)?;
     let buckets = buckets_with(args.rows);
     let mut policy = make_policy(args, &buckets, wakes)?;
+    play_on(request, args, damage, policy.as_mut())
+}
+
+/// One attempt over a request on a policy that may already have played: the stdout lines of the finished wave. The
+/// policy's replay counter is read as a difference, so the counters are this request's.
+///
+/// # Errors
+/// [`Fail`]: nothing is committed.
+pub fn play_request(
+    request: &WaveRequest,
+    args: &Args,
+    policy: &mut dyn PolicyPort,
+) -> Result<Vec<String>, Fail> {
+    let damage = damage_aware_config(request, args)?;
+    check_environment_name(&request.inference_env_path)?;
+    play_on(request, args, damage, policy)
+}
+
+fn play_on(
+    request: &WaveRequest,
+    args: &Args,
+    damage: Option<Value>,
+    policy: &mut dyn PolicyPort,
+) -> Result<Vec<String>, Fail> {
+    let buckets = buckets_with(args.rows);
+    let replays_before = policy.replays();
     policy
         .accepts_temperature(request.sampling.temperature_ppm)
         .map_err(|e| Fail::Failure(e.0))?;
@@ -515,13 +572,13 @@ pub fn play(
     let mut host = setup
         .build_with(damage_text.as_deref())
         .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?;
-    let played = driver::play(&mut host, policy.as_mut(), request.sampling.temperature_ppm)
+    let played = driver::play(&mut host, &mut *policy, request.sampling.temperature_ppm)
         .map_err(|e| Fail::Failure(e.to_string()))?;
     let records = checked_records(request, played.records)?;
     let (stats, stages) = split_stats(
         host.stats(),
         played.rows,
-        policy.replays(),
+        policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
     let per_seat = host
@@ -539,27 +596,121 @@ pub fn play(
     ))
 }
 
-/// Read one request line, play it, write the events; the process's exit code is 0, 1 (failed) or 2 (bad request).
+/// Write the events of one wave and flush them; false (after a message on stderr) when the output cannot be written.
+fn emit(lines: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> bool {
+    let mut body = String::new();
+    for text in lines {
+        body.push_str(text);
+        body.push('\n');
+    }
+    let written = stdout
+        .write_all(body.as_bytes())
+        .and_then(|()| stdout.flush())
+        .is_ok();
+    if !written {
+        let _ = writeln!(stderr, "{PREFIX}: the events cannot be written");
+    }
+    written
+}
+
+fn report(fail: &Fail, stderr: &mut dyn Write) -> i32 {
+    let _ = writeln!(stderr, "{PREFIX}: {fail}");
+    fail.code()
+}
+
+fn read_line(buf: &mut String, input: &mut dyn BufRead) -> Result<usize, Fail> {
+    input
+        .read_line(buf)
+        .map_err(|_| Fail::Request("the wave request is one JSON object on one line".to_owned()))
+}
+
+/// What plays one non-empty request of a session on the session's policy.
+type PlayRequest<'a> =
+    dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail> + 'a;
+
+/// Read the request lines of a session and play each one on `policy`, writing its events as soon as it is finished.
+/// `play` is what plays one non-empty request; before it the environment file of a ring worker is read again, so a
+/// changed file is the environment of the next request.
+fn serve(
+    args: &Args,
+    policy: &mut dyn PolicyPort,
+    stdin: &mut dyn BufRead,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    play: &mut PlayRequest<'_>,
+) -> i32 {
+    loop {
+        let mut line = String::new();
+        let outcome = read_line(&mut line, stdin).and_then(|read| {
+            if read == 0 {
+                return Ok(None);
+            }
+            let request = parse_request(&line)?;
+            if request.entries.is_empty() {
+                return Ok(Some(events_of(&[], None)));
+            }
+            if let Some(ring) = &args.ring {
+                policy.set_environment(read_environment(&ring.environment)?);
+            }
+            play(&request, args, policy).map(Some)
+        });
+        match outcome {
+            Ok(None) => return 0,
+            Ok(Some(lines)) => {
+                if !emit(&lines, stdout, stderr) {
+                    return EXIT_FAILURE;
+                }
+            }
+            Err(fail) => return report(&fail, stderr),
+        }
+    }
+}
+
+/// A session: the policy is built before the first request is read, then the requests are served until the input ends.
+fn run_session(
+    args: &Args,
+    stdin: &mut dyn BufRead,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let built =
+        open_wakes(args).and_then(|wakes| make_policy(args, &buckets_with(args.rows), wakes));
+    match built {
+        Ok(mut policy) => serve(
+            args,
+            policy.as_mut(),
+            stdin,
+            stdout,
+            stderr,
+            &mut play_request,
+        ),
+        Err(fail) => report(&fail, stderr),
+    }
+}
+
+/// Read the request lines and play them, one process per request (`--requests single`) or all in one process
+/// (`--requests session`); the process's exit code is 0, 1 (failed) or 2 (bad request).
 pub fn run(
     argv: &[String],
     stdin: &mut dyn BufRead,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
+    let parsed_args = match parse_args(argv) {
+        Ok(found) => found,
+        Err(fail) => return report(&fail, stderr),
+    };
+    if parsed_args.requests == RequestMode::Session {
+        return run_session(&parsed_args, stdin, stdout, stderr);
+    }
     let lines = (|| {
-        let parsed_args = parse_args(argv)?;
         // the ring worker's liveness rule comes first, before any request is read
         let wakes = open_wakes(&parsed_args)?;
         let mut first = String::new();
         let mut second = String::new();
-        let read = |buf: &mut String, input: &mut dyn BufRead| {
-            input.read_line(buf).map_err(|_| {
-                Fail::Request("the wave request is one JSON object on one line".to_owned())
-            })
-        };
-        read(&mut first, stdin)?;
+        read_line(&mut first, stdin)?;
         let request = parse_request(&first)?;
-        read(&mut second, stdin)?;
+        read_line(&mut second, stdin)?;
         if !second.trim().is_empty() {
             return Err(Fail::Request(
                 "the wave request is one line: nothing follows it".to_owned(),
@@ -573,25 +724,13 @@ pub fn run(
     })();
     match lines {
         Ok(lines) => {
-            let mut body = String::new();
-            for text in &lines {
-                body.push_str(text);
-                body.push('\n');
+            if emit(&lines, stdout, stderr) {
+                0
+            } else {
+                EXIT_FAILURE
             }
-            if stdout
-                .write_all(body.as_bytes())
-                .and_then(|()| stdout.flush())
-                .is_err()
-            {
-                let _ = writeln!(stderr, "{PREFIX}: the events cannot be written");
-                return EXIT_FAILURE;
-            }
-            0
         }
-        Err(fail) => {
-            let _ = writeln!(stderr, "{PREFIX}: {fail}");
-            fail.code()
-        }
+        Err(fail) => report(&fail, stderr),
     }
 }
 
@@ -900,5 +1039,327 @@ mod tests {
         let request = parse_request(&plain.to_string()).unwrap();
         assert!(damage_aware_config(&request, &args).unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A policy with a settable environment, over the fake policy's rows.
+    struct EnvPolicy {
+        inner: FakePolicy,
+        environment: Json,
+    }
+
+    impl EnvPolicy {
+        fn new() -> Self {
+            Self {
+                inner: FakePolicy::new(&buckets_with(None)),
+                environment: Json::Null,
+            }
+        }
+    }
+
+    impl PolicyPort for EnvPolicy {
+        fn environment(&mut self) -> Result<Json, policy::PortError> {
+            Ok(self.environment.clone())
+        }
+
+        fn set_environment(&mut self, environment: Json) {
+            self.environment = environment;
+        }
+
+        fn infer(&mut self, batch: &mut policy::Batch<'_>) -> Result<(), policy::PortError> {
+            self.inner.infer(batch)
+        }
+
+        fn replays(&self) -> u64 {
+            self.inner.replays()
+        }
+    }
+
+    /// Plays no game: states the request's first game, the policy's environment and the replays this request added
+    /// (one forward pass over one row), so a session's output shows what the policy carried from one request to the next.
+    fn stand_in(
+        request: &WaveRequest,
+        _: &Args,
+        policy: &mut dyn PolicyPort,
+    ) -> Result<Vec<String>, Fail> {
+        let before = policy.replays();
+        let rows = [areneon_loop::host::RowInfo {
+            role: areneon_loop::engine::Role::Battle,
+            bucket: 16,
+            slot: 0,
+            seat: areneon_loop::sampler::Player::P1,
+            request_seq: 1,
+            candidates: 2,
+            offset: 0,
+            row: None,
+        }];
+        let mut answers = [0.0_f32; 2];
+        policy
+            .infer(&mut policy::Batch::new(
+                0,
+                1_000_000,
+                &rows,
+                &[],
+                &mut answers,
+            ))
+            .map_err(|e| Fail::Failure(e.0))?;
+        let environment = policy.environment().map_err(|e| Fail::Failure(e.0))?;
+        Ok(vec![
+            format!(
+                "game {} attempt {} env {} replays {}",
+                request.entries[0].game,
+                request.attempt,
+                environment.jcs(),
+                policy.replays() - before
+            ),
+            "done".to_owned(),
+        ])
+    }
+
+    fn line(attempt: u64) -> String {
+        let mut value = request_value();
+        value["attempt"] = serde_json::json!(attempt);
+        format!("{value}\n")
+    }
+
+    fn session(args: &Args, policy: &mut dyn PolicyPort, input: &str) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = serve(
+            args,
+            policy,
+            &mut input.as_bytes(),
+            &mut out,
+            &mut err,
+            &mut stand_in,
+        );
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    fn fresh(input: &str) -> (i32, String, String) {
+        let args = parse_args(&argv(&["--requests", "session"])).unwrap();
+        session(&args, &mut EnvPolicy::new(), input)
+    }
+
+    #[test]
+    fn the_requests_argument_is_single_by_default_and_session_by_name() {
+        assert_eq!(
+            parse_args(&argv(&[])).unwrap().requests,
+            RequestMode::Single
+        );
+        assert_eq!(
+            parse_args(&argv(&["--requests", "single"]))
+                .unwrap()
+                .requests,
+            RequestMode::Single
+        );
+        assert_eq!(
+            parse_args(&argv(&["--requests", "session"]))
+                .unwrap()
+                .requests,
+            RequestMode::Session
+        );
+        let refused = parse_args(&argv(&["--requests", "many"])).unwrap_err();
+        assert_eq!(refused.code(), EXIT_REQUEST);
+        assert!(refused.to_string().contains("single or session"));
+    }
+
+    #[test]
+    fn two_requests_in_one_session_are_the_output_of_two_runs() {
+        let (a, b) = (line(1), line(2));
+        let (code_a, out_a, _) = fresh(&a);
+        let (code_b, out_b, _) = fresh(&b);
+        let (code, out, err) = fresh(&format!("{a}{b}"));
+        assert_eq!((code_a, code_b, code, err.as_str()), (0, 0, 0, ""));
+        assert_eq!(out, format!("{out_a}{out_b}"));
+        assert!(out_a.contains("attempt 1") && out_b.contains("attempt 2"));
+        // the replays of the second request are its own, not the first's carried over
+        assert_eq!(out.matches("replays 1").count(), 2);
+    }
+
+    #[test]
+    fn the_same_request_twice_gives_the_same_output_twice() {
+        let a = line(3);
+        let (_, once, _) = fresh(&a);
+        let (code, twice, _) = fresh(&format!("{a}{a}"));
+        assert_eq!(code, 0);
+        assert_eq!(twice, format!("{once}{once}"));
+    }
+
+    #[test]
+    fn a_malformed_second_request_exits_2_after_the_first_ones_full_output() {
+        let a = line(1);
+        let (_, first, _) = fresh(&a);
+        let (code, out, err) = fresh(&format!("{a}{{\n"));
+        assert_eq!((code, out.as_str()), (EXIT_REQUEST, first.as_str()));
+        assert!(err.starts_with("areneon wave host: the wave request is one JSON object"));
+        // a blank line is not a request either, and a request is not played after a failed one
+        let (code, out, _) = fresh(&format!("{a}\n{a}"));
+        assert_eq!((code, out), (EXIT_REQUEST, first));
+    }
+
+    #[test]
+    fn the_end_of_the_input_ends_a_session_and_an_empty_wave_is_only_done() {
+        assert_eq!(fresh(""), (0, String::new(), String::new()));
+        let mut empty = request_value();
+        empty["entries"] = serde_json::json!([]);
+        empty["teams"] = serde_json::json!([]);
+        let (code, out, _) = fresh(&format!("{empty}\n{empty}"));
+        assert_eq!(
+            (code, out.as_str()),
+            (
+                0,
+                "{\"games\":0,\"kind\":\"done\"}\n{\"games\":0,\"kind\":\"done\"}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failed_request_ends_the_session_with_its_code_and_a_broken_output_is_a_failure() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let a = line(1);
+        let args = parse_args(&argv(&[])).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut broken =
+            |_: &WaveRequest, _: &Args, _: &mut dyn PolicyPort| -> Result<Vec<String>, Fail> {
+                Err(Fail::Failure("a rule".to_owned()))
+            };
+        let code = serve(
+            &args,
+            &mut EnvPolicy::new(),
+            &mut format!("{a}{a}").as_bytes(),
+            &mut out,
+            &mut err,
+            &mut broken,
+        );
+        assert_eq!((code, out.is_empty()), (EXIT_FAILURE, true));
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "areneon wave host: a rule\n"
+        );
+        let mut err = Vec::new();
+        let code = serve(
+            &args,
+            &mut EnvPolicy::new(),
+            &mut a.as_bytes(),
+            &mut Closed,
+            &mut err,
+            &mut stand_in,
+        );
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .contains("cannot be written")
+        );
+    }
+
+    #[test]
+    fn an_environment_change_between_requests_is_picked_up() {
+        let dir = std::env::temp_dir().join(format!("areneon-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("env.json");
+        std::fs::write(&path, "{\"gpu\":1}").unwrap();
+        let mut args = parse_args(&argv(&["--requests", "session"])).unwrap();
+        args.ring = Some(RingArgs {
+            name: "/areneon-ring-ab12-0".to_owned(),
+            req_fd: 0,
+            done_fd: 0,
+            service_pid: 0,
+            encoder_version: "enc1:00".to_owned(),
+            environment: path.to_str().unwrap().to_owned(),
+        });
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rewrite = path.clone();
+        let mut plays = 0;
+        let mut play = |request: &WaveRequest, a: &Args, p: &mut dyn PolicyPort| {
+            plays += 1;
+            let lines = stand_in(request, a, p);
+            // the service rewrites its environment after the first request was played
+            std::fs::write(&rewrite, "{\"gpu\":2}").unwrap();
+            lines
+        };
+        let code = serve(
+            &args,
+            &mut EnvPolicy::new(),
+            &mut format!("{}{}", line(1), line(2)).as_bytes(),
+            &mut out,
+            &mut err,
+            &mut play,
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!((code, plays), (0, 2));
+        assert!(out.contains("env {\"gpu\":1}") && out.contains("env {\"gpu\":2}"));
+        assert!(out.find("\"gpu\":1").unwrap() < out.find("\"gpu\":2").unwrap());
+        // an unreadable environment file is a failure of that request, after the output before it
+        std::fs::remove_file(&path).unwrap();
+        let (code, out, err) = session(&args, &mut EnvPolicy::new(), &line(3));
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert!(err.contains("the environment document is a readable file"));
+        // without ring arguments the file is not read: the policy's own environment stands
+        args.ring = None;
+        let (code, out, _) = session(&args, &mut EnvPolicy::new(), &line(3));
+        assert_eq!(code, 0);
+        assert!(out.contains("env null"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_is_run_through_the_process_entry_and_single_mode_still_refuses_trailing_data() {
+        let mut empty = request_value();
+        empty["entries"] = serde_json::json!([]);
+        empty["teams"] = serde_json::json!([]);
+        let session_argv = argv(&["--requests", "session"]);
+        let (code, out, _) = run_with(&session_argv, &format!("{empty}\n{empty}\n"));
+        assert_eq!(
+            (code, out.as_str()),
+            (
+                0,
+                "{\"games\":0,\"kind\":\"done\"}\n{\"games\":0,\"kind\":\"done\"}\n"
+            )
+        );
+        let (code, out, err) = run_with(&session_argv, &format!("{empty}\n{{\n"));
+        assert_eq!(
+            (code, out.as_str()),
+            (EXIT_REQUEST, "{\"games\":0,\"kind\":\"done\"}\n")
+        );
+        assert!(err.contains("one JSON object"));
+        let (code, out, err) = run_with(&argv(&[]), &format!("{empty}\n{empty}\n"));
+        assert_eq!((code, out.as_str()), (EXIT_REQUEST, ""));
+        assert!(err.contains("nothing follows"));
+        // a ring session that the service did not spawn refuses before it reads a request
+        let (code, out, err) = run_with(
+            &ring_argv(&["--requests", "session"]),
+            &format!("{empty}\n"),
+        );
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert!(err.contains("not what the inference service passed"));
+    }
+
+    #[test]
+    fn a_request_on_a_standing_policy_is_checked_like_a_single_one() {
+        let args = parse_args(&argv(&["--requests", "session"])).unwrap();
+        let mut bad = request_value();
+        bad["inference_env_path"] = serde_json::json!("/x/env.json");
+        bad["entries"][1]["seats"]["p2"] = serde_json::json!(0);
+        let request = parse_request(&bad.to_string()).unwrap();
+        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        assert_eq!(refused.code(), EXIT_REQUEST);
+        assert!(refused.to_string().contains("inference-env.json"));
+        // the damage-aware seat needs its record here as in a single run
+        let request = parse_request(&request_value().to_string()).unwrap();
+        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        assert!(refused.to_string().contains("no admitted record, no seat"));
     }
 }

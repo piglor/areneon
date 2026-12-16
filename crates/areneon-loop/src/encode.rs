@@ -24,13 +24,16 @@
 //!
 //! The one place the module differs from a plain use of the observation crates: the encoder is built once and leaked
 //! (`Box::leak`) so that per-game readers can hold it across waves; its vocabulary is a deep copy of the reducer
-//! data's, made once per run.
+//! data's, made once per process for each engine-data root and configuration (a later [`RowEncoder::load`] of the same
+//! root and configuration shares it and takes only its own teams; [`static_loads`] counts the builds).
 
 #![allow(clippy::pedantic)]
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::player_view::Regime;
@@ -270,6 +273,82 @@ fn leak_slice<T>(list: Vec<T>) -> &'static [T] {
 
 // ---- the encoder ----
 
+/// What [`RowEncoder::load`] leaks: the encoder and its vocabulary, for one engine-data root and one configuration.
+#[derive(Clone, Copy)]
+struct Statics {
+    encoder: &'static Encoder<'static>,
+    vocab: &'static Vocab<'static>,
+}
+
+/// One build: its engine-data root, its configuration and what it leaked.
+type Built = (PathBuf, Config, Statics);
+
+/// The encoders this process has built, by root and configuration. Each is built, and leaked, once: a process that
+/// serves many requests (the worker's session mode) loads the same data for each of them and must not grow.
+static STATICS: Mutex<Vec<Built>> = Mutex::new(Vec::new());
+
+/// How many times this process has leaked an encoder's data.
+static LOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many times this process has built (and leaked) the data of an encoder: once per distinct root and
+/// configuration, however many [`RowEncoder`]s it has loaded.
+#[must_use]
+pub fn static_loads() -> usize {
+    LOADS.load(Ordering::Relaxed)
+}
+
+fn statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
+    let mut cache = STATICS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, _, found)) = cache
+        .iter()
+        .find(|(known, set, _)| known.as_path() == root && *set == config)
+    {
+        return Ok(*found);
+    }
+    let built = build_statics(root, config)?;
+    LOADS.fetch_add(1, Ordering::Relaxed);
+    cache.push((root.to_path_buf(), config, built));
+    Ok(built)
+}
+
+fn build_statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
+    let loaded = EncoderData::load(root, config).map_err(EncodeError::Data)?;
+    let config = *loaded.config();
+    let vocab = loaded
+        .run(|encoder| leak_vocab(encoder.vocab()))
+        .map_err(EncodeError::Options)?;
+    let tables = Tables::load(loaded.table())?;
+    let mut ids: BTreeSet<&str> = BTreeSet::new();
+    for list in [vocab.moves, vocab.items, vocab.abilities] {
+        ids.extend(list.iter().copied());
+    }
+    ids.extend(vocab.conditions.unwrap_or(&[]).iter().copied());
+    ids.extend(PROTOCOL_VOLATILES);
+    // The hashes are an optimisation of the encoder (an id outside them is hashed when read).
+    let buckets: Vec<(&'static str, u32)> = ids
+        .into_iter()
+        .filter_map(|id| first4(id).map(|hash| (leak_str(id), hash)))
+        .collect();
+    let rows: Vec<&'static [i64]> = tables.damage_taken.into_iter().map(leak_slice).collect();
+    let species: Vec<&'static [usize]> = tables.species_types.into_iter().map(leak_slice).collect();
+    let chart: &'static Chart<'static> = Box::leak(Box::new(Chart {
+        damage_taken: leak_slice(rows),
+        species_types: leak_slice(species),
+        move_type: leak_slice(tables.move_type),
+        move_status: leak_slice(tables.move_status),
+    }));
+    let encoder = Encoder::new(
+        vocab,
+        config,
+        leak_slice(tables.base_pp),
+        leak_slice(buckets),
+        Some(chart),
+    )
+    .map_err(|why| EncodeError::Options(why.0.to_owned()))?;
+    let encoder: &'static Encoder<'static> = Box::leak(Box::new(encoder));
+    Ok(Statics { encoder, vocab })
+}
+
 /// The encoder, the teams of the pool and the regime of the format: what every game of a run shares. Built once;
 /// it is also the wave's [`Observer`], whose digest is the placeholder the row's digest replaces.
 pub struct RowEncoder {
@@ -281,7 +360,9 @@ pub struct RowEncoder {
 }
 
 impl RowEncoder {
-    /// An encoder over the committed engine data of `root`.
+    /// An encoder over the committed engine data of `root`. The leaked tables are built once per process for each
+    /// `root` and `config` (a later load of the same two shares them, so a process that serves many requests does not
+    /// grow); the teams and the regime are the encoder's own.
     ///
     /// `teams` is the pool the plan's team indices point into (each a list of sets); `candidate_budget` bounds the
     /// candidates one half-wave's arena holds at once (the arena is allocated once, at the smaller of this and the
@@ -300,43 +381,10 @@ impl RowEncoder {
         if let Some(set) = &config.options.candidate_features {
             return Err(EncodeError::Features(set.id.name()));
         }
-        let loaded = EncoderData::load(root, config).map_err(EncodeError::Data)?;
-        let config = *loaded.config();
-        let vocab = loaded
-            .run(|encoder| leak_vocab(encoder.vocab()))
-            .map_err(EncodeError::Options)?;
-        let tables = Tables::load(loaded.table())?;
-        let mut ids: BTreeSet<&str> = BTreeSet::new();
-        for list in [vocab.moves, vocab.items, vocab.abilities] {
-            ids.extend(list.iter().copied());
-        }
-        ids.extend(vocab.conditions.unwrap_or(&[]).iter().copied());
-        ids.extend(PROTOCOL_VOLATILES);
-        // The hashes are an optimisation of the encoder (an id outside them is hashed when read).
-        let buckets: Vec<(&'static str, u32)> = ids
-            .into_iter()
-            .filter_map(|id| first4(id).map(|hash| (leak_str(id), hash)))
-            .collect();
-        let rows: Vec<&'static [i64]> = tables.damage_taken.into_iter().map(leak_slice).collect();
-        let species: Vec<&'static [usize]> =
-            tables.species_types.into_iter().map(leak_slice).collect();
-        let chart: &'static Chart<'static> = Box::leak(Box::new(Chart {
-            damage_taken: leak_slice(rows),
-            species_types: leak_slice(species),
-            move_type: leak_slice(tables.move_type),
-            move_status: leak_slice(tables.move_status),
-        }));
-        let encoder = Encoder::new(
-            vocab,
-            config,
-            leak_slice(tables.base_pp),
-            leak_slice(buckets),
-            Some(chart),
-        )
-        .map_err(|why| EncodeError::Options(why.0.to_owned()))?;
+        let shared = statics(root, config)?;
         Ok(Self {
-            encoder: Box::leak(Box::new(encoder)),
-            vocab,
+            encoder: shared.encoder,
+            vocab: shared.vocab,
             teams,
             regime,
             candidate_budget,
