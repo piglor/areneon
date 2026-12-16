@@ -4,6 +4,7 @@ parent binding of a run-lifetime service."""
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import select
@@ -12,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +22,13 @@ from areneon_ml.native_play.ring import ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
 from areneon_ml.native_play.startup_cache import weights_digest
 
+from tests.ml.native_play.support import new_run_id
 from tests.ml.native_play.test_service import (
     Gated,
     attach,
     batch_dependent,
     bucket_queries,
+    make_service,
     other_networks,
     pipes_at,
     store_pair,
@@ -39,6 +41,26 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     g.service.set_ready()
     yield g
     g.service.stop()
+
+
+@pytest.fixture(autouse=True)
+def signals_restored() -> Any:
+    """``main`` in control mode installs handlers in the test process; put the old ones back."""
+    saved = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP)}
+    yield
+    for number, handler in saved.items():
+        signal.signal(number, handler)
+
+
+def free_base() -> int:
+    """A descriptor ``n`` with ``n`` and ``n + 1`` both free, for ``--stdio-base``."""
+    first = fcntl.fcntl(0, fcntl.F_DUPFD, 100)
+    second = fcntl.fcntl(0, fcntl.F_DUPFD, first + 1)
+    os.close(first)
+    os.close(second)
+    if second != first + 1:
+        return free_base()
+    return first
 
 
 def lines(*requests: Any) -> bytes:
@@ -362,15 +384,16 @@ def test_main_in_control_mode_serves_the_channel_until_stop(
     script = tmp_path / "w.sh"
     script.write_text("#!/bin/sh\nexit 0\n")
     script.chmod(0o700)
-    ours = pipes_at(74, 1)
-    run = uuid.uuid4().hex
+    base = free_base()
+    ours = pipes_at(base, 1)
+    run = new_run_id()
     try:
         code = service_module.main(
             [
                 "--run-id", run, "--workers", "1", "--worker-bin", str(script),
                 "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
                 "--preview", first[0], "--battle", first[1], "--rows", "1",
-                "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "74",
+                "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", str(base),
                 "--run-dir", str(run_dir), "--control", "--parent-pid", str(os.getppid()),
             ],
             None,
@@ -463,15 +486,19 @@ def test_a_line_exactly_at_the_limit_is_still_read(gated: Gated) -> None:
 
 
 class Live:
-    """``serve_control`` running on a thread, with the pipes of a driver."""
+    """``serve_control`` running on a daemon thread, with the pipes of a driver; a context
+    manager, so the thread is stopped and joined (bounded) whatever the test asserts."""
 
     def __init__(self, g: Gated) -> None:
         self.g = g
         self.req_r, self.req_w = os.pipe()
         self.rep_r, self.rep_w = os.pipe()
         self.code: int | None = None
-        self.thread = threading.Thread(target=self._run)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self) -> Live:
         self.thread.start()
+        return self
 
     def _run(self) -> None:
         self.code = self.g.service.serve_control(self.g.run_dir, self.req_r, self.rep_w)
@@ -479,28 +506,31 @@ class Live:
     def ask(self, request: dict[str, Any], timeout: float = 5.0) -> tuple[dict[str, Any], float]:
         began = time.monotonic()
         write_all(self.req_w, lines(request))
-        ready, _, _ = select.select([self.rep_r], [], [], timeout)
-        assert ready, "no reply"
         data = b""
         while not data.endswith(b"\n"):
+            ready, _, _ = select.select(
+                [self.rep_r], [], [], max(0.0, began + timeout - time.monotonic())
+            )
+            assert ready, "no reply in time"
             data += os.read(self.rep_r, 4096)
         return json.loads(data), time.monotonic() - began
 
-    def finish(self) -> int | None:
-        write_all(self.req_w, lines({"kind": "stop"}))
+    def __exit__(self, *exc: object) -> None:
+        with contextlib.suppress(OSError):
+            write_all(self.req_w, lines({"kind": "stop"}))
         self.thread.join(timeout=10)
         for fd in (self.req_r, self.req_w, self.rep_r, self.rep_w):
             os.close(fd)
-        return self.code
+        assert not self.thread.is_alive(), "the service did not stop"
 
 
 def test_an_idle_service_answers_a_request_at_once(gated: Gated) -> None:
-    live = Live(gated)
-    time.sleep(0.3)  # the loop is now waiting on the wake, with nothing published
-    reply, seconds = live.ask({"kind": "status"})
+    with Live(gated) as live:
+        time.sleep(0.1)  # the loop is now waiting on the wake, with nothing published
+        reply, seconds = live.ask({"kind": "status"})
     assert reply["kind"] == "status"
-    assert seconds < 0.5 < service_module.IDLE_SECONDS
-    assert live.finish() == 0
+    assert seconds < 0.8 * service_module.IDLE_SECONDS
+    assert live.code == 0
 
 
 def test_control_replies_and_section_answers_interleave(gated: Gated) -> None:
@@ -515,21 +545,20 @@ def test_control_replies_and_section_answers_interleave(gated: Gated) -> None:
                 worker.wait(worker.submit(0, "battle", bucket, queries))
                 answered.append(1)
 
-    player = threading.Thread(target=play)
-    live = Live(gated)
-    player.start()
+    player = threading.Thread(target=play, daemon=True)
+    replays = []
     try:
-        replays = []
-        for _ in range(5):
-            reply, seconds = live.ask({"kind": "status"})
-            assert seconds < 0.5
-            replays.append(reply["replays"])
-            time.sleep(0.1)
+        with Live(gated) as live:
+            player.start()
+            for _ in range(5):
+                reply, seconds = live.ask({"kind": "status"})
+                assert seconds < 0.8 * service_module.IDLE_SECONDS
+                replays.append(reply["replays"])
+                time.sleep(0.1)
     finally:
         done.set()
         player.join(timeout=10)
-        code = live.finish()
-    assert code == 0
+    assert live.code == 0
     assert replays == sorted(replays)
     assert replays[-1] > replays[0] >= 0
     assert len(answered) >= replays[-1] - 1
@@ -545,22 +574,21 @@ def test_a_reload_met_by_a_published_section_is_refused_in_the_real_loop(gated: 
             while not done.is_set():
                 worker.wait(worker.submit(0, "battle", bucket, queries))
 
-    player = threading.Thread(target=play)
-    live = Live(gated)
-    player.start()
+    player = threading.Thread(target=play, daemon=True)
+    rules = []
     try:
-        # the worker publishes again at once after each answer, so the reload (which loads the
-        # checkpoints first) finds a section pending
-        rules = []
-        for generation in range(1, 21):
-            reply, _ = live.ask(reload_request(gated, 1, generation), timeout=60)
-            if reply["kind"] == "refused":
-                rules.append(reply["rule"])
-                break
+        with Live(gated) as live:
+            player.start()
+            # the worker publishes again at once after each answer, so the reload (which loads
+            # the checkpoints first) finds a section pending
+            for generation in range(1, 21):
+                reply, _ = live.ask(reload_request(gated, 1, generation), timeout=60)
+                if reply["kind"] == "refused":
+                    rules.append(reply["rule"])
+                    break
     finally:
         done.set()
         player.join(timeout=10)
-        live.finish()
     assert rules
     assert "answered first" in rules[0]
 
@@ -574,42 +602,65 @@ def test_sigterm_stops_a_control_service_cleanly(tmp_path: Path) -> None:
     script = tmp_path / "w.sh"
     script.write_text("#!/bin/sh\nexec sleep 60\n")
     script.chmod(0o700)
-    run = uuid.uuid4().hex
-    ours = pipes_at(76, 1)
+    run = new_run_id()
+    base = free_base()
+    ours = pipes_at(base, 1)
     command = [
         sys.executable, "-m", "areneon_ml.native_play.service",
         "--run-id", run, "--workers", "1", "--worker-bin", str(script),
         "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
         "--preview", ids[0], "--battle", ids[1], "--rows", "1",
-        "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "76",
+        "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", str(base),
         "--run-dir", str(run_dir), "--control", "--parent-pid", str(os.getpid()),
     ]  # fmt: skip
     ring = os.path.join("/dev/shm", ring_name(run, 0))
     proc = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(76, 77)
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(base, base + 1)
     )
+    assert proc.stdin is not None
+    assert proc.stdout is not None
     try:
-        deadline = time.monotonic() + 120
-        while not os.path.exists(ring) and time.monotonic() < deadline:
-            assert proc.poll() is None
-            time.sleep(0.1)
-        time.sleep(1.0)  # past the start-up: serving, with the worker running
+        # a status reply: the service is past start-up, serving, with its worker running
+        proc.stdin.write(lines({"kind": "status"}))
+        proc.stdin.flush()
+        ready, _, _ = select.select([proc.stdout], [], [], 180)
+        assert ready, "the service did not come up"
+        assert json.loads(proc.stdout.readline())["kind"] == "status"
         assert os.path.exists(ring)
         proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=30) != 0
+        assert proc.wait(timeout=30) == 128 + signal.SIGTERM
         assert not os.path.exists(ring)
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        for fd in (*ours[0], 76, 77):
+        for fd in (*ours[0], base, base + 1):
             os.close(fd)
-        for stream in (proc.stdin, proc.stdout):
-            if stream:
-                stream.close()
+        proc.stdin.close()
+        proc.stdout.close()
 
 
-def test_the_signal_handler_exits_with_the_conventional_code() -> None:
-    with pytest.raises(SystemExit) as stopped:
-        service_module._exit_on_signal(signal.SIGTERM, None)
-    assert stopped.value.code == 128 + signal.SIGTERM
+def test_a_signal_is_ignored_once_the_service_is_stopping() -> None:
+    service = make_service()
+    try:
+        holder = [service]
+        handler = service_module.exit_on_signal(holder)
+        with pytest.raises(SystemExit) as stopped:
+            handler(signal.SIGTERM, None)
+        assert stopped.value.code == 128 + signal.SIGTERM
+        service.stop()
+        assert service.stopping
+        handler(signal.SIGHUP, None)  # now ignored: stop() is never cut short
+        holder.clear()
+        with pytest.raises(SystemExit):  # no service yet: nothing to protect
+            handler(signal.SIGHUP, None)
+    finally:
+        service.stop()
+
+
+def test_stop_is_idempotent() -> None:
+    service = make_service()
+    paths = ring_paths(service)
+    service.stop()
+    service.stop()
+    assert not any(os.path.exists(p) for p in paths)

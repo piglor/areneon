@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -57,3 +58,15 @@ def tiny_config(path: Path) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+TEST_RUN_PREFIX = "7e57"  # hex, so a valid run id; no other process names a ring with it
+made_run_ids: list[str] = []  # the run ids this test process made, read by the ring cleanup
+
+
+def new_run_id() -> str:
+    """A run id for a service under test: the test prefix and random hex. It is recorded, so the
+    cleanup checks (and removes) the rings of the test's own runs and no other."""
+    run_id = TEST_RUN_PREFIX + uuid.uuid4().hex[: 32 - len(TEST_RUN_PREFIX)]
+    made_run_ids.append(run_id)
+    return run_id
