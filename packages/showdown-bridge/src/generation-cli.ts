@@ -21,7 +21,7 @@ import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
 import { type BeliefFeaturesFactory, SheetTotals } from "./belief-features.ts";
 import { DivergenceRun, inferenceFlagsProblem } from "./inference-divergence.ts";
 import { labelCounts } from "./search-labeller.ts";
-import { PolicyWorkerClient } from "./policy-worker.ts";
+import { type EvaluationClient, type PolicyClient, PolicyWorkerClient } from "./policy-worker.ts";
 import { PastPoolError, readPastPool } from "./past-pool.ts";
 import { leaveFigures, printProfile, startProfile, stopProfile, timed } from "./profile.ts";
 import { exitWhenParentDies, vouchTo } from "./parent-link.ts";
@@ -61,6 +61,8 @@ export interface NativeGenerationContext {
   early?: NativeEarlyStart;
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
+  /** Makes the batch-1 CPU worker of the run's own checkpoints (never batching): required on the wave path, which scores a sample of its decisions on it every generation. */
+  batch1?: () => PolicyClient & EvaluationClient & { start(): Promise<void>; close(): Promise<void> };
 }
 /** Work a native runner started before the pool was read: `handle` is the runner's own, handed back in the context; `cancel` ends it and may be called more than once. */
 export interface NativeEarlyStart {
@@ -687,7 +689,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {

@@ -1,0 +1,5 @@
+{
+  "bound_ppm": 500,
+  "format": "native-rescore-bound/1",
+  "source": "The largest difference, in parts per million, between the probabilities a native wave generation played with and the same decision scored again on the CPU batch-1 worker that the generation's own re-score may show before it fails. Padded batched kernels differ from batch 1 by tens of ppm (the recorded fixtures of the batched-inference measure show 41 and 63); the bound is ten times the larger. Re-checked against the largest difference the medium smoke measures; a change is a new file and a new hash, never an edit."
+}

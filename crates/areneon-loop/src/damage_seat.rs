@@ -46,6 +46,7 @@ use crate::native_port::{
 use crate::observed::{DamageAwareSeat, SeatTables};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::Observer;
+use crate::priors::PriorsSink;
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, seat_of};
 use crate::shadow::{ShadowPolicy, ShadowReport, ShadowedSeat};
@@ -260,6 +261,10 @@ impl Observer for Seated {
 
     fn damage_aware(&self) -> Option<&dyn SeatMaker> {
         Some(&*self.maker)
+    }
+
+    fn priors(&self) -> Option<&PriorsSink> {
+        self.inner.priors()
     }
 }
 

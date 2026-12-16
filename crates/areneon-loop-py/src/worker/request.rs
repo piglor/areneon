@@ -75,6 +75,21 @@ pub struct WaveRequest {
     pub entries: Vec<Entry>,
 }
 
+impl WaveRequest {
+    /// The attempt's `rescore-priors/<attempt>/` directory beside `inference-env.json` (`priorsDir` of `native-rescore-priors.ts`, and
+    /// the Python host's own path), where the host leaves the probabilities its policy played with for the re-score.
+    #[must_use]
+    pub fn priors_dir(&self) -> String {
+        std::path::Path::new(&self.inference_env_path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(""))
+            .join("rescore-priors")
+            .join(self.attempt.to_string())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 fn count(value: &Value) -> Option<u64> {
     value.as_u64()
 }
@@ -338,6 +353,25 @@ mod tests {
     use super::tests_support::request_value as request;
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_priors_directory_is_the_attempts_beside_the_environment_file() {
+        let parsed = parse_request(&request().to_string()).unwrap();
+        assert_eq!(
+            parsed.priors_dir(),
+            format!("/x/rescore-priors/{}", parsed.attempt)
+        );
+        let bare = WaveRequest {
+            inference_env_path: "inference-env.json".to_owned(),
+            ..parsed
+        };
+        assert!(bare.priors_dir().starts_with("rescore-priors/"));
+        let rootless = WaveRequest {
+            inference_env_path: String::new(),
+            ..bare
+        };
+        assert!(rootless.priors_dir().starts_with("rescore-priors/"));
+    }
 
     fn rule(value: &Value) -> String {
         parse_request(&value.to_string()).unwrap_err().0
