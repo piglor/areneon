@@ -15,7 +15,7 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -283,7 +283,7 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
 describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
-  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number } = {}) => ({ ...context(config, out), native_wave });
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];
   const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
@@ -362,6 +362,69 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(summary.wave.routed_processes).toBe(2);
     expect(summary.wave.threads).toMatchObject({ rust: 24 - 2 - 2 - 3, routed_cores: 3 });
     expect(host.closed).toBe(1);
+  });
+
+  it("plays on the host that was started early and ends it, and ends it too when the run is refused", async () => {
+    stub();
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-early-"));
+    dirs.push(out);
+    const host = fakeHost();
+    const cancelled: number[] = [];
+    const early = { handle: host, cancel: () => (cancelled.push(1), Promise.resolve()) };
+    const ran = await nativeRunnerWith({ audit: auditPort() })({ ...wave(withBackend, out, { routed: 2, workers: 2 }), early });
+    expect(ran.examples).toBeGreaterThan(0);
+    expect(host.closed).toBe(1);
+    expect(cancelled).toEqual([1]);
+    const refused = { ...withBackend, sheet_regimes: {} } as never;
+    await expect(nativeRunnerWith({ audit: auditPort() })({ ...wave(refused, "x", { workers: 2 }), early })).rejects.toThrow(/sheet_regimes is refused/);
+    expect(cancelled).toEqual([1, 1]);
+  });
+
+  describe("the service started beside the pool read", () => {
+    const script = fileURLToPath(new URL("./support/fake-ring-service.ts", import.meta.url));
+    const launches = (log: string): string[][] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as string[]) : []);
+    const logOf = (): string => {
+      const dir = mkdtempSync(join(tmpdir(), "areneon-early-start-"));
+      dirs.push(dir);
+      return join(dir, "argv.jsonl");
+    };
+
+    it("starts nothing for an injected host, the in-process host or a command that cannot be read", () => {
+      vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
+      const runner = nativeRunnerWith();
+      expect(runner.start?.({ workers: 2 })).toBeUndefined();
+      expect(runner.start?.({})).toBeUndefined();
+      expect(nativeRunnerWith({ wave_host: () => fakeHost() }).start?.({ workers: 2 })).toBeUndefined();
+    });
+
+    it("starts the service of the default command at once, and ends it when it is cancelled", async () => {
+      const log = logOf();
+      vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
+      vi.stubEnv("ARGV_LOG", log);
+      vi.stubEnv("MODE", "service-hang");
+      const started = nativeRunnerWith().start?.({ workers: 2 });
+      expect(started).toBeDefined();
+      await vi.waitFor(() => expect(launches(log).length).toBe(1));
+      await started?.cancel();
+      await started?.cancel();
+    });
+
+    it("gives the service the default cache unless its command, ARENEON_RINV_CACHE or the environment says otherwise", async () => {
+      expect(rinvCacheArguments(["python"], {})).toEqual(["--rinv-cache", DEFAULT_RINV_CACHE]);
+      expect(DEFAULT_RINV_CACHE.endsWith(join(".tmp", "rinv-cache"))).toBe(true);
+      expect(rinvCacheArguments(["python", "--rinv-cache", "/c"], {})).toEqual([]);
+      expect(rinvCacheArguments(["python"], { ARENEON_RINV_CACHE: "/c" })).toEqual([]);
+      expect(rinvCacheArguments(["python"], { ARENEON_RINV_CACHE: "" })).toEqual([]);
+      const log = logOf();
+      vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
+      vi.stubEnv("ARGV_LOG", log);
+      vi.stubEnv("MODE", "ok");
+      const host = defaultWaveHost(1, {});
+      for await (const event of host.play(requestOf([selfEntry(0, { p1: 0, p2: 1 })], undefined, 1))) void event;
+      await host.close();
+      const argv = launches(log)[0] as string[];
+      expect(argv.slice(argv.indexOf("--rinv-cache"), argv.indexOf("--rinv-cache") + 2)).toEqual(["--rinv-cache", DEFAULT_RINV_CACHE]);
+    });
   });
 
   it("puts the host's stats and per-stage times in the summary's wave block", () => {

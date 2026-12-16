@@ -43,11 +43,13 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
+from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
-from areneon_ml.native_play.host import NativeDriver
+from areneon_ml.native_play.host import NO_REPORT, NativeDriver
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
+from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
 
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
 IDLE_SECONDS = 1.0
@@ -167,7 +169,7 @@ class InferenceService:
         )
         probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
         queries = probe_of(args, self.networks, self.game)
-        if self.mix_workers and not self.cross_worker_check(queries, CROSS_CHECKS, args.seed):
+        if self.mix_workers and not self._cross_worker_gate(args, ports, queries, evidence):
             self.mix_workers = False  # ADR-034 §3: R-inv holds per worker, not across workers
         self.batching = "mixed" if self.mix_workers else "per_worker"
         document = fp.with_service(
@@ -176,6 +178,52 @@ class InferenceService:
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
         return document
+
+    def _cross_worker_gate(
+        self, args: argparse.Namespace, ports: Any, queries: Sequence[EncodedQuery], evidence: Any
+    ) -> bool:
+        """The cross-worker check, or its cached pass.
+
+        With ``--rinv-cache`` and a pool identity the check has a key (``startup_cache.cross_key``).
+        A stored pass is adopted only after the first ``CROSS_PROBE_CHECKS`` placements of the
+        seeded sequence pass again on this process's device; anything else (no entry, a refused
+        directory, a failing sample) runs the full check. Only a pass is stored.
+        """
+        from areneon_ml.native_play import setup  # noqa: PLC0415 (heavy, as in ``main``)
+
+        pool_identity = getattr(ports, "pool_identity", None)
+        if not args.rinv_cache or pool_identity is None:
+            return self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+        say = evidence or (lambda _event: None)
+        store = cache.RinvCache(
+            Path(args.rinv_cache), lambda m: say({"kind": "rinv_cache_note", "note": m})
+        )
+        key = cache.cross_key(
+            base=fp.fingerprint(self.inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT)),
+            runtime=cache.runtime_inputs(self.inference.device),
+            game=self.game,
+            networks=self.networks,
+            fillers=setup.fillers(self.networks, self.game),
+            pool_identity=pool_identity(args, self.networks, self.game),
+            buckets=self.inference.buckets,
+            checks=CROSS_CHECKS,
+            seed=args.seed,
+        )
+        event: dict[str, Any] = {"kind": "cross_cache", "key": key, "outcome": "miss"}
+        passed = False
+        if store.lookup_cross(key):
+            passed = self.cross_worker_check(queries, CROSS_PROBE_CHECKS, args.seed)
+            event["outcome"] = "hit" if passed else "miss"
+            event["reason"] = "sample matched" if passed else "sample differs"
+        if not passed:
+            passed = self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+            if passed:
+                store.store_cross(key, CROSS_CHECKS)
+        event["passed"] = passed
+        event["pid"] = os.getpid()
+        say(event)
+        store.record(event)
+        return passed
 
     def cross_worker_check(self, queries: Sequence[EncodedQuery], checks: int, seed: int) -> bool:
         """R-inv across workers (ADR-034 §3): sections of two simulated workers share one replay,

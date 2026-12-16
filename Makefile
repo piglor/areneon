@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-deny
+.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-lint rust-cover rust-tail rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown
@@ -113,11 +113,19 @@ native-loop-py-smoke:
 # The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
 # rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against
 # the Python worker, so python3 is required (ARENEON_REQUIRE_PYTHON). Coverage is the per-crate line floor.
-rust:
+# The root Cargo workspace gate in three parts (CI runs them as separate steps, so the slow TypeScript reference of the row gate
+# can be made beside the first one): `make rust` is all three, in this order.
+rust: rust-lint rust-cover rust-tail
+
+rust-lint:
 	cargo fmt --all --check
 	cargo clippy --locked --all-targets --workspace -- -D warnings
+
+rust-cover:
 	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
 	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+
+rust-tail:
 	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
 	cargo run --locked -q -p areneon-observe --bin bit-equality -- check --offline
 
