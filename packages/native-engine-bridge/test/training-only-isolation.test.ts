@@ -48,6 +48,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-wave-host.ts",
   // The ADR-034 wave host (#1683): the same port as native-wave-host.ts, played by the inference service and the Rust workers; reached from native-run.ts only.
   "packages/team-dataset/src/native-wave-ring.ts",
+  // The run-lifetime host over the same wave port: one service and its workers for a whole run; reached from native-run.ts and native-wave-ring.ts only.
+  "packages/team-dataset/src/native-wave-run-ring.ts",
   "packages/team-dataset/src/native-run.ts",
   // The driver's side of a native generation: it builds the standing and appends the events (it names the Node runner, imports no engine).
   "ml/areneon_ml/loop/__main__.py",
