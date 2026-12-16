@@ -5,12 +5,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
 import { RunHostError, runRingHost } from "../src/native-wave-run-ring.ts";
 import { requestOf, selfEntry } from "./support/wave-pool.ts";
 
+const SIGNALLED = fileURLToPath(new URL("./support/run-ring-signal-script.ts", import.meta.url));
 const SCRIPT = fileURLToPath(new URL("./support/fake-run-ring-service.ts", import.meta.url));
 const dirs: string[] = [];
 const hosts: { close(): Promise<void> }[] = [];
@@ -124,14 +126,22 @@ describe("runRingHost", () => {
     expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
   });
 
-  it("deals a plan shorter than the workers to the first workers and answers an empty plan with only its done line", async () => {
+  it("refuses a plan with fewer games than workers, before anything is written to a worker, and goes on", async () => {
     const m = made("ok");
     await m.host.begin({ generation: 1, ...pair(1) });
-    const got = await events(m.host, request(2));
-    expect(got.map((event) => event.kind)).toEqual(["record", "record", "done"]);
-    expect(got[2]).toEqual({ kind: "done", games: 2 });
-    expect((await events(m.host, request(0))).map((event) => event.kind)).toEqual(["done"]);
-    expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5); // the workers that idled serve a later plan
+    for (const count of [0, 2]) expect((await codeOf(events(m.host, request(count)))).code).toBe("plan_too_small");
+    expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
+    expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5);
+  });
+
+  it("fails the run at once when a worker speaks or ends between waves, not at the next wave", async () => {
+    for (const [mode, code] of [["stray-at-1", "protocol"], ["worker-exit-at-1", "worker_died"]] as const) {
+      const m = made(mode);
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await events(m.host, request(3, 1));
+      await gone(m); // nothing was asked of the host since
+      expect((await codeOf(m.host.begin({ generation: 2, ...pair(2) }))).code, mode).toBe(code);
+    }
   });
 
   it("ends the run with a typed error and leaves nothing behind when a reload is refused", async () => {
@@ -272,4 +282,23 @@ describe("runRingHost", () => {
     await host.begin({ generation: 1, ...pair(1) });
     expect((await events(host, request(1))).map((event) => event.kind)).toEqual(["record", "done"]);
   });
+
+  it("leaves no service, ring object or scratch directory when the process holding the host is signalled in a wave", async () => {
+    for (const [name, number] of [["SIGTERM", 15], ["SIGINT", 2], ["SIGHUP", 1]] as const) {
+      const runId = randomBytes(6).toString("hex");
+      const child = spawn(process.execPath, [SIGNALLED], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, RUN_ID: runId } });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+      await vi.waitFor(() => expect(out).toContain("ready"), { timeout: 30_000 });
+      const pid = Number(/pid (\d+)/.exec(out)?.[1]);
+      const scratchDir = /dir (\S+)/.exec(out)?.[1] as string;
+      expect(existsSync(`/dev/shm/areneon-ring-${runId}-0`) && existsSync(scratchDir)).toBe(true);
+      child.kill(name);
+      expect(await exited, name).toBe(128 + number);
+      await vi.waitFor(() => expect(alive(pid)).toBe(false));
+      expect(existsSync(scratchDir)).toBe(false);
+      expect([0, 1].filter((i) => existsSync(`/dev/shm/areneon-ring-${runId}-${i}`))).toEqual([]);
+    }
+  }, 120_000);
 });

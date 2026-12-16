@@ -539,10 +539,12 @@ export async function runGenerationCli(
     console.error(`play-generation: ${error.message}`);
     return 1;
   }
+  const leave = run.session ? closeOnSignals(() => run.close()) : undefined;
   try {
     if (run.session) return await playSession(run, sessionInput ?? createInterface({ input: process.stdin }));
     return await playRun(run);
   } finally {
+    leave?.();
     await run.close();
   }
 }
@@ -564,6 +566,27 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
       }
     },
   });
+}
+
+/**
+ * A session that is signalled (SIGTERM, SIGINT, SIGHUP) ends what it holds first (`close`: the run's host stops its service, which unlinks its rings), then exits with 128 plus the
+ * signal number. A second signal while it closes is ignored. Returns the function that takes the handlers away again.
+ */
+export function closeOnSignals(close: () => Promise<void>): () => void {
+  const numbers = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
+  let closing = false;
+  const handlers = (Object.keys(numbers) as (keyof typeof numbers)[]).map((name) => {
+    const handler = (): void => {
+      if (closing) return;
+      closing = true;
+      void close().then(() => process.exit(128 + numbers[name]), () => process.exit(128 + numbers[name]));
+    };
+    process.on(name, handler);
+    return [name, handler] as const;
+  });
+  return () => {
+    for (const [name, handler] of handlers) process.off(name, handler);
+  };
 }
 
 /** The one generation (or calibration, or population generation) the command line asks for. */

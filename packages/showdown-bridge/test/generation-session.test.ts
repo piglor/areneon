@@ -20,6 +20,7 @@ import { writeCheckpoint } from "./checkpoint-store.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url));
+const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
 let dir: string;
@@ -301,7 +302,23 @@ describe("play-generation --session", () => {
       }
     }, 120_000);
 
-    it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
+      it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
+      const signals = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
+      for (const [name, number] of Object.entries(signals)) {
+        const root = mkdtempSync(join(dir, "signal-"));
+        const state = join(root, "state.json");
+        writeFileSync(state, "{}");
+        const child = spawn(process.execPath, [SIGNAL, ...common(), "--session", "--native-wave", "--native-workers", "2"], { stdio: ["pipe", "ignore", "inherit"], env: { ...process.env, SIGNAL_DIR: root } });
+        const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+        child.stdin.write(`${request(1, A, B, join(root, "g"), { native_state: state, native_summary: join(root, "s.json"), routed_policy_id: `policy:${"e".repeat(64)}` })}\n`);
+        await vi.waitFor(() => expect(readdirSync(root)).toContain("begun"), { timeout: 60_000 });
+        child.kill(name as NodeJS.Signals);
+        expect(await exited, name).toBe(128 + number);
+        expect(readdirSync(root).filter((entry) => entry === "scratch" || entry.startsWith("closed"))).toEqual(["closed"]);
+      }
+    }, 180_000);
+
+  it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
       const { runner } = kit();
       await expect(runGenerationCli([...common(), "--session", "--native-wave", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
       await expect(runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "2", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, (() => undefined) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);

@@ -6,7 +6,7 @@
 //
 // Fail closed. A refused or failed reload, a reply that is not the one asked for, a service or worker that dies or speaks unasked, a second use of the channel while
 // something is pending: each ends the run with a `RunHostError` carrying a code and a rule; the service and its workers are ended and what they made removed, and every
-// later call throws the same error. A wave answers only when every worker has finished, so a failed wave yields no record. The control channel is written only when no
+// later call throws the same error. A worker that speaks or ends between waves ends the run at once. A plan with fewer games than the run has workers is refused (`plan_too_small`), so a generation's environment record is the one a fresh service of that size writes. A wave answers only when every worker has finished, so a failed wave yields no record. The control channel is written only when no
 // wave is in play and no reload is waiting; a wave in play when the run is closed is ended by a signal, not a `stop`.
 //
 // The parent-death signal of the service follows the thread that spawned it: this host spawns from the thread that calls it, the process's main thread.
@@ -21,7 +21,7 @@ import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type Wave
 import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, SHM_DIRECTORY, STDERR_TAIL } from "./native-wave-ring.ts";
 import { splitWaveRequest } from "./native-wave-request.ts";
 
-export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed";
+export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed" | "plan_too_small";
 
 export class RunHostError extends WaveHostError {
   override name = "RunHostError";
@@ -205,6 +205,20 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
     const control = new Lines(child.stdout as Readable);
     const workers = Array.from({ length: count }, (_, index) => new Lines(child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable));
     for (let index = 0; index < count; index++) (child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).on("error", () => undefined);
+    // A worker that speaks or ends while nothing was asked of it ends the run now. While a wave plays, its lines and its end are read by that wave.
+    for (const lines of workers) {
+      lines.onUnasked = (line) => {
+        if (playing || stopping || closed) return;
+        if (line !== null) {
+          fail(new RunHostError("protocol", withTail("a worker spoke before it was asked")));
+          return;
+        }
+        // Workers end with their service: give the service a moment to be seen ending, so the error names the cause.
+        void Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 200))]).then(() => {
+          fail(exited ? new RunHostError("service_died", withTail("the inference service ended while the run was going")) : new RunHostError("worker_died", withTail("a worker ended while nothing was asked of it")));
+        });
+      };
+    }
     const started: Live = { runId, directory, child, ended, isEnded: () => exited, control, workers, tail: () => tail };
     live = started;
     // A line nobody asked for is the service saying it failed (or nonsense); the end of the stream is the service gone.
@@ -255,13 +269,15 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       usable();
       const running = live;
       if (running === undefined || reloading || playing) throw new RunHostError("busy", "a wave is played on the run's workers only after a reload and one at a time");
+      // The run's workers are all there for the whole run, and a plan dealt to fewer of them would write an environment a fresh service of that size writes: refused, nothing sent.
+      if (request.entries.length < options.workers) throw new RunHostError("plan_too_small", "a generation under a run-lifetime host has at least as many games as the run has workers");
       const answers = await (async () => {
         playing = true;
         try {
-          const shares = splitWaveRequest(request, Math.max(1, Math.min(options.workers, request.entries.length)));
-          for (const [index, lines] of running.workers.entries()) {
+          const shares = splitWaveRequest(request, options.workers);
+          for (const lines of running.workers) {
             if (lines.buffered > 0) throw new RunHostError("protocol", "a worker spoke before it was asked");
-            if (lines.ended && index < shares.length) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
+            if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
           }
           const aborted = new Promise<never>((_resolve, reject) => {
             failWave = reject;

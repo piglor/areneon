@@ -29,13 +29,13 @@ const count = Number(value("--workers"));
 const ids = Array.from({ length: count }, (_, i) => `/dev/shm/areneon-ring-${value("--run-id")}-${i}`);
 for (const path of ids) writeFileSync(path, "");
 publish(served(value("--preview"), value("--battle")));
+process.stderr.write(`dir ${value("--environment-dir")}\n`);
 const control = argv.includes("--control");
 if (!control) process.stderr.write(`pid ${process.pid}\n`);
 const base = Number(value("--stdio-base"));
 const worker = fileURLToPath(new URL("./fake-wave-session-process.ts", import.meta.url));
 const children: ChildProcess[] = Array.from({ length: count }, (_, i) => {
-  const crash = at("worker-crash");
-  const child = spawn(process.execPath, [worker], { stdio: [base + 2 * i, base + 2 * i + 1, "inherit"], env: { ...process.env, SERVED_FILE: servedFile, MODE: crash === undefined ? "ok" : `crash-at-${crash}` } });
+  const child = spawn(process.execPath, [worker], { stdio: [base + 2 * i, base + 2 * i + 1, "inherit"], env: { ...process.env, SERVED_FILE: servedFile, MODE: mode } });
   for (const fd of [base + 2 * i, base + 2 * i + 1]) closeSync(fd);
   return child;
 });
