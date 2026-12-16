@@ -215,12 +215,39 @@ def test_the_bf16_what_if_runs_the_step_under_autocast_and_reports_its_loss_cost
     differences = bf16["first_iteration_loss_minus_fp32"]
     assert set(differences) == set(fp32["first_iteration_losses"])
     for role, terms in differences.items():
-        assert terms["value_loss"] == pytest.approx(
-            bf16["first_iteration_losses"][role]["value_loss"]
-            - fp32["first_iteration_losses"][role]["value_loss"]
-        )
+        for term, difference in terms.items():
+            assert difference == (
+                bf16["first_iteration_losses"][role][term]
+                - fp32["first_iteration_losses"][role][term]
+            )
+    # like for like: a second fp32 run repeats the first-iteration losses exactly, so a bf16
+    # difference is the precision and not run-to-run noise
+    again = lb.run_sweep(
+        commit="d" * 40, device_name="cpu", model="tiny", minibatches=(16,),
+        placements=("host",), decisions=1, epochs=1, iterations=1, warmup=1,
+    )["results"][0]  # fmt: skip
+    assert again["first_iteration_losses"] == fp32["first_iteration_losses"]
     assert "bf16" in record["amp"]
     json.dumps(record)
+
+
+def test_bf16_is_unsupported_on_a_gpu_without_native_bf16(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: False)
+    cuda = torch.device("cuda")
+    assert not lb.precision_supported("bf16", cuda)
+    assert lb.precision_supported("fp32", cuda)
+    assert lb.precision_supported("bf16", torch.device("cpu"))
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    assert lb.precision_supported("bf16", cuda)
+    monkeypatch.setattr(lb, "precision_supported", lambda p, _d: p != "bf16")
+    entry = lb.measure(
+        model="tiny", minibatch=16, placement_name="host", epochs=1, device_name="cpu",
+        precision="bf16", steps=small_set(), game=game(), iterations=1, warmup=0,
+    )  # fmt: skip
+    assert entry["status"] == "unsupported"
+    assert entry["precision"] == "bf16"
 
 
 def test_the_precision_context_is_autocast_for_bf16_only() -> None:

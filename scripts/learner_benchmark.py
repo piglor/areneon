@@ -265,6 +265,13 @@ def autocast_for(precision: str, device: torch.device) -> contextlib.AbstractCon
     return contextlib.nullcontext()
 
 
+def precision_supported(precision: str, device: torch.device) -> bool:
+    """Whether ``device`` can run ``precision``: bf16 needs native bf16 on a CUDA device."""
+    if precision == "bf16" and device.type == "cuda":
+        return bool(torch.cuda.is_bf16_supported())
+    return True
+
+
 def first_losses(report: TrainReport) -> dict[str, dict[str, float]]:
     """The loss terms of a report per role."""
     return {
@@ -372,6 +379,9 @@ def measure(  # noqa: PLR0913
         "run_config_hash": config.hash,
     }
     seeds = {"preview": config.init_preview, "battle": config.init_battle}
+    if not precision_supported(precision, device):
+        entry["status"] = "unsupported"
+        return entry
     try:
         with placement(placement_name, steps, device) as resident_bytes:
             entry["resident_bytes"] = resident_bytes

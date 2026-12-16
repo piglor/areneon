@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ast
+import gc
 import json
 import re
+import weakref
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -77,13 +80,58 @@ def test_the_bf16_inference_differs_a_little_from_fp32() -> None:
     reference = BucketedInference(networks, fillers, cpu, candidate_widths=(384,), rows=4)
     other = ib.AutocastInference(networks, fillers, cpu, candidate_widths=(384,), rows=4)
     queries = ib.fit_rows(pool["battle"], 384, 4)
-    found = ib.accuracy(reference, other, "battle", 0, queries)
+    ref = reference.forward_rows("battle", 0, queries)
+    found = ib.accuracy(ref, other.forward_rows("battle", 0, queries), queries)
     assert 0 < found["max_abs_logit_difference"] < 1
     assert found["max_abs_probability_difference"] <= 1
     assert 0 <= found["best_candidate_agreement"] <= 1
-    same = ib.accuracy(reference, reference, "battle", 0, queries)
+    same = ib.accuracy(ref, ref, queries)
     assert same["max_abs_logit_difference"] == 0
     assert same["best_candidate_agreement"] == 1
+
+
+def test_only_one_inference_is_alive_while_a_precision_is_measured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[weakref.ref[BucketedInference]] = []
+    original = BucketedInference.__init__
+
+    def register(self: BucketedInference, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        created.append(weakref.ref(self))
+
+    monkeypatch.setattr(BucketedInference, "__init__", register)
+    measure = ib.measure_role
+    alive: list[int] = []
+
+    def spy(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        gc.collect()
+        alive.append(sum(ref() is not None for ref in created))
+        return measure(*args, **kwargs)
+
+    monkeypatch.setattr(ib, "measure_role", spy)
+    _, _, pool, networks, fillers = tiny()
+    entries = ib.run_rows(
+        rows=2, networks=networks, fillers=fillers, device=torch.device("cpu"), pool=pool,
+        widths={role: 384 for role in ROLES}, repeats=1, warmup=0,
+    )  # fmt: skip
+    assert len(created) == 2
+    assert alive == [1, 1, 1, 1]
+    assert all(e["status"] == "ok" for e in entries)
+
+
+def test_bf16_is_unsupported_where_the_device_has_no_native_bf16(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lb, "precision_supported", lambda p, _d: p != "bf16")
+    _, _, pool, networks, fillers = tiny()
+    entries = ib.run_rows(
+        rows=2, networks=networks, fillers=fillers, device=torch.device("cpu"), pool=pool,
+        widths={role: 384 for role in ROLES}, repeats=1, warmup=0,
+    )  # fmt: skip
+    bf16 = [e for e in entries if e["precision"] == "bf16"]
+    assert [(e["role"], e["status"]) for e in bf16] == [(r, "unsupported") for r in ROLES]
+    assert all(e["status"] == "ok" for e in entries if e["precision"] == "fp32")
 
 
 def test_the_median_is_of_synchronised_timed_runs() -> None:

@@ -10,7 +10,10 @@ weight or checkpoint is written.
 For each role (preview, battle) and each bucket size (rows per replay) the record has:
 
 * ``graph``: the GPU time of one replay of the captured graph, inputs resident (CUDA events);
-* ``eager``: the same forward run eagerly on a device-resident batch;
+  the replay runs on the filler rows the graph was captured with, which costs the same as real
+  rows because the shapes are fixed;
+* ``eager``: the same forward run eagerly on a device-resident batch (it leaves out the
+  device-to-host copy of the outputs that ``pipeline`` includes);
 * ``pipeline``: a replay as the service does it, from a pinned host batch: copy in, graph,
   copy out, wait;
 * ``python_collate``: the same with the batch padded and stacked in Python for every replay;
@@ -20,7 +23,8 @@ For each role (preview, battle) and each bucket size (rows per replay) the recor
 Every time also comes as decisions per second (rows of a replay over its time). The widths of
 the buckets are the ones the role's queries mostly use: one candidate width per role.
 
-``bf16`` is a what-if that the service does not use: the same forward under
+``bf16`` is a what-if that the service does not use (it needs a GPU with native bf16: L4, A100
+or H100, not a T4; elsewhere its entries read ``unsupported``): the same forward under
 ``torch.autocast(bfloat16)``, captured as a graph in that mode. Its outputs are compared with
 the fp32 outputs on the same queries (largest absolute difference of the logits of the real
 candidates, of the values and of the probabilities, and how often the best candidate agrees).
@@ -192,6 +196,7 @@ def measure_role(  # noqa: PLR0913, PLR0917
     rows = inference.buckets[index].rows
     pinned = inference.prepare(role, index, queries, pin=True)
     resident = to_device(inference.prepare(role, index, queries), device)
+    # replays the graph on the filler rows it was captured with: shapes, not values, set the cost
     graph_ms = graph_milliseconds(inference, role, index, 50)
     timings = {
         "eager": median_seconds(
@@ -226,16 +231,13 @@ def measure_role(  # noqa: PLR0913, PLR0917
     return out
 
 
-def accuracy(
-    reference: BucketedInference,
-    other: BucketedInference,
-    role: str,
-    index: int,
-    queries: Sequence[EncodedQuery],
-) -> dict[str, Any]:
-    """How far ``other``'s outputs are from ``reference``'s on the same queries."""
-    ref_logits, ref_value, ref_probs = reference.forward_rows(role, index, queries)
-    logits, value, probs = other.forward_rows(role, index, queries)
+Outputs = tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+
+
+def accuracy(reference: Outputs, other: Outputs, queries: Sequence[EncodedQuery]) -> dict[str, Any]:
+    """How far ``other``'s (logits, values, probabilities) are from ``reference``'s."""
+    ref_logits, ref_value, ref_probs = reference
+    logits, value, probs = other
     counts = torch.tensor([q.pending.shape[0] for q in queries])
     real = torch.arange(ref_logits.shape[1])[None, :] < counts[:, None]
     ref_best = ref_logits.masked_fill(~real, float("-inf")).argmax(dim=1)
@@ -261,6 +263,46 @@ def reset_peak(device: torch.device) -> None:
         torch.cuda.reset_peak_memory_stats(device)
 
 
+def run_precision(  # noqa: PLR0913
+    *,
+    precision: str,
+    rows: int,
+    networks: Mapping[str, PolicyNetwork],
+    fillers: Mapping[str, EncodedQuery],
+    device: torch.device,
+    pool: Mapping[str, Sequence[EncodedQuery]],
+    widths: Mapping[str, int],
+    repeats: int,
+    warmup: int,
+    clock: Callable[[], float] = time.perf_counter,
+) -> tuple[list[dict[str, Any]], dict[str, Outputs]]:
+    """One precision at one bucket size: its entries and its outputs per role (CPU tensors).
+
+    The inference lives only inside this call, so its graphs and buffers are freed before the
+    next precision is built and the peak memory is its own.
+    """
+    candidate_widths = sorted(set(widths.values()))
+    reset_peak(device)
+    kind = BucketedInference if precision == "fp32" else AutocastInference
+    inference = kind(networks, fillers, device, candidate_widths=candidate_widths, rows=rows)
+    entries: list[dict[str, Any]] = []
+    outputs: dict[str, Outputs] = {}
+    for role in ROLES:
+        index = candidate_widths.index(widths[role])
+        queries = fit_rows(pool[role], widths[role], rows)
+        entries.append(
+            measure_role(
+                inference, networks[role], role, index, queries, precision, repeats, warmup, clock
+            )
+        )
+        outputs[role] = inference.forward_rows(role, index, queries)
+    peak = peak_memory(device)
+    for entry in entries:
+        entry["peak_memory_bytes"] = peak
+        entry["status"] = "ok"
+    return entries, outputs
+
+
 def run_rows(  # noqa: PLR0913
     *,
     rows: int,
@@ -273,52 +315,39 @@ def run_rows(  # noqa: PLR0913
     warmup: int,
     clock: Callable[[], float] = time.perf_counter,
 ) -> list[dict[str, Any]]:
-    """The entries of one bucket size: both roles, fp32 and bf16, then the bf16 accuracy."""
-    candidate_widths = sorted(set(widths.values()))
-    inferences: dict[str, BucketedInference] = {}
-    peaks: dict[str, int | None] = {}
+    """The entries of one bucket size: fp32, then bf16 with its accuracy against the fp32 outputs.
+
+    One precision is built, measured and freed at a time. A device without bf16 gets
+    ``unsupported`` entries for bf16.
+    """
     entries: list[dict[str, Any]] = []
+    reference: dict[str, Outputs] = {}
     try:
         for precision in PRECISIONS:
-            reset_peak(device)
-            kind = BucketedInference if precision == "fp32" else AutocastInference
-            inferences[precision] = kind(
-                networks, fillers, device, candidate_widths=candidate_widths, rows=rows
-            )
-            for role in ROLES:
-                index = candidate_widths.index(widths[role])
-                entries.append(
-                    measure_role(
-                        inferences[precision],
-                        networks[role],
-                        role,
-                        index,
-                        fit_rows(pool[role], widths[role], rows),
-                        precision,
-                        repeats,
-                        warmup,
-                        clock,
+            if not lb.precision_supported(precision, device):
+                entries += [
+                    {"rows": rows, "role": role, "precision": precision, "status": "unsupported"}
+                    for role in ROLES
+                ]
+                continue
+            found, outputs = run_precision(
+                precision=precision, rows=rows, networks=networks, fillers=fillers,
+                device=device, pool=pool, widths=widths, repeats=repeats, warmup=warmup,
+                clock=clock,
+            )  # fmt: skip
+            if precision == "fp32":
+                reference = outputs
+            else:
+                for entry in found:
+                    role = entry["role"]
+                    entry["accuracy_vs_fp32"] = accuracy(
+                        reference[role], outputs[role], fit_rows(pool[role], widths[role], rows)
                     )
-                )
-            peaks[precision] = peak_memory(device)
-        for entry in entries:
-            entry["peak_memory_bytes"] = peaks[entry["precision"]]
-            if entry["precision"] == "bf16":
-                role = entry["role"]
-                queries = fit_rows(pool[role], widths[role], rows)
-                entry["accuracy_vs_fp32"] = accuracy(
-                    inferences["fp32"],
-                    inferences["bf16"],
-                    role,
-                    candidate_widths.index(widths[role]),
-                    queries,
-                )
-        for entry in entries:
-            entry["status"] = "ok"
+            entries += found
+            reset_peak(device)
     except torch.cuda.OutOfMemoryError:  # pragma: no cover (needs a CUDA device)
         entries = [{"rows": rows, "status": "out_of_memory"}]
     finally:
-        del inferences
         reset_peak(device)
     return entries
 
