@@ -21,9 +21,6 @@ use rayon::prelude::*;
 /// The text of a refusal: the batch API reports that a pick was refused, not the line.
 pub const UNAVAILABLE: &str = "[Unavailable choice]";
 
-/// The turn after which a native game is stopped as a tie (`max_turns` of the run configs).
-pub const MAX_TURNS: u32 = 100;
-
 /// The seats' names in the channels' `|player|` lines: the seat ids themselves, as the Showdown path's runner and the native battle server
 /// (`names=("p1", "p2")`) name them, so a replayed channel equals the one the wave recorded.
 pub const SEAT_NAMES: [&str; 2] = ["p1", "p2"];
@@ -45,7 +42,8 @@ pub struct NinjaskEngine {
 }
 
 impl NinjaskEngine {
-    /// `slots` empty slots. `channels` keeps each battle's streams (slower; the record's channels).
+    /// `slots` empty slots. `channels` keeps each battle's streams (slower; the record's channels). `max_turns` is the
+    /// turn at which the engine stops a game (it writes no result line): the run config's `max_turns`, carried by the caller.
     ///
     /// # Errors
     /// The format export cannot keep channels.
@@ -54,6 +52,7 @@ impl NinjaskEngine {
         pool: Arc<Vec<String>>,
         slots: usize,
         channels: bool,
+        max_turns: u32,
     ) -> Result<Self, EngineError> {
         let options = BatchOptions {
             names: SEAT_NAMES.map(String::from),
@@ -61,7 +60,7 @@ impl NinjaskEngine {
             ..BatchOptions::default()
         };
         let mut batch = Batch::with_options(dex, slots, options).map_err(err)?;
-        batch.turn_limit = MAX_TURNS;
+        batch.turn_limit = max_turns;
         Ok(Self {
             batch,
             pool,
@@ -269,13 +268,18 @@ pub struct IndexedEngine {
 }
 
 impl IndexedEngine {
-    /// `slots` empty slots.
+    /// `slots` empty slots; the engine stops a game when its turn counter reaches `max_turns` (no result line).
     ///
     /// # Errors
     /// The batch cannot be built.
-    pub fn new(dex: Arc<Dex>, pool: Arc<Vec<String>>, slots: usize) -> Result<Self, EngineError> {
+    pub fn new(
+        dex: Arc<Dex>,
+        pool: Arc<Vec<String>>,
+        slots: usize,
+        max_turns: u32,
+    ) -> Result<Self, EngineError> {
         let mut batch = Batch::with_options(dex, slots, BatchOptions::default()).map_err(err)?;
-        batch.turn_limit = MAX_TURNS;
+        batch.turn_limit = max_turns;
         Ok(Self {
             batch,
             pool,
