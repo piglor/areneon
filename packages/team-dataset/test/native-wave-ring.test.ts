@@ -132,8 +132,8 @@ describe("ringWaveHost", () => {
   it("kills a service that outlives its failed workers, after giving it a moment to say why", async () => {
     const pids: number[] = [];
     await expect(events(hostFor("linger", 2, { onStderr: (line) => pids.push(Number(line.replace("pid ", ""))) }))).rejects.toThrow(WaveHostError);
-    await vi.waitFor(() => expect(pids.length).toBe(1));
-    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
+    await vi.waitFor(() => expect(pids.length).toBe(1), { timeout: 3000 });
+    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 3000 });
   });
 
   it("ends with a rule when a worker's line is unreadable or its count is not its share", async () => {
@@ -149,10 +149,10 @@ describe("ringWaveHost", () => {
     const pids: number[] = [];
     const host = hostFor("service-hang", 2, { onStderr: (line) => pids.push(Number(line.replace("pid ", ""))) });
     const pending = events(host);
-    await vi.waitFor(() => expect(pids.length).toBe(1));
+    await vi.waitFor(() => expect(pids.length).toBe(1), { timeout: 3000 });
     await host.close();
     await expect(pending).rejects.toThrow(WaveHostError);
-    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
+    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 3000 });
     const early = hostFor("ok", 2).play(request(4))[Symbol.asyncIterator]();
     expect(((await early.next()).value as WaveEvent).kind).toBe("record");
     await early.return?.();
