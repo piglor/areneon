@@ -257,3 +257,10 @@ describe("mc-window verdict", () => {
     expect(runMcWindowCli(["verdict"], io(fakeProc([])))).toBe(2);
   });
 });
+
+describe("mc-window verdict with an mc-window/4 plan", () => {
+  it("refuses it: its generations are judged from generation reports, not one record per run", () => {
+    const fake = io(fakeProc([]));
+    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-v4-")), "--plan", join(repo, "config/throughput/mc-window-generations.json")], fake)).toBe(2);
+  });
+});
