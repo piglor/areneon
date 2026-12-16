@@ -124,7 +124,7 @@ def test_the_notice_names_the_source_and_the_basis() -> None:
     notice = (DIR / "usage-prior.2026-09-1630.NOTICE.txt").read_text(encoding="utf-8")
     for needle in (
         "Smogon",
-        "ADR-009",
+        "project owner accepted the risk",
         "not a legal opinion",
         "gen9championsvgc2026regmc-1630.json",
     ):

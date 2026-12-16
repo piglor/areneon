@@ -191,7 +191,7 @@ def test_ring_tensors_match_the_rust_source() -> None:
     }
     assert {n: e for _, n, e, _ in found} == expected
     assert re.search(
-        r"pub const MAX_ROWS: usize = 2 \* ",
+        r"pub const MAX_ROWS: usize = 2\s*\*\s*crate::capacity::ROSTER\s*;",
         (REPO / "crates/areneon-observe-core/src/encoder/mod.rs").read_text(),
     )
 
