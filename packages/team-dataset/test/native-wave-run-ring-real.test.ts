@@ -110,7 +110,12 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
         expect(a.masked).toEqual(b.masked);
         expect(a.chain).not.toBe(b.chain); // the reload chains its report onto the start's: the one field that tells a run host's record from a fresh service's
         chains.push(a.chain);
-        expect(readdirSync(join(dir, `run-gen${generation}`))).toEqual(["inference-env.json"]);
+        // the workers' played priors are the only other entry, one file for each worker that played
+        const own = join(dir, `run-gen${generation}`);
+        expect(readdirSync(own).filter((name) => name !== "rescore-priors")).toEqual(["inference-env.json"]);
+        const priors = readdirSync(join(own, "rescore-priors"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".jsonl"));
+        expect(priors.length).toBeGreaterThanOrEqual(1);
+        for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
       }
       expect(new Set(chains).size).toBe(3);
     } finally {
