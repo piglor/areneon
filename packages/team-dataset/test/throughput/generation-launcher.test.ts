@@ -337,11 +337,15 @@ describe("the launcher refuses before it starts anything", () => {
 
   it("a seat configuration that does not set the plan's shadow rate and seed, or a service command that names a checkpoint", async () => {
     const rate = setup();
-    writeFileSync(rate.w.seat, JSON.stringify({ shadow_seed: 1 }));
+    writeFileSync(rate.w.seat, JSON.stringify({ shadow_seed: "1" }));
     await refused(rate, [], /shadow_rate_ppm is not set explicitly to the plan's 100000/);
     const seed = setup();
-    writeFileSync(seed.w.seat, JSON.stringify({ shadow_rate_ppm: 100000, shadow_seed: 2 }));
-    await refused(seed, [], /shadow_seed is not set explicitly to the plan's 1/);
+    writeFileSync(seed.w.seat, JSON.stringify({ shadow_rate_ppm: 100000, shadow_seed: "2" }));
+    await refused(seed, [], /shadow_seed is not set explicitly to the plan's 1 as the string "1"/);
+    // the seat maker reads the seed as a string of lower-case hexadecimal digits and refuses a number
+    const number = setup();
+    writeFileSync(number.w.seat, JSON.stringify({ shadow_rate_ppm: 100000, shadow_seed: 1 }));
+    await refused(number, [], /shadow_seed is not set explicitly to the plan's 1 as the string "1"/);
     const named = setup();
     await refused(named, [], /names a checkpoint/, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--preview", PREVIEW_A, "--damage-aware-config", named.w.seat]) });
   });
@@ -423,22 +427,106 @@ describe("a void run ends the whole session, not only its first process", () => 
 });
 
 describe("kill() is bounded", () => {
-  it("returns within its bound when a member left the session holding the output pipe", async () => {
+  it("returns within its short bound when a member left the session holding the output pipe, and says whether it timed out", async () => {
     const dir = tempDir();
     const pidFile = join(dir, "away");
-    const real = realPorts(undefined, 500);
-    // `setsid` puts the sleeper in a session of its own; it keeps the inherited stdout pipe open, so the session's output never closes
+    const real = realPorts(undefined, 200);
+    // `setsid` puts the sleeper in a session of its own; it keeps the inherited stdout pipe open, so the session's output never closes by itself
     const session = real.start("sh", ["-c", `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' & sleep 30`], { cwd: dir, env: process.env });
     for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 20));
     const away = Number(readFileSync(pidFile, "utf8").trim());
     try {
       const started = Date.now();
-      await expect(session.kill()).resolves.toBeUndefined();
-      expect(Date.now() - started).toBeLessThan(5000);
+      const timedOut = await session.kill();
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(timedOut).toBe(false); // the dropped pipe is what closes the output: with the destroy removed this is true after the 200 ms wait
+      expect(session.killWaitMs).toBe(200);
       expect(alive(away)).toBe(true); // out of the session's reach: the bound, not a hang, is what is promised
     } finally {
       process.kill(away, "SIGKILL");
     }
+  });
+  it("says it did not time out when the session's processes close their output", async () => {
+    const dir = tempDir();
+    const session = realPorts(undefined, 5000).start("sh", ["-c", "sleep 30 & sleep 30"], { cwd: dir, env: process.env });
+    await expect(session.kill()).resolves.toBe(false);
+  });
+});
+
+describe("the between-run guard", () => {
+  const idle = { code: 0, detail: "idle: every condition holds" };
+  it("re-runs the idle guard before the run starts anything, and a run that passes it is played", async () => {
+    const s = setup();
+    const calls: string[] = [];
+    const io = { ...s.io(), guard: () => { calls.push(`guard after ${s.standings.length} standings, ${s.log().length} session lines`); return idle; } };
+    const result = await runGenerationLauncher(s.argv(), io);
+    expect(result.outcome.status).toBe("ok");
+    expect(calls).toEqual(["guard after 0 standings, 0 session lines"]);
+  });
+  it("voids a run, with the guard's rule in its record, when the host is not idle: nothing is started", async () => {
+    const s = setup();
+    const io = { ...s.io(), guard: () => ({ code: 3, detail: "not idle: another run is going: play-generation.ts" }) };
+    const result = await runGenerationLauncher(s.argv(), io);
+    expect(result.outcome).toMatchObject({ status: "void", run_id: "mc-native-wave-r1", reason: "the host was not idle before the run (the idle guard exited 3): not idle: another run is going: play-generation.ts" });
+    expect(result.path).toBe(join(s.out, "mc-native-wave-r1", VOID_FILE));
+    expect(JSON.parse(readFileSync(result.path, "utf8"))).toEqual({ run_id: "mc-native-wave-r1", reason: result.outcome.status === "void" ? result.outcome.reason : "" });
+    expect(s.log()).toEqual([]);
+    expect(s.standings).toEqual([]);
+  });
+  it("runs the harness's own guard through the launcher's command runner when none is given, and reads its stderr when it fails", async () => {
+    const s = setup();
+    const seen: string[][] = [];
+    const base = s.io();
+    const failing = { ...base, run: (command: string, args: readonly string[]): string => {
+      if (args.some((a) => a.endsWith("throughput-bench.ts")) && args.includes("guard")) {
+        seen.push([...args]);
+        throw Object.assign(new Error("Command failed"), { status: 3, stdout: "load average 0.1\n", stderr: "not idle: the 1-minute load average is 2.5, above 1\n" });
+      }
+      return base.run(command, args, {});
+    } };
+    const result = await runGenerationLauncher(s.argv(), failing);
+    expect(seen).toHaveLength(1);
+    expect(result.outcome).toMatchObject({ status: "void", reason: "the host was not idle before the run (the idle guard exited 3): not idle: the 1-minute load average is 2.5, above 1" });
+    const passing = { ...base, run: (command: string, args: readonly string[]): string => (args.includes("guard") ? "load average 0.1\nidle: every condition holds\n" : base.run(command, args, {})) };
+    expect((await runGenerationLauncher(s.argv(), passing)).outcome.status).toBe("ok");
+  });
+  it("a run that is played again replaces the record a void left", async () => {
+    const s = setup();
+    const notIdle = { ...s.io(), guard: () => ({ code: 3, detail: "not idle: x" }) };
+    const first = await runGenerationLauncher(s.argv(), notIdle);
+    expect(existsSync(first.path)).toBe(true);
+    const again = await runGenerationLauncher(s.argv(), { ...s.io(), guard: () => idle });
+    expect(again.outcome.status).toBe("ok");
+    expect(existsSync(first.path)).toBe(false);
+    expect(existsSync(again.path)).toBe(true);
+  });
+  it("refuses a run's rules before it asks the guard anything", async () => {
+    const s = setup();
+    let asked = 0;
+    await expect(runGenerationLauncher(s.argv(["--checkpoint-b", "1"]), { ...s.io(), guard: () => { asked++; return idle; } })).rejects.toThrow(/one generation/);
+    expect(asked).toBe(0);
+  });
+});
+
+describe("a void run's reason says when its session would not end", () => {
+  const stuck = (members: number[]): LaunchPorts => {
+    const base = ports(snapshotsOf(COSTS), TOTAL);
+    return { ...base, start: (command, args, options) => {
+      const handle = base.start(command, args, options);
+      return { ...handle, killWaitMs: 10_000, members: () => members, kill: async () => { await handle.kill(); return true; } };
+    } };
+  };
+  it("appends that its output did not close within the bound, and the session pids still present", async () => {
+    const s = setup("showdown");
+    const result = await runGenerationLauncher(s.argv(), s.io({ FAKE_FAIL_AT: "3" }, stuck([4242, 4243])));
+    expect(result.outcome).toMatchObject({ status: "void", reason: "generation 3 ended with code 1; the session's output did not close within 10 s of ending its processes; session pids still present: 4242, 4243" });
+  });
+  it("names the pids that are still present even when the wait did not time out, and nothing when none is", async () => {
+    const s = setup("showdown");
+    const base = ports(snapshotsOf(COSTS), TOTAL);
+    const quiet: LaunchPorts = { ...base, start: (c, a, o) => ({ ...base.start(c, a, o), killWaitMs: 10_000, members: () => [], kill: async () => false }) };
+    const clean = await runGenerationLauncher(s.argv(), s.io({ FAKE_FAIL_AT: "3" }, quiet));
+    expect(clean.outcome).toMatchObject({ status: "void", reason: "generation 3 ended with code 1" });
   });
 });
 

@@ -2,7 +2,8 @@
 // /proc and the harness's own `guard`; it starts and stops nothing (l1 is stopped by its PID, by the owner, before this runs).
 //   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] [--form-table T] --module-root DIR --wave-extension-dir DIR
 //       exit 0: every precondition holds; 1: at least one fails (each is printed); 2: usage
-//     with a `mc-window/4` plan also --run-dir RUN_DIR --checkpoint-a GEN --checkpoint-b GEN (the two generations of the run whose checkpoints the loop alternates)
+//     with a `mc-window/4` plan also --run-dir RUN_DIR --checkpoint-a GEN --checkpoint-b GEN (the two generations of the run whose checkpoints the loop alternates) and the host's own checks (engine and native
+//     builds, the wave worker's hash and fork commit, a visible GPU; `--showdown-root`, default vendor/pokemon-showdown): the one command that tells whether the window can start
 //   verdict OUT_DIR [--plan P]
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
 //       a `mc-window/3` plan reads `OUT/<run id>/record.json` (the harness's records); a `mc-window/4` plan reads `OUT/<run id>/generation-run.json` (and `generation-void.json`,
@@ -17,6 +18,7 @@ import { COST_FILE, RUN_FILE, VOID_FILE } from "./generation-launcher.ts";
 import { readGenerationFacts } from "./generation-facts.ts";
 import { auditModeOf, checkPreconditions, evaluateGenerationWindow, evaluateWindow, type Facts, type GenerationRun, planHashOf, readGenerationRuns, readWindowPlan, renderGenerationVerdict, renderVerdict, type WindowPlan } from "./mc-window.ts";
 import { Proc } from "./procfs.ts";
+import { readHostFacts } from "./window-host.ts";
 
 export interface McWindowIo {
   out(line: string): void;
@@ -34,7 +36,7 @@ const OPTIONS = {
   "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl" },
   "form-table": { type: "string", default: "fixtures/showdown/gen9championsvgc2026regmc/form-table.json" },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
-  "run-dir": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
+  "showdown-root": { type: "string", default: "vendor/pokemon-showdown" }, "run-dir": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
 } as const;
 
 /** A file's text, or null when it is not there. */
@@ -150,6 +152,7 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
     ...(plan.format === "mc-window/4"
       ? { generation: readGenerationFacts({ plan, config: path("config"), repoRoot: root, env: io.env, runDir: typeof values["run-dir"] === "string" ? resolve(root, values["run-dir"]) : undefined, a: generationFlag(values["checkpoint-a"]), b: generationFlag(values["checkpoint-b"]) }) }
       : {}),
+    ...(plan.format === "mc-window/4" ? { host: readHostFacts({ showdownRoot: path("showdown-root"), moduleRoot: path("module-root"), extensionDir: path("wave-extension-dir"), run: (command, args) => io.run(command, args, root) }) } : {}),
   };
 }
 
@@ -168,7 +171,7 @@ function preconditions(values: Record<string, string | boolean | string[] | unde
     }
   })();
   // One line for the journal: no clock, no path, only what the window ran under.
-  io.out(JSON.stringify({ format: "mc-window-preconditions/1", ok, head: facts.git.head, showdown: facts.pinned.showdown, ninjask: facts.pinned.ninjask, audit_mode: audit, plan_audit_mode: plan.audit_mode, plan_hash: planHashOf(plan), failed: checks.filter((c) => !c.ok).map((c) => c.name) }));
+  io.out(JSON.stringify({ format: "mc-window-preconditions/1", ok, head: facts.git.head, showdown: facts.pinned.showdown, ninjask: facts.pinned.ninjask, audit_mode: audit, plan_audit_mode: plan.audit_mode, plan_hash: planHashOf(plan), ...(facts.host?.worker == null ? {} : { worker_sha256: facts.host.worker.sha256, worker_fork_commit: facts.host.worker.fork_commit }), failed: checks.filter((c) => !c.ok).map((c) => c.name) }));
   if (!ok) io.err("the window does not start: fix the failed preconditions above");
   return ok ? 0 : 1;
 }
