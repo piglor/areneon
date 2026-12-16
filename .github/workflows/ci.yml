@@ -171,8 +171,9 @@ jobs:
       - name: generated pydantic models (ADR-008)
         run: uv run --locked python scripts/contract_models.py
 
-  # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split by file). A shard writes
-  # raw coverage and the list of files it ran; python-coverage proves the shards partition the test files and enforces
+  # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split balanced by the measured seconds of
+  # scripts/ci_pytest_weights.json, by file and by heavy item). A shard writes raw coverage, its junit file (the input of
+  # scripts/ci_pytest_weights.py) and the list of arguments it ran; python-coverage proves the shards partition the test files and enforces
   # the 90% line threshold on the combined data, exactly as one `uv run pytest` did.
   python-test:
     needs: scope
@@ -202,7 +203,8 @@ jobs:
           set -euo pipefail
           mapfile -t files < "ci-out/lists/shard-${{ matrix.shard }}.txt"
           COVERAGE_FILE="$PWD/ci-out/python-${{ matrix.shard }}.coverage" \
-            uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15
+            uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15 \
+            --junitxml="ci-out/junit-${{ matrix.shard }}.xml"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-shard-${{ matrix.shard }}
