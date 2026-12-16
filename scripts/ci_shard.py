@@ -1,14 +1,16 @@
-"""Deterministic split of the test files over CI shards (#1601). Standard library only.
+"""Deterministic split of the tests over CI shards. Standard library only.
 
-`python scripts/ci_shard.py files I N` prints the pytest files of shard I (1 based) of N,
-one per line. The split is a pure function of the file tree: files in descending size
-order, each to the shard with the least bytes so far (ties: the lowest shard), so a file
-can only move when the tree changes.
+`python scripts/ci_shard.py files I N` prints the pytest arguments of shard I (1 based) of N,
+one per line: test files, node ids of heavy items, and `--deselect=ID` for an item that runs in
+another shard. The split is a pure function of the file tree and the measured seconds in
+`scripts/ci_pytest_weights.json` (rebuilt from CI's junit files by `scripts/ci_pytest_weights.py`):
+units in descending seconds, each to the shard with the least seconds so far (ties: the lowest
+shard).
 
 `python scripts/ci_shard.py check N [DIR]` proves the pytest shards are a partition:
-every test file is in exactly one shard (and, with DIR, that the lists the shards
-actually ran, `shard-*.txt` in DIR, are exactly the planned ones), so nothing is silently
-skipped.
+every test file and every scheduled item is run by exactly one shard (and, with DIR, that the
+lists the shards actually ran, `shard-*.txt` in DIR, are exactly the planned ones), so nothing
+is silently skipped.
 
 `python scripts/ci_shard.py vitest-files I N TOTAL.json` prints the vitest files of shard I of N
 from the whole list (`vitest list --filesOnly --json`), balanced by the measured seconds in
@@ -44,43 +46,110 @@ def collect_files(root: Path = ROOT) -> list[str]:
     return sorted(found)
 
 
-def shards(count: int, root: Path = ROOT) -> list[list[str]]:
+PYTEST_WEIGHTS = ROOT / "scripts" / "ci_pytest_weights.json"
+# A test file the pytest weights do not know yet counts as this many seconds.
+NEW_PYTEST_FILE_SECONDS = 10
+DESELECT = "--deselect="
+
+
+def load_pytest_weights() -> dict[str, dict[str, int]]:
+    loaded: dict[str, dict[str, int]] = json.loads(PYTEST_WEIGHTS.read_text())
+    return {"files": loaded.get("files", {}), "items": loaded.get("items", {})}
+
+
+def _item_file(item: str) -> str:
+    return item.split("::", 1)[0]
+
+
+def shards(
+    count: int, root: Path = ROOT, weights: dict[str, dict[str, int]] | None = None
+) -> list[list[str]]:
+    """The pytest arguments of each shard: test files, balanced by measured seconds.
+
+    `weights` (default: scripts/ci_pytest_weights.json) holds `files`, the seconds of a test
+    file without its `items`, and `items`, node ids that are scheduled on their own (the heavy
+    parametrizations of a file). Units go longest first to the lightest shard (ties: the lowest
+    shard), so the plan is a pure function of the file tree and the weights. A file whose item
+    runs in another shard carries `--deselect=ITEM` for it; an item in its file's shard is run by
+    the file. A file the weights do not know counts NEW_PYTEST_FILE_SECONDS.
+    """
     if count < 1:
         raise ValueError("shard count must be at least 1")
-    files = sorted(collect_files(root), key=lambda f: (-(root / f).stat().st_size, f))
+    known = load_pytest_weights() if weights is None else weights
+    every = collect_files(root)
+    present = set(every)
+    items = {i: sec for i, sec in known["items"].items() if _item_file(i) in present}
+    units: dict[str, int] = {
+        name: known["files"].get(name, NEW_PYTEST_FILE_SECONDS) for name in every
+    }
+    units.update(items)
     bins: list[list[str]] = [[] for _ in range(count)]
     load = [0] * count
-    for name in files:
+    where: dict[str, int] = {}
+    for name in sorted(units, key=lambda u: (-units[u], u)):
         index = min(range(count), key=lambda i: (load[i], i))
         bins[index].append(name)
-        load[index] += (root / name).stat().st_size
+        load[index] += units[name]
+        where[name] = index
+    for item in sorted(items):
+        home = where[_item_file(item)]
+        if where[item] == home:
+            bins[home].remove(item)
+        else:
+            bins[home].append(DESELECT + item)
     return [sorted(b) for b in bins]
 
 
-def check(count: int, ran_dir: Path | None, root: Path = ROOT) -> list[str]:
-    """Problems found; an empty list means a partition (and, with ran_dir, what ran)."""
+def _units_run(entries: list[str], items_of: dict[str, set[str]]) -> list[str]:
+    """What one shard's arguments run: files (less their deselected items) and items."""
+    deselected = {e.removeprefix(DESELECT) for e in entries if e.startswith(DESELECT)}
+    ran: list[str] = []
+    for entry in entries:
+        if entry.startswith(DESELECT):
+            continue
+        ran.append(entry)
+        if "::" not in entry:
+            ran += sorted(items_of.get(entry, set()) - deselected)
+    return ran
+
+
+def check(
+    count: int,
+    ran_dir: Path | None,
+    root: Path = ROOT,
+    weights: dict[str, dict[str, int]] | None = None,
+) -> list[str]:
+    """Problems found; an empty list means a partition (and, with ran_dir, what ran).
+
+    The partition is over the test files and the scheduled items: each runs in exactly one shard.
+    """
     problems: list[str] = []
-    planned = shards(count, root)
+    known = load_pytest_weights() if weights is None else weights
+    planned = shards(count, root, known)
     every = collect_files(root)
+    items_of: dict[str, set[str]] = {}
+    for item in known["items"]:
+        if _item_file(item) in every:
+            items_of.setdefault(_item_file(item), set()).add(item)
+    wanted = set(every) | {i for found in items_of.values() for i in found}
     seen: dict[str, int] = {}
-    for i, files in enumerate(planned, 1):
-        for name in files:
+    for i, entries in enumerate(planned, 1):
+        for name in _units_run(entries, items_of):
             if name in seen:
                 problems.append(f"{name} is in shards {seen[name]} and {i}")
             seen[name] = i
-    for name in every:
-        if name not in seen:
-            problems.append(f"{name} is in no shard")
+    for name in sorted(wanted - set(seen)):
+        problems.append(f"{name} is in no shard")
     if not every:
         problems.append("no test file found")
     if ran_dir is not None:
-        for i, files in enumerate(planned, 1):
+        for i, entries in enumerate(planned, 1):
             ran_file = ran_dir / f"shard-{i}.txt"
             if not ran_file.is_file():
                 problems.append(f"shard {i} recorded no list of the files it ran")
                 continue
             ran = sorted(line for line in ran_file.read_text().splitlines() if line)
-            if ran != files:
+            if ran != entries:
                 problems.append(f"shard {i} ran another list than the planned one")
     return problems
 
