@@ -14,7 +14,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +34,7 @@ from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS, weights_dig
 from areneon_ml.worker.checkpoints import CheckpointError
 
 from tests.ml.model.support import TINY_MODEL, game
-from tests.ml.native_play.support import networks, pool, tiny_config
+from tests.ml.native_play.support import networks, new_run_id, pool, tiny_config
 
 WIDTHS = (16, 32, 64, 128, 384)
 ROWS = 4
@@ -61,7 +60,7 @@ def make_service(
         nets,
         setup.fillers(nets, game()),
         game(),
-        run_id=uuid.uuid4().hex,
+        run_id=new_run_id(),
         workers=workers,
         device=device,
         rows=ROWS,
@@ -345,7 +344,7 @@ def test_run_without_workers_ends_after_the_idle_time(service: Any) -> None:
 def test_a_service_needs_a_worker_and_cleans_up_when_a_ring_cannot_be_made() -> None:
     with pytest.raises(ServiceError, match="at least one"):
         make_service(0)
-    run = uuid.uuid4().hex
+    run = new_run_id()
     blocker = Path(service_module.__file__)  # any existing name: make ring 1 collide
     del blocker
     first = ring_name(run, 1)
@@ -542,7 +541,7 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
     script.write_text("#!/bin/sh\nexit 0\n")
     script.chmod(0o700)
     ours = pipes_at(70, 1)
-    run = uuid.uuid4().hex
+    run = new_run_id()
     try:
         code = service_module.main(
             [
@@ -578,7 +577,7 @@ def test_main_hands_every_worker_the_shared_arguments(tmp_path: Path) -> None:
     try:
         code = service_module.main(
             [
-                "--run-id", uuid.uuid4().hex, "--workers", "1", "--worker-bin", str(script),
+                "--run-id", new_run_id(), "--workers", "1", "--worker-bin", str(script),
                 "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
                 "--seeded-config", str(config), "--rows", "1",
                 "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "72",

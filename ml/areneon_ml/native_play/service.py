@@ -188,6 +188,7 @@ class InferenceService:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
         self.stdio_base = stdio_base
+        self.stopping = False  # stop() has begun: a later signal or stop() leaves it alone
         self._stdio_open: set[int] = set()
         if (
             stdio_base is not None
@@ -906,6 +907,11 @@ class InferenceService:
         return 1 if failed else 0
 
     def stop(self) -> None:
+        """Unlink the rings, wake and reap the workers, close what the service holds. Once begun
+        it is not repeated or interrupted by a signal (``exit_on_signal``)."""
+        if self.stopping:
+            return
+        self.stopping = True
         for ring in self.rings:
             ring.stop()
         for process in self.processes:
@@ -964,8 +970,17 @@ def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
 
 
-def _exit_on_signal(signum: int, _frame: Any) -> None:
-    raise SystemExit(128 + signum)
+def exit_on_signal(active: list[InferenceService]) -> Callable[[int, Any], None]:
+    """The SIGTERM/SIGHUP handler of a control-mode service: leave the main flow with
+    ``SystemExit(128 + signal)`` so that ``stop()`` runs, unless ``active``'s service is already
+    stopping (it is then left to finish)."""
+
+    def handler(signum: int, _frame: Any) -> None:
+        if active and active[0].stopping:
+            return
+        raise SystemExit(128 + signum)
+
+    return handler
 
 
 def bind_to_parent(parent_pid: int) -> None:
@@ -1051,6 +1066,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
     from areneon_ml.native_play import setup, wave_host  # noqa: PLC0415
 
     args = parse_args(argv)
+    running: list[InferenceService] = []  # the service, once made, for the signal handler
     if args.control != (args.parent_pid is not None) or (args.control and not args.run_dir):
         print(
             "areneon inference service: --control, --parent-pid and --run-dir are given together",
@@ -1059,7 +1075,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
         return 1
     if args.control:
         for signum in (signal.SIGTERM, signal.SIGHUP):  # so that stop() runs: rings unlinked
-            signal.signal(signum, _exit_on_signal)
+            signal.signal(signum, exit_on_signal(running))
         try:
             bind_to_parent(args.parent_pid)
         except ServiceError as exc:
@@ -1079,6 +1095,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
         gpus=args.gpus,
         stdio_base=args.stdio_base,
     )
+    running.append(service)
     code = 0
     try:
         directory = Path(args.environment_dir)

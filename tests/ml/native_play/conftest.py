@@ -8,23 +8,20 @@ from pathlib import Path
 
 import pytest
 
+from tests.ml.native_play import support
+
 SHM = Path("/dev/shm")
 
 
-def _rings() -> set[str]:
-    return {p.name for p in SHM.glob("areneon-ring-*")} if SHM.is_dir() else set()
-
-
 @pytest.fixture(autouse=True)
-def no_ring_is_left_behind(request: pytest.FixtureRequest) -> Iterator[None]:
-    """After a service test, unlink any ring its run made (so one failing test cannot leak 2 MB
-    objects) and fail the test if there was one."""
-    if not request.module.__name__.rsplit(".", 1)[-1].startswith("test_service"):
-        yield
-        return
-    before = _rings()
+def no_ring_is_left_behind() -> Iterator[None]:
+    """After a test, unlink the rings of the run ids it made (``support.new_run_id``), and
+    only those, and fail the test if there were any: one failing test cannot leak 2 MB objects,
+    and a ring of another process is never touched."""
+    support.made_run_ids.clear()
     yield
-    left = _rings() - before
-    for name in left:
-        os.unlink(SHM / name)
+    left = [p for run in support.made_run_ids for p in SHM.glob(f"areneon-ring-{run}-*")]
+    for path in left:
+        os.unlink(path)
+    support.made_run_ids.clear()
     assert not left, f"the test left {len(left)} ring object(s) in /dev/shm"
