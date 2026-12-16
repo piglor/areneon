@@ -570,15 +570,16 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
 
 /**
  * A session that is signalled (SIGTERM, SIGINT, SIGHUP) ends what it holds first (`close`: the run's host stops its service, which unlinks its rings), then exits with 128 plus the
- * signal number. A second signal while it closes is ignored. Returns the function that takes the handlers away again.
+ * signal number. A second signal while it closes is ignored, and a close that has not ended after `backstop_ms` is given up on. Returns the function that takes the handlers away again.
  */
-export function closeOnSignals(close: () => Promise<void>): () => void {
+export function closeOnSignals(close: () => Promise<void>, backstop_ms = 15_000): () => void {
   const numbers = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
   let closing = false;
   const handlers = (Object.keys(numbers) as (keyof typeof numbers)[]).map((name) => {
     const handler = (): void => {
       if (closing) return;
       closing = true;
+      setTimeout(() => process.exit(128 + numbers[name]), backstop_ms).unref(); // a close that hangs never swallows the signal
       void close().then(() => process.exit(128 + numbers[name]), () => process.exit(128 + numbers[name]));
     };
     process.on(name, handler);

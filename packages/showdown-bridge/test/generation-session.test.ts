@@ -20,6 +20,7 @@ import { writeCheckpoint } from "./checkpoint-store.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url));
+const HANGS = fileURLToPath(new URL("./close-hangs-script.ts", import.meta.url));
 const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
@@ -302,7 +303,7 @@ describe("play-generation --session", () => {
       }
     }, 120_000);
 
-      it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
+    it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
       const signals = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
       for (const [name, number] of Object.entries(signals)) {
         const root = mkdtempSync(join(dir, "signal-"));
@@ -318,7 +319,7 @@ describe("play-generation --session", () => {
       }
     }, 180_000);
 
-  it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
+    it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
       const { runner } = kit();
       await expect(runGenerationCli([...common(), "--session", "--native-wave", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
       await expect(runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "2", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, (() => undefined) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
@@ -351,6 +352,16 @@ describe("play-generation --session", () => {
     expect(await exited).toBe(0);
     expect(stdout.trim().split("\n").at(-1)).toBe('{"code":1,"generation":1,"kind":"generation_end"}');
   }, 120_000);
+
+  it("exits with 128 plus the signal even when closing never ends", async () => {
+    const child = spawn(process.execPath, [HANGS], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    await vi.waitFor(() => expect(out).toContain("ready"), { timeout: 30_000 });
+    child.kill("SIGTERM");
+    expect(await exited).toBe(143);
+  }, 60_000);
 
   it("refuses --service-lifetime run, and the flags that do not fit a session", async () => {
     await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
