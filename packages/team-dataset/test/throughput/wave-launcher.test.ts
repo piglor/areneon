@@ -221,9 +221,9 @@ describe("runWaveLauncher: the Rust workers", () => {
     withConfig(dir);
     await runWaveLauncher(withoutHost(dir, ["--native-workers", "4"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: SERVICE } });
     const reportPath = join(dir, "report.json");
-    const agree = await mcArm({ command: "x", args: [], cwd: dir, threads: 3, workers: 4, args: ["{workers}"], reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 });
+    const agree = await mcArm({ command: "x", args: ["{workers}"], cwd: dir, threads: 3, workers: 4, reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 });
     expect(agree.arm.parameters.filter((p) => p.name === "native_workers")).toEqual([{ name: "native_workers", value: 4 }]);
-    await expect(Promise.resolve().then(() => mcArm({ command: "x", args: [], cwd: dir, threads: 3, workers: 5, args: ["{workers}"], reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 }))).rejects.toThrow("void");
+    await expect(Promise.resolve().then(() => mcArm({ command: "x", args: ["{workers}"], cwd: dir, threads: 3, workers: 5, reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 }))).rejects.toThrow("void");
   });
 });
 
