@@ -1,13 +1,16 @@
-"""A workflow that builds a caller-chosen ref guards the ref and never writes a cache.
+"""A workflow dispatched by hand builds the commit it is dispatched on, and never writes a cache.
 
-`native-module.yml` builds exactly the commit it is dispatched on (no `ref` input, a checkout
-with no `ref:`), so its job runs in the dispatched branch's own cache scope and no other
-branch's code can reach main's. It still saves no cache and runs no local action.
+`native-module.yml`, `native-campaign.yml`, `native-seat-admission.yml` and `dataset-rebind.yml`
+build exactly the commit they are dispatched on (`gh workflow run X --ref <branch or tag>`: no
+`ref` input, a checkout with no `ref:`), so their jobs run in the dispatched ref's own cache scope
+and no other branch's code can reach main's (CodeQL `actions/cache-poisoning/poisonable-step`
+flags a checkout of a caller-chosen ref in a job that uses caches). They save no cache and run no
+local action.
 
-The other workflows below build a ref chosen by the caller: they are dispatched on main and
-check out an input. Their job runs with main's cache scope, so code from an untrusted ref (a
-fork's pull request head) could plant a cache entry that CI on main restores. Two lines hold
-against that:
+A workflow that did build a ref chosen by the caller (dispatched on main, checking out an input)
+would run with main's cache scope, so code from an untrusted ref (a fork's pull request head)
+could plant a cache entry that CI on main restores. No workflow does now; the guard below is kept
+so one that comes back is held to two lines:
 
 1. the ref is resolved and refused, before any checkout, unless it is on main or the head of a
    branch of this repository: the checkout takes the guarded commit, never the raw input;
@@ -16,8 +19,7 @@ against that:
    (`uses: ./...` would be read from the ref).
 
 Any workflow whose checkout names a `ref:` from its inputs, a step or a job it needs (a guard
-job's output) is held to both. `native-seat-admission.yml` (the L4b admission run, #1588) is one:
-its plan job guards the ref once and its record and admission jobs check out that SHA.
+job's output) is held to both; `test_no_workflow_builds_a_caller_chosen_ref` says there is none.
 """
 
 from __future__ import annotations
@@ -55,6 +57,30 @@ def builds_a_caller_ref(doc: dict[str, Any]) -> bool:
 
 
 NATIVE_MODULE = ROOT / ".github/workflows/native-module.yml"
+# The dispatched-commit workflows keep other inputs (counts, shards, a campaign), never a ref.
+DISPATCHED_COMMIT = [
+    ROOT / ".github/workflows" / name
+    for name in ("native-campaign.yml", "native-seat-admission.yml", "dataset-rebind.yml")
+]
+
+
+def dispatched_commit_violations(doc: dict[str, Any]) -> list[str]:
+    """A workflow that may take inputs but never a ref, and checks out the commit it runs on."""
+    found = cache_scope_violations(doc, guarded=False)
+    raw: dict[Any, Any] = doc
+    trigger = raw.get("on", raw.get(True)) or {}
+    inputs = (trigger.get("workflow_dispatch") or {}).get("inputs") or {}
+    if "ref" in inputs:
+        found.append("takes a ref input")
+    checkouts = [s for s in steps_of(doc) if uses_of(s).startswith("actions/checkout@")]
+    if not checkouts:
+        found.append("checks out nothing")
+    for step in checkouts:
+        if "ref" in (step.get("with") or {}):
+            found.append("checks out a named ref")
+    if "inputs.ref" in yaml.safe_dump(doc):
+        found.append("reads inputs.ref")
+    return found
 
 
 def own_commit_violations(doc: dict[str, Any]) -> list[str]:
@@ -125,7 +151,7 @@ def load(path: Path) -> dict[str, Any]:
 
 
 REF_BUILDERS = [p for p in WORKFLOWS if builds_a_caller_ref(load(p))]
-DISPATCHED = [*REF_BUILDERS, NATIVE_MODULE]
+DISPATCHED = [*REF_BUILDERS, NATIVE_MODULE, *DISPATCHED_COMMIT]
 
 
 def test_the_native_module_workflow_builds_only_its_own_commit() -> None:
@@ -138,22 +164,54 @@ def test_the_native_module_workflow_builds_only_its_own_commit() -> None:
     assert checkouts[0]["with"] == {"submodules": True, "persist-credentials": False}
 
 
-def test_the_native_campaign_workflow_is_found_as_a_ref_builder() -> None:
-    assert ROOT / ".github/workflows/native-campaign.yml" in REF_BUILDERS
+def test_no_workflow_builds_a_caller_chosen_ref() -> None:
+    assert REF_BUILDERS == []
 
 
-def test_the_dataset_rebind_workflow_is_found_as_a_ref_builder() -> None:
-    assert ROOT / ".github/workflows/dataset-rebind.yml" in REF_BUILDERS
+@pytest.mark.parametrize("path", DISPATCHED_COMMIT, ids=lambda p: p.name)
+def test_a_dispatched_commit_workflow_takes_no_ref_and_checks_out_its_own_commit(
+    path: Path,
+) -> None:
+    assert dispatched_commit_violations(load(path)) == []
+    # No checkout names a ref; the plan job's SHA is the dispatched one.
+    doc = load(path)
+    jobs: dict[str, Any] = doc["jobs"]
+    plan: dict[str, Any] = (jobs.get("plan") or {}).get("outputs") or {}
+    if plan:
+        assert plan["sha"] == "${{ github.sha }}"
+    raw: dict[Any, Any] = doc
+    assert "workflow_dispatch" in (raw.get("on", raw.get(True)) or {})
+
+
+def test_dispatched_commit_violations_are_caught() -> None:
+    bad = {
+        "on": {
+            "workflow_dispatch": {"inputs": {"ref": {"type": "string"}, "n": {"type": "string"}}}
+        },
+        "jobs": {
+            "b": {
+                "steps": [
+                    {"uses": "actions/checkout@0", "with": {"ref": "${{ inputs.ref }}"}},
+                    {"uses": "actions/cache/restore@0", "with": {"key": "k"}},
+                ]
+            }
+        },
+    }
+    assert dispatched_commit_violations(bad) == [
+        "checks out the raw input ref",
+        "takes a ref input",
+        "checks out a named ref",
+        "reads inputs.ref",
+    ]
+    assert dispatched_commit_violations(doc_of({"run": "true"})) == ["checks out nothing"]
+    ok = doc_of({"uses": "actions/checkout@0", "with": {"submodules": True}})
+    assert dispatched_commit_violations(ok) == []
 
 
 def test_the_dataset_rebind_workflow_neither_saves_nor_restores_a_cache() -> None:
     # CodeQL flags a restore too (poisonable-step), after a dispatched ref is checked out.
     for step in steps_of(load(ROOT / ".github/workflows/dataset-rebind.yml")):
         assert not uses_of(step).startswith("actions/cache")
-
-
-def test_the_seat_admission_workflow_is_found_as_a_ref_builder() -> None:
-    assert ROOT / ".github/workflows/native-seat-admission.yml" in REF_BUILDERS
 
 
 @pytest.mark.parametrize("path", DISPATCHED, ids=lambda p: p.name)

@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+import pytest
 from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.features import FOE_SPREAD_TARGET_TYPES
 from areneon_ml.model.gamedata import GameData
@@ -28,8 +29,14 @@ def _committed(name: str) -> Any:
     return json.loads((gate.GATE_DIR / name).read_text(encoding="utf-8"))
 
 
-def test_the_committed_fixtures_are_what_the_reference_gives() -> None:
-    built = gate.build()
+@pytest.fixture(scope="module")
+def built() -> gate.Gate:
+    """One fresh run of the reference for the module: the run is the slowest step of the suite,
+    and the tests only read what it returns."""
+    return gate.build()
+
+
+def test_the_committed_fixtures_are_what_the_reference_gives(built: gate.Gate) -> None:
     committed = _committed("expected.json")
     assert committed == {"data_class": "synthetic", "records": built.expected}
     assert _committed("data.json") == built.data
@@ -75,11 +82,10 @@ def test_a_value_only_query_with_candidates_or_rows_is_refused() -> None:
         assert wanted in messages, name
 
 
-def test_a_value_only_query_without_candidates_is_the_ordinary_encoding() -> None:
+def test_a_value_only_query_without_candidates_is_the_ordinary_encoding(built: gate.Gate) -> None:
     plain = _case_records("a-log-with-no-request.json")
     only = _case_records("a-log-with-no-request.json", subset.Mode(value_only=True))
     assert only == plain
-    built = gate.build()
     assert set(built.query["value_only"]) < set(built.expected)
 
 
