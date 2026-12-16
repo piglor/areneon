@@ -12,6 +12,7 @@ import { GOLDEN_DIR, goldenTeamVocabulary } from "../../showdown-bridge/src/gold
 import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
+import { writeCheckpoint } from "../../showdown-bridge/test/checkpoint-store.ts";
 import { engine } from "./support.ts";
 
 const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/fake-policy-worker.ts", import.meta.url));
@@ -19,8 +20,12 @@ const SHARD = fileURLToPath(new URL("./sheet-shard-script.ts", import.meta.url))
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
 let dir: string;
+let PREVIEW = "";
+let BATTLE = "";
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "areneon-cli-sheet-"));
+  PREVIEW = writeCheckpoint(dir, "preview");
+  BATTLE = writeCheckpoint(dir, "battle");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -42,13 +47,13 @@ function wrapper(hash: string): string {
   const file = join(dir, "worker.sh");
   const data = engineDataHash(readEngineDataAny(JSON.parse(readFileSync(DATA, "utf8"))));
   const statement = JSON.stringify({ feature_set: "opponent-sheet/1", feature_set_hash: hash });
-  writeFileSync(file, `#!/bin/sh\nFAKE_OPPONENT_SHEET='${statement}' FAKE_ENGINE_DATA_HASH=${data} exec ${process.execPath} ${FAKE} ok\n`);
+  writeFileSync(file, `#!/bin/sh\nFAKE_CHECKPOINTS='[{"role":"battle","checkpoint_id":"${BATTLE}"},{"role":"preview","checkpoint_id":"${PREVIEW}"}]' FAKE_OPPONENT_SHEET='${statement}' FAKE_ENGINE_DATA_HASH=${data} exec ${process.execPath} ${FAKE} ok\n`);
   chmodSync(file, 0o755);
   return file;
 }
 
 const flags = (config: string, out: string, hash: string, extra: string[]): string[] => [
-  "--config", config, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", "d".repeat(64), "--battle", "b".repeat(64),
+  "--config", config, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE,
   "--run-dir", dir, "--engine-data", DATA, "--encoder-version", "fake-1", "--worker-python", wrapper(hash), "--out", out, ...extra,
 ];
 

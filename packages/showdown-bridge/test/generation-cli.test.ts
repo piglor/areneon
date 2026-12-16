@@ -14,20 +14,25 @@ import { runConfigHash } from "../src/training-run-config.ts";
 import { type PlayedEntry, trainingTeamPool } from "../src/league-generation.ts";
 import { resetProfile } from "../src/profile.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { writeCheckpoint } from "./checkpoint-store.ts";
 import { populationConfig } from "./population-support.ts";
 
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
 
 let dir: string;
+let PREVIEW = "";
+let BATTLE = "";
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "areneon-cli-"));
+  PREVIEW = writeCheckpoint(dir, "preview");
+  BATTLE = writeCheckpoint(dir, "battle");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const flags = (config: string, change: Record<string, string | undefined> = {}): string[] =>
   Object.entries({
-    config, generation: "1", "policy-id": `policy:${"a".repeat(64)}`, preview: "p".repeat(64), battle: "b".repeat(64),
+    config, generation: "1", "policy-id": `policy:${"a".repeat(64)}`, preview: PREVIEW, battle: BATTLE,
     "run-dir": dir, "engine-data": DATA, "encoder-version": "enc1:x", "worker-python": join(dir, "no-python"), out: join(dir, "out"),
     ...change,
   }).flatMap(([name, value]) => (value === undefined ? [] : [`--${name}`, value]));

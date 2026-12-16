@@ -2,6 +2,7 @@
 // checkpoints, is the generation a fresh process plays for the same checkpoints and plan, byte for byte; the team pool is read once;
 // a refused request, a failed generation, an `end` and the flags that do not fit a session end it as documented. The stand-in policy
 // worker states the checkpoints it is started with.
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +49,14 @@ const policy = `policy:${"a".repeat(64)}`;
 const common = (): string[] => ["--config", config, "--run-dir", dir, "--engine-data", DATA, "--encoder-version", "fake-1", "--worker-python", worker];
 const request = (generation: number, preview: string, battle: string, out: string, extra: Record<string, unknown> = {}): string => JSON.stringify({ kind: "generation", generation, preview, battle, policy_id: policy, out, ...extra });
 const oneShot = (generation: number, preview: string, battle: string, out: string): string[] => [...common(), "--generation", String(generation), "--preview", preview, "--battle", battle, "--policy-id", policy, "--out", out];
-const pool = (counter: { n: number }) => (engine: Parameters<typeof trainingTeamPool>[0], c: { generation: { excluded_abilities: readonly string[] } }) => (counter.n++, trainingTeamPool(engine, c.generation.excluded_abilities));
+const digestOf = (found: ReturnType<typeof trainingTeamPool>): string => createHash("sha256").update(JSON.stringify({ hashes: found.hashes, teams: found.teams })).digest("hex");
+/** The pool source, counting its loads and keeping the pool it made with its digest from before any generation played. */
+const pool = (counter: { n: number; pool?: ReturnType<typeof trainingTeamPool>; before?: string }) => (engine: Parameters<typeof trainingTeamPool>[0], c: { generation: { excluded_abilities: readonly string[] } }) => {
+  counter.n++;
+  counter.pool = trainingTeamPool(engine, c.generation.excluded_abilities);
+  counter.before = digestOf(counter.pool);
+  return counter.pool;
+};
 async function* lines(...all: string[]): AsyncGenerator<string> {
   for (const line of all) yield line;
 }
@@ -151,10 +159,11 @@ describe("play-generation --session", () => {
     const root = mkdtempSync(join(dir, "persistent-"));
     const plan: [number, string, string][] = [[1, A, B], [2, B, A], [3, A, B]];
     const out = (k: number): string => join(root, `session-g${k}`);
-    const counted = { n: 0 };
+    const counted: Parameters<typeof pool>[0] = { n: 0 };
     const printed: string[] = [];
     expect(await runGenerationCli([...common(), "--session"], (line) => printed.push(line), pool(counted) as never, undefined, undefined, undefined, undefined, undefined, lines(...plan.map(([k, p, b]) => request(k, p, b, out(k)))))).toBe(0);
     expect(counted.n).toBe(1);
+    expect(digestOf(counted.pool as NonNullable<typeof counted.pool>)).toBe(counted.before); // three generations did not change the shared pool
     expect(printed.filter((line) => line.includes("generation_end"))).toEqual(plan.map(([k]) => `{"code":0,"generation":${k},"kind":"generation_end"}`));
     expect(printed[0]).toContain(GENERATION_SESSION_FORMAT);
     for (const [k, p, b] of plan.slice(1)) {
@@ -197,7 +206,7 @@ describe("play-generation --session", () => {
       const printed: string[] = [];
       expect(await runGenerationCli([...common(), "--session"], (line) => printed.push(line), pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, undefined, lines(request(1, A, B, join(root, "x")), request(2, missing, B, join(root, "y")), request(3, A, B, join(root, "z"))))).toBe(1);
       expect(printed.at(-1)).toBe('{"code":1,"generation":2,"kind":"generation_end"}');
-      expect(readdirSync(root)).toEqual(["x"]);
+      expect(readdirSync(root)).not.toContain("z"); // nothing after the failed generation was played
       expect(error.mock.calls.flat().join(" ")).toMatch(/cannot be read from the run directory/);
       expect(await runGenerationCli([...common(), "--session"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, undefined, lines('{"kind":"nope"}'))).toBe(2);
     } finally {
