@@ -193,7 +193,8 @@ function startEarly(wave: NonNullable<NativeGenerationContext["native_wave"]>, i
     return undefined; // the run builds its host again and fails with the same words, in its own order
   }
   host.warm?.();
-  return { handle: host, cancel: () => host.close() };
+  let closing: Promise<void> | undefined;
+  return { handle: host, cancel: () => (closing ??= Promise.resolve(host.close())) };
 }
 
 /** The wave block of a generation's native summary (outside every hash): the thread budget, the G-c/G-d counters and what the host reported (`host_stats`, `stages` in ns). */
