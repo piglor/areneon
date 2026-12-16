@@ -76,6 +76,11 @@ describe("ringWaveHost", () => {
     expect(got.filter((e) => e.kind === "done")).toHaveLength(1);
   });
 
+  it("merges the workers' seat reports into the one done line", async () => {
+    const got = await events(hostFor("reports", 2));
+    expect(got[got.length - 1]).toEqual({ kind: "done", games: 5, seat_reports: [] });
+  });
+
   it("uses one worker per game when the plan is shorter than the workers, and none beyond that without a stage report", async () => {
     const log = logFile();
     const got = await events(hostFor("ok", 8, { log }), request(2));
@@ -106,6 +111,26 @@ describe("ringWaveHost", () => {
     await expect(events(hostFor("service-crash", 2))).rejects.toThrow(/without its done line[\s\S]*stderr of the service and its workers[\s\S]*a worker could not map its ring/);
     await expect(events(hostFor("service-signal", 2))).rejects.toThrow(WaveHostError);
     await expect(events(hostFor("signal", 2))).rejects.toThrow(WaveHostError);
+  });
+
+  it("ends with a rule when a worker speaks after its done line, miscounts, or the service dies after a clean wave", async () => {
+    await expect(events(hostFor("afterdone", 1), request(2))).rejects.toThrow(/after its done line/);
+    await expect(events(hostFor("wrongcount", 2))).rejects.toThrow(/game count is not its share/);
+    await expect(events(hostFor("service-late-signal", 2))).rejects.toThrow(/stopped by signal SIGKILL/);
+  });
+
+  it("starts the service in the given directory with the process environment when none is given, and refuses an argument the system cannot pass", async () => {
+    const lines: string[] = [];
+    const plain = ringWaveHost({ command: process.execPath, args: [SCRIPT], workers: 1, cwd: process.cwd(), onStderr: (line) => lines.push(line) });
+    expect((await events(plain, request(1))).map((e) => e.kind)).toEqual(["record", "done"]);
+    await expect(events(ringWaveHost({ command: "bad\0command", workers: 1 }))).rejects.toThrow();
+  });
+
+  it("kills a service that outlives its failed workers, after giving it a moment to say why", async () => {
+    const pids: number[] = [];
+    await expect(events(hostFor("linger", 2, { onStderr: (line) => pids.push(Number(line.replace("pid ", ""))) }))).rejects.toThrow(WaveHostError);
+    await vi.waitFor(() => expect(pids.length).toBe(1));
+    for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
   });
 
   it("ends with a rule when a worker's line is unreadable or its count is not its share", async () => {

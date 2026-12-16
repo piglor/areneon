@@ -4,7 +4,7 @@
 // `service-crash` (exit 5 at once, no worker), `service-fail` (workers ok, exit 1), `service-signal` (kills itself) and `service-hang` (pid on stderr, waits).
 // ARGV_LOG names a file the arguments are appended to (one JSON line).
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, closeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const argv = process.argv.slice(2);
@@ -27,10 +27,15 @@ if (mode === "service-hang") {
   const worker = fileURLToPath(new URL("./fake-wave-process.ts", import.meta.url));
   const codes = await Promise.all(
     Array.from({ length: count }, (_, i) => {
-      const workerMode = mode === "service-fail" ? "ok" : mode === "worker-one-crashes" ? (i === 1 ? "crash" : "ok") : mode;
+      const workerMode = mode === "service-fail" || mode === "service-late-signal" ? "ok" : mode === "linger" ? "crash" : mode === "worker-one-crashes" ? (i === 1 ? "crash" : "ok") : mode;
       const child = spawn(process.execPath, [worker], { stdio: [base + 2 * i, base + 2 * i + 1, "inherit"], env: { ...process.env, MODE: workerMode } });
+      for (const fd of [base + 2 * i, base + 2 * i + 1]) closeSync(fd); // as the real service: the driver sees end of file when the worker dies
       return new Promise<number>((resolve) => child.once("close", (code) => resolve(code ?? 1)));
     }),
   );
-  process.exit(mode === "service-fail" || codes.some((code) => code !== 0) ? 1 : 0);
+  if (mode === "service-late-signal") process.kill(process.pid, "SIGKILL");
+  if (mode === "linger") {
+    process.stderr.write(`pid ${process.pid}\n`);
+    setInterval(() => undefined, 1000);
+  } else process.exit(mode === "service-fail" || codes.some((code) => code !== 0) ? 1 : 0);
 }

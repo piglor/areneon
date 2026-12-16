@@ -61,7 +61,7 @@ function mergedDone(dones: readonly Done[]): Done {
   const stages = sum(dones.map((done) => done.stages as Record<string, number> | undefined));
   const reports = dones.flatMap((done) => done.seat_reports ?? []);
   const anyReports = dones.some((done) => done.seat_reports !== undefined);
-  return { kind: "done", games: dones.reduce((n, done) => n + done.games, 0), ...(stats === undefined ? {} : { stats }), ...(stages === undefined ? {} : { stages: Object.fromEntries(STAGE_KEYS.map((key) => [key, (stages as Record<string, number>)[key] ?? 0])) as unknown as WaveStages }), ...(anyReports ? { seat_reports: reports as WaveSeatReport[] } : {}) };
+  return { kind: "done", games: dones.reduce((n, done) => n + done.games, 0), ...(stats === undefined ? {} : { stats }), ...(stages === undefined ? {} : { stages: Object.fromEntries(STAGE_KEYS.map((key) => [key, (stages as Record<string, number>)[key] as number])) as unknown as WaveStages }), ...(anyReports ? { seat_reports: reports as WaveSeatReport[] } : {}) };
 }
 
 /** What one worker said: its lines before `done`, and the `done` line. */
@@ -112,9 +112,8 @@ export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
           options.onStderr?.(line);
         });
         const readers = shares.map((share, index) => {
-          const toWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable | null | undefined;
-          const fromWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable | null | undefined;
-          if (toWorker === undefined || toWorker === null || fromWorker === undefined || fromWorker === null) throw new WaveHostError("the inference service could not be started");
+          const toWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable;
+          const fromWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable;
           toWorker.on("error", ignore); // a worker that dies before reading its request: its exit says why
           toWorker.end(`${JSON.stringify(share)}\n`);
           return readWorker(fromWorker, share);
