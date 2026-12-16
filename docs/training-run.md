@@ -1263,6 +1263,44 @@ without it) and every game process writes one stderr line `batch seam: {...}` wi
 It is the interface the damage kernel (step 3) and the GPU worker (step 4) plug into; on its own it
 runs the same engine work in another order.
 
+### Many generations in one process (`play-generation.ts --session`)
+
+`play-generation.ts --session` opens the run once (config, engine, team pool read and checked once, the
+further game processes' pool file written once) and then plays the generations it is asked for, one after
+the other, in the same process. Give it the flags that do not change from one generation to the next
+(`--config`, `--run-dir`, `--engine-data`, `--encoder-version`, `--worker-python`, `--policy-workers`,
+`--game-processes`, ...) and none of those that name a generation (`--generation`, `--preview`, `--battle`,
+`--policy-id`, `--out`, `--native-state`, `--native-summary`, `--routed-policy-id`); a population config is
+refused. It prints `{"kind":"session","format":"generation-session/1"}`, then reads one JSON object per
+line on stdin:
+
+    {"kind":"generation","generation":2,"preview":ID,"battle":ID,"policy_id":POLICY,"out":DIR}
+
+(a native generation adds `native_state`, `native_summary` and `routed_policy_id`, all three). Any other
+field is refused (exit 2). For each request it prints the lines the one-shot command prints and then
+`{"kind":"generation_end","generation":2,"code":0}`. A generation that ends with a code other than 0
+ends the session with that code: start a new process. `{"kind":"end"}` ends the session at once (a
+generation still playing is abandoned and reports code 1); the end of stdin ends it after the generation
+in play. A generation played in a session writes the same files, byte for byte, as a fresh one-shot
+process for the same checkpoints and plan. `--service-lifetime play` (the default) starts the native
+service for each generation; `run` is refused until a run-lifetime host factory exists.
+
+Every generation directory (a session's and the one-shot command's, Showdown and native) holds
+`served-weights.json`: `{"battle":{"id":ID},"format":"served-weights/1","preview":{"id":ID}}`, the
+checkpoints the generation was played with. A checkpoint id is the SHA-256 of its file, and the command
+reads each file from `RUN/checkpoints/<id>.safetensors` and refuses (the generation fails before any game)
+a missing file or bytes that hash to another id, so the id proves the bytes. A role may also carry
+`served_weights_digest`, the digest of the parameters a long-lived inference service served; it is absent
+when the service is started for each generation (`--service-lifetime play`, the only one there is), and a
+record without it keeps its bytes. The file is in the generation's file list and therefore in its
+`manifest.json` hash.
+
+A session's native flags (`--native-wave`, `--native-routed`, `--native-probe-ledger`) apply to native
+requests only: a request without `native_state` is refused (exit 2) while any of them is set. After sending
+`{"kind":"end"}`, wait for the process to exit, not for `generation_end`, before touching a generation's
+`out` directory: a generation that was still playing is abandoned and the process ends it.
+
+
 ## 10. The C1/C6 sources registry (provenance)
 
 `python -m areneon_ml.checkpoint classify|independent --run-dir R ...` derives the records and the

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { writeCheckpoint } from "../../showdown-bridge/test/checkpoint-store.ts";
 import { progressSearchSetup } from "../src/progress-search-setup.ts";
 import { FORMAT } from "./support.ts";
 
@@ -20,8 +21,12 @@ const SHARD = fileURLToPath(new URL("./labels-shard-script.ts", import.meta.url)
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
 let dir: string;
+let PREVIEW = "";
+let BATTLE = "";
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "areneon-cli-labels-"));
+  PREVIEW = writeCheckpoint(dir, "preview");
+  BATTLE = writeCheckpoint(dir, "battle");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -45,13 +50,13 @@ function configFile(): string {
 function wrapper(): string {
   const file = join(dir, "worker.sh");
   const hash = engineDataHash(readEngineDataAny(JSON.parse(readFileSync(DATA, "utf8"))));
-  writeFileSync(file, `#!/bin/sh\nFAKE_VALUE_QUERY=1 FAKE_VALUE_VARY=1 FAKE_ENGINE_DATA_HASH=${hash} exec ${process.execPath} ${FAKE} ok\n`);
+  writeFileSync(file, `#!/bin/sh\nFAKE_CHECKPOINTS='[{"role":"battle","checkpoint_id":"${BATTLE}"},{"role":"preview","checkpoint_id":"${PREVIEW}"}]' FAKE_VALUE_QUERY=1 FAKE_VALUE_VARY=1 FAKE_ENGINE_DATA_HASH=${hash} exec ${process.execPath} ${FAKE} ok\n`);
   chmodSync(file, 0o755);
   return file;
 }
 
 const flags = (config: string, out: string, extra: string[]): string[] => [
-  "--config", config, "--generation", "3", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", "d".repeat(64), "--battle", "b".repeat(64),
+  "--config", config, "--generation", "3", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE,
   "--run-dir", dir, "--engine-data", DATA, "--encoder-version", "fake-1", "--worker-python", wrapper(), "--out", out, ...extra,
 ];
 

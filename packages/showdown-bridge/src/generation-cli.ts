@@ -6,6 +6,7 @@
 // usage or configuration error. Nothing is retried.
 
 import { closeSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -31,12 +32,19 @@ import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
+import { runSession } from "./generation-session.ts";
+import { servedWeights, writeServedWeights } from "./served-weights.ts";
 
 // The further-game-process helpers live in `shard-process.ts` (the population generation uses them too); re-exported for the existing importers.
 export { combineUsage, featuresDirOf, optionalFlag, readShardFile, type ResourceUsage, type ShardProcess, startShard, writeShardFile };
 
 export class UsageError extends Error {
   override name = "UsageError";
+}
+
+/** Thrown for `--service-lifetime run`: no run-lifetime host factory exists in this process. */
+export class ServiceLifetimeError extends UsageError {
+  override name = "ServiceLifetimeError";
 }
 
 /** Where a run's teams come from: the CLI asks for the pool once the config and the engine are read. */
@@ -134,6 +142,11 @@ const FLAGS = {
   "inference-cpu": { type: "boolean" },
   // Operational: where each play worker of a GPU-inference run leaves its device counts when its session ends (the driver's scratch directory).
   "inference-stats-dir": { type: "string" },
+  // A session: one process plays many generations, reading each generation's request as a JSON line on stdin (`generation-session.ts`).
+  // The flags that name one generation (--generation, --preview, --battle, --policy-id, --out and the native ones) come in the request instead.
+  session: { type: "boolean" },
+  // Only with --session: how long the inference service lives. `play` (the default) starts it for each generation; `run` needs a run-lifetime host factory, which this process does not have.
+  "service-lifetime": { type: "string" },
   // A population run (ADR-021): one `m<k>,PREVIEW,BATTLE,POLICY_ID` per member, in place of --preview, --battle and --policy-id.
   member: { type: "string", multiple: true },
   // A population run with a past-pool share (ADR-021 section 3, slice 10): the committed `past-pool.json` of the generation before.
@@ -159,7 +172,9 @@ const FLAGS = {
   "native-workers": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["native-state", "native-wave", "native-routed", "native-threads", "native-workers", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-workers", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+/** The flags a session takes in each generation's request instead (a session refuses them on the command line). */
+const PER_REQUEST: readonly (keyof typeof FLAGS)[] = ["generation", "preview", "battle", "policy-id", "out", "native-state", "native-summary", "routed-policy-id", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "calibrate", "member"];
 /** The flags a population run gives per member instead. */
 const PER_MEMBER: readonly (keyof typeof FLAGS)[] = ["preview", "battle", "policy-id"];
 
@@ -193,7 +208,7 @@ export function seamArgs(on: boolean, write: (line: string) => void = (line) => 
 
 /** The flags a further game process is started with: the ones this process was given, but its own output, slice and internal directories. */
 export function forwardedFlags(values: Record<string, string | string[] | boolean | undefined>): string[] {
-  const internal = ["out", "game-processes", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "start-slots-dir", "profile", "profile-dir"];
+  const internal = ["out", "service-lifetime", "game-processes", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "start-slots-dir", "profile", "profile-dir"];
   return Object.entries(values).flatMap(([name, value]) => {
     if (name === "batch-seam") return value === true ? ["--batch-seam"] : []; // operational: every game process of the generation plays it
     if (name === "inference-cpu") return value === true ? ["--inference-cpu"] : []; // the rollback holds for every game process
@@ -221,8 +236,8 @@ function writeSummaryAtomically(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
-type FlagName = Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave">;
-type FlagValues = Record<FlagName, string | undefined> & { member?: string[]; calibrate?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean };
+type FlagName = Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave" | "session">;
+type FlagValues = Record<FlagName, string | undefined> & { member?: string[]; calibrate?: boolean; session?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean };
 
 /** What the composition root supplies to a run: where the lines go, where the teams come from, the script further game processes run, and the optional ports. */
 export interface GenerationRunPorts {
@@ -284,6 +299,8 @@ export class GenerationRun {
   readonly ports: GenerationRunPorts;
   readonly generation: number;
   readonly calibrating: boolean;
+  /** Whether this is a session (`--session`): the generations come as requests, not from the command line. */
+  readonly session: boolean;
   /** Present for a single-lineage run (neither `--calibrate` nor a population config). */
   readonly single: SingleSetup | undefined;
   #closed = false;
@@ -292,7 +309,7 @@ export class GenerationRun {
   #earlyStarted = false;
   #setupHandedOut = false;
 
-  constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; single: SingleSetup | undefined }) {
+  constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; session: boolean; single: SingleSetup | undefined }) {
     this.values = parts.values;
     this.config = parts.config;
     this.engine = parts.engine;
@@ -301,6 +318,7 @@ export class GenerationRun {
     this.ports = parts.ports;
     this.generation = parts.generation;
     this.calibrating = parts.calibrating;
+    this.session = parts.session;
     this.single = parts.single;
   }
 
@@ -386,23 +404,32 @@ export function openGenerationRun(argv: readonly string[], ports: GenerationRunP
     if (value === undefined) throw new UsageError(`--${name} is required`);
     return value;
   };
+  const session = values.session === true;
+  const lifetime = values["service-lifetime"];
+  if (lifetime !== undefined && !session) throw new UsageError("--service-lifetime is for a --session");
+  if (lifetime !== undefined && lifetime !== "play" && lifetime !== "run") throw new UsageError("--service-lifetime is run or play");
+  if (lifetime === "run") throw new ServiceLifetimeError("--service-lifetime run needs a run-lifetime host factory, which this process does not have: a session starts the service for each generation (play)");
+  if (session) {
+    const given = PER_REQUEST.find((name) => values[name] !== undefined);
+    if (given !== undefined) throw new UsageError(`--${given} is not for a --session: a generation's request carries it`);
+  }
   for (const name of Object.keys(FLAGS) as (keyof typeof FLAGS)[]) {
-    if (OPTIONAL.includes(name) || ((values.member !== undefined || values.calibrate === true) && PER_MEMBER.includes(name))) continue;
+    if (OPTIONAL.includes(name) || (session && PER_REQUEST.includes(name)) || ((values.member !== undefined || values.calibrate === true) && PER_MEMBER.includes(name))) continue;
     need(name as FlagName);
   } // refuse a missing flag before anything starts
-  const generation = Number(need("generation"));
+  const generation = session ? 0 : Number(need("generation"));
   const calibrating = values.calibrate === true;
-  if (calibrating ? generation !== 0 : !Number.isInteger(generation) || generation < 1) throw new UsageError(calibrating ? "--calibrate plays generation 0" : "--generation must be a positive integer");
+  if (session ? false : calibrating ? generation !== 0 : !Number.isInteger(generation) || generation < 1) throw new UsageError(calibrating ? "--calibrate plays generation 0" : "--generation must be a positive integer");
   if (calibrating && (values.member !== undefined || values.shard !== undefined || values["game-processes"] !== undefined || values["policy-workers"] !== undefined)) throw new UsageError("--calibrate takes no --member and plays in one process");
   // The native probe router's opt-in is refused before any worker starts or any game is played when it is half-given or has nothing to route.
   const probeLedger = values["native-probe-ledger"];
   const probeHash = values["native-probe-admission-hash"];
   if (probeHash !== undefined && probeLedger === undefined) throw new UsageError("--native-probe-admission-hash needs --native-probe-ledger");
   if (probeHash !== undefined && !/^[0-9a-f]{64}$/.test(probeHash)) throw new UsageError("--native-probe-admission-hash is 64 hex digits (lowercase)");
-  if (probeLedger !== undefined && values["native-state"] === undefined) throw new UsageError("--native-probe-ledger is for a native generation (--native-state)");
+  if (probeLedger !== undefined && values["native-state"] === undefined && !session) throw new UsageError("--native-probe-ledger is for a native generation (--native-state)");
   const wave = values["native-wave"] === true;
   const routedText = values["native-routed"];
-  if (wave && values["native-state"] === undefined) throw new UsageError("--native-wave is for a native generation (--native-state)");
+  if (wave && values["native-state"] === undefined && !session) throw new UsageError("--native-wave is for a native generation (--native-state)");
   if (routedText !== undefined && !wave) throw new UsageError("--native-routed is for a --native-wave generation");
   if (routedText !== undefined && !/^[0-8]$/.test(routedText)) throw new UsageError("--native-routed is a whole number from 0 to 8");
   const threadsText = values["native-threads"];
@@ -423,8 +450,9 @@ export function openGenerationRun(argv: readonly string[], ports: GenerationRunP
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
   const dataFile = need("engine-data");
   const dataHash = engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8"))));
-  const parts = { values, config, engine, dataFile, dataHash, ports, generation, calibrating };
+  const parts = { values, config, engine, dataFile, dataHash, ports, generation, calibrating, session };
   if (calibrating) return new GenerationRun({ ...parts, single: undefined });
+  if (session && config.population !== undefined) throw new UsageError("--session plays a single-lineage run, not a population config");
   if ((config.population !== undefined) !== (values.member !== undefined)) throw new UsageError("a population config is played with --member for each member, and --member only with a population config");
   if (config.population !== undefined) return new GenerationRun({ ...parts, single: undefined });
   const { n_parallel } = config.generation;
@@ -473,6 +501,8 @@ export async function runGenerationCli(
   searchSetups?: SearchSetupFactory,
   /** The native generation runner, for a run the driver plays natively (`--native-state`). */
   nativeRunner?: NativeGenerationRunner,
+  /** The lines of a `--session`'s requests (default: the lines of stdin). */
+  sessionInput?: AsyncIterable<string>,
 ): Promise<number> {
   let run: GenerationRun;
   try {
@@ -483,10 +513,30 @@ export async function runGenerationCli(
     return 1;
   }
   try {
+    if (run.session) return await playSession(run, sessionInput ?? createInterface({ input: process.stdin }));
     return await playRun(run);
   } finally {
     await run.close();
   }
+}
+
+/** Play the generations a session's requests ask for, one after the other in this process, with the run's setup and pool shared. */
+function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<number> {
+  return runSession({
+    input,
+    print: run.ports.print,
+    play: async (request) => {
+      try {
+        // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
+        const nativeFlags = (["native-wave", "native-routed", "native-probe-ledger"] as const).find((name) => run.values[name] !== undefined);
+        if (request.native_state === undefined && nativeFlags !== undefined) throw new UsageError(`--${nativeFlags} is for native generations: a session request without native_state would ignore it`);
+        return await playOneGeneration(run, request);
+      } catch (error) {
+        console.error(`play-generation: ${(error as Error).message}`);
+        return error instanceof UsageError ? 2 : 1;
+      }
+    },
+  });
 }
 
 /** The one generation (or calibration, or population generation) the command line asks for. */
@@ -684,6 +734,8 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     const others = Promise.all(children.map((child) => child.entries));
     // The stream goes straight to its file in chunks as the examples are made (#998).
     mkdirSync(request.out, { recursive: true });
+    // The weights this generation is played with, read from the checkpoints it names (both arms; the generation's hashed tree carries it).
+    writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle));
     if (request.native_state !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
