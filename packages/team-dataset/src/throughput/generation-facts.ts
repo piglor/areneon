@@ -2,8 +2,10 @@
 // the two checkpoints the loop alternates are lineage checkpoints of different generations of one run, the damage-aware seat's configuration sets the seat
 // shadow's rate and seed as the plan says, the inference service (or wave host) command names no checkpoint, and nothing here starts a process.
 // `mc-window.ts preconditions` prints the checks; the generation launcher refuses to start on any that fails (`GenerationRefusal`, naming the rule).
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { jcs, type Json } from "@areneon/showdown-bridge";
 import type { Check, WindowPlanV4 } from "./mc-window.ts";
 
 /** A window of generations that does not hold its rules: the message names each failed rule. */
@@ -34,6 +36,8 @@ export interface GenerationFacts {
   command: string[] | null;
   /** The damage-aware seat's configuration file the command names (`--damage-aware-config`), parsed; null when the command names none or the file is not JSON. */
   seat_config: unknown;
+  /** The SHA-256 of the JCS bytes of the `--config` file (what a checkpoint record's `run_config_hash` holds); null when it is not readable JSON. */
+  config_hash: string | null;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,6 +59,24 @@ function recordOf(runDir: string, generation: number, role: "preview" | "battle"
 /** The checkpoint records generation `generation` of the run directory committed, read only. */
 export const readCheckpointPair = (runDir: string, generation: number): CheckpointPairFact => ({ generation, preview: recordOf(runDir, generation, "preview"), battle: recordOf(runDir, generation, "battle") });
 
+/** The last committed generation of a run directory (the highest `gNNNNNN` directory; a `.partial` one is not committed), 0 when there is none. */
+export function readLastCommitted(runDir: string): number {
+  try {
+    return readdirSync(join(runDir, "generations")).reduce((last, name) => (/^g[0-9]{6}$/.test(name) ? Math.max(last, Number(name.slice(1))) : last), 0);
+  } catch {
+    return 0;
+  }
+}
+
+function configHashOf(path: string | undefined): string | null {
+  if (path === undefined) return null;
+  try {
+    return createHash("sha256").update(jcs(JSON.parse(readFileSync(path, "utf8")) as Json)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
 /** The argument after `flag` in a command (or the value of `flag=value`), or undefined. */
 export function argAfter(command: readonly string[], flag: string): string | undefined {
   const at = command.indexOf(flag);
@@ -63,7 +85,7 @@ export function argAfter(command: readonly string[], flag: string): string | und
 }
 
 /** The facts of a window of generations: the two generations' records, the command the plan's native play is started with and the seat configuration it names. */
-export function readGenerationFacts(input: { plan: WindowPlanV4; repoRoot: string; env: Readonly<Record<string, string | undefined>>; runDir: string | undefined; a: number | undefined; b: number | undefined }): GenerationFacts {
+export function readGenerationFacts(input: { plan: WindowPlanV4; config: string | undefined; repoRoot: string; env: Readonly<Record<string, string | undefined>>; runDir: string | undefined; a: number | undefined; b: number | undefined }): GenerationFacts {
   const { plan, env } = input;
   let command: string[] | null = null;
   try {
@@ -82,7 +104,7 @@ export function readGenerationFacts(input: { plan: WindowPlanV4; repoRoot: strin
     }
   }
   const pair = (generation: number | undefined): CheckpointPairFact | null => (input.runDir === undefined || generation === undefined ? null : readCheckpointPair(input.runDir, generation));
-  return { a: pair(input.a), b: pair(input.b), command, seat_config: seat };
+  return { a: pair(input.a), b: pair(input.b), command, seat_config: seat, config_hash: configHashOf(input.config) };
 }
 
 const check = (name: string, body: () => string): Check => {
@@ -111,6 +133,8 @@ export function generationChecks(plan: WindowPlanV4, facts: GenerationFacts | un
       const records = [roleOf(facts.a, "preview"), roleOf(facts.a, "battle"), roleOf(facts.b, "preview"), roleOf(facts.b, "battle")];
       const first = records[0] as CheckpointFact;
       if (!records.every((r) => r.lineage_id === first.lineage_id && r.run_config_hash === first.run_config_hash)) throw new Error("the checkpoints are not of one lineage and run config");
+      if (facts.config_hash === null) throw new Error("give --config, a readable JSON file: the checkpoints' run config hash is held to its hash");
+      if (first.run_config_hash !== facts.config_hash) throw new Error("the checkpoints' run_config_hash is not the hash of the --config given");
       if (records[0]?.checkpoint_id === records[2]?.checkpoint_id && records[1]?.checkpoint_id === records[3]?.checkpoint_id) throw new Error("the two generations hold the same pair of checkpoints: alternating them would measure nothing");
       return `generations ${facts.a.generation} (A, odd requests) and ${facts.b.generation} (B, even) are checkpoints of lineage ${first.lineage_id}, both stored`;
     }),
@@ -124,7 +148,7 @@ export function generationChecks(plan: WindowPlanV4, facts: GenerationFacts | un
     }),
     check("service command", () => {
       if (facts === undefined || facts.command === null) throw new Error(`the ${plan.native_workers > 0 ? "inference service" : "wave host"} command is not set to a JSON list of strings`);
-      if (facts.command.some((arg) => /^--(preview|battle)(=|$)/.test(arg) || /[0-9a-f]{64}/.test(arg))) throw new Error("the command names a checkpoint (--preview, --battle or a checkpoint id): each generation's request carries its own pair");
+      if (facts.command.some((arg) => /^--(preview|battle)(=|$)/.test(arg))) throw new Error("the command names a checkpoint (--preview or --battle): each generation's request carries its own pair");
       return "the command carries no checkpoint id";
     }),
   ];

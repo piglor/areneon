@@ -148,7 +148,7 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
     run_config: runConfig,
     audit_mode: io.env.ARENEON_NATIVE_AUDIT,
     ...(plan.format === "mc-window/4"
-      ? { generation: readGenerationFacts({ plan, repoRoot: root, env: io.env, runDir: typeof values["run-dir"] === "string" ? resolve(root, values["run-dir"]) : undefined, a: generationFlag(values["checkpoint-a"]), b: generationFlag(values["checkpoint-b"]) }) }
+      ? { generation: readGenerationFacts({ plan, config: path("config"), repoRoot: root, env: io.env, runDir: typeof values["run-dir"] === "string" ? resolve(root, values["run-dir"]) : undefined, a: generationFlag(values["checkpoint-a"]), b: generationFlag(values["checkpoint-b"]) }) }
       : {}),
   };
 }

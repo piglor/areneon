@@ -5,7 +5,7 @@
 // FAKE_DIE_AT=n ends the process with code 9 on generation n's request, FAKE_HANG_AT=n never answers it, FAKE_WRONG_END=n names the wrong generation in its
 // generation_end, FAKE_FAIL_AT=n ends generation n with code 1, FAKE_STRAY=1 prints lines that are not records,
 // FAKE_NO_EXIT=1 ignores the `end` request, FAKE_END_CODE=n exits with n on it, FAKE_CLOSE_AT=n closes stdout (and goes on running) on generation n.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
@@ -20,6 +20,12 @@ const log = (entry: unknown): void => {
 const at = (name: string): number | undefined => (process.env[name] === undefined ? undefined : Number(process.env[name]));
 log({ argv: process.argv.slice(2), audit: process.env.ARENEON_NATIVE_AUDIT, rayon: process.env.RAYON_NUM_THREADS, service: process.env.ARENEON_WAVE_SERVICE_COMMAND, host: process.env.ARENEON_WAVE_HOST_COMMAND, auditCommand: process.env.ARENEON_AUDIT_COMMAND });
 console.log(JSON.stringify({ kind: "session", format: "generation-session/1" }));
+// FAKE_CHILDREN=dir starts two children that outlive a careless kill: a plain one, and one in a process group of its own that stays in this session (job control); their pids go in dir.
+if (process.env.FAKE_CHILDREN !== undefined) {
+  const dir = process.env.FAKE_CHILDREN;
+  appendFileSync(`${dir}/plain`, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
+  spawn("sh", ["-c", `set -m; sleep 60 & echo $! > ${dir}/grouped; wait`], { stdio: "ignore" });
+}
 const burn = (ms: number): void => {
   for (let usage = process.cpuUsage(); usage.user + usage.system < ms * 1000; usage = process.cpuUsage()) {
     // spin

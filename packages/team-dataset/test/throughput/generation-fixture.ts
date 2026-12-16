@@ -1,8 +1,13 @@
 // What the generation launcher's and the window CLI's tests share: a run directory with two generations' checkpoint records, a run config, the damage-aware seat's
 // configuration and the commands a native window runs under.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { jcs, type Json } from "@areneon/showdown-bridge";
 import { tempDir } from "./support.ts";
+
+/** The hash a checkpoint record holds for a run config file: SHA-256 of its JCS bytes. */
+export const hashOfFile = (path: string): string => createHash("sha256").update(jcs(JSON.parse(readFileSync(path, "utf8")) as Json)).digest("hex");
 
 export const PREVIEW_A = "a".repeat(64);
 export const BATTLE_A = "b".repeat(64);
@@ -35,10 +40,10 @@ export function writeGeneration(runDir: string, generation: number, ids: { previ
 export function windowDir(over: { games?: number; seat?: object } = {}): WindowDir {
   const dir = tempDir();
   const runDir = join(dir, "run");
-  writeGeneration(runDir, 1, { preview: PREVIEW_A, battle: BATTLE_A });
-  writeGeneration(runDir, 2, { preview: PREVIEW_B, battle: BATTLE_B });
   const config = join(dir, "config.json");
   writeFileSync(config, JSON.stringify({ generation: { games: over.games ?? 1500 } }));
+  writeGeneration(runDir, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(config) });
+  writeGeneration(runDir, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(config) });
   const seat = join(dir, "damage-aware.json");
   writeFileSync(seat, JSON.stringify(over.seat ?? { shadow_rate_ppm: 100000, shadow_seed: 1, root: "/r" }));
   const service = JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--worker-bin", "/w/areneon-wave-worker", "--damage-aware-config", seat]);

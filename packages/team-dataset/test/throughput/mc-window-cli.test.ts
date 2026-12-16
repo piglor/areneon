@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import { readFileSync } from "node:fs";
-import { BATTLE_A, BATTLE_B, PREVIEW_A, PREVIEW_B, writeGeneration } from "./generation-fixture.ts";
+import { BATTLE_A, BATTLE_B, hashOfFile, PREVIEW_A, PREVIEW_B, writeGeneration } from "./generation-fixture.ts";
 
 const repo = new URL("../../../../", import.meta.url).pathname;
 const SAMPLE = readFileSync(join(repo, "fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json"), "utf8");
@@ -267,8 +267,8 @@ function v4Window(f: ReturnType<typeof files>, over: { seat?: object; command?: 
   const seat = join(f.dir, "seat-config.json");
   writeFileSync(seat, JSON.stringify(over.seat ?? { shadow_rate_ppm: 100000, shadow_seed: 1 }));
   const run = join(f.dir, "run");
-  writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A });
-  writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B });
+  writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(f.config) });
+  writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(f.config) });
   const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--run-dir", "r", "--damage-aware-config", seat];
   return { env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(command) }, run, seat };
 }
@@ -292,7 +292,7 @@ describe("mc-window preconditions with an mc-window/4 plan", () => {
     writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
     const small = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), small);
-    expect(failedOf(small)).toEqual(["run config"]);
+    expect(failedOf(small)).toEqual(["run config", "checkpoints"]);
     expect(small.lines.find((l) => l.startsWith("FAIL run config"))).toContain("at least 1280");
     const g = files();
     const open = v4Window(g, { seat: { root: "/r" } });

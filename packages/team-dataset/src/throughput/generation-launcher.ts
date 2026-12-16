@@ -4,15 +4,18 @@
 //   mc-generations.ts --arm native-wave|showdown --setting N --run-id ID --out DIR --work-dir DIR --config C --run-dir R --engine-data E --worker-python W --ids-python PY
 //     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost]
 //
-// The session gets one request per generation (1 is the cold one), alternating the two checkpoints, A on odd generations and B on even ones. Around each
-// request the launcher reads the CPU of the session and all its descendants (`treeCpuMs`: utime, stime, cutime and cstime summed, the service, the workers,
-// the policy workers and the shards included) and the wall time; the counts come from the generation's own files. A run is one JSON record
-// (`OUT/<run id>/generation-run.json`, the `GenerationRun` the verdict reads), or, when it cannot be trusted, a void record
-// (`generation-void.json`, with the reason). The sum of the generations' CPU must agree with the CPU the launcher itself reaped for the whole session
-// (its own children's cutime and cstime) within `CPU_TOLERANCE_PERMILLE` of it or `CPU_TOLERANCE_FLOOR_MS`, whichever is larger: the generations leave out
-// only the session's end, and a gap beyond that means a process of the tree went unmeasured, so the run is void.
-// `--full-audit-cost` is a separate run (native only): the audit is full and 5 generations are played; its record is `generation-cost-run.json`, which the
-// verdict reports apart and never judges.
+// The session is started detached (its own session and process group), so everything it starts is of its session and a void run can end all of it. The window's
+// generations are numbered after the run directory's last committed generation, so the play accepts each as the next; the checkpoints alternate, A on odd requests
+// and B on even ones. The boundaries are contiguous: one snapshot of the tree's CPU (the session and every member of its session or descendant: service, Rust
+// workers, policy workers, shards; utime, stime, cutime and cstime summed) and one clock reading per boundary, taken when the tree holds still (`stableTreeCpuMs`),
+// are the end of a generation and the start of the next, so work after a `generation_end` lands in the next generation. A native generation also pays its standing
+// (`native_standing`, as the real loop does before each play) inside its window: its CPU is added from what the launcher reaped for it. The counts come from the
+// generation's own files. The session's end after the last boundary is reported apart as the run's `teardown`. The sum of the generations' CPU and the teardown
+// must agree with the CPU the launcher reaped for the whole run within the plan's tolerance (`cpu_tolerance_permille`, `cpu_tolerance_floor_ms`), else the run is void.
+// Not counted, and the same for both arms: the two policy-id lookups (one process each, before the session starts; the real loop computes them in-process).
+// A run is one JSON record (`OUT/<run id>/generation-run.json`, the `GenerationRun` the verdict reads), or a void record (`generation-void.json`, with the reason).
+// `--full-audit-cost` is a separate run (native only): the audit is full and the plan's `full_audit_cost_generations` are played; its record is
+// `generation-cost-run.json`, which the verdict reports apart and never judges.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,29 +23,34 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { jcs, type Json, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
-import { GenerationRefusal, generationChecks, readGenerationFacts, requireGenerationFacts } from "./generation-facts.ts";
+import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
 import { prepareStanding } from "./native-loop-arm.ts";
-import { Proc, ticksToMs, treeCpuMs, type TreeSource } from "./procfs.ts";
+import { Proc, sessionPids, stableTreeCpuMs, ticksToMs } from "./procfs.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } from "./wave-launcher.ts";
 
-/** The sum of the generations' CPU may differ from the reaped total by this share of it (parts per thousand) or by `CPU_TOLERANCE_FLOOR_MS`, whichever is larger. */
-export const CPU_TOLERANCE_PERMILLE = 20;
-export const CPU_TOLERANCE_FLOOR_MS = 1000;
-/** The generations of the full-audit cost run. */
-export const FULL_AUDIT_COST_GENERATIONS = 5;
 /** The files of a run's directory. */
 export const RUN_FILE = "generation-run.json";
 export const VOID_FILE = "generation-void.json";
 export const COST_FILE = "generation-cost-run.json";
 
-/** Why the sum of the generations' CPU cannot be the run's: null when it agrees with the reaped total within the tolerance. */
-export function cpuConsistencyProblem(sumMs: number, reapedMs: number): string | null {
-  const tolerance = Math.max(CPU_TOLERANCE_FLOOR_MS, Math.floor((reapedMs * CPU_TOLERANCE_PERMILLE) / 1000));
-  if (Math.abs(sumMs - reapedMs) <= tolerance) return null;
-  return `the generations' tree CPU sums to ${sumMs} ms but the launcher reaped ${reapedMs} ms for the whole session, a gap above the tolerance of ${tolerance} ms`;
+/** A generation's files that cannot be read as the rules need them: the run is void with this rule. */
+export class GenerationReadError extends Error {
+  override name = "GenerationReadError";
+}
+
+export interface Tolerance {
+  permille: number;
+  floor_ms: number;
+}
+
+/** Why the generations' CPU and teardown cannot be the run's: null when they agree with the reaped total within the tolerance (the larger of the share of the reaped total and the floor). */
+export function cpuConsistencyProblem(sumMs: number, reapedMs: number, tolerance: Tolerance): string | null {
+  const allowed = Math.max(tolerance.floor_ms, Math.floor((reapedMs * tolerance.permille) / 1000));
+  if (Math.abs(sumMs - reapedMs) <= allowed) return null;
+  return `the generations' tree CPU sums to ${sumMs} ms but the launcher reaped ${reapedMs} ms for the whole session, a gap above the tolerance of ${allowed} ms`;
 }
 
 /** One session process: its requests go in as lines, its output comes out as lines. */
@@ -53,30 +61,75 @@ export interface SessionHandle {
   next(): Promise<string | null>;
   /** Its exit code, once it has exited and been reaped. */
   exited: Promise<number>;
-  kill(): void;
+  /** The live processes of its session (the session itself included while it runs). */
+  members(): number[];
+  /** Ends every process of its group and its session, and returns once none is left. */
+  kill(): Promise<void>;
 }
 
 export interface LaunchPorts {
   start(command: string, args: readonly string[], options: { cwd: string; env: Record<string, string | undefined> }): SessionHandle;
-  tree: TreeSource;
+  /** The CPU of the session's tree (`stableTreeCpuMs`), null when the session is gone; throws a `ProcfsError` for a tree that never holds still. */
+  snapshot(pid: number): number | null;
   /** What this process's reaped children have used (cutime + cstime), in ms. */
   reapedMs(): number;
   /** A monotonic clock in ms (a measurement, never part of a hashed record). */
   mono(): number;
 }
 
-/** The real ports: a spawned process, the real /proc and `performance.now`. */
+/** The promise's value, or null when it has not settled within `ms` (the timer is cleared, so it never holds the process up). */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([promise, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/** The real ports: a spawned detached process, the real /proc and `performance.now`. */
 export function realPorts(proc: Proc = new Proc()): LaunchPorts {
   return {
     start: (command, args, options) => {
-      const child = spawn(command, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "inherit"] });
+      const child = spawn(command, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "inherit"], detached: true });
       if (child.pid === undefined) throw new Error(`cannot start ${command}`);
+      const pid = child.pid;
       child.stdin?.on("error", () => undefined); // a session that is gone: its exit says why
       const lines = createInterface({ input: child.stdout as NodeJS.ReadableStream })[Symbol.asyncIterator]();
       const exited = new Promise<number>((done) => child.on("close", (code) => done(code ?? 1)));
-      return { pid: child.pid, send: (line) => void child.stdin?.write(line), next: async () => ((await lines.next()).value as string | undefined) ?? null, exited, kill: () => void child.kill("SIGKILL") };
+      const members = (): number[] => sessionPids(proc, pid);
+      return {
+        pid,
+        send: (line) => void child.stdin?.write(line),
+        next: async () => ((await lines.next()).value as string | undefined) ?? null,
+        exited,
+        members,
+        kill: async () => {
+          // the group first, then whatever of the session is left (a process that left the group stays in the session), until none is
+          for (let round = 0; round < 250; round++) {
+            try {
+              process.kill(-pid, "SIGKILL");
+            } catch {
+              // the group is gone
+            }
+            const left = members();
+            if (left.length === 0) break;
+            for (const member of left) {
+              try {
+                process.kill(member, "SIGKILL");
+              } catch {
+                // already gone
+              }
+            }
+            await pause(20);
+          }
+          await exited;
+        },
+      };
     },
-    tree: proc,
+    snapshot: (pid) => stableTreeCpuMs(proc, pid),
     reapedMs: () => {
       const stat = proc.stat(process.pid);
       if (stat === null) throw new Error("this process's own /proc stat cannot be read");
@@ -93,6 +146,8 @@ export type Outcome = Omit<GenerationReport, "cpu_ms" | "wall_ms">;
 export interface PlannedGeneration {
   generation: number;
   request: Record<string, string | number>;
+  /** What the real loop does before this generation's play (a native generation's standing); its reaped CPU and its time are the generation's. */
+  prepare?: () => void;
   /** Reads the generation's own lines and files (the lines are what the session printed for it, `generation_end` apart); throws a rule sentence when they cannot be trusted. */
   read(stdout: string): Outcome;
 }
@@ -108,6 +163,7 @@ export interface SessionSpec {
   generations: readonly PlannedGeneration[];
   /** How long one generation (or the session's end) may take before the run is void, in ms. */
   timeout_ms: number;
+  tolerance: Tolerance;
 }
 
 export type LaunchOutcome = { status: "ok"; run: GenerationRun } | { status: "void"; run_id: string; reason: string };
@@ -151,13 +207,13 @@ async function readEnd(session: SessionHandle, generation: number, timeoutMs: nu
 }
 
 /**
- * Plays the generations of one run through one session process and measures each from the process tree. Returns the run's record, or why it is void: the
- * session could not start, died, left a generation that cannot be read, a generation took too long, the tree's CPU went backwards, or the sum of the generations'
- * CPU does not agree with the CPU the launcher reaped for the whole session.
+ * Plays the generations of one run through one session process and measures each from the process tree, between contiguous boundaries. Returns the run's record,
+ * or why it is void: the session could not start, died, left a generation that cannot be read, a generation took too long, the tree would not hold still or its CPU
+ * went backwards, a process was left behind, or the generations' CPU and the teardown do not agree with the CPU the launcher reaped for the whole run. A void run ends
+ * every process of the session before this returns.
  */
 export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Promise<LaunchOutcome> {
   const reapedBefore = ports.reapedMs();
-  const started = ports.mono();
   let session: SessionHandle;
   try {
     session = ports.start(spec.command, spec.args, { cwd: spec.cwd, env: spec.env });
@@ -165,44 +221,66 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
     return { status: "void", run_id: spec.run_id, reason: `the session could not be started: ${(error as Error).message}` };
   }
   const voided = async (reason: string): Promise<LaunchOutcome> => {
-    session.kill();
-    await session.exited;
+    await session.kill();
     return { status: "void", run_id: spec.run_id, reason };
   };
-  const snapshot = (): number | null => treeCpuMs(ports.tree, session.pid);
   // The cold generation starts with the session: its CPU and wall time include the start-up.
-  let cpuBefore = snapshot() ?? 0;
-  let wallBefore = started;
+  const boundary = (): { cpu: number | null; wall: number } => ({ cpu: ports.snapshot(session.pid), wall: ports.mono() });
+  let before: { cpu: number | null; wall: number };
+  try {
+    before = boundary();
+  } catch (error) {
+    return voided(`the session's tree cannot be read: ${(error as Error).message}`);
+  }
+  const first = before.cpu ?? 0;
   const reports: GenerationReport[] = [];
+  let extras = 0;
   for (const planned of spec.generations) {
-    if (reports.length > 0) {
-      cpuBefore = snapshot() ?? cpuBefore;
-      wallBefore = ports.mono();
+    let extra = 0;
+    if (planned.prepare !== undefined) {
+      const reapedAt = ports.reapedMs();
+      try {
+        planned.prepare();
+      } catch (error) {
+        return voided(`generation ${planned.generation} cannot be prepared: ${(error as Error).message}`);
+      }
+      extra = ports.reapedMs() - reapedAt;
     }
     session.send(`${JSON.stringify({ kind: "generation", generation: planned.generation, ...planned.request })}\n`);
     const lines: string[] = [];
     const end = await readEnd(session, planned.generation, spec.timeout_ms, lines);
-    const wallAfter = ports.mono();
-    const cpuAfter = snapshot();
+    let after: { cpu: number | null; wall: number };
+    try {
+      after = boundary();
+    } catch (error) {
+      return voided(`the session's tree cannot be read when generation ${planned.generation} ended: ${(error as Error).message}`);
+    }
     if ("problem" in end) return voided(end.problem);
     if (end.code !== 0) return voided(`generation ${planned.generation} ended with code ${end.code}`);
-    if (cpuAfter === null) return voided(`the session process was gone when generation ${planned.generation} ended`);
-    if (cpuAfter < cpuBefore) return voided(`the tree's CPU went down during generation ${planned.generation}: a process of it was reaped from outside the tree`);
+    if (after.cpu === null || before.cpu === null) return voided(`the session process was gone when generation ${planned.generation} ended`);
+    if (after.cpu < before.cpu) return voided(`the tree's CPU went down during generation ${planned.generation}: a process of it was reaped from outside the tree`);
     let outcome: Outcome;
     try {
       outcome = planned.read(lines.join("\n"));
     } catch (error) {
       return voided(`generation ${planned.generation} cannot be read: ${(error as Error).message}`);
     }
-    reports.push({ ...outcome, cpu_ms: cpuAfter - cpuBefore, wall_ms: Math.round(wallAfter - wallBefore) });
+    reports.push({ ...outcome, cpu_ms: after.cpu - before.cpu + extra, wall_ms: Math.round(after.wall - before.wall) });
+    extras += extra;
+    before = after;
   }
+  const endedAt = ports.mono();
   session.send(`${JSON.stringify({ kind: "end" })}\n`);
-  const exit = await Promise.race([session.exited, new Promise<null>((done) => setTimeout(() => done(null), spec.timeout_ms))]);
+  const exit = await within(session.exited, spec.timeout_ms);
+  const wallTeardown = Math.round(ports.mono() - endedAt);
   if (exit === null) return voided(`the session did not exit within ${Math.round(spec.timeout_ms / 1000)} s of its end request`);
+  if (session.members().length > 0) return voided("a process of the session was left behind when it exited");
   if (exit !== 0) return { status: "void", run_id: spec.run_id, reason: `the session exited with code ${exit} after its last generation` };
-  const problem = cpuConsistencyProblem(reports.reduce((sum, r) => sum + r.cpu_ms, 0), ports.reapedMs() - reapedBefore);
+  const reaped = ports.reapedMs() - reapedBefore;
+  const counted = ((before.cpu ?? first) - first) + extras;
+  const problem = cpuConsistencyProblem(counted, reaped, spec.tolerance);
   if (problem !== null) return { status: "void", run_id: spec.run_id, reason: problem };
-  return { status: "ok", run: { run_id: spec.run_id, arm: spec.arm, setting: spec.setting, generations: reports } };
+  return { status: "ok", run: { run_id: spec.run_id, arm: spec.arm, setting: spec.setting, generations: reports, teardown: { cpu_ms: Math.max(0, reaped - counted), wall_ms: wallTeardown } } };
 }
 
 export interface NativeRead {
@@ -219,18 +297,24 @@ export interface NativeRead {
 
 /**
  * A native generation's counts from its own files: the run record, the native summary and the Episodes (through the wave launcher's own report, which
- * voids on any missing or inconsistent file). A shadow difference of any kind, a reference error or a missing seat report counts as a difference.
+ * voids on any missing or inconsistent file). A shadow difference of any kind, a reference error, a missing seat report or a shadow check that sampled no game counts as a difference; a count that is missing or not a whole number is refused.
  */
 export function readNativeGeneration(input: NativeRead, stdout: string): Outcome {
   const report = waveReport({ ...input, stdout, wallMs: 0, gpu: false });
   const record = readLeagueRunRecord(JSON.parse(readFileSync(join(input.playDir, "league-run.json"), "utf8")) as unknown);
-  const param = (name: string): number => report.arm.parameters.find((p) => p.name === name)?.value as number;
-  const shadowDiffs = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors"].reduce((sum, name) => sum + param(name), 0);
+  const native = record.native;
+  if (native === undefined) throw new GenerationReadError("the run record has no native counts");
+  const whole = (value: unknown, what: string): number => {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new GenerationReadError(`${what} is not a whole number`);
+    return value;
+  };
+  const param = (name: string): number => whole(report.arm.parameters.find((p) => p.name === name)?.value, `the report's ${name}`);
+  const shadowDiffs = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"].reduce((sum, name) => sum + param(name), 0);
   return {
-    games: report.counts.games,
-    native_games: record.native?.native_games as number,
-    decisions: report.counts.decisions,
-    shadow_games: record.native?.shadow_games as number,
+    games: whole(report.counts.games, "the games"),
+    native_games: whole(native.native_games, "the native games"),
+    decisions: whole(report.counts.decisions, "the decisions"),
+    shadow_games: whole(native.shadow_games, "the shadow games"),
     shadow_diffs: shadowDiffs,
     audit_stride: param("audit_stride"),
     audit_checked: param("audit_checked"),
@@ -313,7 +397,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const outDir = join(resolve(need("out")), runId);
   const python = need("worker-python");
   const idsPython = need("ids-python");
-  const timeoutMs = whole("generation-timeout-minutes", values["generation-timeout-minutes"], 1, 100_000) * 60_000;
+  const timeoutMs = plan.generation_timeout_minutes * 60_000;
   const policyWorkers = whole("policy-workers", values["policy-workers"], 1, 64);
   let configJson: unknown;
   try {
@@ -324,7 +408,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   // The rules of the window, before anything starts.
   const games = isObject(configJson) && isObject(configJson.generation) ? configJson.generation.games : undefined;
   if (typeof games !== "number" || games < plan.min_native_games_per_generation) throw new GenerationRefusal(`generation size: the run config's generation.games is not a number of at least the plan's ${plan.min_native_games_per_generation} native games per generation`);
-  const facts = readGenerationFacts({ plan, repoRoot: io.repoRoot, env: { ...io.env, ...(values["wave-host-command"] === undefined ? {} : { ARENEON_WAVE_HOST_COMMAND: values["wave-host-command"] }) }, runDir, a: whole("checkpoint-a", values["checkpoint-a"], 1, 1_000_000), b: whole("checkpoint-b", values["checkpoint-b"], 1, 1_000_000) });
+  const facts = readGenerationFacts({ plan, config, repoRoot: io.repoRoot, env: { ...io.env, ...(values["wave-host-command"] === undefined ? {} : { ARENEON_WAVE_HOST_COMMAND: values["wave-host-command"] }) }, runDir, a: whole("checkpoint-a", values["checkpoint-a"], 1, 1_000_000), b: whole("checkpoint-b", values["checkpoint-b"], 1, 1_000_000) });
   if (native) requireGenerationFacts(plan, facts);
   else if (generationChecks(plan, facts).some((c) => c.name === "checkpoints" && !c.ok)) throw new GenerationRefusal(`checkpoints: ${generationChecks(plan, facts).find((c) => c.name === "checkpoints")?.detail}`);
   const pair = (generation: "a" | "b"): { preview: string; battle: string } => ({ preview: facts[generation]?.preview?.checkpoint_id as string, battle: facts[generation]?.battle?.checkpoint_id as string });
@@ -341,18 +425,22 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   if (checkpoints.a.encoderVersion !== checkpoints.b.encoderVersion) throw new GenerationRefusal("checkpoints: the two checkpoints have different encoder versions");
   mkdirSync(workDir, { recursive: true });
   rmSync(join(workDir, "play"), { recursive: true, force: true });
-  const statePath = join(workDir, "native-state.json");
-  if (native) prepareStanding({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger: resolve(need("backend-ledger")), runDir, generation: 1, statePath, threads: setting, writers: null }, io.run);
+  mkdirSync(join(workDir, "play"), { recursive: true });
+  // The window's generations come after the run's last committed one, so the play takes each as the next generation of the run.
+  const firstGeneration = readLastCommitted(runDir) + 1;
+  const ledger = native ? resolve(need("backend-ledger")) : "";
   const auditMode = cost ? "full" : plan.audit_mode;
-  const total = cost ? FULL_AUDIT_COST_GENERATIONS : plan.generations.cold + plan.generations.warm;
+  const total = cost ? plan.full_audit_cost_generations : plan.generations.cold + plan.generations.warm;
   const generations: PlannedGeneration[] = Array.from({ length: total }, (_, index) => {
-    const generation = index + 1;
-    const own = generation % 2 === 1 ? checkpoints.a : checkpoints.b;
+    const generation = firstGeneration + index;
+    const own = index % 2 === 0 ? checkpoints.a : checkpoints.b;
     const playDir = join(workDir, "play", `g${generation}`);
     const summaryPath = join(workDir, "play", `summary-g${generation}.json`);
     const common = { preview: own.preview, battle: own.battle, policy_id: own.policyId, out: playDir };
+    // A native generation's standing is what a fresh play of that generation is handed: built per generation, by the driver's own code, inside the generation's window.
+    const statePath = join(workDir, "play", `native-state-g${generation}.json`);
     return native
-      ? { generation, request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
+      ? { generation, prepare: () => prepareStanding({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger, runDir, generation, statePath, threads: setting, writers: null }, io.run), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
       : { generation, request: common, read: (stdout) => readShowdownGeneration({ playDir, policyId: own.policyId }, stdout) };
   });
   const script = resolve(io.repoRoot, values["play-script"] as string);
@@ -364,7 +452,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const env: Record<string, string | undefined> = native
     ? { ...io.env, ARENEON_NATIVE_AUDIT: auditMode, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(setting), ARENEON_NATIVE_THREADS: String(setting), ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }) }
     : { ...io.env };
-  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs }, io.ports ?? realPorts());
+  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms } }, io.ports ?? realPorts());
   mkdirSync(outDir, { recursive: true });
   const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
   writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);

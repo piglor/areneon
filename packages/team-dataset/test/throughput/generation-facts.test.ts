@@ -1,15 +1,15 @@
 // The facts and checks of a window of generations: read from files and the environment, one check each, a refusal that names every failed rule.
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { argAfter, GenerationRefusal, generationChecks, readCheckpointPair, readGenerationFacts, requireGenerationFacts } from "../../src/throughput/generation-facts.ts";
+import { argAfter, GenerationRefusal, generationChecks, readCheckpointPair, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "../../src/throughput/generation-facts.ts";
 import { readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { writeGeneration, windowDir } from "./generation-fixture.ts";
 
 const repo = new URL("../../../../", import.meta.url).pathname;
 const plan = readWindowPlan(readFileSync(join(repo, "config/throughput/mc-window-generations.json"), "utf8")) as WindowPlanV4;
 const facts = (w: ReturnType<typeof windowDir>, env: Record<string, string>, over: { a?: number; b?: number; runDir?: string | undefined; plan?: WindowPlanV4 } = {}) =>
-  readGenerationFacts({ plan: over.plan ?? plan, repoRoot: repo, env, runDir: "runDir" in over ? over.runDir : w.runDir, a: over.a ?? 1, b: over.b ?? 2 });
+  readGenerationFacts({ plan: over.plan ?? plan, config: w.config, repoRoot: repo, env, runDir: "runDir" in over ? over.runDir : w.runDir, a: over.a ?? 1, b: over.b ?? 2 });
 
 describe("argAfter", () => {
   it("reads a flag's value, spaced or with =", () => {
@@ -51,6 +51,24 @@ describe("readGenerationFacts", () => {
   });
 });
 
+describe("the config the checkpoints were made under", () => {
+  it("is held to the hash of the --config given: a config of another hash, or none, fails the checkpoints rule", () => {
+    const w = windowDir();
+    const env = { ARENEON_WAVE_SERVICE_COMMAND: w.service };
+    expect(generationChecks(plan, facts(w, env))[0]?.ok).toBe(true);
+    writeFileSync(w.config, JSON.stringify({ generation: { games: 1501 } }));
+    expect(generationChecks(plan, facts(w, env))[0]?.detail).toMatch(/run_config_hash is not the hash of the --config/);
+    rmSync(w.config);
+    expect(facts(w, env).config_hash).toBeNull();
+    expect(generationChecks(plan, facts(w, env))[0]?.detail).toMatch(/give --config/);
+    expect(readLastCommitted(w.runDir)).toBe(2);
+    mkdirSync(join(w.runDir, "generations", ".g000009.partial"));
+    mkdirSync(join(w.runDir, "generations", "g000005"));
+    expect(readLastCommitted(w.runDir)).toBe(5);
+    expect(readLastCommitted(join(w.dir, "nothing"))).toBe(0);
+  });
+});
+
 describe("generationChecks", () => {
   const failing = (w: ReturnType<typeof windowDir>, env: Record<string, string>, over = {}): Record<string, string> =>
     Object.fromEntries(generationChecks(plan, facts(w, env, over)).filter((c) => !c.ok).map((c) => [c.name, c.detail]));
@@ -81,9 +99,10 @@ describe("generationChecks", () => {
   });
   it("refuses a command that names a checkpoint by flag, by =, or by a bare id; and the refusal lists every failed rule", () => {
     const w = windowDir();
-    for (const arg of ["--preview", "--battle=x", "f".repeat(64)]) {
+    for (const arg of ["--preview", "--battle=x"]) {
       expect(failing(w, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["a", arg, "--damage-aware-config", w.seat]) })["service command"], arg).toMatch(/names a checkpoint/);
     }
+    expect(failing(w, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["a", "--run-id", "f".repeat(64), "--damage-aware-config", w.seat]) })["service command"]).toBeUndefined();
     writeFileSync(w.seat, JSON.stringify({}));
     const refusal = ((): Error => {
       try {
