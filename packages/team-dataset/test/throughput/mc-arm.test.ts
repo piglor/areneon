@@ -155,7 +155,7 @@ describe("native workers", () => {
   });
   it("refuses workers that the command line does not take, and a report that does not name its workers", async () => {
     const dir = tempDir();
-    expect(() => mcArm(options(dir, { workers: 12 }))).toThrow(/does not use \{workers\}/);
+    expect(() => mcArm(options(dir, { workers: 12 }))).toThrow(/do not use \{workers\}/);
     writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }])));
     await expect(mcArm(options(dir, { workers: 4, args: ["{workers}"] })).collect(context(dir))).rejects.toThrow(/reports no native_workers/);
   });
