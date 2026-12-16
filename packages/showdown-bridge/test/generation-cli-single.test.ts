@@ -8,6 +8,7 @@ import { GOLDEN_DIR } from "../src/golden.ts";
 import { loadEngine } from "../src/engine.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { writeCheckpoint } from "./checkpoint-store.ts";
 
 /** The options each stubbed worker client was made with (the handshake statement is among them). */
 const made: { features?: { feature_set: string; feature_set_hash: string }; args?: string[] }[] = [];
@@ -44,13 +45,15 @@ const { runGenerationCli } = await import("../src/generation-cli.ts");
 const { featureSetup, trainingTeamPool } = await import("../src/league-generation.ts");
 
 const dir = mkdtempSync(join(tmpdir(), "areneon-cli-single-"));
+const PREVIEW = writeCheckpoint(dir, "preview");
+const BATTLE = writeCheckpoint(dir, "battle");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the single-lineage flow of play-generation, in process", () => {
   const file = join(dir, "tiny.json");
   writeFileSync(file, readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"));
   readTrainingRunConfig(JSON.parse(readFileSync(file, "utf8")));
-  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", "p".repeat(64), "--battle", "b".repeat(64), "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
+  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
   const source = (engine: Parameters<typeof trainingTeamPool>[0]) => trainingTeamPool(engine);
 
   it("plays a generation, writes it and prints the summary and the peak memory", async () => {
