@@ -47,11 +47,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
 import random
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -84,6 +86,10 @@ MIN_MIXED_ROWS = 2
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
+CONTROL_PROTOCOL = "service-control/1"
+CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
+CONTROL_MAX_LINE = 1 << 20  # a request line longer than this ends the service
+PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the parent thread dies
 
 
 class ServiceError(RuntimeError):
@@ -245,6 +251,7 @@ class InferenceService:
         self._chain = ""  # the report hash the next gate chains onto
         self._rinv_queries = 0  # the query count of the last full R-inv
         self._failed = False
+        self.failed_sections = 0  # sections answered with the error status since start
 
     # -- environment --------------------------------------------------------------------------
 
@@ -614,14 +621,130 @@ class InferenceService:
             self.batching = "per_worker"
         return ran
 
+    # -- control channel ----------------------------------------------------------------------
+
+    def serve_control(
+        self,
+        run_dir: Path,
+        requests_fd: int = 0,
+        replies_fd: int = 1,
+        *,
+        until_idle: float | None = None,
+        evidence: Callable[[dict[str, Any]], None] | None = None,
+    ) -> int:
+        """Serve the workers and the control channel (``service-control/1``) until it ends.
+
+        Requests are JSON lines on ``requests_fd``, one JSON line of reply on ``replies_fd`` for
+        each. The loop waits on the workers' request eventfds and on ``requests_fd`` together, so
+        a request is handled between two half-waves and never delays an answer. Requests:
+
+        - ``{"kind":"reload","generation":G,"preview":id,"battle":id}``: ``reload_ids`` on the
+          checkpoints of ``run_dir``, then ``reload_gate(G)``; replies ``{"kind":"reloaded",
+          "generation":G,"gate":<kind>,"passed":true,"served":{role: digest}}``, or
+          ``{"kind":"refused","rule":...}`` (a half-wave is pending, an id is refused: the
+          previous weights keep serving). A gate that fails replies refused and ends the service
+          with 1: nothing is served on weights that did not pass.
+        - ``{"kind":"status"}``: ``{"kind":"status","failed_sections":n,"workers_alive":b,
+          "replays":n}``.
+        - ``{"kind":"stop"}``, or the end of ``requests_fd``: ``stop()`` and return 0.
+
+        An unknown kind or field, a malformed line or a line over ``CONTROL_MAX_LINE`` bytes is
+        answered ``refused``; only the last also ends the service (1). With ``until_idle`` and no
+        workers the loop also ends after that many seconds without a request or a half-wave.
+        """
+        say = evidence or (lambda _event: None)
+        buffer = b""
+        quiet_since = time.monotonic()
+        code: int | None = None
+        while code is None:
+            served = self.serve_step(
+                timeout=IDLE_SECONDS if until_idle is None else CONTROL_POLL_SECONDS,
+                wake=(requests_fd,),
+            )
+            if served:
+                quiet_since = time.monotonic()
+            ready, _, _ = select.select([requests_fd], [], [], 0)
+            if not ready:
+                if until_idle is not None and time.monotonic() - quiet_since >= until_idle:
+                    break
+                continue
+            quiet_since = time.monotonic()
+            chunk = os.read(requests_fd, 65536)
+            if not chunk:
+                break
+            buffer += chunk
+            while code is None and b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                code = self._control_line(line, run_dir, replies_fd, say)
+            if code is None and len(buffer) > CONTROL_MAX_LINE:
+                self._reply(
+                    replies_fd, {"kind": "refused", "rule": "a request line is over the limit"}
+                )
+                code = 1
+        self.stop()
+        return 0 if code is None else code
+
+    @staticmethod
+    def _reply(fd: int, document: dict[str, Any]) -> None:
+        data = jcs(document) + b"\n"
+        while data:
+            data = data[os.write(fd, data) :]
+
+    def _control_line(
+        self, line: bytes, run_dir: Path, replies_fd: int, say: Callable[[dict[str, Any]], None]
+    ) -> int | None:
+        """Handle one request; the exit code when it ends the service, else ``None``."""
+        try:
+            request = parse_control(line)
+        except ValueError as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": str(exc)})
+            return None
+        kind = request["kind"]
+        if kind == "stop":
+            return 0
+        if kind == "status":
+            self._reply(
+                replies_fd,
+                {
+                    "kind": "status",
+                    "failed_sections": self.failed_sections,
+                    "workers_alive": self.workers_alive(),
+                    "replays": self.replays_served,
+                },
+            )
+            return None
+        try:
+            served = self.reload_ids(run_dir, request["preview"], request["battle"])
+        except (ServiceError, ValueError) as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
+            return 1 if self._failed else None
+        try:
+            report = self.reload_gate(request["generation"], say)
+        except (ServiceError, RinvFailed) as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
+            return 1
+        self._reply(
+            replies_fd,
+            {
+                "kind": "reloaded",
+                "generation": request["generation"],
+                "gate": report["gate"],
+                "passed": True,
+                "served": served,
+            },
+        )
+        return None
+
     # -- serving ------------------------------------------------------------------------------
 
-    def serve_step(self, timeout: float = IDLE_SECONDS) -> int:
+    def serve_step(self, timeout: float = IDLE_SECONDS, wake: Sequence[int] = ()) -> int:
         """Wait for any worker's wake (at most ``timeout``), then serve everything published.
 
         The wake is drained before the control words are read (the spec's wake order), so a
         request published at any moment is seen by this step or leaves its eventfd readable.
-        Returns the number of sections answered (0 after a quiet timeout).
+        The wait also ends when a descriptor of ``wake`` is readable (the control channel's), which
+        is then left for the caller to read. Returns the number of sections answered (0 after a
+        quiet timeout or a wake).
         """
         self._check_usable()
         if self._reloaded is not None:
@@ -631,7 +754,7 @@ class InferenceService:
         pending = self._gather()
         if not pending:
             fds = [r.req_fd for r in self.rings]
-            ready, _, _ = select.select(fds, [], [], timeout)
+            ready, _, _ = select.select([*fds, *wake], [], [], timeout)
             for ring in self.rings:
                 if ring.req_fd in ready:
                     ring._drain(ring.req_fd)
@@ -658,6 +781,7 @@ class InferenceService:
                 ring = self.rings[item.ring]
                 if ring.req_seq(item.section) != ring.done_seq(item.section):
                     ring.fail(item.section)
+                    self.failed_sections += 1
             raise
         return len(pending)
 
@@ -794,6 +918,52 @@ class InferenceService:
         self._stdio_open = set()
 
 
+_CONTROL_FIELDS: dict[str, frozenset[str]] = {
+    "reload": frozenset({"kind", "generation", "preview", "battle"}),
+    "status": frozenset({"kind"}),
+    "stop": frozenset({"kind"}),
+}
+
+
+def parse_control(line: bytes) -> dict[str, Any]:
+    """One ``service-control/1`` request, or ``ValueError`` naming the rule it broke."""
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
+        raise ValueError("a request is one JSON object per line") from exc
+    if not isinstance(request, dict):
+        raise ValueError("a request is one JSON object per line")
+    kind = request.get("kind")
+    if not isinstance(kind, str) or kind not in _CONTROL_FIELDS:
+        raise ValueError(f"a request kind is one of {sorted(_CONTROL_FIELDS)}")
+    if set(request) != _CONTROL_FIELDS[kind]:
+        raise ValueError(f"a {kind} request has exactly the fields {sorted(_CONTROL_FIELDS[kind])}")
+    if kind == "reload":
+        generation = request["generation"]
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            raise ValueError("a reload's generation is a non-negative integer")
+        if not all(isinstance(request[k], str) for k in ("preview", "battle")):
+            raise ValueError("a reload's checkpoint ids are strings")
+    return request
+
+
+def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
+    """Ask the kernel to send this process ``signum`` when its parent thread dies."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if (
+        libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0) != 0
+    ):  # pragma: no cover (prctl cannot fail here)
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
+
+
+def bind_to_parent(parent_pid: int) -> None:
+    """Die with the parent: set the parent-death signal, then check the parent is still
+    ``parent_pid`` (it may have died before the call, which the signal cannot report)."""
+    _set_pdeathsig()
+    if os.getppid() != parent_pid:
+        raise ServiceError("the service's parent is not --parent-pid: it exited, so this stops")
+
+
 class _NoSource:
     """The environment gate plays no game: a driver needs a source only to play."""
 
@@ -831,6 +1001,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--regime", choices=["closed", "open"], default=None)
     parser.add_argument("--damage-aware-config", help="the damage-aware seat's configuration")
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
+    parser.add_argument(
+        "--control",
+        action="store_true",
+        help="serve for the whole run: requests on stdin, replies on stdout (service-control/1)",
+    )
+    parser.add_argument("--parent-pid", type=int, help="with --control: the process to die with")
     return parser.parse_args(list(argv))
 
 
@@ -852,12 +1028,29 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
     return out
 
 
-def main(argv: Sequence[str], ports: Any = None) -> int:
-    """Start the service: networks, rings, R-inv, the workers, then serve until they exit."""
+def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = (0, 1)) -> int:
+    """Start the service: networks, rings, R-inv, the workers, then serve until they exit.
+
+    With ``--control`` (and ``--parent-pid``) the service lives for the run: it dies with its
+    parent and serves the ``service-control/1`` channel on ``control_fds`` (stdin and stdout)
+    until it ends, see ``InferenceService.serve_control``.
+    """
     from areneon_ml.native_play import queries as corpus  # noqa: PLC0415
     from areneon_ml.native_play import setup, wave_host  # noqa: PLC0415
 
     args = parse_args(argv)
+    if args.control != (args.parent_pid is not None) or (args.control and not args.run_dir):
+        print(
+            "areneon inference service: --control, --parent-pid and --run-dir are given together",
+            file=sys.stderr,
+        )
+        return 1
+    if args.control:
+        try:
+            bind_to_parent(args.parent_pid)
+        except ServiceError as exc:
+            print(f"areneon inference service: {exc}", file=sys.stderr)
+            return 1
     ports = ports if ports is not None else wave_host.DEFAULT_PORTS
     nets, game = ports.networks_of(args)
     service = InferenceService(
@@ -888,7 +1081,10 @@ def main(argv: Sequence[str], ports: Any = None) -> int:
             extra=worker_arguments(args, config, args.root or str(corpus.REPO)),
         )
         service.set_ready()
-        code = service.run()
+        if args.control:
+            code = service.serve_control(Path(args.run_dir), *control_fds)
+        else:
+            code = service.run()
     finally:
         service.stop()
     return code
