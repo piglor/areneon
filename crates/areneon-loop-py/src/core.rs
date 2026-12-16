@@ -420,8 +420,9 @@ pub fn encoder_config(text: &str) -> Result<EncoderConfig, SetupError> {
     }
 }
 
-/// The row encoder of a setup, for a pool of `pool` teams. It is built once per host and leaks (`Box::leak`)
-/// its tables, as `RowEncoder::load` documents: one host lives per attempt process, so the leak is bounded.
+/// The row encoder of a setup, for a pool of `pool` teams. The tables it leaks (`Box::leak`) are built once per process
+/// for each root and configuration, as `RowEncoder::load` documents, so a process that builds a host per request does
+/// not grow; the teams are the only per-request part.
 ///
 /// # Errors
 /// [`SetupError::Encoder`]: a configuration or option set the encoder refuses (`candidate_features` among them),
