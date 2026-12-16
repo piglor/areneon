@@ -110,11 +110,14 @@ export interface NativeSummary {
   ledger_delta: LedgerDelta | null;
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
-  /** What the committed attempt's batch-1 re-score saw (decisions, sampled, mismatches, ms); null when it ran none. Outside every hash. */
+  /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
+
+/** The play truncation threshold of the run config (ppm), when it has one: the wave host's `truncation_min_ppm`. */
+const truncationOf = (config: NativeGenerationInput["options"]["config"]): number | undefined => (config.generation.play as { truncation?: { min_ppm: number } } | undefined)?.truncation?.min_ppm;
 
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
 
@@ -229,9 +232,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       }
       // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
       let rescored: RescoreSeen | null = null;
+      const truncation = truncationOf(config);
       if (input.rescore !== undefined && kept.written !== undefined) {
         try {
-          rescored = await rescoreAttempt({ attempt, generation, run_key: config.seeds.run_key, dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
+          rescored = await rescoreAttempt({ attempt, generation, run_key: config.seeds.run_key, dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
         } catch (error) {
           rmSync(dir, { recursive: true, force: true });
           throw error;

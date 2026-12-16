@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding } from "@areneon/native-engine-bridge";
-import { actorRule, featureSetup, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { actorRule, featureSetup, GOLDEN_FORMAT, loadEngine, PolicyHandshakeError, type PolicyClient, PolicyReplyError, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import { NativeRescoreError, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker } from "../src/native-rescore.ts";
+import { flipDistancePpm, NativeRescoreError, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker } from "../src/native-rescore.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -40,17 +40,29 @@ const answer = (query: Parameters<PolicyClient["ask"]>[1]) => {
 };
 const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({ beginGame: () => Promise.resolve(), ask: (_battle, query) => Promise.resolve(answer(query)) });
 
-/** A batch-1 worker that answers as the play's did (or, with `other`, with another action), and notes what it was asked. */
-const batch1 = (log: { started: number; closed: number; queries: Parameters<PolicyClient["ask"]>[1][] }, other = false): (() => RescoreWorker) => () => ({
-  start: () => (log.started++, Promise.resolve()),
-  close: () => (log.closed++, Promise.resolve()),
+type Mode = "same" | "near" | "far" | "ask-fails" | "start-fails" | "close-fails" | "ask-fails-close-fails";
+type Log = { started: number; closed: number; queries: Parameters<PolicyClient["ask"]>[1][] };
+
+/**
+ * A batch-1 worker that answers as the play's did, or (`near`) another action while its priors put the played action's interval round the draw, or
+ * (`far`) another action while its priors put all the mass on another candidate; or one that fails the way a worker does.
+ */
+const batch1 = (log: Log, mode: Mode = "same"): (() => RescoreWorker) => () => ({
+  start: () => (log.started++, mode === "start-fails" ? Promise.reject(new PolicyHandshakeError("secret handshake words")) : Promise.resolve()),
+  close: () => (log.closed++, mode === "close-fails" || mode === "ask-fails-close-fails" ? Promise.reject(new Error("close failed")) : Promise.resolve()),
   ask: (_battle, query) => {
     log.queries.push(query);
+    if (mode === "ask-fails" || mode === "ask-fails-close-fails") return Promise.reject(new PolicyReplyError("secret reply words"));
     const found = answer(query) as { choice: string };
-    return Promise.resolve(other ? { ...found, choice: `${found.choice} other` } : found) as never;
+    return Promise.resolve(mode === "near" || mode === "far" ? { ...found, choice: `${found.choice} other` } : found) as never;
+  },
+  evaluate: (_battle, query) => {
+    const played = query.candidates.findIndex((c) => c.choice === (answer(query) as { choice: string }).choice);
+    const mass = mode === "near" ? played : (played + 1) % query.candidates.length;
+    return Promise.resolve({ prior_ppm: query.candidates.map((_, i) => (i === mass ? 1_000_000 : 0)), value_ppm: 0 }) as never;
   },
 });
-const logOf = () => ({ started: 0, closed: 0, queries: [] as Parameters<PolicyClient["ask"]>[1][] });
+const logOf = (): Log => ({ started: 0, closed: 0, queries: [] });
 
 const standIn = (): NativeBackend => {
   const real = showdownBattleBackend(engine) as unknown as BattleBackend;
@@ -108,6 +120,26 @@ describe("the sample of the re-score", () => {
   });
 });
 
+describe("the distance of a draw from the played action's interval", () => {
+  const draw = (x: number): number => Math.round(x * 9_007_199_254_740_992);
+  it("is 0 inside the interval and the gap in ppm outside it, by the sampler's cumulative rule", () => {
+    expect(flipDistancePpm([500_000, 500_000], 0, draw(0.25))).toBe(0);
+    expect(flipDistancePpm([500_000, 500_000], 0, draw(0.500003))).toBe(3);
+    expect(flipDistancePpm([500_000, 500_000], 1, draw(0.499995))).toBe(5);
+    expect(flipDistancePpm([500_000, 500_000], 1, draw(0.75))).toBe(0);
+    expect(flipDistancePpm([500_000, 500_000], 2, draw(0.5))).toBeNull();
+  });
+
+  it("follows the play's temperature and truncation", () => {
+    // Cooling sharpens the distribution: the leading candidate's interval grows.
+    expect(flipDistancePpm([600_000, 400_000], 0, draw(0.65), 500_000)).toBe(0);
+    expect(flipDistancePpm([600_000, 400_000], 0, draw(0.65))).toBe(50_000);
+    // Truncation drops the small candidate and renormalises the rest, the first highest always kept.
+    expect(flipDistancePpm([900_000, 100_000], 0, draw(0.95), undefined, 200_000)).toBe(0);
+    expect(flipDistancePpm([900_000, 100_000], 1, draw(0.95), undefined, 200_000)).toBe(50_000);
+  });
+});
+
 describe("a generation scored again at batch 1", () => {
   it("records the counts of a clean run, and asks the worker the played decisions with their own draws", async () => {
     const out = join(dir, "clean");
@@ -117,6 +149,7 @@ describe("a generation scored again at batch 1", () => {
     const seen = run.summary.rescore;
     expect(seen).toMatchObject({ attempt: 1, mismatches: 0 });
     expect(seen?.decisions).toBeGreaterThan(0);
+    expect(seen).toMatchObject({ differing: 0, tolerated: 0, max_flip_distance_ppm: 0 });
     expect(seen?.sampled).toBe(Math.min(seen?.decisions as number, Math.max(256, Math.ceil((seen?.decisions as number) / 100))));
     expect(seen?.ms).toBeGreaterThanOrEqual(0);
     expect(log).toMatchObject({ started: 1, closed: 1 });
@@ -132,7 +165,7 @@ describe("a generation scored again at batch 1", () => {
     const out = join(dir, "other");
     mkdirSync(out, { recursive: true });
     const log = logOf();
-    const failure = await playNativeGeneration(input(out, { rescore: { worker: batch1(log, true) }, max_attempts: 1 })).catch((e: unknown) => e as Error);
+    const failure = await playNativeGeneration(input(out, { rescore: { worker: batch1(log, "far") }, max_attempts: 1 })).catch((e: unknown) => e as Error);
     // The generation aborts with the failure of the port as its cause (and its words as its own).
     let error: unknown = failure;
     while (error instanceof Error && !(error instanceof NativeRescoreError)) error = error.cause;
@@ -140,9 +173,48 @@ describe("a generation scored again at batch 1", () => {
     expect(error).toBeInstanceOf(NativeRescoreError);
     const typed = error as NativeRescoreError;
     expect(typed.message).toMatch(/batch-1 re-score chose another action than the native play for \d+ of \d+ sampled decisions/);
-    expect(typed.seen?.mismatches).toBe(typed.seen?.sampled);
+    expect(typed.seen?.mismatches).toBeGreaterThan(0);
+    expect(typed.seen?.mismatches).toBe((typed.seen?.differing as number) - (typed.seen?.tolerated as number));
     expect(log.closed).toBe(1);
     expect(existsSync(join(out, "attempts", "1"))).toBe(false);
+  }, 300_000);
+
+  it("tolerates a flip the batch-1 priors' rounding explains, and fails one far from the played action's interval", async () => {
+    const out = join(dir, "near");
+    mkdirSync(out, { recursive: true });
+    const log = logOf();
+    const run = await playNativeGeneration(input(out, { rescore: { worker: batch1(log, "near") } }));
+    const seen = run.summary.rescore;
+    expect(seen).toMatchObject({ mismatches: 0, max_flip_distance_ppm: 0 });
+    expect(seen?.differing).toBe(seen?.sampled);
+    expect(seen?.tolerated).toBe(seen?.sampled);
+    const far = await playNativeGeneration(input(join(dir, "far"), { rescore: { worker: batch1(logOf(), "far") }, max_attempts: 1 })).catch((e: unknown) => e as Error);
+    let error: unknown = far;
+    while (error instanceof Error && !(error instanceof NativeRescoreError)) error = error.cause;
+    // (a decision with one candidate has no other action, so its flip is not far from anything)
+    expect((error as NativeRescoreError).seen?.mismatches).toBeGreaterThan(0);
+    expect((error as NativeRescoreError).seen?.max_flip_distance_ppm).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("carries the run's play truncation in the sampling of each query, as the play's seat does", async () => {
+    const out = join(dir, "truncated");
+    mkdirSync(out, { recursive: true });
+    const truncated = { ...config, generation: { ...config.generation, play: { temperature_ppm: 500_000, truncation: { min_ppm: 50_000 } } } } as typeof config;
+    const log = logOf();
+    await playNativeGeneration(input(out, { options: { engine, config: truncated, generation: 1, policy_id: POLICY, client: client(), pool }, rescore: { worker: batch1(log) } }));
+    expect(log.queries.length).toBeGreaterThan(0);
+    expect(log.queries.every((q) => q.sampling.kind === "sample" && q.sampling.temperature_ppm === 500_000 && q.sampling.truncation?.kind === "threshold" && q.sampling.truncation.min_ppm === 50_000)).toBe(true);
+  }, 300_000);
+
+  it("voids the attempt, and leaves its files, when the worker cannot start", async () => {
+    const out = join(dir, "start-fails");
+    mkdirSync(out, { recursive: true });
+    const failure = await playNativeGeneration(input(out, { rescore: { worker: batch1(logOf(), "start-fails") }, max_attempts: 1 })).catch((e: unknown) => e as Error);
+    let error: unknown = failure;
+    while (error instanceof Error && !(error instanceof NativeRescoreError)) error = error.cause;
+    expect((error as NativeRescoreError).message).toBe("the batch-1 worker could not score the sample (PolicyHandshakeError)");
+    expect(existsSync(join(out, "attempts", "1"))).toBe(false);
+    expect(existsSync(join(out, "episodes"))).toBe(false);
   }, 300_000);
 
   it("starts no worker when the generation played no native decision", async () => {
@@ -204,6 +276,15 @@ describe("a generation scored again at batch 1", () => {
     expect(idle.started).toBe(0);
     expect(marked).toBeGreaterThan(0);
     expect(full.decisions).toBeLessThan(baseline.decisions);
+    // A worker that fails is a typed error of the rule (never its own words), and a worker that cannot close hides nothing.
+    for (const mode of ["ask-fails", "start-fails", "ask-fails-close-fails"] as const) {
+      const failed = logOf();
+      const error = (await rescoreAttempt({ ...bare, dir: out, worker: batch1(failed, mode) }).catch((e: unknown) => e)) as Error;
+      expect(error).toBeInstanceOf(NativeRescoreError);
+      expect(error.message).toMatch(/^the batch-1 worker could not score the sample \(Policy(Reply|Handshake)Error\)$/);
+      expect(failed.closed).toBe(1);
+    }
+    expect((await rescoreAttempt({ ...bare, dir: out, worker: batch1(logOf(), "close-fails") })).mismatches).toBe(0);
     // Without a feature set no rows are read, and a temperature reaches the query.
     const log2 = logOf();
     const { features: _unused, ...plain } = base;

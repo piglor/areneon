@@ -284,7 +284,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
   /** A batch-1 worker that is never started by the stand-in host, which plays no game. */
-  const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")) });
+  const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")), evaluate: () => Promise.reject(new Error("no decision to score")) });
   const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];

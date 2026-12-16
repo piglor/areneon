@@ -10,7 +10,7 @@ import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 /** The options each stubbed worker client was made with (the handshake statement is among them). */
-const made: { features?: { feature_set: string; feature_set_hash: string } }[] = [];
+const made: { features?: { feature_set: string; feature_set_hash: string }; args?: string[] }[] = [];
 vi.mock("../src/policy-worker.ts", async (original) => ({
   ...(await original<typeof import("../src/policy-worker.ts")>()),
   PolicyWorkerClient: class {
@@ -243,13 +243,20 @@ describe("the single-lineage flow of play-generation, in process", () => {
   }, 120_000);
 
   it("hands --native-wave and --native-routed to the runner, and refuses them out of place before any game is played", async () => {
-    const seen: { native_wave?: unknown }[] = [];
-    const runner = (context: { native_wave?: unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
+    const seen: { native_wave?: unknown; batch1?: () => unknown }[] = [];
+    const runner = (context: { native_wave?: unknown; batch1?: () => unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
     const run = (args: string[]) => runGenerationCli(args, () => undefined, source, "play.ts", undefined, undefined, undefined, runner);
     expect(await run(nativeArgs(join(dir, "w0"), "w0"))).toBe(0);
     expect(seen[0]?.native_wave).toBeUndefined();
     expect(await run([...nativeArgs(join(dir, "w1"), "w1"), "--native-wave"])).toBe(0);
     expect(seen[1]?.native_wave).toEqual({});
+    // The wave's re-score gets a factory of the batch-1 control worker (a client of the run's own checkpoints; nothing starts until the re-score does).
+    const madeBefore = made.length;
+    expect(typeof seen[1]?.batch1).toBe("function");
+    seen[1]?.batch1?.();
+    expect(made).toHaveLength(madeBefore + 1);
+    expect(made[madeBefore]?.args).toContain("areneon_ml.worker");
+    expect(made[madeBefore]?.args).not.toContain("--inference-max-batch");
     expect(await run([...nativeArgs(join(dir, "w2"), "w2"), "--native-wave", "--native-routed", "0"])).toBe(0);
     expect(seen[2]?.native_wave).toEqual({ routed: 0 });
     expect(await run([...nativeArgs(join(dir, "w3"), "w3"), "--native-wave", "--native-routed", "8"])).toBe(0);

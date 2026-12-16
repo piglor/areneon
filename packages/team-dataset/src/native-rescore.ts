@@ -10,22 +10,29 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decisionObservations, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisode, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
+import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
 import { auditQuery } from "./native-audit-port.ts";
 
 /** The batch-1 control worker: started when there is something to score, closed afterwards. */
-export type RescoreWorker = PolicyClient & { start(): Promise<void>; close(): Promise<void> };
+export type RescoreWorker = PolicyClient & EvaluationClient & { start(): Promise<void>; close(): Promise<void> };
 
 /** What a generation's re-score saw: decisions the policy seats played, the sample taken, the ones that chose another action, and the time it took (ms). */
 export interface RescoreSeen {
   attempt: number;
   decisions: number;
   sampled: number;
+  /** Sampled decisions whose action at batch 1 is not the played one. */
+  differing: number;
+  /** Those of them whose draw lies within the batch-1 priors' own rounding of the played action's interval: a flip the numbers cannot tell from noise. */
+  tolerated: number;
+  /** The rest of the differing ones: the attempt fails when there is any. */
   mismatches: number;
+  /** The largest distance (ppm) of a differing decision's draw from the played action's interval in the batch-1 priors. */
+  max_flip_distance_ppm: number;
   ms: number;
 }
 
-/** The sample chose another action than the play did, or could not be scored. The message states the rule, never a value of a decision. */
+/** The sample chose another action than the play did beyond what the batch-1 priors' rounding explains, or the batch-1 worker could not score it. The message states the rule, never a value of a decision. */
 export class NativeRescoreError extends Error {
   override name = "NativeRescoreError";
   readonly seen: RescoreSeen | undefined;
@@ -73,6 +80,8 @@ export interface RescoreInput {
   policy_id: string;
   /** The sampling temperature of the run's play (ppm), when it is not the default. */
   temperature_ppm?: number;
+  /** The run's play truncation threshold (ppm), when it has one. */
+  truncation_min_ppm?: number;
   features?: FeatureConfigs;
   written: NativeAttemptResult;
   /** The seed of each played game, by plan index. */
@@ -111,8 +120,10 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
   const rowsOf = input.features === undefined ? undefined : readFeatureRows(input.engine, input.features, join(input.dir, "features"));
   const found = new Map<DecisionRef, { query: PolicyQueryInput; choice: string }>();
   for (const [hash, refs] of byEpisode) {
-    const episode = await readEpisode(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine });
-    const observations = await decisionObservations(episode);
+    // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
+    const checked = await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
+    const episode = checked.episode;
+    const observations = checked.observations ?? (await decisionObservations(episode));
     const seqs = episode.decisions.map((d) => d.identity.request_seq);
     const rows = rowsOf?.(hash, seqs);
     if (rowsOf !== undefined && rows === undefined) throw new NativeRescoreError("the rows a sampled decision was played with are missing");
@@ -130,7 +141,7 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
           observation,
           candidates: auditQuery(observation).candidates,
           ...(row === undefined ? {} : { candidate_features: row }),
-          sampling: { kind: "sample", u: sampleU({ seed: ref.seed, game: ref.game, player: ref.player, policy_id: ref.policy_id, request_seq: ref.request_seq }), ...(input.temperature_ppm === undefined ? {} : { temperature_ppm: input.temperature_ppm }) },
+          sampling: { kind: "sample", u: sampleU({ seed: ref.seed, game: ref.game, player: ref.player, policy_id: ref.policy_id, request_seq: ref.request_seq }), ...(input.temperature_ppm === undefined ? {} : { temperature_ppm: input.temperature_ppm }), ...(input.truncation_min_ppm === undefined ? {} : { truncation: { kind: "threshold", min_ppm: input.truncation_min_ppm } }) },
           policy_id: ref.policy_id,
         } as PolicyQueryInput,
       });
@@ -139,26 +150,67 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
   return sample.map((ref) => found.get(ref) as { query: PolicyQueryInput; choice: string });
 }
 
+const TWO_53 = 9_007_199_254_740_992;
+
+/**
+ * How far (ppm of the unit interval) the draw `u` lies from the interval the played candidate holds in the policy's distribution, which is the batch-1
+ * prior at the play's temperature and truncation: 0 when `u` is inside it, null when the played action is not a candidate. The sampler's own rule:
+ * the cumulative sum of the probabilities in canonical order, the first candidate whose sum exceeds `u / 2^53`.
+ */
+export function flipDistancePpm(prior_ppm: readonly number[], played: number, u: number, temperature_ppm?: number, truncation_min_ppm?: number): number | null {
+  if (played < 0 || played >= prior_ppm.length) return null;
+  let p = prior_ppm.map((ppm) => ppm / 1_000_000);
+  if (temperature_ppm !== undefined) p = p.map((x) => x ** (1_000_000 / temperature_ppm));
+  let total = p.reduce((a, b) => a + b, 0);
+  if (truncation_min_ppm !== undefined) {
+    const top = p.indexOf(Math.max(...p));
+    p = p.map((x, i) => (i === top || x / total >= truncation_min_ppm / 1_000_000 ? x : 0));
+    total = p.reduce((a, b) => a + b, 0);
+  }
+  const lo = p.slice(0, played).reduce((a, b) => a + b, 0) / total;
+  const hi = lo + (p[played] as number) / total;
+  const x = u / TWO_53;
+  return Math.round((x < lo ? lo - x : x >= hi ? x - hi : 0) * 1_000_000);
+}
+
+/** Wrap what a worker's failure is in the rule it broke (its own words are not repeated). */
+const workerFailure = (error: unknown): NativeRescoreError => (error instanceof NativeRescoreError ? error : new NativeRescoreError(`the batch-1 worker could not score the sample (${error instanceof Error ? error.name : "failure"})`));
+
 /**
  * Score the attempt's sample again at batch 1. Nothing is started when the attempt has no policy decision. A sampled decision whose action differs
- * fails with `NativeRescoreError`, after the whole sample is scored, with the counts on the error.
+ * is told from float noise by its draw: when `u` lies within the rounding of the batch-1 priors (one ppm per candidate) of the played action's
+ * interval the flip is tolerated, any other differing action fails with `NativeRescoreError`, after the whole sample is scored, with the counts on the error.
  */
 export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> {
   const clock = input.clock ?? ((): number => performance.now());
   const t0 = clock();
   const refs = decisionRefs(input);
   const sample = rescoreSample(refs, input.run_key, input.generation);
-  if (sample.length === 0) return { attempt: input.attempt, decisions: refs.length, sampled: 0, mismatches: 0, ms: Math.round(clock() - t0) };
+  if (sample.length === 0) return { attempt: input.attempt, decisions: refs.length, sampled: 0, differing: 0, tolerated: 0, mismatches: 0, max_flip_distance_ppm: 0, ms: Math.round(clock() - t0) };
   const queries = await queriesOf(input, sample);
   const worker = input.worker();
-  await worker.start();
-  let mismatches = 0;
+  let differing = 0;
+  let tolerated = 0;
+  let largest = 0;
   try {
-    for (const { query, choice } of queries) if ((await worker.ask("rescore", query)).choice !== choice) mismatches += 1;
+    await worker.start();
+    for (const { query, choice } of queries) {
+      if ((await worker.ask("rescore", query)).choice === choice) continue;
+      differing += 1;
+      const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate" } } as EvaluateQueryInput);
+      const sampling = query.sampling as { u: number };
+      const distance = flipDistancePpm(prior.prior_ppm, query.candidates.findIndex((c) => c.choice === choice), sampling.u, input.temperature_ppm, input.truncation_min_ppm);
+      if (distance !== null) largest = Math.max(largest, distance);
+      if (distance !== null && distance <= prior.prior_ppm.length) tolerated += 1;
+    }
+  } catch (error) {
+    throw workerFailure(error);
   } finally {
-    await worker.close();
+    // A worker that cannot close does not hide why the sample was not scored.
+    await worker.close().catch(() => undefined);
   }
-  const seen: RescoreSeen = { attempt: input.attempt, decisions: refs.length, sampled: sample.length, mismatches, ms: Math.round(clock() - t0) };
-  if (mismatches > 0) throw new NativeRescoreError(`the batch-1 re-score chose another action than the native play for ${mismatches} of ${sample.length} sampled decisions: the generation's checkpoint answers differently at batch 1`, seen);
+  const mismatches = differing - tolerated;
+  const seen: RescoreSeen = { attempt: input.attempt, decisions: refs.length, sampled: sample.length, differing, tolerated, mismatches, max_flip_distance_ppm: largest, ms: Math.round(clock() - t0) };
+  if (mismatches > 0) throw new NativeRescoreError(`the batch-1 re-score chose another action than the native play for ${mismatches} of ${sample.length} sampled decisions, farther from the played action's interval than the priors' rounding explains: the generation's checkpoint answers differently at batch 1`, seen);
   return seen;
 }
