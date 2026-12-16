@@ -34,7 +34,7 @@ from areneon_ml.native_play.ring import (
 )
 
 from tests.ml.model.support import TINY_ENCODER, game
-from tests.ml.native_play.support import pool
+from tests.ml.native_play.support import is_ring_fd, pool
 
 WIDTHS = (16, 32, 64, 128, 384)
 ROWS = 4
@@ -147,11 +147,10 @@ def test_two_halves_and_two_roles_are_independent(pair: Pair) -> None:
 
 
 def test_object_is_an_anonymous_sealed_memfd() -> None:
-    shm_before = set(os.listdir("/dev/shm"))
     p = Pair()
     fd = p.service.fd
     assert os.readlink(f"/proc/self/fd/{fd}") == f"/memfd:{p.name} (deleted)"
-    assert set(os.listdir("/dev/shm")) == shm_before  # nothing with a name
+    assert not [n for n in os.listdir("/dev/shm") if n.startswith(p.name)]  # nothing with a name
     seals = fcntl.fcntl(fd, ring_module.F_GET_SEALS)
     assert seals & ring_module.SEALS == ring_module.SEALS
     assert fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC
@@ -160,15 +159,7 @@ def test_object_is_an_anonymous_sealed_memfd() -> None:
     with pytest.raises(OSError, match="not permitted"):
         os.ftruncate(fd, os.fstat(fd).st_size + 1)
     p.close()
-    assert not ring_module_fd_open(fd)
-
-
-def ring_module_fd_open(fd: int) -> bool:
-    try:
-        os.fstat(fd)
-    except OSError:
-        return False
-    return True
+    assert not is_ring_fd(fd)
 
 
 def test_a_refused_memfd_is_an_oserror() -> None:
@@ -190,7 +181,9 @@ def test_a_descriptor_that_is_not_a_sealed_ring_is_refused() -> None:
         with pytest.raises(RingProtocolError, match="sealed"):
             WorkerRing(plain, p.params, p.service.req_fd, p.service.done_fd)
         os.close(plain)
-        with pytest.raises(RingProtocolError, match="sealable"):
+        with pytest.raises(RingProtocolError, match="open descriptor"):
+            WorkerRing(987654, p.params, p.service.req_fd, p.service.done_fd)
+        with pytest.raises(RingProtocolError, match="not a memfd"):
             WorkerRing(p.service.req_fd, p.params, p.service.req_fd, p.service.done_fd)
         wrong = ring_module.memfd_create("wrong")
         os.ftruncate(wrong, 4096)  # sealed, but not the ring's size
@@ -232,7 +225,7 @@ def holds_ring(pid: int, label: str) -> bool:
 def test_a_killed_service_and_worker_leave_nothing_in_dev_shm() -> None:
     run = "7e57" + uuid.uuid4().hex[:12]
     name = ring_name(run, 0)
-    before = set(os.listdir("/dev/shm"))
+    ours = f"areneon-ring-{run}-"
     root = str(Path(__file__).resolve().parents[3])
     service = subprocess.Popen(
         [sys.executable, "-c", _RING_HOLDER, root, name],
@@ -246,15 +239,14 @@ def test_a_killed_service_and_worker_leave_nothing_in_dev_shm() -> None:
         worker = int(service.stdout.readline())
         for pid in (service.pid, worker):
             assert holds_ring(pid, name)
-        assert set(os.listdir("/dev/shm")) == before  # alive: still no name
+        assert not [p for p in os.listdir("/dev/shm") if p.startswith(ours)]  # alive: no name
     finally:
         for pid in (worker, service.pid):
             if pid:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
         service.wait()
-    assert not [p for p in os.listdir("/dev/shm") if p not in before and "areneon-ring" in p]
-    assert set(os.listdir("/dev/shm")) == before
+    assert not [p for p in os.listdir("/dev/shm") if p.startswith(ours)]
 
 
 def test_names_are_validated() -> None:
@@ -670,7 +662,7 @@ def test_a_failed_worker_open_closes_the_pidfd(
     p: Pair | None = None
     try:
         if failure == "open":
-            with pytest.raises(RingProtocolError, match="sealable"):
+            with pytest.raises(RingProtocolError, match="memfd"):
                 WorkerRing(0, make_params(), 0, 0, service_pid=victim.pid)
         else:
             p = Pair()

@@ -420,9 +420,12 @@ class ServiceRing(_Ring):
 def require_sealed(fd: int) -> None:
     """Fail closed unless ``fd`` is a memfd sealed against shrinking, growing and more seals."""
     try:
-        seals = int(fcntl.fcntl(fd, F_GET_SEALS))
+        target = os.readlink(f"/proc/self/fd/{fd}")
     except OSError:
-        raise RingProtocolError("the ring descriptor is not a sealable memfd") from None
+        raise RingProtocolError("the ring descriptor is not an open descriptor") from None
+    if not target.startswith("/memfd:"):
+        raise RingProtocolError("the ring descriptor is not a memfd")
+    seals = int(fcntl.fcntl(fd, F_GET_SEALS))
     if seals & SEALS != SEALS:
         raise RingProtocolError("the ring descriptor is not sealed against resizing")
 

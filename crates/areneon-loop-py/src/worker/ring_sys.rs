@@ -79,6 +79,10 @@ impl Mapping {
     /// # Errors
     /// A descriptor that is not a memfd or lacks a seal, an empty object or a refused `mmap`.
     pub fn map_sealed(file: &File) -> io::Result<Self> {
+        let target = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+        if !target.to_string_lossy().starts_with("/memfd:") {
+            return Err(invalid("the ring descriptor is not a memfd"));
+        }
         // SAFETY: `fcntl(F_GET_SEALS)` only reads the seals of an open descriptor.
         let seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
         if seals < 0 || seals & RING_SEALS != RING_SEALS {
@@ -565,7 +569,8 @@ mod tests {
             assert!(Mapping::map_sealed(&file).is_err(), "seals {seals}");
         }
         let (plain, path) = temp_file(4096);
-        assert!(Mapping::map_sealed(&plain).is_err(), "a plain file");
+        let refused = Mapping::map_sealed(&plain).err().unwrap();
+        assert!(refused.to_string().contains("not a memfd"), "a plain file");
         std::fs::remove_file(path).unwrap();
     }
 
