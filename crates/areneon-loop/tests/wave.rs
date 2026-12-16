@@ -1001,3 +1001,106 @@ fn timing_never_changes_the_record_bytes() {
         );
     }
 }
+
+/// A writer whose bytes the test reads back, failing once `good` writes were made when it has a limit.
+#[derive(Clone, Default)]
+struct Sidecar {
+    bytes: Arc<std::sync::Mutex<Vec<u8>>>,
+    good: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+impl std::io::Write for Sidecar {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(good) = &self.good {
+            let left = good.load(std::sync::atomic::Ordering::SeqCst);
+            if left == 0 {
+                return Err(std::io::Error::other("full"));
+            }
+            good.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.bytes.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn config_leaving(sampling: SamplingMode, out: &Sidecar) -> Arc<Config> {
+    let sink = areneon_loop::priors::PriorsSink::new(Box::new(out.clone())).unwrap();
+    Arc::new(Config {
+        policy_id: POLICY_ID.to_owned(),
+        sampling,
+        buckets: DEFAULT_BUCKETS.to_vec(),
+        record: RecordMode::Full,
+        observer: Arc::new(areneon_loop::priors::Priored::new(
+            Arc::new(NullObserver),
+            sink,
+        )),
+    })
+}
+
+#[test]
+fn the_played_priors_are_left_for_each_policy_decision_and_change_nothing_else() {
+    let sampling = SamplingMode::Sample {
+        truncation_min_ppm: None,
+    };
+    let games = plan(3);
+    let out = Sidecar::default();
+    let leaving = play(&games, 3, 2, &config_leaving(sampling, &out));
+    // The records and the draws are what they are with no sidecar at all.
+    let plain = play(&games, 3, 2, &config(sampling, RecordMode::Full));
+    assert_eq!(bytes(&leaving.records), bytes(&plain.records));
+    // Fewer decisions than the keeper's floor: one line for each, in the closed format.
+    assert!(leaving.stats.policy_decisions <= 512);
+    let text = String::from_utf8(out.bytes.lock().unwrap().clone()).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
+    let written: Vec<serde_json::Value> = lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(written.len() as u64, leaving.stats.policy_decisions);
+    for record in &leaving.records {
+        for decision in &record.decisions {
+            let line = written
+                .iter()
+                .find(|l| {
+                    l["game"] == record.plan_index
+                        && l["player"] == decision.player.wire()
+                        && l["request_seq"] == decision.request_seq
+                })
+                .expect("a line for the decision");
+            let ppm: Vec<u64> = line["prior_ppm"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_u64().unwrap())
+                .collect();
+            assert!(!ppm.is_empty());
+            // The policy's probabilities for its candidates, in whole ppm.
+            let sum: u64 = ppm.iter().sum();
+            assert!(sum.abs_diff(1_000_000) <= ppm.len() as u64, "{sum}");
+        }
+    }
+}
+
+#[test]
+fn a_sidecar_that_cannot_be_written_fails_the_attempt() {
+    let out = Sidecar {
+        good: Some(Arc::new(std::sync::atomic::AtomicUsize::new(1))),
+        ..Sidecar::default()
+    };
+    let cfg = config_leaving(SamplingMode::Argmax, &out);
+    let err = run(
+        &pool(1),
+        &cfg,
+        &plan(4),
+        4,
+        FakeEngine::new,
+        &mut FakePolicy,
+    )
+    .unwrap_err();
+    assert!(matches!(err, AttemptError::Priors(_)), "{err}");
+    assert_eq!(err.to_string(), "played priors: the file cannot be written");
+}

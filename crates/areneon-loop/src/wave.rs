@@ -34,6 +34,7 @@ use crate::engine::{Candidate, Engine, EngineError, Picked, Request, Role, Slot,
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
+use crate::priors::{PriorsError, rescore_key};
 use crate::record::{ChoiceRecord, DecisionRecord, NativeGameRecord};
 use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
 use crate::seat_log::{self, SeatLogError};
@@ -104,6 +105,8 @@ pub enum AttemptError {
     Rows(EncodeError),
     /// The native `damage-aware@v3` seat is not set up or met a defect (ADR-032 L4b): fail closed.
     DamageAware(DamageAwareError),
+    /// The played-priors file could not be written: the re-score would find none (fail closed).
+    Priors(PriorsError),
 }
 
 impl fmt::Display for AttemptError {
@@ -123,6 +126,7 @@ impl fmt::Display for AttemptError {
             Self::Channel { player, error } => write!(f, "{} channel: {error}", player.wire()),
             Self::Rows(e) => e.fmt(f),
             Self::DamageAware(e) => e.fmt(f),
+            Self::Priors(e) => e.fmt(f),
         }
     }
 }
@@ -138,6 +142,12 @@ impl From<EngineError> for AttemptError {
 impl From<DamageAwareError> for AttemptError {
     fn from(e: DamageAwareError) -> Self {
         Self::DamageAware(e)
+    }
+}
+
+impl From<PriorsError> for AttemptError {
+    fn from(e: PriorsError) -> Self {
+        Self::Priors(e)
     }
 }
 
@@ -926,6 +936,7 @@ impl<E: Engine> Half<E> {
             .collect();
         self.stats.sampler_ns = self.stats.sampler_ns.saturating_add(elapsed_ns(t));
         let indices = indices?;
+        self.leave_priors(answers)?;
         let picks: Vec<(Slot, Player, usize)> = self
             .rows
             .iter()
@@ -954,6 +965,49 @@ impl<E: Engine> Half<E> {
             );
         }
         self.finish_ended(rows.iter().map(|r| r.slot))
+    }
+
+    /// Offer each waiting row's played probabilities to the run's played-priors file (`crate::priors`), when it keeps one. The
+    /// policy's own answers for its own seats' decisions and nothing else; no draw, record or hash reads them.
+    fn leave_priors(&self, answers: &[f32]) -> Result<(), AttemptError> {
+        let Some(priors) = self.cfg.observer.priors() else {
+            return Ok(());
+        };
+        let games = &self.games;
+        let keys: Vec<u64> = self
+            .rows
+            .par_iter()
+            .map(|row| {
+                let game = games[row.slot]
+                    .as_ref()
+                    .expect("a row belongs to a live game");
+                let request = game.parked[row.seat.index()]
+                    .as_ref()
+                    .expect("a row is parked");
+                rescore_key(
+                    &game.entry.seed,
+                    game.entry.index,
+                    row.seat,
+                    request.request_seq,
+                )
+            })
+            .collect();
+        for (row, key) in self.rows.iter().zip(keys) {
+            let game = self.games[row.slot]
+                .as_ref()
+                .expect("a row belongs to a live game");
+            let request = game.parked[row.seat.index()]
+                .as_ref()
+                .expect("a row is parked");
+            priors.record(
+                key,
+                game.entry.index,
+                row.seat,
+                request.request_seq,
+                &answers[row.offset..row.offset + row.n],
+            )?;
+        }
+        Ok(())
     }
 
     /// `finish_ended_untimed`, timed into `engine_ns` (outcome and channel reads, the channel check and the

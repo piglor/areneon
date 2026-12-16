@@ -67,7 +67,13 @@ describe.skipIf(!available)("the inference service with Rust workers against the
       expect(done.kind).toBe("done");
       expect(done.games).toBe(GAMES);
       expect(existsSync(join(dir, `ring-${workers}`, "inference-env.json"))).toBe(true);
-      expect(readdirSync(join(dir, `ring-${workers}`))).toEqual(["inference-env.json"]); // no temporary file of the concurrent writers
+      const own = join(dir, `ring-${workers}`);
+      // no temporary file of the concurrent writers; the workers' played priors are the only other entry, one file for each worker that played
+      expect(readdirSync(own).filter((name) => name !== "rescore-priors")).toEqual(["inference-env.json"]);
+      const priors = readdirSync(join(own, "rescore-priors"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".jsonl"));
+      expect(priors.length).toBeGreaterThanOrEqual(1);
+      expect(priors.length).toBeLessThanOrEqual(workers);
+      for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
     }
     // The service's objects and the driver's temporary directory are gone after the attempts.
     expect(runIds).toHaveLength(2);
