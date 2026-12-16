@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { evaluateGenerationWindow, evaluateWindow, type GenerationReport, type GenerationRun, planHashOf, readGenerationRuns, readWindowPlan, renderGenerationVerdict, type WindowPlanV4, WindowPlanError, WindowReportError } from "../../src/throughput/mc-window.ts";
 
 const root = new URL("../../../../", import.meta.url);
-const TEXT = readFileSync(new URL("config/throughput/mc-window.json", root), "utf8");
-const V3_TEXT = readFileSync(new URL("packages/team-dataset/test/throughput/mc-window-3.plan.json", root), "utf8");
+const TEXT = readFileSync(new URL("config/throughput/mc-window-generations.json", root), "utf8");
+const V3_TEXT = readFileSync(new URL("config/throughput/mc-window.json", root), "utf8");
 const PLAN = readWindowPlan(TEXT) as WindowPlanV4;
 const edit = (change: (plan: Record<string, unknown>) => void): string => {
   const plan = JSON.parse(TEXT) as Record<string, unknown>;
@@ -20,7 +20,7 @@ describe("the committed mc-window/4 plan", () => {
       seat_shadow: { rate_ppm: 100_000, seed: expect.any(Number) }, cold_fixed_cpu_ms_max: 60_000, cold_wall_ms_max: 180_000, restart_hours: 24, floor_permille: 10_000, amortised_floor_permille: 9500, audit_mode: "sampled:13",
     });
     expect(PLAN.native_threads).toHaveLength(2);
-    expect(PLAN.planned_run_generations).toBeGreaterThanOrEqual(7);
+    expect(PLAN.planned_run_generations).toBe(200);
     expect(PLAN.shared_improvements.length).toBeGreaterThan(0);
   });
   it("has a stable plan hash that any field of the generations changes", () => {
@@ -77,7 +77,7 @@ describe("the verdict over generations", () => {
     expect(verdict.warm).toMatchObject({ permille: 10_000, native_rate: 1_080_000, showdown_rate: 108_000, native_setting: PLAN.native_threads[0], showdown_setting: PLAN.game_processes[0] });
     expect(verdict.all?.permille).toBe(9589);
     expect(verdict.cold).toMatchObject({ permille: 7692, native_rate: 830_769, showdown_rate: 108_000 });
-    expect(verdict.amortised.map((a) => [a.generations, a.permille])).toEqual([[7, 9589], [100, 9970]]);
+    expect(verdict.amortised.map((a) => [a.generations, a.permille])).toEqual([[7, 9589], [100, 9970], [200, 9985]]);
     expect(verdict.k1).toEqual({ warm_ok: true, amortised_ok: true, ceilings_ok: true, pass: true });
     // fixed CPU: 130,000 less 50 ms per game over the cold generation's 2,000 games; fixed wall: 150,000 less 25 ms per game
     expect(verdict.cold_runs[0]).toEqual({ run_id: "nat-2-1", arm: "native-wave", setting: 2, cold_cpu_ms: 130_000, cold_wall_ms: 150_000, fixed_cpu_ms: 30_000, fixed_wall_ms: 100_000 });
@@ -153,10 +153,13 @@ describe("the verdict over generations", () => {
       expect(verdict).toMatchObject({ warm: null, all: null, cold: null, amortised: [] });
       expect(evaluateGenerationWindow(PLAN, runs({ cold: { native_games: 1279, cpu_ms: 130_000, wall_ms: 150_000 } })).reasons[0]).toContain("generation 1: 1279 natively played games");
     });
-    it("applies the 2,000 games and 28,000 decisions to the warm generations only", () => {
-      expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { games: 1999 } })))).toContain("below the warm generation's 2000 and 28000");
-      expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { decisions: 27_999 } })))).toContain("27999 decisions");
-      expect(evaluateGenerationWindow(PLAN, runs({ cold: { games: 1500, decisions: 20_000, cpu_ms: 130_000, wall_ms: 150_000 } })).status).toBe("go");
+    it("applies the 2,000 games and 28,000 decisions to the total of the warm generations of a run, not to each", () => {
+      // six warm generations of 1,280 games and 5,000 decisions: 7,680 games and 30,000 decisions in all
+      expect(evaluateGenerationWindow(PLAN, runs({ warm: { games: 1280, decisions: 5000 }, sdWarm: { games: 1280, decisions: 5000 } })).status).not.toBe("void");
+      expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { games: 300, native_games: 300 } })))).toContain("the warm generations total 1800 games and 180000 decisions, below the protocol's 2000 and 28000");
+      expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { decisions: 4666 } })))).toContain("27996 decisions");
+      expect(evaluateGenerationWindow(PLAN, runs({ warm: { decisions: 4667 } })).status).not.toBe("void");
+      expect(evaluateGenerationWindow(PLAN, runs({ cold: { games: 10, decisions: 10, cpu_ms: 130_000, wall_ms: 150_000 } })).status).not.toBe("void");
       expect(evaluateGenerationWindow(PLAN, runs({ sdWarm: { decisions: 100 } })).status).toBe("void");
     });
     it("is void when the battle shadow is under max(5% of the native games, 64)", () => {

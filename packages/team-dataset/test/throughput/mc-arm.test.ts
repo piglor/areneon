@@ -96,7 +96,7 @@ describe("mcArm parameters", () => {
   it("passes every parameter and value through to evaluateWindow: none void for missing shadow params, a nonzero value reported, native_threads alone void", async () => {
     const root = new URL("../../../../", import.meta.url);
     const sample = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
-    const plan = readWindowPlan(readFileSync(new URL("packages/team-dataset/test/throughput/mc-window-3.plan.json", root), "utf8"));
+    const plan = readWindowPlan(readFileSync(new URL("config/throughput/mc-window.json", root), "utf8"));
     const verdictOf = async (parameters: { name: string; value: number }[]) => {
       const dir = tempDir();
       writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport(parameters)));

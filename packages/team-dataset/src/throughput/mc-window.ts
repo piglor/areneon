@@ -41,7 +41,7 @@ export interface WindowPlanV3 {
 }
 
 /**
- * The window plan of format `mc-window/4`: the fields of `mc-window/3` (`min_games` and `min_decisions` now bind each warm generation) and the shape of a run of generations.
+ * The window plan of format `mc-window/4`: the fields of `mc-window/3` (`min_games` and `min_decisions` now bind the total of a run's warm generations) and the shape of a run of generations.
  * Every native run is one cold generation and `generations.warm` warm ones; the verdict reads them one by one (`evaluateGenerationWindow`).
  */
 export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
@@ -658,7 +658,6 @@ function checkGeneration(plan: WindowPlanV4, run: GenerationRun, index: number):
   const at = `${run.run_id} generation ${index + 1}`;
   const out: string[] = [];
   if (g.games === 0 || g.cpu_ms === 0 || g.wall_ms === 0) out.push(`${at}: ${g.games} games, ${g.cpu_ms} ms of CPU and ${g.wall_ms} ms of wall time are not a measurement`);
-  if (index >= plan.generations.cold && (g.games < plan.min_games || g.decisions < plan.min_decisions)) out.push(`${at}: ${g.games} games and ${g.decisions} decisions, below the warm generation's ${plan.min_games} and ${plan.min_decisions}`);
   if (run.arm === "showdown") return out;
   if (g.native_games < plan.min_native_games_per_generation) out.push(`${at}: ${g.native_games} natively played games, below ${plan.min_native_games_per_generation}`);
   const shadowFloor = Math.max(Math.ceil((g.native_games * plan.shadow_min_share_permille) / 1000), plan.shadow_min_games);
@@ -677,7 +676,7 @@ function checkGeneration(plan: WindowPlanV4, run: GenerationRun, index: number):
 const median = (values: readonly (number | null)[]): number | null => medianInt(values.filter((v): v is number => v !== null));
 
 /**
- * The verdict of a finished mc-window/4 window over the generations of every run. A run is void when its generation count is not the plan's, a warm generation is
+ * The verdict of a finished mc-window/4 window over the generations of every run. A run is void when its generation count is not the plan's, the warm generations' total is
  * under the minimums, a native generation played fewer than the plan's native games, its battle shadow is under its floor or found a difference, or its audit is
  * not the plan's; the window is void when any run is, and incomplete while a setting has fewer runs than the plan's repeats. Otherwise four ratios of
  * native over Showdown in decisions per host-core-hour are given (warm, all generations, amortised, cold) and K1 passes when the warm ratio is at or above the floor,
@@ -693,7 +692,12 @@ export function evaluateGenerationWindow(plan: WindowPlanV4, runs: readonly Gene
     const allowed = run.arm === "showdown" ? plan.game_processes : plan.native_threads;
     if (!allowed.includes(run.setting)) reasons.push(`${run.run_id}: ${run.arm === "showdown" ? "game_processes" : "native_threads"} ${run.setting} is not a point of the plan`);
     if (run.generations.length !== expected) reasons.push(`${run.run_id}: ${run.generations.length} generations, not the plan's ${expected}`);
-    else run.generations.forEach((_, index) => reasons.push(...checkGeneration(plan, run, index)));
+    else {
+      run.generations.forEach((_, index) => reasons.push(...checkGeneration(plan, run, index)));
+      const warm = run.generations.slice(plan.generations.cold);
+      const [games, decisions] = [sum(warm.map((g) => g.games)), sum(warm.map((g) => g.decisions))];
+      if (games < plan.min_games || decisions < plan.min_decisions) reasons.push(`${run.run_id}: the warm generations total ${games} games and ${decisions} decisions, below the protocol's ${plan.min_games} and ${plan.min_decisions}`);
+    }
   }
   const lengths = [...new Set([7, 100, plan.planned_run_generations])].sort((a, b) => a - b);
   const base = { floor_permille: plan.floor_permille, target_permille: plan.target_permille, amortised_floor_permille: plan.amortised_floor_permille, planned_run_generations: plan.planned_run_generations, plan_hash: planHashOf(plan) };
