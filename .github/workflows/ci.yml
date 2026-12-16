@@ -171,8 +171,9 @@ jobs:
       - name: generated pydantic models (ADR-008)
         run: uv run --locked python scripts/contract_models.py
 
-  # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split by file). A shard writes
-  # raw coverage and the list of files it ran; python-coverage proves the shards partition the test files and enforces
+  # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split balanced by the measured seconds of
+  # scripts/ci_pytest_weights.json, by file and by heavy item). A shard writes raw coverage, its junit file (the input of
+  # scripts/ci_pytest_weights.py) and the list of arguments it ran; python-coverage proves the shards partition the test files and enforces
   # the 90% line threshold on the combined data, exactly as one `uv run pytest` did.
   python-test:
     needs: scope
@@ -202,7 +203,8 @@ jobs:
           set -euo pipefail
           mapfile -t files < "ci-out/lists/shard-${{ matrix.shard }}.txt"
           COVERAGE_FILE="$PWD/ci-out/python-${{ matrix.shard }}.coverage" \
-            uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15
+            uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15 \
+            --junitxml="ci-out/junit-${{ matrix.shard }}.xml"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-shard-${{ matrix.shard }}
@@ -650,8 +652,13 @@ jobs:
       - uses: ./.github/actions/pnpm-install
       - name: pinned Showdown (cached by the submodule commit)
         uses: ./.github/actions/showdown
-      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora)
-        run: node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"
+      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora), made in the background
+        # About 5 minutes of one core, read only by the row gate of the coverage step below: it is made beside the toolchain setup, the cache
+        # restore and the lint (the step "wait for the TypeScript reference" fails the job if it failed).
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/rows-ref.status"
+          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
       # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
       # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
       # and holds the loop's rows equal to it. Nothing the script writes is committed.
@@ -687,11 +694,27 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/$cov" "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/${cov}"
           echo "${CARGO_LLVM_COV_SHA256}  $RUNNER_TEMP/${cov}" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$cov" -C "$HOME/.cargo/bin"
-      - name: make rust, with the row gate required (the reference directory above)
+      - name: make rust-lint (rustfmt, clippy)
+        run: make rust-lint
+      - name: build the instrumented tests while the reference is still being made
+        # Only compiles (the profile make rust-cover uses); the wall time is the longer of this and the reference, not their sum.
+        run: cargo llvm-cov --locked --workspace --no-run
+      - name: wait for the TypeScript reference
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 360); do
+            [[ -f "$RUNNER_TEMP/rows-ref.status" ]] && break
+            sleep 5
+          done
+          cat "$RUNNER_TEMP/rows-ref.log"
+          test "$(cat "$RUNNER_TEMP/rows-ref.status")" = 0
+      - name: make rust-cover, with the row gate required (the reference directory above)
         env:
           ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
           ARENEON_REQUIRE_ROWS_REF: "1"
-        run: make rust
+        run: make rust-cover
+      - name: make rust-tail (the no_std target, the bit-equality harness)
+        run: make rust-tail
       - run: make rust-deny
 
   team-guard:

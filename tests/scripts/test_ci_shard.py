@@ -20,7 +20,7 @@ def test_real_tree_is_a_partition(count: int) -> None:
     assert ci_shard.check(count, None) == []
     every = ci_shard.collect_files()
     assert every
-    flat = [f for shard in ci_shard.shards(count) for f in shard]
+    flat = [f for shard in ci_shard.shards(count) for f in shard if "::" not in f]
     assert sorted(flat) == every
     assert len(flat) == len(set(flat))
 
@@ -35,14 +35,63 @@ def test_every_test_file_pytest_would_collect_is_listed() -> None:
     assert on_disk == set(ci_shard.collect_files())
 
 
+def _weights(files: dict[str, int], items: dict[str, int]) -> dict[str, dict[str, int]]:
+    return {"files": files, "items": items}
+
+
 def test_split_is_deterministic_and_balanced(tmp_path: Path) -> None:
-    _tree(tmp_path, {"a/test_a.py": 100, "a/test_b.py": 90, "test_c.py": 50, "test_d.py": 40})
-    first = ci_shard.shards(2, tmp_path)
-    assert first == ci_shard.shards(2, tmp_path)
+    _tree(tmp_path, {"a/test_a.py": 1, "a/test_b.py": 1, "test_c.py": 1, "test_d.py": 1})
+    weights = _weights(
+        {"tests/a/test_a.py": 100, "tests/a/test_b.py": 90, "tests/test_c.py": 50}, {}
+    )
+    first = ci_shard.shards(2, tmp_path, weights)
+    assert first == ci_shard.shards(2, tmp_path, weights)
+    # test_d.py is unknown: it counts the default seconds and goes to the lighter shard.
     assert first == [
         ["tests/a/test_a.py", "tests/test_d.py"],
         ["tests/a/test_b.py", "tests/test_c.py"],
     ]
+
+
+def test_a_heavy_item_runs_alone_and_its_file_deselects_it(tmp_path: Path) -> None:
+    _tree(tmp_path, {"test_a.py": 1, "test_b.py": 1})
+    heavy = "tests/test_a.py::test_x[p]"
+    weights = _weights({"tests/test_a.py": 5, "tests/test_b.py": 20}, {heavy: 50})
+    planned = ci_shard.shards(2, tmp_path, weights)
+    assert planned == [[heavy], ["--deselect=" + heavy, "tests/test_a.py", "tests/test_b.py"]]
+    assert ci_shard.check(2, None, tmp_path, weights) == []
+    # An item that lands with its file is run by the file alone: no node id, no deselect.
+    assert ci_shard.shards(1, tmp_path, weights) == [["tests/test_a.py", "tests/test_b.py"]]
+    assert ci_shard.check(1, None, tmp_path, weights) == []
+    # Weights of a file the tree no longer has are ignored.
+    gone = _weights({}, {"tests/test_gone.py::t[p]": 9})
+    assert ci_shard.shards(1, tmp_path, gone) == [["tests/test_a.py", "tests/test_b.py"]]
+
+
+def test_check_reports_an_item_run_twice_or_never(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tree(tmp_path, {"test_a.py": 1})
+    heavy = "tests/test_a.py::test_x[p]"
+    weights = _weights({"tests/test_a.py": 5}, {heavy: 50})
+    # A plan that forgets the deselect runs the item in both shards; one that drops it, never.
+    monkeypatch.setattr(ci_shard, "shards", lambda *_: [[heavy], ["tests/test_a.py"]])
+    assert ci_shard.check(2, None, tmp_path, weights) == [f"{heavy} is in shards 1 and 2"]
+    monkeypatch.setattr(
+        ci_shard, "shards", lambda *_: [[], ["--deselect=" + heavy, "tests/test_a.py"]]
+    )
+    assert ci_shard.check(2, None, tmp_path, weights) == [f"{heavy} is in no shard"]
+
+
+def test_the_committed_pytest_weights_name_real_files_and_items() -> None:
+    weights = ci_shard.load_pytest_weights()
+    every = set(ci_shard.collect_files())
+    assert set(weights["files"]) <= every
+    assert all(v >= 1 for v in [*weights["files"].values(), *weights["items"].values()])
+    for item in weights["items"]:
+        assert item.split("::", 1)[0] in weights["files"], item
+        assert "[" in item
+    assert ci_shard.check(8, None) == []
 
 
 def test_check_reports_a_list_that_was_not_run(tmp_path: Path) -> None:
@@ -71,6 +120,7 @@ def test_main(capsys: pytest.CaptureFixture[str]) -> None:
     assert ci_shard.main(["x", "files", "1", "2"]) == 0
     assert "tests/" in capsys.readouterr().out
     assert ci_shard.main(["x", "files", "3", "2"]) == 2
+    assert ci_shard.shards(2, ci_shard.ROOT, ci_shard.load_pytest_weights())
     assert ci_shard.main(["x", "check", "3"]) == 0
     assert ci_shard.main(["x", "nope"]) == 2
     assert ci_shard.main(["x", "check", "2", "/nonexistent-dir"]) == 1

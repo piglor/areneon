@@ -158,7 +158,7 @@ Record the outputs on #846 (hashes of nothing secret are involved). Repeat after
 - [ ] Section 6 passed as the store user and as the training user; outputs recorded on #846.
 - [ ] The checkout that runs the register tool is owned by `areneon-eval` or root and not writable by the training user (`--code` passed).
 - [ ] The first chain head was merged to `main` by pull request (or attested) before any sealed run; `verify --heads-ref origin/main --published` passed.
-- [ ] A scan for sealed teams in the working tree is scheduled before every sealed run and nightly in the store (protocol 7; ADR-010 O13). Owner: decide when; the scan job comes with the harness.
+- [ ] A scan for sealed teams in the working tree is scheduled before every sealed run and nightly in the store (the sealed-test isolation rules, I1 to I8). Owner: decide when; the scan job comes with the harness.
 
 ## 8. If the seal breaks
 
