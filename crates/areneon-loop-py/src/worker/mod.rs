@@ -1245,7 +1245,7 @@ mod tests {
         std::fs::write(&path, "{\"gpu\":1}").unwrap();
         let mut args = parse_args(&argv(&["--requests", "session"])).unwrap();
         args.ring = Some(RingArgs {
-            name: "/areneon-ring-ab12-0".to_owned(),
+            ring_fd: 0,
             req_fd: 0,
             done_fd: 0,
             service_pid: 0,
