@@ -23,12 +23,13 @@ The weights are not part of the key: row invariance does not depend on their val
 weight reload leaves the fingerprint as it was (the service checks each reload with its reload
 gate instead).
 
-A hit is never taken on the key alone. Every process that finds its key re-runs a small probe on
-its own device (``probe_digests``: ``PROBE_PER_ROLE`` queries per role, spread over the candidate
-counts, each placed as R-inv places it in all four modes at seeded random rows, and in every row
-of its ``rows`` replay) and adopts the entry only when the probe's digests equal the ones the
-entry stored; any difference is a miss and the full R-inv runs, so a nondeterministic or faulty
-device is caught in every process. The entry stores the whole R-inv
+A hit is never taken on the key alone. Every process that finds its key runs the self-referential
+probe on its own device (``gate_probe`` on the probe queries: each query's answer alone in row 0
+equals its answer at random rows in the four modes of R-inv and in every row of its ``rows``
+replay, and is finite) and adopts the entry only when it passes, whatever weights it serves; a
+failing probe is a miss and the full R-inv runs, so a nondeterministic or faulty device is caught
+in every process. The probe digests stored beside the entry (``probe_digests``) are a record of
+the measuring process and are not compared. The entry stores the whole R-inv
 report, whose hash must equal the ``report_sha256`` it carries (the stored probe digests come
 from the very process that measured that passing R-inv, after it), and the cache directory must be
 owned by the current user and writable by nobody else, or it is not used.
@@ -36,6 +37,7 @@ owned by the current user and writable by nobody else, or it is not used.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import importlib.metadata
@@ -203,7 +205,6 @@ def rinv_key(  # noqa: PLR0913
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
     game: GameData,
-    networks: Mapping[str, PolicyNetwork] | None = None,
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
     checks: int,
@@ -212,8 +213,8 @@ def rinv_key(  # noqa: PLR0913
     """The key of an R-inv result: every input it depends on, hashed together.
 
     ``base`` is the environment fingerprint with a placeholder R-inv entry (its other fields are
-    the key's environment part); ``runtime`` is ``runtime_inputs``. The weights are not an input
-    (``networks`` is accepted and ignored): row invariance belongs to the device, drivers, shapes
+    the key's environment part); ``runtime`` is ``runtime_inputs``. The weights are not an input:
+    row invariance belongs to the device, drivers, shapes
     and kernel configuration, so a new checkpoint is the same key.
     """
     return sha256_hex(
@@ -236,7 +237,6 @@ def cross_key(  # noqa: PLR0913
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
     game: GameData,
-    networks: Mapping[str, PolicyNetwork] | None = None,
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
     buckets: Sequence[Bucket],
@@ -249,7 +249,7 @@ def cross_key(  # noqa: PLR0913
     service's own graphs, so it depends on what an R-inv result does (code, environment, runtime,
     engine data, fillers, pool identity, seed) plus the bucket shapes it places rows in
     and the number of placements. It runs no worker, so a worker binary or a ring layout is not
-    an input, and neither are the weights (``networks`` is accepted and ignored). The key never
+    an input, and neither are the weights. The key never
     equals an R-inv key: the format and the kind differ.
     """
     document = _key_document(
@@ -366,34 +366,40 @@ GATE_PER_BUCKET = 2
 GATE_MIN_PER_ROLE = 4
 
 
-def row_rank(query: EncodedQuery, seed: int = 0) -> int:
-    """A row's rank for the reservoir: a seeded hash of its content, so the rows kept depend on
-    what was served and never on the order it arrived in."""
-    return _rank(rinv.query_key(query), seed)
+def cheap_rank(query: EncodedQuery, seed: int = 0) -> int:
+    """A row's cheap rank: a seeded hash of the shape and bytes of a few of its small tensors
+    (the pending flags, the Pokémon and the field), so the rows a reservoir keeps depend on what
+    was served and never on the order it arrived in, at a fraction of ``rinv.query_key``."""
+    digest = hashlib.sha256(f"{seed}:{query.kind}".encode())
+    for tensor in (query.pending, query.mon_cat, query.field_cat):
+        digest.update(repr(tuple(tensor.shape)).encode())
+        digest.update(rinv.tensor_bytes(tensor))
+    return int.from_bytes(digest.digest()[:16], "big")
 
 
-def _rank(key: str, seed: int) -> int:
-    return int.from_bytes(hashlib.sha256(f"{seed}:{key}".encode()).digest()[:16], "big")
+def row_rank(query: EncodedQuery, seed: int = 0) -> tuple[int, str]:
+    """The full ranking of a row: its cheap rank, ties broken by its content hash."""
+    return cheap_rank(query, seed), rinv.query_key(query)
 
 
 def _owned(query: EncodedQuery) -> EncodedQuery:
-    """A copy that owns its tensors: a served row may be a view of a ring section's memory,
-    which the next half-wave overwrites."""
-    return dataclasses.replace(
-        query,
-        **{
-            f.name: getattr(query, f.name).clone()
-            for f in dataclasses.fields(query)
-            if isinstance(getattr(query, f.name), torch.Tensor)
-        },
-    )
+    """A copy that owns its data: a served row may be a view of a ring section's memory, which
+    the next half-wave overwrites."""
+    changes: dict[str, Any] = {
+        f.name: value.clone() if isinstance(value, torch.Tensor) else copy.deepcopy(value)
+        for f in dataclasses.fields(query)
+        if (value := getattr(query, f.name)) is not None
+    }
+    return dataclasses.replace(query, **changes)
 
 
 class Reservoir:
     """The ``size`` rows of smallest ``row_rank`` among the distinct rows offered so far.
 
     A bounded sample of what was served that is the same for any arrival order of the same rows
-    (the k smallest of a fixed ranking), and holds one copy of a repeated row.
+    (the k smallest of a fixed ranking), and holds one copy of a repeated row. A row whose cheap
+    rank is above the largest one kept (once full) is dropped after that hash alone: only a row
+    that may enter is keyed in full and copied.
     """
 
     def __init__(self, size: int = RESERVOIR_ROWS, seed: int = 0) -> None:
@@ -401,19 +407,25 @@ class Reservoir:
             raise ValueError("a reservoir keeps at least one row")
         self.size = size
         self.seed = seed
-        self._kept: dict[str, tuple[int, EncodedQuery]] = {}
+        self._kept: dict[str, tuple[tuple[int, str], EncodedQuery]] = {}
+        self._threshold: int | None = None  # the largest cheap rank kept, once full
 
     def offer(self, query: EncodedQuery) -> None:
+        rank = cheap_rank(query, self.seed)
+        if self._threshold is not None and rank > self._threshold:
+            return
         key = rinv.query_key(query)
         if key in self._kept:
             return
-        rank = _rank(key, self.seed)
+        order = (rank, key)
         if len(self._kept) >= self.size:
             worst = max(self._kept, key=lambda k: self._kept[k][0])
-            if rank >= self._kept[worst][0]:
+            if order >= self._kept[worst][0]:
                 return
             del self._kept[worst]
-        self._kept[key] = (rank, _owned(query))
+        self._kept[key] = (order, _owned(query))
+        if len(self._kept) >= self.size:
+            self._threshold = max(order[0] for order, _ in self._kept.values())
 
     def rows(self) -> list[EncodedQuery]:
         """The kept rows, smallest rank first."""
@@ -452,12 +464,15 @@ def gate_plan(
                 ]
             plan[(role, index)] = list(chosen)
         have = {rinv.query_key(q) for qs in plan.values() for q in qs if q.kind == role}
-        for query in mine:
-            if len(have) >= GATE_MIN_PER_ROLE:
-                break
-            key = rinv.query_key(query)
-            if key not in have:
-                have.add(key)
+        missing = GATE_MIN_PER_ROLE - len(have)
+        if missing > 0:
+            # even steps over the candidate counts, as the start-up probe is spread
+            rest = sorted(
+                (q for q in mine if rinv.query_key(q) not in have),
+                key=lambda q: (q.pending.shape[0], row_rank(q)),
+            )
+            step = max(1, len(rest) // missing)
+            for query in rest[::step][:missing]:
                 width = query.pending.shape[0]
                 plan[(role, bucket_index(width, inference.buckets))].append(query)
     for (role, _), queries in plan.items():

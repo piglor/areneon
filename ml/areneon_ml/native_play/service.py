@@ -21,12 +21,20 @@ cross-worker check on the first reload after start and on every 25th reload, or 
 probe fails. A failing full R-inv raises (the run stops); a failing cross-worker check falls back
 to ``per_worker`` batching as at start.
 
+A half-wave is never served between a reload and its gate: ``serve_step`` refuses while a reload
+is ungated, and a gate that fails leaves the service refusing.
+
 After a gate, ``inference-env.json`` keeps its fields and its fingerprint; its R-inv entry's
-``report_sha256`` becomes the SHA-256 of the JCS document ``{"prev": <report_sha256 of the start
-report>, "gate": <the gate's report>}``, where the gate's report holds the generation, the kind of
-gate that ran, the checkpoint ids and weight digests served, and the answer digests of the probe
-(and the full R-inv report's own hash when it ran). It is the same for the same inputs and
-differs for every generation; timings are reported as evidence only, never hashed.
+``report_sha256`` becomes the SHA-256 of the JCS document ``{"prev": <the previous
+report_sha256>, "gate": <the gate's report>}``, where the previous one is the start report's for
+the first gate and the file's current one after that, so the hashes form a chain from the start
+report. The gate's report holds the generation, the kind of gate that ran, the checkpoint ids and
+weight digests served, the number of probe queries and their answer digests, the batching in
+force and the cross-worker placements run (and the full R-inv report's own hash when it ran). It
+is the same for the same inputs and differs for every generation; timings are reported as
+evidence only, never hashed. ``r_inv.queries`` stays the query count of the last full R-inv, and
+``batching`` in the file stays what the start wrote (a later fall back to ``per_worker`` is in
+the gate report), so a rerun that writes the same environment finds the file as it expects.
 
 Spawn contract (the Rust worker, ``areneon-wave-worker``): ``spawn_workers`` starts worker ``i``
 with ``--policy ring --ring-name <n> --ring-req-fd <fd> --ring-done-fd <fd> --service-pid <pid>
@@ -47,7 +55,7 @@ import select
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,7 +106,6 @@ class _Started:
     ports: Any
     directory: Path
     document: dict[str, Any]
-    report_sha256: str
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,22 @@ def _replace_environment(directory: Path, document: Mapping[str, Any]) -> None:
 
 def _same_config(a: Mapping[str, PolicyNetwork], b: Mapping[str, PolicyNetwork]) -> bool:
     return set(a) == set(b) and all(a[r].config.as_dict() == b[r].config.as_dict() for r in a)
+
+
+def _same_tables(a: PolicyNetwork, b: PolicyNetwork) -> bool:
+    """Whether two networks carry equal game-derived tables (the buffers a checkpoint does not
+    hold): networks built from different game data must not be served by one capture."""
+    have, want = dict(a.named_buffers()), dict(b.named_buffers())
+    kept = set(a.state_dict())
+    tables = {n for n in have if n not in kept} | {n for n in want if n not in kept}
+    return all(
+        n in have
+        and n in want
+        and have[n].dtype == want[n].dtype
+        and have[n].shape == want[n].shape
+        and torch.equal(have[n].cpu(), want[n].cpu())
+        for n in tables
+    )
 
 
 class InferenceService:
@@ -210,14 +233,16 @@ class InferenceService:
         self.sources = [ring.query_source(self.layout) for ring in self.rings]
         self.replays_served = 0
         self.reloads = 0  # reloads by checkpoint id since start
-        self._reservoirs: dict[
-            tuple[str, int], cache.Reservoir
-        ] = {}  # rows served, this generation
-        self._previous: dict[tuple[str, int], cache.Reservoir] = {}  # ... and in the one before
+        # rows served in this generation and in the one before, per (role, bucket)
+        self._reservoirs: dict[tuple[str, int], cache.Reservoir] = {}
+        self._previous: dict[tuple[str, int], cache.Reservoir] = {}
         self._started: _Started | None = None
         self._reloaded: _Reloaded | None = None  # a reload that has not been gated yet
         self._pairs_checked: set[tuple[str, str]] = set()  # pairs whose cross-worker check ran
         self._full_gate_done = False
+        self._chain = ""  # the report hash the next gate chains onto
+        self._rinv_queries = 0  # the query count of the last full R-inv
+        self._failed = False
 
     # -- environment --------------------------------------------------------------------------
 
@@ -242,7 +267,9 @@ class InferenceService:
             fp.service_entry(len(self.rings), self.gpus, self.host_register, self.batching),
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
-        self._started = _Started(args, ports, scratch, document, found["r_inv"]["report_sha256"])
+        self._started = _Started(args, ports, scratch, document)
+        self._chain = found["r_inv"]["report_sha256"]
+        self._rinv_queries = found["r_inv"]["queries"]
         return document
 
     def _cross_worker_gate(
@@ -268,7 +295,6 @@ class InferenceService:
             base=fp.fingerprint(self.inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT)),
             runtime=cache.runtime_inputs(self.inference.device),
             game=self.game,
-            networks=self.networks,
             fillers=setup.fillers(self.networks, self.game),
             pool_identity=pool_identity(args, self.networks, self.game),
             buckets=self.inference.buckets,
@@ -334,16 +360,29 @@ class InferenceService:
         """Replace the weights by copying into the captured parameter storage (no re-capture).
 
         Only the values may change: the networks' configurations (hence the graph configuration
-        hash) must equal the served ones, and every tensor must have the captured storage's key,
-        dtype and shape (and live on the CPU or the served device), else this refuses before
-        touching anything. It also refuses while any half-wave is pending: the graphs read the
-        parameters in place.
+        hash) must equal the served ones, they must be built from the same game tables, and every
+        tensor must have the captured storage's key, dtype and shape (and live on the CPU or the
+        served device), else this refuses before touching anything. It also refuses while any
+        half-wave is pending: the graphs read the parameters in place. The copy is all or
+        nothing: on any failure the previous weights are restored, and if that cannot be done
+        the service is marked failed and refuses to serve or reload.
         """
+        self._reload(networks, None)
+
+    def _check_usable(self) -> None:
+        if self._failed:
+            raise ServiceError("the service failed: its weights could not be restored")
+
+    def _stage(
+        self, networks: Mapping[str, PolicyNetwork]
+    ) -> list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]]:
+        """Check a reload against the captured storage; nothing is touched."""
+        self._check_usable()
         if not _same_config(self.networks, networks):
             raise ServiceError("a reload cannot change a network's configuration")
         if any(ring.poll() for ring in self.rings):
             raise ServiceError("a reload needs every half-wave answered first")
-        staged: list[tuple[PolicyNetwork, dict[str, torch.Tensor]]] = []
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]] = []
         for role, fresh in networks.items():
             served = self.inference._networks[role]
             have, want = served.state_dict(), fresh.state_dict()
@@ -357,19 +396,67 @@ class InferenceService:
                     raise ServiceError("a reload tensor is not on the CPU or the served device")
                 if source.is_floating_point() and not bool(torch.isfinite(source).all()):
                     raise ServiceError("a reload tensor holds a value that is not finite")
-            staged.append((served, want))
+            if not _same_tables(served, fresh):
+                raise ServiceError("a reload's networks are built from other game tables")
+            staged.append((role, served, want))
+        return staged
+
+    def _reload(
+        self, networks: Mapping[str, PolicyNetwork], expected: Mapping[str, str] | None
+    ) -> None:
+        self._check_usable()
+        staged = self._stage(networks)
+        previous = {role: cache.weights_digest(served) for role, served, _ in staged}
+        snapshot = {
+            role: {n: t.detach().clone() for n, t in served.state_dict().items()}
+            for role, served, _ in staged
+        }
+        try:
+            with self._on_graph_stream():
+                for _, served, want in staged:
+                    before = {n: t.data_ptr() for n, t in served.state_dict().items()}
+                    served.load_state_dict(want)  # in place: copy_ into each tensor
+                    if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
+                        raise ServiceError(
+                            "a reload moved a parameter's storage"
+                        )  # pragma: no cover
+            if expected is not None:
+                now = {role: cache.weights_digest(served) for role, served, _ in staged}
+                if now != {role: expected[role] for role in now}:
+                    raise ServiceError("the served weights' digest is not the checkpoint's")
+        except BaseException:
+            self._restore(staged, snapshot, previous)
+            raise
+
+    def _restore(
+        self,
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]],
+        snapshot: Mapping[str, Mapping[str, torch.Tensor]],
+        previous: Mapping[str, str],
+    ) -> None:
+        """Put the snapshot back and check it; a service that cannot be restored is failed."""
+        try:
+            with self._on_graph_stream():
+                for role, served, _ in staged:
+                    served.load_state_dict(dict(snapshot[role]))
+            if {role: cache.weights_digest(served) for role, served, _ in staged} != dict(previous):
+                raise ServiceError("the restored weights are not the previous ones")
+        except BaseException:
+            self._failed = True
+            raise
+
+    @contextlib.contextmanager
+    def _on_graph_stream(self) -> Iterator[None]:
+        """Run the body on the stream the graphs replay on and finish it before leaving."""
         stream = self.inference.stream
-        if stream is not None:  # pragma: no cover (CUDA)
-            # the copy runs on the stream the graphs replay on, after the source's own work, and
-            # is finished before this returns: no replay can read half-copied weights
-            stream.wait_stream(torch.cuda.current_stream(stream.device))
-        with torch.cuda.stream(stream) if stream is not None else contextlib.nullcontext():
-            for served, want in staged:
-                before = {n: t.data_ptr() for n, t in served.state_dict().items()}
-                served.load_state_dict(want)  # in place: copy_ into each tensor
-                if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
-                    raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
-        if stream is not None:  # pragma: no cover (CUDA)
+        if stream is None:
+            yield
+            return
+        stream.wait_stream(torch.cuda.current_stream(stream.device))  # pragma: no cover (CUDA)
+        try:  # pragma: no cover (CUDA)
+            with torch.cuda.stream(stream):
+                yield
+        finally:  # pragma: no cover (CUDA)
             stream.synchronize()
 
     def reload_ids(self, run_dir: Path, preview: str, battle: str) -> dict[str, str]:
@@ -378,15 +465,14 @@ class InferenceService:
 
         The pair is loaded through the id-checked checkpoint path first, so a missing, malformed,
         mismatched or wrong-role id raises before anything is changed. After the copy, the served
-        weights' digest must equal the loaded checkpoint's, else this raises.
+        weights' digest must equal the loaded checkpoint's, else this raises and the previous
+        weights are restored.
         """
         fresh = setup.load_pair(run_dir, preview, battle, self.game)
         expected = {role: cache.weights_digest(net) for role, net in fresh.items()}
-        self.reload(fresh)
+        self._reload(fresh, expected)
         served = {role: cache.weights_digest(self.inference._networks[role]) for role in fresh}
-        if served != expected:
-            raise ServiceError("the served weights' digest is not the checkpoint's")
-        self.reloads += 1
+        self.reloads += 1  # after the digest check: a refused reload is not a reload
         self._reloaded = _Reloaded(self.reloads, (preview, battle), dict(served))
         return served
 
@@ -410,6 +496,7 @@ class InferenceService:
         goes to ``evidence`` as a ``reload_gate`` event with its kind and timing; the timing is
         never part of the hashed report.
         """
+        self._check_usable()
         started, reloaded = self._started, self._reloaded
         if started is None or reloaded is None:
             raise ServiceError("a reload gate follows ensure_environment and a reload by id")
@@ -430,6 +517,7 @@ class InferenceService:
             "checkpoints": {"preview": reloaded.ids[0], "battle": reloaded.ids[1]},
             "weights": dict(reloaded.digests),
             "probe": probe or {},
+            "probe_queries": len(probe or {}),
             "probe_passed": probe is not None,
         }
         event: dict[str, Any] = {
@@ -446,7 +534,6 @@ class InferenceService:
             if args.rinv_cache:
                 cache.RinvCache(Path(args.rinv_cache)).record(event)
 
-        queries = len(probe or {})
         if full:
             result = rinv.run_rinv(
                 self.inference,
@@ -455,20 +542,20 @@ class InferenceService:
                 args.seed,
             )
             report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
-            queries = result.queries
             if not result.passed:
                 finish(False)
                 raise RinvFailed("the row-invariance check did not pass after a reload")
             self._full_gate_done = True
+            self._rinv_queries = result.queries
         report["cross_checks"] = self._reload_cross(
             reloaded, full, fallback, plan, args, generation
         )
         report["batching"] = "mixed" if self.mix_workers else "per_worker"
-        chained = sha256_hex(jcs({"prev": started.report_sha256, "gate": report}))
+        chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
         document = dict(started.document)
-        document["r_inv"] = fp.r_inv_entry(True, max(queries, 1), chained)
-        document["batching"] = report["batching"]
+        document["r_inv"] = fp.r_inv_entry(True, self._rinv_queries, chained)
         _replace_environment(started.directory, document)
+        self._chain = chained
         self._reloaded = None
         event["report_sha256"] = chained
         finish(True)
@@ -526,6 +613,9 @@ class InferenceService:
         request published at any moment is seen by this step or leaves its eventfd readable.
         Returns the number of sections answered (0 after a quiet timeout).
         """
+        self._check_usable()
+        if self._reloaded is not None:
+            raise ServiceError("a reload has not passed its gate: no half-wave is served")
         for ring in self.rings:
             ring._drain(ring.req_fd)
         pending = self._gather()
@@ -580,15 +670,16 @@ class InferenceService:
     def _replay(self, role: str, bucket: int, batch: list[_Pending]) -> None:
         queries = [q for item in batch for q in item.queries]
         _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
-        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
-        for query in queries:
-            reservoir.offer(query)
         self.replays_served += 1
         at = 0
         for item in batch:
             n = len(item.queries)
             self.rings[item.ring].complete(item.section, probabilities[at : at + n])
             at += n
+        # after the answers are out: sampling the rows never delays a worker
+        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
+        for query in queries:
+            reservoir.offer(query)
 
     # -- workers ------------------------------------------------------------------------------
 

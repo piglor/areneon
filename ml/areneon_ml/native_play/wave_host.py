@@ -679,8 +679,9 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
     """R-inv and the fingerprint, from the result cache when its exact key is there.
 
     With ``--rinv-cache`` and a pool identity and probe, the key covers every input of the
-    measurement (``startup_cache.rinv_key``). A hit is taken only when the probe re-run on this
-    process's device gives the digests the entry stored: it then neither encodes the pool nor
+    measurement (``startup_cache.rinv_key``). A hit is taken only when the self-referential probe
+    (``startup_cache.gate_probe``, on the ``probe_of`` queries) passes on this process's device
+    now, whatever the weights are: it then neither encodes the pool nor
     measures. Anything else (no entry, a refused directory, a probe that differs) runs R-inv in
     full and stores the passed result. A failed R-inv raises and stores nothing. Every outcome is
     reported to ``evidence`` (and appended to the cache directory's events file), never put into
@@ -699,7 +700,6 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
             base=base,
             runtime=cache.runtime_inputs(inference.device),
             game=game,
-            networks=nets,
             fillers=setup.fillers(nets, game),
             pool_identity=ports.pool_identity(args, nets, game),
             checks=args.rinv_checks,
@@ -711,14 +711,12 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
     if store is not None and ports.probe_of is not None:
         probe = ports.probe_of(args, nets, game)
         event["outcome"] = "miss"
-        event["reason"] = "no usable entry" if found is None else "probe differs"
+        event["reason"] = "no usable entry" if found is None else "probe failed"
         if found is not None:
-            got = cache.probe_digests(inference, probe, args.seed)
-            event["probe"] = {
-                "queries": len(probe),
-                "matched": sum(1 for k, v in (got or {}).items() if found.probe.get(k) == v),
-            }
-            if got is not None and got == found.probe:
+            plan = cache.gate_plan(inference, {}, probe, sorted(nets))
+            got = cache.gate_probe(inference, plan, args.seed)
+            event["probe"] = {"queries": len(probe), "passed": got is not None}
+            if got is not None:
                 hit = found
                 event["outcome"], event["reason"] = "hit", "probe matched"
     with tempfile.TemporaryDirectory() as scratch:
