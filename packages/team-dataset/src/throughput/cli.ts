@@ -24,7 +24,7 @@ import { UsageError } from "./errors.ts";
 import { checkStart, GIB_KIB, type Mode, ownLineage, thresholdsFor } from "./guard.ts";
 import { ConditionsNotMet, type Deps, defaultRunOptions, type RunOptions, runArm } from "./runner.ts";
 import { readLoopPlay } from "./loop-play.ts";
-import { mcArm } from "./mc-arm.ts";
+import { mcArm, WORKERS_PLACEHOLDER } from "./mc-arm.ts";
 import { nativeLoopArm, prepareStanding } from "./native-loop-arm.ts";
 import { renderPhaseSplit } from "./phase-split.ts";
 import { computeRatios, renderRatios } from "./ratios.ts";
@@ -61,7 +61,7 @@ const FLAGS = {
   "policy-id": { type: "string" }, "encoder-version": { type: "string" }, "ids-python": { type: "string" }, "node-heap-mb": { type: "string" },
   nice: { type: "string" }, node: { type: "string" }, "play-script": { type: "string" },
   // the native loop arm
-  "backend-ledger": { type: "string" }, "native-threads": { type: "string" }, "native-writers": { type: "string" },
+  "backend-ledger": { type: "string" }, "native-threads": { type: "string" }, "native-workers": { type: "string" }, "native-writers": { type: "string" },
   // the M-C arm (the native wave): the baseline is the Showdown arm at --game-processes (4 and 6 by default); --native-threads is the sweep, 1 to 8 by default
   "no-baseline": { type: "boolean" },
   // the M-B arm (native probe routing)
@@ -173,7 +173,7 @@ function showdownSetup(values: Values, runId: string, repeats: number, repoRoot:
 }
 
 /**
- * `--arm mc` (M-C): the native wave command (the positionals after `--`, with `{threads}`, `{report}` and `{run}` (the run's id, for a per-run work directory) in its arguments) at each native thread count of
+ * `--arm mc` (M-C): the native wave command (the positionals after `--`, with `{threads}`, `{workers}`, `{report}` and `{run}` (the run's id, for a per-run work directory) in its arguments) at each native thread count of
  * the sweep, interleaved with the Showdown baseline at 4 and 6 game processes (`--no-baseline` leaves the baseline out). Round r runs the baseline then the
  * sweep, round r + 1 the sweep then the baseline, so a drift of the machine does not favour one side.
  */
@@ -182,6 +182,9 @@ function mcSetup(values: Values, positionals: readonly string[], runId: string, 
   if (command === undefined) throw new UsageError("the native wave command follows --");
   const threads = (values["native-threads"] ?? "1,2,3,4,5,6,7,8").split(",").map((text) => integer("native-threads", text.trim(), 1, 1, 256));
   if (new Set(threads).size !== threads.length) throw new UsageError("--native-threads names a thread count twice");
+  // The Rust game workers of every native run (0: the in-process wave host); the command takes them as `{workers}` and the record carries them.
+  const workers = integer("native-workers", values["native-workers"], 0, 0, 999);
+  if (workers === 0 && args.some((arg) => arg.includes(WORKERS_PLACEHOLDER))) throw new UsageError("the wave command uses {workers}: give --native-workers (the run has no native workers)");
   const baseline = values["no-baseline"] !== true;
   const shared = baseline ? loopCommon(values, repoRoot, makeIds) : undefined;
   const processes = baseline ? processCounts(values, "4,6") : [];
@@ -198,7 +201,7 @@ function mcSetup(values: Values, positionals: readonly string[], runId: string, 
     });
     const waves = threads.map((count) => {
       const id = `${runId}-t${count}-r${round}`;
-      return { id, arm: mcArm({ command, args, cwd: repoRoot, threads: count, reportPath: join(reports, `${id}.json`), runId: id, poolId: pool.poolId, poolHash: pool.poolHash, gpu: values.gpu === true }) };
+      return { id, arm: mcArm({ command, args, cwd: repoRoot, threads: count, workers, reportPath: join(reports, `${id}.json`), runId: id, poolId: pool.poolId, poolHash: pool.poolHash, gpu: values.gpu === true }) };
     });
     runs.push(...(round % 2 === 1 ? [...sd, ...waves] : [...waves, ...sd]));
   }

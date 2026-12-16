@@ -42,6 +42,16 @@ describe("the committed window plan", () => {
     expect(planHashOf({ ...PLAN, audit_mode: "sampled:25" })).not.toBe(hash);
     expect(planHashOf({ ...PLAN, repeats: 4 })).not.toBe(hash);
   });
+  it("carries the native workers (0: the in-process host), a whole number from 0 to 999, in the plan and its hash", () => {
+    const edit = (value: unknown): string => JSON.stringify({ ...JSON.parse(PLAN_TEXT) as Record<string, unknown>, native_workers: value });
+    expect(PLAN.native_workers).toBe(0);
+    expect(readWindowPlan(edit(12)).native_workers).toBe(12);
+    expect(readWindowPlan(edit(999)).native_workers).toBe(999);
+    for (const bad of [-1, 1000, 1.5, "4", null]) expect(() => readWindowPlan(edit(bad)), String(bad)).toThrow(/native_workers/);
+    expect(() => readWindowPlan(JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(PLAN_TEXT) as object).filter(([key]) => key !== "native_workers"))))).toThrow(/exactly its fields/);
+    expect(planHashOf({ ...PLAN, native_workers: 12 })).not.toBe(planHashOf(PLAN));
+    expect(planHashOf({ ...PLAN, native_workers: 12 })).not.toBe(planHashOf({ ...PLAN, native_workers: 13 }));
+  });
   it("maps an audit mode to the stride the records carry", () => {
     expect([auditStrideOf("full"), auditStrideOf("sampled:13")]).toEqual([0, 13]);
   });
@@ -76,11 +86,12 @@ const LEDGER_TEXT = lines();
 const FORM_TEXT = form();
 const SEAT = { backend_commit: "a".repeat(40), verify: { code: 0, detail: "decisions 200000 (floor 200000), differences 0, admitted true" } };
 const CONFIG = { generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
+const WORKER_FACTS: Facts["wave_workers"] = { worker_ready: true, build: { fork_commit: NINJASK, worker: "bin/areneon-wave-worker" }, service_command: ["py", "-m", "areneon_ml.native_play.service", "--worker-bin", "/w"], service_worker_is_ours: true };
 const facts = (over: Partial<Facts> = {}): Facts => ({
   git: { branch: "main", clean: true, head: "f".repeat(40), subjects: PLAN.slices.map((s) => `feat: slice ${s.id} (#${s.pr})`), showdown_gitlink: PIN, ninjask_gitlink: NINJASK, seat_backend_is_ancestor: true },
   pinned: { showdown: PIN, ninjask: NINJASK },
   module_build: { fork_commit: NINJASK, fork_clean: true }, wave_extension: true,
-  battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat: SEAT,
+  wave_workers: WORKER_FACTS, battle_form: FORM_TEXT, battle_ledger: LEDGER_TEXT, probe_ledger: PROBE, seat: SEAT,
   guard: { code: 0, detail: "idle: every condition holds" }, l1_pid: 4242, l1_alive: false, game_processes: 0, mem_available_kib: 20 * 1024 * 1024, other_runs: [],
   run_config: CONFIG, audit_mode: PLAN.audit_mode, ...over,
 });
@@ -90,7 +101,36 @@ describe("checkPreconditions", () => {
   it("passes a coherent window, every check once, in the runbook's order", () => {
     const checks = checkPreconditions(PLAN, facts());
     expect(checks.filter((c) => !c.ok)).toEqual([]);
-    expect(checks.map((c) => c.name)).toEqual(["branch", "clean tree", "slices", "pins", "module build", "wave extension", "battle ledger", "probe ledger", "damage-aware admission", "idle guard", "l1 stopped", "game processes", "free RAM", "no other work", "run config", "audit mode"]);
+    expect(checks.map((c) => c.name)).toEqual(["branch", "clean tree", "slices", "pins", "module build", "wave extension", "wave workers", "wave service", "battle ledger", "probe ledger", "damage-aware admission", "idle guard", "l1 stopped", "game processes", "free RAM", "no other work", "run config", "audit mode"]);
+  });
+  it("needs no worker and no service for a plan on the in-process host, and says so", () => {
+    const checks = checkPreconditions(PLAN, facts({ wave_workers: { worker_ready: false, build: null, service_command: null, service_worker_is_ours: false } }));
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+    expect(checks.filter((c) => c.name.startsWith("wave "))).toEqual(expect.arrayContaining([expect.objectContaining({ name: "wave workers", detail: expect.stringContaining("in-process") })]));
+  });
+  describe("with native workers in the plan", () => {
+    const WITH = { ...PLAN, native_workers: 8 };
+    const w = (over: Partial<Facts["wave_workers"]>): Facts => facts({ wave_workers: { ...WORKER_FACTS, ...over } });
+    const bad = (over: Partial<Facts["wave_workers"]>, extra: Partial<Facts> = {}): { name: string; detail: string }[] => checkPreconditions(WITH, { ...w(over), ...extra }).filter((c) => !c.ok);
+    it("passes a worker of the module's artifact and a service command that runs the service with that worker", () => {
+      const checks = checkPreconditions(WITH, w({}));
+      expect(checks.filter((c) => !c.ok)).toEqual([]);
+      expect(checks.find((c) => c.name === "wave workers")?.detail).toContain("8 per run");
+    });
+    it("refuses a missing or unbuilt worker, a build record without it, and a worker of another fork commit than the module's and the pin", () => {
+      expect(bad({ worker_ready: false }).map((c) => c.name)).toEqual(["wave workers"]);
+      expect(bad({ worker_ready: false })[0]?.detail).toContain("fetch-native-module.sh");
+      expect(bad({ build: null }).map((c) => c.name)).toEqual(["wave workers"]);
+      expect(bad({ build: { fork_commit: NINJASK, worker: "bin/other" } }).map((c) => c.name)).toEqual(["wave workers"]);
+      expect(bad({ build: { fork_commit: "9".repeat(40), worker: "bin/areneon-wave-worker" } })[0]?.detail).toContain("99999999");
+      expect(bad({}, { module_build: null }).map((c) => c.name)).toEqual(["module build", "wave workers"]);
+    });
+    it("refuses an unset or unusable service command, another program, and a worker it does not name", () => {
+      expect(bad({ service_command: null }).map((c) => c.name)).toEqual(["wave service"]);
+      expect(bad({ service_command: [] }).map((c) => c.name)).toEqual(["wave service"]);
+      expect(bad({ service_command: ["py", "-m", "areneon_ml.native_play.wave_host"] })[0]?.detail).toContain("areneon_ml.native_play.service");
+      expect(bad({ service_worker_is_ours: false })[0]?.detail).toContain("--worker-bin");
+    });
   });
   it("refuses a checkout off main, dirty, or without a slice", () => {
     expect(failed({ git: { ...facts().git, branch: "feature" } })).toEqual(["branch"]);
@@ -184,7 +224,7 @@ describe("checkPreconditions", () => {
 
 const SAMPLE = JSON.parse(readFileSync(new URL("fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json", root), "utf8")) as ThroughputRecord;
 const SHADOW_PARAMS = ["seat_shadow_differences", "seat_shadow_missing_reports", "seat_shadow_reference_errors", "shadow_count_mismatches", "shadow_differences", "shadow_reference_errors", "shadow_unsampled"] as const;
-interface RunOver { valid?: boolean; mode?: "idle" | "non-idle"; games?: number; decisions?: number; commit?: string; gpuRate?: number | null; voidReasons?: string[]; arm?: string; pool?: string; shadow?: Partial<Record<(typeof SHADOW_PARAMS)[number], number>>; noShadow?: boolean; stride?: number; checked?: number; eligible?: number; auditMs?: number; noAudit?: boolean }
+interface RunOver { workers?: number; valid?: boolean; mode?: "idle" | "non-idle"; games?: number; decisions?: number; commit?: string; gpuRate?: number | null; voidReasons?: string[]; arm?: string; pool?: string; shadow?: Partial<Record<(typeof SHADOW_PARAMS)[number], number>>; noShadow?: boolean; stride?: number; checked?: number; eligible?: number; auditMs?: number; noAudit?: boolean }
 const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: number, over: RunOver = {}): ThroughputRecord => ({
   ...SAMPLE,
   run_id: `${arm}-${point}-r${n}`,
@@ -194,7 +234,7 @@ const run = (arm: "showdown" | "native-wave", point: number, rate: number, n: nu
   conditions: { ...SAMPLE.conditions, mode: over.mode ?? "idle" },
   report: {
     ...SAMPLE.report,
-    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? Math.ceil((over.eligible ?? over.decisions ?? 79_000) / 13) }, { name: "audit_eligible", value: over.eligible ?? over.decisions ?? 79_000 }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 13 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
+    arm: { ...SAMPLE.report.arm, id: over.arm ?? arm, parameters: [...(arm === "showdown" || over.noAudit ? [] : [{ name: "audit_checked", value: over.checked ?? Math.ceil((over.eligible ?? over.decisions ?? 79_000) / 13) }, { name: "audit_eligible", value: over.eligible ?? over.decisions ?? 79_000 }, ...(over.auditMs === undefined ? [] : [{ name: "audit_ms", value: over.auditMs }]), { name: "audit_stride", value: over.stride ?? 13 }]), { name: arm === "showdown" ? "game_processes" : "native_threads", value: point }, ...(over.workers === undefined ? [] : [{ name: "native_workers", value: over.workers }]), ...(arm === "showdown" || over.noShadow ? [] : SHADOW_PARAMS.map((name) => ({ name, value: over.shadow?.[name] ?? 0 })))] },
     plan: { ...SAMPLE.report.plan, pool_hash: over.pool ?? SAMPLE.report.plan.pool_hash },
     counts: { ...SAMPLE.report.counts, games: over.games ?? 2048, decisions: over.decisions ?? 79_000 },
   },
@@ -220,6 +260,24 @@ describe("evaluateWindow", () => {
     expect(text).toContain("19.998x");
     expect(text).not.toContain("target met");
     expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("(target met)");
+  });
+  it("records the plan's worker count in the verdict and the journal text", () => {
+    expect(evaluateWindow(PLAN, window(() => 500_000))).toMatchObject({ status: "go", native_workers: 0 });
+    expect(renderVerdict(evaluateWindow(PLAN, window(() => 500_000)), PLAN)).toContain("Native workers per run: 0 (the in-process wave host).");
+    const plan = { ...PLAN, native_workers: 12 };
+    const records = [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 400_000 + n, n, { workers: 12 })))];
+    const verdict = evaluateWindow(plan, records);
+    expect(verdict).toMatchObject({ status: "go", native_workers: 12 });
+    expect(renderVerdict(verdict, plan)).toContain("Native workers per run: 12 (the inference service and 12 Rust game workers");
+    const voided = evaluateWindow(plan, records.map((r, i) => (i === 6 ? run("native-wave", 1, 400_000 + 1, 1, { workers: 8 }) : r)));
+    expect(voided.status).toBe("void");
+    expect(voided.reasons).toEqual([expect.stringContaining("played with 8 native workers, but the window plan's native_workers is 12")]);
+  });
+  it("voids a native run with no worker count against a plan with workers, and one with workers against a plan without", () => {
+    const plan = { ...PLAN, native_workers: 4 };
+    expect(evaluateWindow(plan, window(() => 500_000)).reasons[0]).toContain("played with 0 native workers, but the window plan's native_workers is 4");
+    const withWorkers = [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 400_000 + n, n, { workers: 4 })))];
+    expect(evaluateWindow(PLAN, withWorkers).status).toBe("void");
   });
   it("is exactly a go at the floor and a no-go one below it", () => {
     const at = evaluateWindow(PLAN, [...window(() => 0).filter((r) => r.report.arm.id === "showdown"), ...PLAN.native_threads.flatMap((t) => [1, 2, 3].map((n) => run("native-wave", t, 200_020, n)))]);
