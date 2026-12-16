@@ -24,6 +24,7 @@
 /scripts/licences-selftest.sh   @arceushui
 /scripts/ci_*                   @arceushui
 /scripts/ci_vitest_weights.json @arceushui
+/scripts/ci_pytest_weights.json @arceushui
 /tests/scripts/                 @arceushui
 /package.json                   @arceushui
 /pnpm-lock.yaml                 @arceushui

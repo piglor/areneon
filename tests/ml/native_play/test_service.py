@@ -25,7 +25,7 @@ from areneon_ml.checkpoint.files import CheckpointFileError, checkpoint_bytes, w
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
 from areneon_ml.native_play import fingerprint as fp
-from areneon_ml.native_play import rinv, setup, startup_cache, wave_host
+from areneon_ml.native_play import ring_layout, rinv, setup, startup_cache, wave_host
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
 from areneon_ml.native_play.host import RinvFailed
@@ -387,6 +387,10 @@ def test_encoder_configurations_must_agree() -> None:
 
 
 # -- spawning -----------------------------------------------------------------------------------
+
+
+def test_the_ring_params_carry_the_arena_row_capacity_not_the_token_rows(service: Any) -> None:
+    assert service.params.max_rows == ring_layout.MAX_ROWS
 
 
 def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
