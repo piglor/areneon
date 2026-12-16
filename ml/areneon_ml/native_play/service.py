@@ -31,7 +31,7 @@ import select
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,7 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
+from areneon_ml.native_play import setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
 from areneon_ml.native_play.host import NO_REPORT, NativeDriver
@@ -72,6 +73,22 @@ class _Pending:
 
 def _same_config(a: Mapping[str, PolicyNetwork], b: Mapping[str, PolicyNetwork]) -> bool:
     return set(a) == set(b) and all(a[r].config.as_dict() == b[r].config.as_dict() for r in a)
+
+
+def _same_tables(a: PolicyNetwork, b: PolicyNetwork) -> bool:
+    """Whether two networks carry equal game-derived tables (the buffers a checkpoint does not
+    hold): networks built from different game data must not be served by one capture."""
+    have, want = dict(a.named_buffers()), dict(b.named_buffers())
+    kept = set(a.state_dict())
+    tables = {n for n in have if n not in kept} | {n for n in want if n not in kept}
+    return all(
+        n in have
+        and n in want
+        and have[n].dtype == want[n].dtype
+        and have[n].shape == want[n].shape
+        and torch.equal(have[n].cpu(), want[n].cpu())
+        for n in tables
+    )
 
 
 class InferenceService:
@@ -153,6 +170,7 @@ class InferenceService:
             raise
         self.sources = [ring.query_source(self.layout) for ring in self.rings]
         self.replays_served = 0
+        self._failed = False
 
     # -- environment --------------------------------------------------------------------------
 
@@ -268,16 +286,29 @@ class InferenceService:
         """Replace the weights by copying into the captured parameter storage (no re-capture).
 
         Only the values may change: the networks' configurations (hence the graph configuration
-        hash) must equal the served ones, and every tensor must have the captured storage's key,
-        dtype and shape (and live on the CPU or the served device), else this refuses before
-        touching anything. It also refuses while any half-wave is pending: the graphs read the
-        parameters in place.
+        hash) must equal the served ones, they must be built from the same game tables, and every
+        tensor must have the captured storage's key, dtype and shape (and live on the CPU or the
+        served device), else this refuses before touching anything. It also refuses while any
+        half-wave is pending: the graphs read the parameters in place. The copy is all or
+        nothing: on any failure the previous weights are restored, and if that cannot be done
+        the service is marked failed and refuses to serve or reload.
         """
+        self._reload(networks, None)
+
+    def _check_usable(self) -> None:
+        if self._failed:
+            raise ServiceError("the service failed: its weights could not be restored")
+
+    def _stage(
+        self, networks: Mapping[str, PolicyNetwork]
+    ) -> list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]]:
+        """Check a reload against the captured storage; nothing is touched."""
+        self._check_usable()
         if not _same_config(self.networks, networks):
             raise ServiceError("a reload cannot change a network's configuration")
         if any(ring.poll() for ring in self.rings):
             raise ServiceError("a reload needs every half-wave answered first")
-        staged: list[tuple[PolicyNetwork, dict[str, torch.Tensor]]] = []
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]] = []
         for role, fresh in networks.items():
             served = self.inference._networks[role]
             have, want = served.state_dict(), fresh.state_dict()
@@ -289,12 +320,82 @@ class InferenceService:
                     raise ServiceError("a reload tensor's dtype or shape is not the captured one")
                 if source.device.type not in ("cpu", target.device.type):
                     raise ServiceError("a reload tensor is not on the CPU or the served device")
-            staged.append((served, want))
-        for served, want in staged:
-            before = {n: t.data_ptr() for n, t in served.state_dict().items()}
-            served.load_state_dict(want)  # in place: copy_ into each tensor
-            if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
-                raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
+            if not _same_tables(served, fresh):
+                raise ServiceError("a reload's networks are built from other game tables")
+            staged.append((role, served, want))
+        return staged
+
+    def _reload(
+        self, networks: Mapping[str, PolicyNetwork], expected: Mapping[str, str] | None
+    ) -> None:
+        self._check_usable()
+        staged = self._stage(networks)
+        previous = {role: cache.weights_digest(served) for role, served, _ in staged}
+        snapshot = {
+            role: {n: t.detach().clone() for n, t in served.state_dict().items()}
+            for role, served, _ in staged
+        }
+        try:
+            with self._on_graph_stream():
+                for _, served, want in staged:
+                    before = {n: t.data_ptr() for n, t in served.state_dict().items()}
+                    served.load_state_dict(want)  # in place: copy_ into each tensor
+                    if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
+                        raise ServiceError(
+                            "a reload moved a parameter's storage"
+                        )  # pragma: no cover
+            if expected is not None:
+                now = {role: cache.weights_digest(served) for role, served, _ in staged}
+                if now != {role: expected[role] for role in now}:
+                    raise ServiceError("the served weights' digest is not the checkpoint's")
+        except BaseException:
+            self._restore(staged, snapshot, previous)
+            raise
+
+    def _restore(
+        self,
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]],
+        snapshot: Mapping[str, Mapping[str, torch.Tensor]],
+        previous: Mapping[str, str],
+    ) -> None:
+        """Put the snapshot back and check it; a service that cannot be restored is failed."""
+        try:
+            with self._on_graph_stream():
+                for role, served, _ in staged:
+                    served.load_state_dict(dict(snapshot[role]))
+            if {role: cache.weights_digest(served) for role, served, _ in staged} != dict(previous):
+                raise ServiceError("the restored weights are not the previous ones")
+        except BaseException:
+            self._failed = True
+            raise
+
+    @contextlib.contextmanager
+    def _on_graph_stream(self) -> Iterator[None]:
+        """Run the body on the stream the graphs replay on and finish it before leaving."""
+        stream = self.inference.stream
+        if stream is None:
+            yield
+            return
+        stream.wait_stream(torch.cuda.current_stream(stream.device))  # pragma: no cover (CUDA)
+        try:  # pragma: no cover (CUDA)
+            with torch.cuda.stream(stream):
+                yield
+        finally:  # pragma: no cover (CUDA)
+            stream.synchronize()
+
+    def reload_ids(self, run_dir: Path, preview: str, battle: str) -> dict[str, str]:
+        """Serve the checkpoints ``preview`` and ``battle`` of ``run_dir``; return the digest of
+        the weights now served, per role.
+
+        The pair is loaded through the id-checked checkpoint path first, so a missing, malformed,
+        mismatched or wrong-role id raises before anything is changed. After the copy, the served
+        weights' digest must equal the loaded checkpoint's, else this raises and the previous
+        weights are restored.
+        """
+        fresh = setup.load_pair(run_dir, preview, battle, self.game)
+        expected = {role: cache.weights_digest(net) for role, net in fresh.items()}
+        self._reload(fresh, expected)
+        return {role: cache.weights_digest(self.inference._networks[role]) for role in fresh}
 
     # -- serving ------------------------------------------------------------------------------
 
@@ -305,6 +406,7 @@ class InferenceService:
         request published at any moment is seen by this step or leaves its eventfd readable.
         Returns the number of sections answered (0 after a quiet timeout).
         """
+        self._check_usable()
         for ring in self.rings:
             ring._drain(ring.req_fd)
         pending = self._gather()
