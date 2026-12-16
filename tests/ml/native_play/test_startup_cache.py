@@ -51,6 +51,102 @@ def key(**changes: Any) -> str:
     return sc.rinv_key(**args)
 
 
+def cross(**changes: Any) -> str:
+    args: dict[str, Any] = {
+        "base": fp.fingerprint("b" * 64, fp.r_inv_entry(False, 0, "0" * 64)),
+        "runtime": sc.runtime_inputs(CPU),
+        "game": game(),
+        "networks": networks(),
+        "fillers": setup.fillers(networks(), game()),
+        "pool_identity": "pool",
+        "buckets": make_buckets((16, 32), 4),
+        "checks": 200,
+        "seed": 1,
+    }
+    args.update(changes)
+    return sc.cross_key(**args)
+
+
+def test_the_cross_key_is_stable_and_never_an_rinv_key() -> None:
+    assert cross() == cross()
+    assert cross(checks=20) != key(checks=20)
+
+
+def test_the_cross_key_covers_each_input() -> None:
+    changed = {
+        cross(checks=201),
+        cross(seed=2),
+        cross(pool_identity="other"),
+        cross(buckets=make_buckets((16, 32), 8)),
+        cross(buckets=make_buckets((16, 64), 4)),
+        cross(networks=other()),
+        cross(base=fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))),
+    }
+    assert cross() not in changed
+    assert len(changed) == 7
+
+
+def other() -> dict[str, Any]:
+    nets = {role: copy.deepcopy(net) for role, net in networks().items()}
+    with torch.no_grad():
+        next(iter(nets["battle"].parameters())).add_(1.0)
+    return nets
+
+
+def test_a_cross_pass_is_found_only_under_its_key(tmp_path: Path) -> None:
+    cache = make_cache(tmp_path)
+    assert not cache.lookup_cross(cross())
+    cache.store_cross(cross(), 200)
+    assert cache.lookup_cross(cross())
+    assert not cache.lookup_cross(cross(seed=2))
+    assert not cache.lookup_cross(key())  # an R-inv key is another file
+    assert (cache.directory / f"cross-{cross()}.json").stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not json",
+        "[]",
+        '{"format": "cross-cache/1"}',
+        '{"format": "x", "key": "K", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/1", "key": "other", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/1", "key": "K", "checks": 200, "passed": false}',
+        '{"format": "cross-cache/1", "key": "K", "checks": 0, "passed": true}',
+        '{"format": "cross-cache/1", "key": "K", "checks": true, "passed": true}',
+    ],
+)
+def test_a_damaged_or_failed_cross_entry_is_a_miss(tmp_path: Path, body: str) -> None:
+    cache = make_cache(tmp_path)
+    (cache.directory / f"cross-{cross()}.json").write_text(
+        body.replace("K", cross()), encoding="utf-8"
+    )
+    assert not cache.lookup_cross(cross())
+
+
+def test_a_cross_store_refuses_no_checks_and_untrusted_directories(tmp_path: Path) -> None:
+    cache = make_cache(tmp_path)
+    with pytest.raises(ValueError, match="at least one"):
+        cache.store_cross(cross(), 0)
+    cache.directory.chmod(0o777)
+    cache.store_cross(cross(), 200)
+    assert not list(cache.directory.glob("cross-*"))
+    assert not cache.lookup_cross(cross())
+
+
+def test_a_cross_write_that_fails_is_noted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    notes: list[str] = []
+    cache = make_cache(tmp_path, notes)
+
+    def broken(*_: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", broken)
+    cache.store_cross(cross(), 200)
+    assert list(cache.directory.iterdir()) == []
+    assert notes == ["the cross-worker cache entry cannot be written: not stored"]
+
+
 def test_the_key_is_stable_for_the_same_inputs() -> None:
     assert key() == key()
 

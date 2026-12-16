@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -63,10 +63,19 @@ const commandList = (name: string, what: string): string[] => {
  * arguments (the networks, the format export, `--worker-bin`), and the host starts that service with `workers` Rust game workers per attempt. The two hosts answer the same request with the same records.
  * The run config's `max_turns` reaches the host in each wave request.
  */
-export function defaultWaveHost(workers?: number): WaveHost {
+export function defaultWaveHost(workers?: number, env: NodeJS.ProcessEnv = process.env): WaveHost {
   const list = commandList(workers === undefined ? "ARENEON_WAVE_HOST_COMMAND" : "ARENEON_WAVE_SERVICE_COMMAND", workers === undefined ? "wave host program" : "inference service program");
-  return workers === undefined ? processWaveHost({ command: list[0] as string, args: list.slice(1) }) : ringWaveHost({ command: list[0] as string, args: list.slice(1), workers });
+  return workers === undefined ? processWaveHost({ command: list[0] as string, args: list.slice(1) }) : ringWaveHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers });
 }
+
+/** Where the inference services of a machine keep their passed start-up checks when nothing says otherwise. */
+export const DEFAULT_RINV_CACHE = join(ROOT, ".tmp", "rinv-cache");
+
+/**
+ * The cache flag the service is started with. The service's own command wins when it names `--rinv-cache`, then `ARENEON_RINV_CACHE` (an empty value turns the cache off);
+ * with neither, the cache is `DEFAULT_RINV_CACHE`. A cached result is adopted only under its exact key, so sharing the directory between runs is safe.
+ */
+export const rinvCacheArguments = (command: readonly string[], env: NodeJS.ProcessEnv): string[] => (command.includes("--rinv-cache") || env.ARENEON_RINV_CACHE !== undefined ? [] : ["--rinv-cache", DEFAULT_RINV_CACHE]);
 
 
 /** The seats the audit checks: the run's own policy seats (an Episode's `behaviour_policy_id` is the run's policy id or its routed one), the decisions it trains on. */
@@ -132,7 +141,8 @@ export function probeStatsLine(route: NativeProbeRoute, rows: RowsShadowTotals =
  * (`native-probe-route.ts`: admitted queries to the native probe, everything else and every abstention to the pinned probe, so the rows are
  * the pinned-only rows), logs the share it answered (`log`, default stderr) and closes the backend, on success and on failure.
  */
-export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => WaveHost; audit?: () => DigestPort; probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => async (context) => {
+export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => WaveHost; audit?: () => DigestPort; probe_batch?: NonNullable<GenerationOptions["probe_batch"]>; probe_backend?: (engine: Engine, config: TrainingRunConfig) => NativeProbeBackend; log?: (line: string) => void } = {}): NativeGenerationRunner => {
+  const run = async (context: NativeGenerationContext): ReturnType<NativeGenerationRunner> => {
   if (context.native_wave !== undefined) {
     const refused = nativeWaveRefusals({ config: context.config });
     if (refused.length > 0) throw new NativeRunError(refused.join("; "));
@@ -162,7 +172,29 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
       native.close();
     }
   }
+  };
+  // A host started before the pool was read is ended with the run, whether or not the run used it.
+  return Object.assign(async (context: NativeGenerationContext): ReturnType<NativeGenerationRunner> => {
+    try {
+      return await run(context);
+    } finally {
+      await context.early?.cancel();
+    }
+  }, { start: (wave: NonNullable<NativeGenerationContext["native_wave"]>): NativeEarlyStart | undefined => startEarly(wave, ports.wave_host) });
 };
+
+/** The service host of the default wiring, started while the caller reads the team pool; the injected hosts of the tests and the in-process host start when their play does. */
+function startEarly(wave: NonNullable<NativeGenerationContext["native_wave"]>, injected: unknown): NativeEarlyStart | undefined {
+  if (injected !== undefined || wave.workers === undefined) return undefined;
+  let host: WaveHost;
+  try {
+    host = defaultWaveHost(wave.workers);
+  } catch {
+    return undefined; // the run builds its host again and fails with the same words, in its own order
+  }
+  host.warm?.();
+  return { handle: host, cancel: () => host.close() };
+}
 
 /** The wave block of a generation's native summary (outside every hash): the thread budget, the G-c/G-d counters and what the host reported (`host_stats`, `stages` in ns). */
 export const waveSummary = (budget: ThreadBudget, counters: WaveCounters) => ({ routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot(), ...counters.hostReport() });
@@ -199,7 +231,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost(wave?.workers) : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? (context.early?.handle as WaveHost | undefined) ?? defaultWaveHost(wave?.workers) : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined
