@@ -7,6 +7,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use areneon_loop::damage_seat::{
@@ -702,7 +703,14 @@ impl Setup {
             ));
         }
         if let Some(dir) = &self.priors_dir {
-            let sink = PriorsSink::create(Path::new(dir), &format!("host-{}", std::process::id()))
+            // One file per host: the process and the host's number in it (a process may build several hosts).
+            static HOSTS: AtomicU32 = AtomicU32::new(0);
+            let name = format!(
+                "host-{}-{}",
+                std::process::id(),
+                HOSTS.fetch_add(1, Ordering::Relaxed)
+            );
+            let sink = PriorsSink::create(Path::new(dir), &name)
                 .map_err(|e| SetupError::Priors(e.0.to_owned()))?;
             observer = Arc::new(Priored::new(observer, sink));
         }
@@ -1032,21 +1040,35 @@ mod tests {
             .err()
             .expect("a setup error");
         assert!(matches!(dex, SetupError::Dex(_)));
-        let file = dir.join(format!("attempt-1/host-{}.jsonl", std::process::id()));
+        let files = || -> Vec<std::path::PathBuf> {
+            let mut found: Vec<_> = std::fs::read_dir(dir.join("attempt-1"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            found.sort();
+            found
+        };
+        let first = files();
+        assert_eq!(first.len(), 1);
+        assert!(
+            first[0]
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&format!("host-{}-", std::process::id()))
+        );
         assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
+            std::fs::read_to_string(&first[0]).unwrap(),
             "{\"format\":\"native-priors/1\"}\n"
         );
-        // A second host of one process in the same directory never shares the file; a path that is a file states the rule.
-        let twice = put(&dir.join("attempt-1"))
+        // A second host of one process in the same directory has a file of its own; a path that is a file states the rule.
+        let again = put(&dir.join("attempt-1"))
             .build()
             .err()
             .expect("a setup error");
-        assert_eq!(
-            twice.to_string(),
-            "the played-priors file cannot be made: the file cannot be created"
-        );
-        let blocked = put(&file.join("inside"))
+        assert!(matches!(again, SetupError::Dex(_)));
+        assert_eq!(files().len(), 2);
+        let blocked = put(&first[0].join("inside"))
             .build()
             .err()
             .expect("a setup error");

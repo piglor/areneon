@@ -129,8 +129,10 @@ fn a_host_with_a_priors_directory_leaves_its_played_priors_and_changes_no_record
         play(&inputs, 3, "closed"),
         "the sidecar changes no byte"
     );
-    let text =
-        std::fs::read_to_string(dir.join(format!("host-{}.jsonl", std::process::id()))).unwrap();
+    let mut files = std::fs::read_dir(&dir).unwrap();
+    let file = files.next().expect("the host's file").unwrap().path();
+    assert!(files.next().is_none(), "one file for the one host");
+    let text = std::fs::read_to_string(file).unwrap();
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
     let decisions = stats_pairs(host.stats())
