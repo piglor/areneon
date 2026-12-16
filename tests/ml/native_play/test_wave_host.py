@@ -340,9 +340,11 @@ class FakeNative(types.ModuleType):
 
     class Host:
         built: ClassVar[list[tuple[Any, ...]]] = []
+        keywords: ClassVar[list[dict[str, Any]]] = []
 
-        def __init__(self, *args: Any) -> None:
+        def __init__(self, *args: Any, **keywords: Any) -> None:
             FakeNative.Host.built.append(args)
+            FakeNative.Host.keywords.append(keywords)
 
         def buffer(self, half: int) -> tuple[int, int]:
             return 0, 0
@@ -354,6 +356,7 @@ def test_the_native_port_builds_the_host_from_the_request(
     native = FakeNative("areneon_loop_py")
     monkeypatch.setitem(sys.modules, "areneon_loop_py", native)
     FakeNative.Host.built.clear()
+    FakeNative.Host.keywords.clear()
     document = request(3)
     document["sampling"] = {
         "mode": "sample",
@@ -409,6 +412,11 @@ def test_the_native_port_builds_the_host_from_the_request(
     assert json.loads(enc[1])["max_picks"] == context.max_picks
     assert json.loads(enc[2]) == [[{"species": "A"}], [{"species": "A"}]]
     assert enc[3] == 2 * 2 * 32
+    # the host is told where to leave its played priors, beside the environment file
+    (keywords,) = FakeNative.Host.keywords
+    assert keywords == {"priors_dir": str(Path("rescore-priors") / "1")}
+    elsewhere = wh.parse_request(json.dumps(request(3, Path("/out/inference-env.json"))))
+    assert wh.priors_dir(elsewhere) == Path("/out/rescore-priors/1")
 
 
 def test_the_arguments_choose_the_networks(tmp_path: Path) -> None:

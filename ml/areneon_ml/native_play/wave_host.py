@@ -331,6 +331,14 @@ def split_stats(stats: Mapping[str, int], policy_ns: int) -> tuple[dict[str, int
     return counters, {k: stages[k] for k in STAGE_KEYS}
 
 
+def priors_dir(request: WaveRequest) -> Path:
+    """The attempt's ``rescore-priors/<attempt>/`` directory beside ``inference-env.json``.
+
+    The TypeScript reader (``priorsDir``) looks in the same place.
+    """
+    return Path(request.inference_env_path).parent / "rescore-priors" / str(request.attempt)
+
+
 def native_port(request: WaveRequest, context: PortContext) -> tuple[HostPort, QuerySource]:
     """The real ``areneon_loop_py.Host`` over the request's plan, as a port and a query source."""
     native = importlib.import_module("areneon_loop_py")
@@ -343,7 +351,10 @@ def native_port(request: WaveRequest, context: PortContext) -> tuple[HostPort, Q
         json.dumps([team.sets for team in request.teams]),
         HALVES * context.slots * widest,
     )
-    extra: dict[str, str] = {}
+    extra: dict[str, str] = {
+        # the host leaves the probabilities its policy played with, for the re-score
+        "priors_dir": str(priors_dir(request)),
+    }
     if context.damage_aware is not None:
         # the pool's teams as sets are the request's; a seat reads its own team's by index
         config = json.loads(context.damage_aware)

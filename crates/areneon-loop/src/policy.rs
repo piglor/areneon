@@ -13,6 +13,7 @@ use crate::damage_seat::SeatMaker;
 use crate::encode::RowEncoder;
 use crate::engine::{Candidate, Request, Role, Slot};
 use crate::policy_id::Bucket;
+use crate::priors::PriorsSink;
 use crate::sampler::Player;
 
 /// The default buckets of ADR-032 section 2 and erratum A1 (E4, #1602): candidate counts 16, 32, 64, 128 and
@@ -144,6 +145,11 @@ pub trait Observer: Send + Sync {
     /// The maker of the native `damage-aware@v3` seat (ADR-032 L4b, #1588) when this run seats it. `None` (the default) means no
     /// plan entry may: a plan that seats it fails closed at its start (`damage_seat::check_plan`).
     fn damage_aware(&self) -> Option<&dyn SeatMaker> {
+        None
+    }
+
+    /// The file of played priors this run leaves for its re-score (`crate::priors`) when it keeps one. `None` (the default) leaves none.
+    fn priors(&self) -> Option<&PriorsSink> {
         None
     }
 }

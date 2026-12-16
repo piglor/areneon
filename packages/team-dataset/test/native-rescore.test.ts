@@ -1,6 +1,6 @@
 // The divergence tripwire of the native wave path: the sample's size and determinism, and an attempt scored again at batch 1 on the real
 // native-generation code (the pinned Showdown stands in for the native engine): a clean run records the counts, a different action voids the attempt.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import { loadRescoreBound, NativeRescoreError, type RescoreInput, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker, temperedPpm } from "../src/native-rescore.ts";
+import { loadRescoreBound, NativeRescoreError, RESCORE_PURPOSE, type RescoreInput, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker, temperedPpm } from "../src/native-rescore.ts";
 import { NativePriorsError, priorsDir, priorsKey, readPriors, writePriors } from "../src/native-rescore-priors.ts";
 
 const engine = loadEngine();
@@ -156,6 +156,20 @@ describe("the reviewed bound", () => {
 });
 
 describe("the played-priors sidecar", () => {
+  it("is read from the file the Rust wave host writes, byte for byte (the fixture its writer test is held to)", () => {
+    const sample = join(dir, "rust-written");
+    mkdirSync(sample, { recursive: true });
+    copyFileSync(root("fixtures/native-loop/rescore-priors-sample.jsonl"), join(sample, "host-1.jsonl"));
+    expect(readPriors(sample)).toEqual(new Map([[priorsKey(3, "p2", 5), [600_000, 400_000]], [priorsKey(0, "p1", 1), [1_000_000]]]));
+  });
+
+  it("keys a decision as the Rust host does (the vectors its key test is held to)", () => {
+    const vectors = JSON.parse(readFileSync(root("fixtures/native-loop/rescore-key-vectors.json"), "utf8")) as { purpose: string; vectors: { seed: string; game: number; player: "p1" | "p2"; request_seq: number; head: string }[] };
+    expect(vectors.purpose).toBe(RESCORE_PURPOSE);
+    expect(vectors.vectors.length).toBeGreaterThanOrEqual(12);
+    for (const v of vectors.vectors) expect(rescoreKey(v).toString(16).padStart(16, "0")).toBe(v.head);
+  });
+
   const entries = [{ game: 3, player: "p2" as const, request_seq: 5, prior_ppm: [600_000, 400_000] }, { game: 0, player: "p1" as const, request_seq: 1, prior_ppm: [1_000_000] }];
 
   it("reads back what was written, from several processes' files, and writes the same bytes for the same decisions", () => {
@@ -233,6 +247,19 @@ describe("a generation scored again at batch 1", () => {
     expect((error as NativeRescoreError).message).toMatch(/has no played priors/);
     const short = await playNativeGeneration(input(join(dir, "short"), { ...withPlayed((decisions) => new Map(decisions.map(({ key, query }) => [key, priorOf(query).slice(1)])), batch1(logOf())), max_attempts: 1 })).catch((e: unknown) => e as Error);
     expect((short as Error).message).toMatch(/has no played priors/);
+  }, 300_000);
+
+  it("does not read priors an earlier run of the attempt left: the attempt's directory is removed before its play", async () => {
+    const out = join(dir, "stale-priors");
+    const stale = priorsDir(out, 1);
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, "old.jsonl"), "not a priors file\n");
+    const failure = await playNativeGeneration(input(out, { rescore: { worker: batch1(logOf()) }, max_attempts: 1 })).catch((e: unknown) => e as Error);
+    let error: unknown = failure;
+    while (error instanceof Error && !(error instanceof NativeRescoreError)) error = error.cause;
+    // Not a NativePriorsError from the stale file: the host left none, so the sampled decision has none.
+    expect((error as NativeRescoreError).message).toMatch(/has no played priors/);
+    expect(existsSync(join(stale, "old.jsonl"))).toBe(false);
   }, 300_000);
 
   it("carries the run's play temperature and truncation in the sampling of each query, as the play's seat does", async () => {

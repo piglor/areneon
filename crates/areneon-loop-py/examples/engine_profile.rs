@@ -168,6 +168,7 @@ struct Inputs {
 
 fn play(inputs: &Inputs, label: &str, record: &str, rows: bool) {
     let setup = Setup {
+        priors_dir: None,
         dex_path: inputs.dex.clone(),
         teams: inputs.teams.clone(),
         plan: plan(inputs.games, inputs.teams.len()),

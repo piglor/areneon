@@ -52,6 +52,7 @@ fn random_plan(games: u32, pool: usize, seed_base: u32) -> Vec<PlanRow> {
 
 fn setup(inputs: &common::Inputs, games: u32, record: &str) -> Setup {
     Setup {
+        priors_dir: None,
         dex_path: inputs.dex_path.clone(),
         teams: inputs.teams.clone(),
         plan: plan(games, inputs.teams.len()),
@@ -106,6 +107,55 @@ fn a_branded_plan_is_played_to_validated_records_deterministically() {
         );
     }
     assert_eq!(first, play(&inputs, 6, "closed"), "same plan, same bytes");
+}
+
+#[test]
+fn a_host_with_a_priors_directory_leaves_its_played_priors_and_changes_no_record() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("areneon-host-priors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut host = Setup {
+        priors_dir: Some(dir.to_string_lossy().into_owned()),
+        ..setup(&inputs, 3, "closed")
+    }
+    .build()
+    .unwrap();
+    let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+    let with: Vec<String> = records.iter().map(|r| r.to_json().jcs()).collect();
+    assert_eq!(
+        with,
+        play(&inputs, 3, "closed"),
+        "the sidecar changes no byte"
+    );
+    let text =
+        std::fs::read_to_string(dir.join(format!("host-{}.jsonl", std::process::id()))).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
+    let decisions = stats_pairs(host.stats())
+        .iter()
+        .find(|(n, _)| *n == "policy_decisions")
+        .map(|(_, v)| *v)
+        .unwrap();
+    let written: Vec<serde_json::Value> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(decisions > 0);
+    // Under the keeper's floor every decision is written, with one probability per candidate summing to one.
+    assert!(if decisions <= 512 {
+        written.len() as u64 == decisions
+    } else {
+        written.len() >= 512
+    });
+    for line in &written {
+        let ppm: u64 = line["prior_ppm"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_u64().unwrap())
+            .sum();
+        assert!(ppm.abs_diff(1_000_000) <= line["prior_ppm"].as_array().unwrap().len() as u64);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

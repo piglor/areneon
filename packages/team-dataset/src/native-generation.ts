@@ -211,6 +211,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           checked = result.audit.checked;
         },
       };
+      // The attempt's played priors are the ones this play leaves: a directory an earlier run of the attempt left is not read.
+      rmSync(priorsDir(out, attempt), { recursive: true, force: true });
       let result: GenerationResult;
       try {
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });

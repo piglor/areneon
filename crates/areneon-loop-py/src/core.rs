@@ -5,6 +5,7 @@
 //! opponent's team or a hidden verdict: the host's own rules (`areneon_loop::host`) carry over unchanged.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use areneon_loop::observed::SeatTables;
 use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, Observer};
 use areneon_loop::policy_id::Bucket;
+use areneon_loop::priors::{Priored, PriorsSink};
 use areneon_loop::sampler::Player;
 use areneon_loop::shadow::ShadowPolicy;
 use areneon_loop::wave::{Config, RecordMode, SamplingMode, Stats};
@@ -129,6 +131,8 @@ pub enum SetupError {
     DamageAware(DamageAwareError),
     /// The damage-aware configuration is not what the seat is built from. Carries the rule, never a path.
     DamageAwareConfig(String),
+    /// The played-priors file cannot be made. Carries the rule, never a path.
+    Priors(String),
     /// The host refused the configuration.
     Host(HostError),
 }
@@ -159,6 +163,7 @@ impl fmt::Display for SetupError {
             Self::DamageAwareConfig(why) => {
                 write!(f, "the damage-aware seat's configuration: {why}")
             }
+            Self::Priors(why) => write!(f, "the played-priors file cannot be made: {why}"),
             Self::Host(e) => e.fmt(f),
         }
     }
@@ -251,6 +256,10 @@ pub struct Setup {
     /// `None` encodes no rows (the null observation); `Some` builds a [`RowEncoder`], which needs a `closed` or
     /// `open` record.
     pub encoder: Option<EncoderSetup>,
+    /// The attempt's `rescore-priors/<attempt>/` directory: the host then leaves the probabilities its policy played with, for a
+    /// deterministic sample of its policy decisions, in a file of its own there (`areneon_loop::priors`, format `native-priors/1`).
+    /// `None` leaves no sidecar.
+    pub priors_dir: Option<String>,
 }
 
 /// The record mode of a word.
@@ -692,6 +701,11 @@ impl Setup {
                 damage_maker(text, regime, self.teams.len())?,
             ));
         }
+        if let Some(dir) = &self.priors_dir {
+            let sink = PriorsSink::create(Path::new(dir), &format!("host-{}", std::process::id()))
+                .map_err(|e| SetupError::Priors(e.0.to_owned()))?;
+            observer = Arc::new(Priored::new(observer, sink));
+        }
         let text = std::fs::read_to_string(&self.dex_path)
             .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
         let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
@@ -918,6 +932,7 @@ mod tests {
 
     fn setup() -> Setup {
         Setup {
+            priors_dir: None,
             dex_path: "no/such/export.json".to_owned(),
             teams: vec!["t".to_owned()],
             plan: vec![row([0, 0], [0, 0])],
@@ -1003,6 +1018,46 @@ mod tests {
     }
 
     #[test]
+    fn a_priors_directory_gets_the_hosts_own_file_before_anything_else_is_read() {
+        let dir =
+            std::env::temp_dir().join(format!("areneon-loop-py-priors-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |at: &std::path::Path| Setup {
+            priors_dir: Some(at.to_string_lossy().into_owned()),
+            ..setup()
+        };
+        // The export is missing, so the build fails after the sidecar was made: the file holds its header and nothing else.
+        let dex = put(&dir.join("attempt-1"))
+            .build()
+            .err()
+            .expect("a setup error");
+        assert!(matches!(dex, SetupError::Dex(_)));
+        let file = dir.join(format!("attempt-1/host-{}.jsonl", std::process::id()));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{\"format\":\"native-priors/1\"}\n"
+        );
+        // A second host of one process in the same directory never shares the file; a path that is a file states the rule.
+        let twice = put(&dir.join("attempt-1"))
+            .build()
+            .err()
+            .expect("a setup error");
+        assert_eq!(
+            twice.to_string(),
+            "the played-priors file cannot be made: the file cannot be created"
+        );
+        let blocked = put(&file.join("inside"))
+            .build()
+            .err()
+            .expect("a setup error");
+        assert_eq!(
+            blocked,
+            SetupError::Priors("the directory cannot be made".to_owned())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn every_setup_error_has_a_message() {
         let all = [
             SetupError::Dex("x".into()),
@@ -1017,6 +1072,7 @@ mod tests {
             SetupError::Threads,
             SetupError::Buckets,
             SetupError::Encoder("x".into()),
+            SetupError::Priors("x".into()),
             SetupError::from(HostError::Unbranded),
         ];
         for e in &all {
