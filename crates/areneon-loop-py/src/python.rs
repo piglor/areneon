@@ -35,6 +35,10 @@ fn refused(error: &SetupError) -> PyErr {
 ///
 /// `damage_aware` is the native `damage-aware@v3` seat's configuration (JSON text, `core::damage_maker`): the plan may then seat
 /// it (seat kind 3). It fails closed without the seat's admission record: a `ValueError` naming the admission.
+///
+/// `priors_dir` is the attempt's `rescore-priors/<attempt>/` directory: the host then leaves the probabilities its policy played with
+/// for a deterministic sample of its policy decisions in a file of its own there (`native-priors/1`, read by the re-score). Without
+/// it no sidecar is written.
 #[pyclass(name = "Host", module = "areneon_loop_py", unsendable)]
 struct PyHost {
     host: Host<PortEngine>,
@@ -43,7 +47,7 @@ struct PyHost {
 #[pymethods]
 impl PyHost {
     #[new]
-    #[pyo3(signature = (dex_path, teams, plan, slots, threads, max_turns, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None, damage_aware=None))]
+    #[pyo3(signature = (dex_path, teams, plan, slots, threads, max_turns, policy_id, record="null", argmax=true, truncation_min_ppm=None, buckets=None, encoder=None, damage_aware=None, priors_dir=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         dex_path: String,
@@ -59,6 +63,7 @@ impl PyHost {
         buckets: Option<Vec<(u32, u32)>>,
         encoder: Option<(String, String, String, usize)>,
         damage_aware: Option<&str>,
+        priors_dir: Option<String>,
     ) -> PyResult<Self> {
         let host = Setup {
             dex_path,
@@ -73,6 +78,7 @@ impl PyHost {
             truncation_min_ppm,
             buckets,
             encoder: encoder.map(encoder_setup),
+            priors_dir,
         }
         .build_with(damage_aware)
         .map_err(|e| refused(&e))?;

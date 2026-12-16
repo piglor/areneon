@@ -25,6 +25,7 @@ pub mod observed;
 pub mod plan;
 pub mod policy;
 pub mod policy_id;
+pub mod priors;
 pub mod record;
 pub mod replay;
 pub mod sampler;

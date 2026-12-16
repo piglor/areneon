@@ -95,7 +95,7 @@ export { ALLOWED_DIFFERING_FIELDS, approvedFeatureSetRebind, FEATURE_SET_REBIND_
 export { DAMAGE_AWARE_V2_POLICY_ID, DAMAGE_AWARE_V3_POLICY_ID, DAMAGE_AWARE_V4_POLICY_ID, DAMAGE_AWARE_V5_POLICY_ID, DAMAGE_AWARE_V6_POLICY_ID, DAMAGE_AWARE_V7_POLICY_ID, type DamageAwareSetup, damageAwareSetup, damageAwareSetupV2, type ComputedFeatureSetup, computedFeatureSetup, type FeatureSetup, featureSetup, GenerationError, LABEL_CONFIG_NAME, labelSetup, type RunSheetSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, type PoolShape, type PrivateComponent, poolShape, planGeneration, type TrainingPool as GenerationTeamPool, playGeneration } from "./league-generation.ts";
 export { readTrainingRunConfig, runConfigHash, type TrainingRunConfig, TrainingRunConfigError } from "./training-run-config.ts";
 export { type CloneRunConfig, CloneRunConfigError, cloneRunConfigHash, readCloneRunConfig } from "./clone-run-config.ts";
-export { EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSource, readEpisode } from "./episode-io.ts";
+export { decisionObservations, EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSource, readEpisode, readEpisodeObserved } from "./episode-io.ts";
 export {
   NativeRecordError,
   nativeEpisodeSource,
@@ -868,7 +868,7 @@ export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cos
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
-export { compareSidecarRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
+export { compareSidecarRows, readFeatureRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
 export { batchRunnerOf, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
 export { loadRandomCorpus, RANDOM_DIR, RANDOM_MAX_TURNS, type RandomBattleFile, UNAVAILABLE_DIR } from "./random-corpus.ts";
 export { loadOutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";

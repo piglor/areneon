@@ -1,0 +1,89 @@
+{
+ "purpose": "native-rescore/1",
+ "vectors": [
+  {
+   "seed": "sodium,00000000000000000000000000000001",
+   "game": 0,
+   "player": "p1",
+   "request_seq": 1,
+   "head": "1c01b0cd458a8e46"
+  },
+  {
+   "seed": "sodium,00000000000000000000000000000001",
+   "game": 0,
+   "player": "p2",
+   "request_seq": 1,
+   "head": "d467b8eca55c30b2"
+  },
+  {
+   "seed": "sodium,00000000000000000000000000000001",
+   "game": 7,
+   "player": "p1",
+   "request_seq": 2,
+   "head": "cb7b178668c1b955"
+  },
+  {
+   "seed": "sodium,00000000000000000000000000000001",
+   "game": 4294967295,
+   "player": "p2",
+   "request_seq": 4294967295,
+   "head": "1f8db0645f14105e"
+  },
+  {
+   "seed": "sodium,ffffffffffffffffffffffffffffffff",
+   "game": 0,
+   "player": "p1",
+   "request_seq": 1,
+   "head": "013f911736bf0a29"
+  },
+  {
+   "seed": "sodium,ffffffffffffffffffffffffffffffff",
+   "game": 0,
+   "player": "p2",
+   "request_seq": 1,
+   "head": "a6e2605ee533c79b"
+  },
+  {
+   "seed": "sodium,ffffffffffffffffffffffffffffffff",
+   "game": 7,
+   "player": "p1",
+   "request_seq": 2,
+   "head": "9e206122cc59064e"
+  },
+  {
+   "seed": "sodium,ffffffffffffffffffffffffffffffff",
+   "game": 4294967295,
+   "player": "p2",
+   "request_seq": 4294967295,
+   "head": "6eef9edeb5c4a8fb"
+  },
+  {
+   "seed": "sodium,0123456789abcdef0123456789abcdef",
+   "game": 0,
+   "player": "p1",
+   "request_seq": 1,
+   "head": "4cdd1ad3e5717af4"
+  },
+  {
+   "seed": "sodium,0123456789abcdef0123456789abcdef",
+   "game": 0,
+   "player": "p2",
+   "request_seq": 1,
+   "head": "1b9fbd7fb7a95f34"
+  },
+  {
+   "seed": "sodium,0123456789abcdef0123456789abcdef",
+   "game": 7,
+   "player": "p1",
+   "request_seq": 2,
+   "head": "c091407ecc514225"
+  },
+  {
+   "seed": "sodium,0123456789abcdef0123456789abcdef",
+   "game": 4294967295,
+   "player": "p2",
+   "request_seq": 4294967295,
+   "head": "17a2d0365f7d32a9"
+  }
+ ]
+}

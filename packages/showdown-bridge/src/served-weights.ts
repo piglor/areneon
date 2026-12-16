@@ -40,7 +40,7 @@ function checkCheckpoint(runDir: string, id: string): void {
   try {
     bytes = readFileSync(join(runDir, "checkpoints", `${id}.safetensors`));
   } catch (error) {
-    throw new GenerationError(`checkpoint ${id} cannot be read from the run directory: ${(error as NodeJS.ErrnoException).code ?? "error"}`);
+    throw new GenerationError(`checkpoint ${id} cannot be read from the run directory: ${String((error as NodeJS.ErrnoException).code)}`);
   }
   if (createHash("sha256").update(bytes).digest("hex") !== id) throw new GenerationError(`checkpoint ${id}: its bytes hash to another id`);
 }

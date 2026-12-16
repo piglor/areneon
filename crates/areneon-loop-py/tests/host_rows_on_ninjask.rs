@@ -65,6 +65,7 @@ fn plan(games: u32, pool: usize) -> Vec<PlanRow> {
 
 fn setup(inputs: &common::Inputs, games: u32, config: &str) -> Setup {
     Setup {
+        priors_dir: None,
         dex_path: inputs.dex_path.clone(),
         teams: inputs.teams.clone(),
         plan: plan(games, inputs.teams.len()),

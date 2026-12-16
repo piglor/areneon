@@ -567,6 +567,7 @@ fn play_on(
             team_sets: Value::Array(team_sets).to_string(),
             candidate_budget: HALVES * slots * widest,
         }),
+        priors_dir: Some(request.priors_dir()),
     };
     let damage_text = damage.map(|v| v.to_string());
     let mut host = setup

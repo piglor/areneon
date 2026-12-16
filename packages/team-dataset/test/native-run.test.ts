@@ -283,7 +283,9 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
 describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
-  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave });
+  /** A batch-1 worker that is never started by the stand-in host, which plays no game. */
+  const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")), evaluate: () => Promise.reject(new Error("no decision to score")) });
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];
   const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
@@ -294,6 +296,14 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const made: unknown[] = [];
     const refused = { ...withBackend, sheet_regimes: {} } as never;
     await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/sheet_regimes is refused for native-wave runs/);
+    expect(made).toEqual([]);
+  });
+
+  it("refuses a wave generation that has no batch-1 worker for its re-score, before any host is started", async () => {
+    stub();
+    const made: unknown[] = [];
+    const { batch1: _none, ...bare } = wave(withBackend, "x");
+    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => (made.push(1), fakeHost()) })(bare as never)).rejects.toThrow(/batch-1 worker/);
     expect(made).toEqual([]);
   });
 
@@ -384,6 +394,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(summary.wave.routed_processes).toBe(2);
     expect(summary.wave.threads).toMatchObject({ rust: 24 - 2 - 2 - 3, routed_cores: 3 });
     expect(host.closed).toBe(1);
+  });
+
+  it("hands the wave generation the batch-1 worker for its re-score, and starts it only when a policy decision was played", async () => {
+    stub();
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-rescore-"));
+    dirs.push(out);
+    const made: number[] = [];
+    const batch1 = () => (made.push(1), idleBatch1());
+    const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })({ ...wave(withBackend, out, { routed: 2 }), batch1 } as never);
+    expect(ran.examples).toBeGreaterThan(0);
+    expect((ran.summary as { rescore: unknown }).rescore).toBeNull();
+    expect(made).toEqual([]);
   });
 
   it("plays on the host that was started early and ends it, and ends it too when the run is refused", async () => {
