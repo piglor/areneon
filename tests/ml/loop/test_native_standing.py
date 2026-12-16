@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
-from areneon_ml.loop import native_standing
+from areneon_ml.loop import layout, native_standing
+from areneon_ml.loop.native_run import HISTORY
 from areneon_ml.loop.routed_id import routed_policy_id_of
 
 from tests.ml.loop.test_backend_ledger import LEARNED, PIN, SAMPLES, config, ledger, write
@@ -113,3 +114,36 @@ def test_the_routed_id_is_the_one_the_throughput_harness_computes() -> None:
     assert routed_policy_id_of("policy:" + "1" * 64) == (
         "policy:c48f51e5a15f69624aa9cf529d6072112f8aec5ba34cd7a8a078e175047bc9c7"
     )
+
+
+def test_window_generations_after_the_committed_ones_get_the_fresh_play_standing(
+    tmp_path: Path,
+) -> None:
+    # The throughput window numbers its generations after the run's last committed one
+    # and builds one standing per request, as a fresh play of that generation does.
+    args = files(tmp_path)
+    run = tmp_path / "run"
+    for generation in (1, 2, 3):
+        layout.generation_dir(run, generation).mkdir(parents=True)
+    layout.write_json(
+        layout.generation_dir(run, 2) / HISTORY, {"generation": 2, "entities": [{"entity": "e"}]}
+    )
+    first = 3 + 1
+    states = []
+    for generation in range(first, first + 7):
+        assert native_standing.main([*args, "--generation", str(generation), "--threads", "2"]) == 0
+        states.append(json.loads((tmp_path / "state.json").read_text()))
+    for generation, state in zip(range(first, first + 7), states, strict=True):
+        history_max = max((entry["generation"] for entry in state["committed"]), default=0)
+        events_max = max((event["generation"] for event in state["events"]), default=0)
+        committed = max(history_max, events_max - 1, state["last_committed"])
+        # the attempt machine's rule: a generation is played only after the last committed one
+        assert generation > committed
+        assert state["last_committed"] == 3
+        assert state["committed"] == [{"generation": 2, "entities": [{"entity": "e"}]}]
+        assert state == states[0]
+    # a standing for generation 1 (the shared one once used) does not see the run's history
+    assert native_standing.main([*args, "--generation", "1"]) == 0
+    stale = json.loads((tmp_path / "state.json").read_text())
+    assert stale["last_committed"] == 0
+    assert stale["committed"] == []

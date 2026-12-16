@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cmdlineOf, parseCpuStat, parseCpuinfo, parseLoadavg, parseMeminfo, parseStat, Proc, ProcfsError, TICKS_PER_SECOND, ticksToMs } from "../../src/throughput/procfs.ts";
+import { cmdlineOf, parseCpuStat, parseCpuinfo, parseLoadavg, parseMeminfo, parseStat, Proc, ProcfsError, TICKS_PER_SECOND, ticksToMs, treeCpuMs, stableTreeCpuMs, sessionPids } from "../../src/throughput/procfs.ts";
 
 /** A /proc/<pid>/stat line: fields 1..52, the comm in parentheses (it may hold spaces and parentheses). */
 const statLine = (pid: number, comm: string, f: { state?: string; ppid?: number; pgrp?: number; session?: number; utime?: number; stime?: number; cutime?: number; cstime?: number; threads?: number; starttime?: number; rss?: number }): string => {
@@ -146,5 +146,75 @@ describe("Proc over a fake /proc", () => {
     expect(self?.comm.length).toBeGreaterThan(0);
     expect(proc.cmdline(process.pid)?.length).toBeGreaterThan(0);
     expect(proc.meminfo().availableKib).toBeGreaterThan(0);
+  });
+});
+
+describe("treeCpuMs", () => {
+  const tree = (rows: { pid: number; ppid: number; own: number; reaped: number }[], hidden: number[] = []) => ({
+    pids: () => [...rows.map((r) => r.pid), ...hidden],
+    stat: (pid: number) => {
+      const r = rows.find((row) => row.pid === pid);
+      return r === undefined ? null : parseStat(statLine(pid, "p", { ppid: r.ppid, utime: r.own, stime: 0, cutime: r.reaped, cstime: 0 }));
+    },
+  });
+  it("sums utime, stime, cutime and cstime over the root and its descendants only, in ms", () => {
+    const source = tree([{ pid: 10, ppid: 1, own: 5, reaped: 1 }, { pid: 11, ppid: 10, own: 3, reaped: 0 }, { pid: 12, ppid: 11, own: 2, reaped: 4 }, { pid: 20, ppid: 1, own: 99, reaped: 0 }], [30]);
+    expect(treeCpuMs(source, 10)).toBe((5 + 1 + 3 + 2 + 4) * 10);
+  });
+  it("is null when the root is gone", () => {
+    expect(treeCpuMs(tree([{ pid: 20, ppid: 1, own: 1, reaped: 0 }]), 10)).toBeNull();
+  });
+});
+
+describe("the tree of a session leader", () => {
+  const row = (pid: number, ppid: number, session: number, own: number, reaped = 0, state = "S") => parseStat(statLine(pid, "p", { ppid, session, utime: own, cutime: reaped, state }));
+  const source = (rows: ReturnType<typeof row>[]) => ({ pids: () => rows.map((r) => r.pid), stat: (pid: number) => rows.find((r) => r.pid === pid) ?? null });
+  it("counts a descendant that was reparented away from the tree (its parent exited) because it is still of the session, and nothing of another session", () => {
+    const rows = [row(10, 1, 10, 5), row(11, 10, 10, 3), row(12, 1, 10, 7), row(13, 1, 99, 100)];
+    expect(treeCpuMs(source(rows), 10)).toBe((5 + 3 + 7) * 10);
+    expect(sessionPids(source(rows), 10)).toEqual([10, 11, 12]);
+  });
+  it("walks by parent only when the root is not the leader of its session, so it never takes the whole session of the caller", () => {
+    const rows = [row(10, 1, 5, 5), row(11, 10, 5, 3), row(12, 1, 5, 7)];
+    expect(treeCpuMs(source(rows), 10)).toBe((5 + 3) * 10);
+  });
+  it("leaves a zombie out of the session's live members", () => {
+    expect(sessionPids(source([row(10, 1, 10, 1), row(11, 10, 10, 1, 0, "Z")]), 10)).toEqual([10]);
+  });
+});
+
+describe("stableTreeCpuMs", () => {
+  const row = (pid: number, ppid: number, own: number, reaped = 0) => parseStat(statLine(pid, "p", { ppid, session: 10, utime: own, cutime: reaped }));
+  /** A world that changes with every stat read: `world(t)` is the table after t reads. */
+  const clocked = (world: (t: number) => ReturnType<typeof row>[], order?: number[]) => {
+    let t = 0;
+    return {
+      pids: () => order ?? world(t).map((r) => r.pid),
+      stat: (pid: number) => world(t++).find((r) => r.pid === pid) ?? null,
+    };
+  };
+  it("does not count a child twice when it exits and is reaped between the read of the child and the read of its parent", () => {
+    // pids are read child first: the child is alive at its read, then reaped, and the parent's cutime then holds its 40 ticks
+    const world = (t: number) => (t < 1 ? [row(10, 1, 10), row(11, 10, 40)] : [row(10, 1, 10, 40)]);
+    const naive = treeCpuMs(clocked(world, [11, 10]), 10);
+    expect(naive).toBe((10 + 40 + 40) * 10); // the double count the snapshot must not take
+    expect(stableTreeCpuMs(clocked(world, [11, 10]), 10)).toBe((10 + 40) * 10);
+  });
+  it("retries over a change of the set between passes and settles on the next agreement", () => {
+    const world = (t: number) => (t < 3 ? [row(10, 1, 10), row(11, 10, 5)] : [row(10, 1, 10, 5)]);
+    expect(stableTreeCpuMs(clocked(world), 10)).toBe(15 * 10);
+  });
+  it("needs the third read to agree too: two agreeing reads followed by a change are not accepted", () => {
+    // three stats per pass of two pids: reads 1 and 2 (t 0..3) agree, the third pass (t 4..) sees the child reaped into the parent
+    const world = (t: number) => (t < 4 ? [row(10, 1, 10), row(11, 10, 5)] : [row(10, 1, 10, 9)]);
+    expect(stableTreeCpuMs(clocked(world), 10)).toBe((10 + 9) * 10);
+  });
+  it("refuses, with a rule, a tree that never holds still, and is null when the root is gone", () => {
+    let spawned = 100;
+    const churn = { pids: () => [10, spawned], stat: (pid: number) => (pid === 10 ? row(10, 1, 1) : row(pid, 10, 1)) };
+    const moving = { pids: () => { spawned += 1; return [10, spawned]; }, stat: churn.stat };
+    expect(() => stableTreeCpuMs(moving, 10, 3)).toThrow(ProcfsError);
+    expect(() => stableTreeCpuMs(moving, 10, 3)).toThrow(/did not hold still/);
+    expect(stableTreeCpuMs({ pids: () => [], stat: () => null }, 10)).toBeNull();
   });
 });
