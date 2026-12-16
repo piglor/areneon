@@ -43,11 +43,8 @@ const need = (name: string): string => {
   return value;
 };
 
-/** The turn after which the wave host's engine port stops a game as a tie (`MAX_TURNS` of `areneon-loop-ninjask`): the shadow replays under the config's `max_turns`, so the two must be the same number until the request carries it. */
-export const WAVE_HOST_MAX_TURNS = 100;
-
-/** The wave host process of the composition root: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments. `max_turns` is the run config's: the host cannot play another limit. */
-export function defaultWaveHost(max_turns: number): WaveHost {
+/** The wave host process of the composition root: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments. The run config's `max_turns` reaches the host in each wave request. */
+export function defaultWaveHost(): WaveHost {
   const text = process.env.ARENEON_WAVE_HOST_COMMAND;
   if (text === undefined || text === "") throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND names the wave host program and is not set");
   let list: unknown;
@@ -57,7 +54,6 @@ export function defaultWaveHost(max_turns: number): WaveHost {
     list = null;
   }
   if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND is a JSON list of strings: the program, then its arguments");
-  if (max_turns !== WAVE_HOST_MAX_TURNS) throw new NativeRunError(`the wave host's engine stops a game at turn ${WAVE_HOST_MAX_TURNS}: generation.max_turns is ${WAVE_HOST_MAX_TURNS} for native-wave runs`);
   return processWaveHost({ command: list[0] as string, args: list.slice(1) as string[] });
 }
 
@@ -191,7 +187,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost(config.generation.max_turns) : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined

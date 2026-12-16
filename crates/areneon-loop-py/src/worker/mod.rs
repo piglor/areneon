@@ -495,6 +495,7 @@ pub fn play(
         plan: plan_rows(request)?,
         slots,
         threads: request.threads,
+        max_turns: request.max_turns,
         policy_id: request.policy_id.clone(),
         record: args.regime.clone(),
         argmax: request.sampling.argmax,
