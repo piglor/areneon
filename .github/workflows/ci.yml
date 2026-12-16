@@ -694,6 +694,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$cov" -C "$HOME/.cargo/bin"
       - name: make rust-lint (rustfmt, clippy)
         run: make rust-lint
+      - name: build the instrumented tests while the reference is still being made
+        # Only compiles (the profile make rust-cover uses); the wall time is the longer of this and the reference, not their sum.
+        run: cargo llvm-cov --locked --workspace --no-run
       - name: wait for the TypeScript reference
         run: |
           set -euo pipefail
