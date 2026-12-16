@@ -1524,3 +1524,20 @@ def test_a_per_worker_fallback_keeps_the_file_so_a_rerun_can_write_it(gated: Gat
     rewritten = gated.environment()
     wave_host.write_environment(str(gated.dir / fp.FINGERPRINT_FILE), gated.start)
     wave_host.write_environment(str(gated.dir / fp.FINGERPRINT_FILE), rewritten)
+
+
+def test_the_public_reload_is_gated_like_a_reload_by_id(gated: Gated) -> None:
+    gated.service.set_ready()
+    worker = attach(gated.service)
+    index, queries = bucket_queries("battle", 2)
+    gated.service.reload(other_networks(31))
+    assert gated.service.reloads == 1
+    worker.submit(0, "battle", index, queries)
+    with pytest.raises(ServiceError, match="gate"):
+        gated.service.serve_step(timeout=0.1)
+    report = gated.service.reload_gate(1)
+    assert report["gate"] == "full"
+    assert set(report["checkpoints"]) == {"preview", "battle"}
+    assert gated.service.serve_step(timeout=1) == 1
+    gated.service.reload(other_networks(32))
+    assert gated.service.reload_gate(2)["gate"] == "probe"

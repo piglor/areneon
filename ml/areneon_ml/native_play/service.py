@@ -110,10 +110,10 @@ class _Started:
 
 @dataclass(frozen=True)
 class _Reloaded:
-    """The reload the next gate checks: its number, checkpoint ids and weights' digests."""
+    """The reload the next gate checks: its number, what it served and the weights' digests."""
 
     number: int
-    ids: tuple[str, str]
+    checkpoints: dict[str, str]  # role -> checkpoint id (or weights digest for a plain reload)
     digests: dict[str, str]
 
 
@@ -238,7 +238,9 @@ class InferenceService:
         self._previous: dict[tuple[str, int], cache.Reservoir] = {}
         self._started: _Started | None = None
         self._reloaded: _Reloaded | None = None  # a reload that has not been gated yet
-        self._pairs_checked: set[tuple[str, str]] = set()  # pairs whose cross-worker check ran
+        self._pairs_checked: set[tuple[tuple[str, str], ...]] = (
+            set()
+        )  # pairs whose cross-worker check ran
         self._full_gate_done = False
         self._chain = ""  # the report hash the next gate chains onto
         self._rinv_queries = 0  # the query count of the last full R-inv
@@ -365,7 +367,8 @@ class InferenceService:
         served device), else this refuses before touching anything. It also refuses while any
         half-wave is pending: the graphs read the parameters in place. The copy is all or
         nothing: on any failure the previous weights are restored, and if that cannot be done
-        the service is marked failed and refuses to serve or reload.
+        the service is marked failed and refuses to serve or reload. A reload that took effect
+        leaves the service ungated: ``serve_step`` refuses until ``reload_gate`` has passed.
         """
         self._reload(networks, None)
 
@@ -402,8 +405,14 @@ class InferenceService:
         return staged
 
     def _reload(
-        self, networks: Mapping[str, PolicyNetwork], expected: Mapping[str, str] | None
-    ) -> None:
+        self,
+        networks: Mapping[str, PolicyNetwork],
+        expected: Mapping[str, str] | None,
+        names: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
+        """The copy of ``reload``; on success it marks the reload ungated (``reload_gate`` clears
+        it) and returns the digest of the weights served, per role. ``names`` are what the gate
+        reports as served (checkpoint ids), by default the weights' digests."""
         self._check_usable()
         staged = self._stage(networks)
         previous = {role: cache.weights_digest(served) for role, served, _ in staged}
@@ -427,6 +436,10 @@ class InferenceService:
         except BaseException:
             self._restore(staged, snapshot, previous)
             raise
+        served_now = {role: cache.weights_digest(served) for role, served, _ in staged}
+        self.reloads += 1  # after the digest check: a refused reload is not a reload
+        self._reloaded = _Reloaded(self.reloads, dict(names or served_now), dict(served_now))
+        return served_now
 
     def _restore(
         self,
@@ -470,11 +483,7 @@ class InferenceService:
         """
         fresh = setup.load_pair(run_dir, preview, battle, self.game)
         expected = {role: cache.weights_digest(net) for role, net in fresh.items()}
-        self._reload(fresh, expected)
-        served = {role: cache.weights_digest(self.inference._networks[role]) for role in fresh}
-        self.reloads += 1  # after the digest check: a refused reload is not a reload
-        self._reloaded = _Reloaded(self.reloads, (preview, battle), dict(served))
-        return served
+        return self._reload(fresh, expected, {"preview": preview, "battle": battle})
 
     def reload_gate(
         self, generation: int, evidence: Callable[[dict[str, Any]], None] | None = None
@@ -514,7 +523,7 @@ class InferenceService:
         report: dict[str, Any] = {
             "generation": generation,
             "gate": "full" if full else "probe",
-            "checkpoints": {"preview": reloaded.ids[0], "battle": reloaded.ids[1]},
+            "checkpoints": dict(reloaded.checkpoints),
             "weights": dict(reloaded.digests),
             "probe": probe or {},
             "probe_queries": len(probe or {}),
@@ -583,8 +592,9 @@ class InferenceService:
         checkpoint ids is served, and the full check follows a failing sample. A full check that
         fails turns mixing off.
         """
-        first = reloaded.ids not in self._pairs_checked
-        self._pairs_checked.add(reloaded.ids)
+        pair = tuple(sorted(reloaded.checkpoints.items()))
+        first = pair not in self._pairs_checked
+        self._pairs_checked.add(pair)
         if not self.mix_workers or not (full or first):
             return 0
         ran = CROSS_CHECKS

@@ -32,7 +32,6 @@ from tests.ml.native_play.support import inference, networks, pool
 CPU = torch.device("cpu")
 REPORT = rinv.RinvReport(queries=20, distinct=3, replays=4, digests={"d" * 64: "e" * 64})
 PASSED = fp.r_inv_entry(True, 20, REPORT.sha256())
-PROBE = {"a" * 64: "b" * 64}
 
 
 def key(**changes: Any) -> str:
@@ -183,7 +182,7 @@ def test_the_key_covers_the_graph_configuration() -> None:
 def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Path) -> None:
     assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/2")
     cache = make_cache(tmp_path)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     cache.store_cross(cross(), 200)
     assert cache.lookup(key()) is not None
     assert cache.lookup_cross(cross())
@@ -350,7 +349,7 @@ def make_cache(tmp_path: Path, log: list[str] | None = None) -> sc.RinvCache:
 
 
 def stored(cache: sc.RinvCache) -> dict[str, Any]:
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     document: dict[str, Any] = json.loads(
         (cache.directory / f"{key()}.json").read_text(encoding="utf-8")
     )
@@ -363,17 +362,17 @@ def rewrite(cache: sc.RinvCache, document: dict[str, Any]) -> None:
 
 def test_a_stored_result_is_found_and_other_keys_miss(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     found = cache.lookup(key())
     assert found is not None
-    assert (found.r_inv, found.report, found.probe) == (PASSED, REPORT.as_dict(), PROBE)
+    assert (found.r_inv, found.report) == (PASSED, REPORT.as_dict())
     assert cache.lookup(key(seed=2)) is None
 
 
 def test_a_missing_directory_is_made_by_the_first_store(tmp_path: Path) -> None:
     cache = sc.RinvCache(tmp_path / "new" / "cache")
     assert cache.lookup(key()) is None
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert cache.lookup(key()) is not None
     assert (cache.directory.stat().st_mode & 0o022) == 0
 
@@ -391,8 +390,7 @@ TAMPERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "failed report": _failed_report,
     "unhashable report": lambda d: d["report"].update(seed=float("nan")),
     "no report": lambda d: d.update(report=None),
-    "empty probe": lambda d: d.update(probe={}),
-    "bad probe": lambda d: d.update(probe={"x": "y"}),
+    "a probe field": lambda d: d.update(probe={"a" * 64: "b" * 64}),
     "format": lambda d: d.update(format="other"),
     "key": lambda d: d.update(key="0" * 64),
     "extra": lambda d: d.update(extra=1),
@@ -423,11 +421,9 @@ def test_an_unreadable_entry_is_a_miss(tmp_path: Path, body: str) -> None:
 def test_a_failed_or_reportless_result_is_never_stored(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
     with pytest.raises(ValueError, match="passed"):
-        cache.store(key(), fp.r_inv_entry(False, 20, REPORT.sha256()), REPORT.as_dict(), PROBE)
+        cache.store(key(), fp.r_inv_entry(False, 20, REPORT.sha256()), REPORT.as_dict())
     with pytest.raises(ValueError, match="report"):
-        cache.store(key(), PASSED, {**REPORT.as_dict(), "replays": 9}, PROBE)
-    with pytest.raises(ValueError, match="probe"):
-        cache.store(key(), PASSED, REPORT.as_dict(), {})
+        cache.store(key(), PASSED, {**REPORT.as_dict(), "replays": 9})
 
 
 def test_a_bad_key_is_refused(tmp_path: Path) -> None:
@@ -438,11 +434,11 @@ def test_a_bad_key_is_refused(tmp_path: Path) -> None:
 def test_a_group_or_world_writable_directory_is_not_used(tmp_path: Path) -> None:
     notes: list[str] = []
     cache = make_cache(tmp_path, notes)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     for mode in (0o770, 0o707, 0o777):
         cache.directory.chmod(mode)
         assert cache.lookup(key()) is None
-    cache.store(key(seed=2), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(seed=2), PASSED, REPORT.as_dict())
     assert not (cache.directory / f"{key(seed=2)}.json").exists()
     cache.record({"kind": "x"})
     assert not (cache.directory / sc.EVIDENCE_FILE).exists()
@@ -458,7 +454,7 @@ def test_a_directory_of_another_owner_is_not_used(
 ) -> None:
     notes: list[str] = []
     cache = make_cache(tmp_path, notes)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     me = os.getuid()
     monkeypatch.setattr(os, "getuid", lambda: me + 1)
     assert cache.lookup(key()) is None
@@ -468,7 +464,7 @@ def test_a_directory_of_another_owner_is_not_used(
 def test_a_link_or_a_file_is_not_a_cache_directory(tmp_path: Path) -> None:
     notes: list[str] = []
     real = make_cache(tmp_path)
-    real.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    real.store(key(), PASSED, REPORT.as_dict())
     link = tmp_path / "link"
     link.symlink_to(real.directory)
     assert sc.RinvCache(link, notes.append).lookup(key()) is None
@@ -496,7 +492,7 @@ def test_a_failed_write_is_noted_and_leaves_no_temporary_file(
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", broken)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert list(cache.directory.iterdir()) == []
     assert notes == ["the R-inv cache entry cannot be written: not stored"]
     assert "disk full" not in notes[0]
@@ -506,13 +502,13 @@ def test_a_directory_that_cannot_be_made_is_noted_not_raised(tmp_path: Path) -> 
     notes: list[str] = []
     file = tmp_path / "file"
     file.write_text("x", encoding="utf-8")
-    sc.RinvCache(file / "sub", notes.append).store(key(), PASSED, REPORT.as_dict(), PROBE)
+    sc.RinvCache(file / "sub", notes.append).store(key(), PASSED, REPORT.as_dict())
     assert notes == ["the R-inv cache directory cannot be inspected: not used"]
 
 
 def test_the_stored_file_is_private(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert (cache.directory / f"{key()}.json").stat().st_mode & 0o077 == 0
 
 
@@ -685,6 +681,17 @@ def test_a_changed_environment_is_refused_against_the_committed_file(tmp_path: P
 # -- the wave host with a cache ------------------------------------------------------------------
 
 
+def good_probe() -> list[Any]:
+    out: list[Any] = []
+    for role in ("preview", "battle"):
+        seen: dict[str, Any] = {}
+        for q in pool():
+            if q.kind == role:
+                seen.setdefault(rinv.query_key(q), q)
+        out += list(seen.values())[: sc.GATE_MIN_PER_ROLE]
+    return out
+
+
 def cached_ports(calls: list[str], identity: str = "pool") -> wh.Ports:
     base = twh.ports()
 
@@ -693,7 +700,7 @@ def cached_ports(calls: list[str], identity: str = "pool") -> wh.Ports:
         return base.pool_of(*args)
 
     return wh.Ports(
-        base.networks_of, pool_of, base.make_port, lambda *_: identity, lambda *_: pool()[:6]
+        base.networks_of, pool_of, base.make_port, lambda *_: identity, lambda *_: good_probe()
     )
 
 
@@ -823,14 +830,42 @@ def test_a_start_with_other_weights_is_a_hit_and_runs_no_rinv(
     assert evidence_of(err)[0]["outcome"] == "hit"
 
 
-def test_an_unstable_probe_is_a_miss_and_is_not_stored(
+def test_a_miss_stores_the_result_without_measuring_any_probe_digests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     extra = cache_args(tmp_path)
-    monkeypatch.setattr(sc, "probe_digests", lambda *_: None)
+
+    def refuse(*_: Any) -> None:
+        raise AssertionError("probe digests were computed")
+
+    monkeypatch.setattr(sc, "probe_digests", refuse)
     calls: list[str] = []
     assert play(tmp_path, "a", cached_ports(calls), *extra)[0] == 0
-    assert not list(Path(extra[1]).glob("*.json"))
+    (entry,) = Path(extra[1]).glob("*.json")
+    assert "probe" not in json.loads(entry.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("probe", [[], "filler"])
+def test_a_probe_without_enough_queries_never_makes_a_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, probe: Any
+) -> None:
+    extra = cache_args(tmp_path)
+    base = cached_ports([])
+
+    def thin(args: Any, nets: Any, g: Any) -> Any:
+        if probe == "filler":
+            return [setup.fillers(nets, g)[role] for role in sorted(nets)] * 5
+        return []
+
+    ports = dataclasses.replace(base, probe_of=thin)
+    assert play(tmp_path, "a", ports, *extra)[0] == 0
+    ran: list[int] = []
+    monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
+    code, _, err, _ = play(tmp_path, "b", ports, *extra)
+    assert code == 0, err
+    assert ran == [1]
+    (event,) = evidence_of(err)
+    assert (event["outcome"], event["reason"]) == ("miss", "probe too small")
 
 
 @pytest.mark.parametrize(
@@ -1171,3 +1206,27 @@ def test_rows_of_equal_cheap_rank_are_ordered_by_content_for_any_arrival(
         random.Random(seed).shuffle(shuffled)
         got = [rinv.query_key(q) for q in reservoir_of(shuffled).rows()]
         assert got == want
+
+
+def test_the_rank_is_one_hash_of_one_buffer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib  # noqa: PLC0415
+
+    row = served_rows()[0]
+    seen: list[type] = []
+    real = hashlib.blake2b
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(type(args[0]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "blake2b", spy)
+    assert sc.cheap_rank(row, 0) == sc.cheap_rank(row, 0)
+    assert len(seen) == 2  # one hash call per rank, none per tensor
+    assert sc.cheap_rank(row, 0) != sc.cheap_rank(row, 1)
+
+
+def test_a_row_that_is_not_contiguous_ranks_like_its_contiguous_copy() -> None:
+    row = served_rows()[0]
+    spread = dataclasses.replace(row, mon_cat=row.mon_cat.t().contiguous().t())
+    assert not spread.mon_cat.is_contiguous()
+    assert sc.cheap_rank(spread, 3) == sc.cheap_rank(row, 3)
