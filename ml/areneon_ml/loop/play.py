@@ -20,6 +20,7 @@ import os
 import signal
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -94,6 +95,17 @@ class PopulationPlayer(Protocol):
 
 _STDERR_TAIL = 2000
 
+#: How long a play session may take to print its first line when no limit is given.
+START_WAIT_S = 600.0
+
+
+class SessionSlot:
+    """Where a ``NodePlayer`` keeps its run's play session and the native shape it started for."""
+
+    def __init__(self) -> None:
+        self.session: PlaySession | None = None
+        self.shape: tuple[bool, bool, int | None] | None = None
+
 
 def _session_request(request: PlayRequest) -> SessionGeneration:
     from areneon_ml.loop.play_session import SessionGeneration  # noqa: PLC0415 (import cycle)
@@ -155,7 +167,7 @@ class NodePlayer:
     #: #1455). Operational: every file the generation writes is the same with it and without it.
     batch_seam: bool = False
     #: The wall-clock limit of one ``play`` call, in seconds (#1100). Past it the driver kills
-    #: the Node process group (the game processes and the policy workers with it) and the
+    #: the Node process tree (the game processes and the policy workers with it) and the
     #: generation fails with a ``PlayError``: nothing is committed. Operational: the
     #: generation's files do not depend on it. ``None`` sets no limit.
     generation_timeout_s: float | None = None
@@ -187,11 +199,12 @@ class NodePlayer:
     #: workers' device counts are read from a scratch directory made for each ``play`` call).
     #: Operational: no config, hash or file byte depends on it.
     session: bool = False
-    #: The session started by the first ``play`` call, with the shape of that call's native flags
-    #: (a session's flags are the run's: they cannot change from one generation to the next).
-    sessions: list[tuple[tuple[bool, bool, int | None], PlaySession]] = field(
-        default_factory=list, compare=False
-    )
+    #: How long a session may take to print its first line (the run's set-up: config, engine,
+    #: pool); ``None`` takes the generation time limit, else ``START_WAIT_S``. Operational.
+    session_start_wait_s: float | None = None
+    #: The session started by the first ``play`` call (a session's flags are the run's: they
+    #: cannot change from one generation to the next).
+    slot: SessionSlot = field(default_factory=lambda: SessionSlot(), compare=False)  # noqa: PLW0108
 
     def _run(
         self,
@@ -364,16 +377,16 @@ class NodePlayer:
             native is not None and native.wave,
             None if native is None else native.routed,
         )
-        if self.sessions:
-            kept, session = self.sessions[0]
-            if kept != shape:
+        if self.slot.session is not None:
+            if self.slot.shape != shape:
                 raise PlayError("the play session was started for other native flags")
-            return session
+            return self.slot.session
         from areneon_ml.loop.play_session import PlaySession  # noqa: PLC0415 (import cycle)
 
-        session = PlaySession(self._session_command(request), self.generation_timeout_s)
+        start_wait = self.session_start_wait_s or self.generation_timeout_s or START_WAIT_S
+        session = PlaySession(self._session_command(request), self.generation_timeout_s, start_wait)
         session.start()
-        self.sessions.append((shape, session))
+        self.slot.session, self.slot.shape = session, shape
         return session
 
     def _session_command(self, request: PlayRequest) -> list[str]:
@@ -405,8 +418,9 @@ class NodePlayer:
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run
         ends, by an error or by a signal). Safe to call again."""
-        while self.sessions:
-            self.sessions.pop()[1].close()
+        session, self.slot.session = self.slot.session, None
+        if session is not None:
+            session.close()
 
     def calibrate_population(self, request: PopulationCalibrationRequest) -> None:
         """Generation 0 of a population run: the anchors play each other (``--calibrate``)."""
@@ -483,9 +497,21 @@ def _descendants(pid: int) -> list[int]:
     return found
 
 
-def kill_group(child: subprocess.Popen[str]) -> None:
-    """SIGKILL the child and everything below it (game processes and policy workers)."""
-    for pid in [*_descendants(child.pid), child.pid]:
+def start_time(pid: int) -> int | None:
+    """When ``pid`` started (Linux ``/proc`` clock ticks), or None where it cannot be read."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat.rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def kill_group(child: subprocess.Popen[str], known: Mapping[int, int] = {}) -> None:
+    """SIGKILL the child and everything below it (game processes and policy workers), and the
+    ``known`` processes (pid to start time: a tree seen earlier, which outlives a child that
+    already exited). A pid whose start time changed was reused and is left alone."""
+    gone = [pid for pid, began in known.items() if start_time(pid) != began]
+    for pid in {*_descendants(child.pid), *known, child.pid} - set(gone):
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
 

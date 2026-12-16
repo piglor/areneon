@@ -4,7 +4,7 @@
 // CI job sets it). The config is the tiny sample of the contract corpus: a few games, two generations, a tiny network.
 import { createHash } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -256,20 +256,22 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     }
   });
 
-  it("keeps one play session for the run without changing a byte: every file of every generation equals the run with a process per generation", () => {
+  it("keeps one play session for the run without changing a byte: every file of the generations and the checkpoints equals the run with a process per generation", () => {
     expect(perProcessSummary).toEqual(first);
-    for (const g of [0, 1, 2]) {
-      const base = join("generations", gen(g));
-      const names = readdirSync(join(uninterrupted, base), { recursive: true, encoding: "utf8" }).sort();
-      expect(readdirSync(join(perProcess, base), { recursive: true, encoding: "utf8" }).sort()).toEqual(names);
+    // Every file (a directory is not one) under these: the generations (with the run's own served-weights.json) and the checkpoint store.
+    for (const top of ["generations", "checkpoints"]) {
+      const names = readdirSync(join(uninterrupted, top), { recursive: true, encoding: "utf8" }).sort();
+      expect(readdirSync(join(perProcess, top), { recursive: true, encoding: "utf8" }).sort()).toEqual(names);
+      expect(names.length).toBeGreaterThan(0);
       for (const name of names) {
-        if (!/\.[a-z]+$/.test(name)) continue; // a directory
-        expect(readFileSync(join(perProcess, base, name)).equals(readFileSync(join(uninterrupted, base, name))), `${base}/${name}`).toBe(true);
+        if (!statSync(join(uninterrupted, top, name)).isFile()) continue;
+        expect(readFileSync(join(perProcess, top, name)).equals(readFileSync(join(uninterrupted, top, name))), `${top}/${name}`).toBe(true);
       }
     }
+    // The metrics hold wall-clock readings, which differ in any two runs: the same files, not the same bytes.
+    expect(readdirSync(join(perProcess, "metrics")).sort()).toEqual(readdirSync(join(uninterrupted, "metrics")).sort());
     expect(json(perProcess, "run-config.json")).toEqual(json(uninterrupted, "run-config.json")); // the flag is not in the config
-    // The served checkpoints of a generation are what the run's own files name, in a session as in a process of its own.
-    for (const g of [1, 2]) expect(read(perProcess, "generations", gen(g), "served-weights.json")).toBe(read(uninterrupted, "generations", gen(g), "served-weights.json"));
+    for (const g of [1, 2]) expect(json(uninterrupted, "generations", gen(g), "served-weights.json")).toHaveProperty("format", "served-weights/1");
   });
 
   it("plays the games of a wave in lockstep without changing a byte: every file of every generation equals the run without the batch seam", () => {

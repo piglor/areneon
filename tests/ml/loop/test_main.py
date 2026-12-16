@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -506,3 +510,54 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert [(a[3], a[4]) for a in made] == [(True, 2)]
     main(run(config, tmp_path / "r2", 1, "--backend-ledger", str(ledger), "--native-wave"))
     assert [(a[3], a[4]) for a in made][1:] == [(True, None)]
+
+
+def test_the_play_session_is_the_default_and_its_start_limit_is_a_flag(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "a", 1)) == 0
+    flags = ("--per-generation-process", "--session-start-minutes", "2")
+    assert main(run(config_file, tmp_path / "b", 1, *flags)) == 0
+    assert (built[0]["session"], built[0]["session_start_wait_s"]) == (True, None)
+    assert (built[1]["session"], built[1]["session_start_wait_s"]) == (False, 120.0)
+
+
+def stop_inside() -> None:
+    with module._sigterm_as_exit():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(1)
+
+
+def test_sigterm_ends_the_run_as_an_exit_and_the_handler_is_given_back() -> None:
+    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            stop_inside()
+        assert stopped.value.code == 128 + signal.SIGTERM
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_a_sigterm_handler_of_the_callers_is_kept_and_so_are_other_threads() -> None:
+    def mine(*_a: object) -> None:
+        return None
+
+    before = signal.signal(signal.SIGTERM, mine)
+    try:
+        with module._sigterm_as_exit():
+            assert signal.getsignal(signal.SIGTERM) is mine
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        seen: list[object] = []
+
+        def other() -> None:
+            with module._sigterm_as_exit():
+                seen.append(signal.getsignal(signal.SIGTERM))
+
+        worker = threading.Thread(target=other)
+        worker.start()
+        worker.join()
+        assert seen == [signal.SIG_DFL]
+    finally:
+        signal.signal(signal.SIGTERM, before)

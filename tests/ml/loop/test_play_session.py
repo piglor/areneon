@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import play_session
 from areneon_ml.loop.native_run import NativeRequest
-from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
+from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest, SessionSlot
 from areneon_ml.loop.play_session import PlaySession, SessionGeneration
 
 SCRIPTS = "packages/showdown-bridge/scripts"
@@ -168,7 +168,7 @@ def wait_gone(pid: int) -> bool:
 def test_a_persistent_session_writes_the_bytes_of_a_fresh_process_for_each_generation(
     rig: Rig,
 ) -> None:
-    fresh = replace(rig.player, session=False, sessions=[])
+    fresh = replace(rig.player, session=False, slot=SessionSlot())
     for generation in (1, 2, 3):
         fresh.play(rig.request(generation, rig.tmp / "fresh" / str(generation)))
     assert rig.starts() == 3  # one process for each generation
@@ -200,7 +200,7 @@ def test_the_session_command_carries_the_operational_flags_like_the_one_shot_one
 ) -> None:
     chosen = replace(
         rig.player,
-        sessions=[],
+        slot=SessionSlot(),
         policy_workers=3,
         game_processes=2,
         profile=True,
@@ -223,7 +223,7 @@ def test_the_session_command_carries_the_operational_flags_like_the_one_shot_one
 
 
 def test_the_node_heap_cap_goes_before_the_session_script_only(rig: Rig) -> None:
-    capped = replace(rig.player, sessions=[], node_heap_mb=512)
+    capped = replace(rig.player, slot=SessionSlot(), node_heap_mb=512)
     command = capped._session_command(rig.request(1))
     assert command[1:3] == [
         "--max-old-space-size=512",
@@ -245,11 +245,11 @@ def test_what_the_script_reports_about_its_processes_is_kept_for_each_generation
 
 
 def test_a_gpu_inference_run_keeps_the_process_for_each_generation(rig: Rig) -> None:
-    chosen = replace(rig.player, sessions=[], gpu_inference=True)
+    chosen = replace(rig.player, slot=SessionSlot(), gpu_inference=True)
     chosen.play(rig.request(1))
     chosen.play(rig.request(2))
     assert rig.starts() == 2
-    assert chosen.sessions == []
+    assert chosen.slot.session is None
     chosen.close()  # nothing to close
 
 
@@ -267,8 +267,9 @@ def test_the_native_flags_of_a_session_are_the_runs_and_cannot_change(rig: Rig) 
 def test_a_generation_that_fails_kills_the_session_and_it_is_not_restarted(rig: Rig) -> None:
     rig.player.play(rig.request(1))
     rig.say(fail={"2": 1})
-    with pytest.raises(PlayError, match=r"(?s)generation 2 failed \(exit 1\).*stderr of 2"):
+    with pytest.raises(PlayError, match=r"(?s)generation 2 failed \(exit 1\).*stderr of 2") as e:
         rig.player.play(rig.request(2))
+    assert "stderr of 1" not in str(e.value)  # the tail is the failing generation's own
     rig.say()
     with pytest.raises(PlayError, match="not running"):
         rig.player.play(rig.request(3))
@@ -285,7 +286,7 @@ def test_a_session_that_dies_in_a_generation_is_a_play_error_with_its_stderr(rig
 
 def test_a_generation_past_its_time_limit_kills_the_session(rig: Rig) -> None:
     rig.say(hang=["1"])
-    timed = replace(rig.player, sessions=[], generation_timeout_s=1.0)
+    timed = replace(rig.player, slot=SessionSlot(), generation_timeout_s=1.0)
     with pytest.raises(PlayError, match="time limit of 1 s during generation 1"):
         timed.play(rig.request(1))
     assert wait_gone(rig.first_session_pid())
@@ -304,7 +305,8 @@ def test_an_interrupt_in_a_generation_kills_the_session_and_propagates(
 ) -> None:
     rig.player.play(rig.request(1))
     pid = rig.first_session_pid()
-    session = rig.player.sessions[0][1]
+    session = rig.player.slot.session
+    assert session is not None
 
     def interrupted(*_a: Any, **_k: Any) -> str:
         raise KeyboardInterrupt
@@ -424,56 +426,10 @@ def test_a_session_ended_by_the_run_leaves_no_process(rig: Rig) -> None:
     pid = rig.first_session_pid()
     rig.player.close()
     assert wait_gone(pid)
-    assert rig.player.sessions == []
+    assert rig.player.slot.session is None
 
 
 # -- a stopped driver ends its session ----------------------------------------------------
-
-
-def stop_myself() -> None:
-    os.kill(os.getpid(), signal.SIGTERM)
-    time.sleep(1)
-
-
-def test_sigterm_ends_the_driver_through_its_cleanup_and_the_handler_is_given_back(
-    rig: Rig,
-) -> None:
-    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    rig.player.play(rig.request(1))
-    assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, before)
-    with pytest.raises(SystemExit) as stopped:
-        stop_myself()
-    assert stopped.value.code == 128 + signal.SIGTERM
-    rig.player.close()
-    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
-    signal.signal(signal.SIGTERM, before)
-
-
-def test_a_driver_with_its_own_sigterm_handler_keeps_it(rig: Rig) -> None:
-    mine = lambda *_a: None  # noqa: E731
-    before = signal.signal(signal.SIGTERM, mine)
-    try:
-        rig.player.play(rig.request(1))
-        assert signal.getsignal(signal.SIGTERM) is mine
-        rig.player.close()
-        assert signal.getsignal(signal.SIGTERM) is mine
-    finally:
-        signal.signal(signal.SIGTERM, before)
-
-
-def test_a_session_started_off_the_main_thread_leaves_signals_alone(rig: Rig) -> None:
-    before = signal.getsignal(signal.SIGTERM)
-    seen: list[object] = []
-
-    def start() -> None:
-        rig.player.play(rig.request(1))
-        seen.append(signal.getsignal(signal.SIGTERM))
-
-    worker = threading.Thread(target=start)
-    worker.start()
-    worker.join()
-    assert seen == [before]
-    rig.player.close()
 
 
 def test_a_killed_driver_leaves_a_session_that_ends_when_its_input_closes(rig: Rig) -> None:
@@ -516,3 +472,135 @@ def test_close_kills_a_session_that_stopped_reading_its_input(
     time.sleep(0.3)
     session.close()  # the write of `end` fails: the wait and the kill settle it
     assert not session.alive
+
+
+TREE = (
+    "import json,os,subprocess,sys,time;"
+    "g=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+    "open(sys.argv[1],'w').write(str(g.pid));"
+)
+HELLO = "print(json.dumps({'kind':'session','format':'generation-session/1'}),flush=True);"
+
+
+def tree_session(tmp: Path, then: str) -> tuple[PlaySession, Path]:
+    pidfile = tmp / "grandchild.pid"
+    return (
+        PlaySession([sys.executable, "-c", TREE + HELLO + then, str(pidfile)]),
+        pidfile,
+    )
+
+
+def test_a_node_that_exits_by_itself_leaves_nothing_of_its_tree_running(rig: Rig) -> None:
+    session, pidfile = tree_session(rig.tmp, "sys.stdin.readline();os._exit(3)")
+    session.start()
+    grandchild = int(pidfile.read_text())
+    with pytest.raises(PlayError, match=r"ended during generation 1 \(exit 3\)"):
+        session.play(SessionGeneration(1, "p", "b", "x", "o"))
+    assert wait_gone(grandchild)
+
+
+def test_closing_a_session_whose_node_left_a_child_behind_kills_it(rig: Rig) -> None:
+    session, pidfile = tree_session(rig.tmp, "sys.stdin.readline();os._exit(0)")
+    session.start()
+    grandchild = int(pidfile.read_text())
+    session.close()
+    assert wait_gone(grandchild)
+
+
+def test_a_second_sigterm_while_closing_still_kills_the_whole_tree(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, pidfile = tree_session(rig.tmp, "time.sleep(60)")
+    session.start()
+    grandchild = int(pidfile.read_text())
+    child_pid = session._child.pid  # type: ignore[union-attr]
+
+    def stop(_signal: int, _frame: object) -> None:
+        raise SystemExit(143)
+
+    before = signal.signal(signal.SIGTERM, stop)
+    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+    timer.start()
+    try:
+        with pytest.raises(SystemExit):
+            session.close()  # waits for a Node that ignores `end`; the signal lands here
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGTERM, before)
+    assert wait_gone(child_pid)
+    assert wait_gone(grandchild)
+    assert not session.alive
+
+
+def test_the_session_does_not_touch_the_signal_handlers(rig: Rig) -> None:
+    before = signal.getsignal(signal.SIGTERM)
+    rig.player.play(rig.request(1))
+    assert signal.getsignal(signal.SIGTERM) == before
+    rig.player.close()
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+@pytest.mark.parametrize("end", ["'code':False", "'code':'0'", "'code':0.0"])
+def test_a_generation_end_whose_code_is_not_the_integer_zero_is_a_failure(
+    rig: Rig, end: str
+) -> None:
+    session = PlaySession(
+        [
+            sys.executable,
+            "-c",
+            "import json,sys;" + HELLO + "sys.stdin.readline();"
+            f"print(json.dumps({{'kind':'generation_end','generation':1,{end}}}),flush=True);"
+            "sys.stdin.read()",
+        ]
+    )
+    session.start()
+    with pytest.raises(PlayError, match="failed"):
+        session.play(SessionGeneration(1, "p", "b", "x", "o"))
+    assert not session.alive
+
+
+def test_a_generation_end_whose_generation_is_a_boolean_is_refused(rig: Rig) -> None:
+    session = PlaySession(
+        [
+            sys.executable,
+            "-c",
+            "import json,sys;" + HELLO + "sys.stdin.readline();"
+            "print(json.dumps({'kind':'generation_end','generation':True,'code':0}),flush=True);"
+            "sys.stdin.read()",
+        ]
+    )
+    session.start()
+    with pytest.raises(PlayError, match="ended generation"):
+        session.play(SessionGeneration(1, "p", "b", "x", "o"))
+
+
+def test_the_stderr_file_is_released_and_its_tail_kept_for_the_error(rig: Rig) -> None:
+    rig.say(fail={"1": 1})
+    with pytest.raises(PlayError, match="stderr of 1"):
+        rig.player.play(rig.request(1))
+    session = rig.player.slot.session
+    assert session is not None
+    assert session._stderr.closed
+    rig.say()
+    clean = replace(rig.player, slot=SessionSlot())
+    clean.play(rig.request(1))
+    kept = clean.slot.session
+    assert kept is not None
+    clean.close()
+    assert kept._stderr.closed
+
+
+def test_a_session_that_is_slow_to_start_is_killed_after_its_own_limit(rig: Rig) -> None:
+    script = rig.tmp / SCRIPTS / "play-generation.ts"
+    script.write_text("import time; time.sleep(60)")
+    slow = replace(rig.player, slot=SessionSlot(), session_start_wait_s=0.5)
+    with pytest.raises(PlayError, match=r"time limit of 0\.5 s during start"):
+        slow.play(rig.request(1))
+
+
+def test_the_start_limit_follows_the_generation_limit_unless_given(rig: Rig) -> None:
+    script = rig.tmp / SCRIPTS / "play-generation.ts"
+    script.write_text("import time; time.sleep(60)")
+    derived = replace(rig.player, slot=SessionSlot(), generation_timeout_s=0.5)
+    with pytest.raises(PlayError, match=r"time limit of 0\.5 s during start"):
+        derived.play(rig.request(1))

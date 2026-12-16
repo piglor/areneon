@@ -6,7 +6,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from areneon_ml.loop import layout
+from areneon_ml.loop import driver, layout
+from areneon_ml.loop.driver import Loop
+from areneon_ml.loop.native_run import NativeRequest
 from areneon_ml.loop.play import PlayError, PlayRequest
 
 from tests.ml.loop.support import FakePlayer, Killed, killer, make_loop, manifests
@@ -80,3 +82,45 @@ def test_a_resumed_run_starts_a_new_session_and_replays_only_the_void_generation
 
 def test_a_player_with_no_session_is_left_alone(tmp_path: Path) -> None:
     make_loop(tmp_path, player=FakePlayer()).run(1)  # no close(): nothing to end
+
+
+def test_a_stop_signal_in_a_generation_unwinds_without_recovery_work_and_leaves_the_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``recover_aborted`` is for a generation that failed (``except Exception``); a SystemExit (the
+    driver's SIGTERM) must skip it, close the session, and leave the partial for the next driver."""
+    recovered: list[Path] = []
+    monkeypatch.setattr(driver, "recover_aborted", recovered.append)
+    monkeypatch.setattr(driver, "assert_run_lock_held", lambda run_dir: None)
+    request = NativeRequest(tmp_path / "state.json", tmp_path / "sum.json", "routed:x", False, None)
+    monkeypatch.setattr(Loop, "_native_request", lambda self, *a: request)
+
+    class Stopped(SessionPlayer):
+        def __init__(self, error: BaseException) -> None:
+            super().__init__()
+            self.error = error
+
+        def play(self, request: PlayRequest) -> None:
+            if request.generation == 1:
+                raise self.error
+            super().play(request)
+
+    failing = Stopped(PlayError("failed"))
+    with pytest.raises(PlayError):
+        make_loop(tmp_path / "failed", player=failing).run(2)
+    assert len(recovered) == 1  # the control: a failure runs the recovery
+
+    recovered.clear()
+    stopped = Stopped(SystemExit(143))
+    with pytest.raises(SystemExit):
+        make_loop(tmp_path / "stopped", player=stopped).run(2)
+    assert recovered == []
+    assert stopped.closes == 1
+    assert layout.partial_dir(tmp_path / "stopped", 1).is_dir()
+    assert not layout.generation_dir(tmp_path / "stopped", 1).exists()
+    # The next driver discards the partial and plays generation 1 again.
+    monkeypatch.undo()
+    resumed = SessionPlayer()
+    result = make_loop(tmp_path / "stopped", player=resumed).run(1)
+    assert result.discarded == [layout.partial_dir(tmp_path / "stopped", 1).name]
+    assert [r.generation for r in resumed.requests] == [1]

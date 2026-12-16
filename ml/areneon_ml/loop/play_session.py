@@ -6,8 +6,9 @@ the generation's output lines up to ``generation_end``. A generation played this
 same files, byte for byte, as a fresh one-shot process for the same checkpoints and plan.
 
 Failure is closed. A generation that ends with a code other than 0, a process that dies or
-closes its output, a malformed line, or a generation past its time limit kills the process and
-everything below it and raises ``PlayError``: the session is dead, the generation is void (its
+closes its output, a malformed line, or a generation past its time limit kills the process tree
+(the process and everything below it, including what it started and left behind) and raises
+``PlayError``: the session is dead, the generation is void (its
 ``.g*.partial`` directory is discarded when the driver next starts) and the driver stops with
 that error. The driver never restarts a session inside one run: the operator starts the driver
 again, which resumes from the last committed generation with a new session. A session holds no
@@ -22,7 +23,6 @@ import contextlib
 import json
 import os
 import queue
-import signal
 import subprocess
 import tempfile
 import threading
@@ -31,7 +31,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import IO, Any
 
-from areneon_ml.loop.play import PlayError, kill_group
+from areneon_ml.loop.play import START_WAIT_S, PlayError, kill_group, start_time
+from areneon_ml.loop.play import _descendants as descendants
 
 #: The version of the request and output lines the script speaks.
 SESSION_FORMAT = "generation-session/1"
@@ -39,8 +40,9 @@ SESSION_FORMAT = "generation-session/1"
 #: How long ``close`` waits for the process to leave after ``end`` before killing it.
 CLOSE_WAIT_S = 30.0
 
-#: How long a session may take to print its first line (the run's set-up).
-START_WAIT_S = 600.0
+#: How often the tree below the process is noted while a generation plays (seconds): a tree
+#: seen once is still killed after its parent died and left it behind.
+SNAPSHOT_EVERY_S = 5.0
 
 _STDERR_TAIL = 2000
 
@@ -88,10 +90,11 @@ class PlaySession:
         self._timeout_s = timeout_s
         self._start_wait_s = start_wait_s
         self._lines: queue.Queue[str | None] = queue.Queue()
-        self._stderr: IO[bytes] = tempfile.TemporaryFile()  # noqa: SIM115 (lives with the session)
+        # Append mode: truncating it between generations keeps the child's writes at its end.
+        self._stderr: IO[bytes] = tempfile.TemporaryFile(mode="a+b")  # noqa: SIM115 (closed with the session)
+        self._tail = ""
+        self._tree: dict[int, int] = {}
         self._child: subprocess.Popen[str] | None = None
-        self._previous_term: Any = None
-        self._term_installed = False
         self.generations_played = 0
 
     # -- life ----------------------------------------------------------------
@@ -112,11 +115,11 @@ class PlaySession:
             self._reap()
             raise PlayError(f"cannot start {self._command[0]}: {exc}") from exc
         threading.Thread(target=self._read, args=(self._child.stdout,), daemon=True).start()
-        self._catch_term()
         try:
             first = self._next_line(self._start_wait_s, "start", self._start_wait_s)
             if _json(first) != {"kind": "session", "format": SESSION_FORMAT}:
                 raise self._fail("the play session did not print its session line")
+            self._note_tree()
         except BaseException:
             self.abort()
             raise
@@ -128,32 +131,56 @@ class PlaySession:
     def close(self) -> None:
         """End the session after the generation in play: ``end``, then wait for the process.
 
-        A process that does not leave within ``CLOSE_WAIT_S`` is killed with everything below it.
-        Closing a session that was never started or is already closed does nothing.
+        A process that does not leave within ``CLOSE_WAIT_S`` is killed with its whole tree, and
+        so is one when this is interrupted (a second SIGTERM turned into ``SystemExit``) while it
+        waits: nothing of the session is left running. Closing a session that was never started
+        or is already closed does nothing.
         """
         child = self._child
-        if child is not None and child.poll() is None:
-            try:
-                assert child.stdin is not None
-                child.stdin.write('{"kind":"end"}\n')
-                child.stdin.flush()
-                child.stdin.close()
-            except OSError:
-                pass  # it is gone or going: the wait below settles it
-            try:
-                child.wait(timeout=CLOSE_WAIT_S)
-            except subprocess.TimeoutExpired:
-                kill_group(child)
-                child.wait()
+        try:
+            if child is not None and child.poll() is None:
+                self._note_tree()
+                try:
+                    assert child.stdin is not None
+                    child.stdin.write('{"kind":"end"}\n')
+                    child.stdin.flush()
+                    child.stdin.close()
+                except OSError:
+                    pass  # it is gone or going: the wait below settles it
+                try:
+                    child.wait(timeout=CLOSE_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    self._kill(child)
+                else:
+                    self._kill_left_behind(child)
+        except BaseException:
+            self.abort()
+            raise
         self._reap()
 
     def abort(self) -> None:
-        """Kill the process and everything below it at once (an error, an interrupt)."""
+        """Kill the process tree at once (an error, an interrupt). Safe to repeat."""
+        child = self._child
+        if child is not None:
+            self._kill(child)
+        self._reap()
+
+    def _kill(self, child: subprocess.Popen[str]) -> None:
+        self._note_tree()
+        kill_group(child, self._tree)
+        child.wait()
+
+    def _kill_left_behind(self, child: subprocess.Popen[str]) -> None:
+        """After a process that left by itself: anything it started that is still running."""
+        kill_group(child, self._tree)
+
+    def _note_tree(self) -> None:
         child = self._child
         if child is not None and child.poll() is None:
-            kill_group(child)
-            child.wait()
-        self._reap()
+            for pid in descendants(child.pid):
+                began = start_time(pid)
+                if began is not None:
+                    self._tree[pid] = began
 
     # -- one generation -------------------------------------------------------
 
@@ -161,11 +188,13 @@ class PlaySession:
         """Play ``request``; the lines the generation printed (without ``generation_end``).
 
         Raises ``PlayError`` and leaves the session dead for any failure, and re-raises an
-        interrupt after killing the process group.
+        interrupt after killing the process tree.
         """
         child = self._child
         if child is None or child.poll() is not None:
             raise PlayError("the play session is not running")
+        self._stderr.truncate(0)  # the tail of an error is this generation's own
+        self._note_tree()
         try:
             assert child.stdin is not None
             child.stdin.write(request.line() + "\n")
@@ -189,11 +218,11 @@ class PlaySession:
         except BaseException:
             self.abort()
             raise
-        if value.get("generation") != request.generation:
+        if not _is_int(value.get("generation")) or value.get("generation") != request.generation:
             self.abort()
             raise self._fail(f"the play session ended generation {value.get('generation')}")
         code = value.get("code")
-        if code != 0:
+        if not _is_int(code) or code != 0:
             self.abort()
             raise self._fail(f"generation {request.generation} failed (exit {code})")
         self.generations_played += 1
@@ -208,14 +237,22 @@ class PlaySession:
         self._lines.put(None)
 
     def _next_line(self, wait_s: float | None, what: str, limit_s: float) -> str:
-        try:
-            line = self._lines.get(timeout=wait_s)
-        except queue.Empty:
-            self.abort()
-            raise self._fail(
-                f"the play session exceeded the time limit of {limit_s:g} s during {what} "
-                "and was killed" + (" (--generation-timeout-minutes)" if what != "start" else "")
-            ) from None
+        deadline = None if wait_s is None else time.monotonic() + wait_s
+        while True:
+            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+            slice_s = SNAPSHOT_EVERY_S if left is None else min(left, SNAPSHOT_EVERY_S)
+            try:
+                line = self._lines.get(timeout=slice_s)
+                break
+            except queue.Empty:
+                self._note_tree()
+                if deadline is not None and time.monotonic() >= deadline:
+                    self.abort()
+                    raise self._fail(
+                        f"the play session exceeded the time limit of {limit_s:g} s during "
+                        f"{what} and was killed"
+                        + (" (--generation-timeout-minutes)" if what != "start" else "")
+                    ) from None
         if line is None:
             self.abort()
             code = None if self._child is None else self._child.returncode
@@ -223,41 +260,30 @@ class PlaySession:
         return line
 
     def _fail(self, message: str) -> PlayError:
+        return PlayError(f"{message}: {self._stderr_tail()}")
+
+    def _stderr_tail(self) -> str:
+        if self._stderr.closed:
+            return self._tail
         # pread: the child shares this file's offset, so reading must not move it.
         fd = self._stderr.fileno()
         size = os.fstat(fd).st_size
-        tail = os.pread(fd, _STDERR_TAIL, max(0, size - _STDERR_TAIL)).decode(
+        self._tail = os.pread(fd, _STDERR_TAIL, max(0, size - _STDERR_TAIL)).decode(
             "utf-8", errors="replace"
         )
-        return PlayError(f"{message}: {tail}")
+        return self._tail
 
     def _reap(self) -> None:
-        self._restore_term()
+        """Release what the session holds: the stdin pipe and the stderr file (its tail is kept)."""
+        self._stderr_tail()
+        self._stderr.close()
         with contextlib.suppress(OSError):
             if self._child is not None and self._child.stdin is not None:
                 self._child.stdin.close()
 
-    def _catch_term(self) -> None:
-        """Turn SIGTERM into ``SystemExit`` while the session lives, so a stopped driver closes it.
 
-        Only when the driver has no handler of its own and runs on the main thread.
-        """
-        if threading.current_thread() is not threading.main_thread():
-            return
-        previous = signal.getsignal(signal.SIGTERM)
-        if previous != signal.SIG_DFL:
-            return
-
-        def stop(_signal: int, _frame: object) -> None:
-            raise SystemExit(128 + signal.SIGTERM)
-
-        signal.signal(signal.SIGTERM, stop)
-        self._previous_term, self._term_installed = previous, True
-
-    def _restore_term(self) -> None:
-        if self._term_installed:
-            signal.signal(signal.SIGTERM, self._previous_term)
-            self._term_installed = False
+def _is_int(value: object) -> bool:
+    return type(value) is int
 
 
 def _json(line: str) -> dict[str, Any] | None:
