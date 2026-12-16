@@ -1804,3 +1804,70 @@ cd <the main checkout> && setsid nohup bash .tmp/main/queue-main-300.sh > .tmp/m
 ```
 
 Journal on #1539, as one note: the `preconditions` output, the `verdict` text, `summarise` and `profile`, the machine state (`uptime`, `/proc/meminfo`, `nvidia-smi`), the commit and both pins, the ledger and admission hashes, the audit mode, the config's file SHA-256 and `run_config_hash`, the thread and process counts, and any void windows with their reasons. The raw records stay under `.tmp/mc/out` (local; weights, runs and logs are never published).
+
+#### Running the generation window
+
+This is the order of commands for the window of generations (plan `config/throughput/mc-window-generations.json`, format `mc-window/4`): one preflight, one full-audit cost run, then every measured run, then the verdict. It assumes the preconditions of the M-C window above are met: the pinned engine and native builds, the ledgers and the damage-aware admission, the two generations of checkpoints, `ARENEON_NATIVE_AUDIT=sampled:13` and `ARENEON_WAVE_SERVICE_COMMAND` exported in the shell that runs every command below. Run from the main checkout on `main`, with its own `.venv` and `node_modules`.
+
+**The machine.** The window measures CPU time per decision, so nothing else may run: no training, test run, build, benchmark or second window, nothing from another session, no process of WSL holding the GPU (utilisation at most 5%), at most 6 game processes, at least 8 GiB of RAM free. Do not run local Rust builds. The guard that decides this is the harness's own (`throughput-bench.ts guard`): load average at most 1.0, CPU at most 7% busy, no swap growth, no other run of any kind. It runs in the preflight and again before every run, so a run that starts on a busy host is void with the guard's reason, and a leftover process of the run before it is named by it. The one-minute load average of a finished run takes about two minutes to fall under 1.0: start the next run after that.
+
+**The files.** Copy `config/training/public-gpu16-window.json` to `.tmp/mc/config.json` and fill in the placeholders (`seeds.run_key`, `team_dataset`). It is the training config with `generation.games` 1,536 (the plan needs at least 1,280 natively played games in each generation, and a few games are routed to Showdown) and the damage-aware seat among the baseline games; everything else is the public training config. The two generations of checkpoints (`GEN_A`, `GEN_B`) must be made under that file: their `run_config_hash` is held to its hash. The damage-aware configuration named by `--damage-aware-config` in the service command carries the plan's seat shadow: add `shadow_rate_ppm` 100000 and `shadow_seed` `"1"` (a string: the seat reads it as hexadecimal, and the plan's seed 1 is written `"1"`):
+
+```bash
+jq '. + {shadow_rate_ppm: 100000, shadow_seed: "1"}' .tmp/mc/damage-aware.json > .tmp/mc/damage-aware.tmp && mv .tmp/mc/damage-aware.tmp .tmp/mc/damage-aware.json
+```
+
+**1. Preflight.** One command checks everything the window needs before it can start, and lists each failed rule by name (exit 0 only if all hold; it starts nothing): the checkout and slices, the pins, the engine at the pinned commit and built, the native probe and its format export, the wave extension, the wave worker (its SHA-256 and fork commit, printed and put in the last JSON line), the ledgers and the damage-aware admission, the two checkpoints (stored, one lineage, `run_config_hash` equal to the config's hash), the seat shadow in the damage-aware configuration, the generation size, the service command (no checkpoint in it), the audit mode, a visible GPU, free RAM, no other work and an idle host.
+
+```bash
+node packages/team-dataset/scripts/mc-window.ts preconditions --plan config/throughput/mc-window-generations.json \
+  --config .tmp/mc/config.json --battle-ledger .tmp/native-ledger.jsonl --seat-admission .tmp/mc/seat-record.json \
+  --module-root .tmp/ninjask --wave-extension-dir .tmp/loop-py/python --l1-pid <L1PID> \
+  --run-dir .tmp/mc/run --checkpoint-a <GEN_A> --checkpoint-b <GEN_B>
+```
+
+Journal the output with `uptime`, `/proc/meminfo` and `nvidia-smi`. Fix every `FAIL` line and run it again; do not start a run while one is left.
+
+**2. The full-audit cost run.** One native run with every decision audited, to say what the audit costs (reported apart, never judged). It plays the plan's `full_audit_cost_generations` (5) generations. Put the flags every run shares in a shell variable once:
+
+```bash
+ED=fixtures/showdown/gen9championsvgc2026regmc/engine-data.json
+COMMON="--out .tmp/mc/out --config .tmp/mc/config.json --run-dir .tmp/mc/run --engine-data $ED --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl --checkpoint-a <GEN_A> --checkpoint-b <GEN_B>"
+node packages/team-dataset/scripts/mc-generations.ts --arm native-wave --setting 4 --run-id cost-t4 --work-dir .tmp/mc/work/cost-t4 --full-audit-cost $COMMON
+```
+
+**3. The measured runs.** One command per arm, setting and repeat: 3 repeats of the native arm at 2 and 4 threads (`mc-t2-r1` to `mc-t4-r3`) and of the Showdown baseline at 4 and 6 game processes (`mc-gp4-r1` to `mc-gp6-r3`): 12 runs. Odd repeats play the baseline first, even repeats the native arm first. A run is one detached session that plays 7 generations (one cold, six warm) and alternates the two checkpoints. Wait for each to exit before starting the next (one at a time, never two at once):
+
+```bash
+for R in 1 2 3; do
+  ORDER="showdown native-wave"; [ $((R % 2)) -eq 0 ] && ORDER="native-wave showdown"
+  for ARM in $ORDER; do
+    for S in $([ $ARM = showdown ] && echo "4 6" || echo "2 4"); do
+      ID=$([ $ARM = showdown ] && echo mc-gp$S-r$R || echo mc-t$S-r$R)
+      node packages/team-dataset/scripts/mc-generations.ts --arm $ARM --setting $S --run-id $ID --work-dir .tmp/mc/work/$ID $COMMON || echo "$ID: exit $? (see its record)"
+    done
+  done
+done
+```
+
+Each run leaves one file in `.tmp/mc/out/<run id>/`:
+
+- `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts) and the teardown. This is what the verdict reads.
+- `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
+- `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
+
+The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
+
+**A void run.** A void window gives no verdict, so a void run is run again, alone, with the same command and the same `--run-id`: the new record replaces the old one in its directory, and the guard runs first, so wait until the host is idle again. If the reason names a leftover process, end it by its pid and check with the preflight. A run that is void twice for the same reason is a finding to journal, not something to retry.
+
+**4. The verdict.** After all 12 runs hold a `generation-run.json` (and no `generation-void.json`):
+
+```bash
+node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan config/throughput/mc-window-generations.json   # exit 0: K1 pass; 1: not passed; 3: void or incomplete
+```
+
+It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, and the full-audit cost run apart. Its last reading is the K1 pass rule, printed as:
+
+> K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
+
+K1 passes when the warm ratio is at least 10x, the amortised ratio at the planned run length (200 generations) is at least 9.5x, and every native run's cold fixed CPU (at most 60,000 ms) and cold fixed wall time (at most 180,000 ms) are within their ceilings. A window with a void run is void (exit 3, the reasons listed), and one with a setting that has fewer than 3 runs is incomplete (exit 3): run what is missing and ask again. Journal the preflight output, the verdict text, the machine state and the plan hash the verdict prints.

@@ -23,7 +23,9 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     for (const file of readdirSync(dir)) {
       const config = readTrainingRunConfig(JSON.parse(readFileSync(join(dir, file), "utf8")));
       expect(config.learner.device).toBe("cuda");
-      expect(config.generation.baseline_games.map((b) => b.actor).sort()).toEqual(["actor-rule", "random-legal"]);
+      // the generation window's config adds the damage-aware seat to the two scripted baselines
+      const expected = file === "public-gpu16-window.json" ? ["actor-rule", "damage-aware", "random-legal"] : ["actor-rule", "random-legal"];
+      expect(config.generation.baseline_games.map((b) => b.actor).sort()).toEqual(expected);
       expect(config.team_dataset).toBeDefined();
     }
   });
