@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.checkpoint.files import CheckpointFileError, checkpoint_bytes, write_checkpoint
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
@@ -1167,3 +1168,380 @@ def test_a_request_published_while_the_service_waits_is_served(service: Any) -> 
     assert time.monotonic() - started < 5
     timer.join()
     assert len(worker.wait(box[0])) == 2
+
+
+# -- the reload gate ------------------------------------------------------------------------------
+
+
+class Gated:
+    """A started service on the row-invariant oracle, with the calls of the gate recorded."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        cache_dir: Path | None = None,
+        seed: int = 3,
+    ) -> None:
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        self.dir = tmp_path
+        self.events: list[dict[str, Any]] = []
+        self.rinv_runs: list[int] = []
+        self.cross_runs: list[int] = []
+        self.service = make_service(1, networks())
+        oracle(self.service)
+        real_run = rinv.run_rinv
+
+        def counted_run(*a: Any, **k: Any) -> Any:
+            self.rinv_runs.append(1)
+            return real_run(*a, **k)
+
+        monkeypatch.setattr(rinv, "run_rinv", counted_run)
+        monkeypatch.setattr(
+            wave_host,
+            "ensure_environment",
+            lambda *a, **k: fp.fingerprint(
+                self.service.inference.config_hash, fp.r_inv_entry(True, 5, "cd" * 32)
+            ),
+        )
+        real_cross = self.service.cross_worker_check
+
+        def counted_cross(queries: Any, checks: int, seed: int) -> bool:
+            self.cross_runs.append(checks)
+            return real_cross(queries, checks, seed)
+
+        self.service.cross_worker_check = counted_cross  # type: ignore[method-assign]
+        self.args = argparse.Namespace(
+            rinv_cache=None if cache_dir is None else str(cache_dir),
+            rinv_checks=10,
+            seed=seed,
+            device="cpu",
+            rinv_views=None,
+        )
+        self.start = self.service.ensure_environment(
+            self.args, FakePorts(), tmp_path, self.events.append
+        )
+        self.cross_runs.clear()  # the start's own full check is not a reload's
+        self.run_dir = tmp_path / "run"
+        self.pairs: dict[int, tuple[str, str]] = {}
+
+    def pair(self, n: int) -> tuple[str, str]:
+        if n not in self.pairs:
+            self.pairs[n] = store_pair(self.run_dir, other_networks(10 + n))
+        return self.pairs[n]
+
+    def reload(self, n: int, generation: int) -> dict[str, Any]:
+        self.service.reload_ids(self.run_dir, *self.pair(n))
+        return self.service.reload_gate(generation, self.events.append)
+
+    def environment(self) -> dict[str, Any]:
+        return fp.read_fingerprint(self.dir / fp.FINGERPRINT_FILE)
+
+    def gates(self) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["kind"] == "reload_gate"]
+
+
+@pytest.fixture
+def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    g = Gated(tmp_path, monkeypatch)
+    yield g
+    g.service.stop()
+
+
+def test_the_first_reload_after_start_runs_the_full_check_then_a_probe_passes_alone(
+    gated: Gated,
+) -> None:
+    first = gated.reload(1, generation=1)
+    assert first["gate"] == "full"
+    assert gated.rinv_runs == [1]
+    assert gated.cross_runs == [service_module.CROSS_CHECKS]
+    second = gated.reload(2, generation=2)
+    assert second["gate"] == "probe"  # the probe passed: no full check
+    assert gated.rinv_runs == [1]
+    assert gated.cross_runs == [service_module.CROSS_CHECKS, CROSS_PROBE_CHECKS]
+    assert [(e["gate"], e["passed"]) for e in gated.gates()] == [("full", True), ("probe", True)]
+    assert all(isinstance(e["seconds"], float) for e in gated.gates())
+
+
+def test_every_25th_reload_runs_the_full_check(gated: Gated) -> None:
+    gated.reload(1, 1)
+    gated.service.reloads = 23
+    assert gated.reload(2, 2)["gate"] == "probe"  # the 24th
+    assert gated.reload(1, 3)["gate"] == "full"  # the 25th
+    assert gated.reload(2, 4)["gate"] == "probe"  # the 26th
+    assert gated.rinv_runs == [1, 1]
+    assert service_module.RELOAD_FULL_EVERY == 25
+
+
+def test_the_cross_check_runs_once_for_each_distinct_checkpoint_pair(gated: Gated) -> None:
+    gated.reload(1, 1)  # full: the full cross check
+    gated.service.reloads = 1
+    for n, generation in ((2, 2), (1, 3), (2, 4), (3, 5), (3, 6)):
+        gated.reload(n, generation)
+    # pair 2 is new (sampled), pair 1 was seen by the full gate, pair 3 is new once
+    assert gated.cross_runs == [service_module.CROSS_CHECKS, CROSS_PROBE_CHECKS, CROSS_PROBE_CHECKS]
+
+
+def test_a_row_dependent_service_fails_the_probe_then_the_full_gate_and_raises(
+    gated: Gated,
+) -> None:
+    gated.reload(1, 1)
+    batch_dependent(gated.service)  # the reload made the replays depend on their rows
+    runs = len(gated.rinv_runs)
+    gated.service.reload_ids(gated.run_dir, *gated.pair(2))
+    with pytest.raises(RinvFailed, match="after a reload"):
+        gated.service.reload_gate(2, gated.events.append)
+    assert len(gated.rinv_runs) == runs + 1  # the probe failed, so the full gate ran
+    last = gated.gates()[-1]
+    assert (last["gate"], last["passed"]) == ("full", False)
+
+
+def test_a_non_finite_answer_fails_the_gate(gated: Gated) -> None:
+    gated.reload(1, 1)
+    real = gated.service.inference.forward_rows
+
+    def poisoned(role: str, index: int, queries: Any) -> Any:
+        logits, value, probabilities = real(role, index, queries)
+        return logits + float("nan"), value, probabilities
+
+    gated.service.inference.forward_rows = poisoned  # type: ignore[method-assign]
+    gated.service.reload_ids(gated.run_dir, *gated.pair(2))
+    with pytest.raises(RinvFailed):
+        gated.service.reload_gate(2)
+
+
+def test_a_reload_with_a_non_finite_weight_is_refused_before_anything_changes(
+    gated: Gated,
+) -> None:
+    nets = other_networks()
+    with torch.no_grad():
+        next(iter(nets["battle"].parameters()))[...] = float("inf")
+    before = {r: weights_digest(n) for r, n in gated.service.inference._networks.items()}
+    with pytest.raises(ServiceError, match="not finite"):
+        gated.service.reload(nets)
+    assert before == {r: weights_digest(n) for r, n in gated.service.inference._networks.items()}
+
+
+def test_the_chained_report_hash_is_deterministic_and_differs_by_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashes = []
+    for n, generation in enumerate((1, 1, 2)):
+        g = Gated(tmp_path / f"s{n}", monkeypatch)
+        try:
+            report = g.reload(1, generation)
+            entry = g.environment()["r_inv"]
+            want = sha256_hex(jcs({"prev": "cd" * 32, "gate": report}))
+            assert entry["report_sha256"] == want
+            report2 = g.reload(2, generation + 10)  # the next gate chains onto this one
+            assert g.environment()["r_inv"]["report_sha256"] == sha256_hex(
+                jcs({"prev": want, "gate": report2})
+            )
+            assert entry["result"] == "passed"
+            assert set(entry) == set(fp.R_INV_FIELDS)
+            assert entry["report_sha256"] != "cd" * 32
+            hashes.append(entry["report_sha256"])
+        finally:
+            g.service.stop()
+    assert hashes[0] == hashes[1]
+    assert hashes[0] != hashes[2]
+
+
+def test_the_rewritten_environment_keeps_its_fields_and_fingerprint(gated: Gated) -> None:
+    gated.reload(1, 1)
+    now = gated.environment()
+    assert set(now) == set(gated.start)
+    assert fp.same_environment(now, gated.start)
+    assert now["r_inv"]["report_sha256"] != gated.start["r_inv"]["report_sha256"]
+    assert now["batching"] == "mixed"
+
+
+def test_a_failing_sample_runs_the_full_cross_check_and_a_failing_full_one_falls_back(
+    gated: Gated,
+) -> None:
+    gated.reload(1, 1)
+    gated.cross_runs.clear()
+    real = gated.service.cross_worker_check
+
+    def sample_fails(queries: Any, checks: int, seed: int) -> bool:
+        if checks == CROSS_PROBE_CHECKS:
+            gated.cross_runs.append(checks)
+            return False
+        return real(queries, checks, seed)  # counted
+
+    gated.service.cross_worker_check = sample_fails  # type: ignore[method-assign]
+    gated.reload(2, 2)  # the sample fails, the full check passes: still mixing
+    assert gated.cross_runs == [CROSS_PROBE_CHECKS, service_module.CROSS_CHECKS]
+    assert gated.service.mix_workers
+
+    def never(queries: Any, checks: int, seed: int) -> bool:
+        return False
+
+    gated.service.cross_worker_check = never  # type: ignore[method-assign]
+    gated.reload(3, 3)
+    assert not gated.service.mix_workers
+    assert gated.service.batching == "per_worker"
+    gated.reload(1, 4)  # not mixing: no cross check at all
+
+
+def test_the_gate_needs_a_started_service_and_an_ungated_reload(
+    tmp_path: Path, gated: Gated
+) -> None:
+    other = make_service(1)
+    try:
+        with pytest.raises(ServiceError, match="follows"):
+            other.reload_gate(1)
+    finally:
+        other.stop()
+    with pytest.raises(ServiceError, match="follows"):
+        gated.service.reload_gate(1)  # nothing was reloaded
+    gated.reload(1, 1)
+    with pytest.raises(ServiceError, match="follows"):
+        gated.service.reload_gate(2)  # the reload was gated already
+
+
+def test_the_gate_events_go_to_the_cache_directory_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_dir = tmp_path / "cache"
+    g = Gated(tmp_path / "w", monkeypatch, cache_dir)
+    try:
+        g.reload(1, 1)
+        lines = (cache_dir / startup_cache.EVIDENCE_FILE).read_text(encoding="utf-8").splitlines()
+        events = [json.loads(line) for line in lines]
+        assert [e["kind"] for e in events] == ["reload_gate"]
+        assert events[0]["gate"] == "full"
+        assert events[0]["passed"] is True
+    finally:
+        g.service.stop()
+
+
+def serve_rows(service: InferenceService, order: list[list[EncodedQuery]], bucket: int) -> None:
+    worker = attach(service)
+    for half, queries in enumerate(order):
+        section = worker.submit(half % 2, "battle", bucket, queries)
+        while not service.serve_step(timeout=1):
+            pass
+        worker.wait(section)
+
+
+def test_the_rows_kept_for_the_next_gate_do_not_depend_on_the_arrival_order() -> None:
+    index, queries = bucket_queries("battle", 4)
+    kept: list[list[str]] = []
+    for order in ([queries[:2], queries[2:]], [queries[3:], queries[:1], queries[1:3]]):
+        service = make_service(1)
+        try:
+            service.set_ready()
+            serve_rows(service, order, index)
+            reservoir = service._reservoirs[("battle", index)]
+            kept.append([rinv.query_key(q) for q in reservoir.rows()])
+        finally:
+            service.stop()
+    assert kept[0] == kept[1]
+    assert len(kept[0]) == 4
+
+
+def test_the_gate_probes_the_rows_served_in_the_previous_generation(gated: Gated) -> None:
+    index, queries = bucket_queries("battle", 3)
+    gated.service.set_ready()
+    serve_rows(gated.service, [queries], index)
+    kept = sorted((q for q in queries), key=startup_cache.row_rank)
+    served = {rinv.query_key(q) for q in kept[: startup_cache.GATE_PER_BUCKET]}
+    report = gated.reload(1, 1)
+    probed = {k.split(":")[2] for k in report["probe"] if k.startswith(f"battle:{index}:")}
+    assert served <= probed  # the rows of smallest rank, as served, are probed
+    assert not gated.service._reservoirs  # the next generation starts empty
+    again = gated.reload(2, 2)  # nothing was served since: the previous rows stay in use
+    assert {k for k in again["probe"] if k.startswith(f"battle:{index}:")} == {
+        k for k in report["probe"] if k.startswith(f"battle:{index}:")
+    }
+    assert {role for role, _ in (tuple(k.split(":")[:2]) for k in report["probe"])} == {
+        "preview",
+        "battle",
+    }
+
+
+def test_no_half_wave_is_served_before_the_reload_is_gated(gated: Gated) -> None:
+    gated.service.set_ready()
+    worker = attach(gated.service)
+    index, queries = bucket_queries("battle", 2)
+    gated.service.reload_ids(gated.run_dir, *gated.pair(1))
+    worker.submit(0, "battle", index, queries)
+    with pytest.raises(ServiceError, match="gate"):
+        gated.service.serve_step(timeout=0.1)
+    gated.service.reload_gate(1)
+    assert gated.service.serve_step(timeout=1) == 1  # the section waited, now served
+
+
+def test_a_failed_gate_leaves_the_service_refusing_to_serve(gated: Gated) -> None:
+    gated.reload(1, 1)
+    batch_dependent(gated.service)
+    gated.service.reload_ids(gated.run_dir, *gated.pair(2))
+    with pytest.raises(RinvFailed):
+        gated.service.reload_gate(2)
+    with pytest.raises(ServiceError, match="gate"):
+        gated.service.serve_step(timeout=0.1)
+
+
+def test_a_refused_reload_is_not_counted_and_leaves_nothing_to_gate(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = itertools.count()
+    monkeypatch.setattr(startup_cache, "weights_digest", lambda net: f"{next(calls):064x}")
+    with pytest.raises(ServiceError):
+        gated.service.reload_ids(gated.run_dir, *gated.pair(1))
+    monkeypatch.undo()
+    assert gated.service.reloads == 0
+    assert gated.service._reloaded is None
+
+
+def test_a_failed_service_cannot_be_gated(gated: Gated) -> None:
+    gated.reload(1, 1)
+    gated.service.reload_ids(gated.run_dir, *gated.pair(2))
+    gated.service._failed = True
+    with pytest.raises(ServiceError, match="failed"):
+        gated.service.reload_gate(2)
+
+
+def test_the_environment_queries_stay_the_rinv_count_and_the_probe_count_is_in_the_report(
+    gated: Gated,
+) -> None:
+    first = gated.reload(1, 1)
+    full_queries = gated.environment()["r_inv"]["queries"]
+    assert full_queries == first["r_inv"]["queries"]
+    second = gated.reload(2, 2)
+    assert gated.environment()["r_inv"]["queries"] == full_queries  # a probe gate keeps it
+    assert second["probe_queries"] == len(second["probe"]) > 0
+    assert "queries" not in second.get("r_inv", {}) or second["gate"] == "full"
+
+
+def test_a_per_worker_fallback_keeps_the_file_so_a_rerun_can_write_it(gated: Gated) -> None:
+    gated.reload(1, 1)
+
+    def never(queries: Any, checks: int, seed: int) -> bool:
+        return False
+
+    gated.service.cross_worker_check = never  # type: ignore[method-assign]
+    report = gated.reload(2, 2)
+    assert report["batching"] == "per_worker"
+    assert gated.environment()["batching"] == "mixed"  # the file keeps the start's record
+    rewritten = gated.environment()
+    wave_host.write_environment(str(gated.dir / fp.FINGERPRINT_FILE), gated.start)
+    wave_host.write_environment(str(gated.dir / fp.FINGERPRINT_FILE), rewritten)
+
+
+def test_the_public_reload_is_gated_like_a_reload_by_id(gated: Gated) -> None:
+    gated.service.set_ready()
+    worker = attach(gated.service)
+    index, queries = bucket_queries("battle", 2)
+    gated.service.reload(other_networks(31))
+    assert gated.service.reloads == 1
+    worker.submit(0, "battle", index, queries)
+    with pytest.raises(ServiceError, match="gate"):
+        gated.service.serve_step(timeout=0.1)
+    report = gated.service.reload_gate(1)
+    assert report["gate"] == "full"
+    assert set(report["checkpoints"]) == {"preview", "battle"}
+    assert gated.service.serve_step(timeout=1) == 1
+    gated.service.reload(other_networks(32))
+    assert gated.service.reload_gate(2)["gate"] == "probe"
