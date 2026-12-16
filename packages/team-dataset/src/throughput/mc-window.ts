@@ -355,7 +355,8 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   // A generation of a `mc-window/4` window is the config's `generation.games`: it must reach the plan's native games per generation (the plan's size, not the whole window's).
   const sizeMin = plan.format === "mc-window/4" ? plan.min_native_games_per_generation : plan.min_games;
   const baselines = at(facts.run_config, "generation", "baseline_games");
-  const damageAware = Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3");
+  const damageAwareNeeded = plan.format !== "mc-window/4"; // a window of generations plays the training loop's game mix, which seats no damage-aware baseline
+  const damageAware = !damageAwareNeeded || (Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3"));
   checks.push(
     isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
       ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)

@@ -29,17 +29,12 @@
       {
         "actor": "random-legal",
         "policy_id": "random-legal@v1",
-        "games": 64
+        "games": 384
       },
       {
         "actor": "actor-rule",
         "policy_id": "actor-rule@v1",
-        "games": 64
-      },
-      {
-        "actor": "damage-aware",
-        "policy_id": "damage-aware@v3",
-        "games": 64
+        "games": 384
       }
     ],
     "excluded_abilities": [

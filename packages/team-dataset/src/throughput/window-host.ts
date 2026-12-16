@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import type { Check, WindowPlan } from "./mc-window.ts";
 
 export interface HostFacts {
-  /** The engine checkout: whether `dist/sim/index.js` (what `make showdown` builds) is there, and its `git rev-parse HEAD` (null when unreadable). */
-  engine: { built: boolean; head: string | null };
+  /** The engine checkout: whether `dist/sim/index.js` (what `make showdown` builds) is there, and its `git rev-parse HEAD` (null when unreadable) and whether `git status --porcelain` there is empty. */
+  engine: { built: boolean; head: string | null; clean: boolean };
   /** The native engine's install (`--module-root`): the probe binary is an executable file, and the format export it reads is there. */
   ninjask: { probe_ready: boolean; format_export: boolean };
   /** The wave worker beside the extension: the SHA-256 of its bytes and the fork commit its `build.json` names; null when it cannot be read. */
@@ -42,10 +42,11 @@ export function readHostFacts(input: { showdownRoot: string; moduleRoot: string;
     }
   })();
   const head = input.run("git", ["-C", input.showdownRoot, "rev-parse", "HEAD"]);
+  const status = input.run("git", ["-C", input.showdownRoot, "status", "--porcelain"]);
   const smi = input.run("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"]);
   const gpus = smi.code === 0 ? smi.stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "") : [];
   return {
-    engine: { built: isFile(join(input.showdownRoot, "dist", "sim", "index.js"), constants.R_OK), head: head.code === 0 && head.stdout.trim() !== "" ? head.stdout.trim() : null },
+    engine: { built: isFile(join(input.showdownRoot, "dist", "sim", "index.js"), constants.R_OK), head: head.code === 0 && head.stdout.trim() !== "" ? head.stdout.trim() : null, clean: status.code === 0 && status.stdout.trim() === "" },
     ninjask: { probe_ready: isFile(join(input.moduleRoot, "target", "release", "ninjask-probe"), constants.X_OK), format_export: isFile(join(input.moduleRoot, FORMAT_EXPORT), constants.R_OK) },
     worker,
     gpus: gpus.length > 0 ? gpus : null,
@@ -67,7 +68,9 @@ export function hostChecks(plan: WindowPlan, pinned: { showdown: string }, host:
         ? fail("engine build", "the engine checkout's commit cannot be read")
         : engine.head !== pinned.showdown
           ? fail("engine build", `the engine checkout is at ${engine.head.slice(0, 8)}, not the pinned ${pinned.showdown.slice(0, 8)} (run \`git submodule update --init vendor/pokemon-showdown\` and \`make showdown\`)`)
-          : pass("engine build", `Showdown ${pinned.showdown.slice(0, 8)} is checked out and built`),
+          : !engine.clean
+            ? fail("engine build", "the engine checkout has uncommitted changes (or its status cannot be read): the pinned Showdown must be clean")
+            : pass("engine build", `Showdown ${pinned.showdown.slice(0, 8)} is checked out clean and built`),
   );
   checks.push(
     !ninjask.probe_ready
@@ -77,7 +80,13 @@ export function hostChecks(plan: WindowPlan, pinned: { showdown: string }, host:
         : pass("ninjask build", "the native probe and its format export are installed"),
   );
   if (plan.native_workers > 0) {
-    checks.push(worker === null ? fail("wave worker record", "areneon-wave-worker cannot be hashed (it is missing or unreadable beside the wave host's extension)") : pass("wave worker record", `areneon-wave-worker sha256 ${worker.sha256.slice(0, 16)}, fork commit ${worker.fork_commit === null ? "not named by its build.json" : worker.fork_commit.slice(0, 8)}`));
+    checks.push(
+      worker === null
+        ? fail("wave worker record", "areneon-wave-worker cannot be hashed (it is missing or unreadable beside the wave host's extension)")
+        : worker.fork_commit === null
+          ? fail("wave worker record", "the worker's build.json names no fork commit: its identity cannot be recorded")
+          : pass("wave worker record", `areneon-wave-worker sha256 ${worker.sha256.slice(0, 16)}, fork commit ${worker.fork_commit.slice(0, 8)}`),
+    );
   }
   checks.push(gpus === null ? fail("GPU", "nvidia-smi lists no GPU (the native arm's policy runs on one)") : pass("GPU", `${gpus.length} visible: ${gpus.join(", ")}`));
   return checks;

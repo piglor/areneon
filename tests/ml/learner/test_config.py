@@ -70,12 +70,7 @@ def test_the_committed_run_configs_are_valid() -> None:
     for file in files:
         config = read_run_config(json.loads(file.read_text()))
         assert config.team_dataset is True
-        actors = {b.actor for b in config.generation.baselines}
-        # the generation window's config adds the damage-aware seat to the two scripted baselines
-        assert actors in (
-            {"random-legal", "actor-rule"},
-            {"random-legal", "actor-rule", "damage-aware"},
-        )
+        assert {b.actor for b in config.generation.baselines} == {"random-legal", "actor-rule"}
 
 
 def test_the_value_warm_up_sample_reads_and_hashes_apart() -> None:

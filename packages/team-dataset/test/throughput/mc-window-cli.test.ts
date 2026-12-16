@@ -58,7 +58,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
 }
 
 const verifyCalls: string[][] = [];
-interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number; engineHead?: string; gpu?: { code: number; stdout: string } }
+interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number; engineHead?: string; engineDirty?: boolean; gpu?: { code: number; stdout: string } }
 function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = { ARENEON_NATIVE_AUDIT: "sampled:13" }): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
   const errors: string[] = [];
@@ -67,6 +67,7 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
     run: (command, args) => {
       if (args.includes("verify")) verifyCalls.push([...args]);
       if (command === "nvidia-smi") return script.gpu ?? { code: 0, stdout: "NVIDIA GeForce RTX 4070\n" };
+      if (command === "git" && String(args[1]).endsWith("showdown") && args[2] === "status") return { code: 0, stdout: script.engineDirty === true ? " M sim/battle.ts\n" : "" };
       if (command === "git" && String(args[1]).endsWith("showdown") && args[2] === "rev-parse") return { code: 0, stdout: `${script.engineHead ?? PINNED_SHOWDOWN_COMMIT}\n` };
       if (command !== "git") return args.includes("verify") ? { code: script.verify ?? 0, stdout: "decisions 200000 (floor 200000), differences 0, admitted true\n" } : { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
       const rest = args.slice(2);
@@ -346,6 +347,9 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     expect(moved.lines.find((l) => l.startsWith("FAIL engine build"))).toContain("7244fe8e");
     const unreadable = run(files(), { engineHead: "" });
     expect(failedOf(unreadable)).toEqual(["engine build"]);
+    const dirty = run(files(), { engineDirty: true });
+    expect(failedOf(dirty)).toEqual(["engine build"]);
+    expect(dirty.lines.find((l) => l.startsWith("FAIL engine build"))).toContain("uncommitted");
   });
   it("names the native build rule: no probe binary, a probe that cannot run, no format export", () => {
     const f = files();
@@ -369,6 +373,14 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     expect(failedOf(fake)).toContain("wave worker record");
     expect(fake.lines.at(-1)).not.toContain("worker_sha256");
   });
+  it("fails closed when the worker's build record names no fork commit", () => {
+    const f = files();
+    const v = v4Window(f);
+    writeFileSync(join(f.dir, "build.json"), JSON.stringify({ worker: "bin/areneon-wave-worker" }));
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(failedOf(fake)).toContain("wave worker record");
+  });
   it("names the GPU rule: no card visible, nvidia-smi failing or listing nothing", () => {
     for (const gpu of [{ code: 1, stdout: "" }, { code: 0, stdout: "\n" }]) {
       const fake = run(files(), { gpu });
@@ -377,6 +389,14 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
       expect(fake.lines.find((l) => l.startsWith("FAIL GPU"))).toMatch(/nvidia-smi/);
     }
   });
+  it("does not ask for a damage-aware baseline entry of a generation plan: the training loop seats none", () => {
+    const f = files();
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, baseline_games: [] }, model: { encoder: { options: {} } } }));
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL run config"))).toEqual([]);
+  });
   it("is the only gate of the host's checks: a plan without generations asks for none of them", () => {
     const f = files();
     const fake = io(fakeProc([]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" });
@@ -384,10 +404,17 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     expect(fake.lines.some((l) => /GPU|engine build|ninjask build/.test(l))).toBe(false);
     expect(fake.lines.at(-1)).not.toContain("worker_sha256");
   });
-  it("accepts the window's reviewed training config: its generations reach the plan's size and the damage-aware seat is among the baselines", () => {
-    const f = files();
-    const reviewed = JSON.parse(readFileSync(join(repo, "config/training/public-gpu16-window.json"), "utf8")) as { generation: { games: number } };
+  it("accepts the window's reviewed training config, which is the training config with the generation scaled and nothing else", () => {
+    const source = JSON.parse(readFileSync(join(repo, "config/training/public-gpu16.json"), "utf8")) as { generation: { games: number; baseline_games: { games: number }[] } };
+    const reviewed = JSON.parse(readFileSync(join(repo, "config/training/public-gpu16-window.json"), "utf8")) as typeof source;
+    const without = (c: typeof source): unknown => ({ ...c, generation: { ...c.generation, games: 0, baseline_games: c.generation.baseline_games.map((b) => ({ ...b, games: 0 })) } });
+    expect(without(reviewed)).toEqual(without(source));
     expect(reviewed.generation.games).toBeGreaterThanOrEqual((JSON.parse(readFileSync(V4_PLAN, "utf8")) as { min_native_games_per_generation: number }).min_native_games_per_generation);
+    // the baseline share is the training config's, exactly
+    const share = (c: typeof source): [number, number] => [c.generation.baseline_games.reduce((n, b) => n + b.games, 0), c.generation.games];
+    expect(share(reviewed)[0] * share(source)[1]).toBe(share(source)[0] * share(reviewed)[1]);
+    expect(reviewed.generation.baseline_games.map((b) => b.games)).toEqual(source.generation.baseline_games.map((b) => (b.games * reviewed.generation.games) / source.generation.games));
+    const f = files();
     writeFileSync(f.config, JSON.stringify(reviewed));
     const v = v4Window(f);
     const fake = io(fakeProc([]), {}, v.env);
