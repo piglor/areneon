@@ -43,6 +43,10 @@ H_FORMAT, H_STATIC_END, H_ENCODER_FORMAT = 8, 12, 16
 H_ENCODER_DIGEST, H_LAYOUT_HASH = 24, 56
 H_HALVES, H_ROLES, H_BUCKETS, H_SECTIONS = 88, 92, 96, 100
 H_MAX_PICKS, H_MAX_ROWS, H_SLOTS = 104, 108, 112
+# The arena's token rows per row: `MAX_ROWS = 2 * ROSTER` of crates/areneon-observe-core (the roster
+# capacity of both sides), not the networks' own token rows. A test holds both to the Rust.
+ROSTER = 12
+MAX_ROWS = 2 * ROSTER
 H_FILE_SIZE, H_CONTROL_OFFSET, H_SECTIONS_OFFSET = 120, 128, 136
 H_STRIDES, H_DTYPES = 144, 176
 # global control (offset ``control_offset``) and per-section control (``+ 64 * (1 + section)``)

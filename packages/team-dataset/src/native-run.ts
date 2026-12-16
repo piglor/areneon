@@ -29,6 +29,7 @@ import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
 import { type WaveHost, waveBackend } from "./native-wave-host.ts";
 import { processWaveHost } from "./native-wave-process.ts";
+import { ringWaveHost } from "./native-wave-ring.ts";
 import type { WaveSampling } from "./native-wave-request.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -43,19 +44,30 @@ const need = (name: string): string => {
   return value;
 };
 
-/** The wave host process of the composition root: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments. The run config's `max_turns` reaches the host in each wave request. */
-export function defaultWaveHost(): WaveHost {
-  const text = process.env.ARENEON_WAVE_HOST_COMMAND;
-  if (text === undefined || text === "") throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND names the wave host program and is not set");
+const commandList = (name: string, what: string): string[] => {
+  const text = process.env[name];
+  if (text === undefined || text === "") throw new NativeRunError(`${name} names the ${what} and is not set`);
   let list: unknown;
   try {
     list = JSON.parse(text);
   } catch {
     list = null;
   }
-  if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new NativeRunError("ARENEON_WAVE_HOST_COMMAND is a JSON list of strings: the program, then its arguments");
-  return processWaveHost({ command: list[0] as string, args: list.slice(1) as string[] });
+  if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new NativeRunError(`${name} is a JSON list of strings: the program, then its arguments`);
+  return list as string[];
+};
+
+/**
+ * The wave host of the composition root. By default the in-process host: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments (one Python process plays the wave).
+ * With `workers` (`--native-workers`) the service-and-workers host instead: `ARENEON_WAVE_SERVICE_COMMAND` is the JSON list of the per-GPU inference service's program and its fixed
+ * arguments (the networks, the format export, `--worker-bin`), and the host starts that service with `workers` Rust game workers per attempt. The two hosts answer the same request with the same records.
+ * The run config's `max_turns` reaches the host in each wave request.
+ */
+export function defaultWaveHost(workers?: number): WaveHost {
+  const list = commandList(workers === undefined ? "ARENEON_WAVE_HOST_COMMAND" : "ARENEON_WAVE_SERVICE_COMMAND", workers === undefined ? "wave host program" : "inference service program");
+  return workers === undefined ? processWaveHost({ command: list[0] as string, args: list.slice(1) }) : ringWaveHost({ command: list[0] as string, args: list.slice(1), workers });
 }
+
 
 /** The seats the audit checks: the run's own policy seats (an Episode's `behaviour_policy_id` is the run's policy id or its routed one), the decisions it trains on. */
 export const auditedSeat = (policy_id: string, routed_policy_id?: string): ((side: string) => boolean) => (side) => side === policy_id || (routed_policy_id !== undefined && side === routed_policy_id);
@@ -187,7 +199,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost() : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? defaultWaveHost(wave?.workers) : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined

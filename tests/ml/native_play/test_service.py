@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -387,12 +388,15 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     command = service.worker_command(0, "/bin/worker", "/tmp/inference-env.json")
     assert command == [
         "/bin/worker", "--policy", "ring",
-        "--ring-name", os.path.basename(ring.path),
+        "--ring-name", "/" + os.path.basename(ring.path),
         "--ring-req-fd", str(ring.req_fd), "--ring-done-fd", str(ring.done_fd),
         "--service-pid", str(os.getpid()),
         "--encoder-version", service.encoder_version,
         "--environment", "/tmp/inference-env.json",
     ]  # fmt: skip
+    name = command[command.index("--ring-name") + 1]
+    assert re.fullmatch(r"/areneon-ring-[0-9a-f]{1,32}-[0-9]+", name)  # the worker's ring_name_ok
+    assert service.worker_command(0, "/bin/worker", "e.json", ["--dex", "d"])[-2:] == ["--dex", "d"]
     assert service.encoder_version.startswith("enc1:")
     assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
     assert stat.S_IMODE(os.stat(ring.path).st_mode) == 0o600
@@ -498,7 +502,7 @@ def test_a_real_spawn_passes_the_arguments_and_the_stdio(tmp_path: Path) -> None
         service.spawn_workers(str(script), "env.json")
         service.processes[0].wait()
         text = os.read(ours[0][1], 4096).decode()
-        assert "--policy ring --ring-name areneon-ring-" in text
+        assert "--policy ring --ring-name /areneon-ring-" in text
         assert "--environment env.json" in text
         assert os.read(ours[0][1], 1) == b""  # EOF: nobody holds the write end any more
         assert service.run(until_idle=0.01) == 1  # worker 0 exited with 3
@@ -557,6 +561,49 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
     }
     assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
     json.dumps(document)
+
+
+def test_main_hands_every_worker_the_shared_arguments(tmp_path: Path) -> None:
+    config = tiny_config(tmp_path / "cfg.json")
+    script = tmp_path / "w.sh"
+    script.write_text('#!/bin/sh\necho "$@"\nexit 0\n')
+    script.chmod(0o700)
+    ours = pipes_at(72, 1)
+    try:
+        code = service_module.main(
+            [
+                "--run-id", uuid.uuid4().hex, "--workers", "1", "--worker-bin", str(script),
+                "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
+                "--seeded-config", str(config), "--rows", "1",
+                "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "72",
+                "--dex", "/d/dex.json", "--root", "/r", "--slots", "5", "--regime", "open",
+                "--damage-aware-config", "/c/da.json",
+            ]
+        )  # fmt: skip
+        text = os.read(ours[0][1], 8192).decode().split()
+    finally:
+        for fd in ours[0]:
+            os.close(fd)
+    assert code == 0
+    shared = text[text.index("--root") :]
+    encoder = str(tmp_path / "env" / service_module.ENCODER_CONFIG_FILE)
+    assert shared == [
+        "--root", "/r", "--encoder-config", encoder, "--dex", "/d/dex.json", "--rows", "1",
+        "--slots", "5", "--regime", "open", "--damage-aware-config", "/c/da.json",
+    ]  # fmt: skip
+    written = json.loads(Path(encoder).read_text(encoding="utf-8"))
+    assert written["max_picks"] == networks()["battle"].config.encoder.max_picks
+
+
+def test_main_without_optional_arguments_gives_the_workers_only_the_root_and_the_encoder(
+    tmp_path: Path,
+) -> None:
+    args = service_module.parse_args(
+        ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    )
+    assert service_module.worker_arguments(args, tmp_path / "c.json", "/r") == [
+        "--root", "/r", "--encoder-config", str(tmp_path / "c.json"),
+    ]  # fmt: skip
 
 
 def test_stop_terminates_workers_still_running() -> None:

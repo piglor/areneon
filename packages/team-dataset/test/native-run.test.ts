@@ -316,6 +316,21 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(nativeGenerationRunner(wave(withBackend, "x"))).rejects.toThrow(/JSON list/);
   });
 
+  it("with workers (--native-workers) starts the service of ARENEON_WAVE_SERVICE_COMMAND with that many workers, and names the command it needs", async () => {
+    const script = fileURLToPath(new URL("./support/fake-ring-service.ts", import.meta.url));
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
+    expect(() => defaultWaveHost(2)).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "[1]");
+    expect(() => defaultWaveHost(2)).toThrow(/ARENEON_WAVE_SERVICE_COMMAND is a JSON list/);
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
+    vi.stubEnv("MODE", "ok");
+    const host = defaultWaveHost(2);
+    const kinds: string[] = [];
+    for await (const event of host.play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
+    expect(kinds).toEqual(["record", "record", "done"]);
+    await host.close();
+  });
+
   it("starts the host program of a valid command list with its arguments, and closes a host the runner could not use", async () => {
     const script = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
