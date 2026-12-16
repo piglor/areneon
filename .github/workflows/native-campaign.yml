@@ -1,7 +1,7 @@
 name: Native campaign
 
 # The shards of a native-ledger campaign, on Actions (Redmine #1636, parent #1539; docs/architecture/native-battle.md "Ledgers at the
-# #1636 pin"). Manual only. One of three campaigns per dispatch, on a ref of this repository (the vendored pins are the ref's):
+# #1636 pin"). Manual only. One of three campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
 #
 #   battle  the native-battle campaign: shards K/S of the fresh corpus (`native-campaign.ts shard`) on the verified dataset train-v1
 #           (a Release asset, synthetic, CC0). The corpus has the learned-pair mix, battle i taking the mix i mod 4, so a shard K/S
@@ -12,21 +12,19 @@ name: Native campaign
 #           ledger (`ledger`) from them, here.
 #   kernel  the damage kernel's campaign (`differential-kernel-admission.ts fresh`, then `ledger`), no native code.
 #
-# A plan job guards the ref (on main or the head of a branch of this repository) and fixes its SHA. The native engine is built once
+# A plan job fixes the dispatched commit's SHA.
+# There is no ref input and no checkout names a ref: the jobs run the commit the workflow is dispatched on (`gh workflow run native-campaign.yml
+# --ref <branch or tag>`; the workflow file and the code are both that ref's), in that ref's own cache scope, so no other branch's code
+# can write into main's. The dispatcher chooses the ref, so only people who can push to the repository can run it (as native-module.yml). The native engine is built once
 # (battle and probe). A shard job runs a group of shards in parallel processes (at most `groups` jobs at once, never more than 10: CI
 # is shared with pull requests) and uploads their output; a battle shard that shows a difference stops the run with the battle id
 # and seed. Probe and kernel then build their ledger from the shards (a difference stops there). Nothing is committed or published
 # by this workflow; the artifacts (30 days) are the evidence. Synthetic data only.
-run-name: native campaign ${{ inputs.campaign }} @ ${{ inputs.ref }} (${{ inputs.shards }} shards, ${{ inputs.count }})
+run-name: native campaign ${{ inputs.campaign }} @ ${{ github.ref_name }} (${{ inputs.shards }} shards, ${{ inputs.count }})
 
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: The git ref (branch, tag or commit) of this repository to run, with its submodules
-        required: true
-        default: main
-        type: string
       campaign:
         description: Which campaign
         required: true
@@ -51,7 +49,7 @@ on:
         default: "200000"
         type: string
       commit:
-        description: Kernel - the version commit the corpus's seed derives from (default - the ref's SHA); its kernel inputs must equal the ref's
+        description: Kernel - the version commit the corpus's seed derives from (default - the dispatched commit's SHA); its kernel inputs must equal that commit's
         required: false
         default: ""
         type: string
@@ -74,33 +72,10 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     outputs:
-      sha: ${{ steps.ref.outputs.sha }}
+      sha: ${{ github.sha }}
       matrix: ${{ steps.plan.outputs.matrix }}
       commit: ${{ steps.plan.outputs.commit }}
     steps:
-      # The ref is chosen by the caller, and the jobs run with main's cache scope: code from an untrusted ref (a fork's pull request
-      # head) could reach the runner's cache credential and plant an entry CI on main restores. So before any code of the ref is
-      # checked out (by this workflow's other jobs, which take the SHA this step resolves), the ref must resolve to a commit already
-      # on main or the head of a branch of this repository. The inputs reach the shell through env, never inline.
-      - name: the ref is on main or a branch of this repository
-        id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REF: ${{ inputs.ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "the ref has characters outside [A-Za-z0-9._/-]" >&2; exit 1; }
-          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref does not resolve to a commit" >&2; exit 1; }
-          on_main=$(gh api "repos/$REPO/compare/$sha...main" --jq '.status')
-          heads=$(gh api "repos/$REPO/commits/$sha/branches-where-head" --jq 'length')
-          if [[ "$on_main" != "ahead" && "$on_main" != "identical" && "$heads" == "0" ]]; then
-            echo "refused: $sha is neither on main nor the head of a branch of $REPO" >&2
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: the shard plan (the groups of shards one job each runs)
         id: plan
         env:
@@ -110,7 +85,7 @@ jobs:
           COUNT: ${{ inputs.count }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           COMMIT: ${{ inputs.commit }}
-          SHA: ${{ steps.ref.outputs.sha }}
+          SHA: ${{ github.sha }}
           PAIR: ${{ inputs.pair_identity }}
         shell: bash
         run: |
@@ -157,7 +132,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -250,7 +224,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           submodules: true
           persist-credentials: false
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
@@ -424,7 +397,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           submodules: true
           persist-credentials: false
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
