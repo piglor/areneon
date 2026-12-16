@@ -251,7 +251,6 @@ class InferenceService:
         self._chain = ""  # the report hash the next gate chains onto
         self._rinv_queries = 0  # the query count of the last full R-inv
         self._failed = False
-        self.failed_sections = 0  # sections answered with the error status since start
 
     # -- environment --------------------------------------------------------------------------
 
@@ -644,23 +643,30 @@ class InferenceService:
           ``{"kind":"refused","rule":...}`` (a half-wave is pending, an id is refused: the
           previous weights keep serving). A gate that fails replies refused and ends the service
           with 1: nothing is served on weights that did not pass.
-        - ``{"kind":"status"}``: ``{"kind":"status","failed_sections":n,"workers_alive":b,
-          "replays":n}``.
+        - ``{"kind":"status"}``: ``{"kind":"status","workers_alive":b,"replays":n}``.
         - ``{"kind":"stop"}``, or the end of ``requests_fd``: ``stop()`` and return 0.
 
         An unknown kind or field, a malformed line or a line over ``CONTROL_MAX_LINE`` bytes is
-        answered ``refused``; only the last also ends the service (1). With ``until_idle`` and no
-        workers the loop also ends after that many seconds without a request or a half-wave.
+        answered ``refused``; only the last also ends the service (1). A serve error (a
+        forward that raised: the sections in flight were answered with the error status) is
+        reported unasked as ``{"kind":"failed","rule":...}``, then the service stops and returns
+        1. With ``until_idle`` and no workers the loop also ends after that many seconds without
+        a request or a half-wave.
         """
         say = evidence or (lambda _event: None)
         buffer = b""
         quiet_since = time.monotonic()
         code: int | None = None
         while code is None:
-            served = self.serve_step(
-                timeout=IDLE_SECONDS if until_idle is None else CONTROL_POLL_SECONDS,
-                wake=(requests_fd,),
-            )
+            try:
+                served = self.serve_step(
+                    timeout=IDLE_SECONDS if until_idle is None else CONTROL_POLL_SECONDS,
+                    wake=(requests_fd,),
+                )
+            except Exception as exc:
+                self._reply(replies_fd, {"kind": "failed", "rule": f"{type(exc).__name__}: {exc}"})
+                code = 1
+                break
             if served:
                 quiet_since = time.monotonic()
             ready, _, _ = select.select([requests_fd], [], [], 0)
@@ -675,14 +681,18 @@ class InferenceService:
             buffer += chunk
             while code is None and b"\n" in buffer:
                 line, buffer = buffer.split(b"\n", 1)
-                code = self._control_line(line, run_dir, replies_fd, say)
-            if code is None and len(buffer) > CONTROL_MAX_LINE:
-                self._reply(
-                    replies_fd, {"kind": "refused", "rule": "a request line is over the limit"}
-                )
-                code = 1
+                if len(line) > CONTROL_MAX_LINE:  # a complete line, however it arrived
+                    code = self._over_the_limit(replies_fd)
+                else:
+                    code = self._control_line(line, run_dir, replies_fd, say)
+            if code is None and len(buffer) > CONTROL_MAX_LINE:  # a line with no end yet
+                code = self._over_the_limit(replies_fd)
         self.stop()
         return 0 if code is None else code
+
+    def _over_the_limit(self, replies_fd: int) -> int:
+        self._reply(replies_fd, {"kind": "refused", "rule": "a request line is over the limit"})
+        return 1
 
     @staticmethod
     def _reply(fd: int, document: dict[str, Any]) -> None:
@@ -707,7 +717,6 @@ class InferenceService:
                 replies_fd,
                 {
                     "kind": "status",
-                    "failed_sections": self.failed_sections,
                     "workers_alive": self.workers_alive(),
                     "replays": self.replays_served,
                 },
@@ -781,7 +790,6 @@ class InferenceService:
                 ring = self.rings[item.ring]
                 if ring.req_seq(item.section) != ring.done_seq(item.section):
                     ring.fail(item.section)
-                    self.failed_sections += 1
             raise
         return len(pending)
 
@@ -956,6 +964,10 @@ def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
 
 
+def _exit_on_signal(signum: int, _frame: Any) -> None:
+    raise SystemExit(128 + signum)
+
+
 def bind_to_parent(parent_pid: int) -> None:
     """Die with the parent: set the parent-death signal, then check the parent is still
     ``parent_pid`` (it may have died before the call, which the signal cannot report)."""
@@ -1046,6 +1058,8 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
         )
         return 1
     if args.control:
+        for signum in (signal.SIGTERM, signal.SIGHUP):  # so that stop() runs: rings unlinked
+            signal.signal(signum, _exit_on_signal)
         try:
             bind_to_parent(args.parent_pid)
         except ServiceError as exc:

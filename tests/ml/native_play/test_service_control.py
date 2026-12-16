@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -173,7 +174,7 @@ def test_a_service_that_could_not_restore_its_weights_exits_one(
     assert [r["kind"] for r in replies] == ["refused"]
 
 
-def test_status_reports_the_failed_sections_workers_and_replays(gated: Gated) -> None:
+def test_status_reports_the_workers_and_replays(gated: Gated) -> None:
     worker = attach(gated.service)
     bucket, queries = bucket_queries("battle", 2)
     section = worker.submit(0, "battle", bucket, queries)
@@ -184,7 +185,6 @@ def test_status_reports_the_failed_sections_workers_and_replays(gated: Gated) ->
     assert replies == [
         {
             "kind": "status",
-            "failed_sections": 0,
             "workers_alive": False,
             "replays": gated.service.replays_served,
         }
@@ -192,7 +192,9 @@ def test_status_reports_the_failed_sections_workers_and_replays(gated: Gated) ->
     assert replies[0]["replays"] >= 1
 
 
-def test_failed_sections_are_counted(gated: Gated, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_serve_error_is_reported_unasked_and_ends_the_service_with_one(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
     worker = attach(gated.service)
     bucket, queries = bucket_queries("battle", 2)
     worker.submit(0, "battle", bucket, queries)
@@ -201,10 +203,12 @@ def test_failed_sections_are_counted(gated: Gated, monkeypatch: pytest.MonkeyPat
         raise RuntimeError("device lost")
 
     monkeypatch.setattr(gated.service.inference, "forward_rows", boom)
-    with pytest.raises(RuntimeError):
-        gated.service.serve_step(timeout=1)
-    monkeypatch.undo()
-    assert gated.service.failed_sections == 1
+    paths = ring_paths(gated.service)
+    code, replies = converse(gated, lines({"kind": "status"}), eof=False)
+    assert code == 1
+    assert [r["kind"] for r in replies] == ["failed"]  # nothing is read after it
+    assert "device lost" in replies[0]["rule"]
+    assert not any(os.path.exists(p) for p in paths)
 
 
 def test_stop_and_end_of_input_both_unlink_the_rings(gated: Gated) -> None:
@@ -418,3 +422,194 @@ def test_a_process_bound_to_its_parent_dies_with_it() -> None:
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
+
+
+def test_a_complete_line_over_the_limit_ends_the_service_even_with_its_newline(
+    gated: Gated,
+) -> None:
+    req_r, req_w = os.pipe()
+    rep_r, rep_w = os.pipe()
+    limit = service_module.CONTROL_MAX_LINE
+
+    def feed() -> None:
+        write_all(req_w, b" " * (limit - 10))  # under the limit so far
+        time.sleep(0.3)
+        write_all(req_w, b" " * 20 + b'\n{"kind":"status"}\n')  # the line ends over it
+
+    writer = threading.Thread(target=feed)
+    writer.start()
+    try:
+        code = gated.service.serve_control(gated.run_dir, req_r, rep_w)
+    finally:
+        os.close(req_r)
+        os.close(rep_w)
+        writer.join(timeout=5)
+        os.close(req_w)
+    replies = [json.loads(x) for x in os.read(rep_r, 1 << 20).splitlines()]
+    os.close(rep_r)
+    assert code == 1
+    assert [r["kind"] for r in replies] == ["refused"]
+    assert "limit" in replies[0]["rule"]
+
+
+def test_a_line_exactly_at_the_limit_is_still_read(gated: Gated) -> None:
+    padding = b" " * (service_module.CONTROL_MAX_LINE - len(b'{"kind":"status"}'))
+    code, replies = converse(gated, b'{"kind":"status"}' + padding + b"\n")
+    assert code == 0
+    assert [r["kind"] for r in replies] == ["status"]
+
+
+# -- the wake on the control channel ----------------------------------------------------------
+
+
+class Live:
+    """``serve_control`` running on a thread, with the pipes of a driver."""
+
+    def __init__(self, g: Gated) -> None:
+        self.g = g
+        self.req_r, self.req_w = os.pipe()
+        self.rep_r, self.rep_w = os.pipe()
+        self.code: int | None = None
+        self.thread = threading.Thread(target=self._run)
+        self.thread.start()
+
+    def _run(self) -> None:
+        self.code = self.g.service.serve_control(self.g.run_dir, self.req_r, self.rep_w)
+
+    def ask(self, request: dict[str, Any], timeout: float = 5.0) -> tuple[dict[str, Any], float]:
+        began = time.monotonic()
+        write_all(self.req_w, lines(request))
+        ready, _, _ = select.select([self.rep_r], [], [], timeout)
+        assert ready, "no reply"
+        data = b""
+        while not data.endswith(b"\n"):
+            data += os.read(self.rep_r, 4096)
+        return json.loads(data), time.monotonic() - began
+
+    def finish(self) -> int | None:
+        write_all(self.req_w, lines({"kind": "stop"}))
+        self.thread.join(timeout=10)
+        for fd in (self.req_r, self.req_w, self.rep_r, self.rep_w):
+            os.close(fd)
+        return self.code
+
+
+def test_an_idle_service_answers_a_request_at_once(gated: Gated) -> None:
+    live = Live(gated)
+    time.sleep(0.3)  # the loop is now waiting on the wake, with nothing published
+    reply, seconds = live.ask({"kind": "status"})
+    assert reply["kind"] == "status"
+    assert seconds < 0.5 < service_module.IDLE_SECONDS
+    assert live.finish() == 0
+
+
+def test_control_replies_and_section_answers_interleave(gated: Gated) -> None:
+    worker = attach(gated.service)
+    bucket, queries = bucket_queries("battle", 2)
+    answered: list[int] = []
+    done = threading.Event()
+
+    def play() -> None:
+        with contextlib.suppress(Exception):  # the service ends when the test does
+            while not done.is_set():
+                worker.wait(worker.submit(0, "battle", bucket, queries))
+                answered.append(1)
+
+    player = threading.Thread(target=play)
+    live = Live(gated)
+    player.start()
+    try:
+        replays = []
+        for _ in range(5):
+            reply, seconds = live.ask({"kind": "status"})
+            assert seconds < 0.5
+            replays.append(reply["replays"])
+            time.sleep(0.1)
+    finally:
+        done.set()
+        player.join(timeout=10)
+        code = live.finish()
+    assert code == 0
+    assert replays == sorted(replays)
+    assert replays[-1] > replays[0] >= 0
+    assert len(answered) >= replays[-1] - 1
+
+
+def test_a_reload_met_by_a_published_section_is_refused_in_the_real_loop(gated: Gated) -> None:
+    worker = attach(gated.service)
+    bucket, queries = bucket_queries("battle", 2)
+    done = threading.Event()
+
+    def play() -> None:
+        with contextlib.suppress(Exception):
+            while not done.is_set():
+                worker.wait(worker.submit(0, "battle", bucket, queries))
+
+    player = threading.Thread(target=play)
+    live = Live(gated)
+    player.start()
+    try:
+        # the worker publishes again at once after each answer, so the reload (which loads the
+        # checkpoints first) finds a section pending
+        rules = []
+        for generation in range(1, 21):
+            reply, _ = live.ask(reload_request(gated, 1, generation), timeout=60)
+            if reply["kind"] == "refused":
+                rules.append(reply["rule"])
+                break
+    finally:
+        done.set()
+        player.join(timeout=10)
+        live.finish()
+    assert rules
+    assert "answered first" in rules[0]
+
+
+# -- signals ------------------------------------------------------------------------------------
+
+
+def test_sigterm_stops_a_control_service_cleanly(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    ids = store_pair(run_dir, other_networks(5))
+    script = tmp_path / "w.sh"
+    script.write_text("#!/bin/sh\nexec sleep 60\n")
+    script.chmod(0o700)
+    run = uuid.uuid4().hex
+    ours = pipes_at(76, 1)
+    command = [
+        sys.executable, "-m", "areneon_ml.native_play.service",
+        "--run-id", run, "--workers", "1", "--worker-bin", str(script),
+        "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
+        "--preview", ids[0], "--battle", ids[1], "--rows", "1",
+        "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "76",
+        "--run-dir", str(run_dir), "--control", "--parent-pid", str(os.getpid()),
+    ]  # fmt: skip
+    ring = os.path.join("/dev/shm", ring_name(run, 0))
+    proc = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(76, 77)
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while not os.path.exists(ring) and time.monotonic() < deadline:
+            assert proc.poll() is None
+            time.sleep(0.1)
+        time.sleep(1.0)  # past the start-up: serving, with the worker running
+        assert os.path.exists(ring)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) != 0
+        assert not os.path.exists(ring)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for fd in (*ours[0], 76, 77):
+            os.close(fd)
+        for stream in (proc.stdin, proc.stdout):
+            if stream:
+                stream.close()
+
+
+def test_the_signal_handler_exits_with_the_conventional_code() -> None:
+    with pytest.raises(SystemExit) as stopped:
+        service_module._exit_on_signal(signal.SIGTERM, None)
+    assert stopped.value.code == 128 + signal.SIGTERM
