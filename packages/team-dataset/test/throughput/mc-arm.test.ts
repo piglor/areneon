@@ -138,7 +138,7 @@ describe("native workers", () => {
     expect(arm.args).toEqual(["--native-workers", "12"]);
     expect(arm.description.arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 12 }]);
     expect(arm.description.arm.label).toContain("12 Rust workers");
-    expect(mcArm(options(dir, { workers: 1 })).description.arm.label).toContain("1 Rust worker,");
+    expect(mcArm(options(dir, { workers: 1, args: ["{workers}"] })).description.arm.label).toContain("1 Rust worker,");
   });
   it("adds no parameter for the in-process host, and refuses {workers} then, or a count out of range", () => {
     const dir = tempDir();
@@ -150,8 +150,14 @@ describe("native workers", () => {
   it("voids a run whose command reports another worker count, and keeps the command's own value when it agrees", async () => {
     const dir = tempDir();
     writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 4 }])));
-    expect((await mcArm(options(dir, { workers: 4 })).collect(context(dir))).arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 4 }]);
-    await expect(mcArm(options(dir, { workers: 6 })).collect(context(dir))).rejects.toThrow(McArmError);
+    expect((await mcArm(options(dir, { workers: 4, args: ["{workers}"] })).collect(context(dir))).arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 4 }]);
+    await expect(mcArm(options(dir, { workers: 6, args: ["{workers}"] })).collect(context(dir))).rejects.toThrow(McArmError);
+  });
+  it("refuses workers that the command line does not take, and a report that does not name its workers", async () => {
+    const dir = tempDir();
+    expect(() => mcArm(options(dir, { workers: 12 }))).toThrow(/does not use \{workers\}/);
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }])));
+    await expect(mcArm(options(dir, { workers: 4, args: ["{workers}"] })).collect(context(dir))).rejects.toThrow(/reports no native_workers/);
   });
 });
 

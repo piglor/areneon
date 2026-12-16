@@ -27,6 +27,8 @@ const { values } = parseArgs({
     // the inference service and the Rust workers of a wave arm with workers: a child named like the service, and N children whose program is named areneon-wave-worker, each burning CPU
     "service-burn-ms": { type: "string", default: "-1" },
     workers: { type: "string", default: "0" },
+    // the worker count the launcher reports (a real launcher repeats the harness's native_workers)
+    "workers-arg": { type: "string" },
     "worker-burn-ms": { type: "string", default: "0" },
   },
 });
@@ -68,7 +70,7 @@ if (values.report !== undefined) {
     values.report,
     JSON.stringify({
       schema_version: 1,
-      arm: { id: "fake", label: "Fake arm", parameters: [{ name: "children", value: Number(values.children) }] },
+      arm: { id: "fake", label: "Fake arm", parameters: [{ name: "children", value: Number(values.children) }, ...(values["workers-arg"] === undefined ? [] : [{ name: "native_workers", value: Number(values["workers-arg"]) }])] },
       plan: { pool_id: "fake-pool", pool_hash: hash("1"), plan_hash: null, config_hash: null },
       counts: { games: Number(values.games), games_forfeited: 0, games_on_showdown: 0, decisions: Number(values.decisions), scripted_decisions: 0 },
       phases: [{ name: "play", kind: "play", wall_ms: Number(values["hold-ms"]), cpu_ms: null }],

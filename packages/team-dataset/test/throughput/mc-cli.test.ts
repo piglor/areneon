@@ -68,7 +68,7 @@ describe("run --arm mc, the sweep alone", () => {
 
   it("counts the inference service and every Rust worker in the tree's CPU, each by its role", async () => {
     const out = join(tempDir(), "out");
-    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "3", "--", process.execPath, FAKE_ARM, "--native-wave", "--service-burn-ms", "300", "--workers", "3", "--worker-burn-ms", "200", "--hold-ms", "150", "--decisions", "9", "--report", "{report}"]));
+    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "3", "--", process.execPath, FAKE_ARM, "--native-wave", "--workers-arg", "{workers}", "--service-burn-ms", "300", "--workers", "3", "--worker-burn-ms", "200", "--hold-ms", "150", "--decisions", "9", "--report", "{report}"]));
     expect(run.code).toBe(0);
     const one = record(out, "mc-t1-r1");
     const role = (name: string) => one.cpu.by_role.find((r) => r.role === name);
@@ -83,7 +83,7 @@ describe("run --arm mc, the sweep alone", () => {
 
   it("gives the arm the worker count: {workers} in its arguments, and the record's native_workers parameter", async () => {
     const out = join(tempDir(), "out");
-    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "4", "--", process.execPath, FAKE_ARM, "--native-wave", "--hold-ms", "50", "--decisions", "9", "--report", "{report}", "--children", "{workers}"]));
+    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "4", "--", process.execPath, FAKE_ARM, "--native-wave", "--hold-ms", "50", "--decisions", "9", "--report", "{report}", "--children", "{workers}", "--workers-arg", "{workers}"]));
     expect(run.err).toBe("");
     expect(record(out, "mc-t1-r1").report.arm.parameters).toEqual([{ name: "children", value: 4 }, { name: "native_threads", value: 1 }, { name: "native_workers", value: 4 }]);
     const without = await cli(argv(join(tempDir(), "out"), ["--mode", "non-idle", "--native-threads", "1", "--", process.execPath, FAKE_ARM, "--children", "{workers}", "--report", "{report}"]));

@@ -79,6 +79,7 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
     plan: { pool_id: options.poolId, pool_hash: options.poolHash, plan_hash: null, config_hash: null },
     gpu_used: options.gpu,
   };
+  if (workers > 0 && !options.args.some((arg) => arg.includes(WORKERS_PLACEHOLDER))) throw new McArmError(`the run has ${workers} native workers but the arguments do not use ${WORKERS_PLACEHOLDER}: the command would not play with them`);
   if (workers === 0 && options.args.some((arg) => arg.includes(WORKERS_PLACEHOLDER))) throw new McArmError(`the arguments use ${WORKERS_PLACEHOLDER} but the run has no native workers`);
   if (options.runId === undefined && options.args.some((arg) => arg.includes(RUN_PLACEHOLDER))) throw new McArmError(`the arguments use ${RUN_PLACEHOLDER} but the run has no id`);
   const values: Record<string, string> = { [THREADS_PLACEHOLDER]: String(options.threads), [REPORT_PLACEHOLDER]: options.reportPath, [WORKERS_PLACEHOLDER]: String(workers), ...(options.runId === undefined ? {} : { [RUN_PLACEHOLDER]: options.runId }) };
@@ -93,6 +94,7 @@ export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescri
   });
   return { ...own, description, collect: async (context) => {
       const report = await own.collect(context);
+      if (workers > 0 && !report.arm.parameters.some((p) => p.name === "native_workers")) throw new McArmError("the command's report reports no native_workers although the run has native workers: the run is void");
       // the arm and the pool are the harness's, so the sweep and the baseline are told apart and compared on the pool they were given; the plan and config hashes are the command's
       // the command's own parameters (its shadow counts) stay beside the harness's `native_threads`. The command may repeat a harness parameter with the harness's value (the real launcher does); another value is a conflict, never an overwrite. The contract wants them sorted by name, each once.
       const mine = new Map(description.arm.parameters.map((p) => [p.name, p.value]));
