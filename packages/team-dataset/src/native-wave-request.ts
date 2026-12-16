@@ -6,7 +6,7 @@
 //    `baseline_seed` that seeds a scripted seat's stream;
 //  - `sampling`: how the policy seats choose (mode, temperature in ppm, truncation threshold in ppm, 0 for none), from the run config;
 //  - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4) inside the generation;
-//  - `max_turns` (optional): the turn after which the engine stops a game and writes no result line (the record has no winner), the run config's `generation.max_turns`. Absent, the host plays
+//  - `max_turns` (optional): the turn at which the engine stops a game and writes no result line (the record has no winner), the run config's `generation.max_turns`. Absent, the host plays
 //    `WAVE_DEFAULT_MAX_TURNS` (100) and the request is byte for byte what it was before the field existed.
 //
 // Player perspective only: the request is what the host PLAYS (both seats' teams are the host's to play, as they are the engine's input); it holds no
