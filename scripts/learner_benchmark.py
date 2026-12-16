@@ -12,11 +12,14 @@ is padded and stacked on the CPU and copied to the device. ``resident`` is a wha
 keeps the real learner and replaces only its ``collate`` step with a gather from tensors
 that were copied to the device once (padding is to the widest query of the whole set, which
 the masks make equal in value, so the loss is the same but the work per row can be larger).
-AMP is not an option of the learner, so it is reported as unsupported and not measured.
+
+Two precisions are measured. ``fp32`` is what the learner does today. ``bf16`` is a what-if that
+wraps the timed ``Learner.train`` call in ``torch.autocast(bfloat16)``: the learner has no mixed
+precision option and its code is not changed. Each bf16 run reports the losses of its first
+iteration next to the fp32 run of the same configuration, as the numeric cost of the speed.
 
 The Colab notebook (``notebooks/learner-benchmark.ipynb``) pins the commit it runs in its first
-cell. Until the PR that adds it merges the pin is that PR branch's fix commit e2041021; after the
-merge the pin moves to the squash commit on ``main``.
+cell.
 
 ``python -m scripts.learner_benchmark --help``, from the repo root, runs the same sweep.
 """
@@ -26,6 +29,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import itertools
 import json
 import math
 import statistics
@@ -53,6 +57,7 @@ from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEMENTS = ("host", "resident")
+PRECISIONS = ("fp32", "bf16")
 RESULT_FORMAT = 1
 #: At most this many utilisation readings are kept in the results file per configuration.
 MAX_UTILISATION_READINGS = 200
@@ -251,6 +256,39 @@ def _synchronise(device: torch.device) -> None:
         torch.cuda.synchronize(device)
 
 
+def autocast_for(precision: str, device: torch.device) -> contextlib.AbstractContextManager[Any]:
+    """The context a timed step runs in: bfloat16 autocast for ``bf16``, nothing for ``fp32``."""
+    if precision not in PRECISIONS:
+        raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
+    if precision == "bf16":
+        return torch.autocast(device.type, dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
+def first_losses(report: TrainReport) -> dict[str, dict[str, float]]:
+    """The loss terms of a report per role."""
+    return {
+        role: {
+            "policy_loss": r.policy_loss,
+            "value_loss": r.value_loss,
+            "entropy": r.entropy,
+            "approx_kl": r.approx_kl,
+        }
+        for role, r in sorted(report.roles.items())
+    }
+
+
+def loss_differences(
+    reference: dict[str, dict[str, float]], other: dict[str, dict[str, float]]
+) -> dict[str, dict[str, float]]:
+    """``other`` minus ``reference`` for every loss term the two share, per role."""
+    return {
+        role: {k: other[role][k] - v for k, v in terms.items()}
+        for role, terms in reference.items()
+        if role in other
+    }
+
+
 def time_iterations(  # noqa: PLR0913
     train: Callable[[], TrainReport],
     device: torch.device,
@@ -267,8 +305,10 @@ def time_iterations(  # noqa: PLR0913
     """
     if iterations < 1 or warmup < 0:
         raise BenchmarkError("iterations must be at least 1 and warmup not negative")
+    first: TrainReport | None = None
     for _ in range(warmup):
-        train()
+        warm = train()
+        first = first or warm
     _synchronise(device)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
@@ -280,9 +320,11 @@ def time_iterations(  # noqa: PLR0913
             _synchronise(device)
             started = clock()
             report = train()
+            first = first or report
             _synchronise(device)
             seconds.append(clock() - started)
     assert report is not None
+    assert first is not None
     median = statistics.median(seconds)
     decisions = sum(r.steps for r in report.roles.values())
     steps = sum(r.optimiser_steps for r in report.roles.values())
@@ -294,6 +336,7 @@ def time_iterations(  # noqa: PLR0913
         "optimiser_steps_per_iteration": steps,
         "samples_per_second": decisions / median,
         "steps_per_second": steps / median,
+        "first_iteration_losses": first_losses(first),
         "peak_memory_bytes": (
             torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None
         ),
@@ -310,6 +353,7 @@ def measure(  # noqa: PLR0913
     placement_name: str,
     epochs: int,
     device_name: str,
+    precision: str = "fp32",
     steps: Sequence[Trajectory],
     game: GameData,
     iterations: int,
@@ -323,6 +367,7 @@ def measure(  # noqa: PLR0913
         "model": model,
         "minibatch_size": minibatch,
         "placement": placement_name,
+        "precision": precision,
         "epochs": epochs,
         "run_config_hash": config.hash,
     }
@@ -332,8 +377,14 @@ def measure(  # noqa: PLR0913
             entry["resident_bytes"] = resident_bytes
             networks = {r: init_network(r, game, config.model, seeds[r]) for r in ROLES}
             learner = Learner(config, networks, device)
+            context = autocast_for(precision, device)
+
+            def train_step() -> TrainReport:
+                with context:
+                    return learner.train(steps)
+
             entry |= time_iterations(
-                lambda: learner.train(steps),
+                train_step,
                 device,
                 iterations,
                 warmup,
@@ -366,6 +417,21 @@ def environment(device: torch.device, commit: str) -> dict[str, Any]:
     return facts
 
 
+def add_loss_differences(results: list[dict[str, Any]]) -> None:
+    """Give every finished bf16 run its first-iteration loss minus the fp32 run's, same config."""
+    done = {
+        (r["minibatch_size"], r["placement"], r["precision"]): r
+        for r in results
+        if r["status"] == "ok"
+    }
+    for (minibatch, name, precision), entry in done.items():
+        reference = done.get((minibatch, name, "fp32"))
+        if precision == "bf16" and reference is not None:
+            entry["first_iteration_loss_minus_fp32"] = loss_differences(
+                reference["first_iteration_losses"], entry["first_iteration_losses"]
+            )
+
+
 def run_sweep(  # noqa: PLR0913
     *,
     commit: str,
@@ -373,6 +439,7 @@ def run_sweep(  # noqa: PLR0913
     model: str = "public",
     minibatches: Sequence[int] = (256, 1024, 4096),
     placements: Sequence[str] = PLACEMENTS,
+    precisions: Sequence[str] = ("fp32",),
     decisions: int = 9474,
     epochs: int = 2,
     iterations: int = 3,
@@ -393,12 +460,13 @@ def run_sweep(  # noqa: PLR0913
     started = clock()
     results: list[dict[str, Any]] = []
     for minibatch in minibatches:
-        for name in placements:
+        for name, precision in itertools.product(placements, precisions):
             if budget_seconds is not None and clock() - started > budget_seconds:
                 entry: dict[str, Any] = {
                     "model": model,
                     "minibatch_size": minibatch,
                     "placement": name,
+                    "precision": precision,
                     "status": "skipped_time_budget",
                 }
             else:
@@ -406,6 +474,7 @@ def run_sweep(  # noqa: PLR0913
                     model=model,
                     minibatch=minibatch,
                     placement_name=name,
+                    precision=precision,
                     epochs=epochs,
                     device_name=device_name,
                     steps=steps,
@@ -416,6 +485,7 @@ def run_sweep(  # noqa: PLR0913
                 )
             results.append(entry)
             progress(entry)
+    add_loss_differences(results)
     return {
         "result_format": RESULT_FORMAT,
         "data": "synthetic: the committed random-play corpus of the Reg M-C format, repeated",
@@ -424,7 +494,11 @@ def run_sweep(  # noqa: PLR0913
         "iterations": iterations,
         "warmup": warmup,
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
-        "amp": "not an option of the learner (no autocast in the PPO step): not measured",
+        "amp": (
+            "what-if, benchmark side only: the learner has no mixed precision option; bf16 wraps "
+            "Learner.train in torch.autocast(bfloat16), fp32 is the learner as it is. "
+            f"Measured: {', '.join(precisions)}"
+        ),
         "results": results,
     }
 
@@ -435,6 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--model", default="public", choices=("public", "tiny"))
     parser.add_argument("--minibatches", type=int, nargs="+", default=[256, 1024, 4096])
+    parser.add_argument("--precisions", nargs="+", default=["fp32"], choices=PRECISIONS)
     parser.add_argument("--decisions", type=int, default=9474)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--iterations", type=int, default=3)
@@ -446,6 +521,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         device_name=args.device,
         model=args.model,
         minibatches=args.minibatches,
+        precisions=args.precisions,
         decisions=args.decisions,
         epochs=args.epochs,
         iterations=args.iterations,

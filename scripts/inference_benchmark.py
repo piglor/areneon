@@ -1,0 +1,417 @@
+"""Inference throughput of one GPU on synthetic queries (the Colab inference benchmark).
+
+The timed code is the repo's own ``BucketedInference``: the fixed-shape forward passes, the
+CUDA graphs and the pinned-host hand-over that the per-GPU inference service uses. The networks
+have the production model sizes of ``config/training`` with seeded random weights; the queries
+are the encoded decisions of the committed random-play corpus (synthetic, CC0), exactly as the
+learner benchmark gets its data. No team of a real player is read, nothing is downloaded and no
+weight or checkpoint is written.
+
+For each role (preview, battle) and each bucket size (rows per replay) the record has:
+
+* ``graph``: the GPU time of one replay of the captured graph, inputs resident (CUDA events);
+* ``eager``: the same forward run eagerly on a device-resident batch;
+* ``pipeline``: a replay as the service does it, from a pinned host batch: copy in, graph,
+  copy out, wait;
+* ``python_collate``: the same with the batch padded and stacked in Python for every replay;
+* ``host_to_device``: the copy of one pinned batch to the device, with its size in bytes;
+* peak device memory of the configuration (the graphs of both roles and the runs).
+
+Every time also comes as decisions per second (rows of a replay over its time). The widths of
+the buckets are the ones the role's queries mostly use: one candidate width per role.
+
+``bf16`` is a what-if that the service does not use: the same forward under
+``torch.autocast(bfloat16)``, captured as a graph in that mode. Its outputs are compared with
+the fp32 outputs on the same queries (largest absolute difference of the logits of the real
+candidates, of the values and of the probabilities, and how often the best candidate agrees).
+
+``python -m scripts.inference_benchmark --help``, from the repo root, runs the same sweep.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import statistics
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import torch
+from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.trainer import configure_learner, to_device
+from areneon_ml.model.batch import Batch
+from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
+from areneon_ml.native_play import setup
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index, make_buckets
+from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM, tempered_masked_softmax
+
+from scripts import learner_benchmark as lb
+from tests.ml.model.support import FORMAT_DIR
+
+PRECISIONS = ("fp32", "bf16")
+DEFAULT_ROWS = (1, 8, 32, 128, 512, 2048)
+RESULT_FORMAT = 1
+BenchmarkError = lb.BenchmarkError
+
+
+def scored_forward(
+    network: PolicyNetwork,
+    batch: Batch,
+    precision: str,
+    temperature_ppm: int = FULL_TEMPERATURE_PPM,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Logits, values and tempered probabilities of one forward, in fp32 or under bf16 autocast.
+
+    The outputs are float32 in both precisions. The autocast cache is off because a graph
+    capture cannot hold it.
+    """
+    if precision not in PRECISIONS:
+        raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
+    device_type = batch.cand_mask.device.type
+    with torch.inference_mode():
+        context: contextlib.AbstractContextManager[Any] = (
+            torch.autocast(device_type, dtype=torch.bfloat16, cache_enabled=False)
+            if precision == "bf16"
+            else contextlib.nullcontext()
+        )
+        with context:
+            output = network(batch)
+        logits, value = output.logits.float(), output.value.float()
+        return logits, value, tempered_masked_softmax(logits, batch.cand_mask, temperature_ppm)
+
+
+class AutocastInference(BucketedInference):
+    """The service's inference with the forward under bf16 autocast (a what-if, not served)."""
+
+    def _forward(self, role: str, batch: Batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return scored_forward(self._networks[role], batch, "bf16", self.temperature_ppm)
+
+
+# ---------------------------------------------------------------- synthetic queries
+
+
+def role_queries(
+    decisions: int, model: str, device_name: str
+) -> tuple[RunConfig, GameData, dict[str, list[EncodedQuery]]]:
+    """The run config, the game data and the encoded queries per role of the random-play corpus."""
+    config = lb.benchmark_config(model, 256, 1, device_name)
+    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    steps, _ = lb.synthetic_set(config, game, decisions)
+    pool: dict[str, list[EncodedQuery]] = {role: [] for role in ROLES}
+    for trajectory in steps:
+        pool[trajectory.role] += [step.query for step in trajectory.steps]
+    return config, game, pool
+
+
+def role_width(queries: Sequence[EncodedQuery], widths: Sequence[int]) -> int:
+    """The candidate width the most queries of a role fall into."""
+    buckets = make_buckets(widths)
+    counts = Counter(bucket_index(q.pending.shape[0], buckets) for q in queries)
+    return buckets[counts.most_common(1)[0][0]].max_candidates
+
+
+def fit_rows(queries: Sequence[EncodedQuery], width: int, rows: int) -> list[EncodedQuery]:
+    """``rows`` queries of at most ``width`` candidates, cycling through the role's queries."""
+    fitting = [q for q in queries if q.pending.shape[0] <= width]
+    if not fitting:
+        raise BenchmarkError(f"no query has at most {width} candidates")
+    return [fitting[i % len(fitting)] for i in range(rows)]
+
+
+# ---------------------------------------------------------------- measuring
+
+
+def _synchronise(device: torch.device) -> None:
+    if device.type == "cuda":  # pragma: no cover (needs a CUDA device)
+        torch.cuda.synchronize(device)
+
+
+def median_seconds(
+    run: Callable[[], object],
+    device: torch.device,
+    repeats: int,
+    warmup: int,
+    clock: Callable[[], float] = time.perf_counter,
+) -> float:
+    """The median of ``repeats`` timed calls of ``run``, the device synchronised around each."""
+    if repeats < 1 or warmup < 0:
+        raise BenchmarkError("repeats must be at least 1 and warmup not negative")
+    for _ in range(warmup):
+        run()
+    seconds: list[float] = []
+    for _ in range(repeats):
+        _synchronise(device)
+        started = clock()
+        run()
+        _synchronise(device)
+        seconds.append(clock() - started)
+    return statistics.median(seconds)
+
+
+def graph_milliseconds(
+    inference: BucketedInference, role: str, index: int, repeats: int
+) -> float | None:
+    """Mean GPU time of one replay of the bucket's graph; ``None`` without a graph."""
+    if not inference.use_graphs:
+        return None
+    return inference.graph_milliseconds(role, index, repeats)  # pragma: no cover
+
+
+def batch_bytes(batch: Batch) -> int:
+    """The bytes of the tensors of a batch."""
+    return sum(
+        t.numel() * t.element_size() for t in vars(batch).values() if isinstance(t, torch.Tensor)
+    )
+
+
+def rate(rows: int, seconds: float | None) -> float | None:
+    """Decisions per second of a replay of ``rows`` rows that took ``seconds``."""
+    return None if not seconds else rows / seconds
+
+
+def measure_role(  # noqa: PLR0913, PLR0917
+    inference: BucketedInference,
+    network: PolicyNetwork,
+    role: str,
+    index: int,
+    queries: Sequence[EncodedQuery],
+    precision: str,
+    repeats: int,
+    warmup: int,
+    clock: Callable[[], float] = time.perf_counter,
+) -> dict[str, Any]:
+    """Every time of one (role, bucket) of one precision; see the module docstring."""
+    device = inference.device
+    rows = inference.buckets[index].rows
+    pinned = inference.prepare(role, index, queries, pin=True)
+    resident = to_device(inference.prepare(role, index, queries), device)
+    graph_ms = graph_milliseconds(inference, role, index, 50)
+    timings = {
+        "eager": median_seconds(
+            lambda: scored_forward(network, resident, precision, inference.temperature_ppm),
+            device,
+            repeats,
+            warmup,
+            clock,
+        ),
+        "pipeline": median_seconds(
+            lambda: inference.replay(role, index, pinned), device, repeats, warmup, clock
+        ),
+        "python_collate": median_seconds(
+            lambda: inference.forward_rows(role, index, queries), device, repeats, warmup, clock
+        ),
+        "host_to_device": median_seconds(
+            lambda: to_device(pinned, device), device, repeats, warmup, clock
+        ),
+    }
+    out: dict[str, Any] = {
+        "role": role,
+        "precision": precision,
+        "rows": rows,
+        "candidate_width": inference.buckets[index].max_candidates,
+        "graph_ms": graph_ms,
+        "graph_decisions_per_second": rate(rows, None if graph_ms is None else graph_ms / 1000),
+        "batch_bytes": batch_bytes(pinned),
+    }
+    for name, seconds in timings.items():
+        out[f"{name}_ms"] = seconds * 1000
+        out[f"{name}_decisions_per_second"] = rate(rows, seconds)
+    return out
+
+
+def accuracy(
+    reference: BucketedInference,
+    other: BucketedInference,
+    role: str,
+    index: int,
+    queries: Sequence[EncodedQuery],
+) -> dict[str, Any]:
+    """How far ``other``'s outputs are from ``reference``'s on the same queries."""
+    ref_logits, ref_value, ref_probs = reference.forward_rows(role, index, queries)
+    logits, value, probs = other.forward_rows(role, index, queries)
+    counts = torch.tensor([q.pending.shape[0] for q in queries])
+    real = torch.arange(ref_logits.shape[1])[None, :] < counts[:, None]
+    ref_best = ref_logits.masked_fill(~real, float("-inf")).argmax(dim=1)
+    best = logits.masked_fill(~real, float("-inf")).argmax(dim=1)
+    return {
+        "max_abs_logit_difference": float((logits - ref_logits).abs()[real].max()),
+        "max_abs_value_difference": float((value - ref_value).abs().max()),
+        "max_abs_probability_difference": float((probs - ref_probs).abs().max()),
+        "best_candidate_agreement": float((ref_best == best).float().mean()),
+    }
+
+
+def peak_memory(device: torch.device) -> int | None:
+    """The largest device memory allocated since the last reset, ``None`` off CUDA."""
+    if device.type != "cuda":
+        return None
+    return torch.cuda.max_memory_allocated(device)  # pragma: no cover
+
+
+def reset_peak(device: torch.device) -> None:
+    if device.type == "cuda":  # pragma: no cover (needs a CUDA device)
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(device)
+
+
+def run_rows(  # noqa: PLR0913
+    *,
+    rows: int,
+    networks: Mapping[str, PolicyNetwork],
+    fillers: Mapping[str, EncodedQuery],
+    device: torch.device,
+    pool: Mapping[str, Sequence[EncodedQuery]],
+    widths: Mapping[str, int],
+    repeats: int,
+    warmup: int,
+    clock: Callable[[], float] = time.perf_counter,
+) -> list[dict[str, Any]]:
+    """The entries of one bucket size: both roles, fp32 and bf16, then the bf16 accuracy."""
+    candidate_widths = sorted(set(widths.values()))
+    inferences: dict[str, BucketedInference] = {}
+    peaks: dict[str, int | None] = {}
+    entries: list[dict[str, Any]] = []
+    try:
+        for precision in PRECISIONS:
+            reset_peak(device)
+            kind = BucketedInference if precision == "fp32" else AutocastInference
+            inferences[precision] = kind(
+                networks, fillers, device, candidate_widths=candidate_widths, rows=rows
+            )
+            for role in ROLES:
+                index = candidate_widths.index(widths[role])
+                entries.append(
+                    measure_role(
+                        inferences[precision],
+                        networks[role],
+                        role,
+                        index,
+                        fit_rows(pool[role], widths[role], rows),
+                        precision,
+                        repeats,
+                        warmup,
+                        clock,
+                    )
+                )
+            peaks[precision] = peak_memory(device)
+        for entry in entries:
+            entry["peak_memory_bytes"] = peaks[entry["precision"]]
+            if entry["precision"] == "bf16":
+                role = entry["role"]
+                queries = fit_rows(pool[role], widths[role], rows)
+                entry["accuracy_vs_fp32"] = accuracy(
+                    inferences["fp32"],
+                    inferences["bf16"],
+                    role,
+                    candidate_widths.index(widths[role]),
+                    queries,
+                )
+        for entry in entries:
+            entry["status"] = "ok"
+    except torch.cuda.OutOfMemoryError:  # pragma: no cover (needs a CUDA device)
+        entries = [{"rows": rows, "status": "out_of_memory"}]
+    finally:
+        del inferences
+        reset_peak(device)
+    return entries
+
+
+def run_sweep(  # noqa: PLR0913
+    *,
+    commit: str,
+    device_name: str = "cuda",
+    model: str = "public",
+    rows: Sequence[int] = DEFAULT_ROWS,
+    decisions: int = 2000,
+    repeats: int = 20,
+    warmup: int = 3,
+    budget_seconds: float | None = None,
+    clock: Callable[[], float] = time.perf_counter,
+    progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
+) -> dict[str, Any]:
+    """The sweep over bucket sizes; the results record, ready to write.
+
+    Bucket sizes still waiting when ``budget_seconds`` has passed are recorded as skipped.
+    """
+    config, game, pool = role_queries(decisions, model, device_name)
+    device = configure_learner(config)
+    networks = {
+        role: init_network(role, game, config.model, seed)
+        for role, seed in (("preview", config.init_preview), ("battle", config.init_battle))
+    }
+    fillers = setup.fillers(networks, game)
+    widths = {role: role_width(pool[role], DEFAULT_CANDIDATE_BUCKETS) for role in ROLES}
+    torch.manual_seed(0)
+    started = clock()
+    results: list[dict[str, Any]] = []
+    for size in rows:
+        if budget_seconds is not None and clock() - started > budget_seconds:
+            found: list[dict[str, Any]] = [{"rows": size, "status": "skipped_time_budget"}]
+        else:
+            found = run_rows(
+                rows=size,
+                networks=networks,
+                fillers=fillers,
+                device=device,
+                pool=pool,
+                widths=widths,
+                repeats=repeats,
+                warmup=warmup,
+                clock=clock,
+            )
+        for entry in found:
+            results.append(entry)
+            progress(entry)
+    return {
+        "result_format": RESULT_FORMAT,
+        "data": "synthetic: the committed random-play corpus of the Reg M-C format, encoded",
+        "model": model,
+        "environment": lb.environment(device, commit),
+        "synthetic_queries_per_role": {role: len(pool[role]) for role in ROLES},
+        "candidate_width_per_role": widths,
+        "repeats": repeats,
+        "warmup": warmup,
+        "precision_note": (
+            "fp32 is what the inference service runs. bf16 is a what-if the service does not use: "
+            "the same forward under torch.autocast(bfloat16), captured as a graph in that mode; "
+            "accuracy_vs_fp32 is its cost on the same queries."
+        ),
+        "results": results,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser.add_argument("--out", type=Path, default=Path("inference-benchmark.json"))
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--model", default="public", choices=("public", "tiny"))
+    parser.add_argument("--rows", type=int, nargs="+", default=list(DEFAULT_ROWS))
+    parser.add_argument("--decisions", type=int, default=2000)
+    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--warmup", type=int, default=3)
+    parser.add_argument("--budget-seconds", type=float, default=None)
+    args = parser.parse_args(argv)
+    record = run_sweep(
+        commit=lb.head_commit(),
+        device_name=args.device,
+        model=args.model,
+        rows=args.rows,
+        decisions=args.decisions,
+        repeats=args.repeats,
+        warmup=args.warmup,
+        budget_seconds=args.budget_seconds,
+        progress=lambda e: print(json.dumps(e)),
+    )
+    args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
