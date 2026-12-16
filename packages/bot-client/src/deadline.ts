@@ -1,14 +1,17 @@
 /**
- * Deadline budget for one decision under the VGC Timer (ADR-005 §3). Pure functions: the timer state in,
+ * Deadline budget for one decision under the VGC Timer. Pure functions: the timer state in,
  * `submit_within_ms` and `policy_budget_ms` out, both measured from local
  * receipt of the request.
  *
- * This is the TypeScript port of the #678 model (`timer_budget.py` at
- * a01116c) with the same semantics. Durations are whole milliseconds, as in
+ * The rule: each decision gets a `submit_within` allowance (the final choice,
+ * from the policy or the fallback, must be sent by then) and a `policy_budget`
+ * (the policy must answer by then). Both stay clear of the server's turn
+ * timeout, and the bank never reaches its reserve by planned spending, so the
+ * server's auto-choose never fires. Durations are whole milliseconds, as in
  * the `DecisionContext` contract. The bank allocation `(B − B_res) / R̂` is
- * floored to a whole millisecond, so a budget is within 1 ms of the Python
- * model's, floored to whole ms; integer arithmetic avoids the model's float
- * noise.
+ * floored to a whole millisecond, so a budget is within 1 ms of a float
+ * computation of the same formulas, floored to whole ms; integer arithmetic
+ * avoids the float noise.
  *
  * The timer settings are an input: they come from the format's rule table in
  * the pinned engine (`timerstarting`, `timergrace`, ...) plus the server's
@@ -21,25 +24,25 @@ export type { TimerRules };
 
 const MS_PER_SECOND = 1000;
 
-/** The player's own timer state when a request arrives (research note §1.5). */
+/** The player's own timer state when a request arrives (turn, bank and grace seconds left, read from the server's own timer line). */
 export type TimerSnapshot = Pick<
   DecisionContext,
   "timer_source" | "turn_seconds_left" | "bank_seconds_left" | "grace_seconds_left"
 >;
 
 /**
- * The two allowances of one decision (research note §2). The final choice,
+ * The two allowances of one decision (see the header). The final choice,
  * from the policy or the fallback, must be sent within `submit_within_ms`;
  * the policy must answer within `policy_budget_ms`, and 0 means skip it and
  * send the fallback at once.
  */
 export type Budget = Pick<DecisionContext, "submit_within_ms" | "policy_budget_ms">;
 
-/** Areneon's budget policy (research note §2.1). The caps are upper bounds, never targets. */
+/** Areneon's budget policy (the caps and reserves below). The caps are upper bounds, never targets. */
 export interface BudgetConfig {
-  /** ADR-005 upper bound for Team Preview. */
+  /** Upper bound for Team Preview. */
   preview_cap_ms: number;
-  /** ADR-005 upper bound for a battle decision. */
+  /** Upper bound for a battle decision. */
   battle_cap_ms: number;
   /** `m`: kept clear of the server's turn timeout for latency and stalls. */
   safety_margin_ms: number;
@@ -70,7 +73,7 @@ export const A2_BUDGET_CONFIG: Readonly<BudgetConfig> = Object.freeze({
   turns_per_pokemon: 1.5,
 });
 
-/** Player-perspective counts behind `R̂` (research note §2.4). */
+/** Player-perspective counts behind `R̂` (the estimate of remaining decisions). */
 export interface RemainingCounts {
   /** Own Pokémon not fainted, from the player's own request. */
   own_alive: number;

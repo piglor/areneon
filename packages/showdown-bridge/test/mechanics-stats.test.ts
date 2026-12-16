@@ -71,8 +71,8 @@ describe("the probe's stats equal the target format's Team Preview request stats
   });
 });
 
-describe("the five reference cases of the research ticket, against the values the game displays", () => {
-  // species, ability, nature, Stat Points, displayed stats (see the stat formula and turn order evidence note on the project wiki)
+describe("five reference cases read from the game's Stat Points screen, against the values the game displays", () => {
+  // species, ability, nature, Stat Points, displayed stats (read from official in-game Stat Points screenshots)
   const CASES: [string, string, string, Partial<StatTable>, StatTable][] = [
     ["Empoleon", "Torrent", "Modest", { hp: 32, spa: 32, spe: 2 }, { hp: 191, atk: 95, def: 108, spa: 179, spd: 121, spe: 82 }],
     ["Whimsicott", "Prankster", "Bold", { hp: 32, def: 32, spe: 2 }, { hp: 167, atk: 78, def: 150, spa: 97, spd: 95, spe: 138 }],
