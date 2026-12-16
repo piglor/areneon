@@ -1,38 +1,37 @@
 // The per-generation divergence tripwire of the native wave path. After an attempt has played, a fixed-size sample of its policy decisions is scored
-// again on the policy worker at batch 1 (CPU, the generation's own checkpoints), each with the sampling draw the play used for it, and the answer is
-// held to the action the play chose: any other action fails the attempt. What is scored is what the policy saw and nothing more: the seat's own
-// channel and team (rebuilt from its written Episode), the candidates of its request and the rows it played with.
+// again on the policy worker at batch 1 (CPU, the generation's own checkpoints), each with the sampling draw the play used for it. What is scored is
+// what the policy saw and nothing more: the seat's own channel and team (rebuilt from its written Episode), the candidates of its request and the rows it
+// played with. The worker's probabilities are held to the ones the play answered with (the host's played-priors sidecar, `native-rescore-priors.ts`): the
+// attempt fails when they differ by more than the bound of the reviewed record `config/native/rescore-bound.v1.json`. A sampled decision with no played
+// priors fails closed. The chosen actions are compared too, as a diagnostic (a flip at a cumulative boundary is expected from float noise).
 //
-// The sample is the decisions with the smallest keys (the first 8 bytes of SHA-256 over the run key, the generation and the decision's game, seat and
-// request), as many as the batched-inference measure takes (1% of the decisions, at least 256, all of them when fewer): the same decisions for the
-// same generation and run, whatever the order the games finished in. The play records no probabilities, so the action is what is compared.
-// The counts are integers; the time is in the summary only, outside every hash.
+// The sample is the decisions with the smallest keys (the first 8 bytes of SHA-256 over the game's seed and the decision's game, seat and request), as many
+// as the batched-inference measure takes (1% of the decisions, at least 256, all of them when fewer): the same decisions for the same generation, whatever
+// the order the games finished in; the host keeps the priors of the smallest keys it has seen under the same key. The counts are integers; the time is in the
+// summary only, outside every hash.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
 import { auditQuery } from "./native-audit-port.ts";
+import { priorsKey } from "./native-rescore-priors.ts";
 
 /** The batch-1 control worker: started when there is something to score, closed afterwards. */
 export type RescoreWorker = PolicyClient & EvaluationClient & { start(): Promise<void>; close(): Promise<void> };
 
-/** What a generation's re-score saw: decisions the policy seats played, the sample taken, the ones that chose another action, and the time it took (ms). */
+/** What a generation's re-score saw: policy decisions played, the sample taken, those whose action at batch 1 is another (a diagnostic), the largest probability difference (ppm) and the bound it is held to, and the time it took (ms). */
 export interface RescoreSeen {
   attempt: number;
   decisions: number;
   sampled: number;
-  /** Sampled decisions whose action at batch 1 is not the played one. */
   differing: number;
-  /** Those of them whose draw lies within the batch-1 priors' own rounding of the played action's interval: a flip the numbers cannot tell from noise. */
-  tolerated: number;
-  /** The rest of the differing ones: the attempt fails when there is any. */
-  mismatches: number;
-  /** The largest distance (ppm) of a differing decision's draw from the played action's interval in the batch-1 priors. */
-  max_flip_distance_ppm: number;
+  max_prior_diff_ppm: number;
+  bound_ppm: number;
   ms: number;
 }
 
-/** The sample chose another action than the play did beyond what the batch-1 priors' rounding explains, or the batch-1 worker could not score it. The message states the rule, never a value of a decision. */
+/** The re-score's probabilities differ from the play's by more than the reviewed bound, a sampled decision has no played priors, or the batch-1 worker could not score it. The message states the rule, never a value of a decision. */
 export class NativeRescoreError extends Error {
   override name = "NativeRescoreError";
   readonly seen: RescoreSeen | undefined;
@@ -55,27 +54,52 @@ export interface DecisionRef {
 /** The domain of the sample's key. */
 export const RESCORE_PURPOSE = "native-rescore/1";
 
-/** The sampling key of a decision: the first 8 bytes of SHA-256 over the JCS of the run key, the generation and the decision's game, seat and request, big endian. */
-export function rescoreKey(run_key: string, generation: number, ref: Pick<DecisionRef, "game" | "player" | "request_seq">): bigint {
-  const label = { purpose: RESCORE_PURPOSE, run_key, generation, game: ref.game, player: ref.player, request_seq: ref.request_seq };
+/** The sampling key of a decision: the first 8 bytes of SHA-256 over the JCS of its game's seed, game, seat and request, big endian. The wave host computes the same. */
+export function rescoreKey(ref: Pick<DecisionRef, "seed" | "game" | "player" | "request_seq">): bigint {
+  const label = { purpose: RESCORE_PURPOSE, seed: ref.seed, game: ref.game, player: ref.player, request_seq: ref.request_seq };
   return createHash("sha256").update(jcs(label as unknown as Json)).digest().readBigUInt64BE(0);
 }
 
-/** The decisions the re-score takes: `sampleTarget` of them, the smallest keys (ties by position), in key order. A pure function of the run key, the generation and the list. */
-export function rescoreSample<T extends Pick<DecisionRef, "game" | "player" | "request_seq">>(refs: readonly T[], run_key: string, generation: number): T[] {
-  const keyed = refs.map((ref, position) => ({ ref, position, key: rescoreKey(run_key, generation, ref) }));
+/** The decisions the re-score takes: `sampleTarget` of them, the smallest keys (ties by position), in key order. A pure function of the decision list. */
+export function rescoreSample<T extends Pick<DecisionRef, "seed" | "game" | "player" | "request_seq">>(refs: readonly T[]): T[] {
+  const keyed = refs.map((ref, position) => ({ ref, position, key: rescoreKey(ref) }));
   keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.position - b.position));
   return keyed.slice(0, sampleTarget(refs.length)).map((k) => k.ref);
 }
 
+/** The reviewed bound of the re-score. */
+export interface RescoreBound {
+  bound_ppm: number;
+  /** SHA-256 of the record's JCS: the identity of the bound a run was held to. */
+  hash: string;
+}
+
+export const RESCORE_BOUND_FILE = fileURLToPath(new URL("../../../config/native/rescore-bound.v1.json", import.meta.url));
+
+/** Read the reviewed record (closed: format, bound_ppm and a source note); a record of another shape or a bound outside 1 to 1,000,000 is refused. */
+export function loadRescoreBound(path: string = RESCORE_BOUND_FILE): RescoreBound {
+  let record: Record<string, unknown>;
+  try {
+    record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch {
+    throw new NativeRescoreError("the re-score bound record cannot be read");
+  }
+  if (record === null || typeof record !== "object" || Object.keys(record).sort().join() !== "bound_ppm,format,source" || record.format !== "native-rescore-bound/1" || typeof record.source !== "string" || !Number.isInteger(record.bound_ppm) || (record.bound_ppm as number) < 1 || (record.bound_ppm as number) > 1_000_000) {
+    throw new NativeRescoreError("the re-score bound record is not a closed native-rescore-bound/1 record with an integer bound_ppm of 1 to 1000000");
+  }
+  return { bound_ppm: record.bound_ppm as number, hash: createHash("sha256").update(jcs(record as unknown as Json)).digest("hex") };
+}
+
 export interface RescoreInput {
   attempt: number;
-  generation: number;
-  run_key: string;
   /** The attempt's partial directory: its `episodes/` and, with `features`, its `features/` sidecars. */
   dir: string;
   engine: Engine;
   pool: TrainingPool;
+  /** The reviewed bound the probabilities are held to. */
+  bound_ppm: number;
+  /** The probabilities the play answered with, by decision (`priorsKey`): the host's sidecar, read by the caller. */
+  played: (decisions: ScoredDecision[]) => ReadonlyMap<string, readonly number[]>;
   /** The run's own policy: only its decisions are scored. */
   policy_id: string;
   /** The sampling temperature of the run's play (ppm), when it is not the default. */
@@ -113,12 +137,19 @@ function decisionRefs(input: RescoreInput): DecisionRef[] {
   return refs;
 }
 
+/** A sampled decision: the query the play's seat asked, the action it chose and the key its played priors are looked up by. */
+export interface ScoredDecision {
+  key: string;
+  query: PolicyQueryInput;
+  choice: string;
+}
+
 /** The queries of the sampled decisions, as the play's seat asked them, with the action the play chose. */
-async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): Promise<{ query: PolicyQueryInput; choice: string }[]> {
+async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): Promise<ScoredDecision[]> {
   const byEpisode = new Map<string, DecisionRef[]>();
   for (const ref of sample) byEpisode.set(ref.hash, [...(byEpisode.get(ref.hash) ?? []), ref]);
   const rowsOf = input.features === undefined ? undefined : readFeatureRows(input.engine, input.features, join(input.dir, "features"));
-  const found = new Map<DecisionRef, { query: PolicyQueryInput; choice: string }>();
+  const found = new Map<DecisionRef, ScoredDecision>();
   for (const [hash, refs] of byEpisode) {
     // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
     const checked = await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
@@ -134,6 +165,7 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
       const decision = episode.decisions[at] as (typeof episode.decisions)[number];
       const row = rows?.[at];
       found.set(ref, {
+        key: priorsKey(ref.game, ref.player, ref.request_seq),
         choice: decision.choice,
         query: {
           schema_version: 1,
@@ -147,61 +179,47 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
       });
     }
   }
-  return sample.map((ref) => found.get(ref) as { query: PolicyQueryInput; choice: string });
-}
-
-const TWO_53 = 9_007_199_254_740_992;
-
-/**
- * How far (ppm of the unit interval) the draw `u` lies from the interval the played candidate holds in the policy's distribution, which is the batch-1
- * prior at the play's temperature and truncation: 0 when `u` is inside it, null when the played action is not a candidate. The sampler's own rule:
- * the cumulative sum of the probabilities in canonical order, the first candidate whose sum exceeds `u / 2^53`.
- */
-export function flipDistancePpm(prior_ppm: readonly number[], played: number, u: number, temperature_ppm?: number, truncation_min_ppm?: number): number | null {
-  if (played < 0 || played >= prior_ppm.length) return null;
-  let p = prior_ppm.map((ppm) => ppm / 1_000_000);
-  if (temperature_ppm !== undefined) p = p.map((x) => x ** (1_000_000 / temperature_ppm));
-  let total = p.reduce((a, b) => a + b, 0);
-  if (truncation_min_ppm !== undefined) {
-    const top = p.indexOf(Math.max(...p));
-    p = p.map((x, i) => (i === top || x / total >= truncation_min_ppm / 1_000_000 ? x : 0));
-    total = p.reduce((a, b) => a + b, 0);
-  }
-  const lo = p.slice(0, played).reduce((a, b) => a + b, 0) / total;
-  const hi = lo + (p[played] as number) / total;
-  const x = u / TWO_53;
-  return Math.round((x < lo ? lo - x : x >= hi ? x - hi : 0) * 1_000_000);
+  return sample.map((ref) => found.get(ref) as ScoredDecision);
 }
 
 /** Wrap what a worker's failure is in the rule it broke (its own words are not repeated). */
 const workerFailure = (error: unknown): NativeRescoreError => (error instanceof NativeRescoreError ? error : new NativeRescoreError(`the batch-1 worker could not score the sample (${error instanceof Error ? error.name : "failure"})`));
 
+/** The probabilities at the play's temperature, in ppm: the played ones are tempered by the policy, the worker's prior is at temperature 1. */
+export function temperedPpm(prior_ppm: readonly number[], temperature_ppm: number | undefined): number[] {
+  if (temperature_ppm === undefined) return [...prior_ppm];
+  const p = prior_ppm.map((ppm) => (ppm / 1_000_000) ** (1_000_000 / temperature_ppm));
+  const total = p.reduce((a, b) => a + b, 0);
+  return p.map((x) => Math.round((x / total) * 1_000_000));
+}
+
 /**
- * Score the attempt's sample again at batch 1. Nothing is started when the attempt has no policy decision. A sampled decision whose action differs
- * is told from float noise by its draw: when `u` lies within the rounding of the batch-1 priors (one ppm per candidate) of the played action's
- * interval the flip is tolerated, any other differing action fails with `NativeRescoreError`, after the whole sample is scored, with the counts on the error.
+ * Score the attempt's sample again at batch 1. Nothing is started when the attempt has no policy decision. The worker's probabilities (at the play's
+ * temperature) are held to the played ones: a difference above `bound_ppm`, a sampled decision with no played priors or a list of another length fails
+ * with `NativeRescoreError`, after the whole sample is scored, with the figures on the error. A differing action alone is counted, not a failure.
  */
 export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> {
   const clock = input.clock ?? ((): number => performance.now());
   const t0 = clock();
   const refs = decisionRefs(input);
-  const sample = rescoreSample(refs, input.run_key, input.generation);
-  if (sample.length === 0) return { attempt: input.attempt, decisions: refs.length, sampled: 0, differing: 0, tolerated: 0, mismatches: 0, max_flip_distance_ppm: 0, ms: Math.round(clock() - t0) };
+  const sample = rescoreSample(refs);
+  const seen = (differing: number, largest: number): RescoreSeen => ({ attempt: input.attempt, decisions: refs.length, sampled: sample.length, differing, max_prior_diff_ppm: largest, bound_ppm: input.bound_ppm, ms: Math.round(clock() - t0) });
+  if (sample.length === 0) return seen(0, 0);
   const queries = await queriesOf(input, sample);
+  const played = input.played(queries);
   const worker = input.worker();
   let differing = 0;
-  let tolerated = 0;
   let largest = 0;
+  let unmatched = false;
   try {
     await worker.start();
-    for (const { query, choice } of queries) {
-      if ((await worker.ask("rescore", query)).choice === choice) continue;
-      differing += 1;
+    for (const { key, query, choice } of queries) {
+      if ((await worker.ask("rescore", query)).choice !== choice) differing += 1;
       const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate" } } as EvaluateQueryInput);
-      const sampling = query.sampling as { u: number };
-      const distance = flipDistancePpm(prior.prior_ppm, query.candidates.findIndex((c) => c.choice === choice), sampling.u, input.temperature_ppm, input.truncation_min_ppm);
-      if (distance !== null) largest = Math.max(largest, distance);
-      if (distance !== null && distance <= prior.prior_ppm.length) tolerated += 1;
+      const mine = temperedPpm(prior.prior_ppm, input.temperature_ppm);
+      const theirs = played.get(key);
+      if (theirs === undefined || theirs.length !== mine.length) unmatched = true;
+      else for (const [i, ppm] of theirs.entries()) largest = Math.max(largest, Math.abs(ppm - (mine[i] as number)));
     }
   } catch (error) {
     throw workerFailure(error);
@@ -209,8 +227,8 @@ export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> 
     // A worker that cannot close does not hide why the sample was not scored.
     await worker.close().catch(() => undefined);
   }
-  const mismatches = differing - tolerated;
-  const seen: RescoreSeen = { attempt: input.attempt, decisions: refs.length, sampled: sample.length, differing, tolerated, mismatches, max_flip_distance_ppm: largest, ms: Math.round(clock() - t0) };
-  if (mismatches > 0) throw new NativeRescoreError(`the batch-1 re-score chose another action than the native play for ${mismatches} of ${sample.length} sampled decisions, farther from the played action's interval than the priors' rounding explains: the generation's checkpoint answers differently at batch 1`, seen);
-  return seen;
+  const result = seen(differing, largest);
+  if (unmatched) throw new NativeRescoreError("a sampled decision has no played priors of its candidates' count: the host left none, or another list", result);
+  if (largest > input.bound_ppm) throw new NativeRescoreError(`the batch-1 re-score's probabilities differ from the native play's by more than the reviewed bound (${largest} ppm over ${input.bound_ppm}): the generation's checkpoint answers differently at batch 1`, result);
+  return result;
 }

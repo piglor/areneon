@@ -40,7 +40,8 @@ import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
-import { rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
+import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
+import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
 export class NativeAuditEmptyError extends Error {
@@ -91,7 +92,7 @@ export interface NativeGenerationInput {
    * The divergence tripwire (the wave path): scores a sample of the attempt's policy decisions again on the batch-1 worker `worker` makes, with the draws the
    * play used, and fails the attempt when an action differs. Absent: no re-score.
    */
-  rescore?: { worker: () => RescoreWorker };
+  rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"] };
 }
 
 export interface NativeSummary {
@@ -235,7 +236,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const truncation = truncationOf(config);
       if (input.rescore !== undefined && kept.written !== undefined) {
         try {
-          rescored = await rescoreAttempt({ attempt, generation, run_key: config.seeds.run_key, dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
+          rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
         } catch (error) {
           rmSync(dir, { recursive: true, force: true });
           throw error;
