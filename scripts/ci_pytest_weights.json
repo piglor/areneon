@@ -1,0 +1,33 @@
+{
+  "files": {
+    "tests/contracts/test_backend_admission_scale.py": 73,
+    "tests/scripts/test_native_encoder_gate.py": 800,
+    "tests/scripts/test_native_reducer_gate.py": 61,
+    "tests/scripts/test_rebind_corpus_one_a.py": 1,
+    "tests/scripts/test_rebind_corpus_one_b.py": 1,
+    "tests/scripts/test_rebind_corpus_one_c.py": 1,
+    "tests/scripts/test_rebind_corpus_two_a.py": 1,
+    "tests/scripts/test_rebind_corpus_two_b.py": 1,
+    "tests/scripts/test_rebind_corpus_two_c.py": 1
+  },
+  "items": {
+    "tests/scripts/test_rebind_corpus_one_a.py::test_the_part_is_what_the_committed_record_declares[harness]": 140,
+    "tests/scripts/test_rebind_corpus_one_a.py::test_the_part_is_what_the_committed_record_declares[history]": 140,
+    "tests/scripts/test_rebind_corpus_one_a.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent]": 140,
+    "tests/scripts/test_rebind_corpus_one_b.py::test_the_part_is_what_the_committed_record_declares[matchup-recent-history]": 140,
+    "tests/scripts/test_rebind_corpus_one_b.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent-history]": 140,
+    "tests/scripts/test_rebind_corpus_one_c.py::test_the_part_is_what_the_committed_record_declares[lineage]": 140,
+    "tests/scripts/test_rebind_corpus_one_c.py::test_the_part_is_what_the_committed_record_declares[matchup-recent-history-outcome]": 140,
+    "tests/scripts/test_rebind_corpus_one_c.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent-history-outcome]": 140,
+    "tests/scripts/test_rebind_corpus_one_c.py::test_the_part_is_what_the_committed_record_declares[outcome]": 140,
+    "tests/scripts/test_rebind_corpus_two_a.py::test_the_part_is_what_the_committed_record_declares[harness]": 140,
+    "tests/scripts/test_rebind_corpus_two_a.py::test_the_part_is_what_the_committed_record_declares[history]": 140,
+    "tests/scripts/test_rebind_corpus_two_a.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent]": 140,
+    "tests/scripts/test_rebind_corpus_two_b.py::test_the_part_is_what_the_committed_record_declares[matchup-recent-history]": 140,
+    "tests/scripts/test_rebind_corpus_two_b.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent-history]": 140,
+    "tests/scripts/test_rebind_corpus_two_c.py::test_the_part_is_what_the_committed_record_declares[lineage]": 140,
+    "tests/scripts/test_rebind_corpus_two_c.py::test_the_part_is_what_the_committed_record_declares[matchup-recent-history-outcome]": 140,
+    "tests/scripts/test_rebind_corpus_two_c.py::test_the_part_is_what_the_committed_record_declares[matchup-target-recent-history-outcome]": 140,
+    "tests/scripts/test_rebind_corpus_two_c.py::test_the_part_is_what_the_committed_record_declares[outcome]": 140
+  }
+}

@@ -223,7 +223,7 @@ describe("the single-lineage flow of play-generation, in process", () => {
         (context: { early?: unknown }) => (steps.push(context.early === early ? "run" : "run without it"), outcome === "ok" ? Promise.resolve(done) : Promise.reject(new Error("the generation failed"))),
         { start: (wave: unknown) => (steps.push(`start ${JSON.stringify(wave)}`), early) },
       );
-    const logged: typeof source = (engine, config) => (steps.push("pool"), source(engine, config));
+    const logged: typeof source = (engine) => (steps.push("pool"), source(engine));
     const run = (args: string[], runner: ReturnType<typeof runnerOf>, pool: typeof source = logged) => runGenerationCli(args, () => undefined, pool, "play.ts", undefined, undefined, undefined, runner);
     expect(await run([...nativeArgs(join(dir, "e1"), "e1"), "--native-wave", "--native-workers", "2"], runnerOf("ok"))).toBe(0);
     expect(steps).toEqual(['start {"workers":2}', "pool", "run", "cancel"]);
