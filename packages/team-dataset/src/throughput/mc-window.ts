@@ -17,7 +17,7 @@ export class WindowPlanError extends Error {
 }
 
 export interface WindowPlan {
-  format: "mc-window/2";
+  format: "mc-window/3";
   floor_permille: number;
   target_permille: number;
   floor_source: string;
@@ -26,6 +26,8 @@ export interface WindowPlan {
   min_games: number;
   min_decisions: number;
   native_threads: number[];
+  /** The Rust game workers of every native run: 0 plays through the in-process wave host, N from 1 to 999 through the inference service and N `areneon-wave-worker` processes. It is part of the plan and its hash: a run with another count is not of this plan. */
+  native_workers: number;
   game_processes: number[];
   max_game_processes: number;
   min_free_ram_gib: number;
@@ -37,7 +39,9 @@ export interface WindowPlan {
   audit_min_decisions: number;
 }
 
-const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
+const KEYS = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
+/** The most workers a run takes (`--native-workers` of the play script). */
+export const MAX_NATIVE_WORKERS = 999;
 const isCount = (value: unknown, min = 1): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 const isCounts = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.every((v) => isCount(v)) && new Set(value).size === value.length;
 
@@ -52,11 +56,12 @@ export function readWindowPlan(text: string): WindowPlan {
   const plan = value as Record<string, unknown>;
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new WindowPlanError("the window plan is an object");
   if (Object.keys(plan).length !== KEYS.length || !KEYS.every((key) => key in plan)) throw new WindowPlanError("the window plan has exactly its fields");
-  if (plan.format !== "mc-window/2") throw new WindowPlanError("the window plan is of an unknown format");
+  if (plan.format !== "mc-window/3") throw new WindowPlanError("the window plan is of an unknown format");
   const slices = plan.slices;
   const slicesOk = Array.isArray(slices) && slices.length > 0 && slices.every((s) => typeof s === "object" && s !== null && Object.keys(s).length === 2 && typeof (s as { id: unknown }).id === "string" && isCount((s as { pr: unknown }).pr));
   const counts = ["floor_permille", "target_permille", "repeats", "min_games", "min_decisions", "max_game_processes", "min_free_ram_gib", "audit_min_share_permille", "audit_min_decisions"].every((key) => isCount(plan[key]));
   if (!slicesOk || !counts || typeof plan.floor_source !== "string" || typeof plan.audit_floor_source !== "string" || !isCounts(plan.native_threads) || !isCounts(plan.game_processes)) throw new WindowPlanError("the window plan's fields are whole numbers, a source and a list of slices");
+  if (typeof plan.native_workers !== "number" || !Number.isSafeInteger(plan.native_workers) || plan.native_workers < 0 || plan.native_workers > MAX_NATIVE_WORKERS) throw new WindowPlanError(`the window plan's native_workers is a whole number from 0 (the in-process wave host) to ${MAX_NATIVE_WORKERS}`);
   if ((plan.floor_permille as number) > (plan.target_permille as number)) throw new WindowPlanError("the window plan's floor is above its target");
   if (typeof plan.audit_mode !== "string" || plan.audit_mode === "") throw new WindowPlanError("the window plan names its audit mode, full or sampled:<stride>");
   try {
@@ -81,6 +86,17 @@ export interface Facts {
   module_build: { fork_commit: string; fork_clean: boolean } | null;
   /** The wave host's Python extension (`make native-loop-py`) is built where the window reads it. */
   wave_extension: boolean;
+  /** The Rust game workers and the inference service a plan with `native_workers` above 0 plays through (read where the wave host's extension is installed, and from `ARENEON_WAVE_SERVICE_COMMAND`). */
+  wave_workers: {
+    /** `areneon-wave-worker` is a regular executable file beside the extension (`loop-py/bin`). */
+    worker_ready: boolean;
+    /** `build.json` of that install: the fork commit the artifact was built for and the worker file it names. */
+    build: { fork_commit: string; worker: string } | null;
+    /** The service command (`ARENEON_WAVE_SERVICE_COMMAND`): its list, or null when it is unset or not a JSON list of strings. */
+    service_command: readonly string[] | null;
+    /** The service command's `--worker-bin` is that very worker file. */
+    service_worker_is_ours: boolean;
+  };
   battle_form: string | null;
   battle_ledger: string | null;
   probe_ledger: string | null;
@@ -164,6 +180,33 @@ function sameCorpora(form: unknown[], ledger: unknown): boolean {
 
 const GIB_KIB = 1024 * 1024;
 
+/** The service command's module: the process the harness counts as `wave_service`. */
+export const SERVICE_MODULE = "areneon_ml.native_play.service";
+/** The worker file as the artifact's `loop-py/build.json` names it. */
+export const WORKER_FILE = "bin/areneon-wave-worker";
+
+/** The two checks of the Rust workers: the worker binary is the pinned artifact's, and the service command is set. A plan without workers needs neither. */
+function workerChecks(plan: WindowPlan, facts: Facts): Check[] {
+  if (plan.native_workers === 0) return [pass("wave workers", "the plan plays through the in-process wave host (native_workers 0)"), pass("wave service", "not used (native_workers 0)")];
+  const { wave_workers: w, pinned, module_build: module } = facts;
+  const worker = !w.worker_ready
+    ? fail("wave workers", "areneon-wave-worker is not an executable file beside the wave host's extension (scripts/fetch-native-module.sh installs it at .tmp/loop-py/bin from the CI-built artifact)")
+    : w.build === null || w.build.worker !== WORKER_FILE
+      ? fail("wave workers", "the worker's install has no build.json naming bin/areneon-wave-worker")
+      : w.build.fork_commit !== pinned.ninjask || module === null || w.build.fork_commit !== module.fork_commit
+        ? fail("wave workers", `the worker was built for fork commit ${w.build.fork_commit.slice(0, 8)}, not the native module's and the pinned ${pinned.ninjask.slice(0, 8)}`)
+        : pass("wave workers", `areneon-wave-worker is of the native module's artifact (fork commit ${pinned.ninjask.slice(0, 8)}), ${plan.native_workers} per run`);
+  const command = w.service_command;
+  const service = command === null || command.length === 0
+    ? fail("wave service", "ARENEON_WAVE_SERVICE_COMMAND is not set to a JSON list of strings: the service's program, then its fixed arguments")
+    : !command.includes(SERVICE_MODULE)
+      ? fail("wave service", `ARENEON_WAVE_SERVICE_COMMAND does not run ${SERVICE_MODULE}`)
+      : !w.service_worker_is_ours
+        ? fail("wave service", "ARENEON_WAVE_SERVICE_COMMAND's --worker-bin is not the areneon-wave-worker checked above")
+        : pass("wave service", `ARENEON_WAVE_SERVICE_COMMAND runs ${SERVICE_MODULE} with that worker`);
+  return [worker, service];
+}
+
 /** Every precondition of the window as one check each, in the runbook's order. */
 export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const checks: Check[] = [];
@@ -189,6 +232,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   );
 
   checks.push(facts.wave_extension ? pass("wave extension", "the wave host's Python extension is built") : fail("wave extension", "the wave host's Python extension is not built (scripts/fetch-native-module.sh installs it at .tmp/loop-py from the CI-built artifact)"));
+  checks.push(...workerChecks(plan, facts));
   checks.push(
     facts.battle_form === null
       ? fail("battle ledger", "the battle routing form is missing")
@@ -291,6 +335,8 @@ export interface WindowVerdict {
   audit_mode: string;
   audited_decisions: number;
   audit_ms: number | null;
+  /** The plan's Rust workers per native run (0: the in-process wave host). */
+  native_workers: number;
 }
 
 const param = (record: ThroughputRecord, name: string): number | null => {
@@ -354,6 +400,11 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   identity("config_hash", (r) => String(r.report.plan.config_hash));
   identity("commit", (r) => r.code.commit);
   identity("engine_pin", (r) => r.code.engine_pin);
+  for (const r of nativeRuns) {
+    // A run without the parameter played through the in-process host.
+    const own = param(r, "native_workers") ?? 0;
+    if (own !== plan.native_workers) reasons.push(`${r.run_id}: played with ${own} native workers, but the window plan's native_workers is ${plan.native_workers}`);
+  }
   for (const r of records) {
     const name = r.report.arm.id === "showdown" ? "game_processes" : r.report.arm.id === "native-wave" ? "native_threads" : null;
     const allowed = r.report.arm.id === "showdown" ? plan.game_processes : plan.native_threads;
@@ -366,7 +417,7 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
   };
   const baseline = plan.game_processes.map((gp) => point(baselineRuns, "game_processes", gp));
   const native = plan.native_threads.map((t) => point(nativeRuns, "native_threads", t));
-  const empty = { baseline, native, best_native: null, reference: null, ratio_permille: null, ratio_by_baseline_permille: [], floor_permille: plan.floor_permille, target_permille: plan.target_permille, audit_mode: plan.audit_mode, audited_decisions: audited, audit_ms: auditMs };
+  const empty = { baseline, native, best_native: null, reference: null, ratio_permille: null, ratio_by_baseline_permille: [], floor_permille: plan.floor_permille, target_permille: plan.target_permille, audit_mode: plan.audit_mode, audited_decisions: audited, audit_ms: auditMs, native_workers: plan.native_workers };
   if (reasons.length > 0) return { status: "void", reasons, ...empty };
   for (const [kind, points] of [["Showdown baseline game_processes", baseline], ["native-wave native_threads", native]] as const) {
     for (const p of points) if (p.runs < plan.repeats) reasons.push(`${kind} ${p.value}: ${p.runs} valid runs of ${plan.repeats}`);
@@ -390,6 +441,7 @@ export function evaluateWindow(plan: WindowPlan, records: readonly ThroughputRec
     audit_mode: plan.audit_mode,
     audited_decisions: audited,
     audit_ms: auditMs,
+    native_workers: plan.native_workers,
   };
 }
 
@@ -419,6 +471,7 @@ export function renderVerdict(verdict: WindowVerdict, plan: WindowPlan): string 
       "",
     );
   }
+  lines.push(`Native workers per run: ${verdict.native_workers === 0 ? "0 (the in-process wave host)" : `${verdict.native_workers} (the inference service and ${verdict.native_workers} Rust game workers, their CPU counted with the rest of the tree)`}.`, "");
   lines.push(
     `Audit mode: ${verdict.audit_mode}; ${num(verdict.audited_decisions)} decisions audited across the native runs${verdict.audit_ms === null ? "" : `; audit time ${num(verdict.audit_ms)} ms (reported separately, not part of a gate)`}. Plan hash: ${planHashOf(plan)}.`,
     "",

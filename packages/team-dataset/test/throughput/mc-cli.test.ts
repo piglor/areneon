@@ -66,6 +66,33 @@ describe("run --arm mc, the sweep alone", () => {
     expect(one.cpu.survivors).toBe(0);
   });
 
+  it("counts the inference service and every Rust worker in the tree's CPU, each by its role", async () => {
+    const out = join(tempDir(), "out");
+    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "3", "--", process.execPath, FAKE_ARM, "--native-wave", "--service-burn-ms", "300", "--workers", "3", "--worker-burn-ms", "200", "--hold-ms", "150", "--decisions", "9", "--report", "{report}"]));
+    expect(run.code).toBe(0);
+    const one = record(out, "mc-t1-r1");
+    const role = (name: string) => one.cpu.by_role.find((r) => r.role === name);
+    expect(role("wave_worker")).toMatchObject({ processes: 3 });
+    expect(role("wave_worker")?.cpu_ms).toBeGreaterThanOrEqual(3 * 200 * 0.5);
+    expect(role("wave_service")).toMatchObject({ processes: 1 });
+    expect(role("wave_service")?.cpu_ms).toBeGreaterThanOrEqual(300 * 0.5);
+    // the services's and the workers' CPU is in the total, not beside it
+    expect(one.cpu.total_ms).toBeGreaterThanOrEqual(300 + 3 * 200);
+    expect(one.cpu.survivors).toBe(0);
+  });
+
+  it("gives the arm the worker count: {workers} in its arguments, and the record's native_workers parameter", async () => {
+    const out = join(tempDir(), "out");
+    const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1", "--native-workers", "4", "--", process.execPath, FAKE_ARM, "--native-wave", "--hold-ms", "50", "--decisions", "9", "--report", "{report}", "--children", "{workers}"]));
+    expect(run.err).toBe("");
+    expect(record(out, "mc-t1-r1").report.arm.parameters).toEqual([{ name: "children", value: 4 }, { name: "native_threads", value: 1 }, { name: "native_workers", value: 4 }]);
+    const without = await cli(argv(join(tempDir(), "out"), ["--mode", "non-idle", "--native-threads", "1", "--", process.execPath, FAKE_ARM, "--children", "{workers}", "--report", "{report}"]));
+    expect(without.code).toBe(2);
+    expect(without.err).toContain("--native-workers");
+    const bad = await cli(argv(join(tempDir(), "out"), ["--native-workers", "1000", ...wave()]));
+    expect(bad.code).toBe(2);
+  });
+
   it("voids a run whose wave command fails and goes on with the sweep", async () => {
     const out = join(tempDir(), "out");
     const run = await cli(argv(out, ["--mode", "non-idle", "--native-threads", "1,2", ...wave(["--exit", "4"])]));

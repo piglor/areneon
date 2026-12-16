@@ -11,6 +11,8 @@ export const NATIVE_WAVE_ARM = "native-wave";
 /** The placeholders of the wave command's arguments: the engine's thread count and the path the command writes its ArmReport to. */
 export const THREADS_PLACEHOLDER = "{threads}";
 export const REPORT_PLACEHOLDER = "{report}";
+/** The Rust game workers of the run (`--native-workers`), as the arguments take them. */
+export const WORKERS_PLACEHOLDER = "{workers}";
 /** The run's id (one per repeat of a thread point): a work or summary location with it in its path is the run's own, so no run overwrites another's files. */
 export const RUN_PLACEHOLDER = "{run}";
 
@@ -29,6 +31,8 @@ export interface McArmOptions {
   cwd: string;
   /** The engine's thread count of this run (the sweep runs 1 to 8). */
   threads: number;
+  /** The Rust game workers of every run (the plan's `native_workers`): the inference service and this many `areneon-wave-worker` processes play, and the record carries `native_workers`. Absent or 0: the in-process wave host. */
+  workers?: number;
   reportPath: string;
   /** The run's id, for `{run}` in the arguments; a command that uses `{run}` needs it. */
   runId?: string;
@@ -37,8 +41,18 @@ export interface McArmOptions {
   gpu: boolean;
 }
 
-/** The roles of the wave's processes: the launcher and the wave host (`areneon_ml.native_play`, the Python process that issues the GPU work), the native engine's server and the policy worker; any other process is named by its program. */
+/** The program of the Rust game workers, and the Python module of the per-GPU inference service. */
+export const WAVE_WORKER_PROGRAM = "areneon-wave-worker";
+export const WAVE_SERVICE_MODULE = "areneon_ml.native_play.service";
+
+/**
+ * The roles of the wave's processes: the launcher and the wave host (`areneon_ml.native_play`, the Python process that issues the GPU work), the inference service
+ * (`wave_service`, the same module's `service`), each Rust game worker (`wave_worker`), the native engine's server and the policy worker; any other process is named by its program.
+ * Every one is a descendant of the launcher, so the harness counts its CPU, its threads included, in the arm's host-core time.
+ */
 export function classifyMc(cmdline: readonly string[], comm: string): string {
+  if ((cmdline[0] ?? "").split("/").pop() === WAVE_WORKER_PROGRAM) return "wave_worker";
+  if (cmdline.includes(WAVE_SERVICE_MODULE)) return "wave_service";
   const text = cmdline.join(" ");
   if (text.includes("battle_server.py")) return "native_server";
   if (text.includes("areneon_ml.worker")) return "policy_worker";
@@ -54,13 +68,20 @@ const substitute = (arg: string, values: Readonly<Record<string, string>>): stri
  */
 export function mcArm(options: McArmOptions): ArmSpec & { description: ArmDescription } {
   if (!Number.isSafeInteger(options.threads) || options.threads < 1) throw new Error("the native thread count is a positive integer");
+  const workers = options.workers ?? 0;
+  if (!Number.isSafeInteger(workers) || workers < 0 || workers > 999) throw new McArmError("the native worker count is a whole number from 0 to 999");
   const description: ArmDescription = {
-    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${options.threads} native thread${options.threads === 1 ? "" : "s"}, native probes, reducer and encoder, batched policy`, parameters: [{ name: "native_threads", value: options.threads }] },
+    arm: {
+      id: NATIVE_WAVE_ARM,
+      label: `Native wave play (M-C): ${options.threads} native thread${options.threads === 1 ? "" : "s"}${workers === 0 ? "" : `, ${workers} Rust worker${workers === 1 ? "" : "s"}`}, native probes, reducer and encoder, batched policy`,
+      parameters: [{ name: "native_threads", value: options.threads }, ...(workers === 0 ? [] : [{ name: "native_workers", value: workers }])],
+    },
     plan: { pool_id: options.poolId, pool_hash: options.poolHash, plan_hash: null, config_hash: null },
     gpu_used: options.gpu,
   };
+  if (workers === 0 && options.args.some((arg) => arg.includes(WORKERS_PLACEHOLDER))) throw new McArmError(`the arguments use ${WORKERS_PLACEHOLDER} but the run has no native workers`);
   if (options.runId === undefined && options.args.some((arg) => arg.includes(RUN_PLACEHOLDER))) throw new McArmError(`the arguments use ${RUN_PLACEHOLDER} but the run has no id`);
-  const values: Record<string, string> = { [THREADS_PLACEHOLDER]: String(options.threads), [REPORT_PLACEHOLDER]: options.reportPath, ...(options.runId === undefined ? {} : { [RUN_PLACEHOLDER]: options.runId }) };
+  const values: Record<string, string> = { [THREADS_PLACEHOLDER]: String(options.threads), [REPORT_PLACEHOLDER]: options.reportPath, [WORKERS_PLACEHOLDER]: String(workers), ...(options.runId === undefined ? {} : { [RUN_PLACEHOLDER]: options.runId }) };
   const own = commandArm({
     command: options.command,
     args: options.args.map((arg) => substitute(arg, values)),

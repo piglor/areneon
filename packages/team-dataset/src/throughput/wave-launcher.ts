@@ -11,7 +11,7 @@ import { type ArmReport, jcs, type Json, readArmReport, readLeagueRunRecord } fr
 import { UsageError } from "./errors.ts";
 import { auditModeOf } from "../native-audit-port.ts";
 import { buildLoopPlay, routedPolicyIdOf } from "./loop-play.ts";
-import { NATIVE_WAVE_ARM } from "./mc-arm.ts";
+import { NATIVE_WAVE_ARM, WAVE_SERVICE_MODULE } from "./mc-arm.ts";
 import { prepareStanding } from "./native-loop-arm.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds, showdownArm } from "./showdown-arm.ts";
 
@@ -47,6 +47,8 @@ export interface WaveReportInput {
   summaryPath: string;
   stdout: string;
   threads: number;
+  /** The Rust game workers the play ran with (`--native-workers`); absent: the in-process wave host. */
+  workers?: number | undefined;
   wallMs: number;
   poolId: string;
   poolHash: string | null;
@@ -158,7 +160,7 @@ export function waveReport(input: WaveReportInput): ArmReport {
   }
   return {
     schema_version: 1,
-    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [...audit, { name: "native_threads", value: input.threads }, ...shadow] },
+    arm: { id: NATIVE_WAVE_ARM, label: `Native wave play (M-C): ${input.threads} native thread${input.threads === 1 ? "" : "s"}`, parameters: [...audit, { name: "native_threads", value: input.threads }, ...(input.workers === undefined ? [] : [{ name: "native_workers", value: input.workers }]), ...shadow] },
     plan: { pool_id: input.poolId, pool_hash: input.poolHash, plan_hash: record.plan_hash, config_hash: record.run_config_hash },
     counts: { games: record.games, games_forfeited: record.forfeits, games_on_showdown: record.native.routed_games, decisions: summary.examples, scripted_decisions: profile === undefined ? 0 : Math.max(0, profile.decisions - summary.examples) },
     phases,
@@ -180,6 +182,20 @@ export function parseHostCommand(text: string | undefined): string {
   return text;
 }
 
+/** The inference service command as `ARENEON_WAVE_SERVICE_COMMAND` takes it: a JSON list of strings, the program then its fixed arguments (the module `areneon_ml.native_play.service` among them). */
+export function parseServiceCommand(text: string | undefined): string {
+  if (text === undefined || text === "") throw new UsageError("the inference service command is not set: --native-workers needs ARENEON_WAVE_SERVICE_COMMAND");
+  let list: unknown;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    list = null;
+  }
+  if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new UsageError("the inference service command is a JSON list of strings: the program, then its fixed arguments");
+  if (!list.includes(WAVE_SERVICE_MODULE)) throw new UsageError(`the inference service command does not run ${WAVE_SERVICE_MODULE}`);
+  return text;
+}
+
 /** The tensor audit's digest process as `ARENEON_AUDIT_COMMAND` takes it: the Python package's `digest_service` over the run config and the engine data (a JSON list of strings). */
 export const auditCommandOf = (python: string, config: string, engineData: string): string => JSON.stringify([python, "-m", "areneon_ml.loop.digest_service", "--config", config, "--engine-data", engineData]);
 
@@ -191,7 +207,7 @@ export interface WaveLauncherIo {
 }
 
 const OPTIONS = {
-  "native-wave": { type: "boolean" }, "native-threads": { type: "string" }, "arm-report": { type: "string" }, "work-dir": { type: "string" },
+  "native-wave": { type: "boolean" }, "native-threads": { type: "string" }, "native-workers": { type: "string" }, "arm-report": { type: "string" }, "work-dir": { type: "string" },
   config: { type: "string" }, "run-dir": { type: "string" }, preview: { type: "string" }, battle: { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, generation: { type: "string", default: "1" },
   "policy-id": { type: "string" }, "encoder-version": { type: "string" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" },
@@ -240,7 +256,10 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
   const prepareOnly = values["prepare-only"] === true;
   if (values["native-wave"] !== true) throw new UsageError("--native-wave is required: this launcher plays the native wave path");
   const threads = whole("native-threads", values["native-threads"], 1, 1024);
-  const hostCommand = prepareOnly ? "" : parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND);
+  // With `--native-workers` the inference service and the Rust workers play (`ARENEON_WAVE_SERVICE_COMMAND`); without it the in-process wave host does.
+  const workers = values["native-workers"] === undefined ? undefined : whole("native-workers", values["native-workers"], 1, 999);
+  const serviceCommand = prepareOnly || workers === undefined ? "" : parseServiceCommand(io.env.ARENEON_WAVE_SERVICE_COMMAND);
+  const hostCommand = prepareOnly || workers !== undefined ? "" : parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND);
   const generation = whole("generation", values.generation, 0, 1_000_000);
   const writers = values.writers === undefined ? null : whole("writers", values.writers, 1, 64);
   const reportPath = resolve(prepareOnly ? (values["arm-report"] ?? "unused") : need("arm-report"));
@@ -277,13 +296,13 @@ export async function runWaveLauncher(argv: readonly string[], io: WaveLauncherI
     engineData: need("engine-data"), workerPython: need("worker-python"), generation, gameProcesses: 1, policyWorkers, nodeHeapMb: null, poolId, poolHash, outDir: playDir, playScript: values["play-script"],
   });
   const at = base.args.indexOf("--policy-workers");
-  const args = [...base.args.slice(0, at), "--native-state", values.standing === undefined ? statePath : resolve(values.standing), "--native-wave", "--native-threads", String(threads), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
+  const args = [...base.args.slice(0, at), "--native-state", values.standing === undefined ? statePath : resolve(values.standing), "--native-wave", "--native-threads", String(threads), ...(workers === undefined ? [] : ["--native-workers", String(workers)]), "--native-summary", summaryPath, "--routed-policy-id", routedPolicyIdOf(ids.policyId), ...base.args.slice(at)];
   const started = Date.now();
   // The wave path refuses to start without the tensor audit's digest process: by default the run's own config and engine data through the Python package (an `ARENEON_AUDIT_COMMAND` of the environment wins).
   const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(values["ids-python"] ?? need("worker-python"), config, resolve(need("engine-data")));
-  const { code, reason } = await play(base.command, args, repoRoot, { ...io.env, ARENEON_WAVE_HOST_COMMAND: hostCommand, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
+  const { code, reason } = await play(base.command, args, repoRoot, { ...io.env, ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }), ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(threads) }, stdoutPath);
   if (code !== 0) throw new WaveLauncherError(`the wave play exited with code ${code}${reason === "" ? "" : ` (${reason})`}: the run is void`);
-  const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true, auditEnv: io.env.ARENEON_NATIVE_AUDIT });
+  const report = waveReport({ playDir, summaryPath, stdout: readFileSync(stdoutPath, "utf8"), threads, workers, wallMs: Date.now() - started, poolId, poolHash, policyId: ids.policyId, gpu: values.gpu === true, auditEnv: io.env.ARENEON_NATIVE_AUDIT });
   try {
     readArmReport(report);
   } catch (error) {

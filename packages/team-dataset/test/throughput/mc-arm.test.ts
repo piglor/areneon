@@ -131,7 +131,38 @@ describe("the {run} placeholder", () => {
   });
 });
 
+describe("native workers", () => {
+  it("names the count in the record's parameters and label, and puts it in the arguments that name {workers}", () => {
+    const dir = tempDir();
+    const arm = mcArm(options(dir, { workers: 12, args: ["--native-workers", "{workers}"] }));
+    expect(arm.args).toEqual(["--native-workers", "12"]);
+    expect(arm.description.arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 12 }]);
+    expect(arm.description.arm.label).toContain("12 Rust workers");
+    expect(mcArm(options(dir, { workers: 1 })).description.arm.label).toContain("1 Rust worker,");
+  });
+  it("adds no parameter for the in-process host, and refuses {workers} then, or a count out of range", () => {
+    const dir = tempDir();
+    expect(mcArm(options(dir)).description.arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    expect(mcArm(options(dir, { workers: 0 })).description.arm.parameters).toEqual([{ name: "native_threads", value: 3 }]);
+    expect(() => mcArm(options(dir, { args: ["{workers}"] }))).toThrow(McArmError);
+    for (const bad of [-1, 1000, 1.5]) expect(() => mcArm(options(dir, { workers: bad }))).toThrow(McArmError);
+  });
+  it("voids a run whose command reports another worker count, and keeps the command's own value when it agrees", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "report.json"), JSON.stringify(commandReport([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 4 }])));
+    expect((await mcArm(options(dir, { workers: 4 })).collect(context(dir))).arm.parameters).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 4 }]);
+    await expect(mcArm(options(dir, { workers: 6 })).collect(context(dir))).rejects.toThrow(McArmError);
+  });
+});
+
 describe("classifyMc", () => {
+  it("names the inference service and every Rust worker, however the program is spelled out, before the wave host", () => {
+    expect(classifyMc(["/repo/.venv/bin/python", "-m", "areneon_ml.native_play.service", "--worker-bin", "/repo/.tmp/loop-py/bin/areneon-wave-worker"], "python")).toBe("wave_service");
+    expect(classifyMc(["/repo/.tmp/loop-py/bin/areneon-wave-worker", "--index", "3"], "areneon-wave-wo")).toBe("wave_worker");
+    expect(classifyMc(["areneon-wave-worker"], "areneon-wave-wo")).toBe("wave_worker");
+    // the launcher carries the host command as one argument: it is still the launcher
+    expect(classifyMc(["node", "native-wave-arm.ts", "--native-wave", "--wave-host-command", '["py","-m","areneon_ml.native_play.service"]'], "node")).toBe("wave_host");
+  });
   it("names the wave host, the engine's server, the policy worker and any other process by its program", () => {
     expect(classifyMc(["node", "play-generation.ts", "--native-wave"], "node")).toBe("wave_host");
     expect(classifyMc(["python3", "/x/battle_server.py", "--native-wave"], "python3")).toBe("native_server");
