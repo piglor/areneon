@@ -43,13 +43,20 @@ pub struct PortEngine {
 impl PortEngine {
     /// `slots` empty slots over the shared pool of packed teams. `channels` keeps each seat's stream.
     #[must_use]
-    pub fn new(dex: &Arc<Dex>, pool: &Arc<Vec<String>>, slots: usize, channels: bool) -> Self {
+    pub fn new(
+        dex: &Arc<Dex>,
+        pool: &Arc<Vec<String>>,
+        slots: usize,
+        channels: bool,
+        max_turns: u32,
+    ) -> Self {
         Self {
             inner: areneon_loop_ninjask::NinjaskEngine::new(
                 dex.clone(),
                 pool.clone(),
                 slots,
                 channels,
+                max_turns,
             ),
         }
     }
@@ -232,6 +239,8 @@ pub struct Setup {
     pub plan: Vec<PlanRow>,
     pub slots: usize,
     pub threads: usize,
+    /// The turn after which a game is stopped as a tie: the run config's `max_turns`.
+    pub max_turns: u32,
     pub policy_id: String,
     /// `null`, `closed` or `open`: the last two record the seats' channels, validated.
     pub record: String,
@@ -708,8 +717,9 @@ impl Setup {
         });
         let teams = Arc::new(self.teams);
         let channels = !matches!(record, RecordMode::Null);
+        let max_turns = self.max_turns;
         Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            wrap(PortEngine::new(&dex, &teams, n, channels))
+            wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
         })?)
     }
 }
@@ -913,6 +923,7 @@ mod tests {
             plan: vec![row([0, 0], [0, 0])],
             slots: 2,
             threads: 1,
+            max_turns: 100,
             policy_id: "policy:test".to_owned(),
             record: "null".to_owned(),
             argmax: true,
