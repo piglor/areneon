@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { GOLDEN_DIR } from "../src/golden.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { writeCheckpoint } from "./checkpoint-store.ts";
 
 const made: unknown[] = [];
 vi.mock("../src/policy-worker.ts", async (original) => ({
@@ -34,12 +35,16 @@ const { trainingTeamPool } = await import("../src/league-generation.ts");
 type Pool = ReturnType<typeof trainingTeamPool>;
 
 const dir = mkdtempSync(join(tmpdir(), "areneon-run-scope-"));
+const PREVIEW = writeCheckpoint(dir, "preview");
+const BATTLE = writeCheckpoint(dir, "battle");
+const PREVIEW2 = writeCheckpoint(dir, "preview 2");
+const BATTLE2 = writeCheckpoint(dir, "battle 2");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the run scope and one generation's play", () => {
   const file = join(dir, "tiny.json");
   writeFileSync(file, readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"));
-  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", "p".repeat(64), "--battle", "b".repeat(64), "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
+  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
   const counted = () => {
     const calls = { pool: 0 };
     const poolSource = (engine: Parameters<typeof trainingTeamPool>[0]): Pool => (calls.pool++, trainingTeamPool(engine));
@@ -106,7 +111,7 @@ describe("the run scope and one generation's play", () => {
     const lines: string[] = [];
     const run = openGenerationRun(base(join(dir, "c")), { print: (line) => lines.push(line), poolSource: counted().poolSource });
     try {
-      expect(requestOf(run)).toEqual({ generation: 1, preview: "p".repeat(64), battle: "b".repeat(64), policy_id: `policy:${"a".repeat(64)}`, out: join(dir, "c") });
+      expect(requestOf(run)).toEqual({ generation: 1, preview: PREVIEW, battle: BATTLE, policy_id: `policy:${"a".repeat(64)}`, out: join(dir, "c") });
       expect(await playOneGeneration(run, { ...requestOf(run), generation: 2 })).toBe(0);
       expect(JSON.parse(lines[0] as string)).toMatchObject({ generation: 2 });
     } finally {
@@ -235,7 +240,7 @@ process.stdin.on("data", (chunk) => {
     const run = openGenerationRun([...base(join(dir, "p")), "--game-processes", "2"], { print: () => undefined, poolSource, shardScript: script });
     try {
       expect(await playOneGeneration(run, requestOf(run))).toBe(0);
-      const second = { ...requestOf(run), generation: 2, preview: "q".repeat(64), battle: "c".repeat(64), policy_id: `policy:${"f".repeat(64)}` };
+      const second = { ...requestOf(run), generation: 2, preview: PREVIEW2, battle: BATTLE2, policy_id: `policy:${"f".repeat(64)}` };
       expect(await playOneGeneration(run, second)).toBe(0);
     } finally {
       await run.close();
@@ -243,8 +248,8 @@ process.stdin.on("data", (chunk) => {
     expect(calls.pool).toBe(1);
     const children = readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(children).toEqual([
-      { generation: "1", preview: "p".repeat(64), battle: "b".repeat(64), policy: `policy:${"a".repeat(64)}`, vouched: true },
-      { generation: "2", preview: "q".repeat(64), battle: "c".repeat(64), policy: `policy:${"f".repeat(64)}`, vouched: true },
+      { generation: "1", preview: PREVIEW, battle: BATTLE, policy: `policy:${"a".repeat(64)}`, vouched: true },
+      { generation: "2", preview: PREVIEW2, battle: BATTLE2, policy: `policy:${"f".repeat(64)}`, vouched: true },
     ]);
   }, 120_000);
 
