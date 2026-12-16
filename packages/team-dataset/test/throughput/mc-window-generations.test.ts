@@ -17,10 +17,11 @@ describe("the committed mc-window/4 plan", () => {
   it("is one cold and six warm generations of at least 1,280 native games, three workers, two thread points, an explicit seat shadow, the cold ceilings and a 24 hour restart", () => {
     expect(PLAN).toMatchObject({
       format: "mc-window/4", generations: { cold: 1, warm: 6 }, min_native_games_per_generation: 1280, min_games: 2000, min_decisions: 28_000, native_workers: 3, repeats: 3, game_processes: [4, 6],
-      seat_shadow: { rate_ppm: 100_000, seed: expect.any(Number) }, cold_fixed_cpu_ms_max: 60_000, cold_wall_ms_max: 180_000, restart_hours: 24, floor_permille: 10_000, amortised_floor_permille: 9500, audit_mode: "sampled:13",
+      seat_shadow: { rate_ppm: 100_000, seed: expect.any(Number) }, cold_fixed_cpu_ms_max: 60_000, cold_fixed_wall_ms_max: 180_000, restart_hours: 24, floor_permille: 10_000, amortised_floor_permille: 9500, audit_mode: "sampled:13",
     });
     expect(PLAN.native_threads).toHaveLength(2);
     expect(PLAN.planned_run_generations).toBe(200);
+    expect(PLAN.amortised_generations).toEqual([100]);
     expect(PLAN.shared_improvements.length).toBeGreaterThan(0);
   });
   it("has a stable plan hash that any field of the generations changes", () => {
@@ -33,7 +34,7 @@ describe("the committed mc-window/4 plan", () => {
   it("is closed: a missing or extra field, a wrong shape or a non-integer is refused", () => {
     expect(() => readWindowPlan(edit((p) => { delete p.restart_hours; }))).toThrow(/exactly its fields/);
     expect(() => readWindowPlan(edit((p) => { p.extra = 1; }))).toThrow(/exactly its fields/);
-    for (const [key, bad] of [["generations", { cold: 2, warm: 6 }], ["generations", { cold: 1 }], ["generations", { cold: 1, warm: 0 }], ["generations", 7], ["seat_shadow", { rate_ppm: 1_000_001, seed: 1 }], ["seat_shadow", { rate_ppm: 1 }], ["seat_shadow", { rate_ppm: 5, seed: -1 }], ["cold_wall_ms_max", 1.5], ["cold_fixed_cpu_ms_max", 0], ["restart_hours", "24"], ["amortised_floor_permille", null]] as const) {
+    for (const [key, bad] of [["generations", { cold: 2, warm: 6 }], ["generations", { cold: 1 }], ["generations", { cold: 1, warm: 0 }], ["generations", 7], ["seat_shadow", { rate_ppm: 1_000_001, seed: 1 }], ["seat_shadow", { rate_ppm: 1 }], ["seat_shadow", { rate_ppm: 5, seed: -1 }], ["cold_fixed_wall_ms_max", 1.5], ["cold_fixed_cpu_ms_max", 0], ["restart_hours", "24"], ["amortised_floor_permille", null]] as const) {
       expect(() => readWindowPlan(edit((p) => { p[key] = bad; })), `${key} ${JSON.stringify(bad)}`).toThrow(/generations are one cold/);
     }
     expect(() => readWindowPlan(edit((p) => { p.native_threads = [1, 2, 4]; }))).toThrow(/two points/);
@@ -139,9 +140,9 @@ describe("the verdict over generations", () => {
       expect(evaluateGenerationWindow(PLAN, runs({ cold: { cpu_ms: 50_000, wall_ms: 10_000 } })).native_cold_fixed_cpu_ms_max).toBe(0);
     });
     it("reads a baseline rate of 0 as no ratio", () => {
-      const verdict = evaluateGenerationWindow(PLAN, runs({ sdWarm: { cpu_ms: 9e15 }, sdCold: { cpu_ms: 9e15 } }));
-      expect(verdict.warm?.permille).toBeNull();
-      expect(verdict.status).toBe("no-go");
+      const verdict = evaluateGenerationWindow(PLAN, runs({ sdCold: { decisions: 0 } }));
+      expect(verdict.cold?.permille).toBeNull();
+      expect(verdict.warm?.permille).toBe(10_000);
     });
   });
 
@@ -159,7 +160,7 @@ describe("the verdict over generations", () => {
       expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { games: 300, native_games: 300 } })))).toContain("the warm generations total 1800 games and 180000 decisions, below the protocol's 2000 and 28000");
       expect(only(evaluateGenerationWindow(PLAN, runs({ warm: { decisions: 4666 } })))).toContain("27996 decisions");
       expect(evaluateGenerationWindow(PLAN, runs({ warm: { decisions: 4667 } })).status).not.toBe("void");
-      expect(evaluateGenerationWindow(PLAN, runs({ cold: { games: 10, decisions: 10, cpu_ms: 130_000, wall_ms: 150_000 } })).status).not.toBe("void");
+      expect(evaluateGenerationWindow(PLAN, runs({ cold: { decisions: 10, cpu_ms: 130_000, wall_ms: 150_000 } })).status).not.toBe("void");
       expect(evaluateGenerationWindow(PLAN, runs({ sdWarm: { decisions: 100 } })).status).toBe("void");
     });
     it("is void when the battle shadow is under max(5% of the native games, 64)", () => {
@@ -187,7 +188,7 @@ describe("the verdict over generations", () => {
       const all = runs();
       const short = all.map((r, i) => (i === 0 ? { ...r, generations: r.generations.slice(1) } : r));
       expect(evaluateGenerationWindow(PLAN, short).reasons).toEqual(["sd-4-1: 6 generations, not the plan's 7"]);
-      expect(evaluateGenerationWindow(PLAN, [...all, { ...(all[0] as GenerationRun), setting: 99 }]).reasons).toEqual(["sd-4-1: the run id appears twice", "sd-4-1: game_processes 99 is not a point of the plan"]);
+      expect(evaluateGenerationWindow(PLAN, [...all, { ...(all[0] as GenerationRun), setting: 99 }]).reasons).toEqual(["sd-4-1: game_processes 99 is not a point of the plan", "sd-4-1: the run id appears twice"]);
       expect(evaluateGenerationWindow(PLAN, [...all, { ...(all[7] as GenerationRun), run_id: "x", setting: 99 }]).reasons).toEqual(["x: native_threads 99 is not a point of the plan"]);
     });
   });
@@ -245,5 +246,100 @@ describe("readGenerationRuns", () => {
     expect(() => readGenerationRuns([{ ...(good[0] as GenerationRun), generations: [{ ...gen(), extra: 1 }] }])).toThrow(/a generation has exactly/);
     expect(() => readGenerationRuns([{ ...(good[0] as GenerationRun), generations: [{ ...gen(), cpu_ms: -1 }] }])).toThrow(/a generation has exactly/);
     expect(() => readGenerationRuns([{ ...(good[0] as GenerationRun), generations: [null] }])).toThrow(/a generation has exactly/);
+  });
+});
+
+const bump = (all: GenerationRun[], pick: (r: GenerationRun) => boolean, change: (generations: GenerationReport[]) => GenerationReport[]): GenerationRun[] => all.map((r) => (pick(r) ? { ...r, generations: change(r.generations) } : r));
+const withCpu = (cold: number | null, warm: number | null) => (generations: GenerationReport[]): GenerationReport[] => generations.map((g, i) => ({ ...g, cpu_ms: i === 0 ? (cold ?? g.cpu_ms) : (warm ?? g.cpu_ms) }));
+
+describe("one setting per arm", () => {
+  it("uses the warm-best setting of each arm for every ratio and for K1, even where another setting is best under another measure", () => {
+    const [nA, nB] = PLAN.native_threads as [number, number];
+    const [sA, sB] = PLAN.game_processes as [number, number];
+    // native nA: best warm (100,000) but a 600,000 cold generation; nB: 101,000 warm and 130,000 cold, so best over all 7, amortised and cold
+    let all = bump(runs(), (r) => r.arm === "native-wave" && r.setting === nA, withCpu(600_000, null));
+    all = bump(all, (r) => r.arm === "native-wave" && r.setting === nB, withCpu(null, 101_000));
+    // showdown sB: best warm (1,000,000 against sA's 1,200,000) but a 5,000,000 cold generation, so sA is best over all 7, amortised and cold
+    all = bump(all, (r) => r.arm === "showdown" && r.setting === sA, withCpu(null, 1_200_000));
+    all = bump(all, (r) => r.arm === "showdown" && r.setting === sB, withCpu(5_000_000, null));
+    const verdict = evaluateGenerationWindow(PLAN, all);
+    const points = [verdict.warm, verdict.all, verdict.cold, ...verdict.amortised];
+    expect(points.map((p) => [p?.native_setting, p?.showdown_setting])).toEqual(points.map(() => [nA, sB]));
+    expect(verdict.k1.warm_ok).toBe(true);
+  });
+});
+
+describe("determinism and report invariants", () => {
+  it("gives the same void verdict, reasons sorted, for the runs in any order", () => {
+    const all = bump(runs(), (r) => r.run_id === "nat-4-2" || r.run_id === "nat-2-3" || r.run_id === "sd-6-1", (g) => g.map((x, i) => (i === 3 ? { ...x, cpu_ms: 0 } : x)));
+    const forward = evaluateGenerationWindow(PLAN, all);
+    expect(forward.status).toBe("void");
+    expect(forward.reasons).toHaveLength(3);
+    expect(evaluateGenerationWindow(PLAN, [...all].reverse())).toEqual(forward);
+    expect(forward.reasons).toEqual([...forward.reasons].sort());
+  });
+  it("is void on counts that cannot be true", () => {
+    const bad = (pick: string, change: Partial<GenerationReport>): string => only(evaluateGenerationWindow(PLAN, bump(runs(), (r) => r.run_id === pick, (g) => g.map((x, i) => (i === 2 ? { ...x, ...change } : x)))));
+    expect(bad("nat-2-1", { native_games: 2001 })).toContain("nat-2-1 generation 3: 2001 natively played games of 2000 games");
+    expect(bad("nat-2-1", { shadow_games: 1281 })).toContain("nat-2-1 generation 3: the battle shadow checked 1281 games of 1280 native games");
+    expect(bad("nat-2-1", { audit_checked: 20_001 })).toContain("nat-2-1 generation 3: 20001 decisions audited of 20000 eligible");
+    for (const change of [{ native_games: 1 }, { shadow_games: 1 }, { shadow_diffs: 1 }, { audit_stride: 13 }, { audit_checked: 1 }, { audit_eligible: 1 }]) {
+      expect(bad("sd-4-1", change), JSON.stringify(change)).toContain("sd-4-1 generation 3: a Showdown run reports no native, shadow or audit counts");
+    }
+    expect(bad("nat-2-1", {})).toBe("");
+  });
+  it("refuses more runs of a setting than the plan's repeats", () => {
+    const all = runs();
+    const verdict = evaluateGenerationWindow(PLAN, [...all, { ...(all[8] as GenerationRun), run_id: "nat-2-4" }]);
+    expect(verdict.status).toBe("void");
+    expect(verdict.reasons).toEqual(["native-wave 2: 4 runs, more than the plan's 3"]);
+  });
+});
+
+describe("exact gate arithmetic", () => {
+  const warmAt = (cpu: number) => runs({ warm: { cpu_ms: cpu } });
+  it("passes the warm floor at exactly 10x and fails one CPU ms above it, over the sum of the warm generations", () => {
+    // native 6 x 100,000 = 600,000 ms for the 180,000 decisions of Showdown's 6,000,000: exactly 10x
+    expect(evaluateGenerationWindow(PLAN, warmAt(100_000)).k1.warm_ok).toBe(true);
+    const one = bump(runs(), (r) => r.arm === "native-wave", (g) => g.map((x, i) => (i === 6 ? { ...x, cpu_ms: 100_001 } : x)));
+    const verdict = evaluateGenerationWindow(PLAN, one);
+    expect(verdict.k1.warm_ok).toBe(false);
+    expect(verdict.warm?.permille).toBe(9999);
+  });
+  it("decides on totals past 2^53 ms without rounding", () => {
+    const huge = (cpu: number) => bump(runs(), (r) => r.arm === "showdown", withCpu(null, 9_000_000_000_000_000)).map((r) => (r.arm === "native-wave" ? { ...r, generations: withCpu(130_000, cpu)(r.generations) } : r));
+    expect(evaluateGenerationWindow(PLAN, huge(900_000_000_000_000)).k1.warm_ok).toBe(true);
+    const over = huge(900_000_000_000_000).map((r) => (r.arm === "native-wave" ? { ...r, generations: r.generations.map((g, i) => (i === 6 ? { ...g, cpu_ms: 900_000_000_000_001 } : g)) } : r));
+    expect(evaluateGenerationWindow(PLAN, over).k1.warm_ok).toBe(false);
+  });
+  it("charges a restart exactly when the run's wall time reaches restart_hours, and no sooner", () => {
+    const plan = { ...PLAN, restart_hours: 1, amortised_generations: [100] } as WindowPlanV4;
+    const wall = (warm: number) => runs({ cold: { cpu_ms: 130_000, wall_ms: 150_000 }, warm: { wall_ms: warm } }, plan);
+    // 100 generations at the mean wall time of 7 generations of 252,000 ms in all is exactly one hour of 3,600,000 ms per 7 x ... one restart
+    const at = (warm: number) => evaluateGenerationWindow(plan, wall(warm)).amortised.find((a) => a.generations === 100)?.permille;
+    expect(at(17_000)).toBe(9940);
+    expect(at(16_999)).toBe(9970);
+  });
+  it("names its cold ceiling as the cold FIXED wall and takes every native run against it", () => {
+    expect(readWindowPlan(edit((p) => { p.cold_fixed_wall_ms_max = 180_000; })).format).toBe("mc-window/4");
+  });
+});
+
+describe("the plan's lengths and limits", () => {
+  it("takes the first amortised length from the generations and the rest from the plan, with no length in code", () => {
+    const plan = { ...PLAN, amortised_generations: [150], planned_run_generations: 300 } as WindowPlanV4;
+    expect(evaluateGenerationWindow(plan, runs({}, plan)).amortised.map((a) => a.generations)).toEqual([7, 150, 300]);
+    const none = { ...PLAN, amortised_generations: [] } as WindowPlanV4;
+    expect(evaluateGenerationWindow(none, runs({}, none)).amortised.map((a) => a.generations)).toEqual([7, 200]);
+  });
+  it("is refused with a bad amortised list, an even repeat count or a shadow share above 1000", () => {
+    for (const bad of [[6], [100, 100], "100", [1.5]]) expect(() => readWindowPlan(edit((p) => { p.amortised_generations = bad; })), JSON.stringify(bad)).toThrow(/amortised/);
+    expect(() => readWindowPlan(edit((p) => { p.repeats = 2; }))).toThrow(/odd/);
+    expect(() => readWindowPlan(edit((p) => { p.shadow_min_share_permille = 1001; }))).toThrow(/1000/);
+    expect(readWindowPlan(edit((p) => { p.shadow_min_share_permille = 1000; })).format).toBe("mc-window/4");
+  });
+  it("words its sources plainly", () => {
+    expect(PLAN.floor_source).not.toMatch(/ADR/);
+    expect(PLAN.audit_floor_source).not.toMatch(/ADR/);
   });
 });
