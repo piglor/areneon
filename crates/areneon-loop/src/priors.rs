@@ -8,8 +8,12 @@
 //!
 //! **Which decisions.** The TypeScript re-score takes the decisions with the smallest [`rescore_key`]s (1% of them, at least 256).
 //! The host cannot know the final count, so a [`Keeper`] writes a decision when its key is among the smallest it has seen so far,
-//! within `max(512, 2% of the decisions so far)`: the final sample is then a subset of what was written (a prefix's rank of a final
-//! sample member is at most its final rank), and the files hold a small multiple of the sample.
+//! within `max(512, 2% of the decisions so far)`. A final sample member's rank among a prefix of a writer's decisions is at most its
+//! rank in the whole sample, so the final sample is a subset of what is written when the sample (at most `k = max(256, ceil(N / 100))`
+//! keys) fits the floor: that is certain for one writer up to `N = 51,200` decisions (`k <= 512`). Beyond that, and for several
+//! writers (each sees a share of the decisions, so its rank for a member is about that share of the member's rank), it holds with
+//! overwhelming probability, because the keys are SHA-256 and a member's rank in a writer concentrates well under the 2% bound; the tests
+//! show it for a single writer and for an uneven three-writer split of 60,000 decisions. The files stay a small multiple of the sample.
 
 use std::collections::BinaryHeap;
 use std::fmt::{self, Write as _};
@@ -388,9 +392,10 @@ mod tests {
     }
 
     #[test]
-    fn the_final_sample_is_always_a_subset_of_what_was_written() {
+    fn the_final_sample_is_a_subset_of_what_was_written_for_certain_up_to_51200_decisions() {
         // 20,000 decisions: the sample is the 256 smallest (the floor), under the 512 kept from the first decision on, so a prefix's rank
-        // of a sample member (at most its final rank) is always inside the bound: written whatever the order.
+        // of a sample member (at most its final rank) is always inside the bound: written whatever the order. (Certain while
+        // ceil(N / 100) <= 512, that is N <= 51,200; beyond it, see the next test.)
         let all = keys(20_000);
         let mut keeper = Keeper::new();
         let written: Vec<u64> = all.iter().copied().filter(|k| keeper.offer(*k)).collect();
@@ -410,6 +415,33 @@ mod tests {
             .filter(|k| again.offer(*k))
             .collect();
         assert_eq!(written, second);
+    }
+
+    #[test]
+    fn several_uneven_writers_cover_the_global_sample_beyond_51200_decisions() {
+        // 60,000 decisions, a sample of 600 (above the 512 floor, so not certain by construction), split 50% / 30% / 20% over three
+        // writers that each keep their own keeper: every member of the global sample is written by the writer that saw it.
+        let all = keys(60_000);
+        let mut keepers = [Keeper::new(), Keeper::new(), Keeper::new()];
+        let mut written = Vec::new();
+        for (i, key) in all.iter().enumerate() {
+            let writer = match i % 10 {
+                0..=4 => 0,
+                5..=7 => 1,
+                _ => 2,
+            };
+            if keepers[writer].offer(*key) {
+                written.push(*key);
+            }
+        }
+        written.sort_unstable();
+        let mut smallest = all;
+        smallest.sort_unstable();
+        assert_eq!(smallest[..600].len(), 600);
+        for key in &smallest[..600] {
+            assert!(written.binary_search(key).is_ok());
+        }
+        assert!(written.len() < 60_000 / 4);
     }
 
     #[test]

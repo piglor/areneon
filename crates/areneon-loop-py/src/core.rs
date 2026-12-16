@@ -702,6 +702,7 @@ impl Setup {
                 damage_maker(text, regime, self.teams.len())?,
             ));
         }
+        let mut made = None;
         if let Some(dir) = &self.priors_dir {
             // One file per host: the process and the host's number in it (a process may build several hosts).
             static HOSTS: AtomicU32 = AtomicU32::new(0);
@@ -712,37 +713,46 @@ impl Setup {
             );
             let sink = PriorsSink::create(Path::new(dir), &name)
                 .map_err(|e| SetupError::Priors(e.0.to_owned()))?;
+            made = Some(Path::new(dir).join(format!("{name}.jsonl")));
             observer = Arc::new(Priored::new(observer, sink));
         }
-        let text = std::fs::read_to_string(&self.dex_path)
-            .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
-        let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
-        let pool = Arc::new(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(self.threads)
-                .build()
-                .map_err(|_| SetupError::Threads)?,
-        );
-        let sampling = if self.argmax {
-            SamplingMode::Argmax
-        } else {
-            SamplingMode::Sample {
-                truncation_min_ppm: self.truncation_min_ppm,
-            }
+        let build = || -> Result<Host<E>, SetupError> {
+            let text = std::fs::read_to_string(&self.dex_path)
+                .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
+            let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
+            let pool = Arc::new(
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(self.threads)
+                    .build()
+                    .map_err(|_| SetupError::Threads)?,
+            );
+            let sampling = if self.argmax {
+                SamplingMode::Argmax
+            } else {
+                SamplingMode::Sample {
+                    truncation_min_ppm: self.truncation_min_ppm,
+                }
+            };
+            let cfg = Arc::new(Config {
+                policy_id: self.policy_id,
+                sampling,
+                buckets,
+                record,
+                observer,
+            });
+            let teams = Arc::new(self.teams);
+            let channels = !matches!(record, RecordMode::Null);
+            let max_turns = self.max_turns;
+            Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
+                wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
+            })?)
         };
-        let cfg = Arc::new(Config {
-            policy_id: self.policy_id,
-            sampling,
-            buckets,
-            record,
-            observer,
-        });
-        let teams = Arc::new(self.teams);
-        let channels = !matches!(record, RecordMode::Null);
-        let max_turns = self.max_turns;
-        Ok(Host::new(pool, &cfg, plan, self.slots, move |n| {
-            wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
-        })?)
+        let built = build();
+        // A host that was not built leaves no file behind.
+        if let Some(path) = made.filter(|_| built.is_err()) {
+            let _ = std::fs::remove_file(path);
+        }
+        built
     }
 }
 
@@ -1026,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn a_priors_directory_gets_the_hosts_own_file_before_anything_else_is_read() {
+    fn a_priors_directory_is_made_before_the_export_is_read_and_a_failed_host_leaves_no_file() {
         let dir =
             std::env::temp_dir().join(format!("areneon-loop-py-priors-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1034,41 +1044,29 @@ mod tests {
             priors_dir: Some(at.to_string_lossy().into_owned()),
             ..setup()
         };
-        // The export is missing, so the build fails after the sidecar was made: the file holds its header and nothing else.
+        // The export is missing, so the build fails after the sidecar was made.
         let dex = put(&dir.join("attempt-1"))
             .build()
             .err()
             .expect("a setup error");
         assert!(matches!(dex, SetupError::Dex(_)));
         let files = || -> Vec<std::path::PathBuf> {
-            let mut found: Vec<_> = std::fs::read_dir(dir.join("attempt-1"))
+            std::fs::read_dir(dir.join("attempt-1"))
                 .unwrap()
                 .map(|e| e.unwrap().path())
-                .collect();
-            found.sort();
-            found
+                .collect()
         };
-        let first = files();
-        assert_eq!(first.len(), 1);
-        assert!(
-            first[0]
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(&format!("host-{}-", std::process::id()))
-        );
-        assert_eq!(
-            std::fs::read_to_string(&first[0]).unwrap(),
-            "{\"format\":\"native-priors/1\"}\n"
-        );
-        // A second host of one process in the same directory has a file of its own; a path that is a file states the rule.
+        // The host was not built, so the header-only file it made is gone (a built host's file is the ninjask tests').
+        assert!(files().is_empty());
         let again = put(&dir.join("attempt-1"))
             .build()
             .err()
             .expect("a setup error");
         assert!(matches!(again, SetupError::Dex(_)));
-        assert_eq!(files().len(), 2);
-        let blocked = put(&first[0].join("inside"))
+        assert!(files().is_empty());
+        // A directory that cannot be made (a file is in the way) states the rule.
+        std::fs::write(dir.join("attempt-1/blocker"), "x").unwrap();
+        let blocked = put(&dir.join("attempt-1/blocker").join("inside"))
             .build()
             .err()
             .expect("a setup error");

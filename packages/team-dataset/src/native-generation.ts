@@ -242,6 +242,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         } catch (error) {
           rmSync(dir, { recursive: true, force: true });
           throw error;
+        } finally {
+          // The played priors are scratch beside the attempt, read once: they never stay in a directory that is hashed into the generation.
+          rmSync(priorsDir(out, attempt), { recursive: true, force: true });
         }
       }
       state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) }, rescore: rescored });
@@ -252,6 +255,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       state.delete(attempt);
       backend.forget();
       rmSync(attemptDir(attempt), { recursive: true, force: true });
+      rmSync(join(out, "rescore-priors"), { recursive: true, force: true });
       dropAttemptsDir(out);
     },
     shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = noted(await runShadow(shadowInput)))),
@@ -276,6 +280,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   rmSync(join(out, "attempts"), { recursive: true, force: true });
   // The play-time rows sidecar has been read into the stream: it is scratch and does not stay in the generation's directory.
   rmSync(join(out, "features"), { recursive: true, force: true });
+  // The played priors (whatever a host left, with or without a re-score) are scratch too: the committed directory is hashed whole.
+  rmSync(join(out, "rescore-priors"), { recursive: true, force: true });
 
   const exposure = seen.report?.exposure;
   const nativeGames = kept.routed;

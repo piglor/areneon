@@ -221,6 +221,24 @@ describe("a generation scored again at batch 1", () => {
     expect(ids(again)).toEqual(ids(log));
   }, 300_000);
 
+  it("leaves no played priors in the committed generation, whether the re-score passed or voided the attempt (the directory is hashed whole)", async () => {
+    // A host's files, as the re-score reads them: left in the attempt's directory under the generation's own.
+    const left = (out: string, played: RescoreInput["played"]): RescoreInput["played"] => (decisions) => {
+      mkdirSync(priorsDir(out, 1), { recursive: true });
+      writeFileSync(join(priorsDir(out, 1), "host-1-0.jsonl"), '{"format":"native-priors/1"}\n');
+      return played(decisions);
+    };
+    const out = join(dir, "scratch-clean");
+    await playNativeGeneration(input(out, withPlayed(left(out, playedWith(0)), batch1(logOf()))));
+    expect(existsSync(join(out, "rescore-priors"))).toBe(false);
+    const listing = (path: string): string[] => readdirSync(path, { recursive: true, encoding: "utf8" });
+    expect(listing(out).filter((name) => name.includes("rescore-priors"))).toEqual([]);
+    const voided = join(dir, "scratch-voided");
+    const failure = await playNativeGeneration(input(voided, { ...withPlayed(left(voided, playedWith(loadRescoreBound().bound_ppm + 1)), batch1(logOf())), max_attempts: 1 })).catch((e: unknown) => e as Error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(existsSync(join(voided, "rescore-priors"))).toBe(false);
+  }, 300_000);
+
   it("passes a difference at the bound, fails one above it, and a flipped action alone is only counted", async () => {
     const bound = loadRescoreBound().bound_ppm;
     const at = await playNativeGeneration(input(join(dir, "at"), withPlayed(playedWith(bound), batch1(logOf(), "flip"))));
