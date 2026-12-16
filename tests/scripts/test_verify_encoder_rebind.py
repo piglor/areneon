@@ -361,3 +361,37 @@ def test_the_differing_pokemon_itself_must_be_the_revived_one(
     assert item.outside == []
     assert item.columns == ["mon_num.hist_times_attacked"]
     assert item.revive is revive
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ({"a": True}, {"a": 1}),
+        (1, 1.0),
+        ({"x": [1, {"y": False}]}, {"x": [1, {"y": 0}]}),
+    ],
+)
+def test_records_equal_only_by_python_equality_are_not_exactly_equal(a: Any, b: Any) -> None:
+    assert a == b
+    assert not verify.exactly_equal(a, b)
+    assert not verify.exactly_equal(b, a)
+
+
+def test_identical_records_are_exactly_equal() -> None:
+    record = {"index": 3, "x": [1, {"y": True, "z": None}], "s": "t"}
+    assert verify.exactly_equal(record, copy.deepcopy(record))
+    assert not verify.exactly_equal({"a": 1}, {"a": 2})
+
+
+def test_a_bool_int_disagreement_is_hashed_separately_and_identical_records_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hashed: list[Any] = []
+    monkeypatch.setattr(verify.gate, "_digest", lambda r: hashed.append(r) or str(len(hashed)))
+    same = {"index": 0, "v": [1]}
+    old: list[dict[str, Any]] = [same, {"index": 1, "v": True}]
+    new: list[dict[str, Any]] = [copy.deepcopy(same), {"index": 1, "v": 1}]
+    old_digests, new_digests = verify.record_digests(old, new)
+    assert new_digests[0] == old_digests[0]
+    assert new_digests[1] != old_digests[1]
+    assert len(hashed) == 3

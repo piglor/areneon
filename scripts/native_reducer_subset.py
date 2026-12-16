@@ -409,7 +409,9 @@ def _refusal(index: int, error: ReducerError, line: int) -> dict[str, Any]:
     }
 
 
-@functools.cache
+# A gate run reads far fewer distinct (line, seat) pairs than this; the bound keeps a long-lived
+# process from holding every line it ever saw.
+@functools.lru_cache(maxsize=1 << 20)
 def _outside(raw: str, player: str) -> str | None:
     """The subset refusal of one line, or None.
 
