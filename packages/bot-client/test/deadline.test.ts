@@ -133,7 +133,7 @@ function expectFlooredMs(ms: number, pythonSeconds: number): void {
   expect(pythonSeconds * 1000 - ms).toBeLessThan(1);
 }
 
-describe("worked example: the 40-turn battle of the research note", () => {
+describe("worked example: a 40-turn battle", () => {
   const schedule = longBattleSchedule(40);
   const rows = workedExample(schedule);
   const rowAt = (i: number): Row => {
@@ -160,7 +160,7 @@ describe("worked example: the 40-turn battle of the research note", () => {
     expectFlooredMs(row.policy_budget_ms, policy);
   });
 
-  it("gives the exact millisecond budgets of the research note's table", () => {
+  it("gives the exact millisecond budgets of the worked table", () => {
     const pick = (i: number) => [rowAt(i).submit_within_ms, rowAt(i).policy_budget_ms];
     expect(pick(0)).toEqual([60_000, 59_000]);
     expect(pick(10)).toEqual([18_750, 17_750]);

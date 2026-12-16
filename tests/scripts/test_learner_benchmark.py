@@ -181,7 +181,10 @@ def test_the_sweep_runs_the_real_learner_on_cpu_and_the_budget_skips(tmp_path: P
     assert first["optimiser_steps_per_iteration"] > 0
     assert record["environment"]["commit"] == "c" * 40
     assert record["environment"]["gpu_name"] is None
-    assert "not measured" in record["amp"]
+    assert "what-if" in record["amp"]
+    assert first["precision"] == "fp32"
+    assert set(first["first_iteration_losses"]) <= {"preview", "battle"}
+    assert "first_iteration_loss_minus_fp32" not in first
     json.dumps(record)
 
 
@@ -196,6 +199,100 @@ def test_the_resident_placement_trains_to_the_same_losses_as_host() -> None:
         assert entry["status"] == "ok"
         reports[name] = entry["decisions_per_iteration"], entry["optimiser_steps_per_iteration"]
     assert reports["host"] == reports["resident"]
+
+
+def test_the_bf16_what_if_runs_the_step_under_autocast_and_reports_its_loss_cost() -> None:
+    record = lb.run_sweep(
+        commit="d" * 40, device_name="cpu", model="tiny", minibatches=(16,),
+        placements=("host",), precisions=("fp32", "bf16"), decisions=1, epochs=1,
+        iterations=1, warmup=1,
+    )  # fmt: skip
+    fp32, bf16 = record["results"]
+    assert (fp32["precision"], bf16["precision"]) == ("fp32", "bf16")
+    assert fp32["status"] == bf16["status"] == "ok"
+    assert fp32["decisions_per_iteration"] == bf16["decisions_per_iteration"]
+    assert "first_iteration_loss_minus_fp32" not in fp32
+    differences = bf16["first_iteration_loss_minus_fp32"]
+    assert set(differences) == set(fp32["first_iteration_losses"])
+    for role, terms in differences.items():
+        for term, difference in terms.items():
+            assert difference == (
+                bf16["first_iteration_losses"][role][term]
+                - fp32["first_iteration_losses"][role][term]
+            )
+    # like for like: a second fp32 run repeats the first-iteration losses exactly, so a bf16
+    # difference is the precision and not run-to-run noise
+    again = lb.run_sweep(
+        commit="d" * 40, device_name="cpu", model="tiny", minibatches=(16,),
+        placements=("host",), decisions=1, epochs=1, iterations=1, warmup=1,
+    )["results"][0]  # fmt: skip
+    assert again["first_iteration_losses"] == fp32["first_iteration_losses"]
+    assert "bf16" in record["amp"]
+    json.dumps(record)
+
+
+def test_bf16_is_unsupported_on_a_gpu_without_native_bf16(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[bool] = []
+
+    def supported(*, including_emulation: bool = True) -> bool:
+        asked.append(including_emulation)
+        return (
+            including_emulation  # an emulating GPU (a T4) reports True only when emulation counts
+        )
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", supported)
+    cuda = torch.device("cuda")
+    assert not lb.precision_supported("bf16", cuda)
+    assert asked == [False]
+    assert lb.precision_supported("fp32", cuda)
+    assert lb.precision_supported("bf16", torch.device("cpu"))
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda *, including_emulation: True)
+    assert lb.precision_supported("bf16", cuda)
+    monkeypatch.setattr(lb, "precision_supported", lambda p, _d: p != "bf16")
+    entry = lb.measure(
+        model="tiny", minibatch=16, placement_name="host", epochs=1, device_name="cpu",
+        precision="bf16", steps=small_set(), game=game(), iterations=1, warmup=0,
+    )  # fmt: skip
+    assert entry["status"] == "unsupported"
+    assert entry["precision"] == "bf16"
+
+
+def test_the_precision_context_is_autocast_for_bf16_only() -> None:
+    cpu = torch.device("cpu")
+    with lb.autocast_for("bf16", cpu):
+        assert torch.is_autocast_enabled("cpu")
+    with lb.autocast_for("fp32", cpu):
+        assert not torch.is_autocast_enabled("cpu")
+    with pytest.raises(lb.BenchmarkError, match="precision"):
+        lb.autocast_for("fp8", cpu)
+
+
+def test_a_skipped_configuration_names_its_precision() -> None:
+    clock_values = iter(range(0, 10_000, 100))
+    record = lb.run_sweep(
+        commit="c" * 40, device_name="cpu", model="tiny", minibatches=(16,),
+        precisions=("fp32", "bf16"), decisions=1, epochs=1, iterations=1, warmup=0,
+        budget_seconds=150.0, clock=lambda: float(next(clock_values)),
+    )  # fmt: skip
+    skipped = [r for r in record["results"] if r["status"] == "skipped_time_budget"]
+    assert skipped
+    assert all(r["precision"] in lb.PRECISIONS for r in skipped)
+
+
+def test_the_cli_takes_the_precisions(tmp_path: Path) -> None:
+    out = tmp_path / "p.json"
+    code = lb.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--minibatches", "16",
+         "--precisions", "fp32", "bf16", "--decisions", "1", "--epochs", "1",
+         "--iterations", "1", "--warmup", "0"]
+    )  # fmt: skip
+    assert code == 0
+    found = json.loads(out.read_text())["results"]
+    assert {(r["placement"], r["precision"]) for r in found} == {
+        (p, q) for p in lb.PLACEMENTS for q in lb.PRECISIONS
+    }
 
 
 def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:

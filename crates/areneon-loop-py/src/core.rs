@@ -245,7 +245,7 @@ pub struct Setup {
     pub plan: Vec<PlanRow>,
     pub slots: usize,
     pub threads: usize,
-    /// The turn after which a game is stopped as a tie: the run config's `max_turns`.
+    /// The turn at which the engine stops a game, with no result line (no winner): the run config's `max_turns`.
     pub max_turns: u32,
     pub policy_id: String,
     /// `null`, `closed` or `open`: the last two record the seats' channels, validated.
