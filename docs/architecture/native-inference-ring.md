@@ -45,6 +45,18 @@ The service is the parent of every worker. A worker (a) calls `prctl(PR_SET_PDEA
 - **Stop.** `stop`, or the end of stdin (the driver exited), stops the service: the rings are unlinked, the eventfds closed and the workers waited for (terminated after 5 s).
 - Without `--control` the service behaves as before: it serves until its workers exit.
 
+## Run-lifetime host
+
+`play-generation --session` with `--native-wave --native-workers N` keeps one inference service and its `N` workers for the whole run (`--service-lifetime run`, the default there). `--service-lifetime play` starts a service and workers for each generation, as a one-shot `play-generation` does; use it to roll back.
+
+- **Start.** The first generation starts the service (control mode, parent = the session process, the first generation's checkpoints) while the team pool is read. The ring objects and the pipes to the workers are made once; workers run in session mode (`--requests session`): the service starts them that way whenever it runs with `--control`.
+- **Each generation.** With nothing in play, the host sends `reload` with the generation and its two checkpoint ids and waits for `reloaded` with `passed: true`. Only then does it write each worker its share of the wave as one request line on the pipe it already has, read the worker's lines up to its `done`, and answer the generation as before. A plan with fewer games than workers uses the first workers; the others idle.
+- **Served weights.** `served-weights.json` of the generation names, per role, the checkpoint id and `served_weights_digest`: the digest the service gave in its `reloaded` reply. With `--service-lifetime play` the digest is absent.
+- **Never concurrent.** The control channel is written only when no wave is in play and no reload is waiting. A call that would break this fails with code `busy` and writes nothing.
+- **Failure.** A refused or failed reload, a reply that is not a passed reload of the generation asked for, a service that says `failed`, a service or worker that exits while the run goes on, and a worker that speaks unasked each end the run: the generation fails (exit code 1, which ends the session), the service is terminated (killed after a grace period), and its ring objects and scratch directory are removed. Errors carry a code (`reload_refused`, `service_failed`, `service_died`, `worker_died`, `protocol`, `busy`, `closed`, `start`) and the service's last stderr lines. A wave that fails yields no record.
+- **End.** When the session ends (an `end` request, the end of input or a failure) the host sends `stop`, waits for the service to exit and removes the ring objects. A wave still in play is ended with SIGTERM instead of a `stop`. A process killed without running its exit leaves the service to its parent-death signal; the ring objects of a service killed that way stay in `/dev/shm` until removed by name.
+- **Limits.** Reload takes seconds to minutes on the first generation (the full check) and is shorter after it; the host does not time it out and watches the service's liveness instead. The workers are started once, so a plan smaller than the worker count is served by fewer workers than a service started for it alone would use; the environment record notes the service's worker count.
+
 ## Static header (offset 0, 256 bytes)
 
 | Offset | Size | Field | Value / rule |

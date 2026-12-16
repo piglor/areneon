@@ -1,0 +1,364 @@
+// The run-lifetime wave host of the ADR-034 path: one inference service (`areneon_ml.native_play.service --control`) and its Rust workers (session mode) for a whole
+// run, where `native-wave-ring.ts` starts a service for each attempt. The service and the rings are made once. Between two generations (nothing in play) the host sends
+// `reload` on the service's control channel (`service-control/1`) and waits for `reloaded` with its gate passed; the wave host of the generation then deals each worker
+// its share as one more request line on the pipe the worker already has, and reads its lines up to its `done`. The records are those a service started for the generation
+// writes.
+//
+// Fail closed. A refused or failed reload, a reply that is not the one asked for, a service or worker that dies or speaks unasked, a second use of the channel while
+// something is pending: each ends the run with a `RunHostError` carrying a code and a rule; the service and its workers are ended and what they made removed, and every
+// later call throws the same error. A wave answers only when every worker has finished, so a failed wave yields no record. The control channel is written only when no
+// wave is in play and no reload is waiting; a wave in play when the run is closed is ended by a signal, not a `stop`.
+//
+// The parent-death signal of the service follows the thread that spawned it: this host spawns from the thread that calls it, the process's main thread.
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type WaveRequest } from "./native-wave-host.ts";
+import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, SHM_DIRECTORY, STDERR_TAIL } from "./native-wave-ring.ts";
+import { splitWaveRequest } from "./native-wave-request.ts";
+
+export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed";
+
+export class RunHostError extends WaveHostError {
+  override name = "RunHostError";
+  readonly code: RunHostCode;
+  constructor(code: RunHostCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface RunRingHostOptions {
+  /** The service program and its fixed arguments (`-m areneon_ml.native_play.service --worker-bin ... --dex ...`); the host adds the run's own. */
+  command: string;
+  args?: readonly string[];
+  /** Workers for the whole run, at least 1. */
+  workers: number;
+  /** The run directory the checkpoints are served from (`--run-dir`). */
+  run_dir: string;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  onStderr?: (line: string) => void;
+  /** Test seam: the run id of the rings (lowercase hex, at most 32 characters). */
+  run_id?: () => string;
+  /** How long a service gets to end after it was told to, before it is killed. Default 8000. */
+  stop_grace_ms?: number;
+}
+
+/** The digests of the weights the service reloaded, per role. */
+export interface ServedDigests {
+  preview: string;
+  battle: string;
+}
+
+export interface RunRingHost {
+  /** Starts the service early (before the first generation is known to be ready), for the first generation's pair; a failure is left to `begin`. */
+  warm(first: { preview: string; battle: string }): void;
+  /** Between generations: reloads the service to the pair and returns the digests it now serves. */
+  begin(next: { generation: number; preview: string; battle: string }): Promise<ServedDigests>;
+  /** The wave host of the run: every `play` is one wave on the run's workers; its `close` ends nothing. */
+  readonly wave: WaveHost;
+  /** Ends the service and its workers and removes what they made; safe to call again. */
+  close(): Promise<void>;
+}
+
+const DIGEST = /^[0-9a-f]{64}$/;
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The lines of a stream, one at a time; the end of the stream is `null`, for ever after. */
+class Lines {
+  #queue: string[] = [];
+  #waiting: ((line: string | null) => void) | undefined;
+  #ended = false;
+  /** Called with a line nobody is waiting for, and with the end of the stream when nobody is waiting. */
+  onUnasked: ((line: string | null) => void) | undefined;
+  constructor(input: Readable) {
+    const reader = createInterface({ input });
+    reader.on("line", (line) => this.#push(line));
+    reader.on("close", () => this.#push(null));
+  }
+  #push(line: string | null): void {
+    if (line === null) this.#ended = true;
+    if (this.#waiting !== undefined) {
+      const waiting = this.#waiting;
+      this.#waiting = undefined;
+      waiting(line);
+    } else if (line !== null) {
+      this.#queue.push(line);
+      this.onUnasked?.(line);
+    } else this.onUnasked?.(null);
+  }
+  get ended(): boolean {
+    return this.#ended && this.#queue.length === 0;
+  }
+  get buffered(): number {
+    return this.#queue.length;
+  }
+  next(): Promise<string | null> {
+    const line = this.#queue.shift();
+    if (line !== undefined) return Promise.resolve(line);
+    if (this.#ended) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      this.#waiting = resolve;
+    });
+  }
+}
+
+interface Live {
+  runId: string;
+  directory: string;
+  child: ChildProcess;
+  ended: Promise<void>;
+  isEnded: () => boolean;
+  control: Lines;
+  workers: Lines[];
+  tail: () => string;
+}
+
+export function runRingHost(options: RunRingHostOptions): RunRingHost {
+  if (!Number.isSafeInteger(options.workers) || options.workers < 1) throw new WaveHostError("the ring wave host needs at least one worker");
+  const grace = options.stop_grace_ms ?? 8000;
+  let live: Live | undefined;
+  let broken: RunHostError | undefined;
+  let closed = false;
+  let playing = false;
+  let reloading = false;
+  let stopping = false;
+  let failWave: ((error: RunHostError) => void) | undefined;
+  const failures: { promise: Promise<never>; reject: (error: RunHostError) => void } = (() => {
+    let reject: (error: RunHostError) => void = () => undefined;
+    const promise = new Promise<never>((_resolve, rej) => {
+      reject = rej;
+    });
+    promise.catch(() => undefined);
+    return { promise, reject };
+  })();
+
+  const remove = (done: Live): void => {
+    rmSync(done.directory, { recursive: true, force: true });
+    for (let index = 0; index < options.workers; index++) rmSync(join(SHM_DIRECTORY, `areneon-ring-${done.runId}-${index}`), { force: true });
+  };
+  /** Ends the service (a signal it handles, then a kill) and removes what it made. */
+  const dispose = async (): Promise<void> => {
+    const done = live;
+    live = undefined;
+    if (done === undefined) return;
+    stopping = true;
+    if (!done.isEnded()) {
+      done.child.kill("SIGTERM");
+      await Promise.race([done.ended, new Promise((resolve) => setTimeout(resolve, grace))]);
+      if (!done.isEnded()) done.child.kill("SIGKILL");
+    }
+    await Promise.race([done.ended, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    for (const stream of done.child.stdio) stream?.destroy(); // a worker that outlived its service sees the end of its input
+    remove(done);
+  };
+  /** The run is over with this error: it is kept, the service is ended, and a wave in play hears of it. */
+  const fail = (error: RunHostError): RunHostError => {
+    if (broken === undefined && !closed) {
+      broken = error;
+      failures.reject(error);
+      failWave?.(error);
+      void dispose();
+    }
+    return broken ?? error;
+  };
+  const withTail = (message: string): string => {
+    const tail = live?.tail() ?? "";
+    return tail === "" ? message : `${message}; stderr of the service and its workers, last ${STDERR_TAIL} characters:\n${tail}`;
+  };
+
+  const launch = (first: { preview: string; battle: string }): Live => {
+    const runId = (options.run_id ?? ((): string => randomBytes(8).toString("hex")))();
+    if (!RUN_ID.test(runId)) throw new RunHostError("start", "the ring run id is lowercase hex of at most 32 characters");
+    const directory = mkdtempSync(join(tmpdir(), "areneon-ring-"));
+    const count = options.workers;
+    const stdio: ("pipe")[] = ["pipe", "pipe", "pipe", ...Array.from({ length: count }, () => ["pipe", "pipe"] as const).flat()];
+    let child: ChildProcess;
+    try {
+      child = spawn(options.command, [...(options.args ?? []), "--run-id", runId, "--workers", String(count), "--environment-dir", directory, "--stdio-base", String(SERVICE_STDIO_BASE), "--control", "--parent-pid", String(process.pid), "--run-dir", options.run_dir, "--preview", first.preview, "--battle", first.battle], { stdio, ...(options.env === undefined ? {} : { env: options.env }), ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
+    } catch (error) {
+      rmSync(directory, { recursive: true, force: true });
+      throw error;
+    }
+    let tail = "";
+    let exited = false;
+    const ended = new Promise<void>((resolve) =>
+      child.once("exit", () => {
+        exited = true;
+        resolve();
+      }),
+    );
+    child.once("error", () => {
+      exited = true;
+      fail(new RunHostError("start", "the inference service could not be started"));
+    });
+    createInterface({ input: child.stderr as Readable }).on("line", (line) => {
+      tail = `${tail}${line}\n`.slice(-STDERR_TAIL);
+      options.onStderr?.(line);
+    });
+    (child.stdin as Writable).on("error", () => undefined);
+    const control = new Lines(child.stdout as Readable);
+    const workers = Array.from({ length: count }, (_, index) => new Lines(child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable));
+    for (let index = 0; index < count; index++) (child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).on("error", () => undefined);
+    const started: Live = { runId, directory, child, ended, isEnded: () => exited, control, workers, tail: () => tail };
+    live = started;
+    // A line nobody asked for is the service saying it failed (or nonsense); the end of the stream is the service gone.
+    control.onUnasked = (line) => {
+      if (stopping || closed) return;
+      if (line === null) {
+        void ended.then(() => fail(new RunHostError("service_died", withTail("the inference service ended"))));
+        return;
+      }
+      let rule = "an unasked line";
+      try {
+        const said = JSON.parse(line) as unknown;
+        if (isObject(said) && said.kind === "failed" && typeof said.rule === "string") rule = said.rule;
+      } catch {
+        // not JSON: the rule above
+      }
+      fail(new RunHostError("service_failed", withTail(`the inference service failed: ${rule}`)));
+    };
+    void ended.then(() => {
+      if (!stopping && !closed) fail(new RunHostError("service_died", withTail("the inference service ended while the run was going")));
+    });
+    return started;
+  };
+
+  const usable = (): void => {
+    if (broken !== undefined) throw broken;
+    if (closed) throw new RunHostError("closed", "the run's ring host is closed");
+  };
+
+  const reloadReply = async (done: Live, generation: number): Promise<ServedDigests> => {
+    const line = await Promise.race([done.control.next(), failures.promise]);
+    if (line === null) throw new RunHostError("service_died", withTail("the inference service ended before it answered the reload"));
+    let reply: unknown;
+    try {
+      reply = JSON.parse(line);
+    } catch {
+      throw new RunHostError("protocol", "the inference service's reply is not JSON");
+    }
+    if (!isObject(reply)) throw new RunHostError("protocol", "the inference service's reply is not an object");
+    if (reply.kind === "refused" || reply.kind === "failed") throw new RunHostError("reload_refused", withTail(`the inference service refused the reload: ${typeof reply.rule === "string" ? reply.rule : "no rule given"}`));
+    const served = reply.served;
+    if (reply.kind !== "reloaded" || reply.generation !== generation || reply.passed !== true || (reply.gate !== "full" && reply.gate !== "probe") || !isObject(served) || !DIGEST.test(String(served.preview)) || !DIGEST.test(String(served.battle))) throw new RunHostError("protocol", "the inference service's reply is not a passed reload of the generation asked for");
+    return { preview: served.preview as string, battle: served.battle as string };
+  };
+
+  const wave: WaveHost = {
+    async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
+      usable();
+      const running = live;
+      if (running === undefined || reloading || playing) throw new RunHostError("busy", "a wave is played on the run's workers only after a reload and one at a time");
+      const answers = await (async () => {
+        playing = true;
+        try {
+          const shares = splitWaveRequest(request, Math.max(1, Math.min(options.workers, request.entries.length)));
+          for (const [index, lines] of running.workers.entries()) {
+            if (lines.buffered > 0) throw new RunHostError("protocol", "a worker spoke before it was asked");
+            if (lines.ended && index < shares.length) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
+          }
+          const aborted = new Promise<never>((_resolve, reject) => {
+            failWave = reject;
+          });
+          aborted.catch(() => undefined);
+          const readers = shares.map((share, index) => {
+            (running.child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).write(`${JSON.stringify(share)}\n`);
+            return readShare(running.workers[index] as Lines, share);
+          });
+          return await Promise.race([Promise.all(readers), aborted, failures.promise]);
+        } catch (error) {
+          const typed = error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message);
+          // A worker's stderr is the service's: what it said before dying is in the tail, once the service has had a moment to end.
+          await Promise.race([running.ended, new Promise((resolve) => setTimeout(resolve, 300))]);
+          throw fail(typed.code === "worker_died" || typed.code === "protocol" ? new RunHostError(typed.code, withTail(typed.message)) : typed);
+        } finally {
+          playing = false;
+          failWave = undefined;
+        }
+      })();
+      for (const answer of answers) yield* answer.lines;
+      yield mergedDone(answers.map((answer) => answer.done));
+    },
+    close: () => Promise.resolve(), // the run's host ends with the run
+  };
+
+  return {
+    wave,
+    warm(first): void {
+      if (live !== undefined || broken !== undefined || closed) return;
+      try {
+        launch(first);
+      } catch {
+        live = undefined; // `begin` starts its own and fails with the real message
+      }
+    },
+    async begin(next): Promise<ServedDigests> {
+      usable();
+      if (playing || reloading) throw new RunHostError("busy", "a reload is sent only between generations, with nothing in play or waiting");
+      reloading = true;
+      try {
+        let service = live;
+        if (service === undefined) {
+          try {
+            service = launch(next);
+          } catch (error) {
+            throw error instanceof RunHostError ? error : new RunHostError("start", "the inference service could not be started");
+          }
+        }
+        for (const lines of service.workers) if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
+        (service.child.stdin as Writable).write(`${JSON.stringify({ kind: "reload", generation: next.generation, preview: next.preview, battle: next.battle })}\n`);
+        return await reloadReply(service, next.generation);
+      } catch (error) {
+        if (closed) throw new RunHostError("closed", "the run's ring host was closed during the reload");
+        throw fail(error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message));
+      } finally {
+        reloading = false;
+      }
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      const done = live;
+      if (done !== undefined && !playing && !reloading && !done.isEnded()) {
+        stopping = true;
+        (done.child.stdin as Writable).end(`${JSON.stringify({ kind: "stop" })}\n`);
+        await Promise.race([done.ended, new Promise((resolve) => setTimeout(resolve, grace))]);
+      }
+      stopping = true;
+      failWave?.(new RunHostError("closed", "the run's ring host was closed during a wave"));
+      await dispose();
+    },
+  };
+}
+
+/** What one worker said for its share: its lines before `done`, and the `done` line. */
+async function readShare(lines: Lines, share: WaveRequest): Promise<{ lines: WaveEvent[]; done: Extract<WaveEvent, { kind: "done" }> }> {
+  const got: WaveEvent[] = [];
+  for (;;) {
+    const text = await lines.next();
+    if (text === null) throw new RunHostError("worker_died", "a worker's answer ended without its done line");
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      throw new RunHostError("protocol", "a wave host line is not JSON");
+    }
+    let event: WaveEvent;
+    try {
+      event = parseWaveEvent(value);
+    } catch (error) {
+      throw new RunHostError("protocol", (error as Error).message);
+    }
+    if (event.kind === "done") {
+      if (event.games !== share.entries.length) throw new RunHostError("protocol", "a worker's game count is not its share of the plan");
+      return { lines: got, done: event };
+    }
+    got.push(event);
+  }
+}

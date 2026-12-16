@@ -5,7 +5,7 @@
 // written canonically (RFC 8785), so the same checkpoints give the same bytes in any process.
 //
 // `served_weights_digest` is an optional field of a role, absent when the generation is played with the service started for it (the
-// play lifetime, the only one there is today). A service that outlives a generation will state the digest of the parameters it served
+// play lifetime, the only one there is today). A service that outlives a generation (the run lifetime) states the digest of the parameters it reloaded
 // there; a record without the field keeps every byte and hash it has.
 
 import { createHash } from "node:crypto";
@@ -46,10 +46,12 @@ function checkCheckpoint(runDir: string, id: string): void {
 }
 
 /** The record for the pair a generation plays, read from the run directory's checkpoint store. */
-export function servedWeights(runDir: string, preview: string, battle: string): ServedWeights {
+export function servedWeights(runDir: string, preview: string, battle: string, digests?: { preview: string; battle: string }): ServedWeights {
   checkCheckpoint(runDir, preview);
   checkCheckpoint(runDir, battle);
-  return { format: SERVED_WEIGHTS_FORMAT, preview: { id: preview }, battle: { id: battle } };
+  if (digests !== undefined && !(CHECKPOINT_ID.test(digests.preview) && CHECKPOINT_ID.test(digests.battle))) throw new GenerationError("a served weights digest is 64 lowercase hex digits");
+  const role = (id: string, digest: string | undefined): ServedRole => (digest === undefined ? { id } : { id, served_weights_digest: digest });
+  return { format: SERVED_WEIGHTS_FORMAT, preview: role(preview, digests?.preview), battle: role(battle, digests?.battle) };
 }
 
 /** Write the record into a generation directory (durably, canonical, one trailing newline). */
