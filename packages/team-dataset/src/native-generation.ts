@@ -40,6 +40,7 @@ import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
+import { rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
 export class NativeAuditEmptyError extends Error {
@@ -86,6 +87,11 @@ export interface NativeGenerationInput {
   shadow?: GenerationPorts["shadow"];
   /** Called with what each attempt's probe-rows shadow saw, as it is seen (the runner's operational stats line sums them, also for an aborted generation). */
   on_probe_rows?: (seen: ProbeRowsSeen) => void;
+  /**
+   * The divergence tripwire (the wave path): scores a sample of the attempt's policy decisions again on the batch-1 worker `worker` makes, with the draws the
+   * play used, and fails the attempt when an action differs. Absent: no re-score.
+   */
+  rescore?: { worker: () => RescoreWorker };
 }
 
 export interface NativeSummary {
@@ -104,6 +110,8 @@ export interface NativeSummary {
   ledger_delta: LedgerDelta | null;
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
+  /** What the committed attempt's batch-1 re-score saw (decisions, sampled, mismatches, ms); null when it ran none. Outside every hash. */
+  rescore: RescoreSeen | null;
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
@@ -127,7 +135,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
   const plan = planGeneration(config, generation, poolShape(pool));
   const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
-  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number } }>();
+  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number }; rescore: RescoreSeen | null }>();
   const seen: { report: ShadowReport | null } = { report: null };
   const shadowSeen: NativeSummary["shadow"] = [];
   const rowsSeen: ProbeRowsSeen[] = [];
@@ -219,7 +227,17 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
         if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true };
       }
-      state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) } });
+      // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
+      let rescored: RescoreSeen | null = null;
+      if (input.rescore !== undefined && kept.written !== undefined) {
+        try {
+          rescored = await rescoreAttempt({ attempt, generation, run_key: config.seeds.run_key, dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
+        } catch (error) {
+          rmSync(dir, { recursive: true, force: true });
+          throw error;
+        }
+      }
+      state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) }, rescore: rescored });
       return attemptPlay(shadowed);
     },
     forced: (game) => backend.forced(game),
@@ -282,6 +300,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
       shadow: shadowSeen,
       probe_rows: rowsSeen,
+      rescore: kept.rescore,
     },
   };
 }

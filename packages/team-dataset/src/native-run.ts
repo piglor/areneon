@@ -279,6 +279,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       // The audited seats are the run's own policy seats: the decisions it trains on.
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
+      // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (when the caller can make one).
+      ...(budget === undefined || context.batch1 === undefined ? {} : { rescore: { worker: context.batch1 } }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
   } finally {

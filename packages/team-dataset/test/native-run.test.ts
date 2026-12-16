@@ -364,6 +364,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(host.closed).toBe(1);
   });
 
+  it("hands the wave generation the batch-1 worker for its re-score, and starts it only when a policy decision was played", async () => {
+    stub();
+    const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-rescore-"));
+    dirs.push(out);
+    const made: number[] = [];
+    const batch1 = () => (made.push(1), { start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")) });
+    const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })({ ...wave(withBackend, out, { routed: 2 }), batch1 } as never);
+    expect(ran.examples).toBeGreaterThan(0);
+    expect((ran.summary as { rescore: unknown }).rescore).toBeNull();
+    expect(made).toEqual([]);
+  });
+
   it("plays on the host that was started early and ends it, and ends it too when the run is refused", async () => {
     stub();
     const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-early-"));
