@@ -28,8 +28,7 @@ probe on its own device (``gate_probe`` on the probe queries: each query's answe
 equals its answer at random rows in the four modes of R-inv and in every row of its ``rows``
 replay, and is finite) and adopts the entry only when it passes, whatever weights it serves; a
 failing probe is a miss and the full R-inv runs, so a nondeterministic or faulty device is caught
-in every process. The probe digests stored beside the entry (``probe_digests``) are a record of
-the measuring process and are not compared. The entry stores the whole R-inv
+in every process. The entry stores the whole R-inv
 report, whose hash must equal the ``report_sha256`` it carries (the stored probe digests come
 from the very process that measured that passing R-inv, after it), and the cache directory must be
 owned by the current user and writable by nobody else, or it is not used.
@@ -38,6 +37,7 @@ owned by the current user and writable by nobody else, or it is not used.
 from __future__ import annotations
 
 import copy
+import ctypes
 import dataclasses
 import hashlib
 import importlib.metadata
@@ -367,14 +367,17 @@ GATE_MIN_PER_ROLE = 4
 
 
 def cheap_rank(query: EncodedQuery, seed: int = 0) -> int:
-    """A row's cheap rank: a seeded hash of the shape and bytes of a few of its small tensors
-    (the pending flags, the Pokémon and the field), so the rows a reservoir keeps depend on what
-    was served and never on the order it arrived in, at a fraction of ``rinv.query_key``."""
-    digest = hashlib.sha256(f"{seed}:{query.kind}".encode())
-    for tensor in (query.pending, query.mon_cat, query.field_cat):
-        digest.update(repr(tuple(tensor.shape)).encode())
-        digest.update(rinv.tensor_bytes(tensor))
-    return int.from_bytes(digest.digest()[:16], "big")
+    """A row's cheap rank: one seeded hash over the bytes of its Pokémon table (``mon_cat``,
+    read in place when it is contiguous on the CPU), so the rows a reservoir keeps depend on what
+    was served and never on the order it arrived in, at a fraction of ``rinv.query_key``. Rows
+    that tie are ordered by ``row_rank``'s content hash."""
+    tensor = query.mon_cat
+    if tensor.device.type != "cpu" or not tensor.is_contiguous():
+        tensor = tensor.detach().cpu().contiguous()
+    size = tensor.numel() * tensor.element_size()
+    buffer = (ctypes.c_char * size).from_address(tensor.data_ptr())
+    key = (seed & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
+    return int.from_bytes(hashlib.blake2b(buffer, digest_size=16, key=key).digest(), "big")
 
 
 def row_rank(query: EncodedQuery, seed: int = 0) -> tuple[int, str]:
@@ -523,27 +526,12 @@ def _valid_entry(r_inv: Any) -> bool:
     )
 
 
-def _valid_probe(probe: Any) -> bool:
-    return (
-        isinstance(probe, dict)
-        and bool(probe)
-        and all(
-            isinstance(k, str)
-            and isinstance(v, str)
-            and KEY_PATTERN.fullmatch(k) is not None
-            and KEY_PATTERN.fullmatch(v) is not None
-            for k, v in probe.items()
-        )
-    )
-
-
 @dataclass(frozen=True)
 class CachedResult:
-    """A cache entry that passed every check of the file: the entry, its report, its probe."""
+    """A cache entry that passed every check of the file: the entry and its report."""
 
     r_inv: dict[str, Any]
     report: dict[str, Any]
-    probe: dict[str, str]
 
 
 class RinvCache:
@@ -593,28 +581,24 @@ class RinvCache:
             return None
         if (
             not isinstance(document, dict)
-            or set(document) != {"format", "key", "r_inv", "report", "probe"}
+            or set(document) != {"format", "key", "r_inv", "report"}
             or document["format"] != CACHE_FORMAT
             or document["key"] != key
             or not _valid_entry(document["r_inv"])
             or not _report_matches(document["report"], document["r_inv"])
-            or not _valid_probe(document["probe"])
         ):
             return None
-        return CachedResult(document["r_inv"], document["report"], document["probe"])
+        return CachedResult(document["r_inv"], document["report"])
 
     def store(
         self,
         key: str,
         r_inv: Mapping[str, Any],
         report: Mapping[str, Any],
-        probe: Mapping[str, str],
     ) -> None:
         """Write a passed result (atomically: a reader sees all of it or none)."""
         if not _valid_entry(dict(r_inv)) or not _report_matches(dict(report), r_inv):
             raise ValueError("only a passed R-inv result, with its report, is cached")
-        if not _valid_probe(dict(probe)):
-            raise ValueError("a cached result carries its probe digests")
         path = self._path(key)
         if not self.trusted():
             return
@@ -625,7 +609,6 @@ class RinvCache:
                     "key": key,
                     "r_inv": dict(r_inv),
                     "report": dict(report),
-                    "probe": dict(probe),
                 }
             )
             + b"\n"
