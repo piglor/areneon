@@ -624,6 +624,10 @@ fn read_line(buf: &mut String, input: &mut dyn BufRead) -> Result<usize, Fail> {
         .map_err(|_| Fail::Request("the wave request is one JSON object on one line".to_owned()))
 }
 
+/// What plays one non-empty request of a session on the session's policy.
+type PlayRequest =
+    dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail>;
+
 /// Read the request lines of a session and play each one on `policy`, writing its events as soon as it is finished.
 /// `play` is what plays one non-empty request; before it the environment file of a ring worker is read again, so a
 /// changed file is the environment of the next request.
@@ -633,7 +637,7 @@ fn serve(
     stdin: &mut dyn BufRead,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
-    play: &mut dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail>,
+    play: &mut PlayRequest,
 ) -> i32 {
     loop {
         let mut line = String::new();
@@ -693,7 +697,7 @@ pub fn run(
     stderr: &mut dyn Write,
 ) -> i32 {
     let parsed_args = match parse_args(argv) {
-        Ok(args) => args,
+        Ok(found) => found,
         Err(fail) => return report(&fail, stderr),
     };
     if parsed_args.requests == RequestMode::Session {
@@ -1172,7 +1176,7 @@ mod tests {
         assert_eq!(out, format!("{out_a}{out_b}"));
         assert!(out_a.contains("attempt 1") && out_b.contains("attempt 2"));
         // the replays of the second request are its own, not the first's carried over
-        assert!(out.matches("replays 1").count() == 2);
+        assert_eq!(out.matches("replays 1").count(), 2);
     }
 
     #[test]
@@ -1214,6 +1218,16 @@ mod tests {
 
     #[test]
     fn a_failed_request_ends_the_session_with_its_code_and_a_broken_output_is_a_failure() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let a = line(1);
         let args = parse_args(&argv(&[])).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -1234,17 +1248,6 @@ mod tests {
             String::from_utf8(err).unwrap(),
             "areneon wave host: a rule\n"
         );
-
-        struct Closed;
-        impl Write for Closed {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::ErrorKind::BrokenPipe.into())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
         let mut err = Vec::new();
         let code = serve(
             &args,
