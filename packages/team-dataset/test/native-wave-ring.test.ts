@@ -157,4 +157,66 @@ describe("ringWaveHost", () => {
     expect(((await early.next()).value as WaveEvent).kind).toBe("record");
     await early.return?.();
   });
+
+  describe("warm", () => {
+    const launches = (log: string): string[][] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as string[]) : []);
+    const directoryOf = (argv: string[]): string => argv[argv.indexOf("--environment-dir") + 1] as string;
+
+    it("starts the service before the plan arrives and plays on that one service", async () => {
+      const log = logFile();
+      const host = hostFor("ok", 2, { log });
+      host.warm?.();
+      await vi.waitFor(() => expect(launches(log).length).toBe(1));
+      host.warm?.(); // a second warm starts nothing more
+      expect((await events(host, request(5))).map((e) => e.kind)).toEqual(["record", "record", "record", "record", "record", "done"]);
+      expect(launches(log).length).toBe(1);
+      expect(launches(log)[0]).toContain("2");
+      expect(existsSync(directoryOf(launches(log)[0] as string[]))).toBe(false);
+    });
+
+    it("replaces a service whose size the plan cannot use, and starts one when none was warmed", async () => {
+      const log = logFile();
+      const host = hostFor("ok", 3, { log });
+      host.warm?.();
+      await vi.waitFor(() => expect(launches(log).length).toBe(1));
+      expect((await events(host, request(2))).map((e) => e.kind)).toEqual(["record", "record", "done"]);
+      const runs = launches(log);
+      expect(runs.map((argv) => argv[argv.indexOf("--workers") + 1])).toEqual(["3", "2"]);
+      for (const argv of runs) await vi.waitFor(() => expect(existsSync(directoryOf(argv))).toBe(false));
+    });
+
+    it("kills a warmed service and removes its directory when no play takes it", async () => {
+      const log = logFile();
+      const pids: number[] = [];
+      const host = hostFor("service-hang", 2, { log, onStderr: (line) => pids.push(Number(line.replace("pid ", ""))) });
+      host.warm?.();
+      await vi.waitFor(() => expect(pids.length).toBe(1));
+      const directory = directoryOf(launches(log)[0] as string[]);
+      expect(existsSync(directory)).toBe(true);
+      await host.close();
+      for (const pid of pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
+      expect(existsSync(directory)).toBe(false);
+      await host.close(); // closing twice is harmless
+    });
+
+    it("fails the play with the service's own message and leaves nothing behind", async () => {
+      const log = logFile();
+      const host = hostFor("service-crash", 2, { log });
+      host.warm?.();
+      await expect(events(host)).rejects.toThrow(/ended without its done line; stderr of the service and its workers[^]*could not map its ring/);
+      await vi.waitFor(() => expect(existsSync(directoryOf(launches(log)[0] as string[]))).toBe(false));
+    });
+
+    it("leaves a service that cannot be started to the play, which names it", async () => {
+      const bad = ringWaveHost({ command: "/nonexistent/areneon-inference-service", workers: 2 });
+      bad.warm?.();
+      await expect(events(bad)).rejects.toThrow(/could not be started/);
+      const refused = ringWaveHost({ command: "bad\0command", workers: 1 });
+      refused.warm?.();
+      await expect(events(refused)).rejects.toThrow();
+      const id = ringWaveHost({ command: process.execPath, args: [SCRIPT], workers: 1, run_id: () => "NOT HEX" });
+      id.warm?.();
+      await expect(events(id)).rejects.toThrow(/lowercase hex/);
+    });
+  });
 });

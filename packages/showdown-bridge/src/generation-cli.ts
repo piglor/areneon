@@ -57,11 +57,23 @@ export interface NativeGenerationContext {
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
   native_wave?: { routed?: number; threads?: number; workers?: number };
+  /** What the runner started before the pool was read (see `NativeGenerationRunner.start`); the runner ends it with the generation. */
+  early?: NativeEarlyStart;
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
 }
-/** Plays the generation natively (the composition root supplies it: the bridge does not import the native engine bridge) and writes it into `out`. */
-export type NativeGenerationRunner = (context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>;
+/** Work a native runner started before the pool was read: `handle` is the runner's own, handed back in the context; `cancel` ends it and may be called more than once. */
+export interface NativeEarlyStart {
+  handle: unknown;
+  cancel(): Promise<void>;
+}
+/**
+ * Plays the generation natively (the composition root supplies it: the bridge does not import the native engine bridge) and writes it into `out`.
+ * `start` is called with the wave settings before the team pool is read, so the runner's own start-up (the inference service) runs beside that read.
+ */
+export type NativeGenerationRunner = ((context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>) & {
+  start?: (wave: NonNullable<NativeGenerationContext["native_wave"]>) => NativeEarlyStart | undefined;
+};
 
 export type PoolSource = (engine: Engine, config: PoolRequest) => TrainingPool;
 
@@ -424,9 +436,12 @@ export async function runGenerationCli(
   const labelArgs = labels === undefined || !labelling ? {} : { labels, labels_dir: labelsDir };
   const children: ShardProcess[] = [];
   let closed = false;
+  let early: NativeEarlyStart | undefined;
   // The pool the further game processes read instead of loading it themselves (#1192).
   const poolFile = values["pool-file"] ?? (scratch !== undefined ? join(scratch, POOL_FILE) : undefined);
   try {
+    // The native runner starts its inference service now, so its start-up runs while the pool is read and the policy workers start.
+    if (values["native-state"] !== undefined && values.shard === undefined && nativeWave !== undefined) early = nativeRunner?.start?.(nativeWave);
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
     // Start the further game processes first: each loads its own pool while this one does.
     if (scratch !== undefined) {
@@ -463,7 +478,7 @@ export async function runGenerationCli(
       if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = values["native-summary"];
-      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -505,6 +520,7 @@ export async function runGenerationCli(
     }
     throw error;
   } finally {
+    await early?.cancel();
     for (const child of children) child.stop();
     if (!closed) await Promise.all(clients.map((client) => client.close()));
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });

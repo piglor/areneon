@@ -351,7 +351,13 @@ requires the same training set hash and the same summary outside the `wave` bloc
 `--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
 instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
 names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
-Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt.
+Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt. The play starts the service before it reads the team pool, so the
+service's start-up (networks, row-invariance gate, cross-worker check) runs beside that read; a plan with fewer games than workers gets a service of its own size instead.
+
+The service keeps its two start-up checks in a cache directory, so a service that starts with the same code, weights, device and pool adopts the earlier result instead of
+measuring again (a hit re-runs a small sample of each check on its own device first; a miss, a changed input or a failing check runs it in full, and only a pass is stored).
+The directory is, in order: `--rinv-cache <dir>` among the service command's arguments, else `ARENEON_RINV_CACHE`, else `.tmp/rinv-cache` in the repository. Set
+`ARENEON_RINV_CACHE=` (empty) to run without it. The directory must be owned by the current user and writable by nobody else.
 
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
 
