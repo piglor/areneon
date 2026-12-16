@@ -42,6 +42,7 @@ line).
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Iterator
@@ -95,9 +96,23 @@ def char_ok(char: str) -> bool:
     )
 
 
+def _class_range(low: int, high: int) -> str:
+    return f"\\U{low:08x}-\\U{high:08x}"
+
+
+# ``char_ok`` for a whole line at once: one class of the same ranges, so the regex engine reads the
+# line and not one Python call per character (a test holds the two equal on every code point).
+_LINE_OK = re.compile(
+    "["
+    + _class_range(PRINTABLE_LOW, PRINTABLE_HIGH)
+    + "".join(_class_range(low, high) for low, high in _EXTRA)
+    + "]*"
+)
+
+
 def line_outside_subset(raw: str) -> str | None:
     """The refusal of a line before the reference reads it, or None."""
-    if not all(char_ok(c) for c in raw):
+    if _LINE_OK.fullmatch(raw) is None:
         return NONASCII_MESSAGE
     if _DIGITS.search(raw):
         return DIGITS_MESSAGE
@@ -394,8 +409,14 @@ def _refusal(index: int, error: ReducerError, line: int) -> dict[str, Any]:
     }
 
 
+# A gate run reads far fewer distinct (line, seat) pairs than this; the bound keeps a long-lived
+# process from holding every line it ever saw.
+@functools.lru_cache(maxsize=1 << 20)
 def _outside(raw: str, player: str) -> str | None:
-    """The subset refusal of one line, or None."""
+    """The subset refusal of one line, or None.
+
+    A pure function of the line and the seat (the gate reads the same corpus lines under every
+    encoder and mode), so each answer is computed once per process."""
     why = line_outside_subset(raw)
     if why is not None:
         return why

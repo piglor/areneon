@@ -19,6 +19,7 @@ from scripts.native_reducer_subset import (
     ROSTER_CAPACITY,
     SHAPE_MESSAGE,
     body_outside_subset,
+    char_ok,
     line_outside_subset,
 )
 
@@ -47,6 +48,16 @@ def test_the_hand_written_cases_cover_every_unsupported_reason() -> None:
         NONASCII_MESSAGE,
         SHAPE_MESSAGE,
     }
+
+
+def test_the_line_check_is_the_character_check_on_every_code_point() -> None:
+    """``line_outside_subset`` reads a line by one regex; it must say what ``char_ok`` says of each
+    character, over the whole code space (and a line is ok only when every character is)."""
+    for code in range(0x110000):
+        assert (line_outside_subset(chr(code)) is None) == char_ok(chr(code)), hex(code)
+    assert line_outside_subset("ab\u2018c") is None
+    assert line_outside_subset("ab\u2020c") == NONASCII_MESSAGE
+    assert line_outside_subset("") is None
 
 
 def test_the_subset_rules_on_awkward_values() -> None:
