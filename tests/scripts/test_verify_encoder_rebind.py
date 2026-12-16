@@ -21,6 +21,7 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.options import feature_set
 from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
+from scripts import native_encoder_gate
 from scripts import verify_encoder_rebind as verify
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -387,7 +388,12 @@ def test_a_bool_int_disagreement_is_hashed_separately_and_identical_records_once
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     hashed: list[Any] = []
-    monkeypatch.setattr(verify.gate, "_digest", lambda r: hashed.append(r) or str(len(hashed)))
+
+    def counting_digest(record: Any) -> str:
+        hashed.append(record)
+        return str(len(hashed))
+
+    monkeypatch.setattr(native_encoder_gate, "_digest", counting_digest)
     same = {"index": 0, "v": [1]}
     old: list[dict[str, Any]] = [same, {"index": 1, "v": True}]
     new: list[dict[str, Any]] = [copy.deepcopy(same), {"index": 1, "v": 1}]
