@@ -57,6 +57,7 @@ from areneon_ml.native_play import rinv
 from areneon_ml.native_play.buckets import Bucket, bucket_index
 
 CACHE_FORMAT = "rinv-cache/2"
+CROSS_FORMAT = "cross-cache/1"
 CACHE_ENV = "ARENEON_RINV_CACHE"
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 #: Probe queries per role on a hit: four, at even steps of the candidate counts, so the probe
@@ -67,7 +68,11 @@ KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 PROBE_PER_ROLE = 4
 MIN_PARTIAL = 2  # a partial replay has at least two rows (when the bucket has more than two)
 PROBE_MODES = ("rows", "alone", "partial", "full")
+#: Placements of the cross-worker check a hit re-runs on its own device: the first of the seeded
+#: sequence the full check makes, so a hit is held to the same bits as the check it skips.
+CROSS_PROBE_CHECKS = 12
 EVIDENCE_FILE = "rinv-cache-events.jsonl"
+CROSS_PREFIX = "cross-"
 
 PACKAGE_ROOTS = (
     Path(__file__).resolve().parents[1],  # areneon_ml
@@ -161,6 +166,35 @@ def runtime_inputs(
     }
 
 
+def _key_document(  # noqa: PLR0913
+    *,
+    base: Mapping[str, Any],
+    runtime: Mapping[str, Any],
+    game: GameData,
+    networks: Mapping[str, PolicyNetwork],
+    fillers: Mapping[str, EncodedQuery],
+    pool_identity: str,
+    checks: int,
+    seed: int,
+) -> dict[str, Any]:
+    environment = {k: v for k, v in base.items() if k != "r_inv"}
+    return {
+        "format": CACHE_FORMAT,
+        "code": code_digest(),
+        "environment": environment,
+        "runtime": dict(runtime),
+        "game": {
+            "engine_data_hash": game.engine_data_hash,
+            "attribute_digest": game.attribute_digest,
+        },
+        "weights": {role: weights_digest(networks[role]) for role in sorted(networks)},
+        "fillers": {role: rinv.query_key(fillers[role]) for role in sorted(fillers)},
+        "pool": pool_identity,
+        "checks": checks,
+        "seed": seed,
+    }
+
+
 def rinv_key(  # noqa: PLR0913
     *,
     base: Mapping[str, Any],
@@ -177,26 +211,56 @@ def rinv_key(  # noqa: PLR0913
     ``base`` is the environment fingerprint with a placeholder R-inv entry (its other fields are
     the key's environment part); ``runtime`` is ``runtime_inputs``.
     """
-    environment = {k: v for k, v in base.items() if k != "r_inv"}
     return sha256_hex(
         jcs(
-            {
-                "format": CACHE_FORMAT,
-                "code": code_digest(),
-                "environment": environment,
-                "runtime": dict(runtime),
-                "game": {
-                    "engine_data_hash": game.engine_data_hash,
-                    "attribute_digest": game.attribute_digest,
-                },
-                "weights": {role: weights_digest(networks[role]) for role in sorted(networks)},
-                "fillers": {role: rinv.query_key(fillers[role]) for role in sorted(fillers)},
-                "pool": pool_identity,
-                "checks": checks,
-                "seed": seed,
-            }
+            _key_document(
+                base=base,
+                runtime=runtime,
+                game=game,
+                networks=networks,
+                fillers=fillers,
+                pool_identity=pool_identity,
+                checks=checks,
+                seed=seed,
+            )
         )
     )
+
+
+def cross_key(  # noqa: PLR0913
+    *,
+    base: Mapping[str, Any],
+    runtime: Mapping[str, Any],
+    game: GameData,
+    networks: Mapping[str, PolicyNetwork],
+    fillers: Mapping[str, EncodedQuery],
+    pool_identity: str,
+    buckets: Sequence[Bucket],
+    checks: int,
+    seed: int,
+) -> str:
+    """The key of a cross-worker check result.
+
+    The check replays seeded placements of queries drawn from the pool's probe through the
+    service's own graphs, so it depends on what an R-inv result does (code, environment, runtime,
+    engine data, weights, fillers, pool identity, seed) plus the bucket shapes it places rows in
+    and the number of placements. It runs no worker, so a worker binary or a ring layout is not
+    an input. The key never equals an R-inv key: the format and the kind differ.
+    """
+    document = _key_document(
+        base=base,
+        runtime=runtime,
+        game=game,
+        networks=networks,
+        fillers=fillers,
+        pool_identity=pool_identity,
+        checks=checks,
+        seed=seed,
+    )
+    document["format"] = CROSS_FORMAT
+    document["kind"] = "cross-worker"
+    document["buckets"] = [[b.max_candidates, b.rows] for b in buckets]
+    return sha256_hex(jcs(document))
 
 
 class RowForward(Protocol):
@@ -328,10 +392,10 @@ class RinvCache:
         self.directory = directory
         self._log = log or (lambda _message: None)
 
-    def _path(self, key: str) -> Path:
+    def _path(self, key: str, prefix: str = "") -> Path:
         if KEY_PATTERN.fullmatch(key) is None:
             raise ValueError("a cache key is 64 lower-case hex digits")
-        return self.directory / f"{key}.json"
+        return self.directory / f"{prefix}{key}.json"
 
     def trusted(self) -> bool:
         """Whether the directory may hold results (a missing one is made on the first store)."""
@@ -411,6 +475,45 @@ class RinvCache:
         except OSError:
             scratch.unlink(missing_ok=True)
             self._log("the R-inv cache entry cannot be written: not stored")
+
+    def lookup_cross(self, key: str) -> bool:
+        """Whether a passed cross-worker check is stored under ``key`` (a failed one never is)."""
+        path = self._path(key, CROSS_PREFIX)
+        if not self.trusted():
+            return False
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (
+            isinstance(document, dict)
+            and set(document) == {"format", "key", "checks", "passed"}
+            and document["format"] == CROSS_FORMAT
+            and document["key"] == key
+            and document["passed"] is True
+            and isinstance(document["checks"], int)
+            and not isinstance(document["checks"], bool)
+            and document["checks"] > 0
+        )
+
+    def store_cross(self, key: str, checks: int) -> None:
+        """Write a passed cross-worker check (atomically)."""
+        if checks < 1:
+            raise ValueError("a cached cross-worker check ran at least one placement")
+        path = self._path(key, CROSS_PREFIX)
+        if not self.trusted():
+            return
+        body = jcs({"format": CROSS_FORMAT, "key": key, "checks": checks, "passed": True}) + b"\n"
+        scratch = path.with_name(f".{CROSS_PREFIX}{key}.{os.getpid()}.tmp")
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(body)
+            os.replace(scratch, path)
+        except OSError:
+            scratch.unlink(missing_ok=True)
+            self._log("the cross-worker cache entry cannot be written: not stored")
 
     def record(self, event: Mapping[str, Any]) -> None:
         """Append one evidence line (JCS) to the directory's events file; best effort."""
