@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -19,16 +20,18 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.checkpoint.files import CheckpointFileError, checkpoint_bytes, write_checkpoint
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
 from areneon_ml.native_play import fingerprint as fp
-from areneon_ml.native_play import rinv, setup, wave_host
+from areneon_ml.native_play import ring_layout, rinv, setup, startup_cache, wave_host
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
 from areneon_ml.native_play.host import RinvFailed
 from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
-from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
+from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS, weights_digest
+from areneon_ml.worker.checkpoints import CheckpointError
 
 from tests.ml.model.support import TINY_MODEL, game
 from tests.ml.native_play.support import networks, pool, tiny_config
@@ -50,6 +53,7 @@ def make_service(
     nets: dict[str, PolicyNetwork] | None = None,
     mix: bool = True,
     stdio_base: int | None = None,
+    device: torch.device = CPU,
 ) -> InferenceService:
     nets = nets if nets is not None else networks()
     return InferenceService(
@@ -58,7 +62,7 @@ def make_service(
         game(),
         run_id=uuid.uuid4().hex,
         workers=workers,
-        device=CPU,
+        device=device,
         rows=ROWS,
         widths=WIDTHS,
         timeout=5,
@@ -382,6 +386,10 @@ def test_encoder_configurations_must_agree() -> None:
 
 
 # -- spawning -----------------------------------------------------------------------------------
+
+
+def test_the_ring_params_carry_the_arena_row_capacity_not_the_token_rows(service: Any) -> None:
+    assert service.params.max_rows == ring_layout.MAX_ROWS
 
 
 def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
@@ -891,6 +899,252 @@ def test_reload_is_refused_while_a_half_wave_is_pending(service: Any) -> None:
     service.serve_step(timeout=1)
     worker.wait(section)
     service.reload(other_networks())  # fine once everything is answered
+
+
+# -- reload by checkpoint id ----------------------------------------------------------------------
+
+
+def store_pair(run_dir: Path, nets: dict[str, PolicyNetwork]) -> tuple[str, str]:
+    """Write a pair of checkpoints into ``run_dir`` and return their (preview, battle) ids."""
+    ids = [write_checkpoint(run_dir, checkpoint_bytes(nets[r], game())) for r in rl_roles()]
+    return ids[0], ids[1]
+
+
+def rl_roles() -> tuple[str, str]:
+    return ("preview", "battle")
+
+
+def served_pair(run_dir: Path, ids: tuple[str, str]) -> dict[str, PolicyNetwork]:
+    return setup.load_pair(run_dir, ids[0], ids[1], game())
+
+
+def every_bucket(service: InferenceService) -> dict[tuple[str, int], tuple[torch.Tensor, ...]]:
+    """The answers of one forward per (role, bucket) that the committed queries reach.
+
+    Every bucket of a role replays graphs over the same parameter storage, so a copy that is
+    right for the buckets the committed queries reach is right for the role's other buckets too;
+    equal answers there prove the copy, and the unchanged data pointers prove it was in place.
+    """
+    buckets = make_buckets(WIDTHS, ROWS)
+    by: dict[tuple[str, int], list[EncodedQuery]] = {}
+    for q in pool():
+        if q.pending.shape[0] <= WIDTHS[-1]:
+            by.setdefault((q.kind, bucket_index(int(q.pending.shape[0]), buckets)), []).append(q)
+    assert {role for role, _ in by} == set(rl_roles())
+    return {key: service.inference.forward_rows(*key, qs[:3]) for key, qs in sorted(by.items())}
+
+
+def same_answers(
+    got: dict[tuple[str, int], tuple[torch.Tensor, ...]],
+    want: dict[tuple[str, int], tuple[torch.Tensor, ...]],
+) -> bool:
+    return got.keys() == want.keys() and all(
+        all(torch.equal(a, b) for a, b in zip(got[k], want[k], strict=True)) for k in got
+    )
+
+
+def pointers_of(service: InferenceService) -> dict[str, dict[str, int]]:
+    return {
+        role: {n: t.data_ptr() for n, t in net.state_dict().items()}
+        for role, net in service.inference._networks.items()
+    }
+
+
+def reload_round_trip(device: torch.device, tmp_path: Path) -> None:
+    ids_a = store_pair(tmp_path, other_networks(11))
+    ids_b = store_pair(tmp_path, other_networks())
+    a, b = served_pair(tmp_path, ids_a), served_pair(tmp_path, ids_b)
+    served = make_service(1, served_pair(tmp_path, ids_a), device=device)
+    fresh_a, fresh_b = make_service(1, a, device=device), make_service(1, b, device=device)
+    try:
+        pointers = pointers_of(served)
+        original, want_b = every_bucket(fresh_a), every_bucket(fresh_b)
+        assert same_answers(every_bucket(served), original)
+        assert not same_answers(original, want_b)  # the two pairs really differ
+        digests = served.reload_ids(tmp_path, *ids_b)
+        assert digests == {r: weights_digest(b[r]) for r in rl_roles()}
+        assert same_answers(every_bucket(served), want_b)
+        assert served.reload_ids(tmp_path, *ids_a) == {r: weights_digest(a[r]) for r in rl_roles()}
+        assert same_answers(every_bucket(served), original)
+        assert pointers_of(served) == pointers
+    finally:
+        for s in (served, fresh_a, fresh_b):
+            s.stop()
+
+
+def test_reload_by_id_round_trips_and_equals_a_fresh_service(tmp_path: Path) -> None:
+    reload_round_trip(CPU, tmp_path)
+
+
+def test_a_reload_by_a_wrong_or_missing_id_refuses_before_changing_anything(
+    tmp_path: Path,
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before, digests = every_bucket(service), {r: weights_digest(a[r]) for r in rl_roles()}
+        for bad in (
+            (ids[1], ids[0]),  # the roles swapped
+            ("0" * 64, ids[1]),  # well formed, not stored
+            (ids[0], "not-an-id"),
+        ):
+            with pytest.raises((CheckpointFileError, CheckpointError)):
+                service.reload_ids(tmp_path, *bad)
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == digests
+        assert same_answers(every_bucket(service), before)
+    finally:
+        service.stop()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_reload_by_id_on_the_captured_graphs_equals_a_fresh_capture_bit_for_bit(
+    tmp_path: Path,
+) -> None:
+    reload_round_trip(torch.device("cuda"), tmp_path)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_measure_the_peak_gpu_memory_of_one_resident_service(tmp_path: Path) -> None:
+    device = torch.device("cuda")
+    ids = store_pair(tmp_path, other_networks())
+    torch.cuda.synchronize()
+    base = torch.cuda.memory_allocated(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    service = make_service(
+        1, served_pair(tmp_path, store_pair(tmp_path, other_networks(11))), device=device
+    )
+    try:
+        built = torch.cuda.max_memory_allocated(device)
+        resident = torch.cuda.memory_allocated(device)
+        torch.cuda.reset_peak_memory_stats(device)
+        service.reload_ids(tmp_path, *ids)
+        reloaded = torch.cuda.max_memory_allocated(device)
+        assert resident > base  # the service really is resident on the GPU
+        mib = 1024 * 1024
+        print(  # a measurement for the operator, not a gate
+            f"cuda service: resident {(resident - base) / mib:.1f} MiB, "
+            f"peak while building {(built - base) / mib:.1f} MiB, "
+            f"peak while reloading {(reloaded - base) / mib:.1f} MiB"
+        )
+    finally:
+        service.stop()
+
+
+# -- a reload is all or nothing --------------------------------------------------------------------
+
+
+def failing_once(net: Any, times: int) -> None:
+    """Make ``net.load_state_dict`` raise for its next ``times`` calls, then work again."""
+    real = net.load_state_dict
+    left = [times]
+
+    def load(*args: Any, **kwargs: Any) -> Any:
+        if left[0] > 0:
+            left[0] -= 1
+            raise RuntimeError("copy failed")
+        return real(*args, **kwargs)
+
+    net.load_state_dict = load
+
+
+def test_a_copy_that_fails_midway_rolls_the_service_back(tmp_path: Path) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before = every_bucket(service)
+        old = {r: weights_digest(service.inference._networks[r]) for r in rl_roles()}
+        pointers = pointers_of(service)
+        failing_once(service.inference._networks["battle"], 1)  # preview is copied, battle raises
+        with pytest.raises(RuntimeError, match="copy failed"):
+            service.reload_ids(tmp_path, *ids)
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == old
+        assert same_answers(every_bucket(service), before)
+        assert pointers_of(service) == pointers
+        service.reload_ids(tmp_path, *ids)  # and the service still reloads afterwards
+    finally:
+        service.stop()
+
+
+def test_a_digest_mismatch_rolls_the_service_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before = every_bucket(service)
+        old = {r: weights_digest(service.inference._networks[r]) for r in rl_roles()}
+        real = startup_cache.weights_digest
+        calls = itertools.count()
+        # calls: expected (2), previous (2), served after the copy (2): lie on the first served
+        monkeypatch.setattr(
+            startup_cache,
+            "weights_digest",
+            lambda net: "0" * 64 if next(calls) == 4 else real(net),
+        )
+        with pytest.raises(ServiceError, match="digest"):
+            service.reload_ids(tmp_path, *ids)
+        monkeypatch.undo()
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == old
+        assert same_answers(every_bucket(service), before)
+    finally:
+        service.stop()
+
+
+def test_a_service_whose_rollback_fails_refuses_to_serve_or_reload(tmp_path: Path) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    service = make_service()
+    try:
+        failing_once(service.inference._networks["battle"], 2)  # the copy and the restore fail
+        with pytest.raises(RuntimeError, match="copy failed"):
+            service.reload_ids(tmp_path, *ids)
+        with pytest.raises(ServiceError, match="failed"):
+            service.serve_step(timeout=0)
+        with pytest.raises(ServiceError, match="failed"):
+            service.run(until_idle=0)
+        with pytest.raises(ServiceError, match="failed"):
+            service.reload(other_networks())
+        with pytest.raises(ServiceError, match="failed"):
+            service.reload_ids(tmp_path, *ids)
+    finally:
+        service.stop()
+
+
+def test_a_restore_that_does_not_reproduce_the_old_digests_marks_the_service_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    service = make_service()
+    try:
+        failing_once(service.inference._networks["battle"], 1)
+        real = startup_cache.weights_digest
+        calls = itertools.count()
+        # calls: expected (2), previous (2), then the restore's check (2): lie on the first
+        monkeypatch.setattr(
+            startup_cache,
+            "weights_digest",
+            lambda net: "0" * 64 if next(calls) == 4 else real(net),
+        )
+        with pytest.raises(ServiceError, match="restored"):
+            service.reload_ids(tmp_path, *ids)
+        with pytest.raises(ServiceError, match="failed"):
+            service.serve_step(timeout=0)
+    finally:
+        service.stop()
+
+
+def test_a_reload_of_networks_built_from_other_game_tables_is_refused(service: Any) -> None:
+    fresh = other_networks()
+    before = every_bucket(service)
+    net = fresh["battle"]
+    table = next(n for n, _ in net.named_buffers() if n not in net.state_dict())
+    # a different table of the same shape (never in place: the tables may be shared objects)
+    net.register_buffer(table, dict(net.named_buffers())[table] + 1, persistent=False)
+    with pytest.raises(ServiceError, match="game"):
+        service.reload(fresh)
+    assert same_answers(every_bucket(service), before)
 
 
 def test_the_wake_is_drained_even_when_the_first_gather_is_not_empty(service: Any) -> None:
