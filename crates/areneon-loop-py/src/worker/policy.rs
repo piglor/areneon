@@ -99,6 +99,10 @@ pub trait PolicyPort {
     /// The policy cannot state its environment.
     fn environment(&mut self) -> Result<Json, PortError>;
 
+    /// Replace the environment document a later [`PolicyPort::environment`] states: a worker that plays many requests
+    /// re-reads its environment file before each one. A policy whose environment is fixed ignores it.
+    fn set_environment(&mut self, _environment: Json) {}
+
     /// Whether this policy can play at the request's sampling temperature (parts per million), asked once before any
     /// game starts. A policy whose temperature is not the request's to set refuses here.
     ///
