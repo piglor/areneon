@@ -22,6 +22,9 @@ const worker = process.env.ARENEON_WAVE_WORKER;
 const available = python !== undefined && modulePath !== undefined && data !== undefined && worker !== undefined && existsSync(worker);
 if (!available && process.env.ARENEON_REQUIRE_NINJASK === "1") throw new Error("ARENEON_REQUIRE_NINJASK=1: ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH, ARENEON_NINJASK_DATA and ARENEON_WAVE_WORKER (a built worker) are needed");
 
+/** The driver's temporary directories (`areneon-ring-*`) now in the temporary directory. A test compares against a snapshot of its own, so a directory of another process is never its concern. */
+const ringDirectories = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"));
+
 const GAMES = 6;
 const FORMAT = "gen9championsvgc2026regmc";
 let dir: string;
@@ -58,6 +61,7 @@ describe.skipIf(!available)("the inference service with Rust workers against the
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("plays the same records for one worker and for three, as the in-process host does", async () => {
+    const before = new Set(ringDirectories());
     const reference = await play(inProcess(), requestAt(join(dir, "in-process", "inference-env.json")));
     expect(lines(reference)).toHaveLength(GAMES);
     for (const workers of [1, 3]) {
@@ -75,9 +79,9 @@ describe.skipIf(!available)("the inference service with Rust workers against the
       expect(priors.length).toBeLessThanOrEqual(workers);
       for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
     }
-    // The service's objects and the driver's temporary directory are gone after the attempts.
+    // The service holds its rings as anonymous descriptors, so none ever has a name in /dev/shm; the driver's temporary directory are gone after the attempts.
     expect(runIds).toHaveLength(2);
     expect(readdirSync("/dev/shm").filter((name) => runIds.some((id) => name.startsWith(`areneon-ring-${id}-`)))).toEqual([]);
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"))).toEqual([]);
+    expect(ringDirectories().filter((name) => !before.has(name))).toEqual([]); // the driver's temporary directories this test made are gone
   }, 600_000);
 });

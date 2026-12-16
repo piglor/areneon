@@ -10,7 +10,7 @@
 // Fail closed. A service or a worker that cannot start, dies, exits non-zero, or says something unreadable, a worker whose stream ends without its `done` line or whose
 // `done` count is not its share, all end the attempt with a `WaveHostError` naming the rule. Nothing is handed on until every worker has finished and the service has
 // exited cleanly, so a failed attempt yields no record at all (a partial generation is never seen by the writers). The service is torn down on every exit: killed if
-// it is still alive, its private directory and any ring object it left behind removed. One service lives for one `play` (one attempt); a service that lives for a whole run is `native-wave-run-ring.ts`. `warm()` starts that service before the plan is known to be ready, so its start-up runs beside the caller's own
+// it is still alive, its private directory removed. The rings are anonymous memfds the service makes and hands its workers by descriptor, so a service that is killed leaves no ring object behind. One service lives for one `play` (one attempt); a service that lives for a whole run is `native-wave-run-ring.ts`. `warm()` starts that service before the plan is known to be ready, so its start-up runs beside the caller's own
 // preparation; the first `play` then uses it when its worker count is the one asked for, and `close` removes it if no `play` ever does.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,8 +24,6 @@ import { splitWaveRequest } from "./native-wave-request.ts";
 
 /** The service's descriptor of worker 0's stdin; worker `i` has `BASE + 2i` (stdin) and `BASE + 2i + 1` (stdout). */
 export const SERVICE_STDIO_BASE = 3;
-/** Where the shared-memory objects of a ring live; the service unlinks them at a clean exit, the driver after a service that did not. */
-export const SHM_DIRECTORY = "/dev/shm";
 export const RUN_ID = /^[0-9a-f]{1,32}$/;
 
 export interface RingWaveHostOptions {
@@ -134,7 +132,6 @@ export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
     launches.delete(started);
     if (started.child.exitCode === null && started.child.signalCode === null) started.child.kill("SIGKILL"); // its workers die with it (PR_SET_PDEATHSIG)
     rmSync(started.directory, { recursive: true, force: true });
-    for (let index = 0; index < started.count; index++) rmSync(join(SHM_DIRECTORY, `areneon-ring-${started.runId}-${index}`), { force: true });
   };
 
   return {

@@ -28,6 +28,9 @@ const worker = process.env.ARENEON_WAVE_WORKER;
 const available = python !== undefined && modulePath !== undefined && data !== undefined && worker !== undefined && existsSync(worker);
 if (!available && process.env.ARENEON_REQUIRE_NINJASK === "1") throw new Error("ARENEON_REQUIRE_NINJASK=1: ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH, ARENEON_NINJASK_DATA and ARENEON_WAVE_WORKER (a built worker) are needed");
 
+/** The driver's temporary directories (`areneon-ring-*`) now in the temporary directory. A test compares against a snapshot of its own, so a directory of another process is never its concern. */
+const ringDirectories = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"));
+
 const GAMES = 6;
 const WORKERS = 3;
 const FORMAT = "gen9championsvgc2026regmc";
@@ -92,6 +95,7 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("plays generations 1, 2 and 3 on one service as a service started for each plays them, and leaves no object behind", async () => {
+    const before = new Set(ringDirectories());
     const run = runRingHost({ command: python as string, args: service, workers: WORKERS, run_dir: runDir, env, cwd: root("."), run_id: runId });
     const chains: string[] = [];
     try {
@@ -123,6 +127,6 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
       await run.close();
     }
     expect(readdirSync("/dev/shm").filter((name) => runIds.some((id) => name.startsWith(`areneon-ring-${id}-`)))).toEqual([]);
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"))).toEqual([]);
+    expect(ringDirectories().filter((name) => !before.has(name))).toEqual([]); // the driver's temporary directories this test made are gone
   }, 1_800_000);
 });

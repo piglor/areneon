@@ -1,7 +1,7 @@
 // The run-lifetime wave host over a fake control-mode service and fake session workers: one service and its workers for a whole run, a reload between generations,
 // the same records as a service started for each generation, and every way the service, a reload or a worker can end, none of which leaves an object behind.
 import { randomBytes, createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,7 +74,8 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
-const rings = (made_: Made, workers = 3): string[] => Array.from({ length: workers }, (_, i) => `/dev/shm/areneon-ring-${made_.runId}-${i}`).filter(existsSync);
+/** The ring objects of a run that have a name in /dev/shm: the rings are anonymous memfds, so a run leaves none, whatever happens to its processes. */
+const rings = (made_: Made): string[] => readdirSync("/dev/shm").filter((name) => name.startsWith(`areneon-ring-${made_.runId}-`));
 const codeOf = async (promise: Promise<unknown>): Promise<RunHostError> => {
   const error = await promise.then(() => undefined, (caught: unknown) => caught);
   expect(error).toBeInstanceOf(RunHostError);
@@ -293,12 +294,12 @@ describe("runRingHost", () => {
       await vi.waitFor(() => expect(out).toContain("ready"), { timeout: 30_000 });
       const pid = Number(/pid (\d+)/.exec(out)?.[1]);
       const scratchDir = /dir (\S+)/.exec(out)?.[1] as string;
-      expect(existsSync(`/dev/shm/areneon-ring-${runId}-0`) && existsSync(scratchDir)).toBe(true);
+      expect(existsSync(scratchDir)).toBe(true);
       child.kill(name);
       expect(await exited, name).toBe(128 + number);
       await vi.waitFor(() => expect(alive(pid)).toBe(false));
       expect(existsSync(scratchDir)).toBe(false);
-      expect([0, 1].filter((i) => existsSync(`/dev/shm/areneon-ring-${runId}-${i}`))).toEqual([]);
+      expect(readdirSync("/dev/shm").filter((name) => name.startsWith(`areneon-ring-${runId}-`))).toEqual([]);
     }
   }, 120_000);
 });

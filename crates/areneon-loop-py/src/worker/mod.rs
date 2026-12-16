@@ -123,8 +123,8 @@ pub enum RequestMode {
 /// What the inference service tells a worker it spawned (`docs/architecture/native-inference-ring.md`, start-up).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RingArgs {
-    /// `/areneon-ring-<run id>-<worker index>`.
-    pub name: String,
+    /// The ring's memfd, inherited from the service (sealed against resizing).
+    pub ring_fd: i32,
     pub req_fd: i32,
     pub done_fd: i32,
     pub service_pid: i32,
@@ -172,7 +172,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         "requests",
         "regime",
         "damage-aware-config",
-        "ring-name",
+        "ring-fd",
         "ring-req-fd",
         "ring-done-fd",
         "service-pid",
@@ -211,7 +211,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
                 .map_err(|_| usage("the ring descriptors and the service pid are whole numbers"))
         };
         Some(RingArgs {
-            name: need("ring-name")?,
+            ring_fd: fd("ring-fd")?,
             req_fd: fd("ring-req-fd")?,
             done_fd: fd("ring-done-fd")?,
             service_pid: fd("service-pid")?,
@@ -355,22 +355,6 @@ fn plan_rows(request: &WaveRequest) -> Result<Vec<PlanRow>, Fail> {
         .collect()
 }
 
-/// The ring's run-scoped name: `/areneon-ring-<lowercase hex, at most 32>-<decimal index>`.
-fn ring_name_ok(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("/areneon-ring-") else {
-        return false;
-    };
-    let Some((run, index)) = rest.split_once('-') else {
-        return false;
-    };
-    (1..=32).contains(&run.len())
-        && run
-            .chars()
-            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
-        && !index.is_empty()
-        && index.chars().all(|c| c.is_ascii_digit())
-}
-
 /// `enc<format>:<64 hex>` as the ring header carries it.
 fn parse_encoder_version(text: &str) -> Option<(u32, [u8; 32])> {
     let (format, hex) = text.strip_prefix("enc")?.split_once(':')?;
@@ -417,9 +401,9 @@ fn ring_policy(
     buckets: &[Bucket],
     wakes: ring_sys::Eventfds,
 ) -> Result<Box<dyn PolicyPort>, Fail> {
-    if !ring_name_ok(&ring.name) {
+    if ring.ring_fd == ring.req_fd || ring.ring_fd == ring.done_fd {
         return Err(failure(
-            "the ring name is /areneon-ring-<run id>-<worker index>",
+            "the ring, req and done descriptors are three descriptors",
         ));
     }
     let Some((encoder_format, encoder_digest)) = parse_encoder_version(&ring.encoder_version)
@@ -439,13 +423,8 @@ fn ring_policy(
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| failure("the encoder configuration has a max_picks"))?;
     let environment = read_environment(&ring.environment)?;
-    let object = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(format!("/dev/shm/{}", ring.name.trim_start_matches('/')))
-        .map_err(|_| failure("the ring object cannot be opened"))?;
-    let object =
-        ring_sys::Mapping::map(&object).map_err(|_| failure("the ring object cannot be mapped"))?;
+    let object = ring_sys::adopt_ring(ring.ring_fd)
+        .map_err(|_| failure("the ring descriptor is not a sealed inherited memfd"))?;
     let to_u32 = |n: usize| u32::try_from(n).map_err(|_| failure("a ring parameter is too large"));
     let params = ring_layout::RingParams {
         encoder_format,
@@ -857,8 +836,8 @@ mod tests {
         args[7] = "ring".to_owned();
         args.extend(
             [
-                "--ring-name",
-                "/areneon-ring-ab12-0",
+                "--ring-fd",
+                "986",
                 "--ring-req-fd",
                 "987",
                 "--ring-done-fd",
@@ -878,14 +857,14 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_arguments_come_with_the_ring_policy_and_the_names_are_checked() {
+    fn the_ring_arguments_come_with_the_ring_policy_and_the_descriptors_are_numbers() {
         let args = parse_args(&ring_argv(&[])).unwrap();
         let ring = args.ring.unwrap();
         assert_eq!(
             (args.policy, ring.req_fd, ring.done_fd, ring.service_pid),
             (PolicyKind::Ring, 987, 988, 77)
         );
-        assert_eq!(ring.name, "/areneon-ring-ab12-0");
+        assert_eq!(ring.ring_fd, 986);
         assert!(parse_args(&argv(&[])).unwrap().ring.is_none());
         let mut missing = ring_argv(&[]);
         missing.truncate(missing.len() - 2);
@@ -903,25 +882,17 @@ mod tests {
                 .to_string()
                 .contains("whole numbers")
         );
-        for ok in [
-            "/areneon-ring-0-0",
-            "/areneon-ring-abcdef0123456789abcdef0123456789-12",
-        ] {
-            assert!(ring_name_ok(ok), "{ok}");
-        }
-        for bad in [
-            "areneon-ring-ab-0",
-            "/areneon-ring--0",
-            "/areneon-ring-AB-0",
-            "/areneon-ring-ab-",
-            "/areneon-ring-ab",
-            "/areneon-ring-ab-x",
-            "/areneon-ring-abcdef0123456789abcdef0123456789a-0",
-            "/other-ab-0",
-            "/areneon-ring-ab-0/../x",
-        ] {
-            assert!(!ring_name_ok(bad), "{bad}");
-        }
+        let mut bad = ring_argv(&[]);
+        bad[9] = "x".to_owned();
+        assert!(
+            parse_args(&bad)
+                .unwrap_err()
+                .to_string()
+                .contains("whole numbers")
+        );
+        let mut named = ring_argv(&[]);
+        named[8] = "--ring-name".to_owned();
+        assert!(parse_args(&named).is_err());
     }
 
     #[test]
