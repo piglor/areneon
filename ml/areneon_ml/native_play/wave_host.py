@@ -48,7 +48,7 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
-from areneon_ml.native_play import rust_host, setup
+from areneon_ml.native_play import rinv, rust_host, setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.arena import ArenaQuerySource
 from areneon_ml.native_play.buckets import DEFAULT_ROWS, Bucket
@@ -679,8 +679,9 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
     """R-inv and the fingerprint, from the result cache when its exact key is there.
 
     With ``--rinv-cache`` and a pool identity and probe, the key covers every input of the
-    measurement (``startup_cache.rinv_key``). A hit is taken only when the probe re-run on this
-    process's device gives the digests the entry stored: it then neither encodes the pool nor
+    measurement (``startup_cache.rinv_key``). A hit is taken only when the self-referential probe
+    (``startup_cache.gate_probe``, on the ``probe_of`` queries) passes on this process's device
+    now, whatever the weights are: it then neither encodes the pool nor
     measures. Anything else (no entry, a refused directory, a probe that differs) runs R-inv in
     full and stores the passed result. A failed R-inv raises and stores nothing. Every outcome is
     reported to ``evidence`` (and appended to the cache directory's events file), never put into
@@ -699,7 +700,6 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
             base=base,
             runtime=cache.runtime_inputs(inference.device),
             game=game,
-            networks=nets,
             fillers=setup.fillers(nets, game),
             pool_identity=ports.pool_identity(args, nets, game),
             checks=args.rinv_checks,
@@ -711,16 +711,17 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
     if store is not None and ports.probe_of is not None:
         probe = ports.probe_of(args, nets, game)
         event["outcome"] = "miss"
-        event["reason"] = "no usable entry" if found is None else "probe differs"
+        event["reason"] = "no usable entry" if found is None else "probe failed"
         if found is not None:
-            got = cache.probe_digests(inference, probe, args.seed)
-            event["probe"] = {
-                "queries": len(probe),
-                "matched": sum(1 for k, v in (got or {}).items() if found.probe.get(k) == v),
-            }
-            if got is not None and got == found.probe:
+            enough = _probe_is_enough(inference, nets, probe)
+            plan = cache.gate_plan(inference, {}, probe, sorted(nets))
+            got = cache.gate_probe(inference, plan, args.seed) if enough else None
+            event["probe"] = {"queries": len(probe), "passed": got is not None}
+            if got is not None:
                 hit = found
                 event["outcome"], event["reason"] = "hit", "probe matched"
+            elif not enough:
+                event["reason"] = "probe too small"
     with tempfile.TemporaryDirectory() as scratch:
         pool = [] if hit is not None else ports.pool_of(args, nets, game)
         environment = driver.ensure_environment(
@@ -731,15 +732,26 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
             cached=None if hit is None else hit.r_inv,
         )
     if store is not None and key is not None and hit is None and driver.report is not None:
-        digests = cache.probe_digests(inference, probe or [], args.seed)
-        if digests:
-            store.store(key, environment["r_inv"], driver.report.as_dict(), digests)
+        store.store(key, environment["r_inv"], driver.report.as_dict())
     if store is not None:
         event["report_sha256"] = environment["r_inv"]["report_sha256"]
         event["pid"] = os.getpid()
         say(event)
         store.record(event)
     return environment
+
+
+def _probe_is_enough(
+    inference: BucketedInference, nets: Mapping[str, PolicyNetwork], probe: Sequence[EncodedQuery]
+) -> bool:
+    """Whether the probe holds ``GATE_MIN_PER_ROLE`` distinct queries of every role besides the
+    filler: a probe of nothing passes trivially, and a hit rests on it."""
+    for role in nets:
+        filler = rinv.query_key(inference.filler(role))
+        keys = {rinv.query_key(q) for q in probe if q.kind == role}
+        if len(keys - {filler}) < cache.GATE_MIN_PER_ROLE:
+            return False
+    return True
 
 
 def damage_aware_config(request: WaveRequest, args: argparse.Namespace) -> str | None:

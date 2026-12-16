@@ -13,18 +13,22 @@ What the key covers: the cache format and the source and data files of the whole
 ``areneon_contracts`` package trees (``code_digest``: a change anywhere is another key, no hand-
 kept list to go stale); the engine data's hash and attribute digest; the environment fingerprint
 without its R-inv entry (GPU, drivers, torch, TF32 and workspace settings, and the graph
-configuration hash: buckets, row counts, token rows, model configs, temperature); the weights of
-both networks; the fillers; the pool's identity (the views, the seed and each role's encoder
-version); the number of checks and the seed; and the runtime (``runtime_inputs``): the device
-actually used with its index and GPU identity, the determinism and cuDNN flags, the thread counts
-and CUDA_VISIBLE_DEVICES, the Python, numpy and torch builds.
+configuration hash: buckets, row counts, token rows, model configs, temperature); the fillers;
+the pool's identity (the views, the seed and each role's encoder version); the number of checks
+and the seed; and the runtime (``runtime_inputs``): the device actually used with its index and
+GPU identity, the determinism and cuDNN flags, the thread counts and CUDA_VISIBLE_DEVICES, the
+Python, numpy and torch builds.
 
-A hit is never taken on the key alone. Every process that finds its key re-runs a small probe on
-its own device (``probe_digests``: ``PROBE_PER_ROLE`` queries per role, spread over the candidate
-counts, each placed as R-inv places it in all four modes at seeded random rows, and in every row
-of its ``rows`` replay) and adopts the entry only when the probe's
-digests equal the ones the entry stored; any difference is a miss and the full R-inv runs, so a
-nondeterministic or faulty device is caught in every process. The entry stores the whole R-inv
+The weights are not part of the key: row invariance does not depend on their values, and a
+weight reload leaves the fingerprint as it was (the service checks each reload with its reload
+gate instead).
+
+A hit is never taken on the key alone. Every process that finds its key runs the self-referential
+probe on its own device (``gate_probe`` on the probe queries: each query's answer alone in row 0
+equals its answer at random rows in the four modes of R-inv and in every row of its ``rows``
+replay, and is finite) and adopts the entry only when it passes, whatever weights it serves; a
+failing probe is a miss and the full R-inv runs, so a nondeterministic or faulty device is caught
+in every process. The entry stores the whole R-inv
 report, whose hash must equal the ``report_sha256`` it carries (the stored probe digests come
 from the very process that measured that passing R-inv, after it), and the cache directory must be
 owned by the current user and writable by nobody else, or it is not used.
@@ -32,6 +36,9 @@ owned by the current user and writable by nobody else, or it is not used.
 
 from __future__ import annotations
 
+import copy
+import ctypes
+import dataclasses
 import hashlib
 import importlib.metadata
 import inspect
@@ -56,8 +63,8 @@ from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import rinv
 from areneon_ml.native_play.buckets import Bucket, bucket_index
 
-CACHE_FORMAT = "rinv-cache/2"
-CROSS_FORMAT = "cross-cache/1"
+CACHE_FORMAT = "rinv-cache/3"
+CROSS_FORMAT = "cross-cache/2"
 CACHE_ENV = "ARENEON_RINV_CACHE"
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 #: Probe queries per role on a hit: four, at even steps of the candidate counts, so the probe
@@ -171,7 +178,6 @@ def _key_document(  # noqa: PLR0913
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
     game: GameData,
-    networks: Mapping[str, PolicyNetwork],
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
     checks: int,
@@ -187,7 +193,6 @@ def _key_document(  # noqa: PLR0913
             "engine_data_hash": game.engine_data_hash,
             "attribute_digest": game.attribute_digest,
         },
-        "weights": {role: weights_digest(networks[role]) for role in sorted(networks)},
         "fillers": {role: rinv.query_key(fillers[role]) for role in sorted(fillers)},
         "pool": pool_identity,
         "checks": checks,
@@ -200,7 +205,6 @@ def rinv_key(  # noqa: PLR0913
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
     game: GameData,
-    networks: Mapping[str, PolicyNetwork],
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
     checks: int,
@@ -209,7 +213,9 @@ def rinv_key(  # noqa: PLR0913
     """The key of an R-inv result: every input it depends on, hashed together.
 
     ``base`` is the environment fingerprint with a placeholder R-inv entry (its other fields are
-    the key's environment part); ``runtime`` is ``runtime_inputs``.
+    the key's environment part); ``runtime`` is ``runtime_inputs``. The weights are not an input:
+    row invariance belongs to the device, drivers, shapes
+    and kernel configuration, so a new checkpoint is the same key.
     """
     return sha256_hex(
         jcs(
@@ -217,7 +223,6 @@ def rinv_key(  # noqa: PLR0913
                 base=base,
                 runtime=runtime,
                 game=game,
-                networks=networks,
                 fillers=fillers,
                 pool_identity=pool_identity,
                 checks=checks,
@@ -232,7 +237,6 @@ def cross_key(  # noqa: PLR0913
     base: Mapping[str, Any],
     runtime: Mapping[str, Any],
     game: GameData,
-    networks: Mapping[str, PolicyNetwork],
     fillers: Mapping[str, EncodedQuery],
     pool_identity: str,
     buckets: Sequence[Bucket],
@@ -243,15 +247,15 @@ def cross_key(  # noqa: PLR0913
 
     The check replays seeded placements of queries drawn from the pool's probe through the
     service's own graphs, so it depends on what an R-inv result does (code, environment, runtime,
-    engine data, weights, fillers, pool identity, seed) plus the bucket shapes it places rows in
+    engine data, fillers, pool identity, seed) plus the bucket shapes it places rows in
     and the number of placements. It runs no worker, so a worker binary or a ring layout is not
-    an input. The key never equals an R-inv key: the format and the kind differ.
+    an input, and neither are the weights. The key never
+    equals an R-inv key: the format and the kind differ.
     """
     document = _key_document(
         base=base,
         runtime=runtime,
         game=game,
-        networks=networks,
         fillers=fillers,
         pool_identity=pool_identity,
         checks=checks,
@@ -303,32 +307,196 @@ def _placements(
     ]
 
 
+def probe_answer(  # noqa: PLR0913, PLR0917
+    inference: RowForward,
+    role: str,
+    index: int,
+    query: EncodedQuery,
+    neighbours: Sequence[EncodedQuery],
+    rng: random.Random,
+) -> str | None:
+    """The core of the probe, for one query in bucket ``index`` of ``role``: its answer alone in
+    row 0 (the reference) must be finite and equal, bit for bit, to its answer in the four modes
+    of R-inv at rows drawn from ``rng`` and in every row of the replay that repeats it. Returns
+    the reference's digest, or None when an answer is not finite or any placement differs."""
+    bucket = inference.buckets[index]
+    logits, value, _ = inference.forward_rows(role, index, [query])
+    want = (logits[0].clone(), value[0].clone())
+    if not (bool(torch.isfinite(want[0]).all()) and bool(torch.isfinite(want[1]).all())):
+        return None
+    for batch, checked in _placements(inference, query, neighbours, bucket.rows, rng):
+        got_logits, got_value, _ = inference.forward_rows(role, index, batch)
+        if not all(
+            torch.equal(got_logits[row], want[0]) and torch.equal(got_value[row], want[1])
+            for row in checked
+        ):
+            return None
+    return rinv._digest(*want)
+
+
 def probe_digests(
     inference: RowForward, queries: Sequence[EncodedQuery], seed: int = 0
 ) -> dict[str, str] | None:
     """The probe: each query's digest alone in row 0 of its bucket (its reference), held to the
     same answer in the four modes of R-inv at rows drawn from a PRNG seeded with ``seed``, and in
-    every row of the replay that repeats it. None when any answer differs from the reference: the
-    device is not row-invariant now."""
+    every row of the replay that repeats it. None when any answer differs from the reference or
+    is not finite: the device is not row-invariant now."""
     rng = random.Random(seed)
     found: dict[str, str] = {}
     for query in queries:
         role = query.kind
         index = bucket_index(query.pending.shape[0], inference.buckets)
         bucket = inference.buckets[index]
-        logits, value, _ = inference.forward_rows(role, index, [query])
-        want = (logits[0].clone(), value[0].clone())
         neighbours = [
             q for q in queries if q.kind == role and q.pending.shape[0] <= bucket.max_candidates
         ]
-        for batch, checked in _placements(inference, query, neighbours, bucket.rows, rng):
-            got_logits, got_value, _ = inference.forward_rows(role, index, batch)
-            if not all(
-                torch.equal(got_logits[row], want[0]) and torch.equal(got_value[row], want[1])
-                for row in checked
-            ):
+        digest = probe_answer(inference, role, index, query, neighbours, rng)
+        if digest is None:
+            return None
+        found[rinv.query_key(query)] = digest
+    return found
+
+
+#: Rows a reservoir keeps per (role, bucket): the rows served in a generation that the next
+#: reload gate may use as queries.
+RESERVOIR_ROWS = 8
+#: Queries the reload gate probes in each (role, bucket) graph (the filler is always one more).
+GATE_PER_BUCKET = 2
+#: Queries per role the reload gate probes at least, across candidate counts.
+GATE_MIN_PER_ROLE = 4
+
+
+def cheap_rank(query: EncodedQuery, seed: int = 0) -> int:
+    """A row's cheap rank: one seeded hash over the bytes of its Pokémon table (``mon_cat``,
+    read in place when it is contiguous on the CPU), so the rows a reservoir keeps depend on what
+    was served and never on the order it arrived in, at a fraction of ``rinv.query_key``. Rows
+    that tie are ordered by ``row_rank``'s content hash."""
+    tensor = query.mon_cat
+    if tensor.device.type != "cpu" or not tensor.is_contiguous():
+        tensor = tensor.detach().cpu().contiguous()
+    size = tensor.numel() * tensor.element_size()
+    buffer = (ctypes.c_char * size).from_address(tensor.data_ptr())
+    key = (seed & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
+    return int.from_bytes(hashlib.blake2b(buffer, digest_size=16, key=key).digest(), "big")
+
+
+def row_rank(query: EncodedQuery, seed: int = 0) -> tuple[int, str]:
+    """The full ranking of a row: its cheap rank, ties broken by its content hash."""
+    return cheap_rank(query, seed), rinv.query_key(query)
+
+
+def _owned(query: EncodedQuery) -> EncodedQuery:
+    """A copy that owns its data: a served row may be a view of a ring section's memory, which
+    the next half-wave overwrites."""
+    changes: dict[str, Any] = {
+        f.name: value.clone() if isinstance(value, torch.Tensor) else copy.deepcopy(value)
+        for f in dataclasses.fields(query)
+        if (value := getattr(query, f.name)) is not None
+    }
+    return dataclasses.replace(query, **changes)
+
+
+class Reservoir:
+    """The ``size`` rows of smallest ``row_rank`` among the distinct rows offered so far.
+
+    A bounded sample of what was served that is the same for any arrival order of the same rows
+    (the k smallest of a fixed ranking), and holds one copy of a repeated row. A row whose cheap
+    rank is above the largest one kept (once full) is dropped after that hash alone: only a row
+    that may enter is keyed in full and copied.
+    """
+
+    def __init__(self, size: int = RESERVOIR_ROWS, seed: int = 0) -> None:
+        if size < 1:
+            raise ValueError("a reservoir keeps at least one row")
+        self.size = size
+        self.seed = seed
+        self._kept: dict[str, tuple[tuple[int, str], EncodedQuery]] = {}
+        self._threshold: int | None = None  # the largest cheap rank kept, once full
+
+    def offer(self, query: EncodedQuery) -> None:
+        rank = cheap_rank(query, self.seed)
+        if self._threshold is not None and rank > self._threshold:
+            return
+        key = rinv.query_key(query)
+        if key in self._kept:
+            return
+        order = (rank, key)
+        if len(self._kept) >= self.size:
+            worst = max(self._kept, key=lambda k: self._kept[k][0])
+            if order >= self._kept[worst][0]:
+                return
+            del self._kept[worst]
+        self._kept[key] = (order, _owned(query))
+        if len(self._kept) >= self.size:
+            self._threshold = max(order[0] for order, _ in self._kept.values())
+
+    def rows(self) -> list[EncodedQuery]:
+        """The kept rows, smallest rank first."""
+        return [q for _, q in sorted(self._kept.values(), key=lambda item: item[0])]
+
+    def __len__(self) -> int:
+        return len(self._kept)
+
+
+def gate_plan(
+    inference: RowForward,
+    reservoirs: Mapping[tuple[str, int], Reservoir],
+    fallback: Sequence[EncodedQuery],
+    roles: Sequence[str],
+) -> dict[tuple[str, int], list[EncodedQuery]]:
+    """The queries the reload gate probes in each (role, bucket) graph, filler last.
+
+    Per graph: up to ``GATE_PER_BUCKET`` rows of its reservoir (served rows, smallest rank first);
+    a graph whose reservoir is empty takes the same number of ``fallback`` queries of its role
+    that fit its width (smallest rank first). A role short of ``GATE_MIN_PER_ROLE`` distinct
+    queries is topped up from ``fallback``, each in the narrowest graph that holds it. Every
+    graph has the filler, so every (role, bucket) graph is probed.
+    """
+    plan: dict[tuple[str, int], list[EncodedQuery]] = {}
+    for role in roles:
+        widest = inference.buckets[-1].max_candidates
+        mine = sorted(
+            (q for q in fallback if q.kind == role and q.pending.shape[0] <= widest), key=row_rank
+        )
+        for index, bucket in enumerate(inference.buckets):
+            served = reservoirs.get((role, index))
+            chosen = served.rows()[:GATE_PER_BUCKET] if served is not None else []
+            if not chosen:
+                chosen = [q for q in mine if q.pending.shape[0] <= bucket.max_candidates][
+                    :GATE_PER_BUCKET
+                ]
+            plan[(role, index)] = list(chosen)
+        have = {rinv.query_key(q) for qs in plan.values() for q in qs if q.kind == role}
+        missing = GATE_MIN_PER_ROLE - len(have)
+        if missing > 0:
+            # even steps over the candidate counts, as the start-up probe is spread
+            rest = sorted(
+                (q for q in mine if rinv.query_key(q) not in have),
+                key=lambda q: (q.pending.shape[0], row_rank(q)),
+            )
+            step = max(1, len(rest) // missing)
+            for query in rest[::step][:missing]:
+                width = query.pending.shape[0]
+                plan[(role, bucket_index(width, inference.buckets))].append(query)
+    for (role, _), queries in plan.items():
+        queries.append(inference.filler(role))
+    return plan
+
+
+def gate_probe(
+    inference: RowForward, plan: Mapping[tuple[str, int], Sequence[EncodedQuery]], seed: int
+) -> dict[str, str] | None:
+    """The self-referential probe on every graph of ``plan``: each query's answer alone in row 0
+    equals its answer at random rows in the four modes (PRNG seeded with ``seed``) and is finite.
+    The digests, keyed ``role:bucket:query``, or None when any query fails."""
+    rng = random.Random(seed)
+    found: dict[str, str] = {}
+    for (role, index), queries in sorted(plan.items()):
+        for query in queries:
+            digest = probe_answer(inference, role, index, query, queries, rng)
+            if digest is None:
                 return None
-        found[rinv.query_key(query)] = rinv._digest(*want)
+            found[f"{role}:{index}:{rinv.query_key(query)}"] = digest
     return found
 
 
@@ -358,27 +526,12 @@ def _valid_entry(r_inv: Any) -> bool:
     )
 
 
-def _valid_probe(probe: Any) -> bool:
-    return (
-        isinstance(probe, dict)
-        and bool(probe)
-        and all(
-            isinstance(k, str)
-            and isinstance(v, str)
-            and KEY_PATTERN.fullmatch(k) is not None
-            and KEY_PATTERN.fullmatch(v) is not None
-            for k, v in probe.items()
-        )
-    )
-
-
 @dataclass(frozen=True)
 class CachedResult:
-    """A cache entry that passed every check of the file: the entry, its report, its probe."""
+    """A cache entry that passed every check of the file: the entry and its report."""
 
     r_inv: dict[str, Any]
     report: dict[str, Any]
-    probe: dict[str, str]
 
 
 class RinvCache:
@@ -428,28 +581,24 @@ class RinvCache:
             return None
         if (
             not isinstance(document, dict)
-            or set(document) != {"format", "key", "r_inv", "report", "probe"}
+            or set(document) != {"format", "key", "r_inv", "report"}
             or document["format"] != CACHE_FORMAT
             or document["key"] != key
             or not _valid_entry(document["r_inv"])
             or not _report_matches(document["report"], document["r_inv"])
-            or not _valid_probe(document["probe"])
         ):
             return None
-        return CachedResult(document["r_inv"], document["report"], document["probe"])
+        return CachedResult(document["r_inv"], document["report"])
 
     def store(
         self,
         key: str,
         r_inv: Mapping[str, Any],
         report: Mapping[str, Any],
-        probe: Mapping[str, str],
     ) -> None:
         """Write a passed result (atomically: a reader sees all of it or none)."""
         if not _valid_entry(dict(r_inv)) or not _report_matches(dict(report), r_inv):
             raise ValueError("only a passed R-inv result, with its report, is cached")
-        if not _valid_probe(dict(probe)):
-            raise ValueError("a cached result carries its probe digests")
         path = self._path(key)
         if not self.trusted():
             return
@@ -460,7 +609,6 @@ class RinvCache:
                     "key": key,
                     "r_inv": dict(r_inv),
                     "report": dict(report),
-                    "probe": dict(probe),
                 }
             )
             + b"\n"
