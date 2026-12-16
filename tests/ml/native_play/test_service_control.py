@@ -524,16 +524,22 @@ class Live:
         assert not self.thread.is_alive(), "the service did not stop"
 
 
-def test_an_idle_service_answers_a_request_at_once(gated: Gated) -> None:
+def test_an_idle_service_answers_a_request_at_once(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "IDLE_SECONDS", 5.0)
     with Live(gated) as live:
         time.sleep(0.1)  # the loop is now waiting on the wake, with nothing published
         reply, seconds = live.ask({"kind": "status"})
     assert reply["kind"] == "status"
-    assert seconds < 0.8 * service_module.IDLE_SECONDS
+    assert seconds < 0.8  # whatever the idle wait is: it is set to 5 s
     assert live.code == 0
 
 
-def test_control_replies_and_section_answers_interleave(gated: Gated) -> None:
+def test_control_replies_and_section_answers_interleave(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "IDLE_SECONDS", 5.0)
     worker = attach(gated.service)
     bucket, queries = bucket_queries("battle", 2)
     answered: list[int] = []
@@ -552,7 +558,7 @@ def test_control_replies_and_section_answers_interleave(gated: Gated) -> None:
             player.start()
             for _ in range(5):
                 reply, seconds = live.ask({"kind": "status"})
-                assert seconds < 0.8 * service_module.IDLE_SECONDS
+                assert seconds < 0.8  # whatever the idle wait is: it is set to 5 s
                 replays.append(reply["replays"])
                 time.sleep(0.1)
     finally:
@@ -664,3 +670,23 @@ def test_stop_is_idempotent() -> None:
     service.stop()
     service.stop()
     assert not any(os.path.exists(p) for p in paths)
+
+
+def test_a_service_that_cannot_be_made_leaves_the_stop_signals_unblocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "_set_pdeathsig", lambda *a: None)
+    run_dir = tmp_path / "run"
+    ids = store_pair(run_dir, other_networks(5))
+    with pytest.raises(ServiceError, match="at least one worker"):
+        service_module.main(
+            [
+                "--run-id", new_run_id(), "--workers", "0", "--worker-bin", "x",
+                "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
+                "--preview", ids[0], "--battle", ids[1], "--rows", "1",
+                "--run-dir", str(run_dir), "--control", "--parent-pid", str(os.getppid()),
+            ]
+        )  # fmt: skip
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    assert signal.SIGTERM not in blocked
+    assert signal.SIGHUP not in blocked
