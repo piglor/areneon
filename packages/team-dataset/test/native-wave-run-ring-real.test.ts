@@ -115,6 +115,7 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
         expect(readdirSync(own).filter((name) => name !== "rescore-priors")).toEqual(["inference-env.json"]);
         const priors = readdirSync(join(own, "rescore-priors"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".jsonl"));
         expect(priors.length).toBeGreaterThanOrEqual(1);
+        expect(priors.length).toBeLessThanOrEqual(WORKERS);
         for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
       }
       expect(new Set(chains).size).toBe(3);
