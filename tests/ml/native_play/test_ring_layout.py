@@ -196,6 +196,14 @@ def test_ring_tensors_match_the_rust_source() -> None:
     )
 
 
+def test_the_arena_row_capacity_is_the_rust_one() -> None:
+    capacity = (REPO / "crates/areneon-observe-core/src/capacity.rs").read_text()
+    found = re.search(r"pub const ROSTER: usize = (\d+);", capacity)
+    assert found is not None
+    assert int(found.group(1)) == rl.ROSTER
+    assert rl.MAX_ROWS == 2 * rl.ROSTER
+
+
 def test_params_for_a_layout_use_the_arena_strides() -> None:
     encoder = Encoder(game(), TINY_ENCODER)
     version = "enc1:" + "ab" * 32

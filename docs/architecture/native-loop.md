@@ -348,6 +348,11 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+`--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
+instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
+names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
+Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt.
+
 ### L5a-5: the wave host process (M-C MC-8, `ml/areneon_ml/native_play/wave_host.py`)
 
 `python -m areneon_ml.native_play.wave_host --dex <format export> (--run-dir D --preview ID --battle ID | --seeded-config C)` is the program

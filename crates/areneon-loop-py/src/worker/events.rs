@@ -228,31 +228,52 @@ pub fn write_environment(path: &str, document: &Json) -> Result<(), ContractErro
             "the inference_env_path names {FINGERPRINT_FILE}"
         )));
     }
-    if target.exists() {
-        let found = fs::read_to_string(target)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| json_of(&v).ok())
-            .ok_or_else(|| {
-                ContractError("the generation's inference environment cannot be read".to_owned())
-            })?;
-        if without_r_inv(&found).jcs() != without_r_inv(document).jcs() {
-            return contract("the inference environment differs from the generation's own");
-        }
-        return Ok(());
-    }
     let unwritable = |_| ContractError("the inference environment cannot be written".to_owned());
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(unwritable)?;
     }
+    // Workers of one generation start together and write the same file: the content goes to a private temporary file
+    // of the same directory and is linked into place, which fails if the file exists (no half-written file is ever
+    // visible, and exactly one writer wins). A loser reads the winner's file and holds it to its own document.
+    let temporary = target.with_file_name(format!(
+        ".{FINGERPRINT_FILE}.{}.{}.tmp",
+        std::process::id(),
+        TEMPORARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(target)
+        .open(&temporary)
         .map_err(unwritable)?;
-    file.write_all(format!("{}\n", document.jcs()).as_bytes())
-        .map_err(unwritable)
+    let written = file
+        .write_all(format!("{}\n", document.jcs()).as_bytes())
+        .and_then(|()| file.sync_all());
+    let linked = written.and_then(|()| fs::hard_link(&temporary, target));
+    let _ = fs::remove_file(&temporary);
+    match linked {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            same_environment(target, document)
+        }
+        other => other.map_err(unwritable),
+    }
 }
+
+/// The existing file holds this document's environment (the R-inv entry is an outcome, not part of it).
+fn same_environment(target: &Path, document: &Json) -> Result<(), ContractError> {
+    let found = fs::read_to_string(target)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| json_of(&v).ok())
+        .ok_or_else(|| {
+            ContractError("the generation's inference environment cannot be read".to_owned())
+        })?;
+    if without_r_inv(&found).jcs() != without_r_inv(document).jcs() {
+        return contract("the inference environment differs from the generation's own");
+    }
+    Ok(())
+}
+
+static TEMPORARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(test)]
 mod tests {
@@ -388,6 +409,34 @@ mod tests {
             events_of(&records, Some(&bare))[1],
             r#"{"games":1,"kind":"done"}"#
         );
+    }
+
+    #[test]
+    fn concurrent_writers_all_succeed_and_leave_one_complete_file() {
+        let dir = std::env::temp_dir().join(format!("areneon-env-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(FINGERPRINT_FILE).to_str().unwrap().to_owned();
+        let document = fake_environment();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let (path, document, barrier) = (path.clone(), document.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_environment(&path, &document)
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{}\n", document.jcs())
+        );
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(left.len(), 1, "no temporary file is left behind");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
