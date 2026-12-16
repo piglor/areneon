@@ -25,6 +25,8 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.buckets import make_buckets
 
+from .test_wave_host_real import HAVE_SEAT, admission_line, damage_config
+
 REPO = Path(__file__).resolve().parents[3]
 FORMAT = "gen9championsvgc2026regmc"
 TEAMS = os.environ.get("ARENEON_LOOP_TEAMS")
@@ -42,7 +44,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def request(env: Path, games: int, seats: tuple[int, int] = (0, 0)) -> dict[str, Any]:
+def request(
+    env: Path, games: int, seats: tuple[int, int] = (0, 0), offset: int = 0
+) -> dict[str, Any]:
     assert TEAMS is not None
     packed = [t for t in Path(TEAMS).read_text(encoding="utf-8").splitlines() if t]
     sets = json.loads(Path(TEAMS).with_name("team-sets.json").read_text(encoding="utf-8"))
@@ -62,10 +66,10 @@ def request(env: Path, games: int, seats: tuple[int, int] = (0, 0)) -> dict[str,
         "entries": [
             {
                 "game": g,
-                "seed": f"sodium,{g + 1:032x}",
+                "seed": f"sodium,{g + 1 + offset:032x}",
                 "teams": {"p1": g % 2, "p2": (g + 1) % 2},
                 "seats": {"p1": seats[0], "p2": seats[1]},
-                "baseline_seed": 7 + g,
+                "baseline_seed": 7 + g + offset,
             }
             for g in range(games)
         ],
@@ -232,3 +236,94 @@ def test_a_damage_aware_seat_without_its_record_exits_one(tmp_path: Path) -> Non
     assert code == 1
     assert events == []
     assert "admission" in err
+
+
+def run_worker(
+    tmp_path: Path, documents: list[dict[str, Any]], encoder_text: str, extra: list[str]
+) -> tuple[int, list[str], str]:
+    """One worker process over `documents`, one request line each; its output lines and stderr."""
+    assert DATA is not None
+    assert WORKER is not None
+    config = tmp_path / "encoder.json"
+    config.write_text(encoder_text, encoding="utf-8")
+    done = subprocess.run(
+        [
+            WORKER,
+            "--dex", f"{DATA}/format/{FORMAT}.json",
+            "--root", str(REPO),
+            "--encoder-config", str(config),
+            "--policy", "fake",
+            "--rows", "1",
+            *extra,
+        ],
+        input="".join(json.dumps(document) + "\n" for document in documents),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=900,
+    )  # fmt: skip
+    return done.returncode, done.stdout.splitlines(), done.stderr
+
+
+def same_output(session: list[str], single: list[str]) -> None:
+    """A session request's lines equal those of its own process but for the timings of `done`."""
+    assert len(session) == len(single)
+    assert session[:-1] == single[:-1]
+    got, want = json.loads(session[-1]), json.loads(single[-1])
+    assert got["kind"] == want["kind"] == "done"
+    for key in ("games", "stats", "seat_reports"):
+        assert got.get(key) == want.get(key)
+    assert set(got["stages"]) == set(want["stages"])
+
+
+def session_equals_single_runs(
+    tmp_path: Path, build: list[dict[str, Any]], extra: list[str]
+) -> list[int]:
+    """Each request in one session process equals the same request in its own process."""
+    _, encoder_text = setup_args()
+    singles = []
+    for i, name in enumerate(("one", "two")):
+        (tmp_path / "single" / name).mkdir(parents=True)
+        document = build[i] | {
+            "inference_env_path": str(tmp_path / "single" / name / "inference-env.json")
+        }
+        code, lines, err = run_worker(tmp_path, [document], encoder_text, extra)
+        assert code == 0, err
+        singles.append(lines)
+    sessions = []
+    for i, name in enumerate(("one", "two")):
+        (tmp_path / "session" / name).mkdir(parents=True)
+        sessions.append(
+            build[i]
+            | {"inference_env_path": str(tmp_path / "session" / name / "inference-env.json")}
+        )
+    code, lines, err = run_worker(
+        tmp_path, sessions, encoder_text, [*extra, "--requests", "session"]
+    )
+    assert code == 0, err
+    first = len(singles[0])
+    same_output(lines[:first], singles[0])
+    same_output(lines[first:], singles[1])
+    assert (tmp_path / "session" / "one" / "inference-env.json").is_file()
+    assert (tmp_path / "session" / "two" / "inference-env.json").is_file()
+    return [first, len(lines) - first]
+
+
+def test_two_requests_in_one_session_are_the_output_of_two_processes(tmp_path: Path) -> None:
+    dummy = tmp_path / "inference-env.json"
+    counts = session_equals_single_runs(
+        tmp_path, [request(dummy, 4, (0, 0)), request(dummy, 3, (0, 2), offset=40)], []
+    )
+    assert counts == [5, 4]
+
+
+@pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
+def test_a_session_with_a_damage_aware_request_equals_its_single_runs(tmp_path: Path) -> None:
+    config = damage_config(tmp_path, admission_line())
+    dummy = tmp_path / "inference-env.json"
+    counts = session_equals_single_runs(
+        tmp_path,
+        [request(dummy, 3, (0, 0)), request(dummy, 4, (0, 3), offset=60)],
+        ["--damage-aware-config", str(config)],
+    )
+    assert counts == [4, 5]

@@ -492,8 +492,17 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
         check_temperature(temperature_ppm)
     }
 
+    fn set_environment(&mut self, environment: Json) {
+        self.environment = environment;
+    }
+
     fn ready(&mut self, tensors: &[RowTensor]) -> Result<(), PortError> {
-        self.params.strides = strides_of(tensors)?;
+        let strides = strides_of(tensors)?;
+        // an object already validated for these strides stays validated: the sequence words go on from where they are
+        if self.layout.is_some() && self.params.strides == strides {
+            return Ok(());
+        }
+        self.params.strides = strides;
         self.open()
     }
 
@@ -1216,6 +1225,39 @@ mod tests {
             1,
             "only the last, well-formed request was published"
         );
+    }
+
+    #[test]
+    fn a_second_play_on_the_same_client_continues_the_sequence_without_reopening() {
+        let (_arena, tensors) = arena();
+        let mut rig = quick(Mode::Normal, golden());
+        let layout = golden_params().layout().unwrap();
+        let control = layout.sections[0].control_offset;
+        let rows = [row(0, 5, 0, 2, 2)];
+        let mut answers = [0.0_f32; 2];
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            rig.policy.ready(&tensors).unwrap();
+            infer(&mut rig, &tensors, &rows, &mut answers).unwrap();
+            seen.push((
+                rig.mem.load_u64(control + C_REQ_SEQ).unwrap(),
+                rig.mem.load_u64(control + C_DONE_SEQ).unwrap(),
+            ));
+        }
+        assert_eq!(seen, [(2, 2), (3, 3), (4, 4)]);
+        assert_eq!(rig.policy.replays(), 3);
+        // strides that differ from the validated ones are checked against the header again, and refused
+        let mut other = tensors.clone();
+        other[0].stride += 1;
+        assert!(message(rig.policy.ready(&other)).contains("header differs"));
+    }
+
+    #[test]
+    fn the_environment_can_be_replaced_between_plays() {
+        let mut rig = quick(Mode::Normal, golden());
+        assert_eq!(rig.policy.environment().unwrap(), Json::Null);
+        rig.policy.set_environment(Json::Int(7));
+        assert_eq!(rig.policy.environment().unwrap(), Json::Int(7));
     }
 
     #[test]
