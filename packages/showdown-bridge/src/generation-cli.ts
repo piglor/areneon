@@ -525,6 +525,9 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
     print: run.ports.print,
     play: async (request) => {
       try {
+        // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
+        const nativeFlags = (["native-wave", "native-routed", "native-probe-ledger"] as const).find((name) => run.values[name] !== undefined);
+        if (request.native_state === undefined && nativeFlags !== undefined) throw new UsageError(`--${nativeFlags} is for native generations: a session request without native_state would ignore it`);
         return await playOneGeneration(run, request);
       } catch (error) {
         console.error(`play-generation: ${(error as Error).message}`);

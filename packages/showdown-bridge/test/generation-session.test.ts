@@ -2,6 +2,7 @@
 // checkpoints, is the generation a fresh process plays for the same checkpoints and plan, byte for byte; the team pool is read once;
 // a refused request, a failed generation, an `end` and the flags that do not fit a session end it as documented. The stand-in policy
 // worker states the checkpoints it is started with.
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -234,6 +235,33 @@ describe("play-generation --session", () => {
     expect(readFileSync(join(root, "g4", SERVED_WEIGHTS_FILE), "utf8")).toContain("served-weights/1");
   }, 120_000);
 
+  it("refuses a request without native_state while the run's native flags are set, instead of ignoring them", async () => {
+    const error = quiet();
+    try {
+      for (const flag of [["--native-wave"], ["--native-routed", "2", "--native-wave"]]) {
+        const printed: string[] = [];
+        const root = mkdtempSync(join(dir, "refused-"));
+        expect(await runGenerationCli([...common(), "--session", ...flag], (line) => printed.push(line), pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, undefined, lines(request(1, A, B, join(root, "g"))))).toBe(2);
+        expect(printed.at(-1)).toBe('{"code":2,"generation":1,"kind":"generation_end"}');
+        expect(readdirSync(root)).toEqual([]);
+      }
+      expect(error.mock.calls.flat().join(" ")).toMatch(/would ignore it/);
+    } finally {
+      error.mockRestore();
+    }
+  }, 120_000);
+
+  it("exits when its caller sends end, also while a generation plays (the script ends the process)", async () => {
+    const root = mkdtempSync(join(dir, "script-"));
+    const child = spawn(process.execPath, [SHARD, ...common(), "--session"], { stdio: ["pipe", "pipe", "inherit"] });
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    child.stdin.write(`${request(1, A, B, join(root, "g"))}\n{"kind":"end"}\n`);
+    expect(await exited).toBe(0);
+    expect(stdout.trim().split("\n").at(-1)).toBe('{"code":1,"generation":1,"kind":"generation_end"}');
+  }, 120_000);
+
   it("refuses --service-lifetime run, and the flags that do not fit a session", async () => {
     await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
     await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toThrow(/run-lifetime host factory/);
@@ -253,16 +281,16 @@ describe("play-generation --session", () => {
 });
 
 describe("served-weights.json", () => {
-  it("names the pair a generation was played with and the digests of their bytes, canonically and the same every time", () => {
+  it("names the pair a generation was played with, canonically and the same every time", () => {
     const record = servedWeights(dir, A, B);
-    expect(record).toEqual({ format: "served-weights/1", preview: { id: A, weights_digest: A }, battle: { id: B, weights_digest: B } });
+    expect(record).toEqual({ format: "served-weights/1", preview: { id: A }, battle: { id: B } });
     expect(servedWeights(dir, A, B)).toEqual(record);
   });
 
   it("is written into every generation, as one canonical line", async () => {
     const root = mkdtempSync(join(dir, "weights-"));
     expect(await runGenerationCli([...common(), "--session"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, undefined, lines(request(1, A, B, join(root, "g"))))).toBe(0);
-    expect(readFileSync(join(root, "g", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}","weights_digest":"${B}"},"format":"served-weights/1","preview":{"id":"${A}","weights_digest":"${A}"}}\n`);
+    expect(readFileSync(join(root, "g", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}"},"format":"served-weights/1","preview":{"id":"${A}"}}\n`);
   }, 120_000);
 
   it("refuses a checkpoint it cannot read, an id that is not 64 hex digits, and bytes that hash to another id", () => {

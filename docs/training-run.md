@@ -1286,10 +1286,20 @@ process for the same checkpoints and plan. `--service-lifetime play` (the defaul
 service for each generation; `run` is refused until a run-lifetime host factory exists.
 
 Every generation directory (a session's and the one-shot command's, Showdown and native) holds
-`served-weights.json`: `{"battle":{"id":ID,"weights_digest":SHA256},"format":"served-weights/1","preview":{...}}`,
-the checkpoints the generation was played with and the SHA-256 of their bytes read from
-`RUN/checkpoints/`. It is one more file in the generation's `manifest.json` file list; no hashed identity
-covers it.
+`served-weights.json`: `{"battle":{"id":ID},"format":"served-weights/1","preview":{"id":ID}}`, the
+checkpoints the generation was played with. A checkpoint id is the SHA-256 of its file, and the command
+reads each file from `RUN/checkpoints/<id>.safetensors` and refuses (the generation fails before any game)
+a missing file or bytes that hash to another id, so the id proves the bytes. A role may also carry
+`served_weights_digest`, the digest of the parameters a long-lived inference service served; it is absent
+when the service is started for each generation (`--service-lifetime play`, the only one there is), and a
+record without it keeps its bytes. The file is in the generation's file list and therefore in its
+`manifest.json` hash.
+
+A session's native flags (`--native-wave`, `--native-routed`, `--native-probe-ledger`) apply to native
+requests only: a request without `native_state` is refused (exit 2) while any of them is set. After sending
+`{"kind":"end"}`, wait for the process to exit, not for `generation_end`, before touching a generation's
+`out` directory: a generation that was still playing is abandoned and the process ends it.
+
 
 ## 10. The C1/C6 sources registry (provenance)
 
