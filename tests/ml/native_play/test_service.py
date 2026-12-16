@@ -915,7 +915,12 @@ def served_pair(run_dir: Path, ids: tuple[str, str]) -> dict[str, PolicyNetwork]
 
 
 def every_bucket(service: InferenceService) -> dict[tuple[str, int], tuple[torch.Tensor, ...]]:
-    """The answers of one forward per (role, bucket) that the committed queries reach."""
+    """The answers of one forward per (role, bucket) that the committed queries reach.
+
+    Every bucket of a role replays graphs over the same parameter storage, so a copy that is
+    right for the buckets the committed queries reach is right for the role's other buckets too;
+    equal answers there prove the copy, and the unchanged data pointers prove it was in place.
+    """
     buckets = make_buckets(WIDTHS, ROWS)
     by: dict[tuple[str, int], list[EncodedQuery]] = {}
     for q in pool():
@@ -988,38 +993,15 @@ def test_a_reload_by_a_wrong_or_missing_id_refuses_before_changing_anything(
         service.stop()
 
 
-def test_a_reload_by_id_that_does_not_reproduce_the_checkpoint_digest_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ids = store_pair(tmp_path, other_networks())
-    service = make_service()
-    try:
-        calls = itertools.count()
-        monkeypatch.setattr(startup_cache, "weights_digest", lambda net: f"{next(calls):064x}")
-        with pytest.raises(ServiceError, match="digest"):
-            service.reload_ids(tmp_path, *ids)
-    finally:
-        service.stop()
-
-
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
 def test_reload_by_id_on_the_captured_graphs_equals_a_fresh_capture_bit_for_bit(
     tmp_path: Path,
 ) -> None:
-    device = torch.device("cuda")
-    torch.cuda.synchronize()
-    torch.cuda.reset_peak_memory_stats(device)
-    base = torch.cuda.memory_allocated(device)
-    reload_round_trip(device, tmp_path)
-    mib = 1024 * 1024
-    print(  # a measurement for the operator, not a gate
-        f"cuda reload: allocated before {base / mib:.1f} MiB, "
-        f"peak with three resident services {torch.cuda.max_memory_allocated(device) / mib:.1f} MiB"
-    )
+    reload_round_trip(torch.device("cuda"), tmp_path)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
-def test_the_peak_memory_of_one_resident_service_is_reported(tmp_path: Path) -> None:
+def test_measure_the_peak_gpu_memory_of_one_resident_service(tmp_path: Path) -> None:
     device = torch.device("cuda")
     ids = store_pair(tmp_path, other_networks())
     torch.cuda.synchronize()
@@ -1034,6 +1016,7 @@ def test_the_peak_memory_of_one_resident_service_is_reported(tmp_path: Path) -> 
         torch.cuda.reset_peak_memory_stats(device)
         service.reload_ids(tmp_path, *ids)
         reloaded = torch.cuda.max_memory_allocated(device)
+        assert resident > base  # the service really is resident on the GPU
         mib = 1024 * 1024
         print(  # a measurement for the operator, not a gate
             f"cuda service: resident {(resident - base) / mib:.1f} MiB, "
@@ -1042,6 +1025,122 @@ def test_the_peak_memory_of_one_resident_service_is_reported(tmp_path: Path) -> 
         )
     finally:
         service.stop()
+
+
+# -- a reload is all or nothing --------------------------------------------------------------------
+
+
+def failing_once(net: Any, times: int) -> None:
+    """Make ``net.load_state_dict`` raise for its next ``times`` calls, then work again."""
+    real = net.load_state_dict
+    left = [times]
+
+    def load(*args: Any, **kwargs: Any) -> Any:
+        if left[0] > 0:
+            left[0] -= 1
+            raise RuntimeError("copy failed")
+        return real(*args, **kwargs)
+
+    net.load_state_dict = load
+
+
+def test_a_copy_that_fails_midway_rolls_the_service_back(tmp_path: Path) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before = every_bucket(service)
+        old = {r: weights_digest(service.inference._networks[r]) for r in rl_roles()}
+        pointers = pointers_of(service)
+        failing_once(service.inference._networks["battle"], 1)  # preview is copied, battle raises
+        with pytest.raises(RuntimeError, match="copy failed"):
+            service.reload_ids(tmp_path, *ids)
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == old
+        assert same_answers(every_bucket(service), before)
+        assert pointers_of(service) == pointers
+        service.reload_ids(tmp_path, *ids)  # and the service still reloads afterwards
+    finally:
+        service.stop()
+
+
+def test_a_digest_mismatch_rolls_the_service_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before = every_bucket(service)
+        old = {r: weights_digest(service.inference._networks[r]) for r in rl_roles()}
+        real = startup_cache.weights_digest
+        calls = itertools.count()
+        # calls: expected (2), previous (2), served after the copy (2): lie on the first served
+        monkeypatch.setattr(
+            startup_cache,
+            "weights_digest",
+            lambda net: "0" * 64 if next(calls) == 4 else real(net),
+        )
+        with pytest.raises(ServiceError, match="digest"):
+            service.reload_ids(tmp_path, *ids)
+        monkeypatch.undo()
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == old
+        assert same_answers(every_bucket(service), before)
+    finally:
+        service.stop()
+
+
+def test_a_service_whose_rollback_fails_refuses_to_serve_or_reload(tmp_path: Path) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    service = make_service()
+    try:
+        failing_once(service.inference._networks["battle"], 2)  # the copy and the restore fail
+        with pytest.raises(RuntimeError, match="copy failed"):
+            service.reload_ids(tmp_path, *ids)
+        with pytest.raises(ServiceError, match="failed"):
+            service.serve_step(timeout=0)
+        with pytest.raises(ServiceError, match="failed"):
+            service.run(until_idle=0)
+        with pytest.raises(ServiceError, match="failed"):
+            service.reload(other_networks())
+        with pytest.raises(ServiceError, match="failed"):
+            service.reload_ids(tmp_path, *ids)
+    finally:
+        service.stop()
+
+
+def test_a_restore_that_does_not_reproduce_the_old_digests_marks_the_service_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    service = make_service()
+    try:
+        failing_once(service.inference._networks["battle"], 1)
+        real = startup_cache.weights_digest
+        calls = itertools.count()
+        # calls: expected (2), previous (2), then the restore's check (2): lie on the first
+        monkeypatch.setattr(
+            startup_cache,
+            "weights_digest",
+            lambda net: "0" * 64 if next(calls) == 4 else real(net),
+        )
+        with pytest.raises(ServiceError, match="restored"):
+            service.reload_ids(tmp_path, *ids)
+        with pytest.raises(ServiceError, match="failed"):
+            service.serve_step(timeout=0)
+    finally:
+        service.stop()
+
+
+def test_a_reload_of_networks_built_from_other_game_tables_is_refused(service: Any) -> None:
+    fresh = other_networks()
+    before = every_bucket(service)
+    net = fresh["battle"]
+    table = next(n for n, _ in net.named_buffers() if n not in net.state_dict())
+    # a different table of the same shape (never in place: the tables may be shared objects)
+    net.register_buffer(table, dict(net.named_buffers())[table] + 1, persistent=False)
+    with pytest.raises(ServiceError, match="game"):
+        service.reload(fresh)
+    assert same_answers(every_bucket(service), before)
 
 
 def test_the_wake_is_drained_even_when_the_first_gather_is_not_empty(service: Any) -> None:
