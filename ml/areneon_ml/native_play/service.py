@@ -43,6 +43,7 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
+from areneon_ml.native_play import setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
 from areneon_ml.native_play.host import NO_REPORT, NativeDriver
@@ -290,11 +291,35 @@ class InferenceService:
                 if source.device.type not in ("cpu", target.device.type):
                     raise ServiceError("a reload tensor is not on the CPU or the served device")
             staged.append((served, want))
-        for served, want in staged:
-            before = {n: t.data_ptr() for n, t in served.state_dict().items()}
-            served.load_state_dict(want)  # in place: copy_ into each tensor
-            if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
-                raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
+        stream = self.inference.stream
+        if stream is not None:  # pragma: no cover (CUDA)
+            # the copy runs on the stream the graphs replay on, after the source's own work, and
+            # is finished before this returns: no replay can read half-copied weights
+            stream.wait_stream(torch.cuda.current_stream(stream.device))
+        with torch.cuda.stream(stream) if stream is not None else contextlib.nullcontext():
+            for served, want in staged:
+                before = {n: t.data_ptr() for n, t in served.state_dict().items()}
+                served.load_state_dict(want)  # in place: copy_ into each tensor
+                if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
+                    raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
+        if stream is not None:  # pragma: no cover (CUDA)
+            stream.synchronize()
+
+    def reload_ids(self, run_dir: Path, preview: str, battle: str) -> dict[str, str]:
+        """Serve the checkpoints ``preview`` and ``battle`` of ``run_dir``; return the digest of
+        the weights now served, per role.
+
+        The pair is loaded through the id-checked checkpoint path first, so a missing, malformed,
+        mismatched or wrong-role id raises before anything is changed. After the copy, the served
+        weights' digest must equal the loaded checkpoint's, else this raises.
+        """
+        fresh = setup.load_pair(run_dir, preview, battle, self.game)
+        expected = {role: cache.weights_digest(net) for role, net in fresh.items()}
+        self.reload(fresh)
+        served = {role: cache.weights_digest(self.inference._networks[role]) for role in fresh}
+        if served != expected:
+            raise ServiceError("the served weights' digest is not the checkpoint's")
+        return served
 
     # -- serving ------------------------------------------------------------------------------
 

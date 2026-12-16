@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -19,16 +20,18 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.checkpoint.files import CheckpointFileError, checkpoint_bytes, write_checkpoint
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
 from areneon_ml.native_play import fingerprint as fp
-from areneon_ml.native_play import rinv, setup, wave_host
+from areneon_ml.native_play import rinv, setup, startup_cache, wave_host
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
 from areneon_ml.native_play.host import RinvFailed
 from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
-from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
+from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS, weights_digest
+from areneon_ml.worker.checkpoints import CheckpointError
 
 from tests.ml.model.support import TINY_MODEL, game
 from tests.ml.native_play.support import networks, pool, tiny_config
@@ -50,6 +53,7 @@ def make_service(
     nets: dict[str, PolicyNetwork] | None = None,
     mix: bool = True,
     stdio_base: int | None = None,
+    device: torch.device = CPU,
 ) -> InferenceService:
     nets = nets if nets is not None else networks()
     return InferenceService(
@@ -58,7 +62,7 @@ def make_service(
         game(),
         run_id=uuid.uuid4().hex,
         workers=workers,
-        device=CPU,
+        device=device,
         rows=ROWS,
         widths=WIDTHS,
         timeout=5,
@@ -891,6 +895,153 @@ def test_reload_is_refused_while_a_half_wave_is_pending(service: Any) -> None:
     service.serve_step(timeout=1)
     worker.wait(section)
     service.reload(other_networks())  # fine once everything is answered
+
+
+# -- reload by checkpoint id ----------------------------------------------------------------------
+
+
+def store_pair(run_dir: Path, nets: dict[str, PolicyNetwork]) -> tuple[str, str]:
+    """Write a pair of checkpoints into ``run_dir`` and return their (preview, battle) ids."""
+    ids = [write_checkpoint(run_dir, checkpoint_bytes(nets[r], game())) for r in rl_roles()]
+    return ids[0], ids[1]
+
+
+def rl_roles() -> tuple[str, str]:
+    return ("preview", "battle")
+
+
+def served_pair(run_dir: Path, ids: tuple[str, str]) -> dict[str, PolicyNetwork]:
+    return setup.load_pair(run_dir, ids[0], ids[1], game())
+
+
+def every_bucket(service: InferenceService) -> dict[tuple[str, int], tuple[torch.Tensor, ...]]:
+    """The answers of one forward per (role, bucket) that the committed queries reach."""
+    buckets = make_buckets(WIDTHS, ROWS)
+    by: dict[tuple[str, int], list[EncodedQuery]] = {}
+    for q in pool():
+        if q.pending.shape[0] <= WIDTHS[-1]:
+            by.setdefault((q.kind, bucket_index(int(q.pending.shape[0]), buckets)), []).append(q)
+    assert {role for role, _ in by} == set(rl_roles())
+    return {key: service.inference.forward_rows(*key, qs[:3]) for key, qs in sorted(by.items())}
+
+
+def same_answers(
+    got: dict[tuple[str, int], tuple[torch.Tensor, ...]],
+    want: dict[tuple[str, int], tuple[torch.Tensor, ...]],
+) -> bool:
+    return got.keys() == want.keys() and all(
+        all(torch.equal(a, b) for a, b in zip(got[k], want[k], strict=True)) for k in got
+    )
+
+
+def pointers_of(service: InferenceService) -> dict[str, dict[str, int]]:
+    return {
+        role: {n: t.data_ptr() for n, t in net.state_dict().items()}
+        for role, net in service.inference._networks.items()
+    }
+
+
+def reload_round_trip(device: torch.device, tmp_path: Path) -> None:
+    ids_a = store_pair(tmp_path, other_networks(11))
+    ids_b = store_pair(tmp_path, other_networks())
+    a, b = served_pair(tmp_path, ids_a), served_pair(tmp_path, ids_b)
+    served = make_service(1, served_pair(tmp_path, ids_a), device=device)
+    fresh_a, fresh_b = make_service(1, a, device=device), make_service(1, b, device=device)
+    try:
+        pointers = pointers_of(served)
+        original, want_b = every_bucket(fresh_a), every_bucket(fresh_b)
+        assert same_answers(every_bucket(served), original)
+        assert not same_answers(original, want_b)  # the two pairs really differ
+        digests = served.reload_ids(tmp_path, *ids_b)
+        assert digests == {r: weights_digest(b[r]) for r in rl_roles()}
+        assert same_answers(every_bucket(served), want_b)
+        assert served.reload_ids(tmp_path, *ids_a) == {r: weights_digest(a[r]) for r in rl_roles()}
+        assert same_answers(every_bucket(served), original)
+        assert pointers_of(served) == pointers
+    finally:
+        for s in (served, fresh_a, fresh_b):
+            s.stop()
+
+
+def test_reload_by_id_round_trips_and_equals_a_fresh_service(tmp_path: Path) -> None:
+    reload_round_trip(CPU, tmp_path)
+
+
+def test_a_reload_by_a_wrong_or_missing_id_refuses_before_changing_anything(
+    tmp_path: Path,
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    a = served_pair(tmp_path, store_pair(tmp_path, other_networks(11)))
+    service = make_service(1, a)
+    try:
+        before, digests = every_bucket(service), {r: weights_digest(a[r]) for r in rl_roles()}
+        for bad in (
+            (ids[1], ids[0]),  # the roles swapped
+            ("0" * 64, ids[1]),  # well formed, not stored
+            (ids[0], "not-an-id"),
+        ):
+            with pytest.raises((CheckpointFileError, CheckpointError)):
+                service.reload_ids(tmp_path, *bad)
+        assert {r: weights_digest(service.inference._networks[r]) for r in rl_roles()} == digests
+        assert same_answers(every_bucket(service), before)
+    finally:
+        service.stop()
+
+
+def test_a_reload_by_id_that_does_not_reproduce_the_checkpoint_digest_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = store_pair(tmp_path, other_networks())
+    service = make_service()
+    try:
+        calls = itertools.count()
+        monkeypatch.setattr(startup_cache, "weights_digest", lambda net: f"{next(calls):064x}")
+        with pytest.raises(ServiceError, match="digest"):
+            service.reload_ids(tmp_path, *ids)
+    finally:
+        service.stop()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_reload_by_id_on_the_captured_graphs_equals_a_fresh_capture_bit_for_bit(
+    tmp_path: Path,
+) -> None:
+    device = torch.device("cuda")
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats(device)
+    base = torch.cuda.memory_allocated(device)
+    reload_round_trip(device, tmp_path)
+    mib = 1024 * 1024
+    print(  # a measurement for the operator, not a gate
+        f"cuda reload: allocated before {base / mib:.1f} MiB, "
+        f"peak with three resident services {torch.cuda.max_memory_allocated(device) / mib:.1f} MiB"
+    )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_the_peak_memory_of_one_resident_service_is_reported(tmp_path: Path) -> None:
+    device = torch.device("cuda")
+    ids = store_pair(tmp_path, other_networks())
+    torch.cuda.synchronize()
+    base = torch.cuda.memory_allocated(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    service = make_service(
+        1, served_pair(tmp_path, store_pair(tmp_path, other_networks(11))), device=device
+    )
+    try:
+        built = torch.cuda.max_memory_allocated(device)
+        resident = torch.cuda.memory_allocated(device)
+        torch.cuda.reset_peak_memory_stats(device)
+        service.reload_ids(tmp_path, *ids)
+        reloaded = torch.cuda.max_memory_allocated(device)
+        mib = 1024 * 1024
+        print(  # a measurement for the operator, not a gate
+            f"cuda service: resident {(resident - base) / mib:.1f} MiB, "
+            f"peak while building {(built - base) / mib:.1f} MiB, "
+            f"peak while reloading {(reloaded - base) / mib:.1f} MiB"
+        )
+    finally:
+        service.stop()
 
 
 def test_the_wake_is_drained_even_when_the_first_gather_is_not_empty(service: Any) -> None:
