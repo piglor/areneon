@@ -285,8 +285,10 @@ export class GenerationRun {
   /** Present for a single-lineage run (neither `--calibrate` nor a population config). */
   readonly single: SingleSetup | undefined;
   #closed = false;
-  #pool: Promise<TrainingPool> | undefined;
+  #pool: TrainingPool | undefined;
   #early: NativeEarlyStart | undefined;
+  #earlyStarted = false;
+  #setupHandedOut = false;
 
   constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; single: SingleSetup | undefined }) {
     this.values = parts.values;
@@ -316,17 +318,37 @@ export class GenerationRun {
     if (this.#closed) throw new RunClosedError("this generation run is closed");
   }
 
-  /** The team pool, loaded on the first call and shared by every later one (their `options` are then not used). */
+  /**
+   * The team pool of this call's generation. The pool itself is loaded once per run (a failed load is not remembered, so a retry loads again);
+   * `options` act on every call: a further game process reads its starter's file, and a starter writes the pool file for the game processes of
+   * this generation and tells each of them its digest.
+   */
   loadPool(options: Parameters<typeof obtainPool>[2]): Promise<TrainingPool> {
     this.assertOpen();
-    this.#pool ??= obtainPool(this.config, () => this.ports.poolSource(this.engine, this.config), options).then((found) => found.pool);
-    return this.#pool;
+    return obtainPool(this.config, () => (this.#pool ??= this.ports.poolSource(this.engine, this.config)), options).then((found) => found.pool);
   }
 
-  /** Start the native runner's own start-up (once per run); what it started is handed to the runner and ended with `endEarly`. */
+  /**
+   * The feature and sheet setups for one generation. The first generation gets the ones the run opened with; each later one gets its own,
+   * built again, so no generation shares a port's state with another. A generation must not change `single` or `ports`.
+   */
+  setupForGeneration(): { features: ReturnType<typeof featureSetup>; sheet: ReturnType<typeof sheetSetup> } {
+    this.assertOpen();
+    const single = this.single as SingleSetup;
+    if (!this.#setupHandedOut) {
+      this.#setupHandedOut = true;
+      return { features: single.features, sheet: single.sheet };
+    }
+    return { features: featureSetup(this.engine, this.config, this.ports.beliefWorlds, this.ports.beliefFeatures), sheet: sheetSetup(this.engine, this.config, this.ports.beliefFeatures) };
+  }
+
+  /** Start the native runner's own start-up (once until it is ended, also when it started nothing); what it started is handed to the runner and ended with `endEarly`. */
   startEarly(start: () => NativeEarlyStart | undefined): NativeEarlyStart | undefined {
     this.assertOpen();
-    this.#early ??= start();
+    if (!this.#earlyStarted) {
+      this.#earlyStarted = true;
+      this.#early = start();
+    }
     return this.#early;
   }
 
@@ -334,6 +356,7 @@ export class GenerationRun {
   async endEarly(): Promise<void> {
     const early = this.#early;
     this.#early = undefined;
+    this.#earlyStarted = false;
     await early?.cancel();
   }
 
@@ -546,7 +569,18 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const { generation, preview, battle } = request;
   const { print, nativeRunner, beliefWorlds, shardScript } = run.ports;
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
-  const { inferenceFlags, workerCount, processes, own, features, sheet, nativeWave, nativeProbe } = single;
+  const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe } = single;
+  let setup: ReturnType<GenerationRun["setupForGeneration"]>;
+  try {
+    setup = run.setupForGeneration();
+  } catch (error) {
+    if (!(error instanceof GenerationError)) throw error;
+    console.error(`play-generation: ${error.message}`);
+    return 1;
+  }
+  const { features, sheet } = setup;
+  // What a further game process is started with: the run's flags, but this generation's own values.
+  const flagValues = { ...values, generation: String(generation), preview, battle, "policy-id": request.policy_id, "native-state": request.native_state, "native-summary": request.native_summary, "routed-policy-id": request.routed_policy_id };
   const need = (name: FlagName): string => run.need(name);
   // Batched self-play inference (ADR-028 section 2 F2): the training clients below alone ask for it; absent is today's batch 1.
   // A GPU setting (ADR-030 step 4) also picks the play workers' Python and flags; the batch-1 control stays on --worker-python.
@@ -622,7 +656,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     if (scratch !== undefined) {
       for (let index = 1; index < processes; index++) {
         const out = join(scratch, String(index));
-        const rest = forwardedFlags(values);
+        const rest = forwardedFlags(flagValues);
         children.push(startShard(shardScript as string, [...rest, "--out", out, "--shard", `${index}/${processes}`, "--episodes-dir", episodesDir, ...optionalFlag("--pool-file", poolFile), ...optionalFlag("--features-dir", featuresDir), ...optionalFlag("--labels-dir", labelsDir), ...optionalFlag("--profile-dir", profileDir)], out, index));
       }
     }
