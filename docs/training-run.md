@@ -123,7 +123,7 @@ and lists the SHA-256 of each metrics file among its inputs.
 
 ### Sizing a run to a machine
 
-Nine operational flags of the driver change how much memory and how many cores a generation
+Ten operational flags of the driver change how much memory and how many cores a generation
 uses and, but for `--learner-micro-batch` (below the table), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
 learner-state hashes are the same for any value (each flag has a test; the play flags were compared on a full-size generation with `diff -r`,
 the load flags by a digest over every tensor). None is in the run config.
@@ -136,6 +136,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--no-memory-guard` | skip the memory guard below (for experts) | guard on |
 | `--node-heap-mb M` | `--max-old-space-size` of each Node game process | Node's own |
 | `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process group and the generation fails, nothing committed | 180 |
+| `--per-generation-process` | start one play process per generation instead of one play session for the run (see "One play session for the run"); the files are the same bytes | one session |
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase (and that encode the teacher draw of `ppo.imitation` in the train phase); `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
@@ -1300,6 +1301,29 @@ requests only: a request without `native_state` is refused (exit 2) while any of
 `{"kind":"end"}`, wait for the process to exit, not for `generation_end`, before touching a generation's
 `out` directory: a generation that was still playing is abandoned and the process ends it.
 
+
+### One play session for the run (`loop run`, the default)
+
+`python -m areneon_ml.loop run` starts one `play-generation.ts --session` process when it plays its first
+generation and sends it each generation as one request line; it ends the session (`{"kind":"end"}`, then
+waits for the process) when the run ends, on an error and on SIGTERM or Ctrl-C (a session killed with the
+driver's process group goes with it; a session whose driver is gone alone ends when its input closes). The
+pool, the engine and the config are read once for the run, and every file of every generation is the same
+bytes as with one process per generation (`training-loop.python.test.ts` compares them). The session's flags
+are the run's (`--policy-workers`, `--game-processes`, `--batch-seam`, `--profile`, the native wave flags, ...);
+a native run's wave flags cannot change inside one run. `--per-generation-process` turns it off and starts one
+process per generation, for comparison; a GPU-inference run (`generation.inference.device`) and a population
+run always start one process per generation.
+
+A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
+process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
+all kill the process and everything below it, and the driver stops with the `PlayError` (it carries the end of
+the process's stderr). That generation is void: its `.g000NNN.partial` directory is discarded the next time a
+driver starts, and nothing of it is committed. Start the driver again to resume: it plays from the last
+committed generation with a new session. Nothing is carried over from the dead session; every in-process
+cache and every inference service starts from nothing, so the first checkpoint reload served by a resumed
+run takes the full row-invariance gate (`reload_gate` runs the full R-inv on the first reload after a start,
+whatever the dead service had gated).
 
 ## 10. The C1/C6 sources registry (provenance)
 

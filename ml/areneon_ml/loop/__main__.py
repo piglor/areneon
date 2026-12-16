@@ -304,6 +304,13 @@ def _add_run(commands: Any) -> None:
         "process writes its batch-size counts to its stderr)",
     )
     run.add_argument(
+        "--per-generation-process",
+        action="store_true",
+        help="start one play process for each generation instead of keeping one play session "
+        "for the run (the comparison path; operational: the generation's files are the same "
+        "bytes either way; a population run and a GPU-inference run always do)",
+    )
+    run.add_argument(
         "--inference-worker-python",
         help="for a run whose config says generation.inference.device: the Python of the unshipped "
         "ml/gpu-env environment (CUDA torch) its play workers start from (ADR-030 step 4; the "
@@ -939,6 +946,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         memory_guard=not args.no_memory_guard,
         profile=args.profile,
         batch_seam=args.batch_seam,
+        session=not args.per_generation_process,
         gpu_inference=config.generation.inference_device is not None,
         inference_worker_python=args.inference_worker_python,
         inference_cpu=args.inference_cpu,

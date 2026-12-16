@@ -1400,6 +1400,32 @@ def test_the_gate_needs_a_started_service_and_an_ungated_reload(
         gated.service.reload_gate(2)  # the reload was gated already
 
 
+def test_a_restarted_service_takes_the_full_gate_on_its_first_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a driver resume the session is a new process with a new service: nothing of the dead
+    one (its gated reloads, its chain, the checkpoint pairs it checked) is read, so the first
+    reload runs the full R-inv and the full cross-worker check, as the first reload of a run."""
+    cache_dir = tmp_path / "cache"
+    dead = Gated(tmp_path / "dead", monkeypatch, cache_dir)
+    try:
+        assert dead.reload(1, 1)["gate"] == "full"
+        assert dead.reload(2, 2)["gate"] == "probe"  # the long-lived service skips the full gate
+        assert dead.reload(3, 3)["gate"] == "probe"
+    finally:
+        dead.service.stop()
+    resumed = Gated(tmp_path / "resumed", monkeypatch, cache_dir)  # same checkpoints, same cache
+    try:
+        first = resumed.reload(3, 3)
+        assert first["gate"] == "full"
+        assert first["r_inv"]["queries"] > 0
+        assert resumed.rinv_runs  # the full R-inv ran again, not the dead service's cached verdict
+        assert resumed.cross_runs  # and so did the cross-worker check, for a pair seen before
+        assert resumed.reload(4, 4)["gate"] == "probe"
+    finally:
+        resumed.service.stop()
+
+
 def test_the_gate_events_go_to_the_cache_directory_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
