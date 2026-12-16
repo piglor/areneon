@@ -61,8 +61,11 @@ export const ALLOWED_USERS = new Set([
   // The M-C arm (MC-10, #1539): names the wave host process (`areneon_ml.native_play`) to account its CPU, and the launcher that runs the play script's wave path; neither imports the backend.
   "packages/team-dataset/src/throughput/mc-arm.ts",
   "packages/team-dataset/src/throughput/wave-launcher.ts",
-  // The inference benchmark (#1539): times the native inference path (`areneon_ml.native_play` buckets and softmax) on a synthetic batch; a throughput tool, no evaluation and no model-input path.
+  // The inference benchmark times the native inference path (`areneon_ml.native_play` buckets and softmax) on a synthetic batch; a throughput tool, no evaluation and no model-input path.
   "scripts/inference_benchmark.py",
+  // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
+  "packages/team-dataset/src/throughput/guard.ts",
+  "packages/team-dataset/src/throughput/mc-window.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",

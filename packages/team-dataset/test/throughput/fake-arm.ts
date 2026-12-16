@@ -24,6 +24,12 @@ const { values } = parseArgs({
     stages: { type: "string", default: "burn=0" },
     "thread-burn-ms": { type: "string", default: "0" },
     "echo-env": { type: "string" },
+    // the inference service and the Rust workers of a wave arm with workers: a child named like the service, and N children whose program is named areneon-wave-worker, each burning CPU
+    "service-burn-ms": { type: "string", default: "-1" },
+    workers: { type: "string", default: "0" },
+    // the worker count the launcher reports (a real launcher repeats the harness's native_workers)
+    "workers-arg": { type: "string" },
+    "worker-burn-ms": { type: "string", default: "0" },
   },
 });
 
@@ -43,6 +49,9 @@ if (values.leaf === true) {
 
 const self = process.argv[1] as string;
 const children = Array.from({ length: Number(values.children) }, () => new Promise<void>((resolve) => spawn(process.execPath, [self, "--leaf", "--burn-ms", String(burnMs)], { stdio: "ignore" }).on("exit", () => resolve())));
+const serviceBurn = Number(values["service-burn-ms"]);
+const service = serviceBurn < 0 ? [] : [new Promise<void>((resolve) => spawn(process.execPath, ["-e", `const end = ${serviceBurn * 1000}; while (process.cpuUsage().user + process.cpuUsage().system < end) {}`, "areneon_ml.native_play.service"], { stdio: "ignore" }).on("exit", () => resolve()))];
+const workers = Array.from({ length: Number(values.workers) }, () => new Promise<void>((resolve) => spawn(process.execPath, [self, "--leaf", "--burn-ms", values["worker-burn-ms"] as string], { stdio: "ignore", argv0: "areneon-wave-worker" }).on("exit", () => resolve())));
 if (values.survivor === true) {
   const stray = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" }); // outlives the arm, in its process group
   stray.unref();
@@ -52,7 +61,7 @@ if (values.survivor === true) {
 const threadBurnMs = Number(values["thread-burn-ms"]);
 const thread = threadBurnMs === 0 ? Promise.resolve() : new Promise<void>((resolve) => new Worker(`const end = ${threadBurnMs * 1000}; while (process.threadCpuUsage().user + process.threadCpuUsage().system < end) {}`, { eval: true }).on("exit", () => resolve()));
 burn(burnMs);
-await Promise.all([...children, thread]);
+await Promise.all([...children, ...service, ...workers, thread]);
 if (values["echo-env"] !== undefined) writeFileSync(values["echo-env"], JSON.stringify({ rayon: process.env.RAYON_NUM_THREADS, native: process.env.ARENEON_NATIVE_THREADS }));
 await sleep(Number(values["hold-ms"]));
 if (values.report !== undefined) {
@@ -61,7 +70,7 @@ if (values.report !== undefined) {
     values.report,
     JSON.stringify({
       schema_version: 1,
-      arm: { id: "fake", label: "Fake arm", parameters: [{ name: "children", value: Number(values.children) }] },
+      arm: { id: "fake", label: "Fake arm", parameters: [{ name: "children", value: Number(values.children) }, ...(values["workers-arg"] === undefined ? [] : [{ name: "native_workers", value: Number(values["workers-arg"]) }])] },
       plan: { pool_id: "fake-pool", pool_hash: hash("1"), plan_hash: null, config_hash: null },
       counts: { games: Number(values.games), games_forfeited: 0, games_on_showdown: 0, decisions: Number(values.decisions), scripted_decisions: 0 },
       phases: [{ name: "play", kind: "play", wall_ms: Number(values["hold-ms"]), cpu_ms: null }],

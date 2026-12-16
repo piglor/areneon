@@ -75,6 +75,8 @@ export const BUSY_PATTERNS: readonly string[] = [
   "areneon_ml.worker",
   "areneon_ml.learner",
   "areneon_ml.progress",
+  "areneon_ml.native_play",
+  "areneon-wave-worker",
   "play-generation.ts",
   "feature-bench",
   "scripted-h2h",

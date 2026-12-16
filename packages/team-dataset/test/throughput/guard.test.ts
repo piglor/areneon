@@ -135,6 +135,8 @@ describe("isBusyCommand", () => {
       ["node", "packages/team-dataset/scripts/scripted-h2h.ts"],
       ["node", "node_modules/vitest/vitest.mjs", "run"],
       ["/usr/bin/python3", "-m", "pytest"],
+      ["python", "-m", "areneon_ml.native_play.service", "--worker-bin", "/x/areneon-wave-worker"],
+      ["/x/.tmp/loop-py/bin/areneon-wave-worker", "--index", "0"],
     ]) expect(isBusyCommand(cmd, BUSY_PATTERNS), cmd.join(" ")).toBe(true);
     expect(isBusyCommand(["bash", "queue-lr1.sh"], BUSY_PATTERNS)).toBe(false);
     expect(isBusyCommand(["bash", "queue-lr1.sh"], [...BUSY_PATTERNS, "queue-lr1.sh"])).toBe(true);

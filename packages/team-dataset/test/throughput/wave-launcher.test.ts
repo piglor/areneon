@@ -174,6 +174,59 @@ describe("runWaveLauncher: the report", () => {
   });
 });
 
+describe("runWaveLauncher: the Rust workers", () => {
+  const SERVICE = JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--worker-bin", "/w/areneon-wave-worker"]);
+  const withoutHost = (dir: string, extra: string[]): string[] => {
+    const flags = argv(dir, extra);
+    flags.splice(flags.indexOf("--wave-host-command"), 2);
+    return flags;
+  };
+  const seen = (dir: string): { argv: string[]; host_env?: string; service_env?: string } => JSON.parse(readFileSync(join(dir, "work", "play", "flags.json"), "utf8"));
+
+  it("gives the play --native-workers and the service command, not the host command, and records native_workers beside the thread count", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(withoutHost(dir, ["--native-workers", "12"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: SERVICE, ARENEON_WAVE_HOST_COMMAND: HOST } });
+    const flags = seen(dir);
+    expect(flags.argv[flags.argv.indexOf("--native-workers") + 1]).toBe("12");
+    expect(flags.service_env).toBe(SERVICE);
+    expect(flags.host_env).toBe(HOST);
+    const report = readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")));
+    expect(report.arm.parameters.filter((p) => p.name.startsWith("native_"))).toEqual([{ name: "native_threads", value: 3 }, { name: "native_workers", value: 12 }]);
+  });
+
+  it("gives the play no --native-workers and no worker parameter when the in-process host plays", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(argv(dir), io());
+    expect(seen(dir).argv).not.toContain("--native-workers");
+    expect(seen(dir).service_env).toBeUndefined();
+    expect(readArmReport(JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))).arm.parameters.map((p) => p.name)).not.toContain("native_workers");
+  });
+
+  it("refuses workers without a usable service command, a bad worker count and a command that is not the service", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    const env = { ARENEON_WAVE_SERVICE_COMMAND: SERVICE };
+    await expect(runWaveLauncher(withoutHost(dir, ["--native-workers", "2"]), io())).rejects.toThrow("ARENEON_WAVE_SERVICE_COMMAND");
+    await expect(runWaveLauncher(withoutHost(dir, ["--native-workers", "2"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: "not json" } })).rejects.toThrow("JSON list");
+    await expect(runWaveLauncher(withoutHost(dir, ["--native-workers", "2"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: "[]" } })).rejects.toBeInstanceOf(UsageError);
+    await expect(runWaveLauncher(withoutHost(dir, ["--native-workers", "2"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: '["py","-m","other"]' } })).rejects.toThrow("does not run");
+    for (const bad of ["0", "1000", "x"]) await expect(runWaveLauncher(withoutHost(dir, ["--native-workers", bad]), { ...io(), env })).rejects.toBeInstanceOf(UsageError);
+    expect(existsSync(join(dir, "report.json"))).toBe(false);
+  });
+
+  it("passes the harness's check: the worker count is a parameter the window's arm and the launcher agree on", async () => {
+    const dir = tempDir();
+    withConfig(dir);
+    await runWaveLauncher(withoutHost(dir, ["--native-workers", "4"]), { ...io(), env: { ARENEON_WAVE_SERVICE_COMMAND: SERVICE } });
+    const reportPath = join(dir, "report.json");
+    const agree = await mcArm({ command: "x", args: ["{workers}"], cwd: dir, threads: 3, workers: 4, reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 });
+    expect(agree.arm.parameters.filter((p) => p.name === "native_workers")).toEqual([{ name: "native_workers", value: 4 }]);
+    await expect(Promise.resolve().then(() => mcArm({ command: "x", args: ["{workers}"], cwd: dir, threads: 3, workers: 5, reportPath, poolId: "p", poolHash: null, gpu: false }).collect({ runDir: dir, stdoutPath: "", stderrPath: "", exitCode: 0, wallMs: 1 }))).rejects.toThrow("void");
+  });
+});
+
 describe("runWaveLauncher: the cases that void the run", () => {
 
   it("is void with a typed error when the play left no summary, no wave block or no stages, or did not commit its first attempt", async () => {

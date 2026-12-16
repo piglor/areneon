@@ -1,5 +1,5 @@
 // `mc-window.ts`: the collector over a fake /proc, a scripted git and guard, and real files; and the verdict over a records directory.
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -73,6 +73,62 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
 const args = (f: ReturnType<typeof files>, extra: string[] = []): string[] => [
   "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", ...extra,
 ];
+
+/** A plan with workers, and the install the worker facts are read from: `<dir>/bin/areneon-wave-worker` and `<dir>/build.json` beside the extension directory `<dir>/ext`. */
+function withWorkers(f: ReturnType<typeof files>, over: { build?: object | null; chmod?: number | null; workers?: number } = {}): { plan: string; worker: string; env: Record<string, string> } {
+  const worker = join(f.dir, "bin", "areneon-wave-worker");
+  mkdirSync(join(f.dir, "bin"), { recursive: true });
+  writeFileSync(worker, "#!/bin/sh\n");
+  if (over.chmod !== null) chmodSync(worker, over.chmod ?? 0o755);
+  if (over.build !== null) writeFileSync(join(f.dir, "build.json"), JSON.stringify(over.build ?? { fork_commit: probeHeader.backend.backend_commit, worker: "bin/areneon-wave-worker" }));
+  const planPath = join(f.dir, "plan.json");
+  writeFileSync(planPath, JSON.stringify({ ...JSON.parse(readFileSync(join(repo, "config/throughput/mc-window.json"), "utf8")) as object, native_workers: over.workers ?? 6 }));
+  return { plan: planPath, worker, env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", join(f.dir, "bin", "areneon-wave-worker"), "--run-dir", "r"]) } };
+}
+const failedOf = (fake: { lines: string[] }): string[] => (JSON.parse(fake.lines.at(-1) as string) as { failed: string[] }).failed;
+
+describe("mc-window preconditions with native workers", () => {
+  it("passes with the worker of the artifact beside the extension and the service command naming it, and the journal line carries the plan hash of the plan with workers", () => {
+    const f = files();
+    const w = withWorkers(f);
+    const fake = io(fakeProc([]), {}, w.env);
+    expect(runMcWindowCli(args(f, ["--plan", w.plan]), fake)).toBe(0);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
+    expect(fake.lines.some((l) => l.includes("wave workers: areneon-wave-worker is of the native module's artifact"))).toBe(true);
+    const plain = io(fakeProc([]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" });
+    runMcWindowCli(args(f), plain);
+    expect((JSON.parse(fake.lines.at(-1) as string) as { plan_hash: string }).plan_hash).not.toBe((JSON.parse(plain.lines.at(-1) as string) as { plan_hash: string }).plan_hash);
+  });
+  it("refuses a worker that is not executable, has no build record, is of another commit, and a service command that is unset, not a list or names another worker", () => {
+    const f = files();
+    expect(failedOf((() => { const w = withWorkers(f, { chmod: 0o644 }); const fake = io(fakeProc([]), {}, w.env); runMcWindowCli(args(f, ["--plan", w.plan]), fake); return fake; })())).toEqual(["wave workers"]);
+    const none = withWorkers(f, { build: null });
+    rmSync(join(f.dir, "build.json"), { force: true });
+    const a = io(fakeProc([]), {}, none.env);
+    runMcWindowCli(args(f, ["--plan", none.plan]), a);
+    expect(failedOf(a)).toEqual(["wave workers"]);
+    const other = withWorkers(f, { build: { fork_commit: "9".repeat(40), worker: "bin/areneon-wave-worker" } });
+    const b = io(fakeProc([]), {}, other.env);
+    runMcWindowCli(args(f, ["--plan", other.plan]), b);
+    expect(failedOf(b)).toEqual(["wave workers"]);
+    const w = withWorkers(f);
+    for (const value of [undefined, "not json", '{"a":1}', "[1]", JSON.stringify(["py", "-m", "areneon_ml.native_play.service", "--worker-bin", "/elsewhere/areneon-wave-worker"]), JSON.stringify(["py", "-m", "areneon_ml.native_play.service"])]) {
+      const fake = io(fakeProc([]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13", ...(value === undefined ? {} : { ARENEON_WAVE_SERVICE_COMMAND: value }) });
+      runMcWindowCli(args(f, ["--plan", w.plan]), fake);
+      expect(failedOf(fake), String(value)).toEqual(["wave service"]);
+    }
+    const missing = io(fakeProc([]), {}, w.env);
+    expect(runMcWindowCli(args(f, ["--plan", w.plan, "--wave-extension-dir", join(f.dir, "none", "python")]), missing)).toBe(1);
+    expect(failedOf(missing)).toEqual(["wave extension", "wave workers", "wave service"]);
+  });
+  it("counts a process running the service or a worker as other work", () => {
+    const f = files();
+    const w = withWorkers(f);
+    const fake = io(fakeProc([{ pid: 700, comm: "python", cmd: ["python", "-m", "areneon_ml.native_play.service"] }, { pid: 701, comm: "areneon-wave-wo", cmd: ["/x/bin/areneon-wave-worker", "--index", "0"] }]), {}, w.env);
+    expect(runMcWindowCli(args(f, ["--plan", w.plan]), fake)).toBe(1);
+    expect(failedOf(fake)).toEqual(["no other work"]);
+  });
+});
 
 describe("mc-window preconditions", () => {
   it("passes on a coherent window at the repository's pins and prints the journal line", () => {

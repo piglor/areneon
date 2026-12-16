@@ -4,8 +4,8 @@
 //       exit 0: every precondition holds; 1: at least one fails (each is printed); 2: usage
 //   verdict OUT_DIR [--plan P]
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
@@ -41,6 +41,37 @@ const countGameProcesses = (proc: Proc, exclude: ReadonlySet<number>): number =>
 function gitlinks(listing: string): { showdown_gitlink: string; ninjask_gitlink: string } {
   const commitOf = (name: RegExp): string => /^160000 commit ([0-9a-f]{40})\t/.exec(listing.split("\n").find((line) => name.test(line)) ?? "")?.[1] ?? "";
   return { showdown_gitlink: commitOf(/\tpokemon-showdown$/), ninjask_gitlink: commitOf(/\tninjask$/) };
+}
+
+/** The Rust workers' facts: the worker file and the `build.json` of the install beside the wave host's extension (`<loop-py>/python`), and `ARENEON_WAVE_SERVICE_COMMAND`. */
+function workerFacts(extensionDir: string, env: McWindowIo["env"], root: string): Facts["wave_workers"] {
+  const install = dirname(extensionDir);
+  const worker = join(install, "bin", "areneon-wave-worker");
+  const worker_ready = ((): boolean => {
+    try {
+      accessSync(worker, constants.X_OK);
+      return statSync(worker).isFile();
+    } catch {
+      return false;
+    }
+  })();
+  let build: Facts["wave_workers"]["build"] = null;
+  try {
+    const parsed = JSON.parse(readFileSync(join(install, "build.json"), "utf8")) as { fork_commit?: unknown; worker?: unknown };
+    if (typeof parsed.fork_commit === "string" && typeof parsed.worker === "string") build = { fork_commit: parsed.fork_commit, worker: parsed.worker };
+  } catch {
+    build = null;
+  }
+  let service_command: string[] | null = null;
+  try {
+    const list = JSON.parse(env.ARENEON_WAVE_SERVICE_COMMAND ?? "") as unknown;
+    if (Array.isArray(list) && list.every((item) => typeof item === "string")) service_command = list as string[];
+  } catch {
+    service_command = null;
+  }
+  const at = service_command === null ? -1 : service_command.indexOf("--worker-bin");
+  const given = at < 0 ? undefined : service_command?.[at + 1];
+  return { worker_ready, build, service_command, service_worker_is_ours: given !== undefined && resolve(root, given) === worker };
 }
 
 function collect(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo): Facts {
@@ -94,6 +125,7 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
     pinned: { showdown: PINNED_SHOWDOWN_COMMIT, ninjask: PINNED_NINJASK_COMMIT },
     module_build: build,
     wave_extension: existsSync(path("wave-extension-dir")) && readdirSync(path("wave-extension-dir")).some((name) => name.endsWith(".abi3.so")),
+    wave_workers: workerFacts(path("wave-extension-dir"), io.env, root),
     battle_form: textOf(path("battle-form")),
     battle_ledger: textOf(path("battle-ledger")),
     probe_ledger: textOf(path("probe-ledger")),
