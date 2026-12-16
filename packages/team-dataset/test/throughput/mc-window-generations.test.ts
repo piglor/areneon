@@ -343,3 +343,18 @@ describe("the plan's lengths and limits", () => {
     expect(PLAN.audit_floor_source).not.toMatch(/ADR/);
   });
 });
+
+describe("the cold fixed cost against a slow warm generation", () => {
+  it("uses the median warm cost per game, so one slow warm generation cannot lower it under the ceiling", () => {
+    // cold 160,001 ms for 2,000 games; warm generations 50 ms per game but one at 100 ms per game: the median is 50 (fixed 60,001, over the ceiling), the pooled mean 58.3 would give 43,334
+    const slow = bump(runs({ cold: { cpu_ms: 160_001 } }), (r) => r.arm === "native-wave", (g) => g.map((x, i) => (i === 3 ? { ...x, cpu_ms: 200_000 } : x)));
+    const verdict = evaluateGenerationWindow(PLAN, slow);
+    expect(verdict.native_cold_fixed_cpu_ms_max).toBe(60_001);
+    expect(verdict.ceilings_ok).toBe(false);
+  });
+  it("averages the middle two of an even count exactly, rounding the fixed cost up", () => {
+    // three warm generations at 50 ms per game and three at 50.0005: the middle two are 50 and 50.0005, mean 50.00025, times 2,000 cold games 100,000.5; fixed 160,000 - 100,000.5 = 59,999.5, rounded up to 60,000
+    const mixed = bump(runs({ cold: { cpu_ms: 160_000 } }), (r) => r.arm === "native-wave", (g) => g.map((x, i) => (i >= 4 ? { ...x, cpu_ms: 100_001 } : x)));
+    expect(evaluateGenerationWindow(PLAN, mixed).native_cold_fixed_cpu_ms_max).toBe(60_000);
+  });
+});

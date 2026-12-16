@@ -54,7 +54,7 @@ export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
   shadow_min_games: number;
   /** The seat shadow every native run plays under, set explicitly: its sampling rate in parts per million and its seed. */
   seat_shadow: { rate_ppm: number; seed: number };
-  /** The ceilings of a native run's cold generation, in ms: its fixed CPU (cold CPU less the warm generations' pooled CPU per game over the cold games) and its fixed wall time (likewise); `cold_fixed_wall_ms_max` bounds the cold FIXED wall, not the cold generation's whole wall time. */
+  /** The ceilings of a native run's cold generation, in ms: its fixed CPU (cold CPU less the warm generations' median CPU per game over the cold games) and its fixed wall time (likewise); `cold_fixed_wall_ms_max` bounds the cold FIXED wall, not the cold generation's whole wall time. */
   cold_fixed_cpu_ms_max: number;
   cold_fixed_wall_ms_max: number;
   /** A long run restarts its loop this often; the amortised ratio charges one cold fixed CPU per restart. */
@@ -636,12 +636,18 @@ const median = (values: readonly Frac[]): Frac => [...values].sort(cmp)[values.l
 /** `native` over `showdown` is at least `permille`/1000, decided exactly; false where the baseline's rate is 0. */
 const atLeast = (native: Frac, showdown: Frac, permille: number): boolean => showdown.n > 0n && native.n * showdown.d * 1000n >= BigInt(permille) * showdown.n * native.d;
 
-/** The CPU (or wall) the cold generation costs beyond what its games would cost at the warm generations' pooled cost per game, never below 0, rounded up to a whole ms (so it is within a ceiling exactly when the unrounded figure is). */
+/**
+ * The CPU (or wall) the cold generation costs beyond what its games would cost warm: cold less the MEDIAN warm cost per game times the cold games, never below 0, rounded up to a whole ms
+ * (so it is within a ceiling exactly when the unrounded figure is). The median is over the warm generations' exact per-game fractions (the mean of the middle two for an even count, as an exact
+ * fraction), so one slow warm generation cannot lower the fixed cost.
+ */
 function coldFixed(cold: GenerationReport, warm: readonly GenerationReport[], pick: (g: GenerationReport) => number): number {
-  const warmTotal = sum(warm.map(pick));
-  const warmGames = sum(warm.map((g) => g.games));
-  const over = BigInt(pick(cold)) * warmGames - warmTotal * BigInt(cold.games);
-  return over <= 0n ? 0 : Number((over + warmGames - 1n) / warmGames);
+  const sorted = warm.map((g): Frac => ({ n: BigInt(pick(g)), d: BigInt(g.games) })).sort(cmp);
+  const hi = sorted[sorted.length >> 1] as Frac;
+  const lo = sorted[(sorted.length - 1) >> 1] as Frac;
+  const mean: Frac = { n: lo.n * hi.d + hi.n * lo.d, d: 2n * lo.d * hi.d };
+  const over = BigInt(pick(cold)) * mean.d - mean.n * BigInt(cold.games);
+  return over <= 0n ? 0 : Number((over + mean.d - 1n) / mean.d);
 }
 
 interface RunMetrics {
