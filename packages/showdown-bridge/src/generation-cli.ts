@@ -21,7 +21,7 @@ import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
 import { type BeliefFeaturesFactory, SheetTotals } from "./belief-features.ts";
 import { DivergenceRun, inferenceFlagsProblem } from "./inference-divergence.ts";
 import { labelCounts } from "./search-labeller.ts";
-import { PolicyWorkerClient } from "./policy-worker.ts";
+import { type PolicyClient, PolicyWorkerClient } from "./policy-worker.ts";
 import { PastPoolError, readPastPool } from "./past-pool.ts";
 import { leaveFigures, printProfile, startProfile, stopProfile, timed } from "./profile.ts";
 import { exitWhenParentDies, vouchTo } from "./parent-link.ts";
@@ -61,8 +61,8 @@ export interface NativeGenerationContext {
   early?: NativeEarlyStart;
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
-  /** Makes the batch-1 CPU worker of the run's own checkpoints (never batching): the wave path scores a sample of its decisions on it every generation. */
-  batch1?: () => PolicyWorkerClient;
+  /** Makes the batch-1 CPU worker of the run's own checkpoints (never batching): required on the wave path, which scores a sample of its decisions on it every generation. */
+  batch1?: () => PolicyClient & { start(): Promise<void>; close(): Promise<void> };
 }
 /** Work a native runner started before the pool was read: `handle` is the runner's own, handed back in the context; `cancel` ends it and may be called more than once. */
 export interface NativeEarlyStart {

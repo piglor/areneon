@@ -146,6 +146,8 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
   if (context.native_wave !== undefined) {
     const refused = nativeWaveRefusals({ config: context.config });
     if (refused.length > 0) throw new NativeRunError(refused.join("; "));
+    // The divergence tripwire cannot be skipped: a wave generation without its batch-1 worker plays nothing.
+    if (context.batch1 === undefined) throw new NativeRunError("a native-wave generation re-scores a sample of its decisions on a batch-1 worker, and none was given");
     if (context.native_probe !== undefined) throw new NativeRunError("the native probe router is not served on the wave path: the wave host answers its own rows");
   }
   if (context.native_probe === undefined) return playGeneration(context, ports.probe_batch, undefined, ports.wave_host, ports.audit);
@@ -279,8 +281,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       // The audited seats are the run's own policy seats: the decisions it trains on.
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
-      // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (when the caller can make one).
-      ...(budget === undefined || context.batch1 === undefined ? {} : { rescore: { worker: context.batch1 } }),
+      // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> } }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
   } finally {
