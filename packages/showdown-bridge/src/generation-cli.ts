@@ -221,36 +221,174 @@ function writeSummaryAtomically(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
-/** Run one generation; returns the process exit code and writes its one JSON line with `print`. */
-export async function runGenerationCli(
-  argv: readonly string[],
-  print: (line: string) => void = console.log,
-  poolSource: PoolSource = interimPoolSource,
+type FlagName = Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave">;
+type FlagValues = Record<FlagName, string | undefined> & { member?: string[]; calibrate?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean };
+
+/** What the composition root supplies to a run: where the lines go, where the teams come from, the script further game processes run, and the optional ports. */
+export interface GenerationRunPorts {
+  print: (line: string) => void;
+  poolSource: PoolSource;
   /** The script that started this process: `--game-processes` above 1 runs it again for each further game process. */
-  shardScript?: string,
-  /** The belief port factory, for a plan that names `damage-aware@v2` (the composition root supplies it: the bridge does not import the opponent model). */
-  beliefWorlds?: BeliefWorldsFactory,
-  /** The opponent sheet port factory, for a run config that names `opponent_sheet` (the composition root supplies it). */
-  beliefFeatures?: BeliefFeaturesFactory,
-  /** The search setup factory, for a run config that asks for search labels (the composition root supplies it). */
-  searchSetups?: SearchSetupFactory,
+  shardScript?: string;
+  /** The belief port factory, for a plan that names `damage-aware@v2`. */
+  beliefWorlds?: BeliefWorldsFactory;
+  /** The opponent sheet port factory, for a run config that names `opponent_sheet`. */
+  beliefFeatures?: BeliefFeaturesFactory;
+  /** The search setup factory, for a run config that asks for search labels. */
+  searchSetups?: SearchSetupFactory;
   /** The native generation runner, for a run the driver plays natively (`--native-state`). */
-  nativeRunner?: NativeGenerationRunner,
-): Promise<number> {
-  let values: Record<Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave">, string | undefined> & { member?: string[]; calibrate?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean };
+  nativeRunner?: NativeGenerationRunner;
+}
+
+/** What differs from one generation to the next of a single-lineage run. */
+export interface GenerationRequest {
+  generation: number;
+  preview: string;
+  battle: string;
+  policy_id: string;
+  out: string;
+  /** The driver's standing for a native generation; with `native_summary` and `routed_policy_id`, all three or none. */
+  native_state?: string;
+  native_summary?: string;
+  routed_policy_id?: string;
+}
+
+/** The setup of a single-lineage run that depends on the config and the engine alone, validated once when the run opens. */
+interface SingleSetup {
+  inferenceFlags: { inference_worker_python?: string; force_cpu?: true; stats_dir?: string };
+  workerCount: number;
+  processes: number;
+  own: Shard | undefined;
+  features: ReturnType<typeof featureSetup>;
+  sheet: ReturnType<typeof sheetSetup>;
+  nativeWave: { routed?: number; threads?: number; workers?: number } | undefined;
+  nativeProbe: { ledger: string; admission_hash?: string } | undefined;
+}
+
+/** Thrown when a closed run is asked to play or to load its pool. */
+export class RunClosedError extends Error {
+  override name = "RunClosedError";
+}
+
+/**
+ * The scope of one `play-generation` run: the parsed flags, the loaded and validated config, the engine, the engine data hash, the setup
+ * every generation of the run shares and the team pool once it is loaded. `close()` ends what the run still holds and may be called more
+ * than once; a closed run plays nothing. Create it with `openGenerationRun`.
+ */
+export class GenerationRun {
+  readonly values: FlagValues;
+  readonly config: TrainingRunConfig;
+  readonly engine: Engine;
+  readonly dataFile: string;
+  readonly dataHash: string;
+  readonly ports: GenerationRunPorts;
+  readonly generation: number;
+  readonly calibrating: boolean;
+  /** Present for a single-lineage run (neither `--calibrate` nor a population config). */
+  readonly single: SingleSetup | undefined;
+  #closed = false;
+  #pool: TrainingPool | undefined;
+  #early: NativeEarlyStart | undefined;
+  #earlyStarted = false;
+  #setupHandedOut = false;
+
+  constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; single: SingleSetup | undefined }) {
+    this.values = parts.values;
+    this.config = parts.config;
+    this.engine = parts.engine;
+    this.dataFile = parts.dataFile;
+    this.dataHash = parts.dataHash;
+    this.ports = parts.ports;
+    this.generation = parts.generation;
+    this.calibrating = parts.calibrating;
+    this.single = parts.single;
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** The value of a flag the run requires. */
+  need(name: FlagName): string {
+    const value = this.values[name];
+    if (value === undefined) throw new UsageError(`--${name} is required`);
+    return value;
+  }
+
+  /** Refuse further work once the run is closed. */
+  assertOpen(): void {
+    if (this.#closed) throw new RunClosedError("this generation run is closed");
+  }
+
+  /**
+   * The team pool of this call's generation. The pool itself is loaded once per run (a failed load is not remembered, so a retry loads again);
+   * `options` act on every call: a further game process reads its starter's file, and a starter writes the pool file for the game processes of
+   * this generation and tells each of them its digest.
+   */
+  loadPool(options: Parameters<typeof obtainPool>[2]): Promise<TrainingPool> {
+    this.assertOpen();
+    return obtainPool(this.config, () => (this.#pool ??= this.ports.poolSource(this.engine, this.config)), options).then((found) => found.pool);
+  }
+
+  /**
+   * The feature and sheet setups for one generation. The first generation gets the ones the run opened with; each later one gets its own,
+   * built again, so no generation shares a port's state with another. A generation must not change `single` or `ports`.
+   */
+  setupForGeneration(): { features: ReturnType<typeof featureSetup>; sheet: ReturnType<typeof sheetSetup> } {
+    this.assertOpen();
+    const single = this.single as SingleSetup;
+    if (!this.#setupHandedOut) {
+      this.#setupHandedOut = true;
+      return { features: single.features, sheet: single.sheet };
+    }
+    return { features: featureSetup(this.engine, this.config, this.ports.beliefWorlds, this.ports.beliefFeatures), sheet: sheetSetup(this.engine, this.config, this.ports.beliefFeatures) };
+  }
+
+  /** Start the native runner's own start-up (once until it is ended, also when it started nothing); what it started is handed to the runner and ended with `endEarly`. */
+  startEarly(start: () => NativeEarlyStart | undefined): NativeEarlyStart | undefined {
+    this.assertOpen();
+    if (!this.#earlyStarted) {
+      this.#earlyStarted = true;
+      this.#early = start();
+    }
+    return this.#early;
+  }
+
+  /** End what the native runner started early, once; safe to call again and when nothing was started. */
+  async endEarly(): Promise<void> {
+    const early = this.#early;
+    this.#early = undefined;
+    this.#earlyStarted = false;
+    await early?.cancel();
+  }
+
+  /** End what the run holds. Idempotent. */
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    await this.endEarly();
+  }
+}
+
+/**
+ * Parse and validate the command line, read the run config and the engine data, and set up what every generation of the run shares.
+ * Refuses (usage errors, a `GenerationError` for a feature, sheet or label setup the config cannot have) before anything starts.
+ */
+export function openGenerationRun(argv: readonly string[], ports: GenerationRunPorts): GenerationRun {
+  let values: FlagValues;
   try {
-    values = parseArgs({ args: [...argv], options: FLAGS, strict: true }).values as typeof values;
+    values = parseArgs({ args: [...argv], options: FLAGS, strict: true }).values as FlagValues;
   } catch (error) {
     throw new UsageError((error as Error).message);
   }
-  const need = (name: Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave">): string => {
+  const need = (name: FlagName): string => {
     const value = values[name];
     if (value === undefined) throw new UsageError(`--${name} is required`);
     return value;
   };
   for (const name of Object.keys(FLAGS) as (keyof typeof FLAGS)[]) {
     if (OPTIONAL.includes(name) || ((values.member !== undefined || values.calibrate === true) && PER_MEMBER.includes(name))) continue;
-    need(name as Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave">);
+    need(name as FlagName);
   } // refuse a missing flag before anything starts
   const generation = Number(need("generation"));
   const calibrating = values.calibrate === true;
@@ -279,17 +417,88 @@ export async function runGenerationCli(
   const config = readTrainingRunConfig(JSON.parse(readFileSync(need("config"), "utf8")));
   if (config.seeds.run_key.startsWith("CHANGE-ME")) throw new UsageError("seeds.run_key is still the CHANGE-ME placeholder: give the run its own name");
   // The GPU-inference flags fit the run's generation.inference, or the generation does not start (ADR-030 step 4).
-  const inferenceFlags = { ...optionalValue("inference_worker_python", values["inference-worker-python"]), ...(values["inference-cpu"] === true ? { force_cpu: true } : {}), ...optionalValue("stats_dir", values["inference-stats-dir"]) };
+  const inferenceFlags = { ...optionalValue("inference_worker_python", values["inference-worker-python"]), ...(values["inference-cpu"] === true ? { force_cpu: true as const } : {}), ...optionalValue("stats_dir", values["inference-stats-dir"]) };
   const flagsProblem = inferenceFlagsProblem(config.generation.inference, inferenceFlags);
   if (flagsProblem !== null) throw new UsageError(flagsProblem);
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
   const dataFile = need("engine-data");
   const dataHash = engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8"))));
-  if (calibrating) {
+  const parts = { values, config, engine, dataFile, dataHash, ports, generation, calibrating };
+  if (calibrating) return new GenerationRun({ ...parts, single: undefined });
+  if ((config.population !== undefined) !== (values.member !== undefined)) throw new UsageError("a population config is played with --member for each member, and --member only with a population config");
+  if (config.population !== undefined) return new GenerationRun({ ...parts, single: undefined });
+  const { n_parallel } = config.generation;
+  const count = (name: "policy-workers" | "game-processes"): number => parallelCount(values[name], name, (message) => new UsageError(message));
+  const workerCount = count("policy-workers");
+  const processes = count("game-processes");
+  if (values["pool-file"] !== undefined && values.shard === undefined) throw new UsageError("--pool-file is for a further game process only");
+  const load = combinedLoad(processes, workerCount, n_parallel);
+  if (load.over && values.shard === undefined) console.error(`play-generation: ${processes} game processes x ${workerCount} workers x ${n_parallel} games in flight is ${load.games} at once, over ${MAX_COMBINED_LOAD}: the machine may be oversubscribed`);
+  const own: Shard | undefined = ownShard(values.shard, processes, ports.shardScript, (message) => new UsageError(message));
+  // The candidate feature set the run's config names (none: nothing below changes). Built before any worker starts.
+  const features = featureSetup(engine, config, ports.beliefWorlds, ports.beliefFeatures);
+  if (nativeProbe !== undefined && features === undefined) throw new UsageError("--native-probe-ledger needs a candidate feature set in the run config: without one the generation asks no probe query");
+  // The opponent sheet source the config names (none: nothing below changes), set up likewise.
+  const sheet = sheetSetup(engine, config, ports.beliefFeatures);
+  return new GenerationRun({ ...parts, single: { inferenceFlags, workerCount, processes, own, features, sheet, nativeWave, nativeProbe } });
+}
+
+/** The request of the one generation the command line names. */
+export function requestOf(run: GenerationRun): GenerationRequest {
+  const { values } = run;
+  return {
+    generation: run.generation,
+    preview: run.need("preview"),
+    battle: run.need("battle"),
+    policy_id: run.need("policy-id"),
+    out: run.need("out"),
+    ...(values["native-state"] === undefined ? {} : { native_state: values["native-state"] }),
+    ...(values["native-summary"] === undefined ? {} : { native_summary: values["native-summary"] }),
+    ...(values["routed-policy-id"] === undefined ? {} : { routed_policy_id: values["routed-policy-id"] }),
+  };
+}
+
+/** Run one generation; returns the process exit code and writes its one JSON line with `print`. */
+export async function runGenerationCli(
+  argv: readonly string[],
+  print: (line: string) => void = console.log,
+  poolSource: PoolSource = interimPoolSource,
+  /** The script that started this process: `--game-processes` above 1 runs it again for each further game process. */
+  shardScript?: string,
+  /** The belief port factory, for a plan that names `damage-aware@v2` (the composition root supplies it: the bridge does not import the opponent model). */
+  beliefWorlds?: BeliefWorldsFactory,
+  /** The opponent sheet port factory, for a run config that names `opponent_sheet` (the composition root supplies it). */
+  beliefFeatures?: BeliefFeaturesFactory,
+  /** The search setup factory, for a run config that asks for search labels (the composition root supplies it). */
+  searchSetups?: SearchSetupFactory,
+  /** The native generation runner, for a run the driver plays natively (`--native-state`). */
+  nativeRunner?: NativeGenerationRunner,
+): Promise<number> {
+  let run: GenerationRun;
+  try {
+    run = openGenerationRun(argv, { print, poolSource, ...(shardScript === undefined ? {} : { shardScript }), ...(beliefWorlds === undefined ? {} : { beliefWorlds }), ...(beliefFeatures === undefined ? {} : { beliefFeatures }), ...(searchSetups === undefined ? {} : { searchSetups }), ...(nativeRunner === undefined ? {} : { nativeRunner }) });
+  } catch (error) {
+    if (!(error instanceof GenerationError)) throw error;
+    console.error(`play-generation: ${error.message}`);
+    return 1;
+  }
+  try {
+    return await playRun(run);
+  } finally {
+    await run.close();
+  }
+}
+
+/** The one generation (or calibration, or population generation) the command line asks for. */
+async function playRun(run: GenerationRun): Promise<number> {
+  run.assertOpen();
+  const { values, config, engine, dataFile, dataHash, generation } = run;
+  const { print, poolSource, shardScript, beliefWorlds, beliefFeatures } = run.ports;
+  const need = (name: FlagName): string => run.need(name);
+  if (run.calibrating) {
     if (config.population === undefined) throw new UsageError("--calibrate needs a population config");
     return runCalibrationCli({ engine, config, pool: poolSource(engine, config), out: need("out"), belief_worlds: beliefWorlds }, print);
   }
-  if ((config.population !== undefined) !== (values.member !== undefined)) throw new UsageError("a population config is played with --member for each member, and --member only with a population config");
   if (config.population !== undefined) {
     if (values.profile === true || values["profile-dir"] !== undefined) throw new UsageError("--profile does not apply to a population run");
     if (values["batch-seam"] === true) throw new UsageError("--batch-seam does not apply to a population run");
@@ -347,38 +556,38 @@ export async function runGenerationCli(
       print,
     );
   }
+  return playOneGeneration(run, requestOf(run));
+}
+
+/**
+ * Play one generation of a single-lineage run: start its policy workers and further game processes, play and write its files, and print its
+ * summary line. Returns the process exit code (0 ok, 1 a generation that failed). The run's own setup and pool are shared, not redone.
+ */
+export async function playOneGeneration(run: GenerationRun, request: GenerationRequest): Promise<number> {
+  run.assertOpen();
+  const single = run.single;
+  if (single === undefined) throw new UsageError("this run is not a single-lineage run");
+  const { values, config, engine, dataFile, dataHash } = run;
+  const { generation, preview, battle } = request;
+  const { print, nativeRunner, beliefWorlds, shardScript } = run.ports;
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
+  const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe } = single;
+  let setup: ReturnType<GenerationRun["setupForGeneration"]>;
+  try {
+    setup = run.setupForGeneration();
+  } catch (error) {
+    if (!(error instanceof GenerationError)) throw error;
+    console.error(`play-generation: ${error.message}`);
+    return 1;
+  }
+  const { features, sheet } = setup;
+  // What a further game process is started with: the run's flags, but this generation's own values.
+  const flagValues = { ...values, generation: String(generation), preview, battle, "policy-id": request.policy_id, "native-state": request.native_state, "native-summary": request.native_summary, "routed-policy-id": request.routed_policy_id };
+  const need = (name: FlagName): string => run.need(name);
   // Batched self-play inference (ADR-028 section 2 F2): the training clients below alone ask for it; absent is today's batch 1.
   // A GPU setting (ADR-030 step 4) also picks the play workers' Python and flags; the batch-1 control stays on --worker-python.
   const divergence = new DivergenceRun(config.generation.inference, inferenceFlags);
-  const preview = need("preview");
-  const battle = need("battle");
-  const count = (name: "policy-workers" | "game-processes"): number => parallelCount(values[name], name, (message) => new UsageError(message));
-  const workerCount = count("policy-workers");
-  const processes = count("game-processes");
-  if (values["pool-file"] !== undefined && values.shard === undefined) throw new UsageError("--pool-file is for a further game process only");
-  const load = combinedLoad(processes, workerCount, n_parallel);
-  if (load.over && values.shard === undefined) console.error(`play-generation: ${processes} game processes x ${workerCount} workers x ${n_parallel} games in flight is ${load.games} at once, over ${MAX_COMBINED_LOAD}: the machine may be oversubscribed`);
-  const own: Shard | undefined = ownShard(values.shard, processes, shardScript, (message) => new UsageError(message));
-  // The candidate feature set the run's config names (none: nothing below changes). Built before any worker starts.
-  let features: ReturnType<typeof featureSetup>;
-  try {
-    features = featureSetup(engine, config, beliefWorlds, beliefFeatures);
-  } catch (error) {
-    if (!(error instanceof GenerationError)) throw error;
-    console.error(`play-generation: ${error.message}`);
-    return 1;
-  }
-  if (nativeProbe !== undefined && features === undefined) throw new UsageError("--native-probe-ledger needs a candidate feature set in the run config: without one the generation asks no probe query");
-  // The opponent sheet source the config names (none: nothing below changes), set up likewise.
-  let sheet: ReturnType<typeof sheetSetup>;
-  try {
-    sheet = sheetSetup(engine, config, beliefFeatures);
-  } catch (error) {
-    if (!(error instanceof GenerationError)) throw error;
-    console.error(`play-generation: ${error.message}`);
-    return 1;
-  }
+  // The candidate feature set and the opponent sheet source were set up when the run opened.
   // The sheet builders' counts of this process's games, summed and written to stderr at the end (not in the run files yet).
   const totals = new SheetTotals();
   const sheetArgs =
@@ -388,7 +597,7 @@ export async function runGenerationCli(
   // The search labelling the config asks for (none: nothing below changes), at or after its start generation.
   let labels: ReturnType<typeof labelSetup>;
   try {
-    labels = labelSetup(engine, config, { preview, battle }, searchSetups, features?.configs);
+    labels = labelSetup(engine, config, { preview, battle }, run.ports.searchSetups, features?.configs);
   } catch (error) {
     if (!(error instanceof GenerationError)) throw error;
     console.error(`play-generation: ${error.message}`);
@@ -427,7 +636,7 @@ export async function runGenerationCli(
   });
   const clients = Array.from({ length: workerCount }, () => makeClient(false));
   // The Episodes go to one directory as their games finish; a further game process writes into its starter's.
-  const episodesDir = values["episodes-dir"] ?? join(need("out"), "episodes");
+  const episodesDir = values["episodes-dir"] ?? join(request.out, "episodes");
   mkdirSync(episodesDir, { recursive: true });
   const scratch = values.shard === undefined && processes > 1 ? mkdtempSync(join(tmpdir(), "areneon-shards-")) : undefined;
   // With game processes and a feature set, every process recomputes the rows of its own Episodes when its games are done (#1185).
@@ -443,44 +652,44 @@ export async function runGenerationCli(
   const poolFile = values["pool-file"] ?? (scratch !== undefined ? join(scratch, POOL_FILE) : undefined);
   try {
     // The native runner starts its inference service now, so its start-up runs while the pool is read and the policy workers start.
-    if (values["native-state"] !== undefined && values.shard === undefined && nativeWave !== undefined) early = nativeRunner?.start?.(nativeWave);
+    if (request.native_state !== undefined && values.shard === undefined && nativeWave !== undefined) early = run.startEarly(() => nativeRunner?.start?.(nativeWave));
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
     // Start the further game processes first: each loads its own pool while this one does.
     if (scratch !== undefined) {
       for (let index = 1; index < processes; index++) {
         const out = join(scratch, String(index));
-        const rest = forwardedFlags(values);
+        const rest = forwardedFlags(flagValues);
         children.push(startShard(shardScript as string, [...rest, "--out", out, "--shard", `${index}/${processes}`, "--episodes-dir", episodesDir, ...optionalFlag("--pool-file", poolFile), ...optionalFlag("--features-dir", featuresDir), ...optionalFlag("--labels-dir", labelsDir), ...optionalFlag("--profile-dir", profileDir)], out, index));
       }
     }
     // A further game process reads the pool its starter loaded, once the starter has sent the digest of the file, while its own workers start;
     // the starter sends it as soon as the file is written. A worker that fails to start ends the wait.
-    const [{ pool }] = await Promise.all([
-      obtainPool(config, () => poolSource(engine, config), { read: vouched === undefined || values["pool-file"] === undefined ? undefined : { file: values["pool-file"], digest: vouched }, ...(scratch === undefined ? {} : { write: poolFile, vouch: vouchTo(children) }) }),
+    const [pool] = await Promise.all([
+      run.loadPool({ read: vouched === undefined || values["pool-file"] === undefined ? undefined : { file: values["pool-file"], digest: vouched }, ...(scratch === undefined ? {} : { write: poolFile, vouch: vouchTo(children) }) }),
       ...clients.map((client) => client.start()),
     ]);
     const [client, ...peers] = clients as [PolicyWorkerClient, ...PolicyWorkerClient[]];
     if (values.shard !== undefined) {
       // A further game process (it ends with the process that started it, see above). It plays the slice and leaves it for the process that started this one.
-      const entries = await playEntries({ engine, config, generation, policy_id: need("policy-id"), client, peers, pool, episodes_dir: episodesDir, belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...labelArgs, ...divergence.observer, ...seam.options, features_dir: featuresDir }, own);
+      const entries = await playEntries({ engine, config, generation, policy_id: request.policy_id, client, peers, pool, episodes_dir: episodesDir, belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...labelArgs, ...divergence.observer, ...seam.options, features_dir: featuresDir }, own);
       seam.report();
-      mkdirSync(need("out"), { recursive: true });
-      writeShardFile(join(need("out"), SHARD_FILE), entries);
-      await divergence.leave(need("out"), client, makeClient);
-      writeFileSync(join(need("out"), USAGE_FILE), `${jcs(usageOf(ownPeakRss(), largest(clients.map((worker) => worker.peakRssBytes()))) as unknown as Json)}\n`);
+      mkdirSync(request.out, { recursive: true });
+      writeShardFile(join(request.out, SHARD_FILE), entries);
+      await divergence.leave(request.out, client, makeClient);
+      writeFileSync(join(request.out, USAGE_FILE), `${jcs(usageOf(ownPeakRss(), largest(clients.map((worker) => worker.peakRssBytes()))) as unknown as Json)}\n`);
       leaveFigures(profile, (own as Shard).index, ownPeakRss());
       return 0;
     }
     // The first game process to fail fails this one at once: `Promise.all` rejects with its message, `playGeneration` stops this process's own games, and the `finally` below kills the others (#1100).
     const others = Promise.all(children.map((child) => child.entries));
     // The stream goes straight to its file in chunks as the examples are made (#998).
-    mkdirSync(need("out"), { recursive: true });
-    if (values["native-state"] !== undefined) {
+    mkdirSync(request.out, { recursive: true });
+    if (request.native_state !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
-      if (values["native-summary"] === undefined || values["routed-policy-id"] === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
+      if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
-      const summaryPath = values["native-summary"];
-      const ran = await nativeRunner({ engine, config, generation, policy_id: need("policy-id"), routed_policy_id: values["routed-policy-id"], client, pool, out: need("out"), state: JSON.parse(readFileSync(values["native-state"], "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const summaryPath = request.native_summary;
+      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -492,13 +701,13 @@ export async function runGenerationCli(
         }
         throw error;
       });
-      writeFileSync(values["native-summary"], `${jcs(ran.summary as Json)}\n`);
+      writeFileSync(request.native_summary, `${jcs(ran.summary as Json)}\n`);
       seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
       return 0;
     }
-    const result = await playGeneration({ engine, config, generation, policy_id: need("policy-id"), client, peers, pool, ...divergence.observer, stream_path: join(need("out"), "stream.jsonl"), episodes_dir: episodesDir, ...labelArgs, ...(labelling ? { labels_path: join(need("out"), "labels.jsonl") } : {}), belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...seam.options, features_dir: featuresDir, ...(own === undefined ? {} : { shard: own }), others: others.then((all) => all.flat()), live_children: () => children.filter((child) => child.alive()).length });
-    timed("merge", () => writeGeneration(need("out"), result));
+    const result = await playGeneration({ engine, config, generation, policy_id: request.policy_id, client, peers, pool, ...divergence.observer, stream_path: join(request.out, "stream.jsonl"), episodes_dir: episodesDir, ...labelArgs, ...(labelling ? { labels_path: join(request.out, "labels.jsonl") } : {}), belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...seam.options, features_dir: featuresDir, ...(own === undefined ? {} : { shard: own }), others: others.then((all) => all.flat()), live_children: () => children.filter((child) => child.alive()).length });
+    timed("merge", () => writeGeneration(request.out, result));
     // The labelling counts of this generation (also in generation.json): a generation with no label is told from a broken labeller by them.
     if (result.labels !== undefined) process.stderr.write(`search labels: ${jcs(labelCounts(result.labels.totals) as unknown as Json)}\n`);
     sheetArgs.report();
@@ -522,7 +731,7 @@ export async function runGenerationCli(
     }
     throw error;
   } finally {
-    await early?.cancel();
+    await run.endEarly();
     for (const child of children) child.stop();
     if (!closed) await Promise.all(clients.map((client) => client.close()));
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });

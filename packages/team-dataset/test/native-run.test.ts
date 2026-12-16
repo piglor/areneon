@@ -427,7 +427,9 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       const started = nativeRunnerWith().start?.({ workers: 2 });
       expect(started).toBeDefined();
       await vi.waitFor(() => expect(launches(log).length).toBe(1));
-      await started?.cancel();
+      const first = started?.cancel();
+      await first;
+      expect(started?.cancel()).toBe(first); // ending it again ends nothing more
       await started?.cancel();
     });
 
