@@ -25,6 +25,26 @@ The service is the parent of every worker. A worker (a) calls `prctl(PR_SET_PDEA
 3. The worker receives `--ring-name`, `--ring-req-fd`, `--ring-done-fd` and `--service-pid` on its command line, maps the ring, validates the whole static header against its own parameters and waits for `service_state == ready`. It starts no game before that.
 4. At exit the service sets `service_state = 2`, wakes every `done` eventfd and unlinks the objects; a worker that sees `service_state == 2` fails its attempt. A worker exit sets `worker_state = 1`, which the service reports and ignores.
 
+## Run-lifetime service (`--control`)
+
+`python -m areneon_ml.native_play.service ... --run-dir <run> --control --parent-pid <pid>` starts a service that lives for a whole run and takes weights by checkpoint id, instead of exiting with its workers.
+
+- **Parent binding.** First thing, the service calls `prctl(PR_SET_PDEATHSIG, SIGKILL)` and then checks that `getppid()` equals `--parent-pid`; if not (the parent died before the call) it prints the rule and exits 1. `--control`, `--parent-pid` and `--run-dir` are given together.
+- **Channel `service-control/1`.** Requests are JSON lines on stdin, replies JSON lines on stdout, one reply per request. The service waits on the workers' request eventfds and on stdin together, so a request is handled between two half-waves and never delays an answer.
+
+| Request | Reply |
+| --- | --- |
+| `{"kind":"reload","generation":G,"preview":id,"battle":id}` | `{"kind":"reloaded","generation":G,"gate":"full"\|"probe","passed":true,"served":{role: digest}}` after the weights were copied in and the reload gate passed |
+| `{"kind":"status"}` | `{"kind":"status","workers_alive":bool,"replays":n}` |
+| `{"kind":"stop"}` | none: the service stops and exits 0 |
+
+- **Refusals.** `{"kind":"refused","rule":"..."}` answers a malformed line, an unknown kind, a missing or extra field, a reload while a half-wave is published (retry after it is answered), and ids that are missing, malformed or of the wrong role; in each case the service keeps serving the weights it had. A reload whose gate fails (or a service whose weights could not be restored) replies `refused` and exits 1: no half-wave is served on weights that did not pass. A request line over 1 MiB (checked as bytes arrive and on every complete line) is refused and ends the service (1).
+- **Serve error.** If a forward raises, the sections in flight are answered with the error status (their workers fail their attempt), the service writes one unasked `{"kind":"failed","rule":"..."}` line, stops cleanly and exits 1.
+- **Signals.** SIGTERM and SIGHUP stop the service cleanly (rings unlinked, workers reaped, exit 128 + the signal); a signal that arrives while the service is already stopping is ignored, so the stop is never cut short. A SIGKILL, or the parent-death kill, cannot run that: it leaves the ring objects in `/dev/shm` behind until they are removed by name.
+- **Host usage.** Reload only between generations: a gate blocks answers for its whole duration, even when it starts idle (the first one of a run is the full check). The parent-death signal follows the spawning thread, not the process, so start the service from a thread that lives as long as the run.
+- **Stop.** `stop`, or the end of stdin (the driver exited), stops the service: the rings are unlinked, the eventfds closed and the workers waited for (terminated after 5 s).
+- Without `--control` the service behaves as before: it serves until its workers exit.
+
 ## Static header (offset 0, 256 bytes)
 
 | Offset | Size | Field | Value / rule |

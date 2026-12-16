@@ -10,8 +10,31 @@ the replay plan itself is a pure function of the published sections (ring order,
 order), never of timing.
 
 Weights are replaced by ``reload``: a copy into the parameters the captured graphs read in place,
-no re-capture. R-inv is a property of the environment and the graph configuration, not of the
-weights' values, and runs once at start (``ensure_environment``, with the R-inv result cache).
+no re-capture. R-inv is a property of the device, drivers, shapes and kernel configuration, not of
+the weights' values: it runs in full at start (``ensure_environment``, with the R-inv result cache)
+and again only if the environment fingerprint or the graph configuration changes, which a reload
+cannot do. Instead every reload is followed by ``reload_gate`` before any half-wave is served: a
+probe of every (role, bucket) graph on rows the service served in the previous generation (the
+row's own answer alone in row 0 equals its answer at other rows, and is finite), the sampled
+cross-worker check the first time a checkpoint pair is served, and the full R-inv with the full
+cross-worker check on the first reload after start and on every 25th reload, or at once when the
+probe fails. A failing full R-inv raises (the run stops); a failing cross-worker check falls back
+to ``per_worker`` batching as at start.
+
+A half-wave is never served between a reload and its gate: ``serve_step`` refuses while a reload
+is ungated, and a gate that fails leaves the service refusing.
+
+After a gate, ``inference-env.json`` keeps its fields and its fingerprint; its R-inv entry's
+``report_sha256`` becomes the SHA-256 of the JCS document ``{"prev": <the previous
+report_sha256>, "gate": <the gate's report>}``, where the previous one is the start report's for
+the first gate and the file's current one after that, so the hashes form a chain from the start
+report. The gate's report holds the generation, the kind of gate that ran, the checkpoint ids and
+weight digests served, the number of probe queries and their answer digests, the batching in
+force and the cross-worker placements run (and the full R-inv report's own hash when it ran). It
+is the same for the same inputs and differs for every generation; timings are reported as
+evidence only, never hashed. ``r_inv.queries`` stays the query count of the last full R-inv, and
+``batching`` in the file stays what the start wrote (a later fall back to ``per_worker`` is in
+the gate report), so a rerun that writes the same environment finds the file as it expects.
 
 Spawn contract (the Rust worker, ``areneon-wave-worker``): ``spawn_workers`` starts worker ``i``
 with ``--policy ring --ring-name <n> --ring-req-fd <fd> --ring-done-fd <fd> --service-pid <pid>
@@ -24,28 +47,33 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
+import hashlib
 import json
 import os
 import random
 import select
+import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import torch
+from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.model.encoder import EncodedQuery, Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
+from areneon_ml.native_play import rinv, setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
-from areneon_ml.native_play.host import NO_REPORT, NativeDriver
+from areneon_ml.native_play.host import NO_REPORT, NativeDriver, RinvFailed
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
@@ -57,6 +85,11 @@ STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
+RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
+CONTROL_PROTOCOL = "service-control/1"
+CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
+CONTROL_MAX_LINE = 1 << 20  # a request line longer than this ends the service
+PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the parent thread dies
 
 
 class ServiceError(RuntimeError):
@@ -70,8 +103,60 @@ class _Pending:
     queries: list[EncodedQuery]
 
 
+@dataclass(frozen=True)
+class _Started:
+    """What ``ensure_environment`` left for the reload gate: the arguments and ports of the
+    start, where ``inference-env.json`` is, what it holds and its start report's hash."""
+
+    args: argparse.Namespace
+    ports: Any
+    directory: Path
+    document: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _Reloaded:
+    """The reload the next gate checks: its number, what it served and the weights' digests."""
+
+    number: int
+    checkpoints: dict[str, str]  # role -> checkpoint id (or weights digest for a plain reload)
+    digests: dict[str, str]
+
+
+def _generation_seed(seed: int, generation: int) -> int:
+    """The gate's PRNG seed: a pure function of the run's seed and the generation index."""
+    return int.from_bytes(hashlib.sha256(f"{seed}:{generation}".encode()).digest()[:8], "big")
+
+
+def _replace_environment(directory: Path, document: Mapping[str, Any]) -> None:
+    """Replace ``inference-env.json`` in ``directory`` with ``document`` in one step, so a reader
+    sees the old file or the new one, never part of either."""
+    scratch = directory / f".{fp.FINGERPRINT_FILE}.{os.getpid()}.tmp"
+    try:
+        scratch.write_bytes(jcs(dict(document)) + b"\n")
+        os.replace(scratch, directory / fp.FINGERPRINT_FILE)
+    finally:
+        scratch.unlink(missing_ok=True)
+
+
 def _same_config(a: Mapping[str, PolicyNetwork], b: Mapping[str, PolicyNetwork]) -> bool:
     return set(a) == set(b) and all(a[r].config.as_dict() == b[r].config.as_dict() for r in a)
+
+
+def _same_tables(a: PolicyNetwork, b: PolicyNetwork) -> bool:
+    """Whether two networks carry equal game-derived tables (the buffers a checkpoint does not
+    hold): networks built from different game data must not be served by one capture."""
+    have, want = dict(a.named_buffers()), dict(b.named_buffers())
+    kept = set(a.state_dict())
+    tables = {n for n in have if n not in kept} | {n for n in want if n not in kept}
+    return all(
+        n in have
+        and n in want
+        and have[n].dtype == want[n].dtype
+        and have[n].shape == want[n].shape
+        and torch.equal(have[n].cpu(), want[n].cpu())
+        for n in tables
+    )
 
 
 class InferenceService:
@@ -103,6 +188,7 @@ class InferenceService:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
         self.stdio_base = stdio_base
+        self.stopping = False  # stop() has begun: a later signal or stop() leaves it alone
         self._stdio_open: set[int] = set()
         if (
             stdio_base is not None
@@ -153,6 +239,19 @@ class InferenceService:
             raise
         self.sources = [ring.query_source(self.layout) for ring in self.rings]
         self.replays_served = 0
+        self.reloads = 0  # reloads by checkpoint id since start
+        # rows served in this generation and in the one before, per (role, bucket)
+        self._reservoirs: dict[tuple[str, int], cache.Reservoir] = {}
+        self._previous: dict[tuple[str, int], cache.Reservoir] = {}
+        self._started: _Started | None = None
+        self._reloaded: _Reloaded | None = None  # a reload that has not been gated yet
+        self._pairs_checked: set[tuple[tuple[str, str], ...]] = (
+            set()
+        )  # pairs whose cross-worker check ran
+        self._full_gate_done = False
+        self._chain = ""  # the report hash the next gate chains onto
+        self._rinv_queries = 0  # the query count of the last full R-inv
+        self._failed = False
 
     # -- environment --------------------------------------------------------------------------
 
@@ -177,6 +276,9 @@ class InferenceService:
             fp.service_entry(len(self.rings), self.gpus, self.host_register, self.batching),
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
+        self._started = _Started(args, ports, scratch, document)
+        self._chain = found["r_inv"]["report_sha256"]
+        self._rinv_queries = found["r_inv"]["queries"]
         return document
 
     def _cross_worker_gate(
@@ -202,7 +304,6 @@ class InferenceService:
             base=fp.fingerprint(self.inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT)),
             runtime=cache.runtime_inputs(self.inference.device),
             game=self.game,
-            networks=self.networks,
             fillers=setup.fillers(self.networks, self.game),
             pool_identity=pool_identity(args, self.networks, self.game),
             buckets=self.inference.buckets,
@@ -268,16 +369,30 @@ class InferenceService:
         """Replace the weights by copying into the captured parameter storage (no re-capture).
 
         Only the values may change: the networks' configurations (hence the graph configuration
-        hash) must equal the served ones, and every tensor must have the captured storage's key,
-        dtype and shape (and live on the CPU or the served device), else this refuses before
-        touching anything. It also refuses while any half-wave is pending: the graphs read the
-        parameters in place.
+        hash) must equal the served ones, they must be built from the same game tables, and every
+        tensor must have the captured storage's key, dtype and shape (and live on the CPU or the
+        served device), else this refuses before touching anything. It also refuses while any
+        half-wave is pending: the graphs read the parameters in place. The copy is all or
+        nothing: on any failure the previous weights are restored, and if that cannot be done
+        the service is marked failed and refuses to serve or reload. A reload that took effect
+        leaves the service ungated: ``serve_step`` refuses until ``reload_gate`` has passed.
         """
+        self._reload(networks, None)
+
+    def _check_usable(self) -> None:
+        if self._failed:
+            raise ServiceError("the service failed: its weights could not be restored")
+
+    def _stage(
+        self, networks: Mapping[str, PolicyNetwork]
+    ) -> list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]]:
+        """Check a reload against the captured storage; nothing is touched."""
+        self._check_usable()
         if not _same_config(self.networks, networks):
             raise ServiceError("a reload cannot change a network's configuration")
         if any(ring.poll() for ring in self.rings):
             raise ServiceError("a reload needs every half-wave answered first")
-        staged: list[tuple[PolicyNetwork, dict[str, torch.Tensor]]] = []
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]] = []
         for role, fresh in networks.items():
             served = self.inference._networks[role]
             have, want = served.state_dict(), fresh.state_dict()
@@ -289,28 +404,367 @@ class InferenceService:
                     raise ServiceError("a reload tensor's dtype or shape is not the captured one")
                 if source.device.type not in ("cpu", target.device.type):
                     raise ServiceError("a reload tensor is not on the CPU or the served device")
-            staged.append((served, want))
-        for served, want in staged:
-            before = {n: t.data_ptr() for n, t in served.state_dict().items()}
-            served.load_state_dict(want)  # in place: copy_ into each tensor
-            if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
-                raise ServiceError("a reload moved a parameter's storage")  # pragma: no cover
+                if source.is_floating_point() and not bool(torch.isfinite(source).all()):
+                    raise ServiceError("a reload tensor holds a value that is not finite")
+            if not _same_tables(served, fresh):
+                raise ServiceError("a reload's networks are built from other game tables")
+            staged.append((role, served, want))
+        return staged
+
+    def _reload(
+        self,
+        networks: Mapping[str, PolicyNetwork],
+        expected: Mapping[str, str] | None,
+        names: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
+        """The copy of ``reload``; on success it marks the reload ungated (``reload_gate`` clears
+        it) and returns the digest of the weights served, per role. ``names`` are what the gate
+        reports as served (checkpoint ids), by default the weights' digests."""
+        self._check_usable()
+        staged = self._stage(networks)
+        previous = {role: cache.weights_digest(served) for role, served, _ in staged}
+        snapshot = {
+            role: {n: t.detach().clone() for n, t in served.state_dict().items()}
+            for role, served, _ in staged
+        }
+        try:
+            with self._on_graph_stream():
+                for _, served, want in staged:
+                    before = {n: t.data_ptr() for n, t in served.state_dict().items()}
+                    served.load_state_dict(want)  # in place: copy_ into each tensor
+                    if before != {n: t.data_ptr() for n, t in served.state_dict().items()}:
+                        raise ServiceError(
+                            "a reload moved a parameter's storage"
+                        )  # pragma: no cover
+            if expected is not None:
+                now = {role: cache.weights_digest(served) for role, served, _ in staged}
+                if now != {role: expected[role] for role in now}:
+                    raise ServiceError("the served weights' digest is not the checkpoint's")
+        except BaseException:
+            self._restore(staged, snapshot, previous)
+            raise
+        served_now = {role: cache.weights_digest(served) for role, served, _ in staged}
+        self.reloads += 1  # after the digest check: a refused reload is not a reload
+        self._reloaded = _Reloaded(self.reloads, dict(names or served_now), dict(served_now))
+        return served_now
+
+    def _restore(
+        self,
+        staged: list[tuple[str, PolicyNetwork, dict[str, torch.Tensor]]],
+        snapshot: Mapping[str, Mapping[str, torch.Tensor]],
+        previous: Mapping[str, str],
+    ) -> None:
+        """Put the snapshot back and check it; a service that cannot be restored is failed."""
+        try:
+            with self._on_graph_stream():
+                for role, served, _ in staged:
+                    served.load_state_dict(dict(snapshot[role]))
+            if {role: cache.weights_digest(served) for role, served, _ in staged} != dict(previous):
+                raise ServiceError("the restored weights are not the previous ones")
+        except BaseException:
+            self._failed = True
+            raise
+
+    @contextlib.contextmanager
+    def _on_graph_stream(self) -> Iterator[None]:
+        """Run the body on the stream the graphs replay on and finish it before leaving."""
+        stream = self.inference.stream
+        if stream is None:
+            yield
+            return
+        stream.wait_stream(torch.cuda.current_stream(stream.device))  # pragma: no cover (CUDA)
+        try:  # pragma: no cover (CUDA)
+            with torch.cuda.stream(stream):
+                yield
+        finally:  # pragma: no cover (CUDA)
+            stream.synchronize()
+
+    def reload_ids(self, run_dir: Path, preview: str, battle: str) -> dict[str, str]:
+        """Serve the checkpoints ``preview`` and ``battle`` of ``run_dir``; return the digest of
+        the weights now served, per role.
+
+        The pair is loaded through the id-checked checkpoint path first, so a missing, malformed,
+        mismatched or wrong-role id raises before anything is changed. After the copy, the served
+        weights' digest must equal the loaded checkpoint's, else this raises and the previous
+        weights are restored.
+        """
+        fresh = setup.load_pair(run_dir, preview, battle, self.game)
+        expected = {role: cache.weights_digest(net) for role, net in fresh.items()}
+        return self._reload(fresh, expected, {"preview": preview, "battle": battle})
+
+    def reload_gate(
+        self, generation: int, evidence: Callable[[dict[str, Any]], None] | None = None
+    ) -> dict[str, Any]:
+        """The gate every reload passes before any half-wave is served; returns the gate's report.
+
+        Row invariance belongs to the environment, so a reload does not repeat R-inv; this checks
+        that it still holds, on the weights now served. Always, first: the self-referential probe
+        (``startup_cache.gate_probe``) on every (role, bucket) graph, on rows served in the
+        previous generation (the filler, and the start-up probe's queries where nothing was served),
+        seeded from the generation. The full R-inv and the full cross-worker check then run on the
+        first reload after start and on every ``RELOAD_FULL_EVERY``-th reload, and at once when the
+        probe fails; a failing full R-inv raises ``RinvFailed`` (the run stops). The first reload of
+        each distinct checkpoint pair also runs the sampled cross-worker check
+        (``CROSS_PROBE_CHECKS`` placements, the full one when the sample fails); a failing full
+        cross-worker check turns ``mix_workers`` off, as at start. On a pass
+        ``inference-env.json`` is rewritten: same fields and fingerprint, ``r_inv.report_sha256``
+        chained to the start report (see the module docstring), ``batching`` as now. Each outcome
+        goes to ``evidence`` as a ``reload_gate`` event with its kind and timing; the timing is
+        never part of the hashed report.
+        """
+        self._check_usable()
+        started, reloaded = self._started, self._reloaded
+        if started is None or reloaded is None:
+            raise ServiceError("a reload gate follows ensure_environment and a reload by id")
+        args, ports = started.args, started.ports
+        say = evidence or (lambda _event: None)
+        began = time.perf_counter()
+        probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
+        fallback = probe_of(args, self.networks, self.game)
+        plan = cache.gate_plan(
+            self.inference, self._take_reservoirs(), fallback, sorted(self.networks)
+        )
+        probe = cache.gate_probe(self.inference, plan, _generation_seed(args.seed, generation))
+        scheduled = not self._full_gate_done or reloaded.number % RELOAD_FULL_EVERY == 0
+        full = scheduled or probe is None
+        report: dict[str, Any] = {
+            "generation": generation,
+            "gate": "full" if full else "probe",
+            "checkpoints": dict(reloaded.checkpoints),
+            "weights": dict(reloaded.digests),
+            "probe": probe or {},
+            "probe_queries": len(probe or {}),
+            "probe_passed": probe is not None,
+        }
+        event: dict[str, Any] = {
+            "kind": "reload_gate",
+            "generation": generation,
+            "gate": report["gate"],
+        }
+
+        def finish(passed: bool) -> None:
+            event["passed"] = passed
+            event["seconds"] = round(time.perf_counter() - began, 3)
+            event["pid"] = os.getpid()
+            say(event)
+            if args.rinv_cache:
+                cache.RinvCache(Path(args.rinv_cache)).record(event)
+
+        if full:
+            result = rinv.run_rinv(
+                self.inference,
+                ports.pool_of(args, self.networks, self.game),
+                args.rinv_checks,
+                args.seed,
+            )
+            report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
+            if not result.passed:
+                finish(False)
+                raise RinvFailed("the row-invariance check did not pass after a reload")
+            self._full_gate_done = True
+            self._rinv_queries = result.queries
+        report["cross_checks"] = self._reload_cross(
+            reloaded, full, fallback, plan, args, generation
+        )
+        report["batching"] = "mixed" if self.mix_workers else "per_worker"
+        chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
+        document = dict(started.document)
+        document["r_inv"] = fp.r_inv_entry(True, self._rinv_queries, chained)
+        _replace_environment(started.directory, document)
+        self._chain = chained
+        self._reloaded = None
+        event["report_sha256"] = chained
+        finish(True)
+        return report
+
+    def _take_reservoirs(self) -> dict[tuple[str, int], cache.Reservoir]:
+        """The rows served since the last gate, or those of the generation before when none were."""
+        fresh, self._reservoirs = self._reservoirs, {}
+        if any(len(r) for r in fresh.values()):
+            self._previous = fresh
+        return self._previous
+
+    def _reload_cross(  # noqa: PLR0913, PLR0917
+        self,
+        reloaded: _Reloaded,
+        full: bool,
+        fallback: Sequence[EncodedQuery],
+        plan: Mapping[tuple[str, int], Sequence[EncodedQuery]],
+        args: argparse.Namespace,
+        generation: int,
+    ) -> int:
+        """The cross-worker checks of a gate; returns the placements the last check ran (0: none).
+
+        The full check runs with a full gate; otherwise the sample runs the first time a pair of
+        checkpoint ids is served, and the full check follows a failing sample. A full check that
+        fails turns mixing off.
+        """
+        pair = tuple(sorted(reloaded.checkpoints.items()))
+        first = pair not in self._pairs_checked
+        self._pairs_checked.add(pair)
+        if not self.mix_workers or not (full or first):
+            return 0
+        ran = CROSS_CHECKS
+        if full:
+            passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+        else:
+            served = [q for queries in plan.values() for q in queries]
+            ran = CROSS_PROBE_CHECKS
+            passed = self.cross_worker_check(
+                served, CROSS_PROBE_CHECKS, _generation_seed(args.seed, generation)
+            )
+            if not passed:
+                ran = CROSS_CHECKS
+                passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+        if not passed:
+            self.mix_workers = False  # R-inv holds per worker, not across workers
+            self.batching = "per_worker"
+        return ran
+
+    # -- control channel ----------------------------------------------------------------------
+
+    def serve_control(
+        self,
+        run_dir: Path,
+        requests_fd: int = 0,
+        replies_fd: int = 1,
+        *,
+        until_idle: float | None = None,
+        evidence: Callable[[dict[str, Any]], None] | None = None,
+    ) -> int:
+        """Serve the workers and the control channel (``service-control/1``) until it ends.
+
+        Requests are JSON lines on ``requests_fd``, one JSON line of reply on ``replies_fd`` for
+        each. The loop waits on the workers' request eventfds and on ``requests_fd`` together, so
+        a request is handled between two half-waves and never delays an answer. Requests:
+
+        - ``{"kind":"reload","generation":G,"preview":id,"battle":id}``: ``reload_ids`` on the
+          checkpoints of ``run_dir``, then ``reload_gate(G)``; replies ``{"kind":"reloaded",
+          "generation":G,"gate":<kind>,"passed":true,"served":{role: digest}}``, or
+          ``{"kind":"refused","rule":...}`` (a half-wave is pending, an id is refused: the
+          previous weights keep serving). A gate that fails replies refused and ends the service
+          with 1: nothing is served on weights that did not pass.
+        - ``{"kind":"status"}``: ``{"kind":"status","workers_alive":b,"replays":n}``.
+        - ``{"kind":"stop"}``, or the end of ``requests_fd``: ``stop()`` and return 0.
+
+        An unknown kind or field, a malformed line or a line over ``CONTROL_MAX_LINE`` bytes is
+        answered ``refused``; only the last also ends the service (1). A serve error (a
+        forward that raised: the sections in flight were answered with the error status) is
+        reported unasked as ``{"kind":"failed","rule":...}``, then the service stops and returns
+        1. With ``until_idle`` and no workers the loop also ends after that many seconds without
+        a request or a half-wave.
+        """
+        say = evidence or (lambda _event: None)
+        buffer = b""
+        quiet_since = time.monotonic()
+        code: int | None = None
+        while code is None:
+            try:
+                served = self.serve_step(
+                    timeout=IDLE_SECONDS if until_idle is None else CONTROL_POLL_SECONDS,
+                    wake=(requests_fd,),
+                )
+            except Exception as exc:
+                self._reply(replies_fd, {"kind": "failed", "rule": f"{type(exc).__name__}: {exc}"})
+                code = 1
+                break
+            if served:
+                quiet_since = time.monotonic()
+            ready, _, _ = select.select([requests_fd], [], [], 0)
+            if not ready:
+                if until_idle is not None and time.monotonic() - quiet_since >= until_idle:
+                    break
+                continue
+            quiet_since = time.monotonic()
+            chunk = os.read(requests_fd, 65536)
+            if not chunk:
+                break
+            buffer += chunk
+            while code is None and b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                if len(line) > CONTROL_MAX_LINE:  # a complete line, however it arrived
+                    code = self._over_the_limit(replies_fd)
+                else:
+                    code = self._control_line(line, run_dir, replies_fd, say)
+            if code is None and len(buffer) > CONTROL_MAX_LINE:  # a line with no end yet
+                code = self._over_the_limit(replies_fd)
+        self.stop()
+        return 0 if code is None else code
+
+    def _over_the_limit(self, replies_fd: int) -> int:
+        self._reply(replies_fd, {"kind": "refused", "rule": "a request line is over the limit"})
+        return 1
+
+    @staticmethod
+    def _reply(fd: int, document: dict[str, Any]) -> None:
+        data = jcs(document) + b"\n"
+        while data:
+            data = data[os.write(fd, data) :]
+
+    def _control_line(
+        self, line: bytes, run_dir: Path, replies_fd: int, say: Callable[[dict[str, Any]], None]
+    ) -> int | None:
+        """Handle one request; the exit code when it ends the service, else ``None``."""
+        try:
+            request = parse_control(line)
+        except ValueError as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": str(exc)})
+            return None
+        kind = request["kind"]
+        if kind == "stop":
+            return 0
+        if kind == "status":
+            self._reply(
+                replies_fd,
+                {
+                    "kind": "status",
+                    "workers_alive": self.workers_alive(),
+                    "replays": self.replays_served,
+                },
+            )
+            return None
+        try:
+            served = self.reload_ids(run_dir, request["preview"], request["battle"])
+        except (ServiceError, ValueError) as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
+            return 1 if self._failed else None
+        try:
+            report = self.reload_gate(request["generation"], say)
+        except (ServiceError, RinvFailed) as exc:
+            self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
+            return 1
+        self._reply(
+            replies_fd,
+            {
+                "kind": "reloaded",
+                "generation": request["generation"],
+                "gate": report["gate"],
+                "passed": True,
+                "served": served,
+            },
+        )
+        return None
 
     # -- serving ------------------------------------------------------------------------------
 
-    def serve_step(self, timeout: float = IDLE_SECONDS) -> int:
+    def serve_step(self, timeout: float = IDLE_SECONDS, wake: Sequence[int] = ()) -> int:
         """Wait for any worker's wake (at most ``timeout``), then serve everything published.
 
         The wake is drained before the control words are read (the spec's wake order), so a
         request published at any moment is seen by this step or leaves its eventfd readable.
-        Returns the number of sections answered (0 after a quiet timeout).
+        The wait also ends when a descriptor of ``wake`` is readable (the control channel's), which
+        is then left for the caller to read. Returns the number of sections answered (0 after a
+        quiet timeout or a wake).
         """
+        self._check_usable()
+        if self._reloaded is not None:
+            raise ServiceError("a reload has not passed its gate: no half-wave is served")
         for ring in self.rings:
             ring._drain(ring.req_fd)
         pending = self._gather()
         if not pending:
             fds = [r.req_fd for r in self.rings]
-            ready, _, _ = select.select(fds, [], [], timeout)
+            ready, _, _ = select.select([*fds, *wake], [], [], timeout)
             for ring in self.rings:
                 if ring.req_fd in ready:
                     ring._drain(ring.req_fd)
@@ -365,6 +819,10 @@ class InferenceService:
             n = len(item.queries)
             self.rings[item.ring].complete(item.section, probabilities[at : at + n])
             at += n
+        # after the answers are out: sampling the rows never delays a worker
+        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
+        for query in queries:
+            reservoir.offer(query)
 
     # -- workers ------------------------------------------------------------------------------
 
@@ -449,6 +907,11 @@ class InferenceService:
         return 1 if failed else 0
 
     def stop(self) -> None:
+        """Unlink the rings, wake and reap the workers, close what the service holds. Once begun
+        it is not repeated or interrupted by a signal (``exit_on_signal``)."""
+        if self.stopping:
+            return
+        self.stopping = True
         for ring in self.rings:
             ring.stop()
         for process in self.processes:
@@ -467,6 +930,65 @@ class InferenceService:
             with contextlib.suppress(OSError):
                 os.close(fd)
         self._stdio_open = set()
+
+
+_CONTROL_FIELDS: dict[str, frozenset[str]] = {
+    "reload": frozenset({"kind", "generation", "preview", "battle"}),
+    "status": frozenset({"kind"}),
+    "stop": frozenset({"kind"}),
+}
+
+
+def parse_control(line: bytes) -> dict[str, Any]:
+    """One ``service-control/1`` request, or ``ValueError`` naming the rule it broke."""
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
+        raise ValueError("a request is one JSON object per line") from exc
+    if not isinstance(request, dict):
+        raise ValueError("a request is one JSON object per line")
+    kind = request.get("kind")
+    if not isinstance(kind, str) or kind not in _CONTROL_FIELDS:
+        raise ValueError(f"a request kind is one of {sorted(_CONTROL_FIELDS)}")
+    if set(request) != _CONTROL_FIELDS[kind]:
+        raise ValueError(f"a {kind} request has exactly the fields {sorted(_CONTROL_FIELDS[kind])}")
+    if kind == "reload":
+        generation = request["generation"]
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            raise ValueError("a reload's generation is a non-negative integer")
+        if not all(isinstance(request[k], str) for k in ("preview", "battle")):
+            raise ValueError("a reload's checkpoint ids are strings")
+    return request
+
+
+def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
+    """Ask the kernel to send this process ``signum`` when its parent thread dies."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if (
+        libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0) != 0
+    ):  # pragma: no cover (prctl cannot fail here)
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
+
+
+def exit_on_signal(active: list[InferenceService]) -> Callable[[int, Any], None]:
+    """The SIGTERM/SIGHUP handler of a control-mode service: leave the main flow with
+    ``SystemExit(128 + signal)`` so that ``stop()`` runs, unless ``active``'s service is already
+    stopping (it is then left to finish)."""
+
+    def handler(signum: int, _frame: Any) -> None:
+        if active and active[0].stopping:
+            return
+        raise SystemExit(128 + signum)
+
+    return handler
+
+
+def bind_to_parent(parent_pid: int) -> None:
+    """Die with the parent: set the parent-death signal, then check the parent is still
+    ``parent_pid`` (it may have died before the call, which the signal cannot report)."""
+    _set_pdeathsig()
+    if os.getppid() != parent_pid:
+        raise ServiceError("the service's parent is not --parent-pid: it exited, so this stops")
 
 
 class _NoSource:
@@ -506,6 +1028,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--regime", choices=["closed", "open"], default=None)
     parser.add_argument("--damage-aware-config", help="the damage-aware seat's configuration")
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
+    parser.add_argument(
+        "--control",
+        action="store_true",
+        help="serve for the whole run: requests on stdin, replies on stdout (service-control/1)",
+    )
+    parser.add_argument("--parent-pid", type=int, help="with --control: the process to die with")
     return parser.parse_args(list(argv))
 
 
@@ -527,28 +1055,59 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
     return out
 
 
-def main(argv: Sequence[str], ports: Any = None) -> int:
-    """Start the service: networks, rings, R-inv, the workers, then serve until they exit."""
+def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = (0, 1)) -> int:
+    """Start the service: networks, rings, R-inv, the workers, then serve until they exit.
+
+    With ``--control`` (and ``--parent-pid``) the service lives for the run: it dies with its
+    parent and serves the ``service-control/1`` channel on ``control_fds`` (stdin and stdout)
+    until it ends, see ``InferenceService.serve_control``.
+    """
     from areneon_ml.native_play import queries as corpus  # noqa: PLC0415
     from areneon_ml.native_play import setup, wave_host  # noqa: PLC0415
 
     args = parse_args(argv)
+    running: list[InferenceService] = []  # the service, once made, for the signal handler
+    if args.control != (args.parent_pid is not None) or (args.control and not args.run_dir):
+        print(
+            "areneon inference service: --control, --parent-pid and --run-dir are given together",
+            file=sys.stderr,
+        )
+        return 1
+    if args.control:
+        for signum in (signal.SIGTERM, signal.SIGHUP):  # so that stop() runs: rings unlinked
+            signal.signal(signum, exit_on_signal(running))
+        try:
+            bind_to_parent(args.parent_pid)
+        except ServiceError as exc:
+            print(f"areneon inference service: {exc}", file=sys.stderr)
+            return 1
     ports = ports if ports is not None else wave_host.DEFAULT_PORTS
     nets, game = ports.networks_of(args)
-    service = InferenceService(
-        nets,
-        setup.fillers(nets, game),
-        game,
-        run_id=args.run_id,
-        workers=args.workers,
-        device=torch.device(args.device),
-        rows=args.rows,
-        temperature_ppm=args.temperature_ppm,
-        gpus=args.gpus,
-        stdio_base=args.stdio_base,
-    )
+    stops = {signal.SIGTERM, signal.SIGHUP}
+    if args.control:  # held until the service is registered, so a signal cannot slip between
+        signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+    try:
+        service = InferenceService(
+            nets,
+            setup.fillers(nets, game),
+            game,
+            run_id=args.run_id,
+            workers=args.workers,
+            device=torch.device(args.device),
+            rows=args.rows,
+            temperature_ppm=args.temperature_ppm,
+            gpus=args.gpus,
+            stdio_base=args.stdio_base,
+        )
+        running.append(service)
+    except BaseException:
+        if args.control:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)
+        raise
     code = 0
     try:
+        if args.control:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)  # a held signal arrives here
         directory = Path(args.environment_dir)
         directory.mkdir(parents=True, exist_ok=True)
         service.ensure_environment(args, ports, directory)
@@ -563,7 +1122,10 @@ def main(argv: Sequence[str], ports: Any = None) -> int:
             extra=worker_arguments(args, config, args.root or str(corpus.REPO)),
         )
         service.set_ready()
-        code = service.run()
+        if args.control:
+            code = service.serve_control(Path(args.run_dir), *control_fds)
+        else:
+            code = service.run()
     finally:
         service.stop()
     return code

@@ -32,7 +32,6 @@ from tests.ml.native_play.support import inference, networks, pool
 CPU = torch.device("cpu")
 REPORT = rinv.RinvReport(queries=20, distinct=3, replays=4, digests={"d" * 64: "e" * 64})
 PASSED = fp.r_inv_entry(True, 20, REPORT.sha256())
-PROBE = {"a" * 64: "b" * 64}
 
 
 def key(**changes: Any) -> str:
@@ -41,7 +40,6 @@ def key(**changes: Any) -> str:
         "base": base,
         "runtime": sc.runtime_inputs(CPU),
         "game": game(),
-        "networks": networks(),
         "fillers": setup.fillers(networks(), game()),
         "pool_identity": "pool",
         "checks": 20,
@@ -56,7 +54,6 @@ def cross(**changes: Any) -> str:
         "base": fp.fingerprint("b" * 64, fp.r_inv_entry(False, 0, "0" * 64)),
         "runtime": sc.runtime_inputs(CPU),
         "game": game(),
-        "networks": networks(),
         "fillers": setup.fillers(networks(), game()),
         "pool_identity": "pool",
         "buckets": make_buckets((16, 32), 4),
@@ -79,11 +76,17 @@ def test_the_cross_key_covers_each_input() -> None:
         cross(pool_identity="other"),
         cross(buckets=make_buckets((16, 32), 8)),
         cross(buckets=make_buckets((16, 64), 4)),
-        cross(networks=other()),
         cross(base=fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))),
     }
     assert cross() not in changed
-    assert len(changed) == 7
+    assert len(changed) == 6
+
+
+def test_the_keys_take_no_weights() -> None:
+    import inspect  # noqa: PLC0415
+
+    for function in (sc.rinv_key, sc.cross_key):
+        assert "networks" not in inspect.signature(function).parameters
 
 
 def other() -> dict[str, Any]:
@@ -108,12 +111,12 @@ def test_a_cross_pass_is_found_only_under_its_key(tmp_path: Path) -> None:
     [
         "not json",
         "[]",
-        '{"format": "cross-cache/1"}',
+        '{"format": "cross-cache/2"}',
         '{"format": "x", "key": "K", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/1", "key": "other", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/1", "key": "K", "checks": 200, "passed": false}',
-        '{"format": "cross-cache/1", "key": "K", "checks": 0, "passed": true}',
-        '{"format": "cross-cache/1", "key": "K", "checks": true, "passed": true}',
+        '{"format": "cross-cache/2", "key": "other", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/2", "key": "K", "checks": 200, "passed": false}',
+        '{"format": "cross-cache/2", "key": "K", "checks": 0, "passed": true}',
+        '{"format": "cross-cache/2", "key": "K", "checks": true, "passed": true}',
     ],
 )
 def test_a_damaged_or_failed_cross_entry_is_a_miss(tmp_path: Path, body: str) -> None:
@@ -169,11 +172,30 @@ def test_the_key_ignores_only_the_r_inv_entry_of_the_fingerprint() -> None:
     assert key(base=a) == key(base=b)
 
 
-def test_the_key_covers_the_weights() -> None:
-    nets = {role: copy.deepcopy(net) for role, net in networks().items()}
-    with torch.no_grad():
-        next(iter(nets["battle"].parameters())).add_(1.0)
-    assert key(networks=nets) != key()
+def test_the_key_covers_the_graph_configuration() -> None:
+    changed = fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))
+    assert changed["graph_config_hash"] != fp.fingerprint("b" * 64, PASSED)["graph_config_hash"]
+    assert key(base=changed) != key()
+    assert cross(base=changed) != cross()
+
+
+def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Path) -> None:
+    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/2")
+    cache = make_cache(tmp_path)
+    cache.store(key(), PASSED, REPORT.as_dict())
+    cache.store_cross(cross(), 200)
+    assert cache.lookup(key()) is not None
+    assert cache.lookup_cross(cross())
+    for path, old in (
+        (cache.directory / f"{key()}.json", "rinv-cache/2"),
+        (cache.directory / f"cross-{cross()}.json", "cross-cache/1"),
+    ):
+        current = path.read_text(encoding="utf-8")
+        path.write_text(
+            current.replace("rinv-cache/3", old).replace("cross-cache/2", old), encoding="utf-8"
+        )
+    assert cache.lookup(key()) is None
+    assert not cache.lookup_cross(cross())
 
 
 def test_the_key_covers_the_fillers() -> None:
@@ -327,7 +349,7 @@ def make_cache(tmp_path: Path, log: list[str] | None = None) -> sc.RinvCache:
 
 
 def stored(cache: sc.RinvCache) -> dict[str, Any]:
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     document: dict[str, Any] = json.loads(
         (cache.directory / f"{key()}.json").read_text(encoding="utf-8")
     )
@@ -340,17 +362,17 @@ def rewrite(cache: sc.RinvCache, document: dict[str, Any]) -> None:
 
 def test_a_stored_result_is_found_and_other_keys_miss(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     found = cache.lookup(key())
     assert found is not None
-    assert (found.r_inv, found.report, found.probe) == (PASSED, REPORT.as_dict(), PROBE)
+    assert (found.r_inv, found.report) == (PASSED, REPORT.as_dict())
     assert cache.lookup(key(seed=2)) is None
 
 
 def test_a_missing_directory_is_made_by_the_first_store(tmp_path: Path) -> None:
     cache = sc.RinvCache(tmp_path / "new" / "cache")
     assert cache.lookup(key()) is None
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert cache.lookup(key()) is not None
     assert (cache.directory.stat().st_mode & 0o022) == 0
 
@@ -368,8 +390,7 @@ TAMPERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "failed report": _failed_report,
     "unhashable report": lambda d: d["report"].update(seed=float("nan")),
     "no report": lambda d: d.update(report=None),
-    "empty probe": lambda d: d.update(probe={}),
-    "bad probe": lambda d: d.update(probe={"x": "y"}),
+    "a probe field": lambda d: d.update(probe={"a" * 64: "b" * 64}),
     "format": lambda d: d.update(format="other"),
     "key": lambda d: d.update(key="0" * 64),
     "extra": lambda d: d.update(extra=1),
@@ -400,11 +421,9 @@ def test_an_unreadable_entry_is_a_miss(tmp_path: Path, body: str) -> None:
 def test_a_failed_or_reportless_result_is_never_stored(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
     with pytest.raises(ValueError, match="passed"):
-        cache.store(key(), fp.r_inv_entry(False, 20, REPORT.sha256()), REPORT.as_dict(), PROBE)
+        cache.store(key(), fp.r_inv_entry(False, 20, REPORT.sha256()), REPORT.as_dict())
     with pytest.raises(ValueError, match="report"):
-        cache.store(key(), PASSED, {**REPORT.as_dict(), "replays": 9}, PROBE)
-    with pytest.raises(ValueError, match="probe"):
-        cache.store(key(), PASSED, REPORT.as_dict(), {})
+        cache.store(key(), PASSED, {**REPORT.as_dict(), "replays": 9})
 
 
 def test_a_bad_key_is_refused(tmp_path: Path) -> None:
@@ -415,11 +434,11 @@ def test_a_bad_key_is_refused(tmp_path: Path) -> None:
 def test_a_group_or_world_writable_directory_is_not_used(tmp_path: Path) -> None:
     notes: list[str] = []
     cache = make_cache(tmp_path, notes)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     for mode in (0o770, 0o707, 0o777):
         cache.directory.chmod(mode)
         assert cache.lookup(key()) is None
-    cache.store(key(seed=2), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(seed=2), PASSED, REPORT.as_dict())
     assert not (cache.directory / f"{key(seed=2)}.json").exists()
     cache.record({"kind": "x"})
     assert not (cache.directory / sc.EVIDENCE_FILE).exists()
@@ -435,7 +454,7 @@ def test_a_directory_of_another_owner_is_not_used(
 ) -> None:
     notes: list[str] = []
     cache = make_cache(tmp_path, notes)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     me = os.getuid()
     monkeypatch.setattr(os, "getuid", lambda: me + 1)
     assert cache.lookup(key()) is None
@@ -445,7 +464,7 @@ def test_a_directory_of_another_owner_is_not_used(
 def test_a_link_or_a_file_is_not_a_cache_directory(tmp_path: Path) -> None:
     notes: list[str] = []
     real = make_cache(tmp_path)
-    real.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    real.store(key(), PASSED, REPORT.as_dict())
     link = tmp_path / "link"
     link.symlink_to(real.directory)
     assert sc.RinvCache(link, notes.append).lookup(key()) is None
@@ -473,7 +492,7 @@ def test_a_failed_write_is_noted_and_leaves_no_temporary_file(
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", broken)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert list(cache.directory.iterdir()) == []
     assert notes == ["the R-inv cache entry cannot be written: not stored"]
     assert "disk full" not in notes[0]
@@ -483,13 +502,13 @@ def test_a_directory_that_cannot_be_made_is_noted_not_raised(tmp_path: Path) -> 
     notes: list[str] = []
     file = tmp_path / "file"
     file.write_text("x", encoding="utf-8")
-    sc.RinvCache(file / "sub", notes.append).store(key(), PASSED, REPORT.as_dict(), PROBE)
+    sc.RinvCache(file / "sub", notes.append).store(key(), PASSED, REPORT.as_dict())
     assert notes == ["the R-inv cache directory cannot be inspected: not used"]
 
 
 def test_the_stored_file_is_private(tmp_path: Path) -> None:
     cache = make_cache(tmp_path)
-    cache.store(key(), PASSED, REPORT.as_dict(), PROBE)
+    cache.store(key(), PASSED, REPORT.as_dict())
     assert (cache.directory / f"{key()}.json").stat().st_mode & 0o077 == 0
 
 
@@ -662,6 +681,17 @@ def test_a_changed_environment_is_refused_against_the_committed_file(tmp_path: P
 # -- the wave host with a cache ------------------------------------------------------------------
 
 
+def good_probe() -> list[Any]:
+    out: list[Any] = []
+    for role in ("preview", "battle"):
+        seen: dict[str, Any] = {}
+        for q in pool():
+            if q.kind == role:
+                seen.setdefault(rinv.query_key(q), q)
+        out += list(seen.values())[: sc.GATE_MIN_PER_ROLE]
+    return out
+
+
 def cached_ports(calls: list[str], identity: str = "pool") -> wh.Ports:
     base = twh.ports()
 
@@ -670,7 +700,7 @@ def cached_ports(calls: list[str], identity: str = "pool") -> wh.Ports:
         return base.pool_of(*args)
 
     return wh.Ports(
-        base.networks_of, pool_of, base.make_port, lambda *_: identity, lambda *_: pool()[:6]
+        base.networks_of, pool_of, base.make_port, lambda *_: identity, lambda *_: good_probe()
     )
 
 
@@ -745,7 +775,8 @@ def test_a_hit_and_a_miss_are_visible_in_the_evidence(tmp_path: Path) -> None:
     assert hit["report_sha256"] == miss["report_sha256"]
     assert len(hit["report_sha256"]) == 64
     assert hit["pid"] == miss["pid"] == os.getpid()
-    assert hit["probe"]["queries"] == hit["probe"]["matched"] > 0
+    assert hit["probe"]["queries"] > 0
+    assert hit["probe"]["passed"] is True
     logged = (Path(extra[1]) / sc.EVIDENCE_FILE).read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["outcome"] for line in logged] == ["miss", "hit"]
     assert all(json.loads(line)["report_sha256"] == hit["report_sha256"] for line in logged)
@@ -754,18 +785,13 @@ def test_a_hit_and_a_miss_are_visible_in_the_evidence(tmp_path: Path) -> None:
     assert b"probe" not in second[3]
 
 
-def test_a_probe_that_differs_on_this_device_is_a_miss_and_runs_rinv(
+def test_a_row_dependent_device_fails_the_hit_probe_and_runs_rinv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     extra = cache_args(tmp_path)
     calls: list[str] = []
     first = play(tmp_path, "a", cached_ports(calls), *extra)
-    real = sc.probe_digests
-    monkeypatch.setattr(
-        sc,
-        "probe_digests",
-        lambda inf, qs, seed: {k: "0" * 64 for k in (real(inf, qs, seed) or {})},
-    )
+    monkeypatch.setattr(sc, "gate_probe", lambda *_: None)
     ran: list[int] = []
     monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
     second = play(tmp_path, "b", cached_ports(calls), *extra)
@@ -773,19 +799,73 @@ def test_a_probe_that_differs_on_this_device_is_a_miss_and_runs_rinv(
     assert ran == [1]
     assert calls == ["pool", "pool"]
     (event,) = evidence_of(second[2])
-    assert (event["outcome"], event["reason"]) == ("miss", "probe differs")
-    assert event["probe"]["matched"] == 0
+    assert (event["outcome"], event["reason"]) == ("miss", "probe failed")
+    assert event["probe"]["passed"] is False
     assert second[3] == first[3]
 
 
-def test_an_unstable_probe_is_a_miss_and_is_not_stored(
+def test_a_start_with_other_weights_is_a_hit_and_runs_no_rinv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     extra = cache_args(tmp_path)
-    monkeypatch.setattr(sc, "probe_digests", lambda *_: None)
+    calls: list[str] = []
+    ports = cached_ports(calls)
+    assert play(tmp_path, "a", ports, *extra)[0] == 0
+    ran: list[int] = []
+    monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
+
+    def other_weights(args: Any) -> Any:
+        nets, g = ports.networks_of(args)
+        for net in nets.values():
+            with torch.no_grad():
+                for parameter in net.parameters():
+                    parameter.add_(0.25)
+        return nets, g
+
+    changed = dataclasses.replace(ports, networks_of=other_weights)
+    code, _, err, _ = play(tmp_path, "b", changed, *extra)
+    assert code == 0, err
+    assert ran == []
+    assert calls == ["pool"]
+    assert evidence_of(err)[0]["outcome"] == "hit"
+
+
+def test_a_miss_stores_the_result_without_measuring_any_probe_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extra = cache_args(tmp_path)
+
+    def refuse(*_: Any) -> None:
+        raise AssertionError("probe digests were computed")
+
+    monkeypatch.setattr(sc, "probe_digests", refuse)
     calls: list[str] = []
     assert play(tmp_path, "a", cached_ports(calls), *extra)[0] == 0
-    assert not list(Path(extra[1]).glob("*.json"))
+    (entry,) = Path(extra[1]).glob("*.json")
+    assert "probe" not in json.loads(entry.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("probe", [[], "filler"])
+def test_a_probe_without_enough_queries_never_makes_a_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, probe: Any
+) -> None:
+    extra = cache_args(tmp_path)
+    base = cached_ports([])
+
+    def thin(args: Any, nets: Any, g: Any) -> Any:
+        if probe == "filler":
+            return [setup.fillers(nets, g)[role] for role in sorted(nets)] * 5
+        return []
+
+    ports = dataclasses.replace(base, probe_of=thin)
+    assert play(tmp_path, "a", ports, *extra)[0] == 0
+    ran: list[int] = []
+    monkeypatch.setattr(rinv, "run_rinv", counting(ran, rinv.run_rinv))
+    code, _, err, _ = play(tmp_path, "b", ports, *extra)
+    assert code == 0, err
+    assert ran == [1]
+    (event,) = evidence_of(err)
+    assert (event["outcome"], event["reason"]) == ("miss", "probe too small")
 
 
 @pytest.mark.parametrize(
@@ -950,3 +1030,203 @@ def test_the_rows_are_never_more_than_the_default() -> None:
 def test_a_bad_rows_value_is_refused(value: str) -> None:
     with pytest.raises(SystemExit):
         wh.parse_args(["--dex", "d", "--rows", value])
+
+
+# -- the reload gate's pieces ------------------------------------------------------------------
+
+
+def served_rows() -> list[Any]:
+    return [q for q in pool() if q.pending.shape[0] <= 384]
+
+
+def reservoir_of(rows: list[Any], size: int = 3, seed: int = 0) -> sc.Reservoir:
+    reservoir = sc.Reservoir(size, seed)
+    for row in rows:
+        reservoir.offer(row)
+    return reservoir
+
+
+def test_the_reservoir_keeps_the_same_rows_for_any_arrival_order() -> None:
+    import random  # noqa: PLC0415
+
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    assert len({rinv.query_key(q) for q in rows}) > 3
+    want = [rinv.query_key(q) for q in reservoir_of(rows).rows()]
+    assert len(want) == 3
+    for seed in range(5):
+        shuffled = list(rows)
+        random.Random(seed).shuffle(shuffled)
+        assert [rinv.query_key(q) for q in reservoir_of(shuffled).rows()] == want
+    assert [rinv.query_key(q) for q in reservoir_of(rows + rows).rows()] == want  # repeats
+    by_rank = sorted(rows, key=sc.row_rank)
+    assert [rinv.query_key(q) for q in by_rank[:3]] == want  # the k smallest of the ranking
+    other = [rinv.query_key(q) for q in reservoir_of(rows, seed=1).rows()]
+    assert other != want  # the seed is part of the ranking
+    assert len(reservoir_of(rows)) == 3
+
+
+def test_a_reservoir_keeps_at_least_one_row() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        sc.Reservoir(0)
+
+
+def test_the_gate_plan_probes_every_graph_and_spreads_over_the_candidate_counts() -> None:
+    inf = Invariant()
+    plan = sc.gate_plan(inf, {}, pool(), ("preview", "battle"))
+    assert set(plan) == {(r, i) for r in ("preview", "battle") for i in range(len(inf.buckets))}
+    for role in ("preview", "battle"):
+        mine = [(i, q) for (r, i), qs in plan.items() if r == role for q in qs]
+        real = {rinv.query_key(q) for _, q in mine if q is not inf.filler(role)}
+        assert len(real) >= sc.GATE_MIN_PER_ROLE
+        assert all(plan[(role, i)][-1] is inf.filler(role) for i in range(len(inf.buckets)))
+        for (r, i), qs in plan.items():
+            assert r != role or all(q.pending.shape[0] <= inf.buckets[i].max_candidates for q in qs)
+
+
+def test_the_gate_plan_prefers_served_rows_and_ignores_arrival_order() -> None:
+    inf = Invariant()
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    index = bucket_index_of(inf, rows[0])
+    here = [q for q in rows if bucket_index_of(inf, q) == index]
+    forward = {("battle", index): reservoir_of(here, sc.RESERVOIR_ROWS)}
+    backward = {("battle", index): reservoir_of(here[::-1], sc.RESERVOIR_ROWS)}
+
+    def keys(plan: dict[Any, list[Any]]) -> dict[Any, list[str]]:
+        return {k: [rinv.query_key(q) for q in qs] for k, qs in plan.items()}
+
+    plan = sc.gate_plan(inf, forward, [], ("battle",))
+    assert keys(plan) == keys(sc.gate_plan(inf, backward, [], ("battle",)))
+    served = plan[("battle", index)]
+    assert served[-1] is inf.filler("battle")
+    assert {rinv.query_key(q) for q in served[:-1]} <= {rinv.query_key(q) for q in here}
+    assert len(served) == sc.GATE_PER_BUCKET + 1 or len(here) < sc.GATE_PER_BUCKET
+
+
+def bucket_index_of(inf: Invariant, query: Any) -> int:
+    from areneon_ml.native_play.buckets import bucket_index  # noqa: PLC0415
+
+    return bucket_index(int(query.pending.shape[0]), inf.buckets)
+
+
+def test_the_gate_probe_passes_an_invariant_device_and_names_each_graph() -> None:
+    inf = Invariant()
+    plan = sc.gate_plan(inf, {}, pool(), ("preview", "battle"))
+    found = sc.gate_probe(inf, plan, 5)
+    assert found is not None
+    assert found == sc.gate_probe(inf, plan, 5)
+    assert {k.split(":")[:2] and tuple(k.split(":")[:2]) for k in found} == {
+        (r, str(i)) for (r, i) in plan
+    }
+
+
+@pytest.mark.parametrize("fault", [middle_row, partial_only, alone_only, full_only])
+def test_the_gate_probe_catches_a_row_dependent_device(
+    fault: Callable[[Invariant, list[Any], Any], None],
+) -> None:
+    inf = Invariant(fault)
+    assert sc.gate_probe(inf, sc.gate_plan(inf, {}, pool(), ("battle",)), 5) is None
+
+
+def test_a_non_finite_answer_fails_the_probe() -> None:
+    def poison(inf: Invariant, queries: list[Any], logits: Any) -> None:
+        logits += float("nan")
+
+    inf = Invariant(poison)
+    assert sc.gate_probe(inf, sc.gate_plan(inf, {}, pool(), ("battle",)), 5) is None
+    assert probe_of(Invariant(poison)) is None
+
+
+def test_a_kept_row_owns_its_tensors() -> None:
+    row = copy.deepcopy(served_rows()[0])
+    reservoir = sc.Reservoir(2)
+    reservoir.offer(row)
+    key = rinv.query_key(reservoir.rows()[0])
+    row.pending.zero_()  # a ring section's memory is overwritten by the next half-wave
+    row.mon_cat.fill_(7)
+    assert rinv.query_key(reservoir.rows()[0]) == key
+
+
+def test_a_top_up_spreads_over_the_candidate_counts() -> None:
+    inf = Invariant()
+    plan = sc.gate_plan(inf, {}, pool(), ("preview", "battle"))
+    for role in ("preview", "battle"):
+        wanted = len({q.pending.shape[0] for q in pool() if q.kind == role})
+        mine = {
+            int(q.pending.shape[0])
+            for (r, _), qs in plan.items()
+            if r == role
+            for q in qs
+            if q is not inf.filler(role)
+        }
+        assert len(mine) >= min(3, wanted)
+        assert wanted >= 3 or role == "preview"  # the battle pool has the spread
+
+
+def test_a_row_above_the_threshold_costs_no_full_key_and_no_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    reservoir = reservoir_of(rows)
+    calls: list[int] = []
+    real = rinv.query_key
+
+    def counted(query: Any) -> str:
+        calls.append(1)
+        return real(query)
+
+    monkeypatch.setattr(rinv, "query_key", counted)
+    best = max(sc.cheap_rank(k, 0) for k in reservoir.rows())
+    worse = [q for q in rows if sc.cheap_rank(q, 0) > best]
+    assert worse
+    for row in worse:
+        reservoir.offer(row)
+    assert calls == []  # only the cheap rank was computed
+    assert [real(q) for q in reservoir.rows()] == [real(q) for q in reservoir_of(rows).rows()]
+
+
+def test_a_kept_row_is_a_copy_of_every_field() -> None:
+    row = served_rows()[0]
+    owned = sc._owned(row)
+    assert (owned.kind, owned.n_own) == (row.kind, row.n_own)
+    for name, tensor in row.tensors().items():
+        assert owned.tensors()[name].data_ptr() != tensor.data_ptr()
+        assert torch.equal(owned.tensors()[name], tensor)
+
+
+def test_rows_of_equal_cheap_rank_are_ordered_by_content_for_any_arrival(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import random  # noqa: PLC0415
+
+    monkeypatch.setattr(sc, "cheap_rank", lambda query, seed=0: 5)
+    rows = [q for q in served_rows() if q.kind == "battle"]
+    want = sorted(rinv.query_key(q) for q in rows)[:3]
+    for seed in range(4):
+        shuffled = list(rows)
+        random.Random(seed).shuffle(shuffled)
+        got = [rinv.query_key(q) for q in reservoir_of(shuffled).rows()]
+        assert got == want
+
+
+def test_the_rank_is_one_hash_of_one_buffer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib  # noqa: PLC0415
+
+    row = served_rows()[0]
+    seen: list[type] = []
+    real = hashlib.blake2b
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(type(args[0]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "blake2b", spy)
+    assert sc.cheap_rank(row, 0) == sc.cheap_rank(row, 0)
+    assert len(seen) == 2  # one hash call per rank, none per tensor
+    assert sc.cheap_rank(row, 0) != sc.cheap_rank(row, 1)
+
+
+def test_a_row_that_is_not_contiguous_ranks_like_its_contiguous_copy() -> None:
+    row = served_rows()[0]
+    spread = dataclasses.replace(row, mon_cat=row.mon_cat.t().contiguous().t())
+    assert not spread.mon_cat.is_contiguous()
+    assert sc.cheap_rank(spread, 3) == sc.cheap_rank(row, 3)
