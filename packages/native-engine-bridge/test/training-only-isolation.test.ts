@@ -61,6 +61,8 @@ export const ALLOWED_USERS = new Set([
   // The M-C arm (MC-10, #1539): names the wave host process (`areneon_ml.native_play`) to account its CPU, and the launcher that runs the play script's wave path; neither imports the backend.
   "packages/team-dataset/src/throughput/mc-arm.ts",
   "packages/team-dataset/src/throughput/wave-launcher.ts",
+  // The inference benchmark times the native inference path (`areneon_ml.native_play` buckets and softmax) on a synthetic batch; a throughput tool, no evaluation and no model-input path.
+  "scripts/inference_benchmark.py",
   // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
   "packages/team-dataset/src/throughput/guard.ts",
   "packages/team-dataset/src/throughput/mc-window.ts",
@@ -131,6 +133,13 @@ describe("the native backend is reachable only from the training play script", (
     expect(names).toContain("ml/areneon_ml/native_play/inference.py");
     const findings = files.flatMap((file) => scanSource(relative(ROOT, file), readFileSync(file, "utf8")));
     expect(findings).toEqual([]);
+  });
+
+  it("the inference benchmark is an allowed user, and an evaluation-kind path with the same text is still flagged", () => {
+    const text = "from areneon_ml.native_play.inference import BucketedInference\n";
+    expect(ALLOWED_USERS.has("scripts/inference_benchmark.py")).toBe(true);
+    expect(scanSource("scripts/inference_benchmark.py", text)).toEqual([]);
+    expect(scanSource("scripts/inference_progress.py", text).map((f) => f.what)).toContain("progress source names the native backend");
   });
 
   it("negative controls: each leak kind is flagged, in TypeScript and in Python", () => {

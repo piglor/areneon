@@ -26,6 +26,7 @@ the game data. A byte of the engine data changed in either table fails the verif
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import json
@@ -318,16 +319,20 @@ def with_revival(jobs: Iterator[gate.Job]) -> Iterator[gate.Job]:
             yield f"{gate.relative(REVIVAL_ATTACKED)}|{seat}", True, run
 
 
+@functools.cache
+def _old_code() -> types.CodeType:
+    """The history copy compiled once (code objects are immutable; each tracker still gets its own
+    module namespace)."""
+    return compile(OLD_SOURCE.read_text(encoding="utf-8"), str(OLD_SOURCE), "exec")
+
+
 def old_tracker() -> type:
     """The history-facts/2 ``HistoryTracker`` of the old reducer, from its history copy."""
     name = "areneon_ml.reducer.history_facts_2"
     module = types.ModuleType(name)
     sys.modules[name] = module
     try:
-        exec(
-            compile(OLD_SOURCE.read_text(encoding="utf-8"), str(OLD_SOURCE), "exec"),
-            module.__dict__,
-        )
+        exec(_old_code(), module.__dict__)
     finally:
         del sys.modules[name]
     tracker: type = module.HistoryTracker
@@ -507,10 +512,8 @@ def measure(
             with recording() as seen_new:
                 new_records = run(new_encoder, Mode(digests=True))
             count = max(len(old_records), len(new_records))
-            digest = [
-                [[r["index"], gate._digest(r)] for r in old_records],
-                [[r["index"], gate._digest(r)] for r in new_records],
-            ]
+            old_digests, new_digests = record_digests(old_records, new_records)
+            digest = [old_digests, new_digests]
             result.jobs += 1
             result.records += count
             result.digests[f"{spec.name}|{key}"] = digest
@@ -521,7 +524,7 @@ def measure(
                 result.data_fields_differing.append(f"record count of {spec.name}|{key}")
                 continue
             for position, (a, b) in enumerate(zip(old_records, new_records, strict=True)):
-                if a == b:
+                if exactly_equal(a, b):
                     continue
                 record_id = f"{table}|{spec.name}|{key}|{a['index']}"
                 result.differences.append(
@@ -535,6 +538,42 @@ def measure(
                     )
                 )
     return result
+
+
+def exactly_equal(a: object, b: object) -> bool:
+    """Whether two records are equal and of the same type at every node.
+
+    Python treats ``True == 1`` and ``1 == 1.0``, but the canonical form writes them differently,
+    so two such records have different digests. The plain comparison runs first (it is fast and
+    rejects most pairs); the type walk only runs on a pair that compares equal."""
+    return a == b and _same_types(a, b)
+
+
+def _same_types(a: Any, b: Any) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return all(_same_types(v, b[k]) for k, v in a.items())
+    if isinstance(a, list):
+        return all(_same_types(x, y) for x, y in zip(a, b, strict=True))
+    return True
+
+
+def record_digests(
+    old_records: Sequence[dict[str, Any]], new_records: Sequence[dict[str, Any]]
+) -> tuple[list[list[Any]], list[list[Any]]]:
+    """The ``[index, digest]`` lists of the old and the new records.
+
+    A record the old and the new encoder read alike (same values and same types) is hashed once:
+    the same bytes of the same record. A record that differs, or a refusal, is hashed again."""
+    old_digests = [[r["index"], gate._digest(r)] for r in old_records]
+    new_digests = [
+        list(old_digests[at])
+        if at < len(old_records) and exactly_equal(old_records[at], r)
+        else [r["index"], gate._digest(r)]
+        for at, r in enumerate(new_records)
+    ]
+    return old_digests, new_digests
 
 
 def table_file(name: str, old: bool) -> Path:
