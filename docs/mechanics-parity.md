@@ -26,7 +26,7 @@ Every result lists the gap ids it depends on. 6 of 6 rows below are unverified i
 | `level` | unverified | `damage`, `stats` | `Adjust Level = 50` (Flat Rules) |
 | `mega-evolution` | unverified | `damage`, `speed_order` | Mega forms persist after fainting |
 | `paralysis` | unverified | `speed_order` | Full paralysis chance 1/8 |
-| `stat-points` | unverified | `damage`, `stats` | The set's `evs` field holds Stat Points. Stats at level 50 are `base + SP + 20` (HP `base + SP + 75`), then the nature applies. The validator rejects a set with 0 Stat Points under Serious (it suggests another neutral nature if that was intended). The caps (32 per stat, 66 in total) and all-31 IVs come from the engine only; no official source states them. |
+| `stat-points` | unverified | `damage`, `stats` | The set's `evs` field holds Stat Points. Stats at level 50 are `base + SP + 20` (HP `base + SP + 75`), then the nature applies. The validator rejects a set with 0 Stat Points under Serious (it suggests another neutral nature if that was intended). The caps (32 per stat, 66 in total) and all-31 IVs come from the engine only; no official source states them (format matrix U5). |
 | `trick-room` | unverified | `speed_order` | No speed underflow |
 
 ## Hand-worked fixtures
