@@ -234,12 +234,21 @@ def test_the_bf16_what_if_runs_the_step_under_autocast_and_reports_its_loss_cost
 def test_bf16_is_unsupported_on_a_gpu_without_native_bf16(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: False)
+    asked: list[bool] = []
+
+    def supported(*, including_emulation: bool = True) -> bool:
+        asked.append(including_emulation)
+        return (
+            including_emulation  # an emulating GPU (a T4) reports True only when emulation counts
+        )
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", supported)
     cuda = torch.device("cuda")
     assert not lb.precision_supported("bf16", cuda)
+    assert asked == [False]
     assert lb.precision_supported("fp32", cuda)
     assert lb.precision_supported("bf16", torch.device("cpu"))
-    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda *, including_emulation: True)
     assert lb.precision_supported("bf16", cuda)
     monkeypatch.setattr(lb, "precision_supported", lambda p, _d: p != "bf16")
     entry = lb.measure(

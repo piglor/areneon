@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import statistics
 import time
@@ -282,6 +283,7 @@ def run_precision(  # noqa: PLR0913
     next precision is built and the peak memory is its own.
     """
     candidate_widths = sorted(set(widths.values()))
+    gc.collect()  # a reference cycle must not keep the previous instance's buffers alive
     reset_peak(device)
     kind = BucketedInference if precision == "fp32" else AutocastInference
     inference = kind(networks, fillers, device, candidate_widths=candidate_widths, rows=rows)

@@ -268,7 +268,7 @@ def autocast_for(precision: str, device: torch.device) -> contextlib.AbstractCon
 def precision_supported(precision: str, device: torch.device) -> bool:
     """Whether ``device`` can run ``precision``: bf16 needs native bf16 on a CUDA device."""
     if precision == "bf16" and device.type == "cuda":
-        return bool(torch.cuda.is_bf16_supported())
+        return bool(torch.cuda.is_bf16_supported(including_emulation=False))
     return True
 
 
