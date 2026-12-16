@@ -2,15 +2,20 @@
 // /proc and the harness's own `guard`; it starts and stops nothing (l1 is stopped by its PID, by the owner, before this runs).
 //   preconditions --config RUN_CONFIG --battle-ledger LEDGER --seat-admission RECORD --l1-pid PID [--plan P] [--probe-ledger L] [--battle-form F] [--form-table T] --module-root DIR --wave-extension-dir DIR
 //       exit 0: every precondition holds; 1: at least one fails (each is printed); 2: usage
+//     with a `mc-window/4` plan also --run-dir RUN_DIR --checkpoint-a GEN --checkpoint-b GEN (the two generations of the run whose checkpoints the loop alternates)
 //   verdict OUT_DIR [--plan P]
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
+//       a `mc-window/3` plan reads `OUT/<run id>/record.json` (the harness's records); a `mc-window/4` plan reads `OUT/<run id>/generation-run.json` (and `generation-void.json`,
+//       `generation-cost-run.json`) from `mc-generations.ts`
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
 import { BUSY_PATTERNS, findOtherRuns, ownLineage } from "./guard.ts";
-import { auditModeOf, checkPreconditions, evaluateWindow, type Facts, planHashOf, readWindowPlan, renderVerdict } from "./mc-window.ts";
+import { COST_FILE, RUN_FILE, VOID_FILE } from "./generation-launcher.ts";
+import { readGenerationFacts } from "./generation-facts.ts";
+import { auditModeOf, checkPreconditions, evaluateGenerationWindow, evaluateWindow, type Facts, type GenerationRun, planHashOf, readGenerationRuns, readWindowPlan, renderGenerationVerdict, renderVerdict, type WindowPlan } from "./mc-window.ts";
 import { Proc } from "./procfs.ts";
 
 export interface McWindowIo {
@@ -29,6 +34,7 @@ const OPTIONS = {
   "probe-ledger": { type: "string", default: "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl" },
   "form-table": { type: "string", default: "fixtures/showdown/gen9championsvgc2026regmc/form-table.json" },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
+  "run-dir": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
 } as const;
 
 /** A file's text, or null when it is not there. */
@@ -74,7 +80,10 @@ function workerFacts(extensionDir: string, env: McWindowIo["env"], root: string)
   return { worker_ready, build, service_command, service_worker_is_ours: given !== undefined && resolve(root, given) === worker };
 }
 
-function collect(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo): Facts {
+/** A generation number given as a flag: whole and positive, or undefined (the check then says what to give). */
+const generationFlag = (text: unknown): number | undefined => (typeof text === "string" && /^[1-9][0-9]{0,8}$/.test(text) ? Number(text) : undefined);
+
+function collect(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo, plan: WindowPlan): Facts {
   const root = io.repoRoot;
   const path = (name: keyof typeof OPTIONS): string => resolve(root, values[name] as string);
   const git = (...args: string[]): { code: number; stdout: string } => io.run("git", ["-C", root, ...args], root);
@@ -138,13 +147,16 @@ function collect(values: Record<string, string | boolean | string[] | undefined>
     other_runs: findOtherRuns(proc, BUSY_PATTERNS, { exclude, group: null }),
     run_config: runConfig,
     audit_mode: io.env.ARENEON_NATIVE_AUDIT,
+    ...(plan.format === "mc-window/4"
+      ? { generation: readGenerationFacts({ plan, config: path("config"), repoRoot: root, env: io.env, runDir: typeof values["run-dir"] === "string" ? resolve(root, values["run-dir"]) : undefined, a: generationFlag(values["checkpoint-a"]), b: generationFlag(values["checkpoint-b"]) }) }
+      : {}),
   };
 }
 
 function preconditions(values: Record<string, string | boolean | string[] | undefined>, io: McWindowIo): number {
   for (const name of ["config", "battle-ledger", "seat-admission", "l1-pid", "module-root", "wave-extension-dir"] as const) if (typeof values[name] !== "string") throw new UsageError(`--${name} is required`);
   const plan = readWindowPlan(readFileSync(resolve(io.repoRoot, values.plan as string), "utf8"));
-  const facts = collect(values, io);
+  const facts = collect(values, io, plan);
   const checks = checkPreconditions(plan, facts);
   for (const check of checks) io.out(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
   const ok = checks.every((check) => check.ok);
@@ -169,9 +181,55 @@ function recordsOf(dir: string): ThroughputRecord[] {
   return files.map((file) => readThroughputRecord(JSON.parse(readFileSync(file, "utf8")) as unknown));
 }
 
+/** What `mc-generations.ts` left in a window's output directory (`OUT/<run id>/`, or `OUT/` itself): the runs, the runs it voided with their reasons, and the full-audit cost runs. */
+interface GenerationFiles {
+  runs: GenerationRun[];
+  voids: { run_id: string; reason: string }[];
+  cost: GenerationRun[];
+}
+
+function generationFilesOf(dir: string): GenerationFiles {
+  if (!statSync(dir).isDirectory()) throw new UsageError("verdict takes the launcher's output directory");
+  const folders = [dir, ...readdirSync(dir).sort().map((name) => join(dir, name))].filter((folder) => statSync(folder).isDirectory());
+  const read = (name: string): unknown[] => folders.map((folder) => join(folder, name)).filter((file) => existsSync(file)).map((file) => JSON.parse(readFileSync(file, "utf8")) as unknown);
+  const voids = read(VOID_FILE).map((value) => {
+    const v = value as { run_id?: unknown; reason?: unknown };
+    if (typeof value !== "object" || value === null || Object.keys(value).length !== 2 || typeof v.run_id !== "string" || typeof v.reason !== "string") throw new UsageError(`${VOID_FILE} is a run id and a reason`);
+    return { run_id: v.run_id, reason: v.reason };
+  });
+  const files = { runs: readGenerationRuns(read(RUN_FILE)), voids, cost: readGenerationRuns(read(COST_FILE)) };
+  if (files.runs.length + files.voids.length + files.cost.length === 0) throw new UsageError(`the output directory holds no ${RUN_FILE}`);
+  return files;
+}
+
+/** The full-audit cost runs, reported apart: what each generation cost with every decision audited. Never part of the verdict. */
+function renderCostRuns(cost: readonly GenerationRun[]): string[] {
+  if (cost.length === 0) return [];
+  return [
+    "", "## Full-audit cost run (reported apart, not judged)", "",
+    "| run | generation | games | decisions | CPU ms | wall ms | audit stride | audit checked | audit eligible |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...cost.flatMap((run) => run.generations.map((g, i) => `| ${run.run_id} | ${i + 1} | ${g.games} | ${g.decisions} | ${g.cpu_ms} | ${g.wall_ms} | ${g.audit_stride} | ${g.audit_checked} | ${g.audit_eligible} |`)),
+  ];
+}
+
+function generationVerdict(plan: WindowPlan & { format: "mc-window/4" }, dir: string, io: McWindowIo): number {
+  const files = generationFilesOf(dir);
+  if (files.voids.length > 0) {
+    io.out([
+      "# M-C window verdict (generations)", "", "**WINDOW VOID**: a run is void; no verdict is given. Journal the reasons, keep the output directory and re-run the window.", "",
+      ...files.voids.map((v) => `- ${v.run_id}: void (${v.reason})`), `Plan hash: ${planHashOf(plan)}.`, ...renderCostRuns(files.cost), "",
+    ].join("\n"));
+    return 3;
+  }
+  const result = evaluateGenerationWindow(plan, files.runs);
+  io.out(`${renderGenerationVerdict(result, plan).trimEnd()}${renderCostRuns(files.cost).join("\n")}\n`);
+  return result.status === "go" ? 0 : result.status === "no-go" ? 1 : 3;
+}
+
 function verdict(values: Record<string, string | boolean | string[] | undefined>, positionals: readonly string[], io: McWindowIo): number {
   if (positionals.length !== 1) throw new UsageError("verdict takes one output directory");
   const plan = readWindowPlan(readFileSync(resolve(io.repoRoot, values.plan as string), "utf8"));
+  if (plan.format === "mc-window/4") return generationVerdict(plan, resolve(positionals[0] as string), io);
   const result = evaluateWindow(plan, recordsOf(resolve(positionals[0] as string)));
   io.out(renderVerdict(result, plan));
   return result.status === "go" ? 0 : result.status === "no-go" ? 1 : 3;

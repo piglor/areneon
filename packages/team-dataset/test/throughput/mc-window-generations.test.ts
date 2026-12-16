@@ -325,6 +325,26 @@ describe("exact gate arithmetic", () => {
   });
 });
 
+describe("the run's own rules in the plan", () => {
+  it("carries the CPU tolerance, the cost run's generations and the generation timeout, whole numbers, with a tolerance of at most 1000 parts per thousand", () => {
+    expect(PLAN).toMatchObject({ cpu_tolerance_permille: 20, cpu_tolerance_floor_ms: 1000, full_audit_cost_generations: 5, generation_timeout_minutes: 240 });
+    for (const key of ["cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"]) {
+      expect(() => readWindowPlan(edit((p) => { Reflect.deleteProperty(p, key); })), key).toThrow(/exactly its fields/);
+      expect(() => readWindowPlan(edit((p) => { p[key] = 1.5; })), key).toThrow(/generations are one cold/);
+    }
+    expect(() => readWindowPlan(edit((p) => { p.cpu_tolerance_permille = 1001; }))).toThrow(/CPU tolerance/);
+    expect(() => readWindowPlan(edit((p) => { p.generation_timeout_minutes = 0; }))).toThrow(/generations are one cold/);
+    expect(planHashOf({ ...PLAN, cpu_tolerance_floor_ms: 999 })).not.toBe(planHashOf(PLAN));
+  });
+  it("lets a run carry its teardown, closed, and ignores it in the verdict", () => {
+    const run = { run_id: "a", arm: "showdown", setting: 4, generations: [], teardown: { cpu_ms: 3, wall_ms: 4 } };
+    expect(readGenerationRuns([run])).toEqual([run]);
+    expect(() => readGenerationRuns([{ ...run, teardown: { cpu_ms: 3 } }])).toThrow(/teardown has exactly/);
+    expect(() => readGenerationRuns([{ ...run, teardown: { cpu_ms: -1, wall_ms: 4 } }])).toThrow(/teardown has exactly/);
+    expect(() => readGenerationRuns([{ ...run, teardown: null }])).toThrow(/teardown has exactly/);
+  });
+});
+
 describe("the plan's lengths and limits", () => {
   it("takes the first amortised length from the generations and the rest from the plan, with no length in code", () => {
     const plan = { ...PLAN, amortised_generations: [150], planned_run_generations: 300 } as WindowPlanV4;

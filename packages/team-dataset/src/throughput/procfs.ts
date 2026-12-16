@@ -195,3 +195,71 @@ export class Proc {
     return this.machine("cpuinfo", parseCpuinfo);
   }
 }
+
+/** What the tree walk reads of /proc: the pids and each one's stat (`Proc` is one). */
+export interface TreeSource {
+  pids(): number[];
+  stat(pid: number): ProcStat | null;
+}
+
+const read = (source: TreeSource): Map<number, ProcStat> => {
+  const stats = new Map<number, ProcStat>();
+  for (const pid of source.pids()) {
+    const stat = source.stat(pid);
+    if (stat !== null) stats.set(pid, stat);
+  }
+  return stats;
+};
+
+/**
+ * The members of the tree of `root`: the root, its descendants by parent, and, when the root leads its own session (a process started detached), every process of that session, so
+ * a descendant whose parent exited and was reparented stays counted. A root that shares the caller's session is walked by parent only. Empty when the root is gone.
+ */
+function membersOf(stats: ReadonlyMap<number, ProcStat>, root: number): ProcStat[] {
+  const top = stats.get(root);
+  if (top === undefined) return [];
+  const children = new Map<number, number[]>();
+  for (const stat of stats.values()) children.set(stat.ppid, [...(children.get(stat.ppid) ?? []), stat.pid]);
+  const found = new Set<number>();
+  const pending = [root];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    found.add(pid);
+    pending.push(...(children.get(pid) ?? []));
+  }
+  if (top.session === root) for (const stat of stats.values()) if (stat.session === root) found.add(stat.pid);
+  return [...found].sort((a, b) => a - b).map((pid) => stats.get(pid) as ProcStat);
+}
+
+const cpuMsOf = (members: readonly ProcStat[]): number => ticksToMs(members.reduce((sum, m) => sum + m.utime + m.stime + m.cutime + m.cstime, 0));
+const signatureOf = (members: readonly ProcStat[]): string => members.map((m) => `${m.pid}:${m.starttime}:${m.ppid}`).join(",");
+
+/**
+ * The CPU of a process and all its members (`membersOf`), in ms: utime + stime + cutime + cstime of each. The children a process has reaped are in its own
+ * cutime and cstime and the live ones in theirs, so a child counts once whether it is gone or not, provided the set did not change while it was read
+ * (`stableTreeCpuMs` makes sure). `null` when the root is gone.
+ */
+export function treeCpuMs(source: TreeSource, root: number): number | null {
+  const members = membersOf(read(source), root);
+  return members.length === 0 ? null : cpuMsOf(members);
+}
+
+/** The live (not zombie) pids of the session led by `leader`. */
+export function sessionPids(source: TreeSource, leader: number): number[] {
+  return [...read(source).values()].filter((stat) => stat.session === leader && stat.state !== "Z").map((stat) => stat.pid).sort((a, b) => a - b);
+}
+
+/**
+ * `treeCpuMs` taken so that no process is counted twice or lost to an exit between two reads: it reads the tree twice and lists its members once more, and
+ * accepts the second reading only when all three agree on the members, each by pid, start time and parent. A tree that keeps changing for `retries` attempts is refused.
+ * `null` when the root is gone.
+ */
+export function stableTreeCpuMs(source: TreeSource, root: number, retries = 5): number | null {
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const first = membersOf(read(source), root);
+    if (first.length === 0) return null;
+    const second = membersOf(read(source), root);
+    const last = membersOf(read(source), root);
+    if (signatureOf(first) === signatureOf(second) && signatureOf(second) === signatureOf(last)) return cpuMsOf(second);
+  }
+  throw new ProcfsError(`the process tree did not hold still: its members changed during each of ${retries} readings`);
+}

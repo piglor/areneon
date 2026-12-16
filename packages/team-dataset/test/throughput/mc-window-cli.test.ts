@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import { readFileSync } from "node:fs";
+import { BATTLE_A, BATTLE_B, hashOfFile, PREVIEW_A, PREVIEW_B, writeGeneration } from "./generation-fixture.ts";
 
 const repo = new URL("../../../../", import.meta.url).pathname;
 const SAMPLE = readFileSync(join(repo, "fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json"), "utf8");
@@ -258,9 +259,113 @@ describe("mc-window verdict", () => {
   });
 });
 
+const V4_PLAN = join(repo, "config/throughput/mc-window-generations.json");
+
+/** A native window of generations ready for `preconditions`: the worker install, a v4 plan, two generations of one lineage and the seat configuration. */
+function v4Window(f: ReturnType<typeof files>, over: { seat?: object; command?: (seat: string, worker: string) => string[] } = {}): { env: Record<string, string>; run: string; seat: string } {
+  const w = withWorkers(f);
+  const seat = join(f.dir, "seat-config.json");
+  writeFileSync(seat, JSON.stringify(over.seat ?? { shadow_rate_ppm: 100000, shadow_seed: 1 }));
+  const run = join(f.dir, "run");
+  writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(f.config) });
+  writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(f.config) });
+  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--run-dir", "r", "--damage-aware-config", seat];
+  return { env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(command) }, run, seat };
+}
+const v4Args = (f: ReturnType<typeof files>, run: string, extra: string[] = []): string[] => args(f, ["--plan", V4_PLAN, "--run-dir", run, "--checkpoint-a", "1", "--checkpoint-b", "2", ...extra]);
+
+describe("mc-window preconditions with an mc-window/4 plan", () => {
+  it("passes with two lineage checkpoints, the seat shadow set as the plan says and a service command without checkpoints", () => {
+    const f = files();
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), {}, v.env);
+    expect(runMcWindowCli(v4Args(f, v.run), fake)).toBe(0);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
+    expect(fake.lines.filter((l) => /^ok {3}(checkpoints|seat shadow|service command)/.test(l))).toHaveLength(3);
+  });
+  it("names each rule it refuses: no checkpoints given, a config under the generation size, a seat shadow not set, a service command with a checkpoint id", () => {
+    const f = files();
+    const v = v4Window(f);
+    const none = io(fakeProc([]), {}, v.env);
+    expect(runMcWindowCli(args(f, ["--plan", V4_PLAN]), none)).toBe(1);
+    expect(failedOf(none)).toEqual(["checkpoints"]);
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+    const small = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), small);
+    expect(failedOf(small)).toEqual(["run config", "checkpoints"]);
+    expect(small.lines.find((l) => l.startsWith("FAIL run config"))).toContain("at least 1280");
+    const g = files();
+    const open = v4Window(g, { seat: { root: "/r" } });
+    const seat = io(fakeProc([]), {}, open.env);
+    runMcWindowCli(v4Args(g, open.run), seat);
+    expect(failedOf(seat)).toEqual(["seat shadow"]);
+    const h = files();
+    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--battle", BATTLE_A, "--damage-aware-config", seat2] });
+    const cmd = io(fakeProc([]), {}, named.env);
+    runMcWindowCli(v4Args(h, named.run), cmd);
+    expect(failedOf(cmd)).toEqual(["service command"]);
+  });
+});
+
+/** A generation of a native or Showdown run, in the numbers a passing window has. */
+const gen = (arm: "native-wave" | "showdown", cpu: number, wall = 5000): object => (arm === "native-wave"
+  ? { games: 1500, native_games: 1400, decisions: 6000, cpu_ms: cpu, wall_ms: wall, shadow_games: 100, shadow_diffs: 0, audit_stride: 13, audit_checked: 1100, audit_eligible: 6000 }
+  : { games: 1500, native_games: 0, decisions: 6000, cpu_ms: cpu, wall_ms: wall, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 });
+const runOf = (id: string, arm: "native-wave" | "showdown", setting: number): object => ({ run_id: id, arm, setting, generations: [gen(arm, arm === "native-wave" ? 20_000 : 200_000, 10_000), ...Array.from({ length: 6 }, () => gen(arm, arm === "native-wave" ? 10_000 : 200_000))] });
+function writeRuns(dir: string, runs: object[], file = "generation-run.json"): void {
+  for (const run of runs) {
+    const id = (run as { run_id: string }).run_id;
+    mkdirSync(join(dir, id), { recursive: true });
+    writeFileSync(join(dir, id, file), `${JSON.stringify(run)}\n`);
+  }
+}
+const fullWindow = (): object[] => [2, 4].flatMap((t) => [1, 2, 3].map((r) => runOf(`mc-t${t}-r${r}`, "native-wave", t))).concat([4, 6].flatMap((g) => [1, 2, 3].map((r) => runOf(`mc-gp${g}-r${r}`, "showdown", g))));
+
 describe("mc-window verdict with an mc-window/4 plan", () => {
-  it("refuses it: its generations are judged from generation reports, not one record per run", () => {
+  const verdictOf = (dir: string): ReturnType<typeof io> & { code: number } => {
     const fake = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-v4-")), "--plan", join(repo, "config/throughput/mc-window-generations.json")], fake)).toBe(2);
+    return Object.assign(fake, { code: runMcWindowCli(["verdict", dir, "--plan", V4_PLAN], fake) });
+  };
+  it("judges the generation runs of a finished window: a go with K1 passed, over the launcher's own records", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    const fake = verdictOf(dir);
+    expect(fake.lines.join("\n")).toContain("K1 PASS");
+    expect(fake.code).toBe(0);
+    expect(fake.lines.join("\n")).toContain("Plan hash:");
+  });
+  it("is incomplete while a setting has fewer runs than the plan's repeats, and never judges a run's records read from a half window as a go", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow().slice(1));
+    const fake = verdictOf(dir);
+    expect(fake.code).toBe(3);
+    expect(fake.lines.join("\n")).toContain("INCOMPLETE");
+  });
+  it("is void, with the launcher's reason, when a run is void, and reports the full-audit cost run apart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    mkdirSync(join(dir, "mc-t2-r9"));
+    writeFileSync(join(dir, "mc-t2-r9", "generation-void.json"), JSON.stringify({ run_id: "mc-t2-r9", reason: "the session exited with code 9 before generation 3 ended" }));
+    writeRuns(dir, [{ ...(runOf("cost-t2", "native-wave", 2) as object), generations: [gen("native-wave", 30_000), gen("native-wave", 20_000)] }], "generation-cost-run.json");
+    const fake = verdictOf(dir);
+    expect(fake.code).toBe(3);
+    const text = fake.lines.join("\n");
+    expect(text).toContain("WINDOW VOID");
+    expect(text).toContain("- mc-t2-r9: void (the session exited with code 9 before generation 3 ended)");
+    expect(text).toContain("Full-audit cost run (reported apart, not judged)");
+    expect(text).toContain("| cost-t2 | 2 |");
+  });
+  it("appends the cost run to a judged window, and refuses a directory with nothing in it, a file that is not a directory and a malformed void record", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    writeRuns(dir, [runOf("cost-t2", "native-wave", 2)], "generation-cost-run.json");
+    expect(verdictOf(dir).lines.join("\n")).toContain("Full-audit cost run");
+    const empty = verdictOf(mkdtempSync(join(tmpdir(), "mc-window-v4-")));
+    expect(empty.code).toBe(2);
+    expect(empty.errors[0]).toMatch(/holds no generation-run.json/);
+    expect(verdictOf(join(dir, "mc-t2-r1", "generation-run.json")).code).toBe(2);
+    const bad = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeFileSync(join(bad, "generation-void.json"), JSON.stringify({ run_id: "x" }));
+    expect(verdictOf(bad).errors[0]).toMatch(/a run id and a reason/);
   });
 });
