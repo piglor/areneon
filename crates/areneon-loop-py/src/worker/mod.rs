@@ -625,8 +625,7 @@ fn read_line(buf: &mut String, input: &mut dyn BufRead) -> Result<usize, Fail> {
 }
 
 /// What plays one non-empty request of a session on the session's policy.
-type PlayRequest =
-    dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail>;
+type PlayRequest = dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail>;
 
 /// Read the request lines of a session and play each one on `policy`, writing its events as soon as it is finished.
 /// `play` is what plays one non-empty request; before it the environment file of a ring worker is read again, so a
