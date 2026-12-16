@@ -94,6 +94,7 @@ class PlaySession:
         self._stderr: IO[bytes] = tempfile.TemporaryFile(mode="a+b")  # noqa: SIM115 (closed with the session)
         self._tail = ""
         self._tree: dict[int, int] = {}
+        self._noted_at = 0.0
         self._child: subprocess.Popen[str] | None = None
         self.generations_played = 0
 
@@ -175,6 +176,7 @@ class PlaySession:
         kill_group(child, self._tree)
 
     def _note_tree(self) -> None:
+        self._noted_at = time.monotonic()
         child = self._child
         if child is not None and child.poll() is None:
             for pid in descendants(child.pid):
@@ -243,6 +245,8 @@ class PlaySession:
             slice_s = SNAPSHOT_EVERY_S if left is None else min(left, SNAPSHOT_EVERY_S)
             try:
                 line = self._lines.get(timeout=slice_s)
+                if time.monotonic() - self._noted_at >= SNAPSHOT_EVERY_S:
+                    self._note_tree()  # on a timer: a Node that never goes quiet is noted too
                 break
             except queue.Empty:
                 self._note_tree()

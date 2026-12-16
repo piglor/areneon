@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import play_session
 from areneon_ml.loop.native_run import NativeRequest
-from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest, SessionSlot
+from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest, SessionSlot, kill_group
 from areneon_ml.loop.play_session import PlaySession, SessionGeneration
 
 SCRIPTS = "packages/showdown-bridge/scripts"
@@ -604,3 +604,61 @@ def test_the_start_limit_follows_the_generation_limit_unless_given(rig: Rig) -> 
     derived = replace(rig.player, slot=SessionSlot(), generation_timeout_s=0.5)
     with pytest.raises(PlayError, match=r"time limit of 0\.5 s during start"):
         derived.play(rig.request(1))
+
+
+def bystander(tmp: Path) -> subprocess.Popen[bytes]:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+
+def test_kill_group_leaves_a_process_that_took_a_reaped_childs_pid(rig: Rig) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "pass"], text=True)
+    child.wait()
+    other = bystander(rig.tmp)
+    try:
+        child.pid = other.pid  # the pid was freed by the reap and an unrelated process got it
+        kill_group(child)
+        time.sleep(0.3)
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_aborting_a_dead_session_again_never_signals_a_reused_pid(rig: Rig) -> None:
+    session = PlaySession([sys.executable, "-c", "import sys; sys.exit(3)"])
+    with pytest.raises(PlayError, match="ended during start"):
+        session.start()  # the failure path has aborted once already
+    other = bystander(rig.tmp)
+    try:
+        session._child.pid = other.pid  # type: ignore[union-attr]
+        session.abort()
+        session.close()
+        time.sleep(0.3)
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_the_tree_is_noted_on_a_timer_even_when_the_node_never_goes_quiet(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(play_session, "SNAPSHOT_EVERY_S", 0.3)
+    pidfile = rig.tmp / "late.pid"
+    script = (
+        "import json,os,subprocess,sys,time;" + HELLO + "sys.stdin.readline();"
+        "t=time.time();g=None\n"
+        "while time.time()-t<1.5:\n"
+        "    print('chatter',flush=True);time.sleep(0.05)\n"
+        "    if g is None and time.time()-t>0.5:\n"
+        "        g=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
+        f"        open({str(pidfile)!r},'w').write(str(g.pid))\n"
+        "os._exit(3)"
+    )
+    session = PlaySession([sys.executable, "-c", script])
+    session.start()
+    with pytest.raises(PlayError, match="ended during generation 1"):
+        session.play(SessionGeneration(1, "p", "b", "x", "o"))
+    late = int(pidfile.read_text())
+    assert late in session._tree  # noted mid-generation, while Node was still talking
+    assert wait_gone(late)

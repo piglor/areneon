@@ -509,9 +509,16 @@ def start_time(pid: int) -> int | None:
 def kill_group(child: subprocess.Popen[str], known: Mapping[int, int] = {}) -> None:
     """SIGKILL the child and everything below it (game processes and policy workers), and the
     ``known`` processes (pid to start time: a tree seen earlier, which outlives a child that
-    already exited). A pid whose start time changed was reused and is left alone."""
-    gone = [pid for pid, began in known.items() if start_time(pid) != began]
-    for pid in {*_descendants(child.pid), *known, child.pid} - set(gone):
+    already exited).
+
+    The child and what is found below it are signalled only while the child is still running:
+    once it is reaped its pid is free and may belong to an unrelated process. A ``known`` pid
+    whose start time changed was reused and is left alone.
+    """
+    targets = {pid for pid, began in known.items() if start_time(pid) == began}
+    if child.poll() is None:
+        targets |= {child.pid, *_descendants(child.pid)}
+    for pid in targets:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
 
