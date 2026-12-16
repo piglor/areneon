@@ -1,4 +1,4 @@
-"""The C1/C6 checker (protocol `docs/research/evaluation-protocol.md`, C1-C3, C5-C7).
+"""The C1/C6 checker (evaluation protocol C1-C3, C5-C7).
 
 It computes, from CheckpointRecords alone and never by hand, whether an
 opponent is **seen** or **held out** relative to a candidate (C1), and

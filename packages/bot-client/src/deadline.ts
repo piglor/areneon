@@ -1,6 +1,5 @@
 /**
- * Deadline budget for one decision under the VGC Timer (ADR-005 §3,
- * docs/research/timer-deadline-budget.md). Pure functions: the timer state in,
+ * Deadline budget for one decision under the VGC Timer (ADR-005 §3). Pure functions: the timer state in,
  * `submit_within_ms` and `policy_budget_ms` out, both measured from local
  * receipt of the request.
  *

@@ -6,7 +6,7 @@ import { loadEngine, type PokemonSet, type StatTable } from "../src/index.ts";
 // The champions mod's stat formula against stats the game itself displays.
 // Each case is read from an official screenshot of the in-game Stat Points
 // screen (species, Stat Points, stat alignment and the six resulting stats);
-// sources and access dates are in docs/research/stat-formula-and-turn-order-evidence.md
+// sources and access dates are on the project wiki (stat formula and turn order evidence)
 // (S2-S5). The screenshots are promotional material, not a captured fixture,
 // so this pins the engine to the published values: a pin bump that changes
 // `statModify` in data/mods/champions/scripts.ts fails here.
