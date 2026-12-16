@@ -28,7 +28,6 @@ on:
       - packages/team-dataset/scripts/dataset-hash.ts
       - config/identity/dataset-rebind-*.json
   workflow_dispatch:
-    inputs:
 
 permissions:
   contents: read
