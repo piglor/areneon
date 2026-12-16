@@ -160,12 +160,14 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   `team_sets_json` is one array of Showdown sets per team of the pool, in the pool's order. The record must be `closed` or
   `open` (rows are read from validated channels). A `candidate_features` set, any other option the native encoder refuses,
   malformed JSON, a team count that is not the pool's or unreadable engine data raises `ValueError` with a message that
-  states the rule (the engine-data message names no path). `RowEncoder::load` leaks the encoder's tables once (`Box::leak`):
-  one host lives per attempt process, so the leak is bounded by the process. `rows` tuples end in
+  states the rule (the engine-data message names no path). `RowEncoder::load` leaks the encoder's tables (`Box::leak`) once per process for each
+  engine-data root and encoder configuration and shares them with every later load of the same two (a worker in
+  `--requests session` mode builds a host per request, so the tables are not rebuilt; only the teams are per request;
+  `static_loads` counts the builds). `rows` tuples end in
   `(ordinal, mon_rows, n_own, preview)`, the `RowRef` the Python side reads the arena by. Gate: `tests/host_rows_on_ninjask.rs`
   (8 buffers, a place per parked row, digests equal to the observation crates' for the engine's own channels and candidates,
   `candidate_features` refused).
-- **No new native build input.** The encoder is built once and leaked (`Box::leak`; a deep copy of the reducer data's
+- **No new native build input.** The encoder is built once per process and root and configuration, and leaked (`Box::leak`; a deep copy of the reducer data's
   vocabulary) so that per-game readers can hold it across waves; nothing in `areneon-observe*` changed.
 - **Gate** (`tests/rows_gate.rs`, `scripts/native_rows_reference.py`, in the `rust` job with the Python environment): the
   reference encodes every channel corpus decision (both seats), the A1 and A2 pairs and the golden choice corpus with the
@@ -353,6 +355,15 @@ instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON 
 names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
 Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt. The play starts the service before it reads the team pool, so the
 service's start-up (networks, row-invariance gate, cross-worker check) runs beside that read; a plan with fewer games than workers gets a service of its own size instead.
+
+**Worker request mode.** `areneon-wave-worker --requests single` (the default) reads one `wave-request/1` line, plays it, writes its events and exits; the input must end after that
+line. `--requests session` keeps the process: the policy is set up once before the first request (for a ring worker, the mapped and validated ring and its liveness watch), then each
+request line is played in turn, its record events and `done` are written and flushed as soon as it is finished, and the process exits 0 when the input ends. An empty request (no
+entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it (a failed request writes
+nothing of its own). The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
+request's environment); the encoder's tables are built once per process; the ring's sequence numbers go on across requests. Each request's output is that of a process of its own
+(its `done` counters count that request alone); the tests play two real requests, one seating the damage-aware seat, in one session and compare them to separate processes. The
+service does not start workers in session mode yet: the consumer that keeps one worker per run and sends it a request per generation is a separate change.
 
 The service keeps its two start-up checks in a cache directory, so a service that starts with the same code, weights, device and pool adopts the earlier result instead of
 measuring again (a hit re-runs a small sample of each check on its own device first; a miss, a changed input or a failing check runs it in full, and only a pass is stored).
