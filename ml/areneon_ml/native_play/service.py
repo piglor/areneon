@@ -1083,21 +1083,31 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
             return 1
     ports = ports if ports is not None else wave_host.DEFAULT_PORTS
     nets, game = ports.networks_of(args)
-    service = InferenceService(
-        nets,
-        setup.fillers(nets, game),
-        game,
-        run_id=args.run_id,
-        workers=args.workers,
-        device=torch.device(args.device),
-        rows=args.rows,
-        temperature_ppm=args.temperature_ppm,
-        gpus=args.gpus,
-        stdio_base=args.stdio_base,
-    )
-    running.append(service)
+    stops = {signal.SIGTERM, signal.SIGHUP}
+    if args.control:  # held until the service is registered, so a signal cannot slip between
+        signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+    try:
+        service = InferenceService(
+            nets,
+            setup.fillers(nets, game),
+            game,
+            run_id=args.run_id,
+            workers=args.workers,
+            device=torch.device(args.device),
+            rows=args.rows,
+            temperature_ppm=args.temperature_ppm,
+            gpus=args.gpus,
+            stdio_base=args.stdio_base,
+        )
+        running.append(service)
+    except BaseException:
+        if args.control:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)
+        raise
     code = 0
     try:
+        if args.control:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)  # a held signal arrives here
         directory = Path(args.environment_dir)
         directory.mkdir(parents=True, exist_ok=True)
         service.ensure_environment(args, ports, directory)
