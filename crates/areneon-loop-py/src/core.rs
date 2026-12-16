@@ -716,7 +716,7 @@ impl Setup {
             made = Some(Path::new(dir).join(format!("{name}.jsonl")));
             observer = Arc::new(Priored::new(observer, sink));
         }
-        let build = || -> Result<Host<E>, SetupError> {
+        let construct = || -> Result<Host<E>, SetupError> {
             let text = std::fs::read_to_string(&self.dex_path)
                 .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
             let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
@@ -747,12 +747,12 @@ impl Setup {
                 wrap(PortEngine::new(&dex, &teams, n, channels, max_turns))
             })?)
         };
-        let built = build();
+        let result = construct();
         // A host that was not built leaves no file behind.
-        if let Some(path) = made.filter(|_| built.is_err()) {
+        if let Some(path) = made.filter(|_| result.is_err()) {
             let _ = std::fs::remove_file(path);
         }
-        built
+        result
     }
 }
 
