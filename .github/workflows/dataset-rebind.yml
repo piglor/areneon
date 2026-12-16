@@ -6,14 +6,16 @@ name: Dataset rebind
 # team the validator refuses, which must be caught under each pin). The artifact holds both pins' facts and the record body
 # `config/identity/dataset-rebind-*.json` is written from (Redmine #1636). The owner's approval is never written here.
 # Manual only; the dataset is the GitHub Release asset below (synthetic, CC0, public keys), its tarball SHA-256 and its dataset
-# hash are pinned in this file and checked before anything reads it. Same hardening as native-module.yml: the ref is guarded
-# before checkout, the guarded commit is checked out, actions are pinned by SHA, contents: read, and no cache is used at all
-# (CodeQL flags even a restore in the default-branch context after the checkout of a dispatched ref; the run is manual and short).
-run-name: dataset rebind @ ${{ inputs.ref || github.ref_name }}
+# hash are pinned in this file and checked before anything reads it. Same hardening as native-module.yml: actions are pinned by SHA, contents: read, and no cache is used at all
+# (the run is manual and short).
+# There is no ref input and no checkout names a ref: the jobs run the commit the workflow is dispatched on (`gh workflow run dataset-rebind.yml
+# --ref <branch or tag>`; the workflow file and the code are both that ref's), in that ref's own cache scope, so no other branch's code
+# can write into main's. The dispatcher chooses the ref, so only people who can push to the repository can run it (as native-module.yml).
+run-name: dataset rebind @ ${{ github.ref_name }}
 
 on:
   # A workflow dispatch finds a workflow only once it is on main, so a push to any other branch that changes this workflow or
-  # the verifier runs it too, on that branch's own head (and cache scope). The same ref guard applies.
+  # the verifier runs it too, on that branch's own head (and cache scope).
   push:
     branches-ignore: [main]
     paths:
@@ -27,11 +29,6 @@ on:
       - config/identity/dataset-rebind-*.json
   workflow_dispatch:
     inputs:
-      ref:
-        description: The git ref (branch, tag or commit) of this repository to verify with, with its submodule
-        required: true
-        default: main
-        type: string
 
 permissions:
   contents: read
@@ -47,30 +44,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      # See native-module.yml: the ref is chosen by the caller and the job runs with main's cache scope, so before any code of
-      # the ref is checked out it must resolve to a commit already on main or the head of a branch of this repository.
-      - name: the ref is on main or a branch of this repository
-        id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REF: ${{ inputs.ref || github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "the ref has characters outside [A-Za-z0-9._/-]" >&2; exit 1; }
-          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref does not resolve to a commit" >&2; exit 1; }
-          on_main=$(gh api "repos/$REPO/compare/$sha...main" --jq '.status')
-          heads=$(gh api "repos/$REPO/commits/$sha/branches-where-head" --jq 'length')
-          if [[ "$on_main" != "ahead" && "$on_main" != "identical" && "$heads" == "0" ]]; then
-            echo "refused: $sha is neither on main nor the head of a branch of $REPO" >&2
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.ref.outputs.sha }}
           submodules: false
           persist-credentials: false
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
@@ -175,7 +150,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dataset-rebind-${{ steps.ref.outputs.sha }}
+          name: dataset-rebind-${{ github.sha }}
           path: rebind-out
           retention-days: 30
           if-no-files-found: error
