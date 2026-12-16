@@ -58,6 +58,8 @@ export const STAGE_KEYS = ["engine_ns", "reducer_encoder_ns", "policy_ns", "samp
 const MAX_STATS = 64;
 
 export interface WaveHost {
+  /** Starts the host's start-up work early, so the first `play` finds it done or under way; optional, and `close` ends it if no `play` takes it. */
+  warm?(): void;
   play(request: WaveRequest): AsyncIterable<WaveEvent>;
   close(): Promise<void>;
 }

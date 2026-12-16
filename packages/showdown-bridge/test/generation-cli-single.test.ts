@@ -214,6 +214,34 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(seen).toHaveLength(before);
   }, 120_000);
 
+  it("starts the runner's own work before the team pool is read, hands it back in the context and ends it on every path", async () => {
+    const steps: string[] = [];
+    const done = { training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } };
+    const early = { handle: "the host", cancel: () => (steps.push("cancel"), Promise.resolve()) };
+    const runnerOf = (outcome: "ok" | "fail") =>
+      Object.assign(
+        (context: { early?: unknown }) => (steps.push(context.early === early ? "run" : "run without it"), outcome === "ok" ? Promise.resolve(done) : Promise.reject(new Error("the generation failed"))),
+        { start: (wave: unknown) => (steps.push(`start ${JSON.stringify(wave)}`), early) },
+      );
+    const logged: typeof source = (engine) => (steps.push("pool"), source(engine));
+    const run = (args: string[], runner: ReturnType<typeof runnerOf>, pool: typeof source = logged) => runGenerationCli(args, () => undefined, pool, "play.ts", undefined, undefined, undefined, runner);
+    expect(await run([...nativeArgs(join(dir, "e1"), "e1"), "--native-wave", "--native-workers", "2"], runnerOf("ok"))).toBe(0);
+    expect(steps).toEqual(['start {"workers":2}', "pool", "run", "cancel"]);
+    steps.length = 0;
+    await expect(run([...nativeArgs(join(dir, "e2"), "e2"), "--native-wave"], runnerOf("fail"))).rejects.toThrow(/the generation failed/);
+    expect(steps).toEqual(["start {}", "pool", "run", "cancel"]);
+    steps.length = 0;
+    const broken: typeof source = () => {
+      steps.push("pool");
+      throw new Error("the pool is unreadable");
+    };
+    await expect(run([...nativeArgs(join(dir, "e3"), "e3"), "--native-wave"], runnerOf("ok"), broken)).rejects.toThrow(/the pool is unreadable/);
+    expect(steps).toEqual(["start {}", "pool", "cancel"]);
+    steps.length = 0;
+    expect(await run(nativeArgs(join(dir, "e4"), "e4"), runnerOf("ok"))).toBe(0); // no wave: nothing to start
+    expect(steps).toEqual(["pool", "run without it"]);
+  }, 120_000);
+
   it("hands --native-wave and --native-routed to the runner, and refuses them out of place before any game is played", async () => {
     const seen: { native_wave?: unknown }[] = [];
     const runner = (context: { native_wave?: unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));

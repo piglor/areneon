@@ -11,7 +11,8 @@
 // `done` count is not its share, all end the attempt with a `WaveHostError` naming the rule. Nothing is handed on until every worker has finished and the service has
 // exited cleanly, so a failed attempt yields no record at all (a partial generation is never seen by the writers). The service is torn down on every exit: killed if
 // it is still alive, its private directory and any ring object it left behind removed. One service lives for one `play` (one attempt); a persistent service across
-// attempts needs a weight-reload step and is not part of this path.
+// attempts needs a weight-reload step and is not part of this path. `warm()` starts that service before the plan is known to be ready, so its start-up runs beside the caller's own
+// preparation; the first `play` then uses it when its worker count is the one asked for, and `close` removes it if no `play` ever does.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -86,35 +87,78 @@ async function readWorker(input: Readable, share: WaveRequest): Promise<{ lines:
   return { lines, done };
 }
 
+/** One started service: its process, the pipes of its workers, the directory and ring objects it owns. */
+interface Launch {
+  count: number;
+  runId: string;
+  directory: string;
+  child: ChildProcess;
+  ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  unstarted: Promise<never>;
+  tail: () => string;
+}
+
 export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
   if (!Number.isSafeInteger(options.workers) || options.workers < 1) throw new WaveHostError("the ring wave host needs at least one worker");
-  const services = new Set<ChildProcess>();
+  const launches = new Set<Launch>();
+  let warmed: Launch | undefined;
+
+  /** Starts a service for `count` workers; it begins its start-up (networks, rings, the gates) at once. */
+  const launch = (count: number): Launch => {
+    const runId = (options.run_id ?? ((): string => randomBytes(8).toString("hex")))();
+    if (!RUN_ID.test(runId)) throw new WaveHostError("the ring run id is lowercase hex of at most 32 characters");
+    const directory = mkdtempSync(join(tmpdir(), "areneon-ring-"));
+    const stdio: ("ignore" | "pipe")[] = ["ignore", "ignore", "pipe", ...Array.from({ length: count }, () => ["pipe", "pipe"] as const).flat()];
+    let child: ChildProcess;
+    try {
+      child = spawn(options.command, [...(options.args ?? []), "--run-id", runId, "--workers", String(count), "--environment-dir", directory, "--stdio-base", String(SERVICE_STDIO_BASE)], { stdio, ...(options.env === undefined ? {} : { env: options.env }), ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
+    } catch (error) {
+      rmSync(directory, { recursive: true, force: true });
+      throw error;
+    }
+    let tail = "";
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
+    const unstarted = new Promise<never>((_resolve, reject) => child.once("error", () => reject(new WaveHostError("the inference service could not be started"))));
+    unstarted.catch(ignore); // raced by the play; an unread rejection must not end the process
+    createInterface({ input: child.stderr as Readable }).on("line", (line) => {
+      tail = `${tail}${line}\n`.slice(-STDERR_TAIL);
+      options.onStderr?.(line);
+    });
+    for (let index = 0; index < count; index++) (child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).on("error", ignore); // a worker that dies before reading its request: its exit says why
+    const started: Launch = { count, runId, directory, child, ended, unstarted, tail: () => tail };
+    launches.add(started);
+    return started;
+  };
+
+  /** Ends a service that is still running and removes what it owns. */
+  const dispose = (started: Launch): void => {
+    launches.delete(started);
+    if (started.child.exitCode === null && started.child.signalCode === null) started.child.kill("SIGKILL"); // its workers die with it (PR_SET_PDEATHSIG)
+    rmSync(started.directory, { recursive: true, force: true });
+    for (let index = 0; index < started.count; index++) rmSync(join(SHM_DIRECTORY, `areneon-ring-${started.runId}-${index}`), { force: true });
+  };
+
   return {
+    warm(): void {
+      if (warmed !== undefined) return;
+      try {
+        warmed = launch(options.workers);
+      } catch {
+        warmed = undefined; // `play` starts its own and fails with the real message
+      }
+    },
     async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
       const shares = splitWaveRequest(request, Math.max(1, Math.min(options.workers, request.entries.length)));
-      const runId = (options.run_id ?? ((): string => randomBytes(8).toString("hex")))();
-      if (!RUN_ID.test(runId)) throw new WaveHostError("the ring run id is lowercase hex of at most 32 characters");
-      const directory = mkdtempSync(join(tmpdir(), "areneon-ring-"));
-      const stdio: ("ignore" | "pipe")[] = ["ignore", "ignore", "pipe", ...shares.flatMap(() => ["pipe", "pipe"] as const)];
-      let service: ChildProcess | undefined;
-      let tail = "";
-      let finished: Promise<unknown> = Promise.resolve();
+      const early = warmed;
+      warmed = undefined;
+      if (early !== undefined && early.count !== shares.length) dispose(early); // a plan with fewer games than workers needs a service of its own size
+      let service = early !== undefined && early.count === shares.length ? early : undefined;
       try {
-        service = spawn(options.command, [...(options.args ?? []), "--run-id", runId, "--workers", String(shares.length), "--environment-dir", directory, "--stdio-base", String(SERVICE_STDIO_BASE)], { stdio, ...(options.env === undefined ? {} : { env: options.env }), ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
-        const child = service;
-        services.add(child);
-        const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
-        finished = ended;
-        const unstarted = new Promise<never>((_resolve, reject) => child.once("error", () => reject(new WaveHostError("the inference service could not be started"))));
-        unstarted.catch(ignore); // raced below; an unread rejection must not end the process
-        createInterface({ input: child.stderr as Readable }).on("line", (line) => {
-          tail = `${tail}${line}\n`.slice(-STDERR_TAIL);
-          options.onStderr?.(line);
-        });
+        service ??= launch(shares.length);
+        const { child, ended, unstarted } = service;
         const readers = shares.map((share, index) => {
           const toWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable;
           const fromWorker = child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable;
-          toWorker.on("error", ignore); // a worker that dies before reading its request: its exit says why
           toWorker.end(`${JSON.stringify(share)}\n`);
           return readWorker(fromWorker, share);
         });
@@ -128,21 +172,17 @@ export function ringWaveHost(options: RingWaveHostOptions): WaveHost {
       } catch (error) {
         // The workers' stderr is the service's (they inherit it): what they said before they died is here, the driver's own words are not enough to find the cause.
         // A service that is dying has its last words still in the pipe: give it a moment to end before they are read.
-        await Promise.race([finished, new Promise((resolve) => setTimeout(resolve, SETTLE_MS))]);
+        if (service !== undefined) await Promise.race([service.ended, new Promise((resolve) => setTimeout(resolve, SETTLE_MS))]);
+        const tail = service?.tail() ?? "";
         if (error instanceof WaveHostError && tail !== "") throw new WaveHostError(`${error.message}; stderr of the service and its workers, last ${STDERR_TAIL} characters:\n${tail}`);
         throw error;
       } finally {
-        if (service !== undefined) {
-          services.delete(service);
-          if (service.exitCode === null && service.signalCode === null) service.kill("SIGKILL"); // its workers die with it (PR_SET_PDEATHSIG)
-        }
-        rmSync(directory, { recursive: true, force: true });
-        for (let index = 0; index < shares.length; index++) rmSync(join(SHM_DIRECTORY, `areneon-ring-${runId}-${index}`), { force: true });
+        if (service !== undefined) dispose(service);
       }
     },
     close(): Promise<void> {
-      for (const service of services) service.kill("SIGKILL");
-      services.clear();
+      warmed = undefined;
+      for (const started of [...launches]) dispose(started);
       return Promise.resolve();
     },
   };

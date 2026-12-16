@@ -28,6 +28,7 @@ from areneon_ml.native_play.buckets import bucket_index, make_buckets
 from areneon_ml.native_play.host import RinvFailed
 from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
+from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
 
 from tests.ml.model.support import TINY_MODEL, game
 from tests.ml.native_play.support import networks, pool, tiny_config
@@ -732,6 +733,112 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
             service.ensure_environment(args, ports, tmp_path)  # rows vary with the batch
     finally:
         service.stop()
+
+
+def cross_args(tmp_path: Path, cache_dir: Path | None) -> Any:
+    return argparse.Namespace(rinv_cache=None if cache_dir is None else str(cache_dir), seed=1)
+
+
+class IdentityPorts(FakePorts):
+    def __init__(self, identity: str = "p") -> None:
+        super().__init__()
+        self.pool_identity = lambda args, nets, game: identity
+
+
+def cross_service(calls: list[int]) -> InferenceService:
+    service = make_service(1)
+    oracle(service)
+    real = service.cross_worker_check
+
+    def counted(queries: Any, checks: int, seed: int) -> bool:
+        calls.append(checks)
+        return real(queries, checks, seed)
+
+    service.cross_worker_check = counted  # type: ignore[method-assign]
+    return service
+
+
+def test_a_cached_cross_pass_is_resampled_not_rerun(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+    events: list[dict[str, Any]] = []
+    args = cross_args(tmp_path, cache_dir)
+    first: list[int] = []
+    service = cross_service(first)
+    try:
+        queries = probe_queries()
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append)
+        assert first == [service_module.CROSS_CHECKS]
+    finally:
+        service.stop()
+    second: list[int] = []
+    service = cross_service(second)
+    try:
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append)
+        assert second == [CROSS_PROBE_CHECKS]  # a hit: the sample only
+    finally:
+        service.stop()
+    assert [e["outcome"] for e in events] == ["miss", "hit"]
+    assert events[0]["key"] == events[1]["key"]
+    assert (cache_dir / "rinv-cache-events.jsonl").exists()
+    third: list[int] = []
+    service = cross_service(third)
+    try:  # another pool identity is another key
+        assert service._cross_worker_gate(args, IdentityPorts("q"), queries, events.append)
+        assert third == [service_module.CROSS_CHECKS]
+    finally:
+        service.stop()
+
+
+def test_a_failing_cross_check_is_never_stored_and_a_failing_sample_reruns(
+    tmp_path: Path,
+) -> None:
+    cache_dir = tmp_path / "cache"
+    args = cross_args(tmp_path, cache_dir)
+    queries = probe_queries()
+    service = make_service(1)
+    try:
+        batch_dependent(service)
+        assert not service._cross_worker_gate(args, IdentityPorts(), queries, None)
+    finally:
+        service.stop()
+    assert not list(cache_dir.glob("cross-*"))
+    good: list[int] = []
+    service = cross_service(good)
+    try:
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, None)
+    finally:
+        service.stop()
+    assert list(cache_dir.glob("cross-*"))
+    bad = make_service(1)  # the entry is there, the device is not invariant now
+    calls: list[int] = []
+    try:
+        batch_dependent(bad)
+        real = bad.cross_worker_check
+
+        def counted(q: Any, checks: int, seed: int) -> bool:
+            calls.append(checks)
+            return real(q, checks, seed)
+
+        bad.cross_worker_check = counted  # type: ignore[method-assign,assignment]
+        assert not bad._cross_worker_gate(args, IdentityPorts(), queries, None)
+    finally:
+        bad.stop()
+    assert calls == [CROSS_PROBE_CHECKS, service_module.CROSS_CHECKS]
+
+
+def test_without_a_cache_or_an_identity_the_full_check_runs(tmp_path: Path) -> None:
+    for args, ports in (
+        (cross_args(tmp_path, None), IdentityPorts()),
+        (cross_args(tmp_path, tmp_path / "c"), FakePorts()),
+    ):
+        calls: list[int] = []
+        service = cross_service(calls)
+        try:
+            assert service._cross_worker_gate(args, ports, probe_queries(), None)
+        finally:
+            service.stop()
+        assert calls == [service_module.CROSS_CHECKS]
+    assert not (tmp_path / "c").exists()
 
 
 # -- reload checks ------------------------------------------------------------------------------
