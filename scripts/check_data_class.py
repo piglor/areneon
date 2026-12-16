@@ -25,8 +25,8 @@ PokePaste guard does not see JSON teams, so this guard rejects a committed
   ``valid/evaluation-sealed.json`` and ``invalid/collection-evaluation-no-seed.json``
   (a negative sample that is kind evaluation with sealed true). The guard
   checks structure and path, not content: a real Episode relabelled synthetic
-  and placed at an allowlisted path is caught only by review and the O13 hash
-  scan (evaluation-protocol §7). Stringified JSON inside a string is not
+  and placed at an allowlisted path is caught only by review and the evaluation job's hash
+  scan (sealed-test isolation rules). Stringified JSON inside a string is not
   inspected. A marker added by another PR means rebasing onto this constant
   (the pinning test fails until it is edited).
 
