@@ -89,8 +89,8 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** The real ports: a spawned detached process, the real /proc and `performance.now`. */
-export function realPorts(proc: Proc = new Proc()): LaunchPorts {
+/** The real ports (`killWaitMs`: how long `kill` waits for the session's output to close once its processes are gone): a spawned detached process, the real /proc and `performance.now`. */
+export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchPorts {
   return {
     start: (command, args, options) => {
       const child = spawn(command, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "inherit"], detached: true });
@@ -125,7 +125,9 @@ export function realPorts(proc: Proc = new Proc()): LaunchPorts {
             }
             await pause(20);
           }
-          await exited;
+          // a member that left the session may still hold the inherited output pipe: the pipe is dropped, and the wait is bounded
+          child.stdout?.destroy();
+          await within(exited, killWaitMs);
         },
       };
     },

@@ -422,6 +422,26 @@ describe("a void run ends the whole session, not only its first process", () => 
   });
 });
 
+describe("kill() is bounded", () => {
+  it("returns within its bound when a member left the session holding the output pipe", async () => {
+    const dir = tempDir();
+    const pidFile = join(dir, "away");
+    const real = realPorts(undefined, 500);
+    // `setsid` puts the sleeper in a session of its own; it keeps the inherited stdout pipe open, so the session's output never closes
+    const session = real.start("sh", ["-c", `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' & sleep 30`], { cwd: dir, env: process.env });
+    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const away = Number(readFileSync(pidFile, "utf8").trim());
+    try {
+      const started = Date.now();
+      await expect(session.kill()).resolves.toBeUndefined();
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(alive(away)).toBe(true); // out of the session's reach: the bound, not a hang, is what is promised
+    } finally {
+      process.kill(away, "SIGKILL");
+    }
+  });
+});
+
 describe("the boundaries of the generations", () => {
   it("are contiguous: each generation's end is the next one's start, and what a session does after generation_end lands in the next generation", async () => {
     const s = setup("showdown");
@@ -483,7 +503,8 @@ describe("a generation's shadow evidence and the checkpoints' config", () => {
 
 describe("a real tree of busy processes", () => {
   it("matches the reaped total: the tree's CPU while its parts run and exit, and the teardown, within a small bound", async () => {
-    const burn = (ms: number): string => `${process.execPath} -e "const e=Date.now()+${ms};while(Date.now()<e){}"`;
+    // burns until the process itself has used `ms` of CPU, so the figure asserted below holds however loaded the machine is
+    const burn = (ms: number): string => `${process.execPath} -e "while(process.cpuUsage().user+process.cpuUsage().system<${ms * 1000}){}"`;
     const real = realPorts();
     const reapedBefore = real.reapedMs();
     const dir = tempDir();

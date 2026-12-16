@@ -204,6 +204,11 @@ describe("stableTreeCpuMs", () => {
     const world = (t: number) => (t < 3 ? [row(10, 1, 10), row(11, 10, 5)] : [row(10, 1, 10, 5)]);
     expect(stableTreeCpuMs(clocked(world), 10)).toBe(15 * 10);
   });
+  it("needs the third read to agree too: two agreeing reads followed by a change are not accepted", () => {
+    // three stats per pass of two pids: reads 1 and 2 (t 0..3) agree, the third pass (t 4..) sees the child reaped into the parent
+    const world = (t: number) => (t < 4 ? [row(10, 1, 10), row(11, 10, 5)] : [row(10, 1, 10, 9)]);
+    expect(stableTreeCpuMs(clocked(world), 10)).toBe((10 + 9) * 10);
+  });
   it("refuses, with a rule, a tree that never holds still, and is null when the root is gone", () => {
     let spawned = 100;
     const churn = { pids: () => [10, spawned], stat: (pid: number) => (pid === 10 ? row(10, 1, 1) : row(pid, 10, 1)) };
