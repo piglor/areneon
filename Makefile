@@ -16,8 +16,8 @@ showdown:
 
 # Build the frozen engine the contract samples are captured at (fixtures/contracts/sample-engine.json): a separate shallow
 # checkout of the sample commit from the submodule's own remote, built like `make showdown`. It never touches
-# vendor/pokemon-showdown, so a pin bump does not move it. SAMPLE_ENGINE_DIR must match ARENEON_SAMPLE_ENGINE_DIR if set.
-SAMPLE_ENGINE_DIR ?= .tmp/sample-engine/pokemon-showdown
+# vendor/pokemon-showdown, so a pin bump does not move it. One variable names the build: ARENEON_SAMPLE_ENGINE_DIR (an absolute path), read by this target and by the TypeScript loader.
+SAMPLE_ENGINE_DIR ?= $(or $(ARENEON_SAMPLE_ENGINE_DIR),.tmp/sample-engine/pokemon-showdown)
 sample-engine:
 	sha=$$(node -p "JSON.parse(require('fs').readFileSync('fixtures/contracts/sample-engine.json','utf8')).showdown_commit"); \
 	url=$$(git config -f .gitmodules submodule.vendor/pokemon-showdown.url); \

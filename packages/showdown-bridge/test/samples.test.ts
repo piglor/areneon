@@ -85,9 +85,10 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     ],
   ])("readEpisode refuses %s: %s", async (file, message) => {
     expect(Object.keys(fresh)).toContain(file);
-    const known_synthetic = syntheticFixtureHashes(loadSampleEngine());
-    await expect(readEpisode(committed(file), { known_synthetic })).rejects.toThrow(EpisodeError);
-    await expect(readEpisode(committed(file), { known_synthetic })).rejects.toThrow(message);
+    const engine = loadSampleEngine();
+    const known_synthetic = syntheticFixtureHashes(engine);
+    await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
+    await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(message);
   });
 
   it("holds every reader-invalid sample under its contract's directory, and each is refused above", () => {
