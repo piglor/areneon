@@ -41,23 +41,11 @@ const store = async (episode: Episode): Promise<{ hash: string; path: string }> 
 const input = (episodes: { hash: string; path: string }[]) => ({ episodes, evaluation_manifests: [], known_synthetic: KNOWN, behaviour_policy_id: POLICY });
 
 describe("the one verification of a stored Episode", () => {
-  it("is made once per file, and its output is kept for the hashes asked for, not for the others", async () => {
+  it("is made once per file of a stored training pass", async () => {
     const [a, b] = [await store(p1), await store(p2)];
-    const into = new Map();
     const before = seen.ownTeamChecks;
-    await writeStoredTrainingStream({ ...input([a, b]), retain: { hashes: new Set([a.hash]), into } }, { path: join(dir, "kept.jsonl") });
+    await writeStoredTrainingStream(input([a, b]), { path: join(dir, "kept.jsonl") });
     expect(seen.ownTeamChecks - before).toBe(2);
-    expect([...into.keys()]).toEqual([a.hash]);
-    expect(into.get(a.hash).episode).toEqual(p1);
-    expect(into.get(a.hash).observations).toHaveLength(p1.decisions.length);
-  });
-
-  it("changes no byte of the stream or the TrainingSet", async () => {
-    const [a, b] = [await store(p1), await store(p2)];
-    const plain = await writeStoredTrainingStream(input([a, b]), { path: join(dir, "plain.jsonl") });
-    const kept = await writeStoredTrainingStream({ ...input([a, b]), retain: { hashes: new Set([a.hash, b.hash]), into: new Map() } }, { path: join(dir, "retained.jsonl") });
-    expect(kept).toEqual(plain);
-    expect(readFileSync(join(dir, "retained.jsonl"), "utf8")).toBe(readFileSync(join(dir, "plain.jsonl"), "utf8"));
   });
 
   it("builds, without the read-back, the very Episode the read-back returns (the same bytes)", async () => {
@@ -67,7 +55,7 @@ describe("the one verification of a stored Episode", () => {
     expect(jcs(bare as unknown as Json)).toBe(jcs(p1 as unknown as Json));
   });
 
-  it("still refuses a file changed by one byte after it was written, before training uses it, and keeps nothing of it", async () => {
+  it("still refuses a file changed by one byte after it was written, before training uses it", async () => {
     const a = await store(p1);
     const text = readFileSync(a.path, "utf8");
     const at = text.indexOf("|switch|");
@@ -76,17 +64,13 @@ describe("the one verification of a stored Episode", () => {
     expect(changed).toHaveLength(text.length);
     const tampered = join(dir, "tampered.json");
     writeFileSync(tampered, changed);
-    const into = new Map();
-    await expect(writeStoredTrainingStream({ ...input([{ hash: a.hash, path: tampered }]), retain: { hashes: new Set([a.hash]), into } }, { path: join(dir, "t.jsonl") })).rejects.toThrow(TrainingLoaderError);
-    expect(into.size).toBe(0);
+    await expect(writeStoredTrainingStream(input([{ hash: a.hash, path: tampered }]), { path: join(dir, "t.jsonl") })).rejects.toThrow(TrainingLoaderError);
   });
 
   it("still refuses an opponent's hidden line planted in the persisted channel, though the file is named by its own hash", async () => {
     const planted = structuredClone(p1);
     planted.channel = [...planted.channel.slice(0, 30), "|split|p2", ...planted.channel.slice(30)] as Episode["channel"];
     const a = await store(planted);
-    const into = new Map();
-    await expect(writeStoredTrainingStream({ ...input([a]), retain: { hashes: new Set([a.hash]), into } }, { path: join(dir, "p.jsonl") })).rejects.toThrow(/a line only the opponent may see/);
-    expect(into.size).toBe(0);
+    await expect(writeStoredTrainingStream(input([a]), { path: join(dir, "p.jsonl") })).rejects.toThrow(/a line only the opponent may see/);
   });
 });
