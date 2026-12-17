@@ -452,7 +452,8 @@ def test_the_features_shortcut_needs_the_schema_to_say_exactly_what_it_assumes(
             "const", "computed"
         ),
         lambda s: rows(s)["items"]["oneOf"][0].__setitem__(
-            "$ref", "#/definitions/ComputedFeatureRow"
+            "$ref",
+            "#/properties/candidate_features",  # resolves, but not under #/$defs/
         ),
         lambda s: rows(s)["items"]["oneOf"][0].__setitem__("description", "x"),
         lambda s: rows(s).pop("items"),
