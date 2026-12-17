@@ -31,12 +31,13 @@ from typing import Any
 
 from areneon_contracts.contracts import jcs
 from areneon_ml.reducer import Vocabulary
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts.native_reducer_subset import reducer_records
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE_DIR = ROOT / "fixtures" / "native-observation" / "reducer-view"
-FORMAT_DIR = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc"
+FORMAT_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT
 ENGINE_FILE = FORMAT_DIR / "engine-data-2.json"
 # The channel corpora (the harness's ``Kind::Channels``): directory and whether the files are
 # numbered.

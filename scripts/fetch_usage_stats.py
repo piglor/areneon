@@ -10,7 +10,7 @@ back-off up to a limit, any other non-200 answer (a redirect included) stops the
 credentials; nothing else is requested.
 
     PYTHONPATH=.:packages/schema/python python -m scripts.fetch_usage_stats \\
-        --month 2026-09 --cutoff 1630 [--format gen9championsvgc2026regmc] [--out-dir .tmp/chaos]
+        --month 2026-09 --cutoff 1630 [--format <format>] [--out-dir .tmp/chaos]
 
 The raw files go to the gitignored ``--out-dir`` (never committed, never overwritten: a second
 month needs its own directory). The input record is the one #1120 committed, read by
@@ -43,6 +43,7 @@ from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
 from areneon_contracts.contracts import jcs
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts.usage_common import DerivationError, parse_source
 
@@ -52,7 +53,7 @@ BASIS = (
     "owner-accepted-risk: ADR-009 erratum 1, extended to the opponent prior by ADR-025 "
     "erratum E-9.2; aggregate statistics only"
 )
-DEFAULT_FORMAT = "gen9championsvgc2026regmc"
+DEFAULT_FORMAT = ACTIVE_FORMAT
 DEFAULT_PREVIEW_MAP = "generator-matched.uniform-v1.27c735b6.json"
 BASE_URL = "https://www.smogon.com"
 RETRYABLE = frozenset({429, 500, 502, 503, 504})

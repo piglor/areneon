@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ACTIVE_FORMAT,
@@ -10,7 +11,7 @@ import {
 } from "../src/active-regulation.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { OPEN_SHEET_FORMAT } from "../src/open-sheet-corpus.ts";
-import { resolveFormat } from "../src/formats.ts";
+import { DEFAULT_RULES_DIR } from "../src/rules.ts";
 
 const text = readFileSync(ACTIVE_REGULATION_FILE, "utf8");
 const record = JSON.parse(text) as Record<string, unknown>;
@@ -30,8 +31,11 @@ describe("the active regulation record", () => {
   });
 
   it("names formats and a regulation the rules records know", () => {
-    expect(resolveFormat(ACTIVE_FORMAT).regulation).toBe(ACTIVE_REGULATION);
-    expect(resolveFormat(ACTIVE_OPEN_FORMAT).regulation).toBe(ACTIVE_REGULATION);
+    for (const id of [ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT]) {
+      const format = JSON.parse(readFileSync(join(DEFAULT_RULES_DIR, "formats", `${id}.json`), "utf8"));
+      expect(format.format_id).toBe(id);
+      expect(format.regulation).toBe(ACTIVE_REGULATION);
+    }
   });
 
   it("fails closed on a doctored record (negative control)", () => {

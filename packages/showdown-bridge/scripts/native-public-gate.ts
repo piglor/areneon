@@ -6,6 +6,7 @@
 // after a `|request|` line, with the flags so far, and one at the end of the channel (`publicRecords`). The Rust test
 // recomputes the records from the same data and channels and compares the digests, so the comparison runs without Node;
 // test/native-public-gate.test.ts holds these files equal to a fresh reference run.
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { OBJECT_PROTOTYPE_NAMES, publicRecords, readBattle } from "./native-obse
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 export const GATE_DIR = join(ROOT, "fixtures", "native-observation", "public-view");
-const FORMAT_DIR = join(ROOT, "fixtures", "showdown", "gen9championsvgc2026regmc");
+const FORMAT_DIR = join(ROOT, "fixtures", "showdown", ACTIVE_FORMAT);
 /** The channel corpora (the harness's `Kind::Channels`): directory and whether the files are `b<N>.json` or `battle.json`. */
 const CORPORA: readonly [string, boolean][] = [["random", true], ["unavailable", true], ["illusion", false], ["transform", false], ["baton-pass", false], ["fling", false], ["revival", false], ["search-fidelity", true]];
 
@@ -39,7 +40,7 @@ export function buildPublicGate(): { data: unknown; expected: Expected } {
   for (const [dir, numbered] of CORPORA) {
     const names = readdirSync(join(FORMAT_DIR, dir)).filter((n) => (numbered ? /^b\d+\.json$/.test(n) : n === "battle.json")).sort();
     for (const name of names) {
-      const file = `fixtures/showdown/gen9championsvgc2026regmc/${dir}/${name}`;
+      const file = `fixtures/showdown/${ACTIVE_FORMAT}/${dir}/${name}`;
       for (const seat of ["p1", "p2"]) {
         const { lines } = readBattle({ view: "public", root: ROOT, corpus: dir, file, seat });
         expected[`${file}|${seat}`] = [...publicRecords(seat, lines)].map((r) => [r.index, digest(r)]);

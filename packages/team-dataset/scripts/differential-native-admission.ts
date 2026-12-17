@@ -20,6 +20,7 @@
 //       set) and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report.
 //   node packages/team-dataset/scripts/differential-native-admission.ts bench [--n N]
 //       per-query microseconds: the probe, the native backend end to end and the native layer alone, on the same queries.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { closeSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { addBatch, admissionHash, admissionLines, type Backend, newTally } from "@areneon/differential";
@@ -31,7 +32,7 @@ import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-
 import { remembering } from "../src/differential-mechanics.ts";
 import { eachLine } from "../src/dataset-io.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
 const mode = args[0];
 const flag = (name: string, fallback?: string): string => {

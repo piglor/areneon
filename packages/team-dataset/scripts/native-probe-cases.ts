@@ -4,13 +4,14 @@
 // native layer answers differently, so the file is a statement of equality at the pin it was made at.
 //
 //   node packages/team-dataset/scripts/native-probe-cases.ts --out CASES.jsonl [--bin PATH --dex PATH] [--speed N] [--seed S]
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 import { jcs, loadEngine, mechanicsQueryHash, nativeAbstained, nativeCase, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { COMMITTED_CORPORA, corpusBattles, remembering } from "../src/differential-mechanics.ts";
 import { builderQueries, moveSweep, nativeHarness, speedSweep } from "../src/differential-native.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
 const flag = (name: string, fallback?: string): string => {
   const i = args.indexOf(`--${name}`);

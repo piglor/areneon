@@ -9,6 +9,7 @@
 // --max-turns is the turn cap (default 100, the committed GPU run config's `generation.max_turns`).
 //
 // Nothing is written but --out (the summary). The traces are dropped chunk by chunk.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -30,7 +31,7 @@ if (!Number.isSafeInteger(battles) || battles < 1 || !Number.isSafeInteger(start
   process.exit(2);
 }
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const replay = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const source = values.dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
