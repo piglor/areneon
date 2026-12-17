@@ -487,7 +487,8 @@ class Loop:
         teacher = self._teacher_set() if self.prefetch_teacher else None
         pending = None
         if teacher is not None:
-            # Before the play starts any thread or child: the workers fork from a quiet process.
+            # Forked before this generation's play. From generation 2 the play session's reader
+            # thread and child pipes already exist; the workers only read the teacher file.
             teacher.processes = load_workers(
                 self.load_processes, self.load_auto, self.load_memory_mb
             )

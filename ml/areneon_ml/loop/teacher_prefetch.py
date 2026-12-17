@@ -35,7 +35,8 @@ def start(
 ) -> PendingFetch | None:
     """Begin fetching what the learners' coming updates will draw (one pass over the union, each
     index once). ``drawers`` pairs a learner with its previous generation's Battle steps, ``None``
-    where unknown (it then gets no prefetch). Call it from the main thread before the play."""
+    where unknown (it then gets no prefetch). Call it from the main thread before the play; the
+    workers are forked, so a later generation's fork also carries the play session's open pipes."""
     wanted: dict[int, None] = {}
     for learner, steps in drawers:
         if steps is not None:
