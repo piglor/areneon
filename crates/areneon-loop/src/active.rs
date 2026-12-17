@@ -154,6 +154,9 @@ mod tests {
             "{".to_owned(),
             "[]".to_owned(),
             doctored(|v| v["schema_version"] = 2.into()),
+            RECORD.replace("\"schema_version\": 1", "\"schema_version\": 1.0"),
+            doctored(|v| v["format_id"] = "abc\n".into()),
+            doctored(|v| v["regulation"] = "M-C\n".into()),
             doctored(|v| v["extra"] = "x".into()),
             doctored(|v| {
                 v.as_object_mut().unwrap().remove("open_format_id");
@@ -170,5 +173,13 @@ mod tests {
             assert!(parse(&text).is_err(), "{text}");
         }
         assert!(parse(RECORD).is_ok());
+    }
+
+    #[test]
+    fn an_error_names_the_record_path() {
+        for text in ["{", "[]", "{\"schema_version\": 2}"] {
+            let error = parse(text).unwrap_err();
+            assert!(error.contains("config/regulation/active.json"), "{error}");
+        }
     }
 }
