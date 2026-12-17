@@ -475,7 +475,11 @@ def _features_plan(
     shell = copy.deepcopy(found)
     arrays: dict[str, dict[str, str]] = {}
     for name, rule in shell.get("properties", {}).items():
-        if not isinstance(rule, dict) or "items" not in rule:
+        if not isinstance(rule, dict):
+            continue
+        if "items" not in rule:
+            if rule.get("type") == "array":
+                return None
             continue
         branches = _feature_branches(definitions, rule["items"])
         if branches is None:
@@ -666,11 +670,19 @@ class ExampleReader:
         return True
 
     def _features_valid(self, block: object, features: _Features) -> bool:
+        """True when the block is valid by the shell and its rows by their branches.
+
+        The block must come from ``json.loads``: the remembered key is the row's JSON text, which
+        a tuple (as a list) or a non-string key (as a string) would share with another value.
+        """
         if not features.shell.is_valid(block) or not isinstance(block, dict):
             return False
         rows = self._rows
         for array, branches in features.branches.items():
-            for row in block.get(array, ()):
+            found = block.get(array, ())
+            if not isinstance(found, list | tuple):
+                return False
+            for row in found:
                 kind = row.get("kind") if type(row) is dict else None
                 validator = branches.get(kind) if type(kind) is str else None
                 if validator is None:
