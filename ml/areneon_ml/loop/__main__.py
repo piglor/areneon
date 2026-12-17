@@ -36,8 +36,12 @@ the Python named by ``--worker-python`` (CPU torch from the shipped closure). Ex
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import signal
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -220,7 +224,7 @@ def _add_run(commands: Any) -> None:
         "--generation-timeout-minutes",
         type=_positive,
         default=180,
-        help="wall-clock limit of one generation's play phase: past it the Node process group "
+        help="wall-clock limit of one generation's play phase: past it the Node process tree "
         "is killed and the generation fails, nothing committed (operational: the generation's "
         "files are the same for any limit; default 180)",
     )
@@ -302,6 +306,19 @@ def _add_run(commands: Any) -> None:
         "one batched mechanics call and their policy queries are issued together (ADR-030 step 1; "
         "operational: the generation's files are the same with it and without it; each game "
         "process writes its batch-size counts to its stderr)",
+    )
+    run.add_argument(
+        "--session-start-minutes",
+        type=_positive,
+        help="how long the play session may take to print its first line (the run's set-up: "
+        "config, engine, team pool); default: --generation-timeout-minutes (operational)",
+    )
+    run.add_argument(
+        "--per-generation-process",
+        action="store_true",
+        help="start one play process for each generation instead of keeping one play session "
+        "for the run (the comparison path; operational: the generation's files are the same "
+        "bytes either way; a population run and a GPU-inference run always do)",
     )
     run.add_argument(
         "--inference-worker-python",
@@ -939,6 +956,10 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         memory_guard=not args.no_memory_guard,
         profile=args.profile,
         batch_seam=args.batch_seam,
+        session=not args.per_generation_process,
+        session_start_wait_s=(
+            None if args.session_start_minutes is None else args.session_start_minutes * 60.0
+        ),
         gpu_inference=config.generation.inference_device is not None,
         inference_worker_python=args.inference_worker_python,
         inference_cpu=args.inference_cpu,
@@ -1106,6 +1127,29 @@ _SIMPLE = {
 }
 
 
+@contextlib.contextmanager
+def _sigterm_as_exit() -> Iterator[None]:
+    """SIGTERM ends the driver as ``SystemExit(143)``: the run's cleanup (its play session) runs
+    while it unwinds. Only on the main thread and when nothing else handles SIGTERM; the previous
+    handler comes back afterwards."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGTERM)
+    if previous != signal.SIG_DFL:
+        yield
+        return
+
+    def stop(_signal: int, _frame: object) -> None:
+        raise SystemExit(128 + signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     if args.command == "private-test":
@@ -1114,7 +1158,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _refuse_population_dir(args)
         if args.command == "run":
-            out = _run(args)
+            with _sigterm_as_exit():
+                out = _run(args)
         elif args.command == "inspect" and args.resimulate is not None:
             out = resimulate_game(
                 args.run_dir,
