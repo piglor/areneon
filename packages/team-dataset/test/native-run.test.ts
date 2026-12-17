@@ -15,7 +15,7 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -339,6 +339,28 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     for await (const event of host.play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "record", "done"]);
     await host.close();
+  });
+
+  it("offers a run-lifetime host from the service command, unless the caller injected its own wave host", async () => {
+    const script = fileURLToPath(new URL("./support/fake-run-ring-service.ts", import.meta.url));
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
+    expect(() => defaultRunHost(2, { run_dir: "/r" })).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
+    expect(nativeRunnerWith({ wave_host: () => scriptedHost([]) as never }).run_host).toBeUndefined();
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
+    vi.stubEnv("MODE", "ok");
+    const made: string[] = [];
+    const runner = nativeRunnerWith({ run_host: (workers, run) => (made.push(`${workers} ${run.run_dir}`), defaultRunHost(workers, run)) });
+    const host = (runner.run_host as NonNullable<typeof runner.run_host>)({ workers: 2 }, { run_dir: "/r" });
+    expect(made).toEqual(["2 /r"]);
+    const ids = { preview: "a".repeat(64), battle: "b".repeat(64) };
+    host.warm?.(ids);
+    const began = await host.begin({ generation: 1, ...ids });
+    expect(began.served.preview).toMatch(/^[0-9a-f]{64}$/);
+    const kinds: string[] = [];
+    for await (const event of (began.handle as { play(r: unknown): AsyncIterable<{ kind: string }> }).play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
+    expect(kinds).toEqual(["record", "record", "done"]);
+    await host.close();
+    expect(nativeRunnerWith().run_host).toBeTypeOf("function");
   });
 
   it("starts the host program of a valid command list with its arguments, and closes a host the runner could not use", async () => {

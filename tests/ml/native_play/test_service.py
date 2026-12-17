@@ -615,6 +615,19 @@ def test_main_without_optional_arguments_gives_the_workers_only_the_root_and_the
     ]  # fmt: skip
 
 
+def test_a_control_service_starts_its_workers_in_session_mode(tmp_path: Path) -> None:
+    """A run-lifetime service's workers serve a request line for each generation until their
+    input ends; without --control a worker serves one request."""
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    control = service_module.parse_args([*base, "--control", "--parent-pid", "1", "--run-dir", "r"])
+    assert service_module.worker_arguments(control, tmp_path / "c.json", "/r")[-2:] == [
+        "--requests",
+        "session",
+    ]
+    plain = service_module.parse_args(base)
+    assert "--requests" not in service_module.worker_arguments(plain, tmp_path / "c.json", "/r")
+
+
 def test_stop_terminates_workers_still_running() -> None:
     service = make_service(1)
     sleeper = subprocess.Popen(["sleep", "30"])

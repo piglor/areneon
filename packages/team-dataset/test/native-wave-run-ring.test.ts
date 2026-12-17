@@ -1,0 +1,304 @@
+// The run-lifetime wave host over a fake control-mode service and fake session workers: one service and its workers for a whole run, a reload between generations,
+// the same records as a service started for each generation, and every way the service, a reload or a worker can end, none of which leaves an object behind.
+import { randomBytes, createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
+import { ringWaveHost } from "../src/native-wave-ring.ts";
+import { RunHostError, runRingHost } from "../src/native-wave-run-ring.ts";
+import { requestOf, selfEntry } from "./support/wave-pool.ts";
+
+const SIGNALLED = fileURLToPath(new URL("./support/run-ring-signal-script.ts", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("./support/fake-run-ring-service.ts", import.meta.url));
+const dirs: string[] = [];
+const hosts: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const host of hosts.splice(0)) await host.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "run-ring-test-"));
+  dirs.push(dir);
+  return dir;
+};
+const id = (name: string): string => createHash("sha256").update(name).digest("hex");
+const digest = (role: string, checkpoint: string): string => createHash("sha256").update(`${role}:${checkpoint}`).digest("hex");
+const request = (count: number, generation = 1): WaveRequest => requestOf(Array.from({ length: count }, (_, game) => selfEntry(game)), { generation, attempt: 1, ledger_hash: "ledger" }, 4);
+const pair = (generation: number): { preview: string; battle: string } => ({ preview: id(`preview-${generation}`), battle: id(`battle-${generation}`) });
+
+interface Made {
+  host: ReturnType<typeof runRingHost>;
+  argvLog: string;
+  controlLog: string;
+  pids: number[];
+  runId: string;
+  stderr: string[];
+}
+const made = (mode: string, workers = 3, extra: { env?: Record<string, string>; run_id?: () => string } = {}): Made => {
+  const dir = scratch();
+  const runId = randomBytes(6).toString("hex");
+  const pids: number[] = [];
+  const stderr: string[] = [];
+  const argvLog = join(dir, "argv.jsonl");
+  const controlLog = join(dir, "control.jsonl");
+  const host = runRingHost({
+    command: process.execPath,
+    args: [SCRIPT, "--fixed", "x"],
+    workers,
+    run_dir: "/the/run",
+    env: { ...process.env, MODE: mode, ARGV_LOG: argvLog, CONTROL_LOG: controlLog, ...extra.env },
+    run_id: extra.run_id ?? ((): string => runId),
+    onStderr: (line) => {
+      stderr.push(line);
+      if (line.startsWith("pid ")) pids.push(Number(line.slice(4)));
+    },
+  });
+  hosts.push(host);
+  return { host, argvLog, controlLog, pids, runId, stderr };
+};
+const lines = (path: string): string[] => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line !== "") : []);
+const events = async (host: { wave: { play(request: WaveRequest): AsyncIterable<WaveEvent> } }, wave: WaveRequest): Promise<WaveEvent[]> => {
+  const got: WaveEvent[] = [];
+  for await (const event of host.wave.play(wave)) got.push(event);
+  return got;
+};
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const rings = (made_: Made, workers = 3): string[] => Array.from({ length: workers }, (_, i) => `/dev/shm/areneon-ring-${made_.runId}-${i}`).filter(existsSync);
+const codeOf = async (promise: Promise<unknown>): Promise<RunHostError> => {
+  const error = await promise.then(() => undefined, (caught: unknown) => caught);
+  expect(error).toBeInstanceOf(RunHostError);
+  return error as RunHostError;
+};
+const gone = async (m: Made): Promise<void> => {
+  for (const pid of m.pids) await vi.waitFor(() => expect(alive(pid)).toBe(false));
+  await vi.waitFor(() => expect(rings(m)).toEqual([]));
+};
+
+describe("runRingHost", () => {
+  it("starts one service for the whole run, in control mode with the first pair, and reloads it between the generations", async () => {
+    const m = made("ok");
+    for (const generation of [1, 2, 3]) {
+      const served = await m.host.begin({ generation, ...pair(generation) });
+      expect(served).toEqual({ preview: digest("preview", pair(generation).preview), battle: digest("battle", pair(generation).battle) });
+      expect((await events(m.host, request(4, generation))).map((event) => event.kind)).toEqual(["record", "record", "record", "record", "done"]);
+    }
+    const starts = lines(m.argvLog).map((line) => JSON.parse(line) as string[]);
+    expect(starts).toHaveLength(1);
+    const argv = starts[0] as string[];
+    const named = (name: string): string => argv[argv.indexOf(name) + 1] as string;
+    expect(argv.slice(0, 2)).toEqual(["--fixed", "x"]);
+    expect([named("--run-id"), named("--workers"), named("--stdio-base"), named("--run-dir"), named("--parent-pid")]).toEqual([m.runId, "3", "3", "/the/run", String(process.pid)]);
+    expect([named("--preview"), named("--battle")]).toEqual([pair(1).preview, pair(1).battle]);
+    expect(argv).toContain("--control");
+    expect(lines(m.controlLog).map((line) => JSON.parse(line))).toEqual([1, 2, 3].map((generation) => ({ kind: "reload", generation, ...pair(generation) })));
+    await m.host.close();
+    expect(lines(m.controlLog).pop()).toBe('{"kind":"stop"}');
+    await gone(m);
+    expect(existsSync(named("--environment-dir"))).toBe(false);
+  });
+
+  it("plays generations 2 and 3 on the one service as a service started for each generation plays them: the same records, byte for byte", async () => {
+    const persistent = made("ok");
+    const got: Record<number, WaveEvent[]> = {};
+    for (const generation of [1, 2, 3]) {
+      await persistent.host.begin({ generation, ...pair(generation) });
+      got[generation] = await events(persistent.host, request(7, generation));
+    }
+    for (const generation of [2, 3]) {
+      const dir = scratch();
+      const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(generation).preview, "--battle", pair(generation).battle], workers: 3, env: { ...process.env, MODE: "ok", ARGV_LOG: join(dir, "a") } });
+      const reference: WaveEvent[] = [];
+      for await (const event of fresh.play(request(7, generation))) reference.push(event);
+      expect(JSON.stringify(got[generation])).toBe(JSON.stringify(reference));
+      expect(JSON.stringify(got[generation])).toContain(digest("battle", pair(generation).battle).slice(0, 8)); // the records were played with the reloaded weights
+    }
+    expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
+  });
+
+  it("refuses a plan with fewer games than workers, before anything is written to a worker, and goes on", async () => {
+    const m = made("ok");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    for (const count of [0, 2]) expect((await codeOf(events(m.host, request(count)))).code).toBe("plan_too_small");
+    expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
+    expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5);
+  });
+
+  it("fails the run at once when a worker speaks or ends between waves, not at the next wave", async () => {
+    for (const [mode, code] of [["stray-at-1", "protocol"], ["worker-exit-at-1", "worker_died"]] as const) {
+      const m = made(mode);
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await events(m.host, request(3, 1));
+      await gone(m); // nothing was asked of the host since
+      expect((await codeOf(m.host.begin({ generation: 2, ...pair(2) }))).code, mode).toBe(code);
+    }
+  });
+
+  it("ends the run with a typed error and leaves nothing behind when a reload is refused", async () => {
+    const m = made("refuse-at-2");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    await events(m.host, request(3, 1));
+    const error = await codeOf(m.host.begin({ generation: 2, ...pair(2) }));
+    expect(error.code).toBe("reload_refused");
+    expect(error.message).toContain("an id is refused");
+    expect(error).toBeInstanceOf(WaveHostError);
+    await gone(m);
+    expect((await codeOf(m.host.begin({ generation: 3, ...pair(3) }))).code).toBe("reload_refused"); // the run is over: the same error, no new service
+    expect((await codeOf(events(m.host, request(1, 2)))).code).toBe("reload_refused");
+    expect(lines(m.argvLog)).toHaveLength(1);
+  });
+
+  it("ends the run when the gate of a reload fails and the service exits", async () => {
+    const m = made("gate-fails-at-2");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const error = await codeOf(m.host.begin({ generation: 2, ...pair(2) }));
+    expect(error.code).toBe("reload_refused");
+    expect(error.message).toContain("the gate failed");
+    await gone(m);
+  });
+
+  it("ends the run when the service answers a reload with something it cannot read, or with the wrong generation or digests", async () => {
+    const garbage = made("garbage-at-1");
+    expect((await codeOf(garbage.host.begin({ generation: 1, ...pair(1) }))).code).toBe("protocol");
+    await gone(garbage);
+    for (const [mode, reply] of [["wrong-generation", { kind: "reloaded", generation: 9, gate: "full", passed: true, served: { preview: "a".repeat(64), battle: "b".repeat(64) } }], ["not-passed", { kind: "reloaded", generation: 1, gate: "full", passed: false, served: { preview: "a".repeat(64), battle: "b".repeat(64) } }], ["short-digest", { kind: "reloaded", generation: 1, gate: "full", passed: true, served: { preview: "a", battle: "b" } }], ["unknown-kind", { kind: "banana" }], ["not-an-object", 7]] as const) {
+      const m = made("ok", 1, { env: { FIXED_REPLY: JSON.stringify(reply) } });
+      expect((await codeOf(m.host.begin({ generation: 1, ...pair(1) }))).code, mode).toBe("protocol");
+      await gone(m);
+    }
+  });
+
+  it("fails closed when the service says it failed without being asked, and when it dies between generations or in a wave", async () => {
+    const failed = made("unasked-failed-at-1");
+    await failed.host.begin({ generation: 1, ...pair(1) });
+    await vi.waitFor(async () => expect((await codeOf(events(failed.host, request(2)))).code).toBe("service_failed"));
+    expect((await codeOf(events(failed.host, request(2)))).message).toContain("a forward failed");
+    await gone(failed);
+
+    const died = made("die-at-2");
+    await died.host.begin({ generation: 1, ...pair(1) });
+    await died.host.begin({ generation: 2, ...pair(2) });
+    const got: WaveEvent[] = [];
+    const error = await codeOf((async () => { for await (const event of died.host.wave.play(request(4, 2))) got.push(event); })());
+    expect(error.code).toBe("service_died");
+    expect(got).toEqual([]);
+    await gone(died);
+  });
+
+  it("fails closed when a worker dies in a wave, before it was asked and between generations", async () => {
+    const m = made("worker-crash-at-2");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    await events(m.host, request(6, 1));
+    await m.host.begin({ generation: 2, ...pair(2) });
+    const got: WaveEvent[] = [];
+    const error = await codeOf((async () => { for await (const event of m.host.wave.play(request(6, 2))) got.push(event); })());
+    expect(error.code).toBe("worker_died");
+    expect(got).toEqual([]);
+    await gone(m);
+    expect((await codeOf(m.host.begin({ generation: 3, ...pair(3) }))).code).toBe("worker_died");
+  });
+
+  it("never writes the control channel while a wave is playing or a reload is waiting, and ends a wave in play without a stop", async () => {
+    const m = made("ok", 2, { env: { DELAY_MS: "600" } });
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const playing = events(m.host, request(4, 1));
+    await vi.waitFor(() => undefined);
+    expect((await codeOf(m.host.begin({ generation: 2, ...pair(2) }))).code).toBe("busy");
+    expect((await codeOf(events(m.host, request(1, 1)))).code).toBe("busy"); // a second wave on the same workers
+    expect((await playing).map((event) => event.kind)).toEqual(["record", "record", "record", "record", "done"]);
+    expect(lines(m.controlLog)).toHaveLength(1); // only the reload of generation 1
+    const again = codeOf(events(m.host, request(4, 1)));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await m.host.close();
+    expect((await again).code).toMatch(/service_died|closed/);
+    expect(lines(m.controlLog).some((line) => line.includes("stop"))).toBe(false); // killed, not told to stop, while a wave was in play
+    await gone(m);
+
+    const waiting = made("hang", 1);
+    const reload = codeOf(waiting.host.begin({ generation: 1, ...pair(1) }));
+    await vi.waitFor(() => expect(lines(waiting.controlLog)).toHaveLength(1));
+    expect((await codeOf(waiting.host.begin({ generation: 2, ...pair(2) }))).code).toBe("busy");
+    expect((await codeOf(events(waiting.host, request(1)))).code).toBe("busy");
+    expect(lines(waiting.controlLog)).toHaveLength(1);
+    await waiting.host.close();
+    expect((await reload).code).toBe("closed");
+    await gone(waiting);
+  });
+
+  it("refuses work after close, closes twice harmlessly and removes a service it started early when no generation takes it", async () => {
+    const m = made("ok");
+    m.host.warm({ preview: pair(1).preview, battle: pair(1).battle });
+    m.host.warm({ preview: pair(1).preview, battle: pair(1).battle }); // a second warm starts nothing more
+    await vi.waitFor(() => expect(m.pids).toHaveLength(1));
+    expect(lines(m.argvLog)).toHaveLength(1);
+    await m.host.close();
+    await m.host.close();
+    await gone(m);
+    expect((await codeOf(m.host.begin({ generation: 1, ...pair(1) }))).code).toBe("closed");
+    expect((await codeOf(events(m.host, request(1)))).code).toBe("closed");
+    m.host.warm({ preview: pair(1).preview, battle: pair(1).battle }); // nothing starts after the end
+    expect(lines(m.argvLog)).toHaveLength(1);
+  });
+
+  it("takes the service started early for the first generation", async () => {
+    const m = made("ok");
+    m.host.warm({ preview: pair(1).preview, battle: pair(1).battle });
+    await m.host.begin({ generation: 1, ...pair(1) });
+    expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
+    expect(lines(m.argvLog)).toHaveLength(1);
+  });
+
+  it("names a service that cannot be started, a bad run id and a bad worker count", async () => {
+    const missing = runRingHost({ command: "/nonexistent/areneon-inference-service", workers: 2, run_dir: "/r" });
+    hosts.push(missing);
+    expect((await codeOf(missing.begin({ generation: 1, ...pair(1) }))).code).toBe("start");
+    missing.warm({ preview: pair(1).preview, battle: pair(1).battle }); // a failed early start is left to the first generation
+    const refused = runRingHost({ command: "bad\0command", workers: 1, run_dir: "/r" });
+    refused.warm({ preview: pair(1).preview, battle: pair(1).battle });
+    expect((await codeOf(refused.begin({ generation: 1, ...pair(1) }))).code).toBe("start");
+    const badId = made("ok", 1, { run_id: () => "NOT HEX" });
+    expect((await codeOf(badId.host.begin({ generation: 1, ...pair(1) }))).message).toMatch(/lowercase hex/);
+    for (const workers of [0, 1.5, -2]) expect(() => runRingHost({ command: "x", workers, run_dir: "/r" })).toThrow(/at least one worker/);
+    const crashed = made("crash", 2);
+    const error = await codeOf(crashed.host.begin({ generation: 1, ...pair(1) }));
+    expect(error.code).toBe("service_died");
+    expect(error.message).toContain("a worker could not map its ring"); // the service's last words
+  });
+
+  it("starts with the process environment and directory when none are given", async () => {
+    const dir = scratch();
+    const host = runRingHost({ command: process.execPath, args: [SCRIPT], workers: 1, run_dir: "/r", cwd: process.cwd(), env: { ...process.env, MODE: "ok", ARGV_LOG: join(dir, "a") } });
+    hosts.push(host);
+    await host.begin({ generation: 1, ...pair(1) });
+    expect((await events(host, request(1))).map((event) => event.kind)).toEqual(["record", "done"]);
+  });
+
+  it("leaves no service, ring object or scratch directory when the process holding the host is signalled in a wave", async () => {
+    for (const [name, number] of [["SIGTERM", 15], ["SIGINT", 2], ["SIGHUP", 1]] as const) {
+      const runId = randomBytes(6).toString("hex");
+      const child = spawn(process.execPath, [SIGNALLED], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, RUN_ID: runId } });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+      await vi.waitFor(() => expect(out).toContain("ready"), { timeout: 30_000 });
+      const pid = Number(/pid (\d+)/.exec(out)?.[1]);
+      const scratchDir = /dir (\S+)/.exec(out)?.[1] as string;
+      expect(existsSync(`/dev/shm/areneon-ring-${runId}-0`) && existsSync(scratchDir)).toBe(true);
+      child.kill(name);
+      expect(await exited, name).toBe(128 + number);
+      await vi.waitFor(() => expect(alive(pid)).toBe(false));
+      expect(existsSync(scratchDir)).toBe(false);
+      expect([0, 1].filter((i) => existsSync(`/dev/shm/areneon-ring-${runId}-${i}`))).toEqual([]);
+    }
+  }, 120_000);
+});
