@@ -27,8 +27,8 @@ const isNative = values["native-state"] !== undefined;
 // The "engine server": a child whose command line names battle_server.py, burning CPU the harness must count.
 // It burns a fixed amount of its own CPU, writes what it measured to server-cpu.json beside the native summary, then lingers (wall time, no CPU) so the harness's walks see its final CPU.
 const SERVER_CODE = "const t=process.cpuUsage();for(let u=t;u.user+u.system<200000;u=process.cpuUsage()){}const u=process.cpuUsage();require('node:fs').writeFileSync(process.argv[2],JSON.stringify({cpu_us:u.user+u.system}));setTimeout(()=>{},600)";
-const serverCpuFile = join(dirname(values["native-summary"] as string), "server-cpu.json");
-mkdirSync(dirname(serverCpuFile), { recursive: true });
+const serverCpuFile = isNative ? join(dirname(values["native-summary"] as string), "server-cpu.json") : "";
+if (isNative) mkdirSync(dirname(serverCpuFile), { recursive: true });
 const server = new Promise<void>((resolve) => !isNative ? resolve() : spawn(process.execPath, ["-e", SERVER_CODE, "battle_server.py", serverCpuFile], { stdio: "ignore" }).on("exit", () => resolve()));
 burn(150);
 await server;
