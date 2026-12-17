@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Engine, EngineError, loadEngine } from "./engine.ts";
+import { type Engine, loadEngine } from "./engine.ts";
 
 export class SampleEngineError extends Error {
   override name = "SampleEngineError";
@@ -66,15 +66,10 @@ const RECORD = parseSampleEngine(readFileSync(SAMPLE_ENGINE_FILE, "utf8"));
 /** The commit every contract sample names as its engine. */
 export const SAMPLE_SHOWDOWN_COMMIT = RECORD.showdown_commit;
 
-/** Load the frozen engine build; refuses a missing build or a checkout at any other commit. */
+/** Load the frozen engine build; refuses a missing build (`SampleEngineError`) or a checkout at any other commit (`EngineError`). */
 export function loadSampleEngine(dir: string = SAMPLE_ENGINE_DIR): Engine {
   if (!existsSync(join(dir, "dist", "sim", "index.js"))) {
     throw new SampleEngineError("the frozen sample engine is not built; run `make sample-engine`");
   }
-  try {
-    return loadEngine(dir, SAMPLE_SHOWDOWN_COMMIT);
-  } catch (error) {
-    if (error instanceof EngineError) throw new SampleEngineError(`the frozen sample engine is not at the sample commit: ${error.message}`);
-    throw error;
-  }
+  return loadEngine(dir, SAMPLE_SHOWDOWN_COMMIT);
 }
