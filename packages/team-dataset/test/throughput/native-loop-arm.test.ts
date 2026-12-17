@@ -138,8 +138,12 @@ describe("the accounting of the arm's whole tree", () => {
     expect(record.valid).toBe(true);
     const roles = Object.fromEntries(record.cpu.by_role.map((r) => [r.role, r]));
     expect(Object.keys(roles).sort()).toEqual(["native_server", "node"]); // the stand-in is not named play-generation.ts, so the harness calls it by its program
-    expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(150);
-    expect(record.cpu.total_ms).toBeGreaterThanOrEqual(300); // the game process's 150 ms and the server's 200 ms
+    // the server child measured its own CPU; the accounting must hold at least that much of it, less a clock tick or two (the kernel counts in 10 ms ticks)
+    const burned = Math.floor((JSON.parse(readFileSync(join(dir, "arm", "server-cpu.json"), "utf8")) as { cpu_us: number }).cpu_us / 1000);
+    expect(burned).toBeGreaterThanOrEqual(200);
+    const TICKS_MS = 20;
+    expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(burned - TICKS_MS);
+    expect(record.cpu.total_ms).toBeGreaterThanOrEqual(burned + 150 - 2 * TICKS_MS); // the server's measured CPU and the game process's 150 ms
     expect(record.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 122 });
     const sidecar = readLoopPlay(outDir);
     expect(sidecar?.per_game.reduce((n, g) => n + g.decisions, 0)).toBe(122);
