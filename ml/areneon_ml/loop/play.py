@@ -20,13 +20,17 @@ import os
 import signal
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import NativeRequest
+
+if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
+    from areneon_ml.loop.play_session import PlaySession, SessionGeneration
 
 
 class PlayError(RuntimeError):
@@ -91,6 +95,33 @@ class PopulationPlayer(Protocol):
 
 _STDERR_TAIL = 2000
 
+#: How long a play session may take to print its first line when no limit is given.
+START_WAIT_S = 600.0
+
+
+class SessionSlot:
+    """Where a ``NodePlayer`` keeps its run's play session and the native shape it started for."""
+
+    def __init__(self) -> None:
+        self.session: PlaySession | None = None
+        self.shape: tuple[bool, bool, int | None] | None = None
+
+
+def _session_request(request: PlayRequest) -> SessionGeneration:
+    from areneon_ml.loop.play_session import SessionGeneration  # noqa: PLC0415 (import cycle)
+
+    native = request.native
+    return SessionGeneration(
+        request.generation,
+        request.preview,
+        request.battle,
+        request.policy_id,
+        str(request.out_dir),
+        None if native is None else str(native.state_path),
+        None if native is None else str(native.summary_path),
+        None if native is None else native.routed_policy_id,
+    )
+
 
 @dataclass(frozen=True)
 class NodePlayer:
@@ -136,7 +167,7 @@ class NodePlayer:
     #: #1455). Operational: every file the generation writes is the same with it and without it.
     batch_seam: bool = False
     #: The wall-clock limit of one ``play`` call, in seconds (#1100). Past it the driver kills
-    #: the Node process group (the game processes and the policy workers with it) and the
+    #: the Node process tree (the game processes and the policy workers with it) and the
     #: generation fails with a ``PlayError``: nothing is committed. Operational: the
     #: generation's files do not depend on it. ``None`` sets no limit.
     generation_timeout_s: float | None = None
@@ -162,6 +193,18 @@ class NodePlayer:
     #: The summed device counts of the last ``play`` call's workers (``read_inference_stats``),
     #: validated later as part of the run-metrics record; empty when there are none.
     last_inference_device: dict[str, Any] = field(default_factory=dict, compare=False)
+    #: Play every generation of the run in one Node process (``play-generation.ts --session``,
+    #: ``loop.play_session``) instead of one process per generation. The generation's files are
+    #: the same bytes either way. A GPU-inference run keeps the process per generation (its
+    #: workers' device counts are read from a scratch directory made for each ``play`` call).
+    #: Operational: no config, hash or file byte depends on it.
+    session: bool = False
+    #: How long a session may take to print its first line (the run's set-up: config, engine,
+    #: pool); ``None`` takes the generation time limit, else ``START_WAIT_S``. Operational.
+    session_start_wait_s: float | None = None
+    #: The session started by the first ``play`` call (a session's flags are the run's: they
+    #: cannot change from one generation to the next).
+    slot: SessionSlot = field(default_factory=lambda: SessionSlot(), compare=False)  # noqa: PLW0108
 
     def _run(
         self,
@@ -186,7 +229,7 @@ class NodePlayer:
         try:
             stdout, stderr = child.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            _kill_group(child)
+            kill_group(child)
             try:
                 _, stderr = child.communicate(timeout=10)
             except subprocess.TimeoutExpired:  # a descendant outside the group holds a pipe
@@ -196,7 +239,7 @@ class NodePlayer:
                 f"(--generation-timeout-minutes): {stderr[-_STDERR_TAIL:]}"
             ) from None
         except BaseException:
-            _kill_group(child)
+            kill_group(child)
             child.wait()
             raise
         if child.returncode != 0:
@@ -248,6 +291,9 @@ class NodePlayer:
         self.last_profile.clear()
         self.last_divergence.clear()
         self.last_inference_device.clear()
+        if self.session and not self.gpu_inference:
+            self._note(self._session_for(request).play(_session_request(request)))
+            return
         if not self.gpu_inference:
             self._play(request, ())
             return
@@ -310,10 +356,71 @@ class NodePlayer:
             heap_mb=self.node_heap_mb,
             timeout_s=self.generation_timeout_s,
         )
+        self._note(out)
+
+    def _note(self, out: str) -> None:
+        """Keep what the play script reported about its processes (never an input to a file)."""
         self.resource_usage.update(_resource_usage(out))
         self.last_divergence.update(_divergence_line(out))
         if self.profile:
             self.last_profile.update(_profile_line(out))
+
+    def _session_for(self, request: PlayRequest) -> PlaySession:
+        """The run's play session, started by the first generation and kept for the rest.
+
+        A session that failed is not restarted here: it raises ``PlayError`` for every later
+        generation, and the driver stops (a new driver process starts a new session).
+        """
+        native = request.native
+        shape = (
+            native is not None,
+            native is not None and native.wave,
+            None if native is None else native.routed,
+        )
+        if self.slot.session is not None:
+            if self.slot.shape != shape:
+                raise PlayError("the play session was started for other native flags")
+            return self.slot.session
+        from areneon_ml.loop.play_session import PlaySession  # noqa: PLC0415 (import cycle)
+
+        start_wait = self.session_start_wait_s or self.generation_timeout_s or START_WAIT_S
+        session = PlaySession(self._session_command(request), self.generation_timeout_s, start_wait)
+        session.start()
+        self.slot.session, self.slot.shape = session, shape
+        return session
+
+    def _session_command(self, request: PlayRequest) -> list[str]:
+        cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
+        native = request.native
+        return [
+            self.node,
+            *cap,
+            str(self.repo / self.play_script),
+            "--session",
+            *("--config", str(self.config_path)),
+            *("--run-dir", str(self.run_dir)),
+            *("--engine-data", str(self.engine_data)),
+            *("--encoder-version", self.encoder_version),
+            *("--worker-python", self.worker_python),
+            *(("--native-wave",) if native is not None and native.wave else ()),
+            *(
+                ("--native-routed", str(native.routed))
+                if native is not None and native.wave and native.routed is not None
+                else ()
+            ),
+            *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
+            *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),
+            *(("--profile",) if self.profile else ()),
+            *(("--batch-seam",) if self.batch_seam else ()),
+            *self._starts(),
+        ]
+
+    def close(self) -> None:
+        """End the run's play session, if one was started (the driver calls it when the run
+        ends, by an error or by a signal). Safe to call again."""
+        session, self.slot.session = self.slot.session, None
+        if session is not None:
+            session.close()
 
     def calibrate_population(self, request: PopulationCalibrationRequest) -> None:
         """Generation 0 of a population run: the anchors play each other (``--calibrate``)."""
@@ -390,9 +497,28 @@ def _descendants(pid: int) -> list[int]:
     return found
 
 
-def _kill_group(child: subprocess.Popen[str]) -> None:
-    """SIGKILL the child and everything below it (game processes and policy workers)."""
-    for pid in [*_descendants(child.pid), child.pid]:
+def start_time(pid: int) -> int | None:
+    """When ``pid`` started (Linux ``/proc`` clock ticks), or None where it cannot be read."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat.rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def kill_group(child: subprocess.Popen[str], known: Mapping[int, int] = {}) -> None:
+    """SIGKILL the child and everything below it (game processes and policy workers), and the
+    ``known`` processes (pid to start time: a tree seen earlier, which outlives a child that
+    already exited).
+
+    The child and what is found below it are signalled only while the child is still running:
+    once it is reaped its pid is free and may belong to an unrelated process. A ``known`` pid
+    whose start time changed was reused and is left alone.
+    """
+    targets = {pid for pid, began in known.items() if start_time(pid) == began}
+    if child.poll() is None:
+        targets |= {child.pid, *_descendants(child.pid)}
+    for pid in targets:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
 

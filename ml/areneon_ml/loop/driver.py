@@ -312,7 +312,14 @@ class Loop:
         if generations < 0:
             raise LoopError("the number of generations cannot be negative")
         with layout.run_lock(self.run_dir):
-            return self._run_locked(generations)
+            try:
+                return self._run_locked(generations)
+            finally:
+                # The run's play session ends with the run: on success, on an error and on a
+                # signal (the lock is still held, so no second driver plays beside it).
+                close = getattr(self.player, "close", None)
+                if close is not None:
+                    close()
 
     def _run_locked(self, generations: int) -> RunResult:
         layout.ensure_run_dirs(self.run_dir)

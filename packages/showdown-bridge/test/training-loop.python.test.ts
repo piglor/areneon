@@ -4,7 +4,7 @@
 // CI job sets it). The config is the tiny sample of the contract corpus: a few games, two generations, a tiny network.
 import { createHash } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,6 +97,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   let profiledSummary: RunSummary;
   let seamed: string;
   let seamedSummary: RunSummary;
+  let perProcess: string;
+  let perProcessSummary: RunSummary;
   // Three real SIGKILLs of the driver's process group in generation 2, each followed by a resume:
   //  play: the simulator side is alive (Node and the worker), the partial may still be empty;
   //  write: Node has played and is writing its files (generation.json is written last), the worker is still alive;
@@ -117,6 +119,9 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     // The same run with the batch seam (ADR-030 step 1, #1455): two game processes, the games of each wave in lockstep.
     seamed = join(dir, "seamed");
     seamedSummary = run(TINY, seamed, 2, "--batch-seam", "--game-processes", "2");
+    // The same run with one play process per generation: the driver's default keeps one play session for the run.
+    perProcess = join(dir, "per-process");
+    perProcessSummary = run(TINY, perProcess, 2, "--per-generation-process");
     kills.play.dir = join(dir, "killed-playing");
     await killWhen(TINY, kills.play.dir, 2, () => existsSync(partial(kills.play.dir)) && liveProcesses(kills.play.dir).length >= 2);
     expect(liveProcesses(kills.play.dir)).toEqual([]); // the whole group went down with the driver
@@ -249,6 +254,24 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       expect(profile.policy_workers.queries).toBeGreaterThan(0);
       expect(Object.keys(profile.load).sort()).toEqual(["encode_cpu_ms", "encode_ms", "reduce_cpu_ms", "reduce_ms", "validate_cpu_ms", "validate_ms"]);
     }
+  });
+
+  it("keeps one play session for the run without changing a byte: every file of the generations and the checkpoints equals the run with a process per generation", () => {
+    expect(perProcessSummary).toEqual(first);
+    // Every file (a directory is not one) under these: the generations (with the run's own served-weights.json) and the checkpoint store.
+    for (const top of ["generations", "checkpoints"]) {
+      const names = readdirSync(join(uninterrupted, top), { recursive: true, encoding: "utf8" }).sort();
+      expect(readdirSync(join(perProcess, top), { recursive: true, encoding: "utf8" }).sort()).toEqual(names);
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        if (!statSync(join(uninterrupted, top, name)).isFile()) continue;
+        expect(readFileSync(join(perProcess, top, name)).equals(readFileSync(join(uninterrupted, top, name))), `${top}/${name}`).toBe(true);
+      }
+    }
+    // The metrics hold wall-clock readings, which differ in any two runs: the same files, not the same bytes.
+    expect(readdirSync(join(perProcess, "metrics")).sort()).toEqual(readdirSync(join(uninterrupted, "metrics")).sort());
+    expect(json(perProcess, "run-config.json")).toEqual(json(uninterrupted, "run-config.json")); // the flag is not in the config
+    for (const g of [1, 2]) expect(json(uninterrupted, "generations", gen(g), "served-weights.json")).toHaveProperty("format", "served-weights/1");
   });
 
   it("plays the games of a wave in lockstep without changing a byte: every file of every generation equals the run without the batch seam", () => {
