@@ -39,11 +39,19 @@ fn is_regulation(text: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The record's repository path, named in every error.
+const RECORD_PATH: &str = "config/regulation/active.json";
+
 /// Parse and check a record text.
 ///
 /// # Errors
-/// The text is not JSON, not an object of exactly the record's fields, or a field is malformed.
+/// The text is not JSON, not an object of exactly the record's fields, or a field is malformed. The message names
+/// the record's repository path.
 pub fn parse(text: &str) -> Result<ActiveRegulation, String> {
+    parse_record(text).map_err(|rule| format!("{RECORD_PATH}: {rule}"))
+}
+
+fn parse_record(text: &str) -> Result<ActiveRegulation, String> {
     let value: Value = serde_json::from_str(text)
         .map_err(|_| "the active regulation record is not JSON".to_owned())?;
     let object = value

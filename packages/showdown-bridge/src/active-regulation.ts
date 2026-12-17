@@ -24,13 +24,30 @@ export const ACTIVE_REGULATION_FILE = fileURLToPath(new URL("../../../config/reg
 
 const FORMAT_ID = /^[a-z0-9]{1,64}$/;
 const REGULATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,15}$/;
+export const ACTIVE_REGULATION_RECORD_PATH = "config/regulation/active.json";
 const KEYS = ["format_id", "open_format_id", "regulation", "schema_version"];
 
-/** Parses and checks the record text; any other shape throws `ActiveRegulationError`. */
+/** Parses and checks the record text; any other shape throws `ActiveRegulationError` naming the record's repo path. */
 export function parseActiveRegulation(text: string): ActiveRegulation {
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    return parse(text);
+  } catch (error) {
+    if (error instanceof ActiveRegulationError) {
+      throw new ActiveRegulationError(`${ACTIVE_REGULATION_RECORD_PATH}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+function parse(text: string): ActiveRegulation {
+  let value: unknown;
+  let versionSource: string | undefined;
+  try {
+    // The source text tells `1` from `1.0` and `1e0`, which parse to the same number; only an integer literal is accepted.
+    value = JSON.parse(text, (key: string, v: unknown, context?: { source?: string }) => {
+      if (key === "schema_version") versionSource = context?.source;
+      return v;
+    });
   } catch {
     throw new ActiveRegulationError("the active regulation record is not JSON");
   }
@@ -41,7 +58,8 @@ export function parseActiveRegulation(text: string): ActiveRegulation {
   if (Object.keys(record).sort().join() !== KEYS.join()) {
     throw new ActiveRegulationError("the active regulation record does not have exactly its fields");
   }
-  if (record.schema_version !== ACTIVE_REGULATION_SCHEMA_VERSION) {
+  const integerOne = versionSource === String(ACTIVE_REGULATION_SCHEMA_VERSION);
+  if (record.schema_version !== ACTIVE_REGULATION_SCHEMA_VERSION || !integerOne) {
     throw new ActiveRegulationError("the active regulation record has an unknown schema_version");
   }
   const id = (field: string, pattern: RegExp): string => {
