@@ -2770,6 +2770,15 @@ mod tests {
             .collect()
     }
 
+    /// `count` distinct moves the test vocabulary knows (a request naming another is refused as vocabulary before any capacity).
+    fn known_moves(count: usize) -> Vec<&'static str> {
+        let mut ids = numbered("m", 30);
+        ids.extend(numbered("qg", 10));
+        assert!(count <= ids.len(), "the test vocabulary knows {} moves", ids.len());
+        ids.truncate(count);
+        ids
+    }
+
     const HISTORY: HistoryData<'static> = HistoryData {
         stall_moves: &["protect"],
         ally_side_moves: &[],
@@ -3016,7 +3025,7 @@ mod tests {
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = numbered("m", PP + 1);
+            let move_ids = known_moves(PP + 1);
             let rows: Vec<ReqMove<'_>> = move_ids
                 .iter()
                 .map(|id| ReqMove {
@@ -3073,7 +3082,7 @@ mod tests {
     fn the_pp_of_every_move_a_copying_pokemon_listed_is_kept_and_written() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = numbered("m", PP);
+            let move_ids = known_moves(PP);
             let entries = [entry(&[], &[])];
             let mut reducer = start(&v);
             // A Ditto that copied a new foe each time lists four new moves in each request.
@@ -3107,7 +3116,7 @@ mod tests {
             let one = [ReqMove {
                 object: true,
                 extra: &[],
-                id: Some("extra"),
+                id: Some("tackle"),
                 pp: Some(5),
                 maxpp_numeric: true,
             }];
