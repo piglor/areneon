@@ -350,6 +350,18 @@ describe("the launcher refuses before it starts anything", () => {
     await refused(named, [], /names a checkpoint/, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--preview", PREVIEW_A, "--damage-aware-config", named.w.seat]) });
   });
 
+  it("starts the session with the service command carrying the plan's slots, and refuses a command whose slots differ or are absent before anything starts", async () => {
+    const ok = setup();
+    await runGenerationLauncher(ok.argv(), ok.io());
+    const started = JSON.parse((ok.log()[0] as { service: string }).service) as string[];
+    expect(started[started.indexOf("--slots") + 1]).toBe(String(plan.service_slots));
+    expect(plan.service_slots).toBe(512);
+    const other = setup();
+    await refused(other, [], /service slots: .*--slots 64.*512/, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--slots", "64", "--damage-aware-config", other.w.seat]) });
+    const absent = setup();
+    await refused(absent, [], /service slots: .*no --slots/, { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--damage-aware-config", absent.w.seat]) });
+  });
+
   it("different encoder versions for the two checkpoints", async () => {
     const s = setup();
     let n = 0;
