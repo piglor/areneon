@@ -148,6 +148,16 @@ export function generationChecks(plan: WindowPlanV4, facts: GenerationFacts | un
       if (facts.seat_config.shadow_seed !== seedText) throw new Error(`the damage-aware config's shadow_seed is not set explicitly to the plan's ${seed} as the string "${seedText}"`);
       return `the damage-aware config sets shadow_rate_ppm ${rate_ppm} and shadow_seed "${seedText}", the plan's`;
     }),
+    check("service slots", () => {
+      if (plan.native_workers === 0) return "not used: the in-process wave host has no inference service";
+      if (facts === undefined || facts.command === null) throw new Error("the inference service command is not set to a JSON list of strings");
+      const given = facts.command.filter((arg) => arg === "--slots" || arg.startsWith("--slots="));
+      if (given.length === 0) throw new Error(`the inference service command has no --slots: the plan's service_slots is ${plan.service_slots}, and the worker's own default would play instead`);
+      if (given.length > 1) throw new Error("the inference service command names --slots more than once");
+      const value = argAfter(facts.command, "--slots");
+      if (value !== String(plan.service_slots)) throw new Error(`the inference service command has --slots ${value ?? "with no value"}, not the plan's service_slots ${plan.service_slots}`);
+      return `the inference service command carries --slots ${plan.service_slots}, the plan's`;
+    }),
     check("service command", () => {
       if (facts === undefined || facts.command === null) throw new Error(`the ${plan.native_workers > 0 ? "inference service" : "wave host"} command is not set to a JSON list of strings`);
       if (facts.command.some((arg) => /^--(preview|battle)(=|$)/.test(arg))) throw new Error("the command names a checkpoint (--preview or --battle): each generation's request carries its own pair");

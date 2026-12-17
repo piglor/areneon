@@ -49,6 +49,8 @@ export interface WindowPlanV3 {
 export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
   format: "mc-window/4";
   generations: { cold: number; warm: number };
+  /** The game slots of each Rust worker the inference service is started with (`--slots` of its command); the command in force must carry exactly this count. */
+  service_slots: number;
   /** The games each generation of a native run plays through the native play itself (not routed to Showdown); fewer voids the run. */
   min_native_games_per_generation: number;
   /** The battle shadow of a native generation checks at least max(`shadow_min_share_permille` of its native games, `shadow_min_games`), with no difference. */
@@ -81,7 +83,9 @@ export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
 export type WindowPlan = WindowPlanV3 | WindowPlanV4;
 
 const KEYS_V3 = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
-const KEYS_V4 = [...KEYS_V3, "generations", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"];
+const KEYS_V4 = [...KEYS_V3, "generations", "service_slots", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"];
+/** The most game slots a worker takes (`--slots` of the service). */
+export const MAX_SERVICE_SLOTS = 1024;
 /** The most workers a run takes (`--native-workers` of the play script). */
 export const MAX_NATIVE_WORKERS = 999;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -124,6 +128,7 @@ function checkGenerationFields(plan: Record<string, unknown>): void {
   const shadow = plan.seat_shadow;
   const shadowOk = isObject(shadow) && Object.keys(shadow).length === 2 && isCount(shadow.rate_ppm) && shadow.rate_ppm <= 1_000_000 && isCount(shadow.seed, 0);
   const counts = ["min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"].every((key) => isCount(plan[key]));
+  if (!isCount(plan.service_slots) || plan.service_slots > MAX_SERVICE_SLOTS) throw new WindowPlanError(`the window plan's service_slots is a whole number of slots from 1 to ${MAX_SERVICE_SLOTS}`);
   if (!shape || !shadowOk || !counts) throw new WindowPlanError("the window plan's generations are one cold and a number of warm, its seat shadow a rate and a seed, the rest whole numbers");
   if ((plan.cpu_tolerance_permille as number) > 1000 || (plan.full_audit_cost_generations as number) < 1 || (plan.generation_timeout_minutes as number) < 1) throw new WindowPlanError("the window plan's CPU tolerance is at most 1000 parts per thousand, its cost run has a generation and its generation timeout a minute");
   if ((plan.shadow_min_share_permille as number) > 1000) throw new WindowPlanError("the window plan's shadow share is at most 1000 parts per thousand");

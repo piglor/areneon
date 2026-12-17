@@ -281,7 +281,7 @@ function v4Window(f: ReturnType<typeof files>, over: { seat?: object; command?: 
   const run = join(f.dir, "run");
   writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(f.config) });
   writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(f.config) });
-  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--run-dir", "r", "--damage-aware-config", seat];
+  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--slots", "512", "--run-dir", "r", "--damage-aware-config", seat];
   return { env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(command) }, run, seat };
 }
 const v4Args = (f: ReturnType<typeof files>, run: string, extra: string[] = []): string[] => args(f, ["--plan", V4_PLAN, "--run-dir", run, "--checkpoint-a", "1", "--checkpoint-b", "2", ...extra]);
@@ -312,10 +312,32 @@ describe("mc-window preconditions with an mc-window/4 plan", () => {
     runMcWindowCli(v4Args(g, open.run), seat);
     expect(failedOf(seat)).toEqual(["seat shadow"]);
     const h = files();
-    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--battle", BATTLE_A, "--damage-aware-config", seat2] });
+    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--slots", "512", "--battle", BATTLE_A, "--damage-aware-config", seat2] });
     const cmd = io(fakeProc([]), {}, named.env);
     runMcWindowCli(v4Args(h, named.run), cmd);
     expect(failedOf(cmd)).toEqual(["service command"]);
+  });
+});
+
+describe("mc-window preconditions: the service's slots", () => {
+  const withSlots = (slots: string[]): ReturnType<typeof io> & { code: number } => {
+    const f = files();
+    const v = v4Window(f, { command: (seat, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, ...slots, "--damage-aware-config", seat] });
+    const fake = io(fakeProc([]), {}, v.env);
+    return Object.assign(fake, { code: runMcWindowCli(v4Args(f, v.run), fake) });
+  };
+  it("passes when the service command's --slots is the plan's", () => {
+    const fake = withSlots(["--slots", "512"]);
+    expect(fake.code).toBe(0);
+    expect(fake.lines.find((l) => l.startsWith("ok   service slots"))).toContain("512");
+  });
+  it("refuses a command with another slot count or none, naming the rule", () => {
+    for (const slots of [["--slots", "64"], ["--slots=128"], []]) {
+      const fake = withSlots(slots);
+      expect(fake.code, slots.join(" ")).toBe(1);
+      expect(failedOf(fake)).toEqual(["service slots"]);
+      expect(fake.lines.find((l) => l.startsWith("FAIL service slots"))).toContain("512");
+    }
   });
 });
 
