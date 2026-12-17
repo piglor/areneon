@@ -27,19 +27,12 @@ const REGULATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,15}$/;
 export const ACTIVE_REGULATION_RECORD_PATH = "config/regulation/active.json";
 const KEYS = ["format_id", "open_format_id", "regulation", "schema_version"];
 
-/** Parses and checks the record text; any other shape throws `ActiveRegulationError` naming the record's repo path. */
-export function parseActiveRegulation(text: string): ActiveRegulation {
-  try {
-    return parse(text);
-  } catch (error) {
-    if (error instanceof ActiveRegulationError) {
-      throw new ActiveRegulationError(`${ACTIVE_REGULATION_RECORD_PATH}: ${error.message}`);
-    }
-    throw error;
-  }
+function fail(message: string): ActiveRegulationError {
+  return new ActiveRegulationError(`${ACTIVE_REGULATION_RECORD_PATH}: ${message}`);
 }
 
-function parse(text: string): ActiveRegulation {
+/** Parses and checks the record text; any other shape throws `ActiveRegulationError` naming the record's repo path. */
+export function parseActiveRegulation(text: string): ActiveRegulation {
   let value: unknown;
   let versionSource: string | undefined;
   try {
@@ -49,23 +42,23 @@ function parse(text: string): ActiveRegulation {
       return v;
     });
   } catch {
-    throw new ActiveRegulationError("the active regulation record is not JSON");
+    throw fail("the active regulation record is not JSON");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new ActiveRegulationError("the active regulation record is not an object");
+    throw fail("the active regulation record is not an object");
   }
   const record = value as Record<string, unknown>;
   if (Object.keys(record).sort().join() !== KEYS.join()) {
-    throw new ActiveRegulationError("the active regulation record does not have exactly its fields");
+    throw fail("the active regulation record does not have exactly its fields");
   }
   const integerOne = versionSource === String(ACTIVE_REGULATION_SCHEMA_VERSION);
   if (record.schema_version !== ACTIVE_REGULATION_SCHEMA_VERSION || !integerOne) {
-    throw new ActiveRegulationError("the active regulation record has an unknown schema_version");
+    throw fail("the active regulation record has an unknown schema_version");
   }
   const id = (field: string, pattern: RegExp): string => {
     const v = record[field];
     if (typeof v !== "string" || !pattern.test(v)) {
-      throw new ActiveRegulationError(`the active regulation record has a malformed ${field}`);
+      throw fail(`the active regulation record has a malformed ${field}`);
     }
     return v;
   };
@@ -73,7 +66,7 @@ function parse(text: string): ActiveRegulation {
   const open_format_id = id("open_format_id", FORMAT_ID);
   const regulation = id("regulation", REGULATION);
   if (format_id === open_format_id) {
-    throw new ActiveRegulationError("the active regulation record names one format for both sheets");
+    throw fail("the active regulation record names one format for both sheets");
   }
   return { format_id, open_format_id, regulation };
 }
