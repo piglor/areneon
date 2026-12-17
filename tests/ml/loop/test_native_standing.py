@@ -159,6 +159,11 @@ def arg(args: list[str], name: str) -> Path:
     return Path(args[args.index(name) + 1])
 
 
+def without_state_out(args: list[str]) -> list[str]:
+    at = args.index("--state-out")
+    return [*args[:at], *args[at + 2 :]]
+
+
 def open_builder(args: list[str]) -> native_standing.StandingBuilder:
     return native_standing.StandingBuilder.open(
         arg(args, "--config"),
@@ -294,3 +299,44 @@ def test_serve_answers_each_request_from_the_held_root(
     assert json.loads(out[1].read_text())["writers"] == 3
     assert counter.calls == 1
     assert not (tmp_path / "bad.json").exists()
+
+
+def test_serve_refuses_a_bad_line_with_a_sentence_and_keeps_answering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = files(tmp_path)
+    good = tmp_path / "good.json"
+    lines = [
+        "\n",
+        "not json\n",
+        json.dumps({"state_out": str(good)}) + "\n",
+        json.dumps({"generation": 1, "state_out": str(good), "threads": 0}) + "\n",
+        json.dumps({"generation": 1, "state_out": str(good), "writers": True}) + "\n",
+        json.dumps({"generation": 1, "state_out": str(good)}) + "\n",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(lines)))
+    serve_args = [
+        a for a in args if a != "--state-out" and a != args[args.index("--state-out") + 1]
+    ]
+    assert native_standing.main([*serve_args, "--serve"]) == 0
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert ["error" in reply for reply in replies] == [True, True, True, True, False]
+    assert all(r["error"].startswith("native-standing: ") for r in replies if "error" in r)
+    assert good.exists()
+
+
+def test_a_run_without_generation_or_output_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = files(tmp_path)
+    assert native_standing.main([*args]) == 2
+    assert "--generation and --state-out are required" in capsys.readouterr().err
+
+
+def test_a_ledger_that_cannot_be_read_is_refused_with_a_sentence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = files(tmp_path)
+    arg(args, "--backend-ledger").unlink()
+    assert native_standing.main([*args, "--generation", "1"]) == 2
+    assert "native-standing:" in capsys.readouterr().err

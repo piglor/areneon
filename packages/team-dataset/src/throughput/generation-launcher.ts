@@ -8,8 +8,8 @@
 // generations are numbered after the run directory's last committed generation, so the play accepts each as the next; the checkpoints alternate, A on odd requests
 // and B on even ones. The boundaries are contiguous: one snapshot of the tree's CPU (the session and every member of its session or descendant: service, Rust
 // workers, policy workers, shards; utime, stime, cutime and cstime summed) and one clock reading per boundary, taken when the tree holds still (`stableTreeCpuMs`),
-// are the end of a generation and the start of the next, so work after a `generation_end` lands in the next generation. A native generation also pays its standing
-// (`native_standing`, as the real loop does before each play) inside its window: its CPU is added from what the launcher reaped for it. The counts come from the
+// are the end of a generation and the start of the next, so work after a `generation_end` lands in the next generation. A native generation also pays its standing inside its window, as the real loop does before each play: ONE `native_standing --serve` process for the run (the
+// driver reads and checks the root ledger once and builds only the per-generation parts), started in the cold generation, whose CPU each generation adds from its /proc entry and which is ended before the reaped total is read. The counts come from the
 // generation's own files. The session's end after the last boundary is reported apart as the run's `teardown`. The sum of the generations' CPU and the teardown
 // must agree with the CPU the launcher reaped for the whole run within the plan's tolerance (`cpu_tolerance_permille`, `cpu_tolerance_floor_ms`), else the run is void.
 // Not counted, and the same for both arms: the two policy-id lookups (one process each, before the session starts; the real loop computes them in-process).
@@ -25,7 +25,7 @@ import { jcs, type Json, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
 import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
-import { prepareStanding } from "./native-loop-arm.ts";
+import { type StandingServer, type StandingServerRequest, startStandingServer } from "./native-loop-arm.ts";
 import { Proc, sessionPids, stableTreeCpuMs, ticksToMs } from "./procfs.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
@@ -151,8 +151,8 @@ export type Outcome = Omit<GenerationReport, "cpu_ms" | "wall_ms">;
 export interface PlannedGeneration {
   generation: number;
   request: Record<string, string | number>;
-  /** What the real loop does before this generation's play (a native generation's standing); its reaped CPU and its time are the generation's. */
-  prepare?: () => void;
+  /** What the real loop does before this generation's play (a native generation's standing); its time is the generation's, and so is the CPU it reports (a live helper's, in ms) with whatever the launcher reaped meanwhile. */
+  prepare?: () => Promise<number>;
   /** Reads the generation's own lines and files (the lines are what the session printed for it, `generation_end` apart); throws a rule sentence when they cannot be trusted. */
   read(stdout: string): Outcome;
 }
@@ -169,6 +169,8 @@ export interface SessionSpec {
   /** How long one generation (or the session's end) may take before the run is void, in ms. */
   timeout_ms: number;
   tolerance: Tolerance;
+  /** Ends a helper of the run (the standing server) once the session has ended and before the reaped total is read, or when the run is void. */
+  close?: () => Promise<void>;
 }
 
 export type LaunchOutcome = { status: "ok"; run: GenerationRun } | { status: "void"; run_id: string; reason: string };
@@ -227,6 +229,7 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   }
   const voided = async (reason: string): Promise<LaunchOutcome> => {
     const timedOut = await session.kill();
+    await spec.close?.().catch(() => undefined);
     const left = session.members();
     const seconds = Math.round(session.killWaitMs / 100) / 10;
     const detail = [...(timedOut ? [`the session's output did not close within ${seconds} s of ending its processes`] : []), ...(left.length > 0 ? [`session pids still present: ${left.join(", ")}`] : [])];
@@ -247,12 +250,13 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
     let extra = 0;
     if (planned.prepare !== undefined) {
       const reapedAt = ports.reapedMs();
+      let live: number;
       try {
-        planned.prepare();
+        live = await planned.prepare();
       } catch (error) {
         return voided(`generation ${planned.generation} cannot be prepared: ${(error as Error).message}`);
       }
-      extra = ports.reapedMs() - reapedAt;
+      extra = ports.reapedMs() - reapedAt + live;
     }
     session.send(`${JSON.stringify({ kind: "generation", generation: planned.generation, ...planned.request })}\n`);
     const lines: string[] = [];
@@ -284,6 +288,11 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   if (exit === null) return voided(`the session did not exit within ${Math.round(spec.timeout_ms / 1000)} s of its end request`);
   if (session.members().length > 0) return voided("a process of the session was left behind when it exited");
   if (exit !== 0) return { status: "void", run_id: spec.run_id, reason: `the session exited with code ${exit} after its last generation` };
+  try {
+    await spec.close?.();
+  } catch (error) {
+    return { status: "void", run_id: spec.run_id, reason: `the standing server could not be ended: ${(error as Error).message}` };
+  }
   const reaped = ports.reapedMs() - reapedBefore;
   const counted = ((before.cpu ?? first) - first) + extras;
   const problem = cpuConsistencyProblem(counted, reaped, spec.tolerance);
@@ -371,6 +380,8 @@ export interface GenerationLauncherIo {
   /** Runs a command to completion and returns its stdout (the standing and the policy ids; before the session starts, so never part of its CPU). */
   run: RunCommand;
   ports?: LaunchPorts;
+  /** Starts the run's standing server (default: the real Python process). */
+  standing?: (request: StandingServerRequest) => StandingServer;
   /** The idle guard before a run (default: `runIdleGuard`). */
   guard?: () => GuardResult;
 }
@@ -470,6 +481,10 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const ledger = native ? resolve(need("backend-ledger")) : "";
   const auditMode = cost ? "full" : plan.audit_mode;
   const total = cost ? plan.full_audit_cost_generations : plan.generations.cold + plan.generations.warm;
+  // ONE standing server for the run, as the real loop's driver is one process that reads the root ledger once. It is started inside the cold generation's window (its start and
+  // the root's check are that generation's CPU, read from its /proc entry) and ended before the run's reaped total is read, so none of its work is outside the measured run.
+  let server: StandingServer | undefined;
+  const standingServer = (): StandingServer => (server ??= (io.standing ?? startStandingServer)({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger, runDir }));
   const generations: PlannedGeneration[] = Array.from({ length: total }, (_, index) => {
     const generation = firstGeneration + index;
     const own = index % 2 === 0 ? checkpoints.a : checkpoints.b;
@@ -479,7 +494,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     // A native generation's standing is what a fresh play of that generation is handed: built per generation, by the driver's own code, inside the generation's window.
     const statePath = join(workDir, "play", `native-state-g${generation}.json`);
     return native
-      ? { generation, prepare: () => prepareStanding({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger, runDir, generation, statePath, threads: setting, writers: null }, io.run), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
+      ? { generation, prepare: () => standingServer().build({ generation, statePath, threads: setting, writers: null }), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
       : { generation, request: common, read: (stdout) => readShowdownGeneration({ playDir, policyId: own.policyId }, stdout) };
   });
   const script = resolve(io.repoRoot, values["play-script"] as string);
@@ -491,6 +506,6 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const env: Record<string, string | undefined> = native
     ? { ...io.env, ARENEON_NATIVE_AUDIT: auditMode, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(setting), ARENEON_NATIVE_THREADS: String(setting), ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }) }
     : { ...io.env };
-  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms } }, io.ports ?? realPorts());
+  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms }, close: async () => { await server?.close(); } }, io.ports ?? realPorts());
   return write(outcome);
 }

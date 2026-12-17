@@ -43,14 +43,27 @@ def routing_of(config: Any) -> dict[str, Any] | None:
     }
 
 
-def load_backend_ledger(config: Any, path: Path, showdown_commit: str) -> dict[str, Any]:
-    """Read the root ledger (the lines form) of a run and check the run's declaration against it."""
+def declared_admission_hash(config: Any) -> str | None:
+    """The admission hash the run's config names for its ledger (``None``: no native backend)."""
+    entry = _entry(config)
+    return None if entry is None else str(entry["admission_hash"])
+
+
+def load_backend_ledger(
+    config: Any, path: Path, showdown_commit: str, text: str | None = None
+) -> dict[str, Any]:
+    """Read the root ledger (the lines form) of a run and check the run's declaration against it.
+
+    ``text`` is the file's content when the caller has already read it (the one read it keys on).
+    """
     entry = _entry(config)
     routing = routing_of(config)
     if entry is None or routing is None:
         raise LoopError("the run config declares no native battle backend")
     try:
-        ledger = read_backend_admission_lines(path.read_text(encoding="utf-8"), showdown_commit)
+        ledger = read_backend_admission_lines(
+            path.read_text(encoding="utf-8") if text is None else text, showdown_commit
+        )
     except AdmissionError as exc:
         raise LoopError(f"backend ledger: {exc}") from exc
     if admission_hash(ledger) != entry["admission_hash"]:
