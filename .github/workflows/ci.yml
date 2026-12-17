@@ -319,6 +319,8 @@ jobs:
           grep -i -E '^(torch|safetensors) ' <<<"$installed"
       - name: pinned Showdown (cached by the submodule commit)
         uses: ./.github/actions/showdown
+      - name: frozen sample Showdown (cached by the sample commit)
+        uses: ./.github/actions/sample-showdown
       - name: pinned DuckDB command-line tool
         uses: ./.github/actions/duckdb
       - name: vitest shard ${{ matrix.shard }}/12
