@@ -269,16 +269,38 @@ impl<'a> Reducer<'a> {
             }
             None => None,
         };
-        let mut own = Side::new(player);
-        let opponent = Side::new(if seat == 0 { "p2" } else { "p1" });
+        let mut reducer = Reducer {
+            vocab,
+            state: State::new(player),
+            sides: [
+                Side::new(player),
+                Side::new(if seat == 0 { "p2" } else { "p1" }),
+            ],
+            history,
+            preview_own: 0,
+            shown: [[None; POSITIONS]; 2],
+            disguise: [[None; POSITIONS]; 2],
+            pairs: FixedVec::new(),
+            next_pair: 0,
+            team: FixedVec::new(),
+            actions: 0,
+            actor: None,
+            stalling: None,
+            stalling_move: Id::new(),
+            stalling_side: 0,
+            guards: FixedVec::new(),
+        };
+        // Filled in place: a `Side` is about a hundred kilobytes, and a local of its own (built, filled, then moved into the
+        // reducer) is a copy more on the caller's stack at every build.
+        let [own, _] = &mut reducer.sides;
         for set in team {
             let mon = Self::own_mon(vocab, set)?;
             push(&mut own.roster, Field::Roster, mon)?;
         }
-        let mut refs: FixedVec<TeamRef, ROSTER> = FixedVec::new();
         for set in team {
-            push(&mut refs, Field::Roster, Self::team_ref(vocab, set)?)?;
+            push(&mut reducer.team, Field::Roster, Self::team_ref(vocab, set)?)?;
         }
+        let [own, _] = &reducer.sides;
         let roster = own.roster.as_slice();
         for (at, mon) in roster.iter().enumerate() {
             if roster
@@ -292,24 +314,7 @@ impl<'a> Reducer<'a> {
                 );
             }
         }
-        Ok(Reducer {
-            vocab,
-            state: State::new(player),
-            sides: [own, opponent],
-            history,
-            preview_own: 0,
-            shown: [[None; POSITIONS]; 2],
-            disguise: [[None; POSITIONS]; 2],
-            pairs: FixedVec::new(),
-            next_pair: 0,
-            team: refs,
-            actions: 0,
-            actor: None,
-            stalling: None,
-            stalling_move: Id::new(),
-            stalling_side: 0,
-            guards: FixedVec::new(),
-        })
+        Ok(reducer)
     }
 
     /// What `_check_own_sheet` compares a sheet with: the given set as ids.
@@ -2720,6 +2725,23 @@ mod tests {
     use super::*;
     use crate::history::{HistoryData, StallCounter};
     use crate::reducer::request::ReqMove;
+
+    /// The reducer is a fixed-capacity value that every caller holds, and a debug build holds several copies of it at once (the
+    /// build, the `Result` it is returned in, a move into a box); the bounds keep one copy a fraction of a 2 MB thread stack,
+    /// so a capacity raised without a thought for them fails here, not as a stack overflow in a worker.
+    #[test]
+    fn the_reducer_and_its_parts_stay_small_enough_for_a_thread_stack() {
+        use core::mem::size_of;
+        let sizes = format!(
+            "mon {} side {} reducer {}",
+            size_of::<Mon>(),
+            size_of::<Side>(),
+            size_of::<Reducer<'static>>()
+        );
+        assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
+        assert!(size_of::<Side>() <= 128 * 1024, "{sizes}");
+        assert!(size_of::<Reducer<'static>>() <= 384 * 1024, "{sizes}");
+    }
     use crate::reducer::state::PP;
 
     /// A reducer is a fixed-capacity value of hundreds of kilobytes: the tests run on a stack that holds it.

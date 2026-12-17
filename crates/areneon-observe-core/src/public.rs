@@ -2764,6 +2764,22 @@ mod tests {
     use std::string::String;
     use std::vec::Vec;
 
+    /// The reader is a fixed-capacity value that every caller holds, and a debug build holds several copies of it at once;
+    /// the bounds keep one copy a fraction of a 2 MB thread stack (see the reducer's twin test).
+    #[test]
+    fn the_reader_and_its_parts_stay_small_enough_for_a_thread_stack() {
+        use core::mem::size_of;
+        let sizes = format!(
+            "mon {} side {} reader {}",
+            size_of::<Mon>(),
+            size_of::<SideState>(),
+            size_of::<PublicReader<'static>>()
+        );
+        assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
+        assert!(size_of::<SideState>() <= 128 * 1024, "{sizes}");
+        assert!(size_of::<PublicReader<'static>>() <= 384 * 1024, "{sizes}");
+    }
+
     const DATA: PublicData<'static> = PublicData {
         species: &[],
         terrains: &["grassyterrain"],
