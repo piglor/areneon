@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from areneon_ml.worker.protocol import check
@@ -147,7 +147,7 @@ def test_the_limit_is_the_contracts_integer_range() -> None:
 
 # One forward for the prior and the pick (the re-score's combined query).
 
-PICKS = [
+PICKS: list[dict[str, Any]] = [
     {"u": 0},
     {"u": 4_503_599_627_370_496},
     {"u": 9_007_199_254_740_991},
@@ -205,21 +205,22 @@ def test_an_evaluate_query_without_a_pick_gets_no_choice(tmp_path: Path) -> None
 def test_a_combined_query_costs_one_forward_pass(tmp_path: Path) -> None:
     worker = make_worker(tmp_path)
     passes: list[int] = []
-    network = worker._scorer._networks["battle"]
+    scorer: Any = worker._scorer
+    network = scorer._networks["battle"]
     original = network.forward
 
     def counting(*args: Any, **kwargs: Any) -> Any:
         passes.append(1)
         return original(*args, **kwargs)
 
-    network.forward = counting  # type: ignore[method-assign]
+    network.forward = counting
     evaluations(worker, picking(battle_query(), PICKS[5]))
     assert len(passes) == 1
 
 
 def test_a_scorer_that_cannot_temper_in_one_pass_still_answers_the_same(tmp_path: Path) -> None:
     worker = make_worker(tmp_path)
-    stand_in = Worker(_OnePassLess(worker._scorer), ENGINE_DATA_HASH, [], MAX_LINE)
+    stand_in = Worker(cast(Any, _OnePassLess(worker._scorer)), ENGINE_DATA_HASH, [], MAX_LINE)
     for pick in (PICKS[0], PICKS[5]):
         query = picking(battle_query(), pick)
         assert evaluations(stand_in, query)[0] == evaluations(worker, query)[0]
