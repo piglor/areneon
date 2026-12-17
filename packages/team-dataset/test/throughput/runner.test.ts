@@ -81,7 +81,9 @@ describe("runArm on a fake arm", () => {
     expect(result.record.cpu.survivors).toBeGreaterThanOrEqual(1);
     expect(result.record.void_reasons).toContain("survivors");
     const pid = Number(readFileSync(file, "utf8"));
-    for (let i = 0; i < 40 && !isGone(pid); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    // A loaded runner can reap slowly: wait on the condition with a generous bound (the survivor must still really end).
+    const deadline = Date.now() + 10_000;
+    while (!isGone(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
     expect(isGone(pid)).toBe(true);
   });
 
