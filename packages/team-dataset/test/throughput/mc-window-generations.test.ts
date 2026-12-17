@@ -16,7 +16,7 @@ const edit = (change: (plan: Record<string, unknown>) => void): string => {
 describe("the committed mc-window/4 plan", () => {
   it("is one cold and six warm generations of at least 1,280 native games, three workers, two thread points, an explicit seat shadow, the cold ceilings and a 24 hour restart", () => {
     expect(PLAN).toMatchObject({
-      format: "mc-window/4", generations: { cold: 1, warm: 6 }, min_native_games_per_generation: 1280, min_games: 2000, min_decisions: 28_000, native_workers: 3, repeats: 3, game_processes: [4, 6],
+      format: "mc-window/4", generations: { cold: 1, warm: 6 }, min_native_games_per_generation: 1280, min_games: 2000, min_decisions: 28_000, native_workers: 3, service_slots: 512, repeats: 3, game_processes: [4, 6],
       seat_shadow: { rate_ppm: 100_000, seed: expect.any(Number) }, cold_fixed_cpu_ms_max: 60_000, cold_fixed_wall_ms_max: 180_000, restart_hours: 24, floor_permille: 10_000, amortised_floor_permille: 9500, audit_mode: "sampled:13",
     });
     expect(PLAN.native_threads).toHaveLength(2);
@@ -30,6 +30,7 @@ describe("the committed mc-window/4 plan", () => {
     expect(planHashOf({ ...PLAN, restart_hours: 12 })).not.toBe(hash);
     expect(planHashOf({ ...PLAN, seat_shadow: { rate_ppm: 100_000, seed: PLAN.seat_shadow.seed + 1 } })).not.toBe(hash);
     expect(planHashOf({ ...PLAN, shared_improvements: [] })).not.toBe(hash);
+    expect(planHashOf({ ...PLAN, service_slots: 64 })).not.toBe(hash);
   });
   it("is closed: a missing or extra field, a wrong shape or a non-integer is refused", () => {
     expect(() => readWindowPlan(edit((p) => { delete p.restart_hours; }))).toThrow(/exactly its fields/);
@@ -37,6 +38,9 @@ describe("the committed mc-window/4 plan", () => {
     for (const [key, bad] of [["generations", { cold: 2, warm: 6 }], ["generations", { cold: 1 }], ["generations", { cold: 1, warm: 0 }], ["generations", 7], ["seat_shadow", { rate_ppm: 1_000_001, seed: 1 }], ["seat_shadow", { rate_ppm: 1 }], ["seat_shadow", { rate_ppm: 5, seed: -1 }], ["cold_fixed_wall_ms_max", 1.5], ["cold_fixed_cpu_ms_max", 0], ["restart_hours", "24"], ["amortised_floor_permille", null]] as const) {
       expect(() => readWindowPlan(edit((p) => { p[key] = bad; })), `${key} ${JSON.stringify(bad)}`).toThrow(/generations are one cold/);
     }
+    expect(() => readWindowPlan(edit((p) => { delete p.service_slots; }))).toThrow(/exactly its fields/);
+    for (const bad of [0, -1, 1.5, "512", null, 1025]) expect(() => readWindowPlan(edit((p) => { p.service_slots = bad; })), String(bad)).toThrow(/service_slots/);
+    expect(readWindowPlan(edit((p) => { p.service_slots = 1024; })).format).toBe("mc-window/4");
     expect(() => readWindowPlan(edit((p) => { p.native_threads = [1, 2, 4]; }))).toThrow(/two points/);
     expect(() => readWindowPlan(edit((p) => { p.planned_run_generations = 6; }))).toThrow(/planned run is shorter/);
     expect(() => readWindowPlan(edit((p) => { p.shared_improvements = [""]; }))).toThrow(/list of names/);

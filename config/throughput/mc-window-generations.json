@@ -24,6 +24,7 @@
   "min_decisions": 28000,
   "native_threads": [2, 4],
   "native_workers": 3,
+  "service_slots": 512,
   "game_processes": [4, 6],
   "max_game_processes": 6,
   "min_free_ram_gib": 3,
