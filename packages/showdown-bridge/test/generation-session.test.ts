@@ -326,6 +326,33 @@ describe("play-generation --session", () => {
     });
   });
 
+  it("refuses a native request with --game-processes 2 before any further game process starts, and reports why", async () => {
+    const root = mkdtempSync(join(dir, "native-shards-"));
+    const state = join(root, "state.json");
+    writeFileSync(state, "{}");
+    const stub = join(root, "stub-shard.ts");
+    const marker = join(root, "shard-started");
+    writeFileSync(stub, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "started");\nsetTimeout(() => undefined, 60000);\n`);
+    const rejected: unknown[] = [];
+    const spy = (reason: unknown): number => rejected.push(reason);
+    process.on("unhandledRejection", spy);
+    const error = quiet();
+    try {
+      const printed: string[] = [];
+      const extra = { native_state: state, native_summary: join(root, "summary.json"), routed_policy_id: `policy:${"e".repeat(64)}` };
+      const runner = () => Promise.reject(new Error("the native runner must not run"));
+      expect(await runGenerationCli([...common(), "--session", "--game-processes", "2"], (line) => printed.push(line), pool({ n: 0 }) as never, stub, undefined, undefined, undefined, runner as never, lines(request(1, A, B, join(root, "g"), extra)))).toBe(2);
+      expect(printed.at(-1)).toBe('{"code":2,"generation":1,"kind":"generation_end"}');
+      expect(error.mock.calls.flat().join(" ")).toMatch(/a native generation is played by one game process/);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(() => statSync(marker)).toThrow(); // no further game process was started
+      expect(rejected).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", spy);
+      error.mockRestore();
+    }
+  }, 120_000);
+
   it("refuses a request without native_state while the run's native flags are set, instead of ignoring them", async () => {
     const error = quiet();
     try {
