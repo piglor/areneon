@@ -1,5 +1,5 @@
 // The per-generation divergence tripwire of the native wave path. After an attempt has played, a fixed-size sample of its policy decisions is scored
-// again on the policy worker at batch 1 (CPU, the generation's own checkpoints), each with the sampling draw the play used for it. What is scored is
+// again on the policy worker at batch 1 (CPU, the generation's own checkpoints), each with the sampling draw the play used for it, in ONE forward per decision: the worker returns the temperature-1 prior and the action the draw takes from the same pass. What is scored is
 // what the policy saw and nothing more: the seat's own channel and team (rebuilt from its written Episode), the candidates of its request and the rows it
 // played with. The worker's probabilities are held to the ones the play answered with (the host's played-priors sidecar, `native-rescore-priors.ts`): the
 // attempt fails when they differ by more than the bound of the reviewed record `config/native/rescore-bound.v1.json`. A sampled decision with no played
@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
+import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, PolicyReplyError, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
 import { auditQuery } from "./native-audit-port.ts";
 import { priorsKey } from "./native-rescore-priors.ts";
 
@@ -182,6 +182,12 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
   return sample.map((ref) => found.get(ref) as ScoredDecision);
 }
 
+/** The draw of a sampled decision's query (its `u`, and the play's temperature and truncation when it has them): what a combined query asks the worker to pick with. */
+function pickOf(query: PolicyQueryInput): { u: number; temperature_ppm?: number; truncation?: { kind: "threshold"; min_ppm: number } } {
+  const { kind: _kind, ...pick } = query.sampling as { kind: "sample"; u: number; temperature_ppm?: number; truncation?: { kind: "threshold"; min_ppm: number } };
+  return pick;
+}
+
 /** Wrap what a worker's failure is in the rule it broke (its own words are not repeated). */
 const workerFailure = (error: unknown): NativeRescoreError => (error instanceof NativeRescoreError ? error : new NativeRescoreError(`the batch-1 worker could not score the sample (${error instanceof Error ? error.name : "failure"})`));
 
@@ -214,8 +220,10 @@ export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> 
   try {
     await worker.start();
     for (const { key, query, choice } of queries) {
-      if ((await worker.ask("rescore", query)).choice !== choice) differing += 1;
-      const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate" } } as EvaluateQueryInput);
+      // One forward answers both: the T=1 prior the gate compares and the action the play's own draw (`u`, temperature, truncation) takes from the same pass.
+      const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate", pick: pickOf(query) } } as EvaluateQueryInput);
+      if (prior.choice === undefined) throw new PolicyReplyError("a combined query was answered with no choice");
+      if (prior.choice !== choice) differing += 1;
       const mine = temperedPpm(prior.prior_ppm, input.temperature_ppm);
       const theirs = played.get(key);
       if (theirs === undefined || theirs.length !== mine.length) unmatched = true;

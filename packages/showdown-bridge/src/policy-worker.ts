@@ -495,6 +495,13 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
     if (evaluation.prior_ppm.length !== query.candidates.length) {
       throw new PolicyReplyError(`the reply has ${evaluation.prior_ppm.length} prior entries for ${query.candidates.length} candidates`);
     }
+    // The choice is asked for by a pick and by nothing else, and it is one of the query's candidates.
+    const picked = (query.sampling as { pick?: unknown }).pick !== undefined;
+    if (!picked && evaluation.choice !== undefined) throw new PolicyReplyError("the reply carries a choice, but the query asked no pick");
+    if (picked) {
+      if (evaluation.choice === undefined) throw new PolicyReplyError("the reply to a query with a pick has no choice");
+      if (!query.candidates.some((candidate) => candidate.choice === evaluation.choice)) throw new PolicyReplyError(`the reply's choice "${evaluation.choice}" is not among the candidates`);
+    }
     return evaluation;
   }
 

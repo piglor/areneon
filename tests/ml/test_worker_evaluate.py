@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from areneon_ml.worker.protocol import check
@@ -143,3 +143,114 @@ def test_a_value_the_contract_cannot_hold_is_refused(bad: float) -> None:
 
 def test_the_limit_is_the_contracts_integer_range() -> None:
     assert PPM_LIMIT == 2**53 - 1
+
+
+# One forward for the prior and the pick (the re-score's combined query).
+
+PICKS: list[dict[str, Any]] = [
+    {"u": 0},
+    {"u": 4_503_599_627_370_496},
+    {"u": 9_007_199_254_740_991},
+    {"u": 1_234_567_890_123, "temperature_ppm": 500_000},
+    {"u": 4_503_599_627_370_496, "temperature_ppm": 300_000},
+    {
+        "u": 7_000_000_000_000_000,
+        "temperature_ppm": 300_000,
+        "truncation": {"kind": "threshold", "min_ppm": 30_000},
+    },
+    {"u": 3, "truncation": {"kind": "threshold", "min_ppm": 100_000}},
+]
+
+
+def picking(query: dict[str, Any], pick: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    return {**query, "sampling": {"kind": "evaluate", "pick": pick}, **changes}
+
+
+@pytest.mark.parametrize("pick", PICKS)
+def test_the_combined_reply_is_the_separate_evaluate_and_sample_replies(
+    tmp_path: Path, pick: dict[str, Any]
+) -> None:
+    worker = make_worker(tmp_path)
+    base = battle_query()
+    [combined] = evaluations(worker, picking(base, pick))
+    [plain] = evaluations(worker, evaluating(base))
+    [drawn] = evaluations(worker, {**base, "sampling": {"kind": "sample", **pick}})
+    check("evaluation-reply", combined)
+    evaluation = dict(combined["reply"]["evaluation"])
+    choice = evaluation.pop("choice")
+    # Bytes: without the choice it is the evaluate reply; the choice is the sample reply's.
+    assert line({**combined, "reply": {**combined["reply"], "evaluation": evaluation}}) == line(
+        plain
+    )
+    assert choice == drawn["reply"]["recommendation"]["choice"]
+
+
+def test_a_combined_reply_is_bit_identical_after_other_queries(tmp_path: Path) -> None:
+    query = picking(battle_query(query_id=5), PICKS[5])
+    alone = evaluations(make_worker(tmp_path), query)[0]
+    after = evaluations(
+        make_worker(tmp_path),
+        evaluating(preview_query(), query_id=1),
+        picking(battle_query(query_id=2), PICKS[3]),
+        query,
+    )
+    assert alone == after[-1]
+
+
+def test_an_evaluate_query_without_a_pick_gets_no_choice(tmp_path: Path) -> None:
+    [reply] = evaluations(make_worker(tmp_path), evaluating(battle_query()))
+    assert "choice" not in reply["reply"]["evaluation"]
+
+
+def test_a_combined_query_costs_one_forward_pass(tmp_path: Path) -> None:
+    worker = make_worker(tmp_path)
+    passes: list[int] = []
+    scorer: Any = worker._scorer
+    network = scorer._networks["battle"]
+    original = network.forward
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        passes.append(1)
+        return original(*args, **kwargs)
+
+    network.forward = counting
+    evaluations(worker, picking(battle_query(), PICKS[5]))
+    assert len(passes) == 1
+
+
+def test_a_scorer_that_cannot_temper_in_one_pass_still_answers_the_same(tmp_path: Path) -> None:
+    worker = make_worker(tmp_path)
+    stand_in = Worker(cast(Any, _OnePassLess(worker._scorer)), ENGINE_DATA_HASH, [], MAX_LINE)
+    for pick in (PICKS[0], PICKS[5]):
+        query = picking(battle_query(), pick)
+        assert evaluations(stand_in, query)[0] == evaluations(worker, query)[0]
+
+
+class _OnePassLess:
+    """A scorer with ``probabilities`` and ``evaluate`` only (a test stand-in)."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.encoder_version = inner.encoder_version
+
+    def probabilities(self, view: dict[str, Any], **kwargs: Any) -> list[float]:
+        found: list[float] = self._inner.probabilities(view, **kwargs)
+        return found
+
+    def evaluate(self, view: dict[str, Any]) -> tuple[list[float], float]:
+        found: tuple[list[float], float] = self._inner.evaluate(view)
+        return found
+
+
+def test_a_batched_worker_refuses_a_combined_query(tmp_path: Path) -> None:
+    worker = make_worker(tmp_path, inference_max_batch=2)
+    [reply] = worker.answer_batch([picking(battle_query(query_id=1), PICKS[0])])
+    assert reply["reply"]["kind"] == "error"
+    assert reply["reply"]["error"] == "invalid_query"
+
+
+def test_a_combined_query_at_the_default_temperature_must_omit_it(tmp_path: Path) -> None:
+    [reply] = evaluations(
+        make_worker(tmp_path), picking(battle_query(), {"u": 1, "temperature_ppm": 1_000_000})
+    )
+    assert reply["reply"]["kind"] == "error"

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PolicyWorkerError, UnsupportedCandidateError } from "../src/evaluation-harness.ts";
-import { type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, type ValueQueryInput } from "../src/policy-protocol.ts";
+import { type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, readPolicyQuery, type ValueQueryInput } from "../src/policy-protocol.ts";
 import { PolicyHandshakeError, PolicyReplyError, PolicyWorkerClient, type PolicyWorkerOptions } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
@@ -173,6 +173,16 @@ describe("failures are classified for guardActor (ADR-010 section 2)", () => {
   });
 });
 
+describe("a worker that was never started", () => {
+  it("is started by the first beginGame (the routed games of a native generation start it), and not again by the next", async () => {
+    const worker = client("ok");
+    await worker.beginGame();
+    expect(INPUT.candidates.map((c) => c.choice)).toContain((await worker.ask("g1", INPUT)).choice);
+    await worker.beginGame();
+    expect(INPUT.candidates.map((c) => c.choice)).toContain((await worker.ask("g1", INPUT)).choice);
+  });
+});
+
 describe("evaluate queries (ADR-026 section 5)", () => {
   it("returns the prior and value of the worker, re-checked against the query", async () => {
     const worker = await started("ok");
@@ -182,6 +192,31 @@ describe("evaluate queries (ADR-026 section 5)", () => {
     expect(evaluation.value_ppm).toBe(500000);
     // the same session still answers a choice query
     expect(INPUT.candidates.map((c) => c.choice)).toContain((await worker.ask("g1", INPUT)).choice);
+  });
+
+  it("answers a combined query (a pick) with the choice of the same reply, and none without one", async () => {
+    const worker = await started("ok");
+    const pick = { u: 4_503_599_627_370_496, temperature_ppm: 500_000, truncation: { kind: "threshold", min_ppm: 30_000 } };
+    const combined = await worker.evaluate("g1", { ...INPUT, sampling: { kind: "evaluate", pick } } as unknown as EvaluateQueryInput);
+    expect(INPUT.candidates.map((c) => c.choice)).toContain((combined as { choice?: string }).choice);
+    expect("choice" in (await worker.evaluate("g1", EVALUATE))).toBe(false);
+  });
+
+  it.each([
+    ["eval-choice-missing", /no choice/],
+    ["eval-choice-outside", /not among the candidates/],
+  ])("a combined query's invalid reply (%s) is a PolicyReplyError", async (mode, message) => {
+    const worker = await started(mode);
+    await expect(worker.evaluate("g1", { ...INPUT, sampling: { kind: "evaluate", pick: { u: 1 } } } as unknown as EvaluateQueryInput)).rejects.toThrow(message);
+  });
+
+  it("an evaluation with a choice nobody asked for is a PolicyReplyError", async () => {
+    const worker = await started("eval-choice-unasked");
+    await expect(worker.evaluate("g1", EVALUATE)).rejects.toThrow(/asked no pick/);
+  });
+
+  it("readPolicyQuery refuses an explicit default temperature in a pick", () => {
+    expect(() => readPolicyQuery({ ...INPUT, query_id: 1, sampling: { kind: "evaluate", pick: { u: 1, temperature_ppm: 1_000_000 } } })).toThrow(/must be omitted/);
   });
 
   it("keeps the two entry points apart", async () => {

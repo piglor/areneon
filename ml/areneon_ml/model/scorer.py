@@ -109,6 +109,16 @@ class NetworkScorer:
         """
         return self._forward(view, FULL_TEMPERATURE_PPM, with_value=True)
 
+    def evaluate_tempered(
+        self, view: dict[str, Any], temperature_ppm: int | None
+    ) -> tuple[list[float], list[float], float]:
+        """The prior (temperature 1), the probabilities at ``temperature_ppm``, the value: one pass.
+
+        The same logits give both softmaxes, so the first is what ``evaluate`` returns and the
+        second what ``probabilities(view, temperature_ppm)`` returns, byte for byte.
+        """
+        return self._forward_tempered(view, temperature_ppm or FULL_TEMPERATURE_PPM)
+
     @property
     def value_query(self) -> bool:
         """Whether value-only queries are served: neither encoder fills a token or field column
@@ -195,6 +205,29 @@ class NetworkScorer:
                 results[index] = answer
             stopwatch.end("w_fwd", mark)
         return [found for found in results if found is not None]
+
+    def _forward_tempered(
+        self, view: dict[str, Any], temperature_ppm: int
+    ) -> tuple[list[float], list[float], float]:
+        """One forward pass: the temperature-1 probabilities, the tempered ones and the value."""
+        role = view["observation"]["kind"]
+        encoded = self._encoders[role].encode(view)
+        batch = collate([encoded])
+
+        def call(
+            network: PolicyNetwork, device: torch.device
+        ) -> tuple[list[float], list[float], float]:
+            with torch.inference_mode():
+                output = network(_on(batch, device))
+                logits = output.logits[0]
+                prior = [float(p) for p in torch.softmax(logits, dim=-1).tolist()]
+                tempered = prior
+                if temperature_ppm != FULL_TEMPERATURE_PPM:
+                    scaled = logits * (1_000_000 / temperature_ppm)
+                    tempered = [float(p) for p in torch.softmax(scaled, dim=-1).tolist()]
+                return prior, tempered, float(output.value[0].item())
+
+        return self._apply(role, call)
 
     def _forward(
         self, view: dict[str, Any], temperature_ppm: int, with_value: bool
