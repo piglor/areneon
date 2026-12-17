@@ -34,9 +34,10 @@ export async function writeNativeRows(
   episode: Episode,
   hash: string,
   dir: string,
+  observed?: Awaited<ReturnType<typeof decisionObservations>>,
 ): Promise<boolean> {
   if (episode.player !== player) throw new NativeRecordError("bad_decision");
-  return writePlayRows(context, episode, hash, nativePlayRows(record, player), dir);
+  return writePlayRows(context, episode, hash, nativePlayRows(record, player), dir, observed);
 }
 
 export interface TensorAudit {
@@ -54,6 +55,7 @@ export async function auditNativeTensors(
   player: Player,
   episode: Episode,
   digest: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>,
+  known?: Awaited<ReturnType<typeof decisionObservations>>,
 ): Promise<TensorAudit> {
   if (episode.player !== player) throw new NativeRecordError("bad_decision");
   const recorded = new Map<number, string>();
@@ -62,7 +64,7 @@ export async function auditNativeTensors(
     if (recorded.has(d.request_seq)) throw new NativeRecordError("bad_decision");
     recorded.set(d.request_seq, d.tensor_sha256);
   }
-  const observations = await decisionObservations(episode);
+  const observations = known ?? (await decisionObservations(episode));
   // A recorded decision the Episode has no observation for was never compared: a full audit would pass without it, so the record is refused.
   const observed = new Set(observations.map((o) => o.identity.request_seq));
   for (const seq of recorded.keys()) if (!observed.has(seq)) throw new NativeRecordError("bad_decision");
