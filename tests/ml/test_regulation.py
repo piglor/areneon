@@ -92,10 +92,23 @@ def test_rust_embeds_the_same_record_and_checks_it() -> None:
         doctored(format_id=7),
         doctored(format_id="../x"),
         doctored(regulation=""),
+        doctored(format_id="abc\n"),
+        doctored(open_format_id="abc\n"),
+        doctored(regulation="M-C\n"),
+        TEXT.replace('"schema_version": 1', '"schema_version": 1.0'),
+        TEXT.replace('"schema_version": 1', '"schema_version": 1e0'),
         doctored(open_format_id=json.loads(TEXT)["format_id"]),
     ],
 )
 def test_a_doctored_record_is_refused(text: str) -> None:
     assert parse_active_regulation(TEXT)["format_id"] == ACTIVE_FORMAT
     with pytest.raises(ActiveRegulationError):
+        parse_active_regulation(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["{", "[]", doctored(schema_version=2), doctored(format_id="../x")]
+)
+def test_an_error_names_the_record_path(text: str) -> None:
+    with pytest.raises(ActiveRegulationError, match=r"config/regulation/active\.json"):
         parse_active_regulation(text)
