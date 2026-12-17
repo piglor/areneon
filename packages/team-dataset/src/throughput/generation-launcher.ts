@@ -287,7 +287,10 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   const wallTeardown = Math.round(ports.mono() - endedAt);
   if (exit === null) return voided(`the session did not exit within ${Math.round(spec.timeout_ms / 1000)} s of its end request`);
   if (session.members().length > 0) return voided("a process of the session was left behind when it exited");
-  if (exit !== 0) return { status: "void", run_id: spec.run_id, reason: `the session exited with code ${exit} after its last generation` };
+  if (exit !== 0) {
+    await spec.close?.().catch(() => undefined);
+    return { status: "void", run_id: spec.run_id, reason: `the session exited with code ${exit} after its last generation` };
+  }
   try {
     await spec.close?.();
   } catch (error) {

@@ -157,7 +157,15 @@ export function startStandingServer(request: StandingServerRequest, start: Spawn
   const root = request.repoRoot;
   const child = start(request.python, standingServerArgs(request), { PYTHONPATH: `${root}/ml:${root}/packages/schema/python:${root}` });
   const pid = child.pid;
-  const exited = new Promise<number>((done) => child.on("close", (code) => done(code ?? 1)));
+  // A binary that cannot be started is an 'error' event, not an exit: it is kept as the sentence the run is void with, never left to crash the launcher.
+  let failure: string | undefined;
+  const exited = new Promise<number>((done) => {
+    child.on("close", (code) => done(code ?? 1));
+    child.on("error", (error) => {
+      failure = `the standing server could not be started: ${error.message}`;
+      done(1);
+    });
+  });
   child.stdin.on("error", () => undefined); // a server that is gone: its end says why
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   let used = 0;
@@ -173,7 +181,10 @@ export function startStandingServer(request: StandingServerRequest, start: Spawn
     build: async (call) => {
       child.stdin.write(`${JSON.stringify({ generation: call.generation, state_out: call.statePath, ...(call.threads === null ? {} : { threads: call.threads }), ...(call.writers === null ? {} : { writers: call.writers }) })}\n`);
       const line = (await lines.next()).value as string | undefined;
-      if (line === undefined) throw new Error("the standing server ended before it answered");
+      if (line === undefined) {
+        await Promise.race([exited, new Promise<void>((done) => setTimeout(done, 50))]);
+        throw new Error(failure ?? "the standing server ended before it answered");
+      }
       let reply: unknown;
       try {
         reply = JSON.parse(line);
