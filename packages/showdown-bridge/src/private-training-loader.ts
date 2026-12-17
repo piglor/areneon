@@ -126,7 +126,7 @@ export async function loadPrivateTrainingSet(input: PrivateTrainingInput, limits
     feed,
     limits,
     (example, line) => {
-      examples.push(example);
+      examples.push(example as TrainingExample);
       pieces.push(line);
       chars += line.length;
       // The stream as one string must fit one (as for the public loader); a longer stream is written in chunks, not here.

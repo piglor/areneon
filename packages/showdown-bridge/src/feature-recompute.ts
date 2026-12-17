@@ -75,11 +75,12 @@ export async function writePlayRows(
   hash: string,
   played: ReadonlyMap<number, AnyCandidateFeatures>,
   dir: string,
+  observed?: Awaited<ReturnType<typeof decisionObservations>>,
 ): Promise<boolean> {
   const setHash = configuredSetHash(engine, configs);
   const rows: AnyCandidateFeatures[] = [];
   const request_seqs: number[] = [];
-  for (const observation of await decisionObservations(episode)) {
+  for (const observation of observed ?? (await decisionObservations(episode))) {
     const found = played.get(observation.identity.request_seq);
     if (found === undefined || found.feature_set_hash !== setHash) return false;
     rows.push(found);

@@ -286,11 +286,15 @@ export type EpisodeSource = Pick<
  * shows what the opponent revealed. Each team must hash to the entry the
  * battle ran with (`record.team_hashes`), and a `synthetic` label must be
  * proven by `known_synthetic`; anything else is refused.
+ *
+ * The Episode is read back through `readEpisode` before it is returned. `verify: false` skips that read-back, for a caller
+ * that writes the Episode and verifies it once from its persisted bytes (`readEpisodeObserved`) before anything uses it.
  */
 export async function episodeFromRecord(
   record: EpisodeSource,
   player: Player,
   { team, opponent_team, known_synthetic, behaviour_policy_id, collection, class_floor, engine }: EpisodeOptions,
+  { verify = true }: { verify?: boolean } = {},
 ): Promise<Episode> {
   if (record.forfeit !== undefined) {
     throw new EpisodeError("a forfeited game is not an Episode: it is not training data");
@@ -322,7 +326,7 @@ export async function episodeFromRecord(
       };
     });
   // Read back through the reader, on a copy: the record stays the caller's.
-  return await readEpisode({
+  const built = {
     schema_version: 1,
     data_class,
     rights: rightsFor(data_class),
@@ -332,5 +336,6 @@ export async function episodeFromRecord(
     channel: record.channels[player],
     decisions,
     result: { winner: record.winner, turns: record.turns },
-  }, { known_synthetic, ...(engine === undefined ? {} : { engine }) });
+  } as unknown as Episode;
+  return verify ? await readEpisode(built, { known_synthetic, ...(engine === undefined ? {} : { engine }) }) : built;
 }
