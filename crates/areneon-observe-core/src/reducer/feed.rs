@@ -298,7 +298,11 @@ impl<'a> Reducer<'a> {
             push(&mut own.roster, Field::Roster, mon)?;
         }
         for set in team {
-            push(&mut reducer.team, Field::Roster, Self::team_ref(vocab, set)?)?;
+            push(
+                &mut reducer.team,
+                Field::Roster,
+                Self::team_ref(vocab, set)?,
+            )?;
         }
         let [own, _] = &reducer.sides;
         let roster = own.roster.as_slice();
