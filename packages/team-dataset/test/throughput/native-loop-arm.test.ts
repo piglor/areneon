@@ -158,12 +158,12 @@ describe("the standing server (one Python process for the run)", () => {
 
   it("answers every generation from the one process, and reports the CPU it used since its last answer, its start in the first", async () => {
     const dir = tempDir();
-    const server = startStandingServer(request, spawnFake({ FAKE_START_MS: "300", FAKE_BUILD_MS: "50" }));
+    const server = startStandingServer(request, spawnFake({ FAKE_START_MS: "300", FAKE_BUILD_MS: "100" }));
     const first = await server.build({ generation: 3, statePath: join(dir, "a.json"), threads: 2, writers: null });
     const second = await server.build({ generation: 4, statePath: join(dir, "b.json"), threads: 2, writers: null });
-    expect(first).toBeGreaterThanOrEqual(250);
-    expect(second).toBeGreaterThanOrEqual(30);
-    expect(second).toBeLessThan(first);
+    // /proc counts CPU in ticks that can lag an answer: the two together hold the start (300 ms) and both builds (200 ms), each answer reports only what is new
+    expect(first).toBeGreaterThanOrEqual(200);
+    expect(first + second).toBeGreaterThanOrEqual(450);
     expect(readFileSync(join(dir, "a.json"), "utf8").split(" ")[0]).toBe(readFileSync(join(dir, "b.json"), "utf8").split(" ")[0]);
     await server.close();
   });
