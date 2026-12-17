@@ -18,11 +18,10 @@ from typing import Any
 
 import pytest
 from areneon_ml.native_play import service as service_module
-from areneon_ml.native_play.ring import ring_name
 from areneon_ml.native_play.service import InferenceService, ServiceError
 from areneon_ml.native_play.startup_cache import weights_digest
 
-from tests.ml.native_play.support import new_run_id
+from tests.ml.native_play.support import is_ring_fd, new_run_id
 from tests.ml.native_play.test_service import (
     Gated,
     attach,
@@ -107,8 +106,8 @@ def converse(g: Gated, payload: bytes, *, eof: bool = True) -> tuple[int, list[d
     return code, [json.loads(line) for line in data.splitlines()]
 
 
-def ring_paths(service: InferenceService) -> list[str]:
-    return [r.path for r in service.rings]
+def ring_fds(service: InferenceService) -> list[int]:
+    return [r.fd for r in service.rings]
 
 
 def test_a_reload_replies_with_the_served_digests_and_the_gate_kind(gated: Gated) -> None:
@@ -225,20 +224,20 @@ def test_a_serve_error_is_reported_unasked_and_ends_the_service_with_one(
         raise RuntimeError("device lost")
 
     monkeypatch.setattr(gated.service.inference, "forward_rows", boom)
-    paths = ring_paths(gated.service)
+    fds = ring_fds(gated.service)
     code, replies = converse(gated, lines({"kind": "status"}), eof=False)
     assert code == 1
     assert [r["kind"] for r in replies] == ["failed"]  # nothing is read after it
     assert "device lost" in replies[0]["rule"]
-    assert not any(os.path.exists(p) for p in paths)
+    assert not any(is_ring_fd(p) for p in fds)
 
 
-def test_stop_and_end_of_input_both_unlink_the_rings(gated: Gated) -> None:
-    paths = ring_paths(gated.service)
-    assert all(os.path.exists(p) for p in paths)
+def test_stop_and_end_of_input_both_close_the_rings(gated: Gated) -> None:
+    fds = ring_fds(gated.service)
+    assert all(is_ring_fd(p) for p in fds)
     code, replies = converse(gated, lines({"kind": "stop"}, {"kind": "status"}), eof=False)
     assert (code, replies) == (0, [])  # the request after stop is never read
-    assert not any(os.path.exists(p) for p in paths)
+    assert not any(is_ring_fd(p) for p in fds)
     assert gated.service.rings == []
 
 
@@ -249,10 +248,10 @@ def test_a_quiet_channel_ends_after_the_idle_time(gated: Gated) -> None:
 
 def test_end_of_input_stops_the_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     g = Gated(tmp_path, monkeypatch)
-    paths = ring_paths(g.service)
+    fds = ring_fds(g.service)
     code, replies = converse(g, b"")
     assert (code, replies) == (0, [])
-    assert not any(os.path.exists(p) for p in paths)
+    assert not any(is_ring_fd(p) for p in fds)
     assert g.service.rings == []
 
 
@@ -408,7 +407,6 @@ def test_main_in_control_mode_serves_the_channel_until_stop(
     assert [r["kind"] for r in replies] == ["status", "reloaded"]
     assert replies[1]["gate"] == "full"
     assert replies[1]["passed"] is True
-    assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
 
 
 def test_a_process_bound_to_its_parent_dies_with_it() -> None:
@@ -619,7 +617,6 @@ def test_sigterm_stops_a_control_service_cleanly(tmp_path: Path) -> None:
         "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", str(base),
         "--run-dir", str(run_dir), "--control", "--parent-pid", str(os.getpid()),
     ]  # fmt: skip
-    ring = os.path.join("/dev/shm", ring_name(run, 0))
     proc = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(base, base + 1)
     )
@@ -632,10 +629,8 @@ def test_sigterm_stops_a_control_service_cleanly(tmp_path: Path) -> None:
         ready, _, _ = select.select([proc.stdout], [], [], 180)
         assert ready, "the service did not come up"
         assert json.loads(proc.stdout.readline())["kind"] == "status"
-        assert os.path.exists(ring)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=30) == 128 + signal.SIGTERM
-        assert not os.path.exists(ring)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -666,10 +661,10 @@ def test_a_signal_is_ignored_once_the_service_is_stopping() -> None:
 
 def test_stop_is_idempotent() -> None:
     service = make_service()
-    paths = ring_paths(service)
+    fds = ring_fds(service)
     service.stop()
     service.stop()
-    assert not any(os.path.exists(p) for p in paths)
+    assert not any(is_ring_fd(p) for p in fds)
 
 
 def test_a_service_that_cannot_be_made_leaves_the_stop_signals_unblocked(

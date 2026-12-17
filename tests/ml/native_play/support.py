@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from functools import cache
 from pathlib import Path
@@ -62,6 +63,14 @@ def tiny_config(path: Path) -> Path:
 
 TEST_RUN_PREFIX = "7e57"  # hex, so a valid run id; no other process names a ring with it
 made_run_ids: list[str] = []  # the run ids this test process made, read by the ring cleanup
+
+
+def is_ring_fd(fd: int) -> bool:
+    """Whether descriptor number ``fd`` of this process is still an open ring memfd."""
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}").startswith("/memfd:areneon-ring-")
+    except OSError:
+        return False
 
 
 def new_run_id() -> str:

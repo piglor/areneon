@@ -28,10 +28,15 @@ fn invalid(rule: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, rule)
 }
 
+/// The seals the service puts on a ring's memfd before it hands the descriptor on: no shrinking, no growing, no more
+/// seals. A ring descriptor without all three is refused.
+const RING_SEALS: libc::c_int = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
+
 /// The ring object mapped into this process.
 ///
-/// The service never truncates the shared object after creating it: shrinking a file under a live `MAP_SHARED` mapping
-/// makes an access past the new end raise `SIGBUS` in this process, and the bounds checks cannot see it.
+/// The ring is an anonymous memfd sealed against resizing ([`Mapping::map_sealed`]): shrinking a file under a live
+/// `MAP_SHARED` mapping makes an access past the new end raise `SIGBUS` in this process, and the bounds checks cannot
+/// see it, so a descriptor that could still shrink is never mapped.
 pub struct Mapping {
     base: *mut u8,
     len: usize,
@@ -67,6 +72,25 @@ impl Mapping {
             base: base.cast(),
             len,
         })
+    }
+
+    /// Map the ring descriptor the service passed: the memfd, refused unless it carries the shrink, grow and seal seals.
+    ///
+    /// # Errors
+    /// A descriptor that is not a memfd or lacks a seal, an empty object or a refused `mmap`.
+    pub fn map_sealed(file: &File) -> io::Result<Self> {
+        let target = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+        if !target.to_string_lossy().starts_with("/memfd:") {
+            return Err(invalid("the ring descriptor is not a memfd"));
+        }
+        // SAFETY: `fcntl(F_GET_SEALS)` only reads the seals of an open descriptor.
+        let seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
+        if seals < 0 || seals & RING_SEALS != RING_SEALS {
+            return Err(invalid(
+                "the ring descriptor is not a memfd sealed against resizing",
+            ));
+        }
+        Self::map(file)
     }
 
     /// The pointer of `bytes` bytes at `offset`, checked against the mapping and (for words) the alignment.
@@ -155,6 +179,15 @@ fn adopt(fd: i32) -> io::Result<File> {
     // SAFETY: the descriptor is open (checked above) and the service passed it to this process only for this
     // worker (`pass_fds`); nothing else in the process owns it, so this file is its single owner.
     Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// The ring's memfd the service passed at descriptor number `fd`, mapped. The descriptor is closed again: the mapping
+/// keeps the object alive.
+///
+/// # Errors
+/// A descriptor that is not an inherited open descriptor above 2, or not a sealed memfd (see [`Mapping::map_sealed`]).
+pub fn adopt_ring(fd: i32) -> io::Result<Mapping> {
+    Mapping::map_sealed(&adopt(fd)?)
 }
 
 /// A pidfd of `pid`.
@@ -490,6 +523,66 @@ mod tests {
         assert!(Mapping::map(&empty).is_err());
         std::fs::remove_file(path).unwrap();
         std::fs::remove_file(empty_path).unwrap();
+    }
+
+    /// A memfd of `len` bytes carrying `seals` (as the service makes the ring).
+    fn memfd(len: usize, seals: libc::c_int) -> File {
+        // SAFETY: `memfd_create` takes a NUL-terminated name and flags and returns a new descriptor or -1.
+        let fd = unsafe {
+            libc::memfd_create(
+                c"ring".as_ptr(),
+                libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+            )
+        };
+        assert!(fd > 2, "a memfd");
+        // SAFETY: the descriptor was just returned to this process and nothing else owns it.
+        let file = unsafe { File::from_raw_fd(fd) };
+        file.set_len(len as u64).unwrap();
+        if seals != 0 {
+            // SAFETY: `fcntl(F_ADD_SEALS)` takes the descriptor and a bit mask.
+            let added = unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) };
+            assert_eq!(added, 0, "the seals");
+        }
+        file
+    }
+
+    #[test]
+    fn a_sealed_memfd_is_mapped_and_cannot_be_resized_under_the_mapping() {
+        let file = memfd(4096, RING_SEALS);
+        let map = Mapping::map_sealed(&file).unwrap();
+        assert_eq!(map.size(), 4096);
+        map.store_u64(64, 11).unwrap();
+        assert_eq!(map.load_u64(64).unwrap(), 11);
+        assert!(file.set_len(1).is_err(), "a sealed memfd does not shrink");
+        assert!(file.set_len(8192).is_err(), "a sealed memfd does not grow");
+    }
+
+    #[test]
+    fn a_descriptor_that_is_not_a_fully_sealed_memfd_is_refused() {
+        for seals in [
+            0,
+            libc::F_SEAL_SHRINK,
+            libc::F_SEAL_SHRINK | libc::F_SEAL_GROW,
+            libc::F_SEAL_GROW | libc::F_SEAL_SEAL,
+        ] {
+            let file = memfd(4096, seals);
+            assert!(Mapping::map_sealed(&file).is_err(), "seals {seals}");
+        }
+        let (plain, path) = temp_file(4096);
+        let refused = Mapping::map_sealed(&plain).err().unwrap();
+        assert!(refused.to_string().contains("not a memfd"), "a plain file");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_ring_descriptor_is_adopted_and_mapped_or_refused() {
+        let file = memfd(4096, RING_SEALS);
+        let mapping = adopt_ring(file.into_raw_fd()).unwrap();
+        assert_eq!(mapping.size(), 4096);
+        let unsealed = memfd(4096, 0);
+        assert!(adopt_ring(unsealed.into_raw_fd()).is_err());
+        assert!(adopt_ring(987).is_err());
+        assert!(adopt_ring(0).is_err());
     }
 
     #[test]
