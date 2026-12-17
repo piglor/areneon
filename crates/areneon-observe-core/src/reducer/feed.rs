@@ -2774,7 +2774,11 @@ mod tests {
     fn known_moves(count: usize) -> Vec<&'static str> {
         let mut ids = numbered("m", 30);
         ids.extend(numbered("qg", 10));
-        assert!(count <= ids.len(), "the test vocabulary knows {} moves", ids.len());
+        assert!(
+            count <= ids.len(),
+            "the test vocabulary knows {} moves",
+            ids.len()
+        );
         ids.truncate(count);
         ids
     }
