@@ -1,0 +1,11 @@
+{
+  "vocabulary_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433",
+  "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "counts": {
+    "roster": 382,
+    "natures": 25,
+    "items": 166,
+    "pool_moves": 23176
+  }
+}

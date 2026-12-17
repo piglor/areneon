@@ -194,9 +194,9 @@ export function goldenChannels(record: BattleRecord, known: SyntheticTeamHashes)
  * The synthetic teams there are: the golden team and every committed paste
  * fixture (CC0, synthetic). Anything else is `private` (see `team-class.ts`).
  */
-export function syntheticFixtureHashes(engine: Engine): SyntheticTeamHashes {
+export function syntheticFixtureHashes(engine: Engine, golden: PokemonSet[] = syntheticTeam()): SyntheticTeamHashes {
   const sets = teamFixtureFiles().map((file) => importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8")));
-  return new Set([syntheticTeam(), ...sets].map(teamHash));
+  return new Set([golden, ...sets].map(teamHash));
 }
 
 /** Sanitized PokePaste team fixtures and their committed validator log. */
