@@ -39,11 +39,19 @@ fn is_regulation(text: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The record's repository path, named in every error.
+const RECORD_PATH: &str = "config/regulation/active.json";
+
 /// Parse and check a record text.
 ///
 /// # Errors
-/// The text is not JSON, not an object of exactly the record's fields, or a field is malformed.
+/// The text is not JSON, not an object of exactly the record's fields, or a field is malformed. The message names
+/// the record's repository path.
 pub fn parse(text: &str) -> Result<ActiveRegulation, String> {
+    parse_record(text).map_err(|rule| format!("{RECORD_PATH}: {rule}"))
+}
+
+fn parse_record(text: &str) -> Result<ActiveRegulation, String> {
     let value: Value = serde_json::from_str(text)
         .map_err(|_| "the active regulation record is not JSON".to_owned())?;
     let object = value
@@ -154,6 +162,9 @@ mod tests {
             "{".to_owned(),
             "[]".to_owned(),
             doctored(|v| v["schema_version"] = 2.into()),
+            RECORD.replace("\"schema_version\": 1", "\"schema_version\": 1.0"),
+            doctored(|v| v["format_id"] = "abc\n".into()),
+            doctored(|v| v["regulation"] = "M-C\n".into()),
             doctored(|v| v["extra"] = "x".into()),
             doctored(|v| {
                 v.as_object_mut().unwrap().remove("open_format_id");
@@ -170,5 +181,13 @@ mod tests {
             assert!(parse(&text).is_err(), "{text}");
         }
         assert!(parse(RECORD).is_ok());
+    }
+
+    #[test]
+    fn an_error_names_the_record_path() {
+        for text in ["{", "[]", "{\"schema_version\": 2}"] {
+            let error = parse(text).unwrap_err();
+            assert!(error.contains("config/regulation/active.json"), "{error}");
+        }
     }
 }
