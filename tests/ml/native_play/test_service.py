@@ -7,9 +7,7 @@ import hashlib
 import itertools
 import json
 import os
-import re
 import signal
-import stat
 import subprocess
 import sys
 import threading
@@ -28,13 +26,19 @@ from areneon_ml.native_play import ring_layout, rinv, setup, startup_cache, wave
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
 from areneon_ml.native_play.host import RinvFailed
-from areneon_ml.native_play.ring import RingProtocolError, WorkerRing, ring_name
+from areneon_ml.native_play.ring import RingProtocolError, ServiceRing, WorkerRing
 from areneon_ml.native_play.service import InferenceService, ServiceError
 from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS, weights_digest
 from areneon_ml.worker.checkpoints import CheckpointError
 
 from tests.ml.model.support import TINY_MODEL, game
-from tests.ml.native_play.support import networks, new_run_id, pool, tiny_config
+from tests.ml.native_play.support import (
+    is_ring_fd,
+    networks,
+    new_run_id,
+    pool,
+    tiny_config,
+)
 
 WIDTHS = (16, 32, 64, 128, 384)
 ROWS = 4
@@ -90,9 +94,7 @@ def wave_host_ports() -> Any:
 
 def attach(service: InferenceService, index: int = 0) -> WorkerRing:
     ring = service.rings[index]
-    return WorkerRing(
-        os.path.basename(ring.path), service.params, ring.req_fd, ring.done_fd, timeout=5
-    )
+    return WorkerRing(ring.fd, service.params, ring.req_fd, ring.done_fd, timeout=5)
 
 
 def bucket_queries(role: str, count: int, skip: int = 0) -> tuple[int, list[EncodedQuery]]:
@@ -344,27 +346,31 @@ def test_run_without_workers_ends_after_the_idle_time(service: Any) -> None:
 def test_a_service_needs_a_worker_and_cleans_up_when_a_ring_cannot_be_made() -> None:
     with pytest.raises(ServiceError, match="at least one"):
         make_service(0)
-    run = new_run_id()
-    blocker = Path(service_module.__file__)  # any existing name: make ring 1 collide
-    del blocker
-    first = ring_name(run, 1)
-    open(os.path.join("/dev/shm", first), "x").close()
-    try:
-        nets = networks()
-        with pytest.raises(FileExistsError):
+    made: list[ServiceRing] = []
+
+    def second_fails(name: str, params: Any, timeout: float) -> ServiceRing:
+        if name.endswith("-1"):
+            raise OSError("no memory for a ring")
+        made.append(ServiceRing(name, params, timeout))
+        return made[-1]
+
+    nets = networks()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(service_module, "ServiceRing", second_fails)
+        with pytest.raises(OSError, match="no memory"):
             InferenceService(
                 nets,
                 setup.fillers(nets, game()),
                 game(),
-                run_id=run,
+                run_id=new_run_id(),
                 workers=2,
                 device=CPU,
                 rows=ROWS,
                 widths=WIDTHS,
             )
-        assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
-    finally:
-        os.unlink(os.path.join("/dev/shm", first))
+    assert len(made) == 1
+    assert made[0].closed
+    assert not is_ring_fd(made[0].fd)
 
 
 def test_encoder_configurations_must_agree() -> None:
@@ -397,18 +403,17 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     command = service.worker_command(0, "/bin/worker", "/tmp/inference-env.json")
     assert command == [
         "/bin/worker", "--policy", "ring",
-        "--ring-name", "/" + os.path.basename(ring.path),
+        "--ring-fd", str(ring.fd),
         "--ring-req-fd", str(ring.req_fd), "--ring-done-fd", str(ring.done_fd),
         "--service-pid", str(os.getpid()),
         "--encoder-version", service.encoder_version,
         "--environment", "/tmp/inference-env.json",
     ]  # fmt: skip
-    name = command[command.index("--ring-name") + 1]
-    assert re.fullmatch(r"/areneon-ring-[0-9a-f]{1,32}-[0-9]+", name)  # the worker's ring_name_ok
+    assert is_ring_fd(int(command[command.index("--ring-fd") + 1]))
     assert service.worker_command(0, "/bin/worker", "e.json", ["--dex", "d"])[-2:] == ["--dex", "d"]
     assert service.encoder_version.startswith("enc1:")
     assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
-    assert stat.S_IMODE(os.stat(ring.path).st_mode) == 0o600
+    assert not [p for p in os.listdir("/dev/shm") if p.startswith("areneon-ring-")]  # no name
 
 
 def pipes_at(base: int, count: int) -> list[tuple[int, int]]:
@@ -447,11 +452,11 @@ def test_spawn_gives_each_worker_its_pipes_and_eventfds_and_closes_our_copies() 
         service.spawn_workers("/bin/w", "/e/inference-env.json", popen=popen)
         assert [(k["stdin"], k["stdout"]) for _, k in calls] == [(80, 81), (82, 83)]
         for (_, kwargs), ring in zip(calls, service.rings, strict=True):
-            assert kwargs["pass_fds"] == (ring.req_fd, ring.done_fd)
+            assert kwargs["pass_fds"] == (ring.fd, ring.req_fd, ring.done_fd)
         assert not any(is_open(fd) for fd in range(80, 84))  # the driver sees EOF when they die
         assert (
-            calls[0][0][calls[0][0].index("--ring-name") + 1]
-            != calls[1][0][calls[1][0].index("--ring-name") + 1]
+            calls[0][0][calls[0][0].index("--ring-fd") + 1]
+            != calls[1][0][calls[1][0].index("--ring-fd") + 1]
         )
     finally:
         service.processes = []
@@ -511,7 +516,7 @@ def test_a_real_spawn_passes_the_arguments_and_the_stdio(tmp_path: Path) -> None
         service.spawn_workers(str(script), "env.json")
         service.processes[0].wait()
         text = os.read(ours[0][1], 4096).decode()
-        assert "--policy ring --ring-name /areneon-ring-" in text
+        assert "--policy ring --ring-fd " in text
         assert "--environment env.json" in text
         assert os.read(ours[0][1], 1) == b""  # EOF: nobody holds the write end any more
         assert service.run(until_idle=0.01) == 1  # worker 0 exited with 3
@@ -568,7 +573,6 @@ def test_main_runs_r_inv_writes_the_environment_and_starts_the_workers(tmp_path:
         "host_register": "copy",
         "batching": "mixed",
     }
-    assert not os.path.exists(os.path.join("/dev/shm", ring_name(run, 0)))
     json.dumps(document)
 
 
