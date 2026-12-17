@@ -1,6 +1,6 @@
 // The native Episode writer (ADR-032 section 6): bounded concurrent writers, whole files only, and a failed attempt leaves nothing.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { episodeHash } from "../src/episode.ts";
 import { decisionObservations } from "../src/episode-io.ts";
 import { nodeSha256 } from "../src/player-channel.ts";
@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Json, jcs } from "../src/canonical-json.ts";
-import { type Engine, loadEngine, type NativeGameRecord, NativeRecordError, syntheticTeamHashes, teamHash } from "../src/index.ts";
+import { type Engine, EpisodeError, loadEngine, type NativeGameRecord, NativeRecordError, syntheticTeamHashes, teamHash } from "../src/index.ts";
 import type { TrainingPool } from "../src/league-generation.ts";
 import { NativeAuditError, type NativeWriterFs, writeNativeAttempt } from "../src/native-writer.ts";
 import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
@@ -288,3 +288,66 @@ describe("the bytes of a native attempt are pinned (#1686)", () => {
   }, 120_000);
 });
 const PINNED = { episodes: 8, files: "e09aa373709a652017b24f75b37e1e5c7c4e198b04568f7080947b9c3351d67e", stream: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7", examples: 129, set: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7" };
+
+// The Episode is verified once, from its persisted bytes, before anything is derived from it (rows, audit, the spooled training examples).
+describe("the writer checks the persisted Episode before it derives anything", () => {
+  const setup = () => ({ known_synthetic: pool.known_synthetic, behaviour_policy_id: sides.p1, routed_behaviour_policy_id: sides.p2 });
+
+  it("refuses an Episode whose persisted bytes carry an opponent's hidden line, with no row, audit or spool output made", async () => {
+    const dir = scratch();
+    const spool = join(dir, "spool");
+    let audited = 0;
+    const planting: NativeWriterFs = {
+      write(path, data) {
+        const episode = JSON.parse(data) as { channel: string[] };
+        episode.channel = [...episode.channel.slice(0, 30), "|split|p2", ...episode.channel.slice(30)];
+        writeFileSync(path, `${jcs(episode as unknown as Json)}\n`);
+        return Promise.resolve();
+      },
+      rename: renameSync,
+    };
+    const opts = await withManifest(dir, {
+      fs: planting,
+      concurrency: 1,
+      train: { setup: setup(), spool_dir: spool, seat: () => true },
+      audit: () => (audited++, Promise.resolve("a".repeat(64))),
+      auditSeat: () => true,
+      features: { engine, configs: {} as FeatureConfigs, dir: join(dir, "rows") },
+      rowsSeat: () => true,
+    });
+    await expect(writeNativeAttempt(records, opts)).rejects.toBeInstanceOf(EpisodeError);
+    expect(audited).toBe(0);
+    expect(existsSync(join(dir, "rows"))).toBe(false);
+    expect(existsSync(spool) ? readdirSync(spool) : []).toEqual([]);
+  }, 120_000);
+
+  it("refuses a file that is not the Episode its name addresses (one changed byte after the write)", async () => {
+    const dir = scratch();
+    const spool = join(dir, "spool");
+    const changing: NativeWriterFs = {
+      write(path, data) {
+        writeFileSync(path, data.replace("|switch|", "|Switch|"));
+        return Promise.resolve();
+      },
+      rename: renameSync,
+    };
+    const opts = await withManifest(dir, { fs: changing, concurrency: 1, train: { setup: setup(), spool_dir: spool, seat: () => true } });
+    await expect(writeNativeAttempt(records, opts)).rejects.toBeInstanceOf(EpisodeError);
+    expect(existsSync(spool) ? readdirSync(spool) : []).toEqual([]);
+  }, 120_000);
+
+  it("spools each trained seat's examples, and the stream made from the spool alone is the pinned stream (no Episode file is read)", async () => {
+    const dir = scratch();
+    const spool = join(dir, "spool");
+    const out = await writeNativeAttempt(records, await withManifest(dir, { train: { setup: setup(), spool_dir: spool, seat: () => true } }));
+    const stored = out.games.flatMap((g) => g.stored);
+    expect(readdirSync(spool).length).toBe(stored.length);
+    const episodes = stored.map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) }));
+    // The spool holds what the stream holds: the stream is made without opening any Episode file.
+    rmSync(join(dir, "episodes"), { recursive: true });
+    const stream = join(dir, "stream.jsonl");
+    const set = await writeStoredTrainingStream({ episodes, evaluation_manifests: [], ...setup(), spool }, { path: stream });
+    const bytes = readFileSync(stream, "utf8");
+    expect({ stream: createHash("sha256").update(bytes).digest("hex"), examples: set.examples, set: set.stream_sha256 }).toEqual({ stream: PINNED.stream, examples: PINNED.examples, set: PINNED.set });
+  }, 120_000);
+});
