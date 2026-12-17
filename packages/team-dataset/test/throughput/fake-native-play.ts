@@ -25,7 +25,10 @@ const policy = values["policy-id"] as string;
 const routed = values["routed-policy-id"];
 const isNative = values["native-state"] !== undefined;
 // The "engine server": a child whose command line names battle_server.py, burning CPU the harness must count.
-const server = new Promise<void>((resolve) => !isNative ? resolve() : spawn(process.execPath, ["-e", "const t=Date.now();for(let u=process.cpuUsage();u.user+u.system<200000;u=process.cpuUsage()){}", "battle_server.py"], { stdio: "ignore" }).on("exit", () => resolve()));
+// It burns a fixed amount of its own CPU, writes what it measured to the file named by its last argument, then lingers (wall time, no CPU) so the harness's walks see its final CPU.
+const SERVER_CODE = "const t=process.cpuUsage();for(let u=t;u.user+u.system<200000;u=process.cpuUsage()){}const u=process.cpuUsage();require('node:fs').writeFileSync(process.argv[2],JSON.stringify({cpu_us:u.user+u.system}));setTimeout(()=>{},600)";
+mkdirSync(join(values.out as string, "episodes"), { recursive: true });
+const server = new Promise<void>((resolve) => !isNative ? resolve() : spawn(process.execPath, ["-e", SERVER_CODE, "battle_server.py", join(values.out as string, "server-cpu.json")], { stdio: "ignore" }).on("exit", () => resolve()));
 burn(150);
 await server;
 
