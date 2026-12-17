@@ -195,17 +195,6 @@ class ArgmaxSampling(BaseModel):
     kind: Literal["argmax"]
 
 
-class EvaluateSampling(BaseModel):
-    """
-    No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked.
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    kind: Literal["evaluate"]
-
-
 class ValueSampling(BaseModel):
     """
     No candidate and no pick: the worker answers with an EvaluationReply whose reply is a value (the policy's value of the state, same rounding as evaluate) from one batch-1 trunk and value-head pass. A decision-time search asks it for the leaves of its hypothetical channels (ADR-026 erratum E2 decision 7). Reader rules: candidates is empty, and the query carries no candidate_features and no opponent_sheet. A worker answers it only if it stated value_query in its ready message.
@@ -867,6 +856,30 @@ class SampleSampling(BaseModel):
     """
 
 
+class EvaluatePick(BaseModel):
+    """
+    The draw of an evaluate query that also picks: SampleSampling's u, temperature_ppm and truncation, with the same reader rule (an explicit temperature_ppm of 1,000,000 is refused).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    u: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+    """
+    The first 53 bits of SHA-256(JCS({seed, game, player, policy_id, request_seq})), computed by the client: the worker never receives the seed.
+    """
+    temperature_ppm: Annotated[StrictInt | MISSING, Field(ge=1, le=1000000)] = MISSING
+    """
+    Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.
+    """
+    truncation: (
+        Annotated[ThresholdTruncation, Field(discriminator="kind")] | MISSING
+    ) = MISSING
+    """
+    An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.
+    """
+
+
 class SheetItemField(BaseModel):
     """
     Item: at most k entries (k item 4 in the first feature set), id null meaning no item; other_ppm is the rest.
@@ -920,6 +933,21 @@ class PrivateTeamSpec(BaseModel):
     synthetic: CC0, may be committed; private: a real team or a human's games, kept only in private-data/ (ADR-008 §5).
     """
     team: Annotated[list[PokemonSet], Field(min_length=1)]
+
+
+class EvaluateSampling(BaseModel):
+    """
+    No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked. Optionally (pick) the same pass also draws the choice a sample query with the same u, temperature and truncation would be answered with, so one forward pass gives both the prior and the pick: the reply's evaluation then carries choice.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["evaluate"]
+    pick: EvaluatePick | MISSING = MISSING
+    """
+    Also draw a choice from the same forward pass: the first candidate, in order, whose cumulative probability exceeds u / 2^53 under the temperature and truncation below (exactly SampleSampling's rule). The reply's prior_ppm stays at temperature 1 with no truncation. Absent means no choice is drawn and the reply carries none.
+    """
 
 
 class SheetSlot(BaseModel):

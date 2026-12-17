@@ -30,7 +30,7 @@ Re-capture golden fixtures and team verdicts (only after a deliberate Showdown p
 node packages/showdown-bridge/scripts/capture-golden.ts
 node packages/showdown-bridge/scripts/capture-choices.ts   # golden choice corpus; also after an enumerator change
 node packages/showdown-bridge/scripts/capture-choice-channels.ts   # the player channel of each choice-corpus case (`fixtures/showdown/<format>/choice-channels/channels.json`, read by tests/ml/model/test_target.py); after capture-choices.ts or a pin bump
-node packages/showdown-bridge/scripts/capture-samples.ts   # shared contract sample corpus; also after a contract change
+node packages/showdown-bridge/scripts/capture-samples.ts   # shared contract sample corpus; also after a contract change; needs `make sample-engine` (the frozen engine at the sample commit)
 node packages/showdown-bridge/scripts/export-team-vocabulary.ts   # golden team vocabulary (about 10 s); also after a vocabulary-export change; run before capture-samples.ts, which reads it
 node packages/showdown-bridge/scripts/export-role-sets.ts   # golden role-set table (ADR-020); after a pin bump or a role-set export change, once the team vocabulary is current
 node packages/showdown-bridge/scripts/export-move-classes.ts   # golden move-class table (the move-use diagnostic); after a pin bump or a class-rule change

@@ -61,6 +61,8 @@ const evaluation = (query: PolicyQuery, change: Record<string, unknown> = {}) =>
   identity: query.identity,
   prior_ppm: query.candidates.map((_, i) => (i === 0 ? 1000000 - (query.candidates.length - 1) * 1000 : 1000)),
   value_ppm: stateValue(query),
+  // The combined query (a pick) is answered with the choice too: the worker's own draw, here the first candidate.
+  ...((query.sampling as { pick?: unknown }).pick === undefined || mode === "eval-choice-missing" ? {} : { choice: query.candidates[0]?.choice }),
   ...change,
 });
 
@@ -93,6 +95,8 @@ lines.on("line", (text) => {
     const body =
       mode === "eval-short" ? evaluation(query, { prior_ppm: evaluation(query).prior_ppm.slice(1) })
       : mode === "eval-long" ? evaluation(query, { prior_ppm: [...evaluation(query).prior_ppm, 0] })
+      : mode === "eval-choice-outside" ? evaluation(query, { choice: "move 9 9" })
+      : mode === "eval-choice-unasked" ? evaluation(query, { choice: query.candidates[0]?.choice })
       : mode === "eval-wrong-identity" ? evaluation(query, { identity: { ...query.identity, request_seq: query.identity.request_seq + 1 } })
       : evaluation(query);
     if (mode === "eval-value") reply({ kind: "value", value: { identity: query.identity, value_ppm: 1 } });
