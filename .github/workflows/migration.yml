@@ -63,8 +63,9 @@ jobs:
         with:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -132,8 +133,9 @@ jobs:
         with:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -229,8 +231,9 @@ jobs:
         with:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -293,8 +296,9 @@ jobs:
         with:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -396,8 +400,9 @@ jobs:
         with:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
-          submodules: true
           persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

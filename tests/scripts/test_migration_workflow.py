@@ -227,3 +227,14 @@ def test_every_checkout_has_the_history_the_rules_channel_check_reads() -> None:
     assert checkouts
     for step in checkouts:
         assert step["with"]["fetch-depth"] == 0
+
+
+def test_only_the_pinned_showdown_is_fetched() -> None:
+    text = PATH.read_text(encoding="utf-8")
+    code = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+    assert not re.search(r"^\s*submodules:", code, flags=re.M)
+    assert "--recurse-submodules" not in code
+    updates = re.findall(r"git submodule update[^\n]*", code)
+    assert updates
+    for line in updates:
+        assert line.endswith("vendor/pokemon-showdown")
