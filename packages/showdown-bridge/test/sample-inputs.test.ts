@@ -3,7 +3,9 @@ import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SAMPLE_SHOWDOWN_COMMIT } from "../src/sample-engine.ts";
+import { battleStateSpecSamples } from "../src/battle-state-spec-samples.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { loadSampleEngine, SAMPLE_SHOWDOWN_COMMIT } from "../src/sample-engine.ts";
 import {
   parseSampleInputs,
   readSampleInput,
@@ -67,6 +69,24 @@ describe("the frozen sample inputs", () => {
       writeFileSync(join(dir, "move-classes.json"), `${readFileSync(join(dir, "move-classes.json"), "utf8")} `);
       expect(() => readSampleInput("move-classes.json", dir)).toThrow(SampleInputsError);
       expect(() => readSampleInput("engine-data.json", dir)).toThrow(SampleInputsError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuse a moved byte in a file the battle-state binding reads, on the spec-sample path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "areneon-sample-inputs-"));
+    try {
+      for (const name of [...SAMPLE_INPUT_NAMES, "manifest.json"]) copyFileSync(join(SAMPLE_INPUTS_DIR, name), join(dir, name));
+      const engine = loadSampleEngine();
+      expect(Object.keys(battleStateSpecSamples(engine, GOLDEN_FORMAT, dir).valid)).toEqual(["battle-state-spec/v1"]);
+      for (const name of ["engine-data-2.json", "team-vocabulary.summary.json"]) {
+        const bytes = readFileSync(join(SAMPLE_INPUTS_DIR, name));
+        bytes[bytes.length - 2] = bytes[bytes.length - 2] === 0x20 ? 0x0a : 0x20;
+        writeFileSync(join(dir, name), bytes);
+        expect(() => battleStateSpecSamples(engine, GOLDEN_FORMAT, dir)).toThrow(SampleInputsError);
+        copyFileSync(join(SAMPLE_INPUTS_DIR, name), join(dir, name));
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -25,20 +25,42 @@ vi.mock("../src/engine.ts", async (original) => {
   };
 });
 
-// The frozen inputs are the only golden data a sample may read: a read of the live golden fixtures fails.
-const LIVE_GOLDEN = /[\\/]fixtures[\\/]showdown[\\/]/;
+// The frozen inputs are the only golden data a sample may read: any read or lookup of the live golden fixtures fails,
+// whichever way it is made (sync, callback or promise; read, list, stat, open or exists).
+const LIVE_GOLDEN = /[\\/]fixtures[\\/]showdown([\\/]|$)/;
+const BLOCKED = "a read of the live golden fixtures is blocked in this test";
+const SYNC = ["readFileSync", "readdirSync", "existsSync", "statSync", "lstatSync", "openSync", "accessSync", "readFile", "readdir", "stat", "lstat", "open", "access", "createReadStream"];
+const PROMISED = ["readFile", "readdir", "stat", "lstat", "open", "access"];
+const live = (path: unknown): boolean => typeof path !== "number" && typeof path !== "object" ? LIVE_GOLDEN.test(String(path)) : path instanceof URL && LIVE_GOLDEN.test(path.pathname);
+const guarded = <T extends Record<string, unknown>>(real: T, names: string[], reject: boolean): T => {
+  const wrapped: Record<string, unknown> = {};
+  for (const name of names) {
+    const fn = real[name];
+    if (typeof fn !== "function") continue;
+    wrapped[name] = (path: unknown, ...rest: unknown[]) => {
+      if (live(path)) {
+        if (reject) return Promise.reject(new Error(BLOCKED));
+        throw new Error(BLOCKED);
+      }
+      return (fn as (...args: unknown[]) => unknown)(path, ...rest);
+    };
+  }
+  return { ...real, ...wrapped };
+};
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
-  const readFileSync = ((path: Parameters<typeof real.readFileSync>[0], ...rest: unknown[]) => {
-    if (typeof path !== "number" && LIVE_GOLDEN.test(String(path))) throw new Error("a read of the live golden fixtures is blocked in this test");
-    return (real.readFileSync as (...args: unknown[]) => unknown)(path, ...rest);
-  }) as typeof real.readFileSync;
-  return { ...real, readFileSync, default: { ...real, readFileSync } };
+  const wrapped = { ...guarded(real as unknown as Record<string, unknown>, SYNC, false), promises: guarded(real.promises as unknown as Record<string, unknown>, PROMISED, true) };
+  return { ...wrapped, default: wrapped };
+});
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const wrapped = guarded(real as unknown as Record<string, unknown>, PROMISED, true);
+  return { ...wrapped, default: wrapped };
 });
 
 const { DEFAULT_SHOWDOWN_DIR, EngineError, loadEngine } = await import("../src/engine.ts");
 const { EpisodeError, readEpisode } = await import("../src/episode-io.ts");
-const { goldenBattle, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam } = await import("../src/golden.ts");
+const { GOLDEN_DIR, goldenBattle, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam } = await import("../src/golden.ts");
 const { pinnedEngine } = await import("../src/own-team-stats.ts");
 const { loadSampleEngine, SAMPLE_ENGINE_DIR, SAMPLE_SHOWDOWN_COMMIT } = await import("../src/sample-engine.ts");
 const { sampleSyntheticTeam } = await import("../src/sample-inputs.ts");
@@ -67,6 +89,17 @@ describe("the contract samples with the live engine unavailable", () => {
     expect(() => syntheticTeam()).toThrow(/live golden/);
     expect(() => goldenTeamVocabulary()).toThrow(/live golden/);
     expect(() => goldenBattle(loadSampleEngine())).toThrow(/live golden/);
+  });
+
+  it("negative control: a lookup, a listing and a promise read of the live golden fixtures fail too", async () => {
+    const fs = await import("node:fs");
+    const fsp = await import("node:fs/promises");
+    expect(() => fs.existsSync(join(GOLDEN_DIR, "synthetic-team.json"))).toThrow(/live golden/);
+    expect(() => fs.readdirSync(GOLDEN_DIR)).toThrow(/live golden/);
+    expect(() => fs.statSync(GOLDEN_DIR)).toThrow(/live golden/);
+    await expect(fsp.readFile(join(GOLDEN_DIR, "synthetic-team.json"))).rejects.toThrow(/live golden/);
+    await expect(fs.promises.readdir(GOLDEN_DIR)).rejects.toThrow(/live golden/);
+    expect(fs.existsSync(SAMPLES_DIR)).toBe(true);
   });
 
   it("captures every sample and checks a reader-invalid one on the frozen engine alone", async () => {
