@@ -7,7 +7,7 @@
 // The rows sidecar (play-time rows) and the tensor audit run per record. Any failure (a refused record, an audit mismatch, a write
 // error) discards the attempt: the Episodes and sidecars it wrote are removed with its directory and never reach a stream.
 // Writers are concurrent tasks of one Node process here; separate writer processes are the caller's choice (G-d decides).
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { FeatureConfigs } from "./candidate-features.ts";
 import { type Json, jcs } from "./canonical-json.ts";
@@ -17,7 +17,10 @@ import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
 import { auditNativeTensors, writeNativeRows } from "./native-rows.ts";
 import { nodeSha256 } from "./player-channel.ts";
-import type { decisionObservations } from "./episode-io.ts";
+import type { ChunkLimits } from "./chunked-file.ts";
+import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
+import { episodeHash } from "./episode.ts";
+import { spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
 export class NativeAuditError extends Error {
@@ -82,6 +85,11 @@ export interface NativeWriterOptions {
   auditSeat?: (side: string) => boolean;
   /** Narrows the audit to some games (a sampled audit); absent: every game. */
   auditGame?: (plan_index: number) => boolean;
+  /**
+   * With it, the training examples of every seat `seat` accepts are made here, from the Episode's one verification, and left as
+   * `<spool_dir>/<hash>.jsonl` for the training pass to make its stream from (`StoredTrainingInput.spool`). `limits` bound a stream line as the pass does.
+   */
+  train?: { setup: TrainSetup; spool_dir: string; seat: (side: string) => boolean; limits?: ChunkLimits };
 }
 
 /** What a written seat's decisions say of themselves, as the writer holds them: enough to pick the decisions a re-score samples without reading the file back. */
@@ -106,7 +114,7 @@ function clean(dir: string): void {
 async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"]): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
   const fs = options.fs ?? durableFs;
   const sides = options.sides(record);
-  // The Episodes are checked once, when the training pass reads their persisted bytes back (`readEpisodeObserved`): not here, on the object before it is serialised.
+  // The Episodes are built unchecked: each is verified once below, from its persisted bytes, never from this in-memory object.
   const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, options.manifest, { verify: false });
   const stored: StoredRef[] = [];
   const seats: WrittenSeat[] = [];
@@ -121,21 +129,35 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     fs.rename(tmp, path);
     stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
     seats.push({ hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) });
+    // The Episode is verified once, from the bytes just persisted: nothing is derived (rows, audit, spooled examples) from an Episode that has not passed.
+    const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
+    const observed = verified.observations ?? (await decisionObservations(verified.episode));
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
-      await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, episode, hash, options.features.dir);
+      await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
     }
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
-      const result = await auditNativeTensors(record, player, episode, options.audit);
+      const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed);
       audit.checked += result.checked;
       if (result.mismatched.length > 0) throw new NativeAuditError();
+    }
+    if (options.train?.seat(sides[player]) === true) {
+      await spoolExamples({ episode: verified.episode, observations: observed }, hash, options.train.setup, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
     }
   }
   return { stored, seats };
 }
 
+/** Read the persisted Episode back and check it: the whole of `readEpisodeObserved`, and that it is the one its file name addresses. */
+async function verifyPersisted(path: string, hash: string, known_synthetic: TrainingPool["known_synthetic"]): ReturnType<typeof readEpisodeObserved> {
+  const verified = await readEpisodeObserved(JSON.parse(readFileSync(path, "utf8")), { known_synthetic, owned: true });
+  if ((await episodeHash(verified.episode, nodeSha256)) !== hash) throw new EpisodeError("a persisted Episode is not the one its name addresses");
+  return verified;
+}
+
 /** Remove what this attempt made (its Episodes, its rows directory and the directory itself if nothing else is in it). */
 function discard(options: NativeWriterOptions): void {
   rmSync(join(options.dir, "episodes"), { recursive: true, force: true });
+  if (options.train !== undefined) rmSync(options.train.spool_dir, { recursive: true, force: true });
   if (options.features !== undefined) rmSync(options.features.dir, { recursive: true, force: true });
   try {
     rmdirSync(options.dir);
@@ -149,6 +171,10 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   const episodes = join(options.dir, "episodes");
   mkdirSync(episodes, { recursive: true });
   clean(episodes);
+  if (options.train !== undefined) {
+    rmSync(options.train.spool_dir, { recursive: true, force: true });
+    mkdirSync(options.train.spool_dir, { recursive: true });
+  }
   const audit = { checked: 0, mismatched: [] as number[] };
   const games: NativeAttemptResult["games"] = [];
   const active = new Set<Promise<void>>();

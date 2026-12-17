@@ -1,6 +1,7 @@
-// Each Episode file of a native generation is read, and so verified, once: the training pass reads the persisted bytes through
-// `readEpisodeObserved`, and the batch-1 re-score uses what that read built for the decisions it samples.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// Each Episode file of a native generation is read, and so verified, once: its writer reads the persisted bytes back through
+// `readEpisodeObserved` and derives everything else (rows, audit, the training examples the stream is made of) from that result.
+// The training pass and the batch-1 re-score use the examples the writer spooled, not the Episode again.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,7 +69,7 @@ const standIn = (): NativeBackend => {
 };
 
 describe("a native generation with the batch-1 re-score", () => {
-  it("reads each Episode file once: the write, the training pass and the re-score share one read of the persisted bytes", async () => {
+  it("reads each Episode file once: the writer's check of the persisted bytes is the only read, and no scratch spool is left in the generation", async () => {
     const out = join(dir, "once");
     mkdirSync(out, { recursive: true });
     reads.byPath.clear();
@@ -88,6 +89,7 @@ describe("a native generation with the batch-1 re-score", () => {
     } as never);
     expect(run.summary.rescore?.sampled).toBeGreaterThan(0);
     expect(reads.byPath.size).toBeGreaterThan(0);
+    expect(existsSync(join(out, "spool"))).toBe(false);
     expect([...reads.byPath.values()].filter((count) => count !== 1)).toEqual([]);
   }, 300_000);
 });

@@ -10,10 +10,10 @@
 // the order the games finished in; the host keeps the priors of the smallest keys it has seen under the same key. The counts are integers; the time is in the
 // summary only, outside every hash.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine, type VerifiedEpisode } from "@areneon/showdown-bridge";
+import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
 import { auditQuery } from "./native-audit-port.ts";
 import { priorsKey } from "./native-rescore-priors.ts";
 
@@ -111,8 +111,8 @@ export interface RescoreInput {
   /** The seed of each played game, by plan index. */
   seeds: ReadonlyMap<number, string>;
   worker: () => RescoreWorker;
-  /** What the training pass verified from the persisted bytes of the sampled Episodes (`rescoreHashes` names them): used as they are, so those bytes are not read a second time. An Episode not in it is read and verified here. */
-  retained?: ReadonlyMap<string, VerifiedEpisode>;
+  /** The writers' spool (`<hash>.jsonl`): the training examples made from each trained Episode's one verification. A sampled decision's query is taken from its example there, so the Episode file is not read again. An Episode with no spool file is read and verified here. */
+  spool?: string;
   /** A clock in ms (a test seam). */
   clock?: () => number;
 }
@@ -127,7 +127,7 @@ interface RawEpisode {
  * no single draw). They are listed from what the writer held of each seat when it wrote it (`seats`), so choosing the sample reads no file; a
  * result without `seats` is read from the files. The files are verified, once, where the sampled decisions are scored.
  */
-function decisionRefs(input: Pick<RescoreInput, "dir" | "written" | "seeds" | "policy_id">): DecisionRef[] {
+function decisionRefs(input: RescoreInput): DecisionRef[] {
   const refs: DecisionRef[] = [];
   for (const game of input.written.games) {
     const seed = input.seeds.get(game.plan_index);
@@ -144,16 +144,26 @@ function decisionRefs(input: Pick<RescoreInput, "dir" | "written" | "seeds" | "p
   return refs;
 }
 
-/** The Episodes `rescoreAttempt` samples decisions of, so the training pass can keep what it verified of them. */
-export function rescoreHashes(input: Pick<RescoreInput, "dir" | "written" | "seeds" | "policy_id">): Set<string> {
-  return new Set(rescoreSample(decisionRefs(input)).map((ref) => ref.hash));
-}
-
 /** A sampled decision: the query the play's seat asked, the action it chose and the key its played priors are looked up by. */
 export interface ScoredDecision {
   key: string;
   query: PolicyQueryInput;
   choice: string;
+}
+
+/**
+ * The request numbers, observations and choices of an Episode's decisions, in decision order, from its one verification: the example lines the writers
+ * spooled when they verified its persisted bytes. An Episode with no spool file (a result built by hand) is read from its file and verified here.
+ */
+async function decisionsOf(input: RescoreInput, hash: string): Promise<{ seqs: number[]; observations: Awaited<ReturnType<typeof decisionObservations>>; choices: string[] }> {
+  const spooled = input.spool === undefined || !existsSync(join(input.spool, `${hash}.jsonl`)) ? undefined : readFileSync(join(input.spool, `${hash}.jsonl`), "utf8").split("\n").filter((line) => line !== "");
+  if (spooled !== undefined) {
+    const examples = spooled.map((line) => JSON.parse(line) as { observation: Awaited<ReturnType<typeof decisionObservations>>[number]; choice: string });
+    return { seqs: examples.map((e) => e.observation.identity.request_seq), observations: examples.map((e) => e.observation), choices: examples.map((e) => e.choice) };
+  }
+  // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
+  const checked = await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
+  return { seqs: checked.episode.decisions.map((d) => d.identity.request_seq), observations: checked.observations ?? (await decisionObservations(checked.episode)), choices: checked.episode.decisions.map((d) => d.choice) };
 }
 
 /** The queries of the sampled decisions, as the play's seat asked them, with the action the play chose. */
@@ -163,22 +173,17 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
   const rowsOf = input.features === undefined ? undefined : readFeatureRows(input.engine, input.features, join(input.dir, "features"));
   const found = new Map<DecisionRef, ScoredDecision>();
   for (const [hash, refs] of byEpisode) {
-    // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
-    const checked = input.retained?.get(hash) ?? await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
-    const episode = checked.episode;
-    const observations = checked.observations ?? (await decisionObservations(episode));
-    const seqs = episode.decisions.map((d) => d.identity.request_seq);
+    const { seqs, observations, choices } = await decisionsOf(input, hash);
     const rows = rowsOf?.(hash, seqs);
     if (rowsOf !== undefined && rows === undefined) throw new NativeRescoreError("the rows a sampled decision was played with are missing");
     for (const ref of refs) {
       const at = seqs.indexOf(ref.request_seq);
       // The ref was read from this file: its request is among the Episode's decisions.
       const observation = observations[at] as (typeof observations)[number];
-      const decision = episode.decisions[at] as (typeof episode.decisions)[number];
       const row = rows?.[at];
       found.set(ref, {
         key: priorsKey(ref.game, ref.player, ref.request_seq),
-        choice: decision.choice,
+        choice: choices[at] as string,
         query: {
           schema_version: 1,
           identity: observation.identity,
