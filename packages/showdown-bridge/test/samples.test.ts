@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ajvFor } from "@areneon/schema/ajv";
 import { beforeAll, describe, expect, it } from "vitest";
 import { syntheticFixtureHashes } from "../src/golden.ts";
+import { sampleSyntheticTeam } from "../src/sample-inputs.ts";
 import { EngineDataError, readEngineData, readEngineDataV2 } from "../src/engine-data.ts";
 import { contractVersions, EpisodeError, readTeamDatasetManifest, readTeamGeneratorConfig, readTeamLabelSet, readTeamRecord, readTeamSnapshotManifest, readTeamVocabulary, readRoleSetTable, RoleSetError, readMoveClassTable, MoveClassError, TeamRecordError, TeamVocabularyError, PolicyProtocolError, readEvaluationReply, readHandshake, readPolicyQuery, readPolicyReply, readEpisode, readTrainingRunConfig, readCloneRunConfig, CloneRunConfigError, readLeagueRunRecord, readLeagueRunRecordV2, LeagueRunRecordError, TrainingRunConfigError, readEvaluationRunManifest, readTrainingExample, readTrainingSet, TrainingLoaderError } from "../src/index.ts";
 import { EvaluationConfigError, readEvaluationParameters, readEntry, RegisterError, readEvaluationPlan, readSealedSetCommitment, readTrainingGateRule, readEvaluationConfig, readSealedTeamSetManifest, readRetiredSealedManifest } from "../src/index.ts";
@@ -86,7 +87,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
   ])("readEpisode refuses %s: %s", async (file, message) => {
     expect(Object.keys(fresh)).toContain(file);
     const engine = loadSampleEngine();
-    const known_synthetic = syntheticFixtureHashes(engine);
+    const known_synthetic = syntheticFixtureHashes(engine, sampleSyntheticTeam());
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(message);
   });

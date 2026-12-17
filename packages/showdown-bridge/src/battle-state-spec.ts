@@ -283,8 +283,8 @@ export function bindingFor(engine: Engine, formatId: string, dir: string = GOLDE
 }
 
 /** The committed record for a format, read through the reader against the pinned engine. */
-export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.27c735b6.json`, import.meta.url)): BattleStateSpec {
-  const spec = readBattleStateSpec(JSON.parse(readFileSync(path, "utf8")), bindingFor(engine, formatId));
+export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.27c735b6.json`, import.meta.url), dir?: string): BattleStateSpec {
+  const spec = readBattleStateSpec(JSON.parse(readFileSync(path, "utf8")), bindingFor(engine, formatId, dir));
   if (spec.format_id !== formatId) throw new BattleStateSpecError(`the record is for ${spec.format_id}, not ${formatId}`);
   return spec;
 }
