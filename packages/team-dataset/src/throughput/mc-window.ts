@@ -207,7 +207,7 @@ export const auditStrideOf = (mode: string): number => (mode === "full" ? 0 : Nu
 export const planHashOf = (plan: WindowPlan): string => createHash("sha256").update(jcs(plan as unknown as Json)).digest("hex");
 
 interface LedgerHeader {
-  backend?: { backend_commit?: unknown };
+  backend?: { backend_commit?: unknown; backend_format?: unknown };
   showdown_commit?: unknown;
   tier?: unknown;
   corpora?: unknown;
@@ -238,6 +238,26 @@ function ledgerHash(text: string): string {
     (ledger[SECTION[kind]] as unknown[]).push(row[kind]);
   }
   return createHash("sha256").update(jcs(ledger as unknown as Json)).digest("hex");
+}
+
+/** Why the run config's native backend is not the full ledger's, or null. Names the rule, never a value. */
+function backendProblem(runConfig: unknown, ledgerText: string | null): string | null {
+  const backends = at(runConfig, "generation", "backends");
+  if (!Array.isArray(backends) || backends.length === 0) return "the run config declares no native battle backend (generation.backends)";
+  if (backends.length !== 1) return "the run config must declare exactly one generation.backends entry";
+  const entry = backends[0] as unknown;
+  if (!isObject(entry) || entry.kind !== "battle-native") return "the generation.backends entry is not of kind battle-native";
+  if (entry.tier !== "full") return "the generation.backends entry is not of the full tier";
+  if (entry.routing_format !== 2) return "the generation.backends entry's routing_format is not 2";
+  if (ledgerText === null) return "the full battle ledger is missing, so the generation.backends entry cannot be held to it";
+  try {
+    const header = headerOf(ledgerText, "the full ledger");
+    if (entry.backend_format !== header.backend?.backend_format || entry.backend_commit !== header.backend?.backend_commit) return "the generation.backends entry's backend_format and backend_commit are not the full ledger's";
+    if (entry.admission_hash !== ledgerHash(ledgerText)) return "the generation.backends entry's admission_hash is not the full ledger's";
+  } catch {
+    return "the full battle ledger is unreadable, so the generation.backends entry cannot be held to it";
+  }
+  return null;
 }
 
 /** The routing form keeps the identity of each corpus (id, kind, battles, actor mix); the full ledger's corpora carry more (hashes, tallies). Same corpora: same count, and every field of the form's corpus equal in the ledger's. */
@@ -357,13 +377,16 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const baselines = at(facts.run_config, "generation", "baseline_games");
   const damageAwareNeeded = plan.format !== "mc-window/4"; // a window of generations plays the training loop's game mix, which seats no damage-aware baseline
   const damageAware = !damageAwareNeeded || (Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3"));
+  const backendFault = backendProblem(facts.run_config, facts.battle_ledger);
   checks.push(
-    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
-      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)
+    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware && backendFault === null
+      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games, the native backend entry is the full ledger's`)
       : fail(
           "run config",
           featureKeys.length > 0
             ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off`
+            : typeof games === "number" && games >= sizeMin && backendFault !== null && damageAware
+              ? backendFault
             : typeof games === "number" && games >= sizeMin
               ? "the baseline games lack damage-aware@v3: the first window includes the damage-aware seat"
               : `generation.games is not a number of at least ${sizeMin}`,
