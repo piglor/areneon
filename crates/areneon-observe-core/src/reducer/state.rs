@@ -391,7 +391,11 @@ impl Mon {
 }
 
 /// The longest counter list `write_counters` sorts: the PP entries of a Pokemon or the side conditions of a side.
-const COUNTERS: usize = if PP > SIDE_CONDITIONS { PP } else { SIDE_CONDITIONS };
+const COUNTERS: usize = if PP > SIDE_CONDITIONS {
+    PP
+} else {
+    SIDE_CONDITIONS
+};
 
 /// A `dict[str, int]` written with its keys sorted.
 fn write_counters<W: Write>(w: &mut JsonWriter<'_, W>, list: &[Counter]) -> Result<(), WriteError> {
