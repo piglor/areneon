@@ -415,9 +415,12 @@ def _branch_kind(definitions: dict[str, Any], entry: object) -> tuple[str, str] 
     found = definitions.get(name)
     if not isinstance(found, dict) or found.get("type") != "object":
         return None
-    kind = found.get("properties", {}).get("kind")
+    properties, required = found.get("properties", {}), found.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        return None
+    kind = properties.get("kind")
     const = kind.get("const") if isinstance(kind, dict) else None
-    if "kind" not in found.get("required", []) or type(const) is not str:
+    if "kind" not in required or type(const) is not str:
         return None
     return const, name
 
@@ -452,6 +455,25 @@ class _Features:
     branches: dict[str, dict[str, Any]]
 
 
+def _features_definition(
+    whole: dict[str, Any], definitions: dict[str, Any]
+) -> dict[str, Any] | None:
+    """``CandidateFeatures`` if the example holds it as an optional, plain ``$ref`` to a closed
+    object with dict-shaped properties, else None."""
+    entry = whole.get("properties", {}).get("candidate_features")
+    required = whole.get("required", [])
+    if not _ref_only(entry, "CandidateFeatures") or not isinstance(required, list):
+        return None
+    found = definitions.get("CandidateFeatures")
+    if "candidate_features" in required or not isinstance(found, dict):
+        return None
+    if not set(found) <= _FEATURES_KEYS | {"description"}:
+        return None
+    if found.get("additionalProperties") is not False or found.get("type") != "object":
+        return None
+    return found if isinstance(found.get("properties", {}), dict) else None
+
+
 def _features_plan(
     whole: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, dict[str, str]]] | None:
@@ -461,22 +483,15 @@ def _features_plan(
     object whose every array property has rows of the kind-tagged ``oneOf`` shape
     ``_feature_branches`` checks.
     """
-    entry = whole.get("properties", {}).get("candidate_features")
-    if not _ref_only(entry, "CandidateFeatures") or "candidate_features" in whole.get(
-        "required", []
-    ):
-        return None
     definitions = whole.get("$defs", {})
-    found = definitions.get("CandidateFeatures")
-    if not isinstance(found, dict) or not set(found) <= _FEATURES_KEYS | {"description"}:
-        return None
-    if found.get("additionalProperties") is not False or found.get("type") != "object":
+    found = _features_definition(whole, definitions)
+    if found is None:
         return None
     shell = copy.deepcopy(found)
     arrays: dict[str, dict[str, str]] = {}
     for name, rule in shell.get("properties", {}).items():
-        if not isinstance(rule, dict):
-            continue
+        if not isinstance(rule, dict):  # a boolean rule: leave the whole block to the full check
+            return None
         if "items" not in rule:
             if rule.get("type") == "array":
                 return None
@@ -671,6 +686,9 @@ class ExampleReader:
 
     def _features_valid(self, block: object, features: _Features) -> bool:
         """True when the block is valid by the shell and its rows by their branches.
+
+        False means "ask the full check", not "invalid": it also covers a block or row this
+        shortcut cannot judge on its own (an unknown kind, a non-JSON value).
 
         The block must come from ``json.loads``: the remembered key is the row's JSON text, which
         a tuple (as a list) or a non-string key (as a string) would share with another value.
