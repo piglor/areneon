@@ -71,11 +71,15 @@ export {
   readTrainingSet,
   type StoredEpisode,
   type StoredTrainingInput,
+  readSpool,
+  spoolExamples,
+  spoolSetupDigest,
   type TrainingExample,
   type TrainingInput,
   TrainingLoaderError,
   type TrainingSet,
   type TrainingStream,
+  type TrainSetup,
   trainingExample,
   writeStoredTrainingStream,
   writeTrainingStream,
@@ -104,7 +108,7 @@ export {
   type NativeGameRecord,
   type NativePool,
 } from "./native-episode.ts";
-export { NativeAuditError, type NativeAttemptResult, type NativeWriterFs, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
+export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
 export { auditNativeTensors, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
