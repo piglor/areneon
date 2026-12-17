@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout, native_standing
+from areneon_ml.loop.backend_ledger import load_backend_ledger
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import HISTORY
 from areneon_ml.loop.routed_id import routed_policy_id_of
@@ -185,11 +187,10 @@ def committed_run(tmp_path: Path) -> None:
 class Counter:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls = 0
-        real = native_standing.load_backend_ledger
 
-        def counted(*args: object, **kwargs: object) -> dict[str, object]:
+        def counted(config: Any, path: Path, pin: str, text: str | None = None) -> dict[str, Any]:
             self.calls += 1
-            return real(*args, **kwargs)  # type: ignore[no-any-return]
+            return load_backend_ledger(config, path, pin, text)
 
         monkeypatch.setattr(native_standing, "load_backend_ledger", counted)
 

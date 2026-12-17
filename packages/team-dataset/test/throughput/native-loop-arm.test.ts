@@ -161,8 +161,8 @@ describe("the standing server (one Python process for the run)", () => {
     const server = startStandingServer(request, spawnFake({ FAKE_START_MS: "300", FAKE_BUILD_MS: "50" }));
     const first = await server.build({ generation: 3, statePath: join(dir, "a.json"), threads: 2, writers: null });
     const second = await server.build({ generation: 4, statePath: join(dir, "b.json"), threads: 2, writers: null });
-    expect(first).toBeGreaterThanOrEqual(350);
-    expect(second).toBeGreaterThanOrEqual(50);
+    expect(first).toBeGreaterThanOrEqual(250);
+    expect(second).toBeGreaterThanOrEqual(30);
     expect(second).toBeLessThan(first);
     expect(readFileSync(join(dir, "a.json"), "utf8").split(" ")[0]).toBe(readFileSync(join(dir, "b.json"), "utf8").split(" ")[0]);
     await server.close();

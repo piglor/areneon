@@ -359,7 +359,7 @@ def test_actor_mix_is_part_of_the_hash_and_check_routing_follows_the_ts_rules() 
         check_routing(query, routing_format=1, tier="full", experiment_arm=False)
 
 
-def test_a_simple_ledger_is_read_and_hashed_without_one_call_of_the_rfc8785_module(
+def test_a_simple_ledger_is_read_and_hashed_without_a_call_of_the_rfc8785_module_per_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The cost of the once-per-run check, as a count: the full JCS ran once per line and once
@@ -377,10 +377,10 @@ def test_a_simple_ledger_is_read_and_hashed_without_one_call_of_the_rfc8785_modu
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
     _, digest = read_backend_admission_lines_hashed(text, PIN)
     assert digest == KERNEL_ADMISSION_HASH
-    assert calls == 0
+    assert calls <= 1  # the fresh corpus's seed, a four-key object; no line, no whole ledger
     # the full check, for comparison, calls it once per line and once for the whole ledger
     lines = text.count("\n")
     for line in text[:-1].split("\n"):
         jcs(json.loads(line))
     admission_hash(read_backend_admission_lines(text, PIN))
-    assert calls >= lines + 1
+    assert calls >= lines + 1 + 1

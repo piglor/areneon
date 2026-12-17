@@ -93,7 +93,6 @@ function setup(arm: "native-wave" | "showdown" = "native-wave", settingValue = a
         return {
           build: async (call) => {
             standings.push({ request, ...call });
-            (own as Partial<Ports>).stand?.();
             return STAND;
           },
           close: async () => { servers.closed++; },
