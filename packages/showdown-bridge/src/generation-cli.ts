@@ -773,7 +773,8 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     // the starter sends it as soon as the file is written. A worker that fails to start ends the wait.
     const [pool] = await Promise.all([
       run.loadPool({ read: vouched === undefined || values["pool-file"] === undefined ? undefined : { file: values["pool-file"], digest: vouched }, ...(scratch === undefined ? {} : { write: poolFile, vouch: vouchTo(children) }) }),
-      ...clients.map((client) => client.start()),
+      // A native generation plays its routed games on these workers and nothing else: each starts at the first `beginGame` of a game routed to it, so a generation with no routed game never pays for one.
+      ...(request.native_state !== undefined ? [] : clients.map((client) => client.start())),
     ]);
     const [client, ...peers] = clients as [PolicyWorkerClient, ...PolicyWorkerClient[]];
     if (values.shard !== undefined) {

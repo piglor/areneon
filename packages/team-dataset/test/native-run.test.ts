@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addItem, admissionHash, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
+import { AdmissionError, addItem, admissionHash, readBackendAdmission, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
 import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMIT, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
@@ -15,7 +15,7 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -567,5 +567,48 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       await expect(play({ ARENEON_NINJASK_PYTHON: "" })).rejects.toThrow(/ARENEON_NINJASK_PYTHON/);
       expect(closes).toEqual([1]);
     });
+  });
+});
+
+// The root ledger of a run is read, checked and canonicalised once by the process that plays all of the run's generations; a ledger that differs by one byte is read again in full.
+const rootLedger = () => ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }]);
+
+describe("readRootOnce", () => {
+  it("returns the same ledger a fresh read gives, and does not read the same text again", () => {
+    forgetRoot();
+    const root = rootLedger();
+    const reads = readRootOnce.reads;
+    const first = readRootOnce(structuredClone(root), root.showdown_commit);
+    expect(first).toEqual(readBackendAdmission(structuredClone(root), { showdown_commit: root.showdown_commit }));
+    expect(admissionHash(first)).toBe(admissionHash(root));
+    const again = readRootOnce(structuredClone(root), root.showdown_commit);
+    expect(again).toEqual(first);
+    expect(readRootOnce.reads).toBe(reads + 1);
+  });
+  it("never hands out the held object itself: a caller that changes its copy changes nothing for the next generation", () => {
+    forgetRoot();
+    const root = rootLedger();
+    const first = readRootOnce(structuredClone(root), root.showdown_commit);
+    first.revoked.push({ id: "x", reason: "tampered" } as never);
+    expect(readRootOnce(structuredClone(root), root.showdown_commit).revoked).toEqual(root.revoked);
+  });
+  it("refuses a ledger that differs by a byte or names another pin, with the reader's own error, and keeps nothing of it", () => {
+    forgetRoot();
+    const root = rootLedger();
+    readRootOnce(structuredClone(root), root.showdown_commit);
+    const changed = structuredClone(root);
+    changed.showdown_commit = "f".repeat(40);
+    expect(() => readRootOnce(changed, root.showdown_commit)).toThrow(AdmissionError);
+    expect(() => readRootOnce(structuredClone(root), "e".repeat(40))).toThrow(AdmissionError);
+    expect(readRootOnce(structuredClone(root), root.showdown_commit)).toEqual(root);
+  });
+  it("reads again after a restart: a new process holds nothing", () => {
+    forgetRoot();
+    const root = rootLedger();
+    readRootOnce(structuredClone(root), root.showdown_commit);
+    const reads = readRootOnce.reads;
+    forgetRoot();
+    readRootOnce(structuredClone(root), root.showdown_commit);
+    expect(readRootOnce.reads).toBe(reads + 1);
   });
 });

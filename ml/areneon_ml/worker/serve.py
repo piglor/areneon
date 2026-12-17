@@ -138,7 +138,8 @@ def read_query(
     choices = [candidate["choice"] for candidate in frame["candidates"]]
     if len(set(choices)) != len(choices):
         raise QueryError("a candidate is listed twice")
-    if frame["sampling"].get("temperature_ppm") == FULL_TEMPERATURE_PPM:
+    drawn = frame["sampling"].get("pick", frame["sampling"])
+    if drawn.get("temperature_ppm") == FULL_TEMPERATURE_PPM:
         raise QueryError("temperature_ppm 1000000 is the default and must be omitted")
     return frame
 
@@ -253,10 +254,16 @@ class Worker:
         if query["sampling"]["kind"] == "value":
             return self._answer_value(query_id, query)
         evaluating = query["sampling"]["kind"] == "evaluate"
+        pick = query["sampling"].get("pick")
         value = 0.0
+        drawn: list[float] | None = None
         try:
             temperature_ppm = query["sampling"].get("temperature_ppm")
-            if evaluating:
+            if pick is not None:
+                probabilities, drawn, value = self._evaluate_picked(
+                    encoder_input(query), pick.get("temperature_ppm")
+                )
+            elif evaluating:
                 probabilities, value = self._scorer.evaluate(encoder_input(query))
             elif temperature_ppm is None:
                 probabilities = self._scorer.probabilities(encoder_input(query))
@@ -272,10 +279,32 @@ class Worker:
         except EncodingError as exc:
             return self._error(query_id, "invalid_query", f"EncodingError: {exc}")
         check_probabilities(probabilities, len(query["candidates"]))
+        if drawn is not None:
+            check_probabilities(drawn, len(query["candidates"]))
         return (
-            self._evaluation(query, probabilities, value)
+            self._evaluation(query, probabilities, value, drawn)
             if evaluating
             else self._recommendation(query, probabilities, started)
+        )
+
+    def _evaluate_picked(
+        self, view: dict[str, Any], temperature_ppm: int | None
+    ) -> tuple[list[float], list[float], float]:
+        """The prior (temperature 1), the probabilities at the pick's temperature and the value.
+
+        A scorer that has ``evaluate_tempered`` gets all three from one forward pass; a stand-in
+        without it answers with two passes, to the same numbers.
+        """
+        both = getattr(self._scorer, "evaluate_tempered", None)
+        if both is not None:
+            return cast("tuple[list[float], list[float], float]", both(view, temperature_ppm))
+        probabilities, value = self._scorer.evaluate(view)
+        if temperature_ppm is None:
+            return probabilities, probabilities, value
+        return (
+            probabilities,
+            self._scorer.probabilities(view, temperature_ppm=temperature_ppm),
+            value,
         )
 
     def answer_batch(self, frames: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -305,6 +334,10 @@ class Worker:
                 continue
             if query["sampling"]["kind"] == "value":
                 replies[index] = self._answer_value(query_id, query)
+            elif query["sampling"].get("pick") is not None:
+                replies[index] = self._error(
+                    query_id, "invalid_query", "a batched worker does not draw a pick"
+                )
             else:
                 scored.append((index, query, query["sampling"]["kind"] == "evaluate"))
         for (index, query, evaluating), found in zip(
@@ -402,9 +435,16 @@ class Worker:
 
     @staticmethod
     def _evaluation(
-        query: dict[str, Any], probabilities: list[float], value: float
+        query: dict[str, Any],
+        probabilities: list[float],
+        value: float,
+        drawn: list[float] | None = None,
     ) -> dict[str, Any]:
-        """The EvaluationReply of an ``evaluate`` query: prior and value in ppm."""
+        """The EvaluationReply of an ``evaluate`` query: prior and value in ppm.
+
+        With a pick, ``drawn`` is the probabilities at the pick's temperature: the choice is the
+        one a ``sample`` query with the pick's ``u`` and truncation takes from them.
+        """
         reply = {
             "schema_version": 1,
             "query_id": query["query_id"],
@@ -417,6 +457,9 @@ class Worker:
                 },
             },
         }
+        if drawn is not None:
+            index = select(drawn, {"kind": "sample", **query["sampling"]["pick"]})
+            reply["reply"]["evaluation"]["choice"] = query["candidates"][index]["choice"]
         check("evaluation-reply", reply)
         return reply
 

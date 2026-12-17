@@ -199,6 +199,8 @@ export interface TrainingInput {
    * set without it keeps its bytes.
    */
   routed_behaviour_policy_id?: string;
+  /** The engine each Episode is read on (the own-team stat check); absent, the live pin. A contract sample names its frozen engine. */
+  engine?: Engine;
   /**
    * The run's candidate feature set (ADR-022 section 3), when it names one: every example then carries
    * `candidate_features` recomputed here with the same builder the play-time actor used, from the Episode's own
@@ -521,11 +523,11 @@ export async function spoolExamples(verified: { episode: Episode; observations: 
   renameSync(tmp, path);
 }
 
-function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: TrainingInput): EpisodeFeed {
+function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, engine }: TrainingInput): EpisodeFeed {
   return async function* (evaluated) {
     const accepted = new Map<string, { episode: Episode; observations: readonly Observation[] | undefined }>();
     for (const [index, value] of episodes.entries()) {
-      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id);
+      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, false, engine);
       const hash = await episodeHash(episode, nodeSha256);
       if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
       if (accepted.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
@@ -539,7 +541,7 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, features, sheet, formats }: StoredTrainingInput): EpisodeFeed {
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
   const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats });
   return async function* (evaluated) {
     const seen = new Set<string>();
@@ -565,7 +567,7 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
         throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
       }
       // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
-      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true);
+      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true, engine);
       if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
       yield [hash, episode, observations];
     }
@@ -642,8 +644,9 @@ export async function readTrainingObserved(
   behaviour_policy_id: string,
   routed_behaviour_policy_id?: string,
   owned = false,
+  engine?: Engine,
 ): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
-  const { episode, observations } = await readEpisodeObserved(value, { known_synthetic, owned }).catch((error: Error) => {
+  const { episode, observations } = await readEpisodeObserved(value, { known_synthetic, owned, ...(engine === undefined ? {} : { engine }) }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
   });
   checkTrainingEpisode(episode, index, behaviour_policy_id, routed_behaviour_policy_id);

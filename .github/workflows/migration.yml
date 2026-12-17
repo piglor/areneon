@@ -101,6 +101,9 @@ jobs:
         run: make showdown
       - name: the Showdown build is for the pinned commit
         run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        if: ${{ contains(matrix.only, 'contract-corpus') }}
+        run: make sample-engine
       - name: the checks of this group
         env:
           ONLY: ${{ matrix.only }}
@@ -171,6 +174,8 @@ jobs:
         run: make showdown
       - name: the Showdown build is for the pinned commit
         run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        run: make sample-engine
       - name: the suite's recapture (a red compare after it is expected until the later steps ran; its result is in the summary)
         id: suite
         continue-on-error: true
@@ -334,6 +339,8 @@ jobs:
         run: make showdown
       - name: the Showdown build is for the pinned commit
         run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        run: make sample-engine
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: migration-stage1

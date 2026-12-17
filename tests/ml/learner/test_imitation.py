@@ -751,6 +751,24 @@ def test_a_prefetch_worker_that_dies_is_a_data_error(
     assert not any(alive(pending))
 
 
+def test_a_prefetch_worker_that_raises_is_named_in_the_data_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_self: Any, _indices: Any) -> Any:
+        raise KeyError("not for the message")
+
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    monkeypatch.setattr(imitation.TeacherSet, "_read", broken)
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 2
+    pending = source.prefetch([1, 2, 3, 4])
+    assert pending is not None
+    with pytest.raises(LearnerDataError, match="failed with KeyError") as caught:
+        pending.join()
+    assert "not for the message" not in str(caught.value)
+    assert not any(alive(pending))
+
+
 def test_there_is_no_prefetch_without_fork_or_without_indices(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

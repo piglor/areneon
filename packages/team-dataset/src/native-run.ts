@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readBackendAdmission } from "@areneon/differential";
+import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
 import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
@@ -214,6 +214,31 @@ function startEarly(wave: NonNullable<NativeGenerationContext["native_wave"]>, i
   return { handle: host, cancel: () => (closing ??= Promise.resolve(host.close())) };
 }
 
+/** The root ledger the session's process last read, with the text it was read from. */
+let heldRoot: { key: string; root: BackendAdmission } | undefined;
+
+/** Forgets the held root: what a restarted process holds. */
+export function forgetRoot(): void {
+  heldRoot = undefined;
+}
+
+/**
+ * The root ledger a standing carries, read as a ledger. One process plays every generation of a run and each generation's standing carries the same root, so the
+ * schema check, the evidence checks and the rest of the reader run once. The key is the whole text of the ledger and the engine's commit, never a time: a ledger
+ * that differs by a byte, or another commit, is read in full again and fails the reader's own `AdmissionError`; nothing of a failed read is kept. Every caller gets
+ * its own copy.
+ */
+export function readRootOnce(ledger: BackendAdmission, commit: string): BackendAdmission {
+  const key = `${commit}\n${JSON.stringify(ledger)}`;
+  if (heldRoot?.key !== key) {
+    heldRoot = undefined;
+    readRootOnce.reads++;
+    heldRoot = { key, root: readBackendAdmission(ledger, { showdown_commit: commit }) };
+  }
+  return structuredClone(heldRoot.root);
+}
+readRootOnce.reads = 0;
+
 /** The wave block of a generation's native summary (outside every hash): the thread budget, the G-c/G-d counters and what the host reported (`host_stats`, `stages` in ns). */
 export const waveSummary = (budget: ThreadBudget, counters: WaveCounters) => ({ routed_processes: budget.routed_processes, threads: budget, stats: counters.snapshot(), ...counters.hostReport() });
 
@@ -228,7 +253,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
-  const root = readBackendAdmission(state.ledger, { showdown_commit: engine.commit });
+  const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
   const standing = resumeStanding({ ...state, ledger });

@@ -107,6 +107,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
   });
   const league = { kind: "league", run_id: "league-run-1", seed: record.seed, opponent_policy_id: "first-legal@golden" } as const;
@@ -120,6 +121,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
     collection: league,
   });
@@ -127,12 +129,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
     collection: evaluation,
   });
   // Hash-only: all of a sealed run that may leave the isolated store (ADR-009 §4).
   const sealedManifest = await evaluationRunManifest({ run_id: "eval-run-1", sealed: true, episodes: [sealedEpisode] });
-  const training = await loadTrainingSet({ episodes: [leagueEpisode], evaluation_manifests: [sealedManifest], known_synthetic: known, behaviour_policy_id: "first-legal@golden" });
+  const training = await loadTrainingSet({ engine, episodes: [leagueEpisode], evaluation_manifests: [sealedManifest], known_synthetic: known, behaviour_policy_id: "first-legal@golden" });
   const exampleOf = (kind: "preview" | "battle") => training.examples.find((e) => e.observation.kind === kind) as (typeof training.examples)[number];
   // The stored shape before candidates and outcome: still valid (ADR-010 section 5).
   const legacyExample = mutated(exampleOf("battle"), (e) => {
@@ -401,6 +404,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     query_id: 1,
     reply: { kind: "evaluation", evaluation: { identity: battleQuery.identity, prior_ppm, value_ppm } },
   });
+  const withChoice = (reply: ReturnType<typeof evaluationOf>, choice: unknown) => ({ ...reply, reply: { ...reply.reply, evaluation: { ...reply.reply.evaluation, choice } } });
   const priorOf = (count: number): number[] => {
     const prior = Array.from({ length: count }, (_, i) => Math.floor(1000000 / (2 ** (i + 1))));
     prior[count - 1] = 1000000 - prior.slice(0, count - 1).reduce((a, b) => a + b, 0);
@@ -1236,6 +1240,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-example/battle-features-outcome": exampleOutcome(),
     "training-example/battle-features": featuresOnExample(featureRows),
     "policy-query/battle-evaluate": evalQuery,
+    "policy-query/battle-evaluate-pick": queryOf("battle", { kind: "evaluate", pick: { u: 4503599627370496, temperature_ppm: 500000, truncation: { kind: "threshold", min_ppm: 30000 } } }),
+    "policy-query/battle-evaluate-pick-plain": queryOf("battle", { kind: "evaluate", pick: { u: 9007199254740991 } }),
     "policy-query/preview-evaluate": queryOf("preview", { kind: "evaluate" }),
     "policy-query/battle-features-evaluate": withFeatures(evalQuery, featureRows),
     "policy-query/battle-value": valueQuery,
@@ -1252,6 +1258,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/search-labels": labelsSet(),
     "training-example/battle-opponent-sheet": { ...exampleOf("battle"), opponent_sheet: beliefSheet },
     "evaluation-reply/evaluation": evaluationOf(priorOf(battleQuery.candidates.length), 620000),
+    "evaluation-reply/evaluation-choice": withChoice(evaluationOf(priorOf(battleQuery.candidates.length), 620000), "move 1"),
     "evaluation-reply/value-out-of-unit": evaluationOf(priorOf(battleQuery.candidates.length), -150000),
     "evaluation-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
     "policy-reply/recommendation": replyOf({ kind: "recommendation", recommendation }),
@@ -2085,6 +2092,14 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     // The evaluate kind takes no u, no temperature and no truncation; a reply carries integers in the contract's ranges only.
     "policy-query/evaluate-with-u": { ...battleQuery, sampling: { kind: "evaluate", u: 1 } },
     "policy-query/evaluate-with-temperature": { ...battleQuery, sampling: { kind: "evaluate", temperature_ppm: 500000 } },
+    // A pick is a draw (u, and optionally a temperature and a truncation) and nothing else; the reply's choice is a non-empty string.
+    "policy-query/evaluate-pick-no-u": { ...battleQuery, sampling: { kind: "evaluate", pick: { temperature_ppm: 500000 } } },
+    "policy-query/evaluate-pick-with-kind": { ...battleQuery, sampling: { kind: "evaluate", pick: { kind: "sample", u: 1 } } },
+    "policy-query/evaluate-pick-u-negative": { ...battleQuery, sampling: { kind: "evaluate", pick: { u: -1 } } },
+    "policy-query/evaluate-pick-temperature-zero": { ...battleQuery, sampling: { kind: "evaluate", pick: { u: 1, temperature_ppm: 0 } } },
+    "policy-query/evaluate-pick-temperature-float": { ...battleQuery, sampling: { kind: "evaluate", pick: { u: 1, temperature_ppm: 0.5 } } },
+    "evaluation-reply/choice-empty": withChoice(evaluationOf(priorOf(battleQuery.candidates.length), 620000), ""),
+    "evaluation-reply/choice-number": withChoice(evaluationOf(priorOf(battleQuery.candidates.length), 620000), 1),
     "evaluation-reply/float-value": evaluationOf([1000000], 0.5),
     "evaluation-reply/prior-above-one": evaluationOf([1000001], 0),
     "evaluation-reply/no-value": mutated(evaluationOf([1000000], 0), (r) => delete ((r.reply as Record<string, Record<string, unknown>>).evaluation as Record<string, unknown>).value_ppm),

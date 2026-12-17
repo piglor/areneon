@@ -118,10 +118,13 @@ class TeacherSet:
         """Start reading and encoding ``indices`` in worker processes of their own and return at
         once; ``None`` where there is nothing to fetch or no ``fork``.
 
-        Call it from the main thread before any other thread or child exists (a play phase starts
-        them), and ``join`` the result before the update: ``fetch`` then takes these steps from
-        memory and reads only the indices missing here. The steps are the same bytes a ``fetch``
-        of the same indices gives, so a prefetch changes the time, never a value.
+        Call it from the main thread, before the play phase, and ``join`` the result before the
+        update. The workers are forked: from the second generation on the play session's reader
+        thread and child pipes already exist and are inherited, so a worker only reads the
+        teacher file and sends bytes back, and touches nothing else. After
+        the ``join``, ``fetch`` takes these steps from memory and reads only the indices missing.
+        The steps are the same bytes a ``fetch`` of the same indices gives, so a prefetch changes
+        the time, never a value.
         """
         if not indices or "fork" not in multiprocessing.get_all_start_methods():
             return None
@@ -192,8 +195,8 @@ class TeacherSet:
 
 class PendingFetch:
     """A ``TeacherSet.prefetch`` in flight: forked workers, each sending its piece's steps as one
-    byte blob. No thread is involved. ``join`` collects the pieces into the set; ``cancel`` stops
-    and reaps the workers (safe at any time, and a no-op once they are gone)."""
+    byte blob; this object starts no thread. ``join`` collects the pieces into the set;
+    ``cancel`` stops and reaps the workers (safe at any time, and a no-op once they are gone)."""
 
     def __init__(self, owner: TeacherSet, pieces: list[list[int]]) -> None:
         self._owner = owner
@@ -211,6 +214,10 @@ class PendingFetch:
             blobs = []
             for receiver in self._receivers:
                 try:
+                    status = receiver.recv_bytes()
+                    if status != _OK:
+                        name = status[len(_FAILED) :].decode("ascii", "replace")
+                        raise LearnerDataError(f"a teacher fetch worker failed with {name}")
                     blobs.append(receiver.recv_bytes())
                 except (EOFError, OSError) as exc:
                     raise LearnerDataError(
@@ -234,6 +241,9 @@ class PendingFetch:
 
 
 _KEY = ("teacher", "battle")
+#: A prefetch worker sends ``_OK`` then its blob, or ``_FAILED`` and its exception's class name.
+_OK = b"ok"
+_FAILED = b"failed:"
 
 
 def _blob(steps: list[Step]) -> bytes:
@@ -251,7 +261,14 @@ def _prefetch_worker(source: TeacherSet, indices: list[int], sender: Connection)
     """One prefetch worker: its piece's steps to the parent as one blob. It gets example indices
     and the set's own file and encoder, nothing else."""
     torch.set_num_threads(1)
-    sender.send_bytes(_blob(list(source._read(indices))))
+    try:
+        blob = _blob(list(source._read(indices)))
+    except Exception as exc:  # the parent names the class in its own error; no message crosses
+        sender.send_bytes(_FAILED + type(exc).__name__.encode("ascii", "replace"))
+        sender.close()
+        return
+    sender.send_bytes(_OK)
+    sender.send_bytes(blob)
     sender.close()
 
 
