@@ -85,7 +85,8 @@ const form = (over: Record<string, unknown> = {}, backend: string = NINJASK, has
 const LEDGER_TEXT = lines();
 const FORM_TEXT = form();
 const SEAT = { backend_commit: "a".repeat(40), verify: { code: 0, detail: "decisions 200000 (floor 200000), differences 0, admitted true" } };
-const CONFIG = { generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
+const BACKEND = { kind: "battle-native", backend_format: 1, backend_commit: NINJASK, admission_hash: hashOf(), routing_format: 2, tier: "full" };
+const CONFIG = { generation: { games: 2048, backends: [BACKEND], baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } };
 const WORKER_FACTS: Facts["wave_workers"] = { worker_ready: true, build: { fork_commit: NINJASK, worker: "bin/areneon-wave-worker" }, service_command: ["py", "-m", "areneon_ml.native_play.service", "--worker-bin", "/w"], service_worker_is_ours: true };
 const facts = (over: Partial<Facts> = {}): Facts => ({
   git: { branch: "main", clean: true, head: "f".repeat(40), subjects: PLAN.slices.map((s) => `feat: slice ${s.id} (#${s.pr})`), showdown_gitlink: PIN, ninjask_gitlink: NINJASK, seat_backend_is_ancestor: true },
@@ -165,7 +166,8 @@ describe("checkPreconditions", () => {
     expect(failed({ battle_ledger: lines({ corpora: "none" }) })).toEqual(["battle ledger"]);
     // the full ledger's corpora carry more than the form's identity of them (hashes, tallies): the form's fields must match, the rest is the ledger's
     const rich = [{ ...CORPORA[0], content_hash: "c".repeat(64), items: 3 }];
-    expect(failed({ battle_form: form({}, NINJASK, hashOf({ corpora: rich })), battle_ledger: lines({ corpora: rich }) })).toEqual([]);
+    const richBackend = { ...BACKEND, admission_hash: hashOf({ corpora: rich }) };
+    expect(failed({ battle_form: form({}, NINJASK, hashOf({ corpora: rich })), battle_ledger: lines({ corpora: rich }), run_config: { ...CONFIG, generation: { ...CONFIG.generation, backends: [richBackend] } } })).toEqual([]);
     expect(failed({ battle_form: "not json\n" })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: "[]" })).toEqual(["battle ledger"]);
     // no corpora on either side, no hash, a hash that is not the ledger's, a ledger body that is altered or garbled
@@ -206,6 +208,26 @@ describe("checkPreconditions", () => {
     const on = checkPreconditions(PLAN, facts({ run_config: { generation: CONFIG.generation, model: { encoder: { options: { candidate_features: { feature_set: "probe-outcome/1" } } } } } })).find((c) => c.name === "run config");
     expect(on).toMatchObject({ ok: false, detail: expect.stringContaining("features-off") });
     expect(failed({ run_config: { generation: CONFIG.generation, model: { encoder: { options: { opponent_sheet: {} } } } } })).toEqual(["run config"]);
+  });
+  it("holds the config's native backend to the full ledger given: one battle-native entry, full tier, routing format 2, the ledger's backend and admission hash", () => {
+    const withBackends = (backends: unknown): Partial<Facts> => ({ run_config: { ...CONFIG, generation: { ...CONFIG.generation, backends } } });
+    const detail = (over: Partial<Facts>): string | undefined => checkPreconditions(PLAN, facts(over)).find((c) => c.name === "run config")?.detail;
+    expect(failed({})).toEqual([]);
+    expect(failed({ run_config: { ...CONFIG, generation: { games: 2048, baseline_games: CONFIG.generation.baseline_games } } })).toEqual(["run config"]);
+    expect(detail({ run_config: { ...CONFIG, generation: { games: 2048, baseline_games: CONFIG.generation.baseline_games } } })).toMatch(/declares no native battle backend/);
+    expect(failed(withBackends([]))).toEqual(["run config"]);
+    expect(failed(withBackends([BACKEND, BACKEND]))).toEqual(["run config"]);
+    expect(detail(withBackends([BACKEND, BACKEND]))).toMatch(/exactly one/);
+    for (const entry of [{ ...BACKEND, kind: "other" }, { ...BACKEND, tier: "provisional" }, { ...BACKEND, routing_format: 1 }, { ...BACKEND, backend_format: 2 }, { ...BACKEND, backend_commit: "c".repeat(40) }, { ...BACKEND, admission_hash: "0".repeat(64) }, "x"]) {
+      expect(failed(withBackends([entry]))).toEqual(["run config"]);
+    }
+    expect(detail(withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]))).toMatch(/admission_hash is not the full ledger's/);
+    expect(detail(withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]))).not.toContain("0".repeat(64));
+    // a ledger the "battle ledger" check refuses is that one fault: the config is not failed a second time for it
+    expect(failed({ ...withBackends([BACKEND]), battle_ledger: null })).toEqual(["battle ledger"]);
+    expect(failed({ ...withBackends([BACKEND]), battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
+    // a ledger that passes, held to an entry that is not its own, fails the config alone
+    expect(failed({ ...withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]), battle_ledger: LEDGER_TEXT })).toEqual(["run config"]);
   });
   it("requires the shell's audit mode to be the plan's: sampled plan, sampled shell passes; full, another stride, unset or off refuse", () => {
     expect(checkPreconditions(PLAN, facts()).find((c) => c.name === "audit mode")).toMatchObject({ ok: true, detail: expect.stringContaining("sampled:13") });
