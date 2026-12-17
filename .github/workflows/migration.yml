@@ -63,6 +63,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -130,6 +132,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -225,6 +229,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -287,6 +293,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -388,6 +396,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
       # pnpm comes only from corepack, which checks the packageManager hash.

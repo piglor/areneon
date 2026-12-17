@@ -220,3 +220,10 @@ def test_every_run_script_is_valid_bash() -> None:
                 ["bash", "-n"], input=str(script), text=True, capture_output=True, check=False
             )
             assert done.returncode == 0, (script, done.stderr)
+
+
+def test_every_checkout_has_the_history_the_rules_channel_check_reads() -> None:
+    checkouts = [s for s in steps_of(doc()) if uses_of(s).startswith("actions/checkout@")]
+    assert checkouts
+    for step in checkouts:
+        assert step["with"]["fetch-depth"] == 0
