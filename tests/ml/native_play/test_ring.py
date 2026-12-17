@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import fcntl
 import mmap
 import os
-import stat
+import signal
 import struct
 import subprocess
 import sys
@@ -13,6 +15,8 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -30,7 +34,7 @@ from areneon_ml.native_play.ring import (
 )
 
 from tests.ml.model.support import TINY_ENCODER, game
-from tests.ml.native_play.support import pool
+from tests.ml.native_play.support import is_ring_fd, pool
 
 WIDTHS = (16, 32, 64, 128, 384)
 ROWS = 4
@@ -53,7 +57,7 @@ class Pair:
         self.service = ServiceRing(self.name, self.params, timeout)
         self.layout = Encoder(game(), TINY_ENCODER).layout
         self.worker = WorkerRing(
-            self.name,
+            self.service.fd,
             self.params,
             self.service.req_fd,
             self.service.done_fd,
@@ -142,14 +146,107 @@ def test_two_halves_and_two_roles_are_independent(pair: Pair) -> None:
     assert pair.service.req_seq(a) == 2
 
 
-def test_object_is_private_and_unlinked_at_stop() -> None:
+def test_object_is_an_anonymous_sealed_memfd() -> None:
     p = Pair()
-    path = os.path.join(ring_module.SHM_DIR, p.name)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    with pytest.raises(FileExistsError):
-        ServiceRing(p.name, p.params)
+    fd = p.service.fd
+    assert os.readlink(f"/proc/self/fd/{fd}") == f"/memfd:{p.name} (deleted)"
+    assert not [n for n in os.listdir("/dev/shm") if n.startswith(p.name)]  # nothing with a name
+    seals = fcntl.fcntl(fd, ring_module.F_GET_SEALS)
+    assert seals & ring_module.SEALS == ring_module.SEALS
+    assert fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC
+    with pytest.raises(OSError, match="not permitted"):  # sealed: the size cannot change
+        os.ftruncate(fd, 1)
+    with pytest.raises(OSError, match="not permitted"):
+        os.ftruncate(fd, os.fstat(fd).st_size + 1)
     p.close()
-    assert not os.path.exists(path)
+    assert not is_ring_fd(fd)
+
+
+def test_a_refused_memfd_is_an_oserror() -> None:
+    with pytest.raises(OSError, match="Invalid argument"):
+        ring_module.memfd_create("bad", 0xFFFF0000)
+
+
+def test_a_descriptor_that_is_not_a_sealed_ring_is_refused() -> None:
+    p = Pair()
+    try:
+        loose = ring_module.memfd_create("loose")
+        os.ftruncate(loose, len(p.params.image()))
+        with pytest.raises(RingProtocolError, match="sealed"):
+            WorkerRing(loose, p.params, p.service.req_fd, p.service.done_fd)
+        os.close(loose)
+        plain = ring_module.memfd_create(
+            "plain", ring_module.MFD_CLOEXEC
+        )  # no sealing allowed at all
+        with pytest.raises(RingProtocolError, match="sealed"):
+            WorkerRing(plain, p.params, p.service.req_fd, p.service.done_fd)
+        os.close(plain)
+        with pytest.raises(RingProtocolError, match="open descriptor"):
+            WorkerRing(987654, p.params, p.service.req_fd, p.service.done_fd)
+        with pytest.raises(RingProtocolError, match="not a memfd"):
+            WorkerRing(p.service.req_fd, p.params, p.service.req_fd, p.service.done_fd)
+        wrong = ring_module.memfd_create("wrong")
+        os.ftruncate(wrong, 4096)  # sealed, but not the ring's size
+        fcntl.fcntl(wrong, ring_module.F_ADD_SEALS, ring_module.SEALS)
+        with pytest.raises(rl.RingFormatError):
+            WorkerRing(wrong, p.params, p.service.req_fd, p.service.done_fd)
+        empty = ring_module.memfd_create("empty")
+        fcntl.fcntl(empty, ring_module.F_ADD_SEALS, ring_module.SEALS)
+        with pytest.raises(RingProtocolError, match="too small"):
+            WorkerRing(empty, p.params, p.service.req_fd, p.service.done_fd)
+        os.close(wrong)
+        os.close(empty)
+    finally:
+        p.close()
+
+
+_RING_HOLDER = """
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from areneon_ml.native_play.ring import ServiceRing
+from tests.ml.native_play.test_ring import make_params
+ring = ServiceRing(sys.argv[2], make_params())
+worker = subprocess.Popen(["sleep", "60"], pass_fds=(ring.fd,))  # a worker holding the ring too
+print(worker.pid, flush=True)
+sys.stdin.read()
+"""
+
+
+def holds_ring(pid: int, label: str) -> bool:
+    """Whether process ``pid`` holds a descriptor of the memfd labelled ``label``."""
+    held = f"/proc/{pid}/fd"
+    for fd in os.listdir(held):
+        with contextlib.suppress(OSError):  # the listing's own descriptor is already gone
+            if os.readlink(f"{held}/{fd}").startswith(f"/memfd:{label}"):
+                return True
+    return False
+
+
+def test_a_killed_service_and_worker_leave_nothing_in_dev_shm() -> None:
+    run = "7e57" + uuid.uuid4().hex[:12]
+    name = ring_name(run, 0)
+    ours = f"areneon-ring-{run}-"
+    root = str(Path(__file__).resolve().parents[3])
+    service = subprocess.Popen(
+        [sys.executable, "-c", _RING_HOLDER, root, name],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    worker = 0
+    try:
+        assert service.stdout is not None
+        worker = int(service.stdout.readline())
+        for pid in (service.pid, worker):
+            assert holds_ring(pid, name)
+        assert not [p for p in os.listdir("/dev/shm") if p.startswith(ours)]  # alive: no name
+    finally:
+        for pid in (worker, service.pid):
+            if pid:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        service.wait()
+    assert not [p for p in os.listdir("/dev/shm") if p.startswith(ours)]
 
 
 def test_names_are_validated() -> None:
@@ -170,10 +267,10 @@ def test_header_mismatch_fails_closed() -> None:
             p.params.max_rows, p.params.slots, p.params.max_picks, p.params.strides,
         )  # fmt: skip
         with pytest.raises(rl.RingFormatError, match="expects"):
-            WorkerRing(p.name, other, p.service.req_fd, p.service.done_fd)
+            WorkerRing(p.service.fd, other, p.service.req_fd, p.service.done_fd)
         p.service.mm[rl.H_LAYOUT_HASH] ^= 1  # a service with a damaged header
         with pytest.raises(rl.RingFormatError, match="hash"):
-            WorkerRing(p.name, p.params, p.service.req_fd, p.service.done_fd)
+            WorkerRing(p.service.fd, p.params, p.service.req_fd, p.service.done_fd)
     finally:
         p.close()
 
@@ -470,27 +567,34 @@ def test_non_x86_machines_are_refused() -> None:
             ring_module._require_tso(machine)
 
 
-@pytest.mark.parametrize("failing", ["ftruncate", "mmap"])
-def test_a_failed_create_unlinks_and_closes(monkeypatch: pytest.MonkeyPatch, failing: str) -> None:
+@pytest.mark.parametrize("failing", ["ftruncate", "mmap", "seal"])
+def test_a_failed_create_closes_everything(monkeypatch: pytest.MonkeyPatch, failing: str) -> None:
     made: list[int] = []
-    real = os.eventfd
+    real_eventfd, real_memfd = os.eventfd, ring_module.memfd_create
 
     def record(*args: int) -> int:
-        fd = real(*args)
+        fd = real_eventfd(*args)
+        made.append(fd)
+        return fd
+
+    def record_memfd(*args: Any) -> int:
+        fd = real_memfd(*args)
         made.append(fd)
         return fd
 
     monkeypatch.setattr(os, "eventfd", record)
+    monkeypatch.setattr(ring_module, "memfd_create", record_memfd)
     boom = OSError(errno.ENOSPC, "full")
     if failing == "ftruncate":
         monkeypatch.setattr(os, "ftruncate", lambda *a: (_ for _ in ()).throw(boom))
-    else:
+    elif failing == "mmap":
         monkeypatch.setattr(mmap, "mmap", lambda *a, **k: (_ for _ in ()).throw(boom))
+    else:
+        monkeypatch.setattr(fcntl, "fcntl", lambda *a: (_ for _ in ()).throw(boom))
     name = ring_name(uuid.uuid4().hex, 0)
     with pytest.raises(OSError, match="full"):
         ServiceRing(name, make_params())
-    assert not os.path.exists(os.path.join(ring_module.SHM_DIR, name))
-    assert len(made) == 2
+    assert len(made) == 3
     for fd in made:
         with pytest.raises(OSError, match="Bad file descriptor"):
             os.fstat(fd)
@@ -500,11 +604,9 @@ def test_a_failed_create_unlinks_and_closes(monkeypatch: pytest.MonkeyPatch, fai
     "name",
     ["../etc/passwd", "areneon-ring-ab-0/..", "areneon-ring-AB-0", "x", "areneon-ring-ab-", ""],
 )
-def test_names_are_checked_by_both_ends(name: str) -> None:
+def test_labels_are_checked(name: str) -> None:
     with pytest.raises(RingProtocolError, match="ring name"):
         ServiceRing(name, make_params())
-    with pytest.raises(RingProtocolError, match="ring name"):
-        WorkerRing(name, make_params(), 0, 0)
 
 
 def test_a_closed_ring_refuses_access() -> None:
@@ -541,7 +643,6 @@ def test_a_failed_image_write_closes_the_mapping(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(OSError, match="io"):
         ServiceRing(name, make_params())
     assert closed == [True]
-    assert not os.path.exists(os.path.join(ring_module.SHM_DIR, name))
 
 
 @pytest.mark.parametrize("failure", ["open", "mismatch"])
@@ -561,10 +662,8 @@ def test_a_failed_worker_open_closes_the_pidfd(
     p: Pair | None = None
     try:
         if failure == "open":
-            with pytest.raises(FileNotFoundError):
-                WorkerRing(
-                    ring_name(uuid.uuid4().hex, 0), make_params(), 0, 0, service_pid=victim.pid
-                )
+            with pytest.raises(RingProtocolError, match="memfd"):
+                WorkerRing(0, make_params(), 0, 0, service_pid=victim.pid)
         else:
             p = Pair()
             other = rl.RingParams(
@@ -572,7 +671,7 @@ def test_a_failed_worker_open_closes_the_pidfd(
                 p.params.max_rows, p.params.slots, p.params.max_picks, p.params.strides,
             )  # fmt: skip
             with pytest.raises(rl.RingFormatError):
-                WorkerRing(p.name, other, 0, 0, service_pid=victim.pid)
+                WorkerRing(p.service.fd, other, 0, 0, service_pid=victim.pid)
         assert len(opened) == 1
         with pytest.raises(OSError, match="Bad file descriptor"):
             os.fstat(opened[0])

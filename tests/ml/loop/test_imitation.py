@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.learner.data import LearnerDataError
+from areneon_ml.learner.imitation import PendingFetch, TeacherSet
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.driver import export_provenance, sources_registry
@@ -23,7 +25,7 @@ from areneon_ml.loop.teacher import TeacherImportError, import_teacher, teacher_
 from areneon_ml.loop.warm_start import import_clone
 
 from tests.ml.learner.support import edited_config, make_stream, tiny_config
-from tests.ml.loop.support import Killed, killer, manifests
+from tests.ml.loop.support import FakePlayer, Killed, killer, make_loop, manifests
 from tests.ml.loop.test_warm_start import clone_ids, clone_output, warm_loop
 
 GENERATIONS = 3
@@ -349,3 +351,90 @@ def test_the_teacher_draw_is_fetched_by_as_many_workers_as_the_load(
     loop.run(2)  # the warm-up generation draws nothing; the next one does
     assert seen
     assert set(seen) == {3}
+
+
+class Prefetches:
+    """What the loop asked ``TeacherSet.prefetch`` for, and the pending work it got back."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.asked: list[list[int]] = []
+        self.pending: list[PendingFetch] = []
+        real = TeacherSet.prefetch
+
+        def spy(source: TeacherSet, indices: Any) -> PendingFetch | None:
+            self.asked.append(list(indices))
+            found = real(source, indices)
+            if found is not None:
+                self.pending.append(found)
+            return found
+
+        monkeypatch.setattr(TeacherSet, "prefetch", spy)
+
+
+def test_a_prefetched_teacher_draw_gives_the_same_run(
+    finished: tuple[Path, RunConfig],
+    tmp_path: Path,
+    clone_dir: Path,
+    teacher_out: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    complete, config = finished
+    seen = Prefetches(monkeypatch)
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir, BATTLE)
+    import_teacher(teacher_out[0], run_dir)
+    loop = warm_loop(run_dir, config)
+    loop.prefetch_teacher = False
+    loop.run(GENERATIONS)
+    assert not seen.asked
+    assert manifests(run_dir) == manifests(complete)
+    for g in range(GENERATIONS + 1):
+        for name in (f"learner-{g}.safetensors", f"learner-{g}.json", "train-report.json"):
+            if (layout.generation_dir(complete, g) / name).exists():
+                assert (layout.generation_dir(run_dir, g) / name).read_bytes() == (
+                    layout.generation_dir(complete, g) / name
+                ).read_bytes()
+    # the default run (``finished``) prefetched: the same files, from a draw made before the play
+    again = tmp_path / "again"
+    import_clone(clone_dir, again, BATTLE)
+    import_teacher(teacher_out[0], again)
+    warm_loop(again, config).run(GENERATIONS)
+    assert not seen.asked[0]  # no draw is made while the policy is frozen by the warm-up
+    assert all(seen.asked[1:])
+    assert manifests(again) == manifests(complete)
+
+
+class FailingPlayer(FakePlayer):
+    """Plays until ``fail_at`` and raises there."""
+
+    fail_at = 2
+
+    def play(self, request: Any) -> None:
+        if request.generation == self.fail_at:
+            raise RuntimeError("play failed")
+        super().play(request)
+
+
+def test_an_aborted_play_leaves_no_prefetch_process(
+    tmp_path: Path, clone_dir: Path, teacher_out: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = Prefetches(monkeypatch)
+    config = imitation_config(clone_ids(clone_dir), teacher_out[1], key="abort")
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir, BATTLE)
+    import_teacher(teacher_out[0], run_dir)
+
+    def slow_reads(stage_generation: int, stage: str) -> None:
+        # From here the prefetch workers outlast the play, as a real fetch does.
+        if (stage_generation, stage) == (1, "written"):
+            monkeypatch.setattr(TeacherSet, "_read", lambda _s, _i: time.sleep(60))
+
+    loop = make_loop(run_dir, config, FailingPlayer(config=config), slow_reads)
+    with pytest.raises(RuntimeError, match="play failed"):
+        loop.run(GENERATIONS)
+    assert seen.pending
+    for pending in seen.pending:
+        assert pending.processes
+        for process in pending.processes:
+            assert not process.is_alive()
+            assert process.exitcode != 0  # killed, not finished

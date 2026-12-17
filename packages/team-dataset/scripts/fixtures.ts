@@ -3,13 +3,14 @@
 //   node packages/team-dataset/scripts/fixtures.ts check [--full]   fail if a committed file differs
 // Without --full the recorded pilot.json is reused (about 5 s); --full runs the config's
 // pilot again too (about 45 s) and so also checks pilot.json.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { join } from "node:path";
 import { loadEngine } from "@areneon/showdown-bridge";
 import { DATASETS_DIR, differing, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 
 const [command, ...flags] = process.argv.slice(2);
 const full = flags.includes("--full");
-const formatId = "gen9championsvgc2026regmc";
+const formatId = ACTIVE_FORMAT;
 const dir = join(DATASETS_DIR(formatId), "fixtures-v1");
 if (command !== "write" && command !== "check") {
   console.error("usage: fixtures.ts <write|check> [--full]");

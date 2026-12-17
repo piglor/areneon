@@ -11,13 +11,14 @@
 // and no repeated measurement: the first mode run pays the one-time schema compilation, so figures of two modes are comparable
 // only to a rough factor, and the native mode, which runs after the TS mode in the committed figures, benefits from a warm disk cache.
 // `node --cpu-prof` on this script gives the call tree.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { loadavg } from "node:os";
 import { performance } from "node:perf_hooks";
 import { buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, loadEngine, playerChannel, probeBackend, type PokemonSet } from "@areneon/showdown-bridge";
 import { COMMITTED_CORPORA, corpusBattles, remembering } from "../src/differential-mechanics.ts";
 import { NATIVE_FEATURE_SET, nativeHarness } from "../src/differential-native.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const mode = process.argv[2];
 if (mode !== "ts" && mode !== "native") {
   console.error("builder-cost: ts | native [BATTLES]");

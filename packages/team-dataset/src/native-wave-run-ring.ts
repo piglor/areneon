@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type WaveRequest } from "./native-wave-host.ts";
-import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, SHM_DIRECTORY, STDERR_TAIL } from "./native-wave-ring.ts";
+import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, STDERR_TAIL } from "./native-wave-ring.ts";
 import { splitWaveRequest } from "./native-wave-request.ts";
 
 export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed" | "plan_too_small";
@@ -140,7 +140,6 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
 
   const remove = (done: Live): void => {
     rmSync(done.directory, { recursive: true, force: true });
-    for (let index = 0; index < options.workers; index++) rmSync(join(SHM_DIRECTORY, `areneon-ring-${done.runId}-${index}`), { force: true });
   };
   /** Ends the service (a signal it handles, then a kill) and removes what it made. */
   const dispose = async (): Promise<void> => {

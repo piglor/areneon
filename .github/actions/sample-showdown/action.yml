@@ -1,0 +1,26 @@
+name: frozen sample Showdown
+description: >-
+  Builds the Showdown the contract samples are captured at (make sample-engine, under .tmp/sample-engine), or restores
+  the build from the cache keyed by the sample commit in fixtures/contracts/sample-engine.json, the Node version and the
+  Makefile. Independent of vendor/pokemon-showdown.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: echo "sha=$(node -p "JSON.parse(require('fs').readFileSync('fixtures/contracts/sample-engine.json','utf8')).showdown_commit")" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tmp/sample-engine/pokemon-showdown
+        key: sample-showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.pin.outputs.sha }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make sample-engine
+    - name: the build is for the sample commit
+      shell: bash
+      env:
+        SAMPLE_SHA: ${{ steps.pin.outputs.sha }}
+      run: |
+        test -f .tmp/sample-engine/pokemon-showdown/dist/sim/index.js
+        test "$(git -C .tmp/sample-engine/pokemon-showdown rev-parse HEAD)" = "$SAMPLE_SHA"

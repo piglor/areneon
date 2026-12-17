@@ -61,7 +61,7 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_c
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import PPOSettings, RunConfig
 from areneon_ml.learner.data import LearnerDataError, trajectories
-from areneon_ml.learner.imitation import TeacherSet, open_teacher
+from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
@@ -73,6 +73,7 @@ from areneon_ml.loop import (
     rating,
     selection,
     slot_copy,
+    teacher_prefetch,
 )
 from areneon_ml.loop.driver import LoopError, StageHook, Timing
 from areneon_ml.loop.ladder import LadderRecordError, read_ladder_record
@@ -320,6 +321,9 @@ class PopulationLoop:
         self._frozen: PopulationFrozen | None = None
         #: The teacher stream's index (``ppo.imitation``), opened once and shared by every member.
         self._teacher: TeacherSet | None = None
+        #: Fetch every member's teacher draw while the generation plays instead of in its train
+        #: phase (operational: every file is the same bytes; off keeps each fetch in its train).
+        self.prefetch_teacher = True
 
     @property
     def frozen(self) -> PopulationFrozen:
@@ -728,8 +732,40 @@ class PopulationLoop:
 
     # -- generation g --------------------------------------------------------
 
-    def _generation(  # noqa: PLR0915
+    def _generation(
         self, previous: PopulationFrozen, result: PopulationRunResult
+    ) -> PopulationFrozen:
+        teacher = self._teacher_set() if self.prefetch_teacher else None
+        pending = None
+        if teacher is not None:
+            # Forked before this generation's play. From generation 2 the play session's reader
+            # thread and child pipes already exist; the workers only read the teacher file.
+            teacher.processes = load_workers(
+                self.load_processes, self.load_auto, self.load_memory_mb
+            )
+            before = layout.generation_dir(self.run_dir, previous.generation)
+            pending = teacher_prefetch.start(
+                teacher,
+                [
+                    (
+                        self._learners[m.member],
+                        teacher_prefetch.previous_battle_steps(
+                            member_dir(before, m.member) / "train-report.json"
+                        ),
+                    )
+                    for m in previous.members
+                ],
+            )
+        try:
+            return self._play_and_train(previous, result, pending)
+        finally:
+            teacher_prefetch.finish(teacher, pending)
+
+    def _play_and_train(  # noqa: PLR0915
+        self,
+        previous: PopulationFrozen,
+        result: PopulationRunResult,
+        pending: PendingFetch | None,
     ) -> PopulationFrozen:
         generation = previous.generation + 1
         # The plan of this generation reads nothing but the committed ladder.json of the one before
@@ -776,6 +812,9 @@ class PopulationLoop:
             record = self._check_league_run(work, generation, pairs, summary)
             if pool is not None:
                 self._check_past_plan(layout.read_json(work / "plan.json"), generation, pairs, pool)
+        if pending is not None:
+            with timing.phase("load"):
+                pending.join()
         member_counts: dict[str, dict[str, int]] = {}
         reports: dict[str, dict[str, Any]] = {}
         sealings: dict[str, MemberSealing] = {}

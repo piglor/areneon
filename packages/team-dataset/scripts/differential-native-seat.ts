@@ -6,6 +6,7 @@
 //       actor, until the shard holds N decisions; the shard holds every probe answer and legality outcome the actor met.
 //   node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit SHA --probe-commit SHA --showdown-commit SHA --ledger LEDGER.jsonl --record RECORD.json
 //       read the Rust example's record (`native_seat_admission`): hash, backend version, fresh draw, verdict; exit 1 unless admitted.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadEngine, loadRulesSnapshot, goldenTeamVocabulary } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -13,7 +14,7 @@ import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { ADMISSION_FLOOR, readSeatAdmission, recordFreshShard, seatDifferences, shardText } from "../src/differential-native-seat.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
 const flag = (name: string): string => {
   const i = args.indexOf(`--${name}`);
@@ -27,7 +28,7 @@ const flag = (name: string): string => {
 
 if (args[0] === "record") {
   const engine = loadEngine();
-  const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+  const dir = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
   const [index, of] = flag("shard").split("/").map(Number) as [number, number];

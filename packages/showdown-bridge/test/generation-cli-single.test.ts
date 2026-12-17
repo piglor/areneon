@@ -11,6 +11,8 @@ import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 
 /** The options each stubbed worker client was made with (the handshake statement is among them). */
+/** How many times a stubbed worker client was started. */
+const started = { count: 0 };
 const made: { features?: { feature_set: string; feature_set_hash: string }; args?: string[] }[] = [];
 vi.mock("../src/policy-worker.ts", async (original) => ({
   ...(await original<typeof import("../src/policy-worker.ts")>()),
@@ -18,7 +20,7 @@ vi.mock("../src/policy-worker.ts", async (original) => ({
     constructor(options: (typeof made)[number]) {
       made.push(options);
     }
-    start = (): Promise<void> => Promise.resolve();
+    start = (): Promise<void> => (started.count++, Promise.resolve());
     close = (): Promise<void> => Promise.resolve();
     peakRssBytes = (): number => 1234;
   },
@@ -61,6 +63,17 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(await runGenerationCli(base(join(dir, "o1")), (line) => lines.push(line), source)).toBe(0);
     expect(JSON.parse(lines[0] as string)).toMatchObject({ generation: 1, training_set_hash: "t".repeat(64), examples: 7 });
     expect(JSON.parse(lines[1] as string).resource_usage).toMatchObject({ policy_worker_peak_rss_bytes: 1234 });
+  }, 120_000);
+
+  it("starts the policy workers of a native generation only when a game is routed to one (beginGame starts it), and of any other generation up front", async () => {
+    const runner = () => Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } });
+    started.count = 0;
+    expect(await runGenerationCli(nativeArgs(join(dir, "lazy1"), "lazy1"), () => undefined, source, "play.ts", undefined, undefined, undefined, runner)).toBe(0);
+    expect(await runGenerationCli([...nativeArgs(join(dir, "lazy2"), "lazy2"), "--native-wave"], () => undefined, source, "play.ts", undefined, undefined, undefined, runner)).toBe(0);
+    expect(started.count).toBe(0);
+    started.count = 0;
+    expect(await runGenerationCli(base(join(dir, "lazy3")), () => undefined, source)).toBe(0);
+    expect(started.count).toBe(1);
   }, 120_000);
 
   it("plays a further game process's slice and leaves its entries and its peak memory", async () => {

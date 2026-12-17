@@ -1,11 +1,13 @@
 // The native loop-play arm of the M-A comparison: the command it runs, the ArmReport and the per-game sidecar it leaves, the cases that
 // void a run, the standing preparation, and the accounting of every process of its tree (a stand-in play with a child for the engine's server).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { type Proc } from "../../src/throughput/procfs.ts";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { readLoopPlay, routedPolicyIdOf } from "../../src/throughput/loop-play.ts";
-import { classifyNative, nativeLoopArm, type NativeLoopArmOptions, prepareStanding } from "../../src/throughput/native-loop-arm.ts";
+import { classifyNative, nativeLoopArm, type NativeLoopArmOptions, prepareStanding, standingServerArgs, startStandingServer } from "../../src/throughput/native-loop-arm.ts";
 import { defaultRunOptions, runArm } from "../../src/throughput/runner.ts";
 import { fakeDeps, tempDir } from "./support.ts";
 
@@ -138,10 +140,73 @@ describe("the accounting of the arm's whole tree", () => {
     expect(record.valid).toBe(true);
     const roles = Object.fromEntries(record.cpu.by_role.map((r) => [r.role, r]));
     expect(Object.keys(roles).sort()).toEqual(["native_server", "node"]); // the stand-in is not named play-generation.ts, so the harness calls it by its program
-    expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(150);
-    expect(record.cpu.total_ms).toBeGreaterThanOrEqual(300); // the game process's 150 ms and the server's 200 ms
+    // the server child measured its own CPU; the accounting must hold at least that much of it, less a clock tick or two (the kernel counts in 10 ms ticks)
+    const burned = Math.floor((JSON.parse(readFileSync(join(dir, "arm", "server-cpu.json"), "utf8")) as { cpu_us: number }).cpu_us / 1000);
+    expect(burned).toBeGreaterThanOrEqual(200);
+    const TICKS_MS = 20;
+    expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(burned - TICKS_MS);
+    expect(record.cpu.total_ms).toBeGreaterThanOrEqual(burned + 150 - 2 * TICKS_MS); // the server's measured CPU and the game process's 150 ms
     expect(record.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 122 });
     const sidecar = readLoopPlay(outDir);
     expect(sidecar?.per_game.reduce((n, g) => n + g.decisions, 0)).toBe(122);
+  });
+});
+
+describe("the standing server (one Python process for the run)", () => {
+  const FAKE_SERVER = new URL("./fake-standing-server.ts", import.meta.url).pathname;
+  const request = { python: "/venv/bin/python", repoRoot: "/repo", config: "/c.json", engineData: "/e.json", ledger: "/l.jsonl", runDir: "/run" };
+  const spawnFake = (env: Record<string, string> = {}) => () => spawn(process.execPath, [FAKE_SERVER], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
+
+  it("is asked for the driver's standing in serve mode, with no generation and no output file of its own", () => {
+    expect(standingServerArgs(request)).toEqual(["-s", "-P", "-m", "areneon_ml.loop.native_standing", "--config", "/c.json", "--engine-data", "/e.json", "--backend-ledger", "/l.jsonl", "--run-dir", "/run", "--serve"]);
+  });
+
+  it("answers every generation from the one process, and reports the CPU it used since its last answer, its start in the first", async () => {
+    const dir = tempDir();
+    const server = startStandingServer(request, spawnFake({ FAKE_START_MS: "300", FAKE_BUILD_MS: "100" }));
+    const first = await server.build({ generation: 3, statePath: join(dir, "a.json"), threads: 2, writers: null });
+    const second = await server.build({ generation: 4, statePath: join(dir, "b.json"), threads: 2, writers: null });
+    // The start (300 ms of CPU) is in the first answer; the second reports only what came after it (the /proc ticks of a busy runner can lag, so only its bounds are asserted).
+    expect(first).toBeGreaterThanOrEqual(200);
+    expect(second).toBeGreaterThanOrEqual(0);
+    expect(second).toBeLessThan(first + 1000);
+    expect(readFileSync(join(dir, "a.json"), "utf8").split(" ")[0]).toBe(readFileSync(join(dir, "b.json"), "utf8").split(" ")[0]);
+    await server.close();
+  });
+
+  it("refuses with the server's own sentence, and with a rule when it is gone", async () => {
+    const dir = tempDir();
+    const server = startStandingServer(request, spawnFake());
+    await expect(server.build({ generation: 0, statePath: join(dir, "x.json"), threads: null, writers: null })).rejects.toThrow("native-standing: --generation must be at least 1");
+    await expect(server.build({ generation: 13, statePath: join(dir, "y.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
+    await server.close();
+  });
+
+  it("refuses an answer that is not JSON or does not name the file, whatever the process", async () => {
+    const dir = tempDir();
+    for (const reply of ["garbage", "wrong"]) {
+      const server = startStandingServer(request, spawnFake({ FAKE_REPLY: reply }));
+      await expect(server.build({ generation: 3, statePath: join(dir, "z.json"), threads: null, writers: 1 })).rejects.toThrow("did not report the standing file it wrote");
+      await server.close();
+    }
+  });
+
+  it("reports no CPU when its process cannot be read, and starts the real process by default (one that cannot start ends the run with a rule)", async () => {
+    const dir = tempDir();
+    const unreadable = { stat: () => null } as unknown as Proc;
+    const server = startStandingServer(request, spawnFake(), unreadable);
+    expect(await server.build({ generation: 3, statePath: join(dir, "p.json"), threads: null, writers: null })).toBe(0);
+    await server.close();
+    // the default starter runs `python` with the module's arguments: node refuses them and exits, which the server reports as its end
+    const gone = startStandingServer({ ...request, python: process.execPath });
+    await expect(gone.build({ generation: 3, statePath: join(dir, "q.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
+    await gone.close();
+  });
+
+  it("answers a binary that cannot be started with a rule sentence, never a crash of the launcher", async () => {
+    const dir = tempDir();
+    const server = startStandingServer({ ...request, python: join(dir, "no-such-python") });
+    await expect(server.build({ generation: 3, statePath: join(dir, "n.json"), threads: null, writers: null })).rejects.toThrow("the standing server could not be started");
+    await server.close();
   });
 });

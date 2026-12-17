@@ -49,6 +49,8 @@ export interface WindowPlanV3 {
 export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
   format: "mc-window/4";
   generations: { cold: number; warm: number };
+  /** The game slots of each Rust worker the inference service is started with (`--slots` of its command); the command in force must carry exactly this count. */
+  service_slots: number;
   /** The games each generation of a native run plays through the native play itself (not routed to Showdown); fewer voids the run. */
   min_native_games_per_generation: number;
   /** The battle shadow of a native generation checks at least max(`shadow_min_share_permille` of its native games, `shadow_min_games`), with no difference. */
@@ -81,7 +83,9 @@ export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
 export type WindowPlan = WindowPlanV3 | WindowPlanV4;
 
 const KEYS_V3 = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
-const KEYS_V4 = [...KEYS_V3, "generations", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"];
+const KEYS_V4 = [...KEYS_V3, "generations", "service_slots", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"];
+/** The most game slots a worker takes (`--slots` of the service). */
+export const MAX_SERVICE_SLOTS = 1024;
 /** The most workers a run takes (`--native-workers` of the play script). */
 export const MAX_NATIVE_WORKERS = 999;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -124,6 +128,7 @@ function checkGenerationFields(plan: Record<string, unknown>): void {
   const shadow = plan.seat_shadow;
   const shadowOk = isObject(shadow) && Object.keys(shadow).length === 2 && isCount(shadow.rate_ppm) && shadow.rate_ppm <= 1_000_000 && isCount(shadow.seed, 0);
   const counts = ["min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"].every((key) => isCount(plan[key]));
+  if (!isCount(plan.service_slots) || plan.service_slots > MAX_SERVICE_SLOTS) throw new WindowPlanError(`the window plan's service_slots is a whole number of slots from 1 to ${MAX_SERVICE_SLOTS}`);
   if (!shape || !shadowOk || !counts) throw new WindowPlanError("the window plan's generations are one cold and a number of warm, its seat shadow a rate and a seed, the rest whole numbers");
   if ((plan.cpu_tolerance_permille as number) > 1000 || (plan.full_audit_cost_generations as number) < 1 || (plan.generation_timeout_minutes as number) < 1) throw new WindowPlanError("the window plan's CPU tolerance is at most 1000 parts per thousand, its cost run has a generation and its generation timeout a minute");
   if ((plan.shadow_min_share_permille as number) > 1000) throw new WindowPlanError("the window plan's shadow share is at most 1000 parts per thousand");
@@ -207,7 +212,7 @@ export const auditStrideOf = (mode: string): number => (mode === "full" ? 0 : Nu
 export const planHashOf = (plan: WindowPlan): string => createHash("sha256").update(jcs(plan as unknown as Json)).digest("hex");
 
 interface LedgerHeader {
-  backend?: { backend_commit?: unknown };
+  backend?: { backend_commit?: unknown; backend_format?: unknown };
   showdown_commit?: unknown;
   tier?: unknown;
   corpora?: unknown;
@@ -238,6 +243,22 @@ function ledgerHash(text: string): string {
     (ledger[SECTION[kind]] as unknown[]).push(row[kind]);
   }
   return createHash("sha256").update(jcs(ledger as unknown as Json)).digest("hex");
+}
+
+/** Why the run config's native backend is not the full ledger's, or null. Names the rule, never a value. A ledger that the "battle ledger" check already refuses is that check's fault alone: the entry is then held to its own shape only. */
+function backendProblem(runConfig: unknown, ledgerText: string | null, ledgerOk: boolean): string | null {
+  const backends = at(runConfig, "generation", "backends");
+  if (!Array.isArray(backends) || backends.length === 0) return "the run config declares no native battle backend (generation.backends)";
+  if (backends.length !== 1) return "the run config must declare exactly one generation.backends entry";
+  const entry = backends[0] as unknown;
+  if (!isObject(entry) || entry.kind !== "battle-native") return "the generation.backends entry is not of kind battle-native";
+  if (entry.tier !== "full") return "the generation.backends entry is not of the full tier";
+  if (entry.routing_format !== 2) return "the generation.backends entry's routing_format is not 2";
+  if (ledgerText === null || !ledgerOk) return null;
+  const header = headerOf(ledgerText, "the full ledger");
+  if (entry.backend_format !== header.backend?.backend_format || entry.backend_commit !== header.backend?.backend_commit) return "the generation.backends entry's backend_format and backend_commit are not the full ledger's";
+  if (entry.admission_hash !== ledgerHash(ledgerText)) return "the generation.backends entry's admission_hash is not the full ledger's";
+  return null;
 }
 
 /** The routing form keeps the identity of each corpus (id, kind, battles, actor mix); the full ledger's corpora carry more (hashes, tallies). Same corpora: same count, and every field of the form's corpus equal in the ledger's. */
@@ -357,13 +378,16 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const baselines = at(facts.run_config, "generation", "baseline_games");
   const damageAwareNeeded = plan.format !== "mc-window/4"; // a window of generations plays the training loop's game mix, which seats no damage-aware baseline
   const damageAware = !damageAwareNeeded || (Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3"));
+  const backendFault = backendProblem(facts.run_config, facts.battle_ledger, checks.find((c) => c.name === "battle ledger")?.ok === true);
   checks.push(
-    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
-      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)
+    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware && backendFault === null
+      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games, the native backend entry is the full ledger's`)
       : fail(
           "run config",
           featureKeys.length > 0
             ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off`
+            : typeof games === "number" && games >= sizeMin && backendFault !== null && damageAware
+              ? backendFault
             : typeof games === "number" && games >= sizeMin
               ? "the baseline games lack damage-aware@v3: the first window includes the damage-aware seat"
               : `generation.games is not a number of at least ${sizeMin}`,

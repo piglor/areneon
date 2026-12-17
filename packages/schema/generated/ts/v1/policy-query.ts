@@ -950,13 +950,31 @@ export interface ThresholdTruncation {
   min_ppm: number;
 }
 /**
- * No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked.
+ * No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked. Optionally (pick) the same pass also draws the choice a sample query with the same u, temperature and truncation would be answered with, so one forward pass gives both the prior and the pick: the reply's evaluation then carries choice.
  *
  * This interface was referenced by `PolicyQuery`'s JSON-Schema
  * via the `definition` "EvaluateSampling".
  */
 export interface EvaluateSampling {
   kind: "evaluate";
+  pick?: EvaluatePick;
+}
+/**
+ * Also draw a choice from the same forward pass: the first candidate, in order, whose cumulative probability exceeds u / 2^53 under the temperature and truncation below (exactly SampleSampling's rule). The reply's prior_ppm stays at temperature 1 with no truncation. Absent means no choice is drawn and the reply carries none.
+ */
+export interface EvaluatePick {
+  /**
+   * The first 53 bits of SHA-256(JCS({seed, game, player, policy_id, request_seq})), computed by the client: the worker never receives the seed.
+   */
+  u: number;
+  /**
+   * Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.
+   */
+  temperature_ppm?: number;
+  /**
+   * An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.
+   */
+  truncation?: ThresholdTruncation;
 }
 /**
  * No candidate and no pick: the worker answers with an EvaluationReply whose reply is a value (the policy's value of the state, same rounding as evaluate) from one batch-1 trunk and value-head pass. A decision-time search asks it for the leaves of its hypothetical channels (ADR-026 erratum E2 decision 7). Reader rules: candidates is empty, and the query carries no candidate_features and no opponent_sheet. A worker answers it only if it stated value_query in its ready message.
@@ -1110,6 +1128,26 @@ export interface CandidateFeatures1 {
    * @maxItems 1024
    */
   outcomes?: (ComputedOutcomeRow | UnsupportedOutcomeRow)[];
+}
+/**
+ * The draw of an evaluate query that also picks: SampleSampling's u, temperature_ppm and truncation, with the same reader rule (an explicit temperature_ppm of 1,000,000 is refused).
+ *
+ * This interface was referenced by `PolicyQuery`'s JSON-Schema
+ * via the `definition` "EvaluatePick".
+ */
+export interface EvaluatePick1 {
+  /**
+   * The first 53 bits of SHA-256(JCS({seed, game, player, policy_id, request_seq})), computed by the client: the worker never receives the seed.
+   */
+  u: number;
+  /**
+   * Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.
+   */
+  temperature_ppm?: number;
+  /**
+   * An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.
+   */
+  truncation?: ThresholdTruncation;
 }
 /**
  * The opponent sheet block (ADR-027 section 2; ADR-025 erratum E4): per opponent preview slot, in preview order, what the player's own view makes probable about the slot's brought status, item, ability, nature and moves, as integers in parts per million. A derived input beside the observation, built only from the player's own view (closed regime: from the opponent belief's marginals). Reader rules (the profile has no if/then): the source kind fits the regime; entries are sorted by ppm descending then id ascending (a null item id last) with unique ids; other_ppm is max(0, 1000000 - sum of the entries) and the sum is at most 1000000 plus one per entry (each entry is rounded alone); a field of source unknown has no entries and other_ppm 0; a field of source revealed holds its one value at 1000000 ppm (moves: slots_known is 4 and the first four entries are at 1000000); a refused block (source.refusal present) has every slot unknown with brought_ppm 0.

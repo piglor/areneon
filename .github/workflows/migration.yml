@@ -1,0 +1,456 @@
+name: migration
+
+# The migration parity suite (scripts/migrate_check.py, docs/runbooks/migration.md) on GitHub's runners. Manual only, on the commit
+# it is dispatched on (the pin and the goldens are that commit's). Nothing is committed, pushed or published: the run reads the
+# repository, and what a recapture produces is an artifact for a person to review and commit.
+#
+#   compare     `make migrate-check` split into groups of checks (`--only`), one job each, the long battle-state spec oracle alone.
+#               Red means a golden, table or parity result differs on this commit; a compare run never rewrites a golden.
+#   recapture   the runbook's recapture, in its order: `make migrate-check MIGRATE_ARGS=--recapture`; the search-fidelity corpus
+#               on a dataset generated in the job and its fidelity report; the differential report, one part per committed
+#               corpus in parallel and then merged; the role-set prior (and the generator prior when `generator_commit` is
+#               given); `capture-samples.ts`; a last compare of the checks those steps touch. The artifact
+#               `migration-recapture` holds `recapture.patch` (apply it with `git apply`), `changed-files.txt` and the JSON
+#               summaries. Still by hand afterwards: edit `admitted` in config/search/world-writers.v1.json to the fidelity report,
+#               and derive the usage priors from the recorded Smogon inputs (their raw files are downloaded by hand).
+#   size-check  the battle-level differential at its full size (`differential-battle.ts --battles 2000`).
+#
+# `jobs` picks what runs: compare (the default), recapture, size-check, or all.
+run-name: migration ${{ inputs.jobs }} @ ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: Which jobs run (compare, recapture, size-check or all)
+        required: true
+        default: compare
+        type: choice
+        options: [compare, recapture, size-check, all]
+      generator_commit:
+        description: Recapture - the commit of the generator code, for export-generator-prior.ts (40 lower-case hex digits; empty skips that prior)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  FORMAT_ID: gen9championsvgc2026regmc
+  FIDELITY_DIR: fixtures/showdown/gen9championsvgc2026regmc/search-fidelity
+
+jobs:
+  compare:
+    if: ${{ inputs.jobs != 'recapture' && inputs.jobs != 'size-check' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: goldens
+            only: pin-and-rules golden-fixtures choice-corpus engine-tables
+          - name: mechanics
+            only: mechanics-probe calc-differential reader-parity
+          - name: spec-oracle
+            only: battle-state-spec-oracle
+          - name: encoders-and-contracts
+            only: encoder-golden a1-a2-equality fidelity-corpus battle-differential contract-corpus
+    name: compare (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        if: ${{ contains(matrix.only, 'contract-corpus') }}
+        run: make sample-engine
+      - name: the checks of this group
+        env:
+          ONLY: ${{ matrix.only }}
+          GROUP: ${{ matrix.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=""
+          for id in $ONLY; do
+            [[ "$id" =~ ^[a-z0-9-]+$ ]] || { echo "not a check id: $id" >&2; exit 1; }
+            args="$args --only $id"
+          done
+          make migrate-check MIGRATE_ARGS="$args --json $RUNNER_TEMP/migrate-check-$GROUP.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-compare-${{ matrix.name }}
+          path: ${{ runner.temp }}/migrate-check-${{ matrix.name }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Stage 1 of the recapture: the suite's own recapture, the search-fidelity corpus and its report. The working tree is handed on as
+  # a patch (the next jobs apply it to a clean checkout of the same commit).
+  recapture:
+    if: ${{ inputs.jobs == 'recapture' || inputs.jobs == 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        run: make sample-engine
+      - name: the suite's recapture (a red compare after it is expected until the later steps ran; its result is in the summary)
+        id: suite
+        continue-on-error: true
+        shell: bash
+        run: make migrate-check MIGRATE_ARGS="--recapture --json $RUNNER_TEMP/recapture-suite.json"
+      - name: the dataset the search-fidelity corpus draws its teams from (synthetic, generated here; the keys are public)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node packages/team-dataset/scripts/generate.ts generate \
+            --config config/teams/$FORMAT_ID/generator.json --labels config/teams/$FORMAT_ID/labels.json --format "$FORMAT_ID" \
+            --pilot fixtures/teams/$FORMAT_ID/datasets/fixtures-v1/pilot.json \
+            --out "$RUNNER_TEMP/search-fidelity-src" --dataset-id search-fidelity-src \
+            --generation-key 775cf690c68e8efce8deb29d548fc1da69c0612fb378e876a75798411ad80388 \
+            --assignment-key 38198457df1773d2543f0be1cbadba1ea0e5a1fb3949e3a973023ecf4ec6a8cf \
+            --dev 3000 --validation 50 --training 50
+      - name: the search-fidelity corpus, extended on that dataset
+        run: node packages/showdown-bridge/scripts/capture-search-fidelity-corpus.ts --extend --dataset "$RUNNER_TEMP/search-fidelity-src"
+      - name: the fidelity report (about 5 minutes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node packages/showdown-bridge/test/fidelity/report-cli.ts --json "$FIDELITY_DIR/fidelity-report.json" > "$FIDELITY_DIR/fidelity-report.md"
+      - name: the working tree as a patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -A
+          mkdir -p "$RUNNER_TEMP/stage1"
+          git diff --cached --binary > "$RUNNER_TEMP/stage1/stage1.patch"
+          cp "$RUNNER_TEMP/recapture-suite.json" "$RUNNER_TEMP/stage1/"
+          wc -c "$RUNNER_TEMP/stage1/stage1.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-stage1
+          path: ${{ runner.temp }}/stage1
+          retention-days: 3
+          if-no-files-found: error
+      - name: the suite's own recapture must not have been an error
+        if: steps.suite.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A red compare after the recapture is expected here; an ERROR (a recapture command failed) is not.
+          jq -e 'all(.[]; .status != "ERROR")' "$RUNNER_TEMP/recapture-suite.json" > /dev/null || { jq -r '.[] | select(.status == "ERROR") | .id + ": " + (.drift | join("; "))' "$RUNNER_TEMP/recapture-suite.json" >&2; exit 1; }
+
+  differential-part:
+    needs: recapture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [random, search-fidelity, unavailable]
+    name: differential-part (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: migration-stage1
+          path: ${{ runner.temp }}/stage1
+      - run: git apply --index "$RUNNER_TEMP/stage1/stage1.patch"
+      - name: the corpus's tally
+        env:
+          PART: ${{ matrix.part }}
+        run: node packages/team-dataset/scripts/differential-report.ts --part "$PART" --parts "$RUNNER_TEMP/parts"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/parts
+          retention-days: 3
+          if-no-files-found: error
+
+  recapture-finish:
+    needs: [recapture, differential-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      GENERATOR_COMMIT: ${{ inputs.generator_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the frozen sample Showdown (the contract samples are captured at it, not at the pin; built here, nothing is cached)
+        run: make sample-engine
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: migration-stage1
+          path: ${{ runner.temp }}/stage1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: migration-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+      - run: git apply --index "$RUNNER_TEMP/stage1/stage1.patch"
+      - name: the differential report from the parts
+        run: node packages/team-dataset/scripts/differential-report.ts --merge "$RUNNER_TEMP/parts"
+      - name: the role-set prior
+        run: node packages/showdown-bridge/scripts/export-role-sets-prior.ts
+      - name: the generator prior (only when the generator commit is given)
+        if: ${{ inputs.generator_commit != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GENERATOR_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "generator_commit must be 40 lower-case hex digits" >&2; exit 1; }
+          node packages/showdown-bridge/scripts/export-generator-prior.ts --commit "$GENERATOR_COMMIT"
+      - name: the contract samples, after everything they read
+        run: node packages/showdown-bridge/scripts/capture-samples.ts
+      - name: a last compare of the checks those steps touch (the fidelity report's `admitted` edit is still by hand)
+        id: final
+        continue-on-error: true
+        shell: bash
+        run: make migrate-check MIGRATE_ARGS="--only fidelity-corpus --only contract-corpus --json $RUNNER_TEMP/recapture-final.json"
+      - name: the patch, the changed files and the summary
+        if: always()
+        env:
+          FINAL_OUTCOME: ${{ steps.final.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -A
+          mkdir -p out
+          git diff --cached --binary > out/recapture.patch
+          git diff --cached --name-only > out/changed-files.txt
+          [[ -f "$RUNNER_TEMP/recapture-final.json" ]] || echo '[]' > "$RUNNER_TEMP/recapture-final.json"
+          jq -n --slurpfile suite "$RUNNER_TEMP/stage1/recapture-suite.json" --slurpfile final "$RUNNER_TEMP/recapture-final.json" \
+            --arg final_outcome "$FINAL_OUTCOME" --arg commit "$GITHUB_SHA" \
+            '{commit: $commit, suite: $suite[0], final_compare: $final[0], final_compare_outcome: $final_outcome}' > out/recapture-summary.json
+          wc -l out/changed-files.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-recapture
+          path: out
+          retention-days: 30
+          if-no-files-found: error
+      - name: the last compare is red
+        if: steps.final.outcome == 'failure'
+        run: |
+          echo "the compare of fidelity-corpus and contract-corpus is red after the recapture: read final_compare in recapture-summary.json" >&2
+          exit 1
+
+  size-check:
+    if: ${{ inputs.jobs == 'size-check' || inputs.jobs == 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the battle-level differential at its full size
+        run: node packages/team-dataset/scripts/differential-battle.ts --battles 2000 --out "$RUNNER_TEMP/differential-battle.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-size-check
+          path: ${{ runner.temp }}/differential-battle.json
+          retention-days: 14
+          if-no-files-found: ignore

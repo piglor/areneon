@@ -33,6 +33,7 @@ const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { b
 const ledgerHeader = { backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
 const ledgerLines = `${JSON.stringify({ header: ledgerHeader })}\n`;
 const hash = createHash("sha256").update(jcs({ ...ledgerHeader, entities: [], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
+const BACKEND = { kind: "battle-native", backend_format: 1, backend_commit: probeHeader.backend.backend_commit, admission_hash: hash, routing_format: 2, tier: "full" };
 const formLines = `${JSON.stringify({ header: { ...ledgerHeader, admission_hash: hash } })}\n`;
 
 /** The files of a window at the real pins; the checkout says the pins the constants say. */
@@ -41,7 +42,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record: { backend: { backend_commit: "a".repeat(40) } }, record_hash: "0".repeat(64) })}\n`);
   writeFileSync(join(dir, "ledger.jsonl"), ledgerLines);
   writeFileSync(join(dir, "form.jsonl"), formLines);
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, backends: [BACKEND], baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
   mkdirSync(join(dir, "module"));
   mkdirSync(join(dir, "ext"));
   writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
@@ -280,7 +281,7 @@ function v4Window(f: ReturnType<typeof files>, over: { seat?: object; command?: 
   const run = join(f.dir, "run");
   writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(f.config) });
   writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(f.config) });
-  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--run-dir", "r", "--damage-aware-config", seat];
+  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--slots", "512", "--run-dir", "r", "--damage-aware-config", seat];
   return { env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(command) }, run, seat };
 }
 const v4Args = (f: ReturnType<typeof files>, run: string, extra: string[] = []): string[] => args(f, ["--plan", V4_PLAN, "--run-dir", run, "--checkpoint-a", "1", "--checkpoint-b", "2", ...extra]);
@@ -300,7 +301,7 @@ describe("mc-window preconditions with an mc-window/4 plan", () => {
     const none = io(fakeProc([]), {}, v.env);
     expect(runMcWindowCli(args(f, ["--plan", V4_PLAN]), none)).toBe(1);
     expect(failedOf(none)).toEqual(["checkpoints"]);
-    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, backends: [BACKEND], baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
     const small = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), small);
     expect(failedOf(small)).toEqual(["run config", "checkpoints"]);
@@ -311,10 +312,32 @@ describe("mc-window preconditions with an mc-window/4 plan", () => {
     runMcWindowCli(v4Args(g, open.run), seat);
     expect(failedOf(seat)).toEqual(["seat shadow"]);
     const h = files();
-    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--battle", BATTLE_A, "--damage-aware-config", seat2] });
+    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--slots", "512", "--battle", BATTLE_A, "--damage-aware-config", seat2] });
     const cmd = io(fakeProc([]), {}, named.env);
     runMcWindowCli(v4Args(h, named.run), cmd);
     expect(failedOf(cmd)).toEqual(["service command"]);
+  });
+});
+
+describe("mc-window preconditions: the service's slots", () => {
+  const withSlots = (slots: string[]): ReturnType<typeof io> & { code: number } => {
+    const f = files();
+    const v = v4Window(f, { command: (seat, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, ...slots, "--damage-aware-config", seat] });
+    const fake = io(fakeProc([]), {}, v.env);
+    return Object.assign(fake, { code: runMcWindowCli(v4Args(f, v.run), fake) });
+  };
+  it("passes when the service command's --slots is the plan's", () => {
+    const fake = withSlots(["--slots", "512"]);
+    expect(fake.code).toBe(0);
+    expect(fake.lines.find((l) => l.startsWith("ok   service slots"))).toContain("512");
+  });
+  it("refuses a command with another slot count or none, naming the rule", () => {
+    for (const slots of [["--slots", "64"], ["--slots=128"], []]) {
+      const fake = withSlots(slots);
+      expect(fake.code, slots.join(" ")).toBe(1);
+      expect(failedOf(fake)).toEqual(["service slots"]);
+      expect(fake.lines.find((l) => l.startsWith("FAIL service slots"))).toContain("512");
+    }
   });
 });
 
@@ -391,7 +414,7 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
   });
   it("does not ask for a damage-aware baseline entry of a generation plan: the training loop seats none", () => {
     const f = files();
-    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, baseline_games: [] }, model: { encoder: { options: {} } } }));
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, backends: [BACKEND], baseline_games: [] }, model: { encoder: { options: {} } } }));
     const v = v4Window(f);
     const fake = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), fake);
@@ -415,7 +438,8 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     expect(share(reviewed)[0] * share(source)[1]).toBe(share(source)[0] * share(reviewed)[1]);
     expect(reviewed.generation.baseline_games.map((b) => b.games)).toEqual(source.generation.baseline_games.map((b) => (b.games * reviewed.generation.games) / source.generation.games));
     const f = files();
-    writeFileSync(f.config, JSON.stringify(reviewed));
+    // the reviewed config names no backend entry (the window's run adds the one of its ledger)
+    writeFileSync(f.config, JSON.stringify({ ...reviewed, generation: { ...reviewed.generation, backends: [BACKEND] } }));
     const v = v4Window(f);
     const fake = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), fake);

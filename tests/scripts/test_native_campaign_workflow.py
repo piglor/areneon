@@ -128,6 +128,75 @@ def test_the_plan_refuses_a_pair_identity_that_is_not_the_allow_list(bad: dict[s
     assert "not a pair identity" in result.stderr
 
 
+def matrix_of(result: subprocess.CompletedProcess[str]) -> list[int]:
+    """The shard ids the plan's matrix runs, in order (the matrix is the last stdout line)."""
+    groups = json.loads(result.stdout.strip().splitlines()[-1])
+    return sorted(int(k) for g in groups for k in g["shards"].split())
+
+
+@needs_tools
+def test_an_empty_pair_runs_every_shard_with_no_shard_set_aside() -> None:
+    # Scripted mode: the 3 scripted mixes, so K mod 4 = 3 runs too, any S.
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "8", "GROUPS_IN": "3", "PAIR": ""})
+    assert result.returncode == 0, result.stderr
+    assert matrix_of(result) == list(range(8))
+
+
+@needs_tools
+def test_an_empty_pair_drops_the_multiple_of_four_rule() -> None:
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "5", "GROUPS_IN": "2", "PAIR": ""})
+    assert result.returncode == 0, result.stderr
+    assert matrix_of(result) == [0, 1, 2, 3, 4]
+
+
+@needs_tools
+def test_an_empty_pair_keeps_the_three_shards_per_job_bound() -> None:
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "8", "GROUPS_IN": "2", "PAIR": ""})
+    assert result.returncode != 0
+    assert "raise groups" in result.stderr
+
+
+@needs_tools
+def test_a_pair_sets_aside_the_shards_that_are_the_pairs() -> None:
+    env = {"CAMPAIGN": "battle", "SHARDS": "8", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    result = plan(env)
+    assert result.returncode == 0, result.stderr
+    assert matrix_of(result) == [0, 1, 2, 4, 5, 6]
+
+
+@needs_tools
+def test_a_pair_keeps_the_multiple_of_four_rule() -> None:
+    env = {"CAMPAIGN": "battle", "SHARDS": "5", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    result = plan(env)
+    assert result.returncode != 0
+    assert "multiple of 4" in result.stderr
+
+
+def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> None:
+    run = step("shard", "the shards of this group")["run"]
+    assert re.search(r'-n "\$PAIR" \]\]', run)
+    assert "--pair-identity" in run
+    assert run.count("--pair-identity") == 1
+
+
+def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
+    assert doc()["env"] == {
+        "DATASET_TAG": "dataset-train-v1-40016f7f1036",
+        "DATASET_TARBALL_SHA256": (
+            "f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2"
+        ),
+        "FORMAT_ID": "gen9championsvgc2026regmc",
+    }
+    text = PATH.read_text(encoding="utf-8")
+    assert "# ---- Pinned inputs:" in text
+    assert "# ---- End of the pinned inputs. ----" in text
+    # The pins are not inputs: no dispatch input can change them.
+    triggers: dict[Any, Any] = doc()
+    inputs = triggers[True]["workflow_dispatch"]["inputs"]  # YAML reads the key `on` as True
+    for name in ("dataset", "tag", "sha256", "format"):
+        assert not any(name in key for key in inputs)
+
+
 def report_check(report: dict[str, Any], tmp_path: Path) -> subprocess.CompletedProcess[str]:
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "report.json").write_text(json.dumps(report))

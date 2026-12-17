@@ -74,7 +74,7 @@ describe("generationChecks", () => {
     Object.fromEntries(generationChecks(plan, facts(w, env, over)).filter((c) => !c.ok).map((c) => [c.name, c.detail]));
   it("names the missing facts when none were collected", () => {
     const failed = generationChecks(plan, undefined).filter((c) => !c.ok).map((c) => c.name);
-    expect(failed).toEqual(["checkpoints", "seat shadow", "service command"]);
+    expect(failed).toEqual(["checkpoints", "seat shadow", "service slots", "service command"]);
     const w = windowDir();
     expect(failing(w, {})["seat shadow"]).toMatch(/inference service command is not set/);
     expect(generationChecks({ ...plan, native_workers: 0 }, undefined)[1]?.detail).toMatch(/wave host command is not set/);
@@ -96,6 +96,26 @@ describe("generationChecks", () => {
     writeGeneration(w.runDir, 2, { preview: "c".repeat(64), battle: "d".repeat(64) });
     rmSync(join(w.runDir, "generations", "g000002", "records", "battle.json"));
     expect(failing(w, env).checkpoints).toMatch(/no readable battle checkpoint record/);
+  });
+  it("holds the service command's --slots to the plan's service_slots: absent, another count, repeated or unreadable is refused", () => {
+    const w = windowDir();
+    expect(plan.service_slots).toBe(512);
+    const command = (...slots: string[]): Record<string, string> => ({ ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["a", "areneon_ml.native_play.service", ...slots, "--damage-aware-config", w.seat]) });
+    expect(failing(w, { ARENEON_WAVE_SERVICE_COMMAND: w.service })["service slots"]).toBeUndefined();
+    expect(failing(w, command("--slots", "512"))["service slots"]).toBeUndefined();
+    expect(failing(w, command("--slots=512"))["service slots"]).toBeUndefined();
+    expect(failing(w, command())["service slots"]).toMatch(/no --slots.*512/);
+    expect(failing(w, command("--slots", "64"))["service slots"]).toMatch(/--slots 64.*512/);
+    expect(failing(w, command("--slots=256"))["service slots"]).toMatch(/--slots 256.*512/);
+    expect(failing(w, command("--slots", "512", "--slots", "64"))["service slots"]).toMatch(/more than once/);
+    expect(failing(w, command("--slots", "many"))["service slots"]).toMatch(/--slots many/);
+    expect(failing(w, {})["service slots"]).toMatch(/not set/);
+    expect(() => requireGenerationFacts(plan, facts(w, command("--slots", "64")))).toThrow(/service slots: .*512/);
+  });
+  it("needs no --slots from a plan without workers: the wave host has no service", () => {
+    const w = windowDir();
+    const none = { ...plan, native_workers: 0 };
+    expect(generationChecks(none, facts(w, { ARENEON_WAVE_HOST_COMMAND: w.host }, { plan: none })).find((c) => c.name === "service slots")).toMatchObject({ ok: true });
   });
   it("refuses a command that names a checkpoint by flag, by =, or by a bare id; and the refusal lists every failed rule", () => {
     const w = windowDir();

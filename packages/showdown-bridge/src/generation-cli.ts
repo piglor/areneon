@@ -759,6 +759,8 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     const runHost = request.native_state !== undefined && nativeWave !== undefined && runLifetime ? run.runHost(nativeWave, { preview, battle }) : undefined;
     if (runHost === undefined && request.native_state !== undefined && values.shard === undefined && nativeWave !== undefined) early = run.startEarly(() => nativeRunner?.start?.(nativeWave));
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
+    // A native generation is played by one process: refuse before any further game process starts, so the refusal is the first thing said.
+    if (request.native_state !== undefined && (processes > 1 || sheet !== undefined || labelling)) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
     // Start the further game processes first: each loads its own pool while this one does.
     if (scratch !== undefined) {
       for (let index = 1; index < processes; index++) {
@@ -771,7 +773,8 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     // the starter sends it as soon as the file is written. A worker that fails to start ends the wait.
     const [pool] = await Promise.all([
       run.loadPool({ read: vouched === undefined || values["pool-file"] === undefined ? undefined : { file: values["pool-file"], digest: vouched }, ...(scratch === undefined ? {} : { write: poolFile, vouch: vouchTo(children) }) }),
-      ...clients.map((client) => client.start()),
+      // A native generation plays its routed games on these workers and nothing else: each starts at the first `beginGame` of a game routed to it, so a generation with no routed game never pays for one.
+      ...(request.native_state !== undefined ? [] : clients.map((client) => client.start())),
     ]);
     const [client, ...peers] = clients as [PolicyWorkerClient, ...PolicyWorkerClient[]];
     if (values.shard !== undefined) {
@@ -787,6 +790,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     }
     // The first game process to fail fails this one at once: `Promise.all` rejects with its message, `playGeneration` stops this process's own games, and the `finally` below kills the others (#1100).
     const others = Promise.all(children.map((child) => child.entries));
+    others.catch(() => undefined); // `playGeneration` still awaits it; this keeps an early exit from turning a killed game process into an unhandled rejection that hides the real error
     // The stream goes straight to its file in chunks as the examples are made (#998).
     mkdirSync(request.out, { recursive: true });
     // The weights this generation is played with, read from the checkpoints it names (both arms; the generation's hashed tree carries it).

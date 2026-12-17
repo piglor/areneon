@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel
 
 from areneon_contracts.contracts import ContractError, _model, parse, schema, sha256_hex, validate
@@ -349,6 +350,12 @@ _STATIC_MEMORY = 1024
 #: The most distinct candidate pairs remembered as valid, and the keys of a candidate.
 _PAIR_MEMORY = 1 << 16
 _CANDIDATE_KEYS = {"choice", "pending"}
+#: The most distinct candidate-feature rows remembered as valid.
+_ROW_MEMORY = 1 << 16
+#: The keys a ``candidate_features`` definition and an array's ``items`` may have for the row
+#: shortcut (a description aside).
+_FEATURES_KEYS = {"type", "additionalProperties", "required", "properties"}
+_ROWS_ITEMS_KEYS = {"type", "oneOf", "discriminator"}
 
 
 def _ref_only(entry: object, target: str) -> bool:
@@ -374,8 +381,11 @@ def _observation_sound(found: object) -> bool:
 
 def _candidates_sound(whole: dict[str, Any]) -> bool:
     """True when ``candidates`` is an optional array of ``Candidate`` and nothing else."""
-    entry = whole.get("properties", {}).get("candidates")
-    if not isinstance(entry, dict) or "candidates" in whole.get("required", []):
+    properties, required = whole.get("properties", {}), whole.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        return False
+    entry = properties.get("candidates")
+    if not isinstance(entry, dict) or "candidates" in required:
         return False
     if not set(entry) <= {"description", "type", "minItems", "maxItems", "items"}:
         return False
@@ -399,6 +409,105 @@ def _static_sound(whole: dict[str, Any]) -> bool:
     return all(_observation_sound(whole.get("$defs", {}).get(name)) for name in _OBSERVATIONS)
 
 
+def _branch_kind(definitions: dict[str, Any], entry: object) -> tuple[str, str] | None:
+    """The (``kind`` constant, definition name) of one ``$ref`` branch, or None if unsound."""
+    ref = entry.get("$ref") if isinstance(entry, dict) and len(entry) == 1 else None
+    prefix = "#/$defs/"
+    if not isinstance(ref, str) or not ref.startswith(prefix):
+        return None
+    name = ref[len(prefix) :]
+    found = definitions.get(name)
+    if not isinstance(found, dict) or found.get("type") != "object":
+        return None
+    properties, required = found.get("properties", {}), found.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        return None
+    kind = properties.get("kind")
+    const = kind.get("const") if isinstance(kind, dict) else None
+    if "kind" not in required or type(const) is not str:
+        return None
+    return const, name
+
+
+def _feature_branches(definitions: dict[str, Any], items: object) -> dict[str, str] | None:
+    """The ``kind`` of each branch of a row array's ``items`` mapped to its definition's name.
+
+    None unless ``items`` is an object-typed ``oneOf`` of ``$ref``s and nothing else, each to a
+    definition that requires a ``kind`` of its own constant, so that a row can match no branch
+    but the one its ``kind`` names.
+    """
+    if not isinstance(items, dict) or not set(items) <= _ROWS_ITEMS_KEYS | {"description"}:
+        return None
+    if items.get("type") != "object" or not isinstance(items.get("oneOf"), list):
+        return None
+    branches: dict[str, str] = {}
+    for entry in items["oneOf"]:
+        found = _branch_kind(definitions, entry)
+        if found is None or found[0] in branches:
+            return None
+        branches[found[0]] = found[1]
+    return branches or None
+
+
+@dataclass(frozen=True)
+class _Features:
+    """What the row shortcut for ``candidate_features`` needs (see ``_features_plan``)."""
+
+    #: ``CandidateFeatures`` without its row arrays' items.
+    shell: Any
+    #: Per row array, a validator for each branch by its ``kind``.
+    branches: dict[str, dict[str, Any]]
+
+
+def _features_definition(
+    whole: dict[str, Any], definitions: dict[str, Any]
+) -> dict[str, Any] | None:
+    """``CandidateFeatures`` if the example holds it as an optional, plain ``$ref`` to a closed
+    object with dict-shaped properties, else None."""
+    entry = whole.get("properties", {}).get("candidate_features")
+    required = whole.get("required", [])
+    if not _ref_only(entry, "CandidateFeatures") or not isinstance(required, list):
+        return None
+    found = definitions.get("CandidateFeatures")
+    if "candidate_features" in required or not isinstance(found, dict):
+        return None
+    if not set(found) <= _FEATURES_KEYS | {"description"}:
+        return None
+    if found.get("additionalProperties") is not False or found.get("type") != "object":
+        return None
+    return found if isinstance(found.get("properties", {}), dict) else None
+
+
+def _features_plan(
+    whole: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, dict[str, str]]] | None:
+    """The shell of ``CandidateFeatures`` and each row array's branches, or None if unsound.
+
+    Sound when the example's ``candidate_features`` is an optional, plain ``$ref`` to a closed
+    object whose every array property has rows of the kind-tagged ``oneOf`` shape
+    ``_feature_branches`` checks.
+    """
+    definitions = whole.get("$defs", {})
+    found = _features_definition(whole, definitions)
+    if found is None:
+        return None
+    shell = copy.deepcopy(found)
+    arrays: dict[str, dict[str, str]] = {}
+    for name, rule in shell.get("properties", {}).items():
+        if not isinstance(rule, dict):  # a boolean rule: leave the whole block to the full check
+            return None
+        if "items" not in rule:
+            if rule.get("type") == "array":
+                return None
+            continue
+        branches = _feature_branches(definitions, rule["items"])
+        if branches is None:
+            return None
+        arrays[name] = branches
+        del rule["items"]
+    return (shell, arrays) if arrays else None
+
+
 @dataclass(frozen=True)
 class _Shortcut:
     """The validators of the split ``_static_shortcut`` makes."""
@@ -411,6 +520,8 @@ class _Shortcut:
     array: Any
     #: One ``Candidate``.
     candidate: Any
+    #: The row shortcut for ``candidate_features``, or None if the schema does not allow it.
+    features: _Features | None = None
 
 
 def _static_shortcut() -> _Shortcut | None:
@@ -425,6 +536,10 @@ def _static_shortcut() -> _Shortcut | None:
     example is checked as before, when it says anything else.
     """
     whole = schema("training-example")
+    try:
+        Draft202012Validator.check_schema(whole)  # a schema the validator cannot read: no shortcut
+    except SchemaError:
+        return None
     if not _static_sound(whole):
         return None
     definitions = whole["$defs"]
@@ -441,6 +556,19 @@ def _static_shortcut() -> _Shortcut | None:
     def alone(rule: dict[str, Any]) -> Any:
         return Draft202012Validator({**dialect, "$defs": definitions, **rule})
 
+    plan = _features_plan(whole)
+    features = None
+    if plan is not None:
+        reduced["properties"].pop("candidate_features")
+        shell, arrays = plan
+        features = _Features(
+            alone(shell),
+            {
+                array: {kind: alone({"$ref": f"#/$defs/{name}"}) for kind, name in branches.items()}
+                for array, branches in arrays.items()
+            },
+        )
+
     array = {
         k: v
         for k, v in whole["properties"]["candidates"].items()
@@ -451,6 +579,7 @@ def _static_shortcut() -> _Shortcut | None:
         {key: alone({"$ref": f"#/$defs/{target}"}) for key, target in _STATIC.items()},
         alone(array),
         alone({"$ref": "#/$defs/Candidate"}),
+        features,
     )
 
 
@@ -472,6 +601,11 @@ class ExampleReader:
     * A candidate is a (choice, pending) pair and the same pairs come up on line after line
       (every Team Preview lists the same 360). The array is checked for its own rules and each
       distinct pair once against ``Candidate``.
+    * A ``candidate_features`` row is a union of two kinds and the schema evaluates both for
+      every row, while only a few rows are distinct. When the schema says each row array is
+      exactly that union of ``$ref``s with a distinct ``kind`` constant each
+      (``_features_plan``), the block is checked without its rows, and each row only against
+      the branch its ``kind`` names, once per distinct row.
 
     A pass of all is the verdict; anything else, a failure included, is decided by the full
     check of the whole example, so every refusal keeps its message. The typed model is always
@@ -483,6 +617,7 @@ class ExampleReader:
         self._split = _static_shortcut()
         self._good: dict[str, set[str]] = {key: set() for key in _STATIC}
         self._pairs: set[tuple[str, bool]] = set()
+        self._rows: set[tuple[str, str]] = set()
         self._previous: list[str] | None = None
 
     def parse(self, raw: object) -> BaseModel:
@@ -512,12 +647,18 @@ class ExampleReader:
             view = {k: v for k, v in observation.items() if k not in _STATIC}
             if tail is not None:
                 view["log"] = tail
-            reduced = {k: v for k, v in raw.items() if k != "candidates"}
+            skipped = ("candidates", "candidate_features") if split.features else ("candidates",)
+            reduced = {k: v for k, v in raw.items() if k not in skipped}
             reduced["observation"] = view
             return (
                 split.reduced.is_valid(reduced)
                 and all(self._static_valid(k, observation[k], split.static[k]) for k in _STATIC)
                 and ("candidates" not in raw or self._candidates_valid(raw["candidates"], split))
+                and (
+                    split.features is None
+                    or "candidate_features" not in raw
+                    or self._features_valid(raw["candidate_features"], split.features)
+                )
             )
         if tail is None:
             return False
@@ -549,6 +690,40 @@ class ExampleReader:
                 pairs.add(pair)
             elif not split.candidate.is_valid(item):
                 return False
+        return True
+
+    def _features_valid(self, block: object, features: _Features) -> bool:
+        """True when the block is valid by the shell and its rows by their branches.
+
+        False means "ask the full check", not "invalid": it also covers a block or row this
+        shortcut cannot judge on its own (an unknown kind, a non-JSON value).
+
+        The block must come from ``json.loads``: the remembered key is the row's JSON text, which
+        a tuple (as a list) or a non-string key (as a string) would share with another value.
+        """
+        if not features.shell.is_valid(block) or not isinstance(block, dict):
+            return False
+        rows = self._rows
+        for array, branches in features.branches.items():
+            found = block.get(array, ())
+            if not isinstance(found, list | tuple):
+                return False
+            for row in found:
+                kind = row.get("kind") if type(row) is dict else None
+                validator = branches.get(kind) if type(kind) is str else None
+                if validator is None:
+                    return False
+                try:
+                    key = (array, json.dumps(row, sort_keys=True))
+                except (TypeError, ValueError):
+                    return False
+                if key in rows:
+                    continue
+                if not validator.is_valid(row):
+                    return False
+                if len(rows) >= _ROW_MEMORY:
+                    rows.clear()
+                rows.add(key)
         return True
 
     def _static_valid(self, key: str, value: object, validator: Any) -> bool:

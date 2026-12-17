@@ -3,6 +3,7 @@
 //
 //   engine-arm.ts --engine showdown|native --fork-commit SHA --games N [--start 0] [--max-turns 100] [--concurrency 32] [--dataset DIR]
 //                 --report FILE [--games-out FILE] [--native-python PY --native-data DIR --native-module DIR --fork-commit SHA]
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -16,7 +17,7 @@ import { readPoolDetail } from "./loop-pool.ts";
 import { type EngineArmKind, engineArmReport, type GameResult, plannedGame, playOnBackend, playShowdownGame } from "./native-engine-arm.ts";
 import tiny from "../../../fixtures/contracts/v1/training-run-config/valid/tiny.json" with { type: "json" };
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const OPTIONS = {
   engine: { type: "string" },
   games: { type: "string" },

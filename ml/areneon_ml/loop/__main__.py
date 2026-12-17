@@ -268,6 +268,14 @@ def _add_run(commands: Any) -> None:
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
     )
     run.add_argument(
+        "--no-teacher-prefetch",
+        action="store_true",
+        help="fetch the teacher draw of ppo.imitation in the train phase, not while the "
+        "generation plays (operational: the files are the same bytes either way; the prefetch "
+        "holds the draw of every member, about a quarter more than needed, in memory from the "
+        "play on and runs its workers beside the play)",
+    )
+    run.add_argument(
         "--learner-micro-batch",
         type=_micro_batch,
         default=None,
@@ -898,6 +906,11 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
     """The rules of ``--native-wave`` and ``--native-routed`` (ADR-032 sections 1 and 7)."""
     if args.native_wave and args.backend_ledger is None:
         raise LoopError("--native-wave needs the native battle backend: give --backend-ledger")
+    if args.backend_ledger is not None and args.game_processes != 1:
+        raise LoopError(
+            "--game-processes: a run with a native battle backend plays each generation "
+            "in one game process (give 1)"
+        )
     if args.native_routed is not None and not args.native_wave:
         raise LoopError("--native-routed is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
@@ -981,6 +994,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         pop.load_processes = load_processes
         pop.load_auto = auto
         pop.load_memory_mb = args.load_memory_mb
+        pop.prefetch_teacher = not args.no_teacher_prefetch
         pop.learner_micro_batch = args.learner_micro_batch
         pop.learner_resident_mb = args.learner_resident_mb
         return pop.run(args.generations).as_dict(pop.frozen)
@@ -988,6 +1002,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_processes = load_processes
     loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
+    loop.prefetch_teacher = not args.no_teacher_prefetch
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
     loop.profile = args.profile

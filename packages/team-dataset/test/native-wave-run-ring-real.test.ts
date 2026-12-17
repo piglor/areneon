@@ -28,6 +28,12 @@ const worker = process.env.ARENEON_WAVE_WORKER;
 const available = python !== undefined && modulePath !== undefined && data !== undefined && worker !== undefined && existsSync(worker);
 if (!available && process.env.ARENEON_REQUIRE_NINJASK === "1") throw new Error("ARENEON_REQUIRE_NINJASK=1: ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH, ARENEON_NINJASK_DATA and ARENEON_WAVE_WORKER (a built worker) are needed");
 
+/** The service's `--environment-dir` is the driver's temporary directory. The service is started through a shell that appends each one to a file the test owns, so the test checks exactly the directories it made (a test running beside it makes others). */
+const traceFile = join(tmpdir(), `ring-trace-${randomBytes(6).toString("hex")}`);
+const TRACE = 'for a; do [ "$p" = --environment-dir ] && printf "%s\\n" "$a" >> "$RING_TRACE"; p=$a; done; exec "$@"';
+const traced = (args: string[]): { command: string; args: string[] } => ({ command: "/bin/sh", args: ["-c", TRACE, "sh", python as string, ...args] });
+const madeDirectories = (): string[] => (existsSync(traceFile) ? readFileSync(traceFile, "utf8").split("\n").filter((line) => line !== "") : []);
+
 const GAMES = 6;
 const WORKERS = 3;
 const FORMAT = "gen9championsvgc2026regmc";
@@ -36,7 +42,7 @@ let runDir: string;
 let pairs: { preview: string; battle: string }[];
 let teams: PokemonSet[][];
 
-const env = { ...process.env, PYTHONPATH: [modulePath, process.env.PYTHONPATH].filter((p): p is string => p !== undefined && p !== "").join(delimiter) };
+const env = { ...process.env, RING_TRACE: traceFile, PYTHONPATH: [modulePath, process.env.PYTHONPATH].filter((p): p is string => p !== undefined && p !== "").join(delimiter) };
 const shared = ["--dex", `${data}/format/${FORMAT}.json`, "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4", "--device", "cpu"];
 const service = ["-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--root", root("."), ...shared];
 const runIds: string[] = [];
@@ -89,10 +95,13 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
     teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${FORMAT}/${file}`), "utf8")) as PokemonSet[]);
     pairs = JSON.parse(execFileSync(python as string, ["-I", "-c", MAKE_PAIRS, root("fixtures/native-loop/wave-host-tiny.json"), runDir], { env, cwd: root("."), encoding: "utf8" })) as typeof pairs;
   }, 300_000);
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(traceFile, { force: true });
+  });
 
   it("plays generations 1, 2 and 3 on one service as a service started for each plays them, and leaves no object behind", async () => {
-    const run = runRingHost({ command: python as string, args: service, workers: WORKERS, run_dir: runDir, env, cwd: root("."), run_id: runId });
+    const run = runRingHost({ ...traced(service), workers: WORKERS, run_dir: runDir, env, cwd: root("."), run_id: runId });
     const chains: string[] = [];
     try {
       for (const generation of [1, 2, 3]) {
@@ -101,7 +110,7 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
         expect(served.preview).toMatch(/^[0-9a-f]{64}$/);
         const persistent = await collect(run.wave, requestFor(generation, join(dir, `run-gen${generation}`, "inference-env.json")));
         expect(plan(persistent)).toBeGreaterThanOrEqual(0);
-        const fresh = ringWaveHost({ command: python as string, args: [...service, "--run-dir", runDir, "--preview", ids.preview, "--battle", ids.battle], workers: WORKERS, env, cwd: root("."), run_id: runId });
+        const fresh = ringWaveHost({ ...traced([...service, "--run-dir", runDir, "--preview", ids.preview, "--battle", ids.battle]), workers: WORKERS, env, cwd: root("."), run_id: runId });
         const reference = await collect(fresh, requestFor(generation, join(dir, `fresh-gen${generation}`, "inference-env.json")));
         expect(bytes(persistent)).toEqual(bytes(reference));
         expect(bytes(persistent).lines).toHaveLength(GAMES);
@@ -123,6 +132,8 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
       await run.close();
     }
     expect(readdirSync("/dev/shm").filter((name) => runIds.some((id) => name.startsWith(`areneon-ring-${id}-`)))).toEqual([]);
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"))).toEqual([]);
+    const made = madeDirectories();
+    expect(made.length).toBeGreaterThan(0);
+    expect(made.filter((directory) => existsSync(directory))).toEqual([]); // the driver's temporary directories this test made are gone
   }, 1_800_000);
 });

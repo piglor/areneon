@@ -263,6 +263,8 @@ export interface EpisodeOptions {
    * a stored Episode relabelled below it and the public loader refuses any Episode that carries one.
    */
   class_floor?: DataClass;
+  /** The engine the Episode is read back on; absent, the live pin (`pinnedEngine`). A contract sample names its frozen engine. */
+  engine?: Engine;
 }
 
 /**
@@ -288,7 +290,7 @@ export type EpisodeSource = Pick<
 export async function episodeFromRecord(
   record: EpisodeSource,
   player: Player,
-  { team, opponent_team, known_synthetic, behaviour_policy_id, collection, class_floor }: EpisodeOptions,
+  { team, opponent_team, known_synthetic, behaviour_policy_id, collection, class_floor, engine }: EpisodeOptions,
 ): Promise<Episode> {
   if (record.forfeit !== undefined) {
     throw new EpisodeError("a forfeited game is not an Episode: it is not training data");
@@ -330,5 +332,5 @@ export async function episodeFromRecord(
     channel: record.channels[player],
     decisions,
     result: { winner: record.winner, turns: record.turns },
-  }, { known_synthetic });
+  }, { known_synthetic, ...(engine === undefined ? {} : { engine }) });
 }

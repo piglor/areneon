@@ -18,10 +18,11 @@ from typing import Any
 
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.reducer.reducer import reduce_channel
+from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.worker.view import encoder_input
 
 REPO = Path(__file__).resolve().parents[3]
-FORMAT_DIR = REPO / "fixtures" / "showdown" / "gen9championsvgc2026regmc"
+FORMAT_DIR = REPO / "fixtures" / "showdown" / ACTIVE_FORMAT
 SAMPLE_DIR = REPO / "fixtures" / "contracts" / "v1" / "policy-query" / "valid"
 PREVIEW_ORDERS = [
     "team " + "".join(str(n) for n in order) for order in itertools.permutations(range(1, 7), 4)
