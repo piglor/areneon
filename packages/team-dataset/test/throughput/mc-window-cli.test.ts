@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import { readFileSync } from "node:fs";
+import { BATTLE_A, BATTLE_B, hashOfFile, PREVIEW_A, PREVIEW_B, writeGeneration } from "./generation-fixture.ts";
 
 const repo = new URL("../../../../", import.meta.url).pathname;
 const SAMPLE = readFileSync(join(repo, "fixtures/contracts/v1/throughput-record/valid/showdown-idle-4-processes.json"), "utf8");
@@ -45,11 +46,19 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   mkdirSync(join(dir, "ext"));
   writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
   writeFileSync(join(dir, "module", "build.json"), JSON.stringify({ fork_commit: probeHeader.backend.backend_commit, fork_clean: true }));
+  // the pinned engine's build, and the native probe and its format export
+  mkdirSync(join(dir, "showdown", "dist", "sim"), { recursive: true });
+  writeFileSync(join(dir, "showdown", "dist", "sim", "index.js"), "");
+  mkdirSync(join(dir, "module", "target", "release"), { recursive: true });
+  writeFileSync(join(dir, "module", "target", "release", "ninjask-probe"), "#!/bin/sh\n");
+  chmodSync(join(dir, "module", "target", "release", "ninjask-probe"), 0o755);
+  mkdirSync(join(dir, "module", "data", "format"), { recursive: true });
+  writeFileSync(join(dir, "module", "data", "format", "gen9championsvgc2026regmc.json"), "{}");
   return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
 }
 
 const verifyCalls: string[][] = [];
-interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number }
+interface Script { tree?: string; guard?: number; verify?: number; dirty?: boolean; branch?: string; subjects?: string[]; ancestor?: number; engineHead?: string; engineDirty?: boolean; gpu?: { code: number; stdout: string } }
 function io(proc: Proc, script: Script = {}, env: Record<string, string | undefined> = { ARENEON_NATIVE_AUDIT: "sampled:13" }): McWindowIo & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
   const errors: string[] = [];
@@ -57,6 +66,9 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
     lines, errors, repoRoot: repo, env, proc, out: (l) => lines.push(l), err: (l) => errors.push(l),
     run: (command, args) => {
       if (args.includes("verify")) verifyCalls.push([...args]);
+      if (command === "nvidia-smi") return script.gpu ?? { code: 0, stdout: "NVIDIA GeForce RTX 4070\n" };
+      if (command === "git" && String(args[1]).endsWith("showdown") && args[2] === "status") return { code: 0, stdout: script.engineDirty === true ? " M sim/battle.ts\n" : "" };
+      if (command === "git" && String(args[1]).endsWith("showdown") && args[2] === "rev-parse") return { code: 0, stdout: `${script.engineHead ?? PINNED_SHOWDOWN_COMMIT}\n` };
       if (command !== "git") return args.includes("verify") ? { code: script.verify ?? 0, stdout: "decisions 200000 (floor 200000), differences 0, admitted true\n" } : { code: script.guard ?? 0, stdout: "idle: every condition holds\n" };
       const rest = args.slice(2);
       const key = rest.join(" ");
@@ -71,7 +83,7 @@ function io(proc: Proc, script: Script = {}, env: Record<string, string | undefi
   };
 }
 const args = (f: ReturnType<typeof files>, extra: string[] = []): string[] => [
-  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", ...extra,
+  "preconditions", "--config", f.config, "--battle-ledger", f.ledger, "--battle-form", f.form, "--seat-admission", f.seat, "--module-root", f.build, "--wave-extension-dir", f.ext, "--l1-pid", "424242", "--showdown-root", join(f.dir, "showdown"), ...extra,
 ];
 
 /** A plan with workers, and the install the worker facts are read from: `<dir>/bin/areneon-wave-worker` and `<dir>/build.json` beside the extension directory `<dir>/ext`. */
@@ -258,9 +270,219 @@ describe("mc-window verdict", () => {
   });
 });
 
+const V4_PLAN = join(repo, "config/throughput/mc-window-generations.json");
+
+/** A native window of generations ready for `preconditions`: the worker install, a v4 plan, two generations of one lineage and the seat configuration. */
+function v4Window(f: ReturnType<typeof files>, over: { seat?: object; command?: (seat: string, worker: string) => string[] } = {}): { env: Record<string, string>; run: string; seat: string } {
+  const w = withWorkers(f);
+  const seat = join(f.dir, "seat-config.json");
+  writeFileSync(seat, JSON.stringify(over.seat ?? { shadow_rate_ppm: 100000, shadow_seed: "1" }));
+  const run = join(f.dir, "run");
+  writeGeneration(run, 1, { preview: PREVIEW_A, battle: BATTLE_A }, { configHash: hashOfFile(f.config) });
+  writeGeneration(run, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(f.config) });
+  const command = over.command?.(seat, w.worker) ?? ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", w.worker, "--run-dir", "r", "--damage-aware-config", seat];
+  return { env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(command) }, run, seat };
+}
+const v4Args = (f: ReturnType<typeof files>, run: string, extra: string[] = []): string[] => args(f, ["--plan", V4_PLAN, "--run-dir", run, "--checkpoint-a", "1", "--checkpoint-b", "2", ...extra]);
+
+describe("mc-window preconditions with an mc-window/4 plan", () => {
+  it("passes with two lineage checkpoints, the seat shadow set as the plan says and a service command without checkpoints", () => {
+    const f = files();
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), {}, v.env);
+    expect(runMcWindowCli(v4Args(f, v.run), fake)).toBe(0);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
+    expect(fake.lines.filter((l) => /^ok {3}(checkpoints|seat shadow|service command)/.test(l))).toHaveLength(3);
+  });
+  it("names each rule it refuses: no checkpoints given, a config under the generation size, a seat shadow not set, a service command with a checkpoint id", () => {
+    const f = files();
+    const v = v4Window(f);
+    const none = io(fakeProc([]), {}, v.env);
+    expect(runMcWindowCli(args(f, ["--plan", V4_PLAN]), none)).toBe(1);
+    expect(failedOf(none)).toEqual(["checkpoints"]);
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+    const small = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), small);
+    expect(failedOf(small)).toEqual(["run config", "checkpoints"]);
+    expect(small.lines.find((l) => l.startsWith("FAIL run config"))).toContain("at least 1280");
+    const g = files();
+    const open = v4Window(g, { seat: { root: "/r" } });
+    const seat = io(fakeProc([]), {}, open.env);
+    runMcWindowCli(v4Args(g, open.run), seat);
+    expect(failedOf(seat)).toEqual(["seat shadow"]);
+    const h = files();
+    const named = v4Window(h, { command: (seat2, worker) => ["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", worker, "--battle", BATTLE_A, "--damage-aware-config", seat2] });
+    const cmd = io(fakeProc([]), {}, named.env);
+    runMcWindowCli(v4Args(h, named.run), cmd);
+    expect(failedOf(cmd)).toEqual(["service command"]);
+  });
+});
+
+describe("mc-window preflight: the host's own preconditions with an mc-window/4 plan", () => {
+  const run = (f: ReturnType<typeof files>, script: Script = {}, extra: string[] = []): ReturnType<typeof io> & { code: number } => {
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), script, v.env);
+    return Object.assign(fake, { code: runMcWindowCli(v4Args(f, v.run, extra), fake) });
+  };
+  it("checks the engine build, the native build, the wave worker and the GPU beside the rest, and records the worker's hash and fork commit in the journal line", () => {
+    const f = files();
+    const fake = run(f);
+    expect(fake.errors).toEqual([]);
+    expect(fake.code).toBe(0);
+    for (const name of ["engine build", "ninjask build", "wave worker record", "GPU"]) expect(fake.lines.some((l) => l.startsWith(`ok   ${name}:`))).toBe(true);
+    const journal = JSON.parse(fake.lines.at(-1) as string) as { worker_sha256: string; worker_fork_commit: string };
+    expect(journal.worker_sha256).toBe(createHash("sha256").update("#!/bin/sh\n").digest("hex"));
+    expect(journal.worker_fork_commit).toBe(probeHeader.backend.backend_commit);
+    expect(fake.lines.find((l) => l.startsWith("ok   wave worker record"))).toContain(journal.worker_sha256.slice(0, 16));
+  });
+  it("names the engine rule: no build, or a checkout at another commit than the pin", () => {
+    const f = files();
+    rmSync(join(f.dir, "showdown", "dist"), { recursive: true });
+    const missing = run(f);
+    expect(missing.code).toBe(1);
+    expect(failedOf(missing)).toEqual(["engine build"]);
+    expect(missing.lines.find((l) => l.startsWith("FAIL engine build"))).toContain("make showdown");
+    const moved = run(files(), { engineHead: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b" });
+    expect(failedOf(moved)).toEqual(["engine build"]);
+    expect(moved.lines.find((l) => l.startsWith("FAIL engine build"))).toContain("7244fe8e");
+    const unreadable = run(files(), { engineHead: "" });
+    expect(failedOf(unreadable)).toEqual(["engine build"]);
+    const dirty = run(files(), { engineDirty: true });
+    expect(failedOf(dirty)).toEqual(["engine build"]);
+    expect(dirty.lines.find((l) => l.startsWith("FAIL engine build"))).toContain("uncommitted");
+  });
+  it("names the native build rule: no probe binary, a probe that cannot run, no format export", () => {
+    const f = files();
+    rmSync(join(f.build, "target"), { recursive: true });
+    expect(failedOf(run(f))).toEqual(["ninjask build"]);
+    const g = files();
+    chmodSync(join(g.build, "target", "release", "ninjask-probe"), 0o644);
+    expect(failedOf(run(g))).toEqual(["ninjask build"]);
+    const h = files();
+    rmSync(join(h.build, "data"), { recursive: true });
+    const noDex = run(h);
+    expect(failedOf(noDex)).toEqual(["ninjask build"]);
+    expect(noDex.lines.find((l) => l.startsWith("FAIL ninjask build"))).toContain("gen9championsvgc2026regmc.json");
+  });
+  it("names the worker record rule: no worker to hash, or an install without a fork commit", () => {
+    const f = files();
+    const v = v4Window(f);
+    rmSync(join(f.dir, "bin", "areneon-wave-worker"));
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(failedOf(fake)).toContain("wave worker record");
+    expect(fake.lines.at(-1)).not.toContain("worker_sha256");
+  });
+  it("fails closed when the worker's build record names no fork commit", () => {
+    const f = files();
+    const v = v4Window(f);
+    writeFileSync(join(f.dir, "build.json"), JSON.stringify({ worker: "bin/areneon-wave-worker" }));
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(failedOf(fake)).toContain("wave worker record");
+  });
+  it("names the GPU rule: no card visible, nvidia-smi failing or listing nothing", () => {
+    for (const gpu of [{ code: 1, stdout: "" }, { code: 0, stdout: "\n" }]) {
+      const fake = run(files(), { gpu });
+      expect(fake.code).toBe(1);
+      expect(failedOf(fake)).toEqual(["GPU"]);
+      expect(fake.lines.find((l) => l.startsWith("FAIL GPU"))).toMatch(/nvidia-smi/);
+    }
+  });
+  it("does not ask for a damage-aware baseline entry of a generation plan: the training loop seats none", () => {
+    const f = files();
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, baseline_games: [] }, model: { encoder: { options: {} } } }));
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL run config"))).toEqual([]);
+  });
+  it("is the only gate of the host's checks: a plan without generations asks for none of them", () => {
+    const f = files();
+    const fake = io(fakeProc([]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" });
+    runMcWindowCli(args(f), fake);
+    expect(fake.lines.some((l) => /GPU|engine build|ninjask build/.test(l))).toBe(false);
+    expect(fake.lines.at(-1)).not.toContain("worker_sha256");
+  });
+  it("accepts the window's reviewed training config, which is the training config with the generation scaled and nothing else", () => {
+    const source = JSON.parse(readFileSync(join(repo, "config/training/public-gpu16.json"), "utf8")) as { generation: { games: number; baseline_games: { games: number }[] } };
+    const reviewed = JSON.parse(readFileSync(join(repo, "config/training/public-gpu16-window.json"), "utf8")) as typeof source;
+    const without = (c: typeof source): unknown => ({ ...c, generation: { ...c.generation, games: 0, baseline_games: c.generation.baseline_games.map((b) => ({ ...b, games: 0 })) } });
+    expect(without(reviewed)).toEqual(without(source));
+    expect(reviewed.generation.games).toBeGreaterThanOrEqual((JSON.parse(readFileSync(V4_PLAN, "utf8")) as { min_native_games_per_generation: number }).min_native_games_per_generation);
+    // the baseline share is the training config's, exactly
+    const share = (c: typeof source): [number, number] => [c.generation.baseline_games.reduce((n, b) => n + b.games, 0), c.generation.games];
+    expect(share(reviewed)[0] * share(source)[1]).toBe(share(source)[0] * share(reviewed)[1]);
+    expect(reviewed.generation.baseline_games.map((b) => b.games)).toEqual(source.generation.baseline_games.map((b) => (b.games * reviewed.generation.games) / source.generation.games));
+    const f = files();
+    writeFileSync(f.config, JSON.stringify(reviewed));
+    const v = v4Window(f);
+    const fake = io(fakeProc([]), {}, v.env);
+    runMcWindowCli(v4Args(f, v.run), fake);
+    expect(fake.lines.filter((l) => l.startsWith("FAIL"))).toEqual([]);
+    expect(fake.lines.find((l) => l.startsWith("ok   run config"))).toContain("generation.games 1536 (at least 1280), features off");
+  });
+});
+
+/** A generation of a native or Showdown run, in the numbers a passing window has. */
+const gen = (arm: "native-wave" | "showdown", cpu: number, wall = 5000): object => (arm === "native-wave"
+  ? { games: 1500, native_games: 1400, decisions: 6000, cpu_ms: cpu, wall_ms: wall, shadow_games: 100, shadow_diffs: 0, audit_stride: 13, audit_checked: 1100, audit_eligible: 6000 }
+  : { games: 1500, native_games: 0, decisions: 6000, cpu_ms: cpu, wall_ms: wall, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 });
+const runOf = (id: string, arm: "native-wave" | "showdown", setting: number): object => ({ run_id: id, arm, setting, generations: [gen(arm, arm === "native-wave" ? 20_000 : 200_000, 10_000), ...Array.from({ length: 6 }, () => gen(arm, arm === "native-wave" ? 10_000 : 200_000))] });
+function writeRuns(dir: string, runs: object[], file = "generation-run.json"): void {
+  for (const run of runs) {
+    const id = (run as { run_id: string }).run_id;
+    mkdirSync(join(dir, id), { recursive: true });
+    writeFileSync(join(dir, id, file), `${JSON.stringify(run)}\n`);
+  }
+}
+const fullWindow = (): object[] => [2, 4].flatMap((t) => [1, 2, 3].map((r) => runOf(`mc-t${t}-r${r}`, "native-wave", t))).concat([4, 6].flatMap((g) => [1, 2, 3].map((r) => runOf(`mc-gp${g}-r${r}`, "showdown", g))));
+
 describe("mc-window verdict with an mc-window/4 plan", () => {
-  it("refuses it: its generations are judged from generation reports, not one record per run", () => {
+  const verdictOf = (dir: string): ReturnType<typeof io> & { code: number } => {
     const fake = io(fakeProc([]));
-    expect(runMcWindowCli(["verdict", mkdtempSync(join(tmpdir(), "mc-window-v4-")), "--plan", join(repo, "config/throughput/mc-window-generations.json")], fake)).toBe(2);
+    return Object.assign(fake, { code: runMcWindowCli(["verdict", dir, "--plan", V4_PLAN], fake) });
+  };
+  it("judges the generation runs of a finished window: a go with K1 passed, over the launcher's own records", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    const fake = verdictOf(dir);
+    expect(fake.lines.join("\n")).toContain("K1 PASS");
+    expect(fake.code).toBe(0);
+    expect(fake.lines.join("\n")).toContain("Plan hash:");
+  });
+  it("is incomplete while a setting has fewer runs than the plan's repeats, and never judges a run's records read from a half window as a go", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow().slice(1));
+    const fake = verdictOf(dir);
+    expect(fake.code).toBe(3);
+    expect(fake.lines.join("\n")).toContain("INCOMPLETE");
+  });
+  it("is void, with the launcher's reason, when a run is void, and reports the full-audit cost run apart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    mkdirSync(join(dir, "mc-t2-r9"));
+    writeFileSync(join(dir, "mc-t2-r9", "generation-void.json"), JSON.stringify({ run_id: "mc-t2-r9", reason: "the session exited with code 9 before generation 3 ended" }));
+    writeRuns(dir, [{ ...(runOf("cost-t2", "native-wave", 2) as object), generations: [gen("native-wave", 30_000), gen("native-wave", 20_000)] }], "generation-cost-run.json");
+    const fake = verdictOf(dir);
+    expect(fake.code).toBe(3);
+    const text = fake.lines.join("\n");
+    expect(text).toContain("WINDOW VOID");
+    expect(text).toContain("- mc-t2-r9: void (the session exited with code 9 before generation 3 ended)");
+    expect(text).toContain("Full-audit cost run (reported apart, not judged)");
+    expect(text).toContain("| cost-t2 | 2 |");
+  });
+  it("appends the cost run to a judged window, and refuses a directory with nothing in it, a file that is not a directory and a malformed void record", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeRuns(dir, fullWindow());
+    writeRuns(dir, [runOf("cost-t2", "native-wave", 2)], "generation-cost-run.json");
+    expect(verdictOf(dir).lines.join("\n")).toContain("Full-audit cost run");
+    const empty = verdictOf(mkdtempSync(join(tmpdir(), "mc-window-v4-")));
+    expect(empty.code).toBe(2);
+    expect(empty.errors[0]).toMatch(/holds no generation-run.json/);
+    expect(verdictOf(join(dir, "mc-t2-r1", "generation-run.json")).code).toBe(2);
+    const bad = mkdtempSync(join(tmpdir(), "mc-window-v4-"));
+    writeFileSync(join(bad, "generation-void.json"), JSON.stringify({ run_id: "x" }));
+    expect(verdictOf(bad).errors[0]).toMatch(/a run id and a reason/);
   });
 });

@@ -10,7 +10,9 @@
 // are read as plain JSON, and the damage-aware record is verified by the admission tool's own `verify` command (its exit code is a fact given here).
 import { createHash } from "node:crypto";
 import { jcs, type Json, type ThroughputRecord } from "@areneon/showdown-bridge";
+import { type GenerationFacts, generationChecks } from "./generation-facts.ts";
 import { medianInt } from "./summary.ts";
+import { hostChecks, type HostFacts } from "./window-host.ts";
 
 export class WindowPlanError extends Error {
   override name = "WindowPlanError";
@@ -61,6 +63,13 @@ export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
   restart_hours: number;
   /** The run lengths, in generations, the amortised ratio is given at besides one window's own generations and `planned_run_generations`. */
   amortised_generations: number[];
+  /** A run's reaped CPU and the sum of its generations' CPU may differ by at most this share of the reaped CPU, in parts per thousand, or this many ms, whichever is larger; a run beyond it is void. */
+  cpu_tolerance_permille: number;
+  cpu_tolerance_floor_ms: number;
+  /** The generations of the separate full-audit cost run. */
+  full_audit_cost_generations: number;
+  /** How long one generation of a run (or the session's end) may take before the run is void, in minutes. */
+  generation_timeout_minutes: number;
   /** The generations of the real run, for the amortised ratio and K1. */
   planned_run_generations: number;
   /** The K1 pass line of the amortised ratio at `planned_run_generations`, in parts per thousand. */
@@ -72,7 +81,7 @@ export interface WindowPlanV4 extends Omit<WindowPlanV3, "format"> {
 export type WindowPlan = WindowPlanV3 | WindowPlanV4;
 
 const KEYS_V3 = ["format", "floor_permille", "target_permille", "floor_source", "slices", "repeats", "min_games", "min_decisions", "native_threads", "native_workers", "game_processes", "max_game_processes", "min_free_ram_gib", "audit_mode", "audit_floor_source", "audit_min_share_permille", "audit_min_decisions"];
-const KEYS_V4 = [...KEYS_V3, "generations", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements"];
+const KEYS_V4 = [...KEYS_V3, "generations", "min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "seat_shadow", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "amortised_generations", "planned_run_generations", "amortised_floor_permille", "shared_improvements", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"];
 /** The most workers a run takes (`--native-workers` of the play script). */
 export const MAX_NATIVE_WORKERS = 999;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -114,8 +123,9 @@ function checkGenerationFields(plan: Record<string, unknown>): void {
   const shape = isObject(generations) && Object.keys(generations).length === 2 && generations.cold === 1 && isCount(generations.warm);
   const shadow = plan.seat_shadow;
   const shadowOk = isObject(shadow) && Object.keys(shadow).length === 2 && isCount(shadow.rate_ppm) && shadow.rate_ppm <= 1_000_000 && isCount(shadow.seed, 0);
-  const counts = ["min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille"].every((key) => isCount(plan[key]));
+  const counts = ["min_native_games_per_generation", "shadow_min_share_permille", "shadow_min_games", "cold_fixed_cpu_ms_max", "cold_fixed_wall_ms_max", "restart_hours", "planned_run_generations", "amortised_floor_permille", "cpu_tolerance_permille", "cpu_tolerance_floor_ms", "full_audit_cost_generations", "generation_timeout_minutes"].every((key) => isCount(plan[key]));
   if (!shape || !shadowOk || !counts) throw new WindowPlanError("the window plan's generations are one cold and a number of warm, its seat shadow a rate and a seed, the rest whole numbers");
+  if ((plan.cpu_tolerance_permille as number) > 1000 || (plan.full_audit_cost_generations as number) < 1 || (plan.generation_timeout_minutes as number) < 1) throw new WindowPlanError("the window plan's CPU tolerance is at most 1000 parts per thousand, its cost run has a generation and its generation timeout a minute");
   if ((plan.shadow_min_share_permille as number) > 1000) throw new WindowPlanError("the window plan's shadow share is at most 1000 parts per thousand");
   if ((plan.repeats as number) % 2 === 0) throw new WindowPlanError("the window plan's repeats are odd, so each setting has a median run");
   const lengths = plan.amortised_generations;
@@ -165,6 +175,10 @@ export interface Facts {
   other_runs: readonly string[];
   run_config: unknown;
   audit_mode: string | undefined;
+  /** A `mc-window/4` plan's own facts: the two checkpoints, the seat shadow's configuration and the service command (`generation-facts.ts`). */
+  generation?: GenerationFacts;
+  /** A `mc-window/4` plan's host facts: the engine and native builds, the wave worker's identity and the GPU (`window-host.ts`). */
+  host?: HostFacts;
 }
 
 const pass = (name: string, detail: string): Check => ({ name, ok: true, detail });
@@ -338,18 +352,21 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   const games = at(facts.run_config, "generation", "games");
   const options = at(facts.run_config, "model", "encoder", "options");
   const featureKeys = isObject(options) ? ["candidate_features", "opponent_sheet"].filter((key) => key in options) : [];
+  // A generation of a `mc-window/4` window is the config's `generation.games`: it must reach the plan's native games per generation (the plan's size, not the whole window's).
+  const sizeMin = plan.format === "mc-window/4" ? plan.min_native_games_per_generation : plan.min_games;
   const baselines = at(facts.run_config, "generation", "baseline_games");
-  const damageAware = Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3");
+  const damageAwareNeeded = plan.format !== "mc-window/4"; // a window of generations plays the training loop's game mix, which seats no damage-aware baseline
+  const damageAware = !damageAwareNeeded || (Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3"));
   checks.push(
-    isObject(facts.run_config) && typeof games === "number" && games >= plan.min_games && featureKeys.length === 0 && damageAware
-      ? pass("run config", `generation.games ${games} (at least ${plan.min_games}), features off, damage-aware@v3 among the baseline games`)
+    isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
+      ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)
       : fail(
           "run config",
           featureKeys.length > 0
             ? `the run config turns features on (${featureKeys.join(", ")}): the go/no-go baseline is features-off`
-            : typeof games === "number" && games >= plan.min_games
+            : typeof games === "number" && games >= sizeMin
               ? "the baseline games lack damage-aware@v3: the first window includes the damage-aware seat"
-              : `generation.games is not a number of at least ${plan.min_games}`,
+              : `generation.games is not a number of at least ${sizeMin}`,
         ),
   );
   checks.push(
@@ -359,6 +376,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
       return `ARENEON_NATIVE_AUDIT is ${mode}, the plan's audit mode`;
     }),
   );
+  if (plan.format === "mc-window/4") checks.push(...generationChecks(plan, facts.generation), ...hostChecks(plan, facts.pinned, facts.host));
   return checks;
 }
 
@@ -560,6 +578,8 @@ export interface GenerationRun {
   arm: "showdown" | "native-wave";
   setting: number;
   generations: GenerationReport[];
+  /** What the session's end cost after the last generation, in ms (reported, never part of a generation or a gate). */
+  teardown?: { cpu_ms: number; wall_ms: number };
 }
 
 export class WindowReportError extends Error {
@@ -572,7 +592,8 @@ const REPORT_FIELDS = ["games", "native_games", "decisions", "cpu_ms", "wall_ms"
 export function readGenerationRuns(value: unknown): GenerationRun[] {
   if (!Array.isArray(value)) throw new WindowReportError("the generation reports are a list of runs");
   return value.map((run: unknown) => {
-    if (!isObject(run) || Object.keys(run).length !== 4 || typeof run.run_id !== "string" || (run.arm !== "showdown" && run.arm !== "native-wave") || !isCount(run.setting) || !Array.isArray(run.generations)) throw new WindowReportError("a run has exactly a run_id, an arm, a setting and its generations");
+    if (!isObject(run) || Object.keys(run).length !== (run.teardown === undefined ? 4 : 5) || typeof run.run_id !== "string" || (run.arm !== "showdown" && run.arm !== "native-wave") || !isCount(run.setting) || !Array.isArray(run.generations)) throw new WindowReportError("a run has exactly a run_id, an arm, a setting, its generations and optionally its teardown");
+    if (run.teardown !== undefined && (!isObject(run.teardown) || Object.keys(run.teardown).length !== 2 || !isCount(run.teardown.cpu_ms, 0) || !isCount(run.teardown.wall_ms, 0))) throw new WindowReportError(`${run.run_id}: the teardown has exactly cpu_ms and wall_ms, whole numbers`);
     for (const gen of run.generations as unknown[]) {
       if (!isObject(gen) || Object.keys(gen).length !== REPORT_FIELDS.length || !REPORT_FIELDS.every((key) => isCount(gen[key], 0))) throw new WindowReportError(`${run.run_id}: a generation has exactly ${REPORT_FIELDS.join(", ")}, whole numbers`);
     }
