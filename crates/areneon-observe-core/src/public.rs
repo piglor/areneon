@@ -60,11 +60,11 @@ pub const MOVES_OWN: usize = 8;
 /// PP entries per Pokemon, one per distinct move id its requests ever listed (measured 17). The reference never
 /// forgets a key, and a request lists the Pokemon's four moves, so every Transform (Imposter at a switch-in, or the
 /// move) adds up to four new ids to a Ditto's entries: a Ditto that copied four different foes holds 17 with its own
-/// Transform. 64 holds fifteen copies of four moves; past it the reader refuses with `Overflow(Pp)`, an observation
-/// fallback for the game. No smaller bound is a rule of the game (the engine's move table is the only one, 510 ids,
-/// about 28 KB per roster entry), so this is a margin over what the sweeps measure, as the other rows are. About 3 KB
-/// more per roster entry than 16.
-pub const PP: usize = 64;
+/// Transform. 32 holds seven copies of four moves with its own; past it the reader refuses with `Overflow(Pp)`, an
+/// observation fallback for the game. No smaller bound is a rule of the game (the engine's move table is the only one,
+/// 510 ids, about 28 KB per roster entry), so this is a margin over what the sweeps measure, as the other rows are, and
+/// it is kept small because the state lives on the stack of every reader (about 1 KB more per roster entry than 16).
+pub const PP: usize = 32;
 /// Stat entries per Pokemon (measured 5).
 pub const STATS: usize = 8;
 /// Display labels: one per distinct id whose printed name is not the id (a move, ability, item or condition named
