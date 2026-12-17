@@ -411,10 +411,27 @@ export interface StoredEpisode {
   path: string;
 }
 
+/** What the one read of a stored Episode's persisted bytes built: the Episode and the observation of each decision (`undefined` when the engine is not the commit the Episode names). */
+export interface VerifiedEpisode {
+  episode: Episode;
+  observations: readonly Observation[] | undefined;
+}
+
+/**
+ * Where a consumer that runs after the training pass finds what that pass verified, so the bytes are read and checked once
+ * per generation. Only the Episodes in `hashes` are kept (a sample, not the generation): the pass still holds one Episode at a time.
+ */
+export interface RetainVerified {
+  hashes: ReadonlySet<string>;
+  into: Map<string, VerifiedEpisode>;
+}
+
 /** `TrainingInput` for Episodes that are on disk: they are read one at a time and none is kept (#1069). */
 export interface StoredTrainingInput extends Omit<TrainingInput, "episodes"> {
   /** In any order; the stream lists them by hash. */
   episodes: readonly StoredEpisode[];
+  /** Keep the verified Episodes of these hashes for a later consumer; nothing else is kept. */
+  retain?: RetainVerified;
 }
 
 /**
@@ -457,7 +474,7 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: StoredTrainingInput): EpisodeFeed {
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, retain }: StoredTrainingInput): EpisodeFeed {
   return async function* (evaluated) {
     const seen = new Set<string>();
     for (const [index, { hash }] of episodes.entries()) {
@@ -479,6 +496,7 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
       // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
       const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true);
       if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
+      if (retain?.hashes.has(hash)) retain.into.set(hash, { episode, observations });
       yield [hash, episode, observations];
     }
   };

@@ -35,12 +35,12 @@ import {
   readLeagueRunRecord,
   writeGeneration,
 } from "@areneon/showdown-bridge";
-import { playGeneration } from "@areneon/showdown-bridge";
+import { playGeneration, type RetainVerified, type VerifiedEpisode } from "@areneon/showdown-bridge";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
-import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
+import { loadRescoreBound, type RescoreInput, rescoreAttempt, rescoreHashes, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
@@ -184,8 +184,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       let digestMs = 0;
       let checked = 0;
       const kept: { written?: NativeAttemptResult } = {};
+      // The Episodes the re-score samples decisions of: the training pass keeps what it verified of them (one read of each file's bytes).
+      const retain: RetainVerified = { hashes: new Set<string>(), into: new Map<string, VerifiedEpisode>() };
       const digest = audit.digest;
       const native = {
+        retain,
         route: () => routed,
         writers: input.writers,
         ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
@@ -209,6 +212,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         on_written: (result: NativeAttemptResult) => {
           kept.written = result;
           checked = result.audit.checked;
+          if (input.rescore !== undefined) for (const hash of rescoreHashes({ dir, written: result, seeds: new Map(plan.map((e) => [e.game, e.seed])), policy_id: options.policy_id })) (retain.hashes as Set<string>).add(hash);
         },
       };
       // The attempt's played priors are the ones this play leaves: a directory an earlier run of the attempt left is not read.
@@ -238,7 +242,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const truncation = truncationOf(config);
       if (input.rescore !== undefined && kept.written !== undefined) {
         try {
-          rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
+          rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), retained: retain.into, worker: input.rescore.worker });
         } catch (error) {
           rmSync(dir, { recursive: true, force: true });
           throw error;

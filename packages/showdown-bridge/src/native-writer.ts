@@ -84,9 +84,16 @@ export interface NativeWriterOptions {
   auditGame?: (plan_index: number) => boolean;
 }
 
+/** What a written seat's decisions say of themselves, as the writer holds them: enough to pick the decisions a re-score samples without reading the file back. */
+export interface WrittenSeat {
+  hash: string;
+  player: Player;
+  decisions: { request_seq: number; refused?: string; source_policy_id: string }[];
+}
+
 export interface NativeAttemptResult {
-  /** Per game, in plan order: the Episodes written, in seat order. */
-  games: { plan_index: number; stored: StoredRef[] }[];
+  /** Per game, in plan order: the Episodes written, in seat order, and (`seats`) each one's decisions. */
+  games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
 }
 
@@ -96,11 +103,13 @@ function clean(dir: string): void {
   for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
-async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"]): Promise<StoredRef[]> {
+async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"]): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
   const fs = options.fs ?? durableFs;
   const sides = options.sides(record);
-  const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, options.manifest);
+  // The Episodes are checked once, when the training pass reads their persisted bytes back (`readEpisodeObserved`): not here, on the object before it is serialised.
+  const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, options.manifest, { verify: false });
   const stored: StoredRef[] = [];
+  const seats: WrittenSeat[] = [];
   for (const [index, episode] of episodes.entries()) {
     const player = PLAYERS[index] as Player;
     // The Episode is canonicalised once: its hash is the SHA-256 of the same text the file holds (`episodeHash`'s definition).
@@ -111,6 +120,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     await fs.write(tmp, `${text}\n`);
     fs.rename(tmp, path);
     stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
+    seats.push({ hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) });
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, episode, hash, options.features.dir);
     }
@@ -120,7 +130,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
       if (result.mismatched.length > 0) throw new NativeAuditError();
     }
   }
-  return stored;
+  return { stored, seats };
 }
 
 /** Remove what this attempt made (its Episodes, its rows directory and the directory itself if nothing else is in it). */
@@ -147,8 +157,8 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
     for await (const record of records) {
       if (failure !== null) break;
       const task: Promise<void> = writeRecord(record, options, audit).then(
-        (stored) => {
-          games.push({ plan_index: record.plan_index, stored });
+        ({ stored, seats }) => {
+          games.push({ plan_index: record.plan_index, stored, seats });
           options.onGameDone?.(record.plan_index);
         },
         (error: unknown) => {

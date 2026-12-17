@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
+import { decisionObservations, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine, type VerifiedEpisode } from "@areneon/showdown-bridge";
 import { auditQuery } from "./native-audit-port.ts";
 import { priorsKey } from "./native-rescore-priors.ts";
 
@@ -111,6 +111,8 @@ export interface RescoreInput {
   /** The seed of each played game, by plan index. */
   seeds: ReadonlyMap<number, string>;
   worker: () => RescoreWorker;
+  /** What the training pass verified from the persisted bytes of the sampled Episodes (`rescoreHashes` names them): used as they are, so those bytes are not read a second time. An Episode not in it is read and verified here. */
+  retained?: ReadonlyMap<string, VerifiedEpisode>;
   /** A clock in ms (a test seam). */
   clock?: () => number;
 }
@@ -120,21 +122,31 @@ interface RawEpisode {
   decisions: { identity: { request_seq: number }; choice: string; refused?: string; source_policy_id: string }[];
 }
 
-/** The decisions of the attempt's written Episodes that `policy_id` made and the engine did not refuse (a refused pick is drawn again, so it has no single draw). */
-function decisionRefs(input: RescoreInput): DecisionRef[] {
+/**
+ * The decisions of the attempt's written Episodes that `policy_id` made and the engine did not refuse (a refused pick is drawn again, so it has
+ * no single draw). They are listed from what the writer held of each seat when it wrote it (`seats`), so choosing the sample reads no file; a
+ * result without `seats` is read from the files. The files are verified, once, where the sampled decisions are scored.
+ */
+function decisionRefs(input: Pick<RescoreInput, "dir" | "written" | "seeds" | "policy_id">): DecisionRef[] {
   const refs: DecisionRef[] = [];
   for (const game of input.written.games) {
     const seed = input.seeds.get(game.plan_index);
     if (seed === undefined) throw new NativeRescoreError("a written game is not in the plan the re-score reads the draws of");
     for (const stored of game.stored) {
       if (stored.behaviour_policy_id !== input.policy_id) continue;
-      const episode = JSON.parse(readFileSync(join(input.dir, "episodes", `${stored.hash}.json`), "utf8")) as RawEpisode;
+      const seat = game.seats?.find((s) => s.hash === stored.hash);
+      const episode: RawEpisode = seat === undefined ? JSON.parse(readFileSync(join(input.dir, "episodes", `${stored.hash}.json`), "utf8")) as RawEpisode : { player: seat.player, decisions: seat.decisions.map(({ request_seq, ...rest }) => ({ identity: { request_seq }, choice: "", ...rest })) };
       for (const decision of episode.decisions) {
         if (decision.refused === undefined && decision.source_policy_id === input.policy_id) refs.push({ hash: stored.hash, game: game.plan_index, seed, player: episode.player, policy_id: input.policy_id, request_seq: decision.identity.request_seq });
       }
     }
   }
   return refs;
+}
+
+/** The Episodes `rescoreAttempt` samples decisions of, so the training pass can keep what it verified of them. */
+export function rescoreHashes(input: Pick<RescoreInput, "dir" | "written" | "seeds" | "policy_id">): Set<string> {
+  return new Set(rescoreSample(decisionRefs(input)).map((ref) => ref.hash));
 }
 
 /** A sampled decision: the query the play's seat asked, the action it chose and the key its played priors are looked up by. */
@@ -152,7 +164,7 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[]): P
   const found = new Map<DecisionRef, ScoredDecision>();
   for (const [hash, refs] of byEpisode) {
     // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
-    const checked = await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
+    const checked = input.retained?.get(hash) ?? await readEpisodeObserved(JSON.parse(readFileSync(join(input.dir, "episodes", `${hash}.json`), "utf8")), { known_synthetic: input.pool.known_synthetic, engine: input.engine, owned: true });
     const episode = checked.episode;
     const observations = checked.observations ?? (await decisionObservations(episode));
     const seqs = episode.decisions.map((d) => d.identity.request_seq);
