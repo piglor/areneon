@@ -4,7 +4,7 @@
 // read these files back with both readers). Reader-invalid ledgers pass the schema and break one rule each.
 import { createHash } from "node:crypto";
 import { type Json, jcs } from "./canonical-json.ts";
-import { PINNED_SHOWDOWN_COMMIT } from "./engine.ts";
+import { SAMPLE_SHOWDOWN_COMMIT } from "./sample-engine.ts";
 
 type Cases = Record<string, unknown>;
 
@@ -24,7 +24,7 @@ function admitted(): Record<string, unknown> {
     rule: "admission/1",
     level: "mechanics-query",
     backend: { ...BACKEND },
-    showdown_commit: PINNED_SHOWDOWN_COMMIT,
+    showdown_commit: SAMPLE_SHOWDOWN_COMMIT,
     corpora: [
       { id: "committed-random", kind: "regression", seed: "a".repeat(64), pool_hash: "a".repeat(64), content_hash: "1".repeat(64), tally_hash: "2".repeat(64), items: 300, distinct_items: 300, count_mismatches: 0 },
       { id: FRESH_ID, kind: "fresh", seed: freshSeed(BACKEND), pool_hash: "9".repeat(64), content_hash: "3".repeat(64), tally_hash: "5".repeat(64), items: 200_000, distinct_items: 200_000, count_mismatches: 0 },
