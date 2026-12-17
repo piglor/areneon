@@ -10,6 +10,7 @@ import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
 import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
+import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
 import { readLastCommitted as readLastCommittedForTest } from "../../src/throughput/generation-facts.ts";
 import { BATTLE_A, BATTLE_B, FAKE_SESSION, hashOfFile, PREVIEW_A, PREVIEW_B, windowDir, writeGeneration } from "./generation-fixture.ts";
 import { tempDir } from "./support.ts";
@@ -59,13 +60,17 @@ const policyIdsRun = (command: string, args: readonly string[]): string => {
   return JSON.stringify({ state: args[args.indexOf("--state-out") + 1] });
 };
 
+interface StandingCall { request: StandingServerRequest; generation: number; statePath: string; threads: number | null; writers: number | null }
+
 interface Setup {
   dir: string;
   work: string;
   out: string;
   argv: (extra?: string[]) => string[];
   io: (env?: Record<string, string>, p?: LaunchPorts) => GenerationLauncherIo;
-  standings: string[][];
+  standings: StandingCall[];
+  /** How many standing servers were started and how many were closed. */
+  servers: { started: number; closed: number };
   log: () => Record<string, unknown>[];
   w: ReturnType<typeof windowDir>;
 }
@@ -74,20 +79,26 @@ function setup(arm: "native-wave" | "showdown" = "native-wave", settingValue = a
   const work = join(w.dir, "work");
   const out = join(w.dir, "out");
   const sessionLog = join(w.dir, "session.jsonl");
-  const standings: string[][] = [];
+  const standings: StandingCall[] = [];
+  const servers = { started: 0, closed: 0 };
   return {
-    dir: w.dir, work, out, w, standings,
+    dir: w.dir, work, out, w, standings, servers,
     argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/py", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
     io: (env = {}, p) => {
       const own = p ?? ports(snapshotsOf(COSTS), arm === "native-wave" ? NATIVE_EXIT : TOTAL);
-      const run = (command: string, args: readonly string[]): string => {
-        if (args.includes("areneon_ml.loop.native_standing")) {
-          standings.push([...args]);
-          (own as Partial<Ports>).stand?.();
-        }
-        return policyIdsRun(command, args);
+      const run = (command: string, args: readonly string[]): string => policyIdsRun(command, args);
+      // One server for the run: its CPU (a live process, never reaped until it closes) is what each build reports.
+      const standing = (request: StandingServerRequest): StandingServer => {
+        servers.started++;
+        return {
+          build: async (call) => {
+            standings.push({ request, ...call });
+            return STAND;
+          },
+          close: async () => { servers.closed++; },
+        };
       };
-      return { repoRoot: repo, env: { ...AUDIT_ENV, FAKE_SESSION_LOG: sessionLog, ARENEON_WAVE_SERVICE_COMMAND: w.service, ...env }, run, ports: own };
+      return { repoRoot: repo, env: { ...AUDIT_ENV, FAKE_SESSION_LOG: sessionLog, ARENEON_WAVE_SERVICE_COMMAND: w.service, ...env }, run, standing, ports: own };
     },
     log: () => (existsSync(sessionLog) ? readFileSync(sessionLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>) : []),
   };
@@ -565,12 +576,53 @@ describe("a native generation's standing", () => {
   it("is built per request by the driver's own code for that generation, after the run's last committed one, with the threads, and its CPU is the generation's", async () => {
     const s = setup();
     const { path } = await runGenerationLauncher(s.argv(), s.io());
-    expect(s.standings.map((args) => args[args.indexOf("--generation") + 1])).toEqual(["3", "4", "5", "6", "7", "8", "9"]);
-    expect(s.standings.every((args) => args[args.indexOf("--threads") + 1] === "2" && args.includes("--run-dir") && !args.includes("--writers"))).toBe(true);
+    expect(s.standings.map((call) => call.generation)).toEqual([3, 4, 5, 6, 7, 8, 9]);
+    expect(s.standings.every((call) => call.threads === 2 && call.writers === null && call.request.runDir === s.w.runDir)).toBe(true);
     const states = s.log().slice(1).map((r) => r.native_state);
     expect(new Set(states).size).toBe(7);
     expect(states[0]).toBe(join(s.work, "play", "native-state-g3.json"));
     expect(readRun(path).generations.every((g, i) => g.cpu_ms === (COSTS[i] as number) + STAND)).toBe(true);
+  });
+  it("is built by ONE server for the whole run, started in the cold generation and closed once the session has ended", async () => {
+    const s = setup();
+    const { outcome } = await runGenerationLauncher(s.argv(), s.io());
+    expect(outcome.status).toBe("ok");
+    expect(s.servers).toEqual({ started: 1, closed: 1 });
+    expect(new Set(s.standings.map((call) => call.request)).size).toBe(1);
+  });
+  it("counts the server's start in the cold generation: its CPU is the generation's, and the run still agrees with the reaped total", async () => {
+    const s = setup();
+    const own = ports(snapshotsOf(COSTS), NATIVE_EXIT + 4000);
+    let builds = 0;
+    const io = { ...s.io({}, own), standing: (): StandingServer => ({ build: async () => (builds++ === 0 ? STAND + 4000 : STAND), close: async () => undefined }) };
+    const { path, outcome } = await runGenerationLauncher(s.argv(), io);
+    expect(outcome.status).toBe("ok");
+    const run = readRun(path);
+    expect(run.generations.map((g) => g.cpu_ms)).toEqual(COSTS.map((c, i) => c + STAND + (i === 0 ? 4000 : 0)));
+    expect(run.teardown?.cpu_ms).toBe(200);
+  });
+  it("closes the server before the run's reaped total is read, so its CPU is in the total", async () => {
+    const s = setup();
+    const order: string[] = [];
+    const own = ports(snapshotsOf(COSTS), NATIVE_EXIT);
+    const reaped = own.reapedMs;
+    const io = { ...s.io({}, { ...own, reapedMs: () => { order.push("reaped"); return reaped(); } }), standing: (): StandingServer => ({ build: async () => STAND, close: async () => { order.push("close"); } }) };
+    await runGenerationLauncher(s.argv(), io);
+    expect(order.lastIndexOf("close")).toBeGreaterThan(-1);
+    expect(order.slice(order.lastIndexOf("close") + 1)).toEqual(["reaped"]);
+  });
+  it("is closed too when the run is void", async () => {
+    const s = setup();
+    const io = { ...s.io(), standing: (): StandingServer => ({ build: async () => { throw new Error("native-standing: refused"); }, close: async () => { s.servers.closed++; } }) };
+    const result = await runGenerationLauncher(s.argv(), io);
+    expect(result.outcome).toMatchObject({ status: "void", reason: "generation 3 cannot be prepared: native-standing: refused" });
+    expect(s.servers.closed).toBe(1);
+  });
+  it("is closed when the session exits non-zero after its last generation", async () => {
+    const s = setup();
+    const result = await runGenerationLauncher(s.argv(), s.io({ FAKE_END_CODE: "3" }));
+    expect(result.outcome).toMatchObject({ status: "void", reason: "the session exited with code 3 after its last generation" });
+    expect(s.servers).toEqual({ started: 1, closed: 1 });
   });
   it("is not part of the Showdown arm, which the real loop does not give one", async () => {
     const s = setup("showdown");
@@ -579,7 +631,7 @@ describe("a native generation's standing", () => {
   });
   it("a standing that cannot be built voids the run, with its generation", async () => {
     const s = setup();
-    const io = { ...s.io(), run: (command: string, args: readonly string[]): string => { if (args.includes("areneon_ml.loop.native_standing")) throw new Error("native-standing: refused"); return policyIdsRun(command, args); } };
+    const io = { ...s.io(), standing: (): StandingServer => ({ build: async () => { throw new Error("native-standing: refused"); }, close: async () => undefined }) };
     const result = await runGenerationLauncher(s.argv(), io);
     expect(result.outcome).toMatchObject({ status: "void", reason: "generation 3 cannot be prepared: native-standing: refused" });
   });

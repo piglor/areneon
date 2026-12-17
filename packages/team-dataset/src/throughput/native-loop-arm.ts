@@ -6,8 +6,12 @@
 // process (native play, routed games, shadow replays), the native engine's server and its rayon threads, the policy workers.
 //
 // The standing the script resumes from is built by `python -m areneon_ml.loop.native_standing` (the driver's own code) before the arm starts.
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { type ArmDescription, type ArmSpec, type CollectContext } from "./arms.ts";
+import { Proc, ticksToMs } from "./procfs.ts";
 import { parseNativeProbe, rowsShadowProblem, writeNativeProbe } from "./probe-share.ts";
 import { collectLoop, classifyShowdown, type ShowdownArmOptions, showdownArm } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
@@ -108,4 +112,93 @@ export function prepareStanding(request: StandingRequest, run: RunCommand): void
     found = undefined;
   }
   if (typeof found !== "object" || found === null || (found as { state?: unknown }).state !== request.statePath) throw new Error("the Python package did not report the standing file it wrote");
+}
+
+/** What the standing server is started with: the run's files, once. */
+export interface StandingServerRequest {
+  python: string;
+  repoRoot: string;
+  config: string;
+  engineData: string;
+  ledger: string;
+  runDir: string;
+}
+
+/** One generation's standing. */
+export interface StandingCall {
+  generation: number;
+  statePath: string;
+  threads: number | null;
+  writers: number | null;
+}
+
+/**
+ * The run's standing builder: ONE Python process for the whole run, as the real loop's driver is, which reads and checks the root ledger once and builds only the
+ * per-generation parts for each call. It is a live process of the launcher (not of the session's tree), so each build reports the CPU the process used since the
+ * last answer (the start and the root's check in the first); the launcher adds it to the generation's CPU, and `close` ends the process so that its CPU is reaped
+ * into the run's total.
+ */
+export interface StandingServer {
+  /** Builds the standing file for a generation; the CPU the server used since its last answer, in ms. */
+  build(call: StandingCall): Promise<number>;
+  close(): Promise<void>;
+}
+
+/** The arguments of the standing server's Python module. */
+export function standingServerArgs(request: StandingServerRequest): string[] {
+  return ["-s", "-P", "-m", "areneon_ml.loop.native_standing", "--config", request.config, "--engine-data", request.engineData, "--backend-ledger", request.ledger, "--run-dir", request.runDir, "--serve"];
+}
+
+type SpawnServer = (command: string, args: readonly string[], env: Record<string, string>) => ChildProcessByStdio<Writable, Readable, null>;
+const spawnServer: SpawnServer = (command, args, env) => spawn(command, [...args], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
+
+/** Starts the standing server. The process is started now; nothing is asked of it until `build`. */
+export function startStandingServer(request: StandingServerRequest, start: SpawnServer = spawnServer, proc: Proc = new Proc()): StandingServer {
+  const root = request.repoRoot;
+  const child = start(request.python, standingServerArgs(request), { PYTHONPATH: `${root}/ml:${root}/packages/schema/python:${root}` });
+  const pid = child.pid;
+  // A binary that cannot be started is an 'error' event, not an exit: it is kept as the sentence the run is void with, never left to crash the launcher.
+  let failure: string | undefined;
+  const exited = new Promise<number>((done) => {
+    child.on("close", (code) => done(code ?? 1));
+    child.on("error", (error) => {
+      failure = `the standing server could not be started: ${error.message}`;
+      done(1);
+    });
+  });
+  child.stdin.on("error", () => undefined); // a server that is gone: its end says why
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let used = 0;
+  const cpuSince = (): number => {
+    const stat = pid === undefined ? null : proc.stat(pid);
+    if (stat === null) return 0;
+    const now = ticksToMs(stat.utime + stat.stime);
+    const delta = Math.max(0, now - used);
+    used = now;
+    return delta;
+  };
+  return {
+    build: async (call) => {
+      child.stdin.write(`${JSON.stringify({ generation: call.generation, state_out: call.statePath, ...(call.threads === null ? {} : { threads: call.threads }), ...(call.writers === null ? {} : { writers: call.writers }) })}\n`);
+      const line = (await lines.next()).value as string | undefined;
+      if (line === undefined) {
+        await Promise.race([exited, new Promise<void>((done) => setTimeout(done, 50))]);
+        throw new Error(failure ?? "the standing server ended before it answered");
+      }
+      let reply: unknown;
+      try {
+        reply = JSON.parse(line);
+      } catch {
+        reply = undefined;
+      }
+      const answer = typeof reply === "object" && reply !== null ? (reply as { state?: unknown; error?: unknown }) : {};
+      if (typeof answer.error === "string") throw new Error(answer.error);
+      if (answer.state !== call.statePath) throw new Error("the standing server did not report the standing file it wrote");
+      return cpuSince();
+    },
+    close: async () => {
+      child.stdin.end();
+      await exited;
+    },
+  };
 }
