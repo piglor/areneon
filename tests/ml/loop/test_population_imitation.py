@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.learner.data import LearnerDataError
-from areneon_ml.learner.imitation import DrawStream, TeacherSet
+from areneon_ml.learner.imitation import DrawStream, PendingFetch, TeacherSet
 from areneon_ml.learner.trainer import Learner, TrainReport
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import export_provenance, sources_registry
@@ -32,6 +33,7 @@ from tests.ml.learner.support import make_stream
 from tests.ml.loop.support import Killed, killer
 from tests.ml.loop.test_population import (
     LABELS,
+    FakePopulationPlayer,
     gen_path,
     make_population,
     population_config,
@@ -317,3 +319,81 @@ def test_a_members_teacher_draw_is_fetched_by_as_many_workers_as_the_load(
     loop.run(2)
     assert seen
     assert set(seen) == {3}
+
+
+class Prefetches:
+    """What the loop asked ``TeacherSet.prefetch`` for, and the pending work it got back."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.asked: list[list[int]] = []
+        self.pending: list[PendingFetch] = []
+        real = TeacherSet.prefetch
+
+        def spy(source: TeacherSet, indices: Any) -> PendingFetch | None:
+            self.asked.append(list(indices))
+            found = real(source, indices)
+            if found is not None:
+                self.pending.append(found)
+            return found
+
+        monkeypatch.setattr(TeacherSet, "prefetch", spy)
+
+
+def test_a_prefetched_teacher_draw_gives_the_same_population_bytes(
+    finished: tuple[Path, RunConfig],
+    tmp_path: Path,
+    clone_dir: Path,
+    teacher_out: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    complete, config = finished  # the default: prefetching
+    seen = Prefetches(monkeypatch)
+    off = tmp_path / "off"
+    import_clone(clone_dir, off, ("battle",))
+    import_teacher(teacher_out[0], off)
+    loop = make_population(off, config)
+    loop.prefetch_teacher = False
+    loop.run(GENERATIONS)
+    assert not seen.asked
+    assert tree_bytes(off) == tree_bytes(complete)
+    on = tmp_path / "on"
+    import_clone(clone_dir, on, ("battle",))
+    import_teacher(teacher_out[0], on)
+    make_population(on, config).run(GENERATIONS)
+    # one prefetch a generation, for the members' draws together; none while the warm-up holds
+    assert len(seen.asked) == GENERATIONS
+    assert not seen.asked[0]
+    assert all(seen.asked[1:])
+    assert all(asked == list(dict.fromkeys(asked)) for asked in seen.asked)  # no index twice
+    assert tree_bytes(on) == tree_bytes(complete)
+
+
+class FailingPopulationPlayer(FakePopulationPlayer):
+    def play_population(self, request: Any) -> None:
+        if request.generation == 2:
+            raise RuntimeError("play failed")
+        super().play_population(request)
+
+
+def test_an_aborted_population_play_leaves_no_prefetch_process(
+    tmp_path: Path, clone_dir: Path, teacher_out: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = Prefetches(monkeypatch)
+    config = config_for(clone_ids(clone_dir), teacher_out[1], key="pop-abort")
+    run_dir = tmp_path / "run"
+    import_clone(clone_dir, run_dir, ("battle",))
+    import_teacher(teacher_out[0], run_dir)
+
+    def slow_reads(generation: int, stage: str) -> None:
+        if (generation, stage) == (1, "written"):
+            monkeypatch.setattr(TeacherSet, "_read", lambda _s, _i: time.sleep(60))
+
+    loop = make_population(run_dir, config, FailingPopulationPlayer(config), slow_reads)
+    with pytest.raises(RuntimeError, match="play failed"):
+        loop.run(GENERATIONS)
+    assert seen.pending
+    for pending in seen.pending:
+        assert pending.processes
+        for process in pending.processes:
+            assert not process.is_alive()
+            assert process.exitcode != 0

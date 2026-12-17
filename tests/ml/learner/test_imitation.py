@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import math
+import multiprocessing
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -594,3 +596,165 @@ def test_the_update_with_fetch_workers_is_the_update_without(
     forked, forked_report = trained(config, tmp_path, workers=3)
     assert pack_state(forked) == pack_state(plain)
     assert forked_report.as_dict() == report.as_dict()
+
+
+# -- the prefetch: the draw is fetched while the generation plays --------------------------------
+
+
+def alive(pending: Any) -> list[bool]:
+    return [p.is_alive() for p in pending.processes]
+
+
+def slow(_self: Any, _indices: Any) -> Any:
+    time.sleep(60)
+
+
+def test_the_draw_of_k_is_a_prefix_of_the_draw_of_more() -> None:
+    # The prefetch draws a longer prefix than the update keeps: this torch build must give the
+    # same first k of one permutation whatever the count.
+    for size, short, long in ((55, 7, 30), (55, 0, 55), (1000, 333, 500)):
+        assert DrawStream(13, 4).draw(size, long)[:short] == DrawStream(13, 4).draw(size, short)
+
+
+def test_a_prefix_of_the_draw_leaves_the_learners_own_stream_alone(tmp_path: Path) -> None:
+    config = imitating(share=1_000_000)
+    source = teacher_steps(config, tmp_path)
+    student = learner(config)
+    before = pack_state(student)
+    prefix = student.teacher_prefetch_indices(40, len(source))
+    assert prefix == DrawStream(config.learner_seed, student.generation).draw(
+        len(source), len(prefix)
+    )
+    assert 0 < len(prefix) <= len(source)
+    assert pack_state(student) == before
+
+
+def test_no_prefix_without_the_block_or_in_the_value_warmup(tmp_path: Path) -> None:
+    assert learner(tiny_config()).teacher_prefetch_indices(40, 55) == []
+    config = imitating(warmup=1)
+    assert learner(config).teacher_prefetch_indices(40, 55) == []
+    student = learner(config)
+    student.generation = 1
+    assert student.teacher_prefetch_indices(40, 55) != []
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_a_prefetch_covering_k_is_the_serial_fetch_and_reads_nothing_in_train(
+    workers: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    config = imitating(share=1_000_000)
+    plain, report = trained(config, tmp_path)
+
+    source = teacher_steps(config, tmp_path)
+    source.processes = workers
+    student = learner(config)
+    indices = student.teacher_prefetch_indices(1_000_000, len(source))
+    pending = source.prefetch(indices)
+    assert pending is not None
+    pending.join()
+
+    def refuse(_indices: Any) -> Any:
+        raise AssertionError("the train phase read a teacher example")
+
+    monkeypatch.setattr(source, "_read", refuse)
+    prefetched_report = student.train(trajs(config), None, source)
+    assert pack_state(student) == pack_state(plain)
+    assert prefetched_report.as_dict() == report.as_dict()
+
+
+def test_a_shortfall_reads_only_what_the_prefetch_did_not_cover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = imitating(share=1_000_000)
+    plain, _ = trained(config, tmp_path)
+    source = teacher_steps(config, tmp_path)
+    student = learner(config)
+    full = DrawStream(config.learner_seed, student.generation).draw(len(source), len(source))
+    pending = source.prefetch(full[:3])
+    assert pending is not None
+    pending.join()
+    read: list[list[int]] = []
+    real = source._read
+
+    def spy(indices: Any) -> Any:
+        read.append(list(indices))
+        return real(indices)
+
+    monkeypatch.setattr(source, "_read", spy)
+    student.train(trajs(config), None, source)
+    k = config.ppo.imitation.steps(  # type: ignore[union-attr]
+        sum(len(t.steps) for t in trajs(config) if t.role == "battle"), len(source)
+    )
+    assert k > 3
+    assert read == [full[3:k]]
+    assert pack_state(student) == pack_state(plain)
+
+
+def test_prefetched_steps_beyond_k_are_not_used_and_can_be_dropped(tmp_path: Path) -> None:
+    config = imitating(share=500_000)
+    plain, _ = trained(config, tmp_path)
+    source = teacher_steps(config, tmp_path)
+    student = learner(config)
+    pending = source.prefetch(
+        DrawStream(config.learner_seed, student.generation).draw(len(source), len(source))
+    )
+    assert pending is not None
+    pending.join()
+    student.train(trajs(config), None, source)
+    assert pack_state(student) == pack_state(plain)
+    source.drop_prefetch()
+    assert source.prefetched == 0
+
+
+def test_a_cancelled_prefetch_leaves_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    monkeypatch.setattr(imitation.TeacherSet, "_read", slow)
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 3
+    pending = source.prefetch([1, 2, 3, 4, 5, 6])
+    assert pending is not None
+    assert all(alive(pending))
+    pending.cancel()
+    assert not any(alive(pending))
+    pending.cancel()  # idempotent
+    assert source.prefetched == 0
+
+
+def test_a_joined_prefetch_leaves_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 2
+    pending = source.prefetch([1, 2, 3, 4])
+    assert pending is not None
+    pending.join()
+    assert not any(alive(pending))
+    assert source.prefetched == 4
+    pending.cancel()
+
+
+def test_a_prefetch_worker_that_dies_is_a_data_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
+    monkeypatch.setattr(imitation.TeacherSet, "_read", lambda self, indices: die(indices))
+    source = teacher_steps(imitating(), tmp_path)
+    source.processes = 2
+    pending = source.prefetch([1, 2, 3, 4])
+    assert pending is not None
+    with pytest.raises(LearnerDataError, match="fetch worker died"):
+        pending.join()
+    assert not any(alive(pending))
+
+
+def test_there_is_no_prefetch_without_fork_or_without_indices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = teacher_steps(imitating(), tmp_path)
+    assert source.prefetch([]) is None
+    monkeypatch.setattr(multiprocessing, "get_all_start_methods", lambda: ["spawn"])
+    assert source.prefetch([1, 2]) is None
