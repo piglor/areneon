@@ -219,15 +219,10 @@ def test_a_combined_query_costs_one_forward_pass(tmp_path: Path) -> None:
 
 def test_a_scorer_that_cannot_temper_in_one_pass_still_answers_the_same(tmp_path: Path) -> None:
     worker = make_worker(tmp_path)
-    scorer: Any = worker._scorer
-    expected = evaluations(worker, picking(battle_query(), PICKS[5]))[0]
-    stand_in = Worker(
-        _OnePassLess(scorer),
-        ENGINE_DATA_HASH,
-        [],
-        MAX_LINE,
-    )
-    assert evaluations(stand_in, picking(battle_query(), PICKS[5]))[0] == expected
+    stand_in = Worker(_OnePassLess(worker._scorer), ENGINE_DATA_HASH, [], MAX_LINE)
+    for pick in (PICKS[0], PICKS[5]):
+        query = picking(battle_query(), pick)
+        assert evaluations(stand_in, query)[0] == evaluations(worker, query)[0]
 
 
 class _OnePassLess:

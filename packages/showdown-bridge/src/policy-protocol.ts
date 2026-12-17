@@ -25,7 +25,7 @@ export type { EvaluationReply, PolicyHandshake, PolicyQuery, PolicyReply };
 /** A query as the actor builds it; the client assigns the `query_id`. */
 export type PolicyQueryInput = Omit<PolicyQuery, "query_id">;
 
-/** A query whose `sampling` is `evaluate` (ADR-026 section 5): answered by an `EvaluationReply`, never a choice. */
+/** A query whose `sampling` is `evaluate` (ADR-026 section 5): answered by an `EvaluationReply`, never a recommendation. With a `pick` the reply also carries the choice a `sample` query with that draw would take, from the same forward pass. */
 export type EvaluateQueryInput = PolicyQueryInput & { sampling: { kind: "evaluate" } };
 
 /** The policy's prior and value for one request, in integer ppm (the rounding rule is the contract's). */
@@ -88,7 +88,8 @@ export function readPolicyQuery(value: unknown): PolicyQuery {
     if (seen.has(choice)) throw new PolicyProtocolError(`the candidate "${choice}" is listed twice`);
     seen.add(choice);
   }
-  if (query.sampling.kind === "sample" && query.sampling.temperature_ppm === FULL_TEMPERATURE_PPM) {
+  const drawn = query.sampling.kind === "sample" ? query.sampling : query.sampling.kind === "evaluate" ? query.sampling.pick : undefined;
+  if (drawn?.temperature_ppm === FULL_TEMPERATURE_PPM) {
     throw new PolicyProtocolError("temperature_ppm 1000000 is the default and must be omitted");
   }
   if (query.candidate_features !== undefined) {
