@@ -396,3 +396,56 @@ def test_the_notebook_pin_is_in_the_history_of_head() -> None:
     assert _git("merge-base", "--is-ancestor", pin[1], "HEAD").returncode == 0, (
         "the pinned commit is not an ancestor of HEAD"
     )
+
+
+def _pinned_calls(
+    notebook: Path, alias: str, module: str
+) -> tuple[str, dict[str, set[str]], dict[str, set[str]]]:
+    """The pin, the notebook's `alias.f(...)` keywords and the pinned module's parameters."""
+    cells = json.loads(notebook.read_text())["cells"]
+    source = "\n".join("".join(c["source"]) for c in cells if c["cell_type"] == "code")
+    pin = re.search(r'COMMIT = "([0-9a-f]{40})"', source)
+    assert pin is not None
+    if (
+        _git("rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+        or _git("cat-file", "-e", f"{pin[1]}^{{commit}}").returncode != 0
+    ):
+        pytest.skip("the pinned commit is not fetched in this checkout")
+    shown = _git("show", f"{pin[1]}:{module}")
+    assert shown.returncode == 0, f"the pinned commit has no {module}"
+    defined = {
+        f.name: {a.arg for a in [*f.args.args, *f.args.kwonlyargs]}
+        for f in ast.walk(ast.parse(shown.stdout))
+        if isinstance(f, ast.FunctionDef)
+    }
+    called: dict[str, set[str]] = {}
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == alias
+        ):
+            called.setdefault(node.func.attr, set()).update(
+                k.arg for k in node.keywords if k.arg is not None
+            )
+    return pin[1], called, defined
+
+
+@pytest.mark.parametrize(
+    ("name", "alias", "module"),
+    [
+        ("learner-benchmark", "lb", "scripts/learner_benchmark.py"),
+        ("inference-benchmark", "ib", "scripts/inference_benchmark.py"),
+    ],
+)
+def test_the_pinned_commit_has_every_function_and_keyword_the_notebook_calls(
+    name: str, alias: str, module: str
+) -> None:
+    pin, called, defined = _pinned_calls(lb.ROOT / "notebooks" / f"{name}.ipynb", alias, module)
+    assert called, f"the notebook calls nothing through {alias}"
+    for function, keywords in called.items():
+        assert function in defined, f"{function} is not defined at the pinned commit {pin}"
+        assert keywords <= defined[function], (
+            f"{function} at {pin} takes none of {sorted(keywords - defined[function])}"
+        )
