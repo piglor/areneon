@@ -46,7 +46,7 @@ export function windowDir(over: { games?: number; seat?: object } = {}): WindowD
   writeGeneration(runDir, 2, { preview: PREVIEW_B, battle: BATTLE_B }, { configHash: hashOfFile(config) });
   const seat = join(dir, "damage-aware.json");
   writeFileSync(seat, JSON.stringify(over.seat ?? { shadow_rate_ppm: 100000, shadow_seed: "1", root: "/r" }));
-  const service = JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--worker-bin", "/w/areneon-wave-worker", "--damage-aware-config", seat]);
+  const service = JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.service", "--worker-bin", "/w/areneon-wave-worker", "--slots", "512", "--damage-aware-config", seat]);
   const host = JSON.stringify([process.execPath, "-e", "0", "areneon_ml.native_play.wave_host", "--damage-aware-config", seat]);
   return { dir, runDir, config, seat, service, host };
 }
