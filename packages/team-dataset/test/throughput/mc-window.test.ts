@@ -166,7 +166,8 @@ describe("checkPreconditions", () => {
     expect(failed({ battle_ledger: lines({ corpora: "none" }) })).toEqual(["battle ledger"]);
     // the full ledger's corpora carry more than the form's identity of them (hashes, tallies): the form's fields must match, the rest is the ledger's
     const rich = [{ ...CORPORA[0], content_hash: "c".repeat(64), items: 3 }];
-    expect(failed({ battle_form: form({}, NINJASK, hashOf({ corpora: rich })), battle_ledger: lines({ corpora: rich }) })).toEqual([]);
+    const richBackend = { ...BACKEND, admission_hash: hashOf({ corpora: rich }) };
+    expect(failed({ battle_form: form({}, NINJASK, hashOf({ corpora: rich })), battle_ledger: lines({ corpora: rich }), run_config: { ...CONFIG, generation: { ...CONFIG.generation, backends: [richBackend] } } })).toEqual([]);
     expect(failed({ battle_form: "not json\n" })).toEqual(["battle ledger"]);
     expect(failed({ battle_form: "[]" })).toEqual(["battle ledger"]);
     // no corpora on either side, no hash, a hash that is not the ledger's, a ledger body that is altered or garbled
