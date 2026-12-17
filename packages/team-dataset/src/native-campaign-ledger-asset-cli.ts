@@ -9,13 +9,14 @@
 //   fetch --form FORM.jsonl --out LEDGER.jsonl [--asset FILE] [--format-id ID]
 //         the full ledger the form names: from the Release asset (downloaded, or the given local file), refused unless its
 //         admission_hash is the form's.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { admissionLines, checkRoutingForm, readAdmissionLines, readRoutingForm, routingForm, routingFormLines } from "@areneon/differential";
 import { assetLocation, type Fetch, fetchLedgerAsset, ledgerAsset, readLedgerAsset, releaseCommand } from "./native-campaign-ledger-asset.ts";
 
-const DEFAULT_FORMAT = "gen9championsvgc2026regmc";
+const DEFAULT_FORMAT = ACTIVE_FORMAT;
 const OPTIONS = {
   ledger: { type: "string" },
   form: { type: "string" },

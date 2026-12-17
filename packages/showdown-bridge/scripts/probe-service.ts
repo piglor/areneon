@@ -3,7 +3,7 @@
 // native probe does not answer. Reads nothing but the pinned engine, the committed mechanics config and the rules snapshot; a query that
 // does not parse ends the process (nothing is guessed). SHOWDOWN_DIR points at a built checkout.
 //
-//   node packages/showdown-bridge/scripts/probe-service.ts [--format gen9championsvgc2026regmc]
+//   node packages/showdown-bridge/scripts/probe-service.ts [--format <format>]
 import { createInterface } from "node:readline";
 import { loadEngine } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";

@@ -35,6 +35,7 @@ use areneon_observe_core::player_view::Seat;
 use areneon_observe_core::public::{POSITIONS, PublicData, PublicReader, VolatileCopy};
 use serde_json::Value;
 
+use crate::active;
 use crate::damage_aware::{Actor, Counts, Decision, Defect, Move, Phase, Revealed, Scoring};
 use crate::native_port::{
     AssumeFail, Assumed, Assumer, Field, Fighter, FoeMon, HpRounding, NativePort, Probe, Session,
@@ -43,10 +44,17 @@ use crate::native_port::{
 use crate::seat_log::SeatChannel;
 
 /// The exported tables of the format (species, items, moves, terrains), relative to the repository root.
-pub const ENGINE_DATA_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/engine-data.json";
+fn engine_data_file() -> Result<String, ObservedError> {
+    active::fixture_file("engine-data.json").map_err(ObservedError::Data)
+}
+
 /// The committed volatile-copy table the public-state wrapper adds to the reader's data.
-pub const VOLATILE_COPY_FILE: &str =
-    "ml/areneon_ml/reducer/data/volatile-copy.gen9championsvgc2026regmc.json";
+fn volatile_copy_file() -> Result<String, ObservedError> {
+    Ok(format!(
+        "ml/areneon_ml/reducer/data/volatile-copy.{}.json",
+        active::format_id().map_err(ObservedError::Data)?
+    ))
+}
 /// The reviewed record of the baseline this port plays: its weights and hit-point rounding.
 pub const BASELINE_FILE: &str = "config/baselines/damage-aware.v3.json";
 
@@ -216,8 +224,8 @@ impl SeatTables {
     /// # Errors
     /// A file is missing or not of the shape the tables have.
     fn load(root: &Path) -> Result<Self, ObservedError> {
-        let engine = read_json(root, ENGINE_DATA_FILE)?;
-        let copy = read_json(root, VOLATILE_COPY_FILE)?;
+        let engine = read_json(root, &engine_data_file()?)?;
+        let copy = read_json(root, &volatile_copy_file()?)?;
         let names = read_json(root, DATA_FILE)?;
         let baseline = read_json(root, BASELINE_FILE)?;
         let assumed = AssumedTables::load(root).map_err(|e| ObservedError::Data(e.to_string()))?;
@@ -1126,7 +1134,7 @@ mod tests {
         body: impl FnOnce(&mut ObservedView<'_, '_>) -> R,
     ) -> R {
         let mut cache = LegalityCache::in_memory(
-            "gen9championsvgc2026regmc",
+            active::format_id().expect("format"),
             "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
             Limits::default(),
         )
@@ -1329,7 +1337,7 @@ mod tests {
         let tables = tables();
         let observation = observation_of_nothing();
         let mut cache = LegalityCache::in_memory(
-            "gen9championsvgc2026regmc",
+            active::format_id().expect("format"),
             "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
             Limits::default(),
         )

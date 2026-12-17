@@ -792,6 +792,26 @@ class Learner:
                 below, total = below + low, total + count
         return valid, below * MICRO // total if total else 0
 
+    def teacher_prefetch_indices(self, previous_battle_steps: int, available: int) -> list[int]:
+        """The first teacher indices the coming update will draw, before its Battle steps exist.
+
+        The update draws K of ``available`` as the first K of a permutation fixed by the learner
+        seed and the update index; K follows the generation's Battle steps, unknown until it has
+        played, so this takes a quarter more than the previous generation's. The permutation is
+        built on a stream of its own: the update's draw and shuffles are untouched. Empty without
+        ``ppo.imitation`` and while the Battle policy is frozen by the value warm-up (no draw).
+        """
+        settings = self.config.ppo.imitation
+        warm = value_warmup_active(self.config, self.generation) or self.value_only
+        if (
+            settings is None
+            or available == 0
+            or (warm and (self.value_only or "battle" in self.warm_roles))
+        ):
+            return []
+        count = settings.steps(previous_battle_steps * 5 // 4, available)
+        return DrawStream(self.config.learner_seed, self.generation).draw(available, count)
+
     def _draw_teacher(
         self, role: str, battle_steps: int, teacher: TeacherSource | None
     ) -> tuple[tuple[Step, ...], DrawStream | None, float | None]:

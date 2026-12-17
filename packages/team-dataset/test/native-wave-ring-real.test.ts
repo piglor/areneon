@@ -22,17 +22,23 @@ const worker = process.env.ARENEON_WAVE_WORKER;
 const available = python !== undefined && modulePath !== undefined && data !== undefined && worker !== undefined && existsSync(worker);
 if (!available && process.env.ARENEON_REQUIRE_NINJASK === "1") throw new Error("ARENEON_REQUIRE_NINJASK=1: ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH, ARENEON_NINJASK_DATA and ARENEON_WAVE_WORKER (a built worker) are needed");
 
+/** The service's `--environment-dir` is the driver's temporary directory. The service is started through a shell that appends each one to a file the test owns, so the test checks exactly the directories it made (a test running beside it makes others). */
+const traceFile = join(tmpdir(), `ring-trace-${randomBytes(6).toString("hex")}`);
+const TRACE = 'for a; do [ "$p" = --environment-dir ] && printf "%s\\n" "$a" >> "$RING_TRACE"; p=$a; done; exec "$@"';
+const traced = (args: string[]): { command: string; args: string[] } => ({ command: "/bin/sh", args: ["-c", TRACE, "sh", python as string, ...args] });
+const madeDirectories = (): string[] => (existsSync(traceFile) ? readFileSync(traceFile, "utf8").split("\n").filter((line) => line !== "") : []);
+
 const GAMES = 6;
 const FORMAT = "gen9championsvgc2026regmc";
 let dir: string;
 let teams: PokemonSet[][];
 let plan: GamePlan[];
 
-const env = { ...process.env, PYTHONPATH: [modulePath, process.env.PYTHONPATH].filter((p): p is string => p !== undefined && p !== "").join(delimiter) };
+const env = { ...process.env, RING_TRACE: traceFile, PYTHONPATH: [modulePath, process.env.PYTHONPATH].filter((p): p is string => p !== undefined && p !== "").join(delimiter) };
 const shared = ["--dex", `${data}/format/${FORMAT}.json`, "--seeded-config", root("fixtures/native-loop/wave-host-tiny.json"), "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4", "--device", "cpu"];
 const inProcess = (): WaveHost => processWaveHost({ command: python as string, args: ["-m", "areneon_ml.native_play.wave_host", ...shared], env, cwd: root(".") });
 const runIds: string[] = [];
-const ring = (workers: number): WaveHost => ringWaveHost({ run_id: () => (runIds[runIds.length] = randomBytes(8).toString("hex")), command: python as string, args: ["-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--root", root("."), ...shared], workers, env, cwd: root(".") });
+const ring = (workers: number): WaveHost => ringWaveHost({ run_id: () => (runIds[runIds.length] = randomBytes(8).toString("hex")), ...traced(["-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--root", root("."), ...shared]), workers, env, cwd: root(".") });
 const requestAt = (path: string): WaveRequest =>
   buildWaveRequest({ engine: loadEngine(), teams, team_hashes: ["a".repeat(64), "b".repeat(64)], plan, ctx: { generation: 1, attempt: 1, ledger_hash: "ledger" }, policy_id: `policy:${"c".repeat(64)}`, threads: 2, sampling: { mode: "argmax", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: path });
 const play = async (host: WaveHost, wave: WaveRequest): Promise<WaveEvent[]> => {
@@ -55,7 +61,10 @@ describe.skipIf(!available)("the inference service with Rust workers against the
     teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${FORMAT}/${file}`), "utf8")) as PokemonSet[]);
     plan = Array.from({ length: GAMES }, (_, game) => ({ game, seed: `sodium,${String(game + 1).padStart(32, "0")}`, teams: { p1: game % 2, p2: (game + 1) % 2 }, opponent: "self", policy_seat: "both", baseline_seed: 0 }));
   }, 120_000);
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(traceFile, { force: true });
+  });
 
   it("plays the same records for one worker and for three, as the in-process host does", async () => {
     const reference = await play(inProcess(), requestAt(join(dir, "in-process", "inference-env.json")));
@@ -75,9 +84,11 @@ describe.skipIf(!available)("the inference service with Rust workers against the
       expect(priors.length).toBeLessThanOrEqual(workers);
       for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
     }
-    // The service's objects and the driver's temporary directory are gone after the attempts.
+    // The service holds its rings as anonymous descriptors, so none ever has a name in /dev/shm; the driver's temporary directory are gone after the attempts.
     expect(runIds).toHaveLength(2);
     expect(readdirSync("/dev/shm").filter((name) => runIds.some((id) => name.startsWith(`areneon-ring-${id}-`)))).toEqual([]);
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("areneon-ring-"))).toEqual([]);
+    const made = madeDirectories();
+    expect(made.length).toBeGreaterThan(0);
+    expect(made.filter((directory) => existsSync(directory))).toEqual([]); // the driver's temporary directories this test made are gone
   }, 600_000);
 });

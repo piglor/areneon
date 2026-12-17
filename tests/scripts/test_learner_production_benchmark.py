@@ -1,0 +1,376 @@
+"""The production-step learner benchmark: tiny sizes on CPU, the real learner, synthetic data."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
+from areneon_ml.model.network import ROLES
+
+from scripts import learner_benchmark as base
+from scripts import learner_production_benchmark as lp
+from tests.ml.learner.support import networks as support_networks
+from tests.ml.model.support import RANDOM
+
+CPU = torch.device("cpu")
+
+
+@pytest.fixture(scope="module")
+def inputs(tmp_path_factory: pytest.TempPathFactory) -> lp.Inputs:
+    return lp.build_inputs("tiny", 1, tmp_path_factory.mktemp("teacher"), teacher_examples=400)
+
+
+def config(found: lp.Inputs) -> Any:
+    """The tiny production config, after the learner's own thread and determinism settings."""
+    cfg = lp.production_config("tiny", 256, 2, "cpu", found.teacher_hash)
+    configure_learner(cfg)
+    return cfg
+
+
+def weights(learner: Learner) -> dict[str, torch.Tensor]:
+    return {
+        f"{role}.{name}": tensor.clone()
+        for role in ROLES
+        for name, tensor in learner.networks[role].state_dict().items()
+    }
+
+
+def assert_same_weights(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> None:
+    assert a.keys() == b.keys()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+# -- the synthetic-only guard -------------------------------------------------------------------
+
+
+def test_private_paths_are_refused_with_a_rule_not_a_value(tmp_path: Path) -> None:
+    lp.refuse_private_path(tmp_path)
+    for path in (lp.ROOT / "private-data" / "x", tmp_path / "private-data" / "secret-name"):
+        with pytest.raises(
+            lp.BenchmarkError, match="never reads or writes under private-data"
+        ) as e:
+            lp.refuse_private_path(path)
+        assert "secret-name" not in str(e.value)
+
+
+def test_only_a_synthetic_teacher_manifest_is_accepted(inputs: lp.Inputs) -> None:
+    _, manifest, files = lp.teacher_stream(1)
+    lp.refuse_unless_synthetic(manifest)
+    assert manifest["data_class"] == "synthetic"
+    assert files
+    for edit in ({"data_class": "private"}, {"learner_ready": False}):
+        with pytest.raises(lp.BenchmarkError, match="must be synthetic"):
+            lp.refuse_unless_synthetic({**manifest, **edit})
+
+
+def test_the_corpus_is_the_committed_fixtures_only(tmp_path: Path) -> None:
+    lp.refuse_unless_corpus(RANDOM)
+    stranger = tmp_path / "b0.json"
+    stranger.write_text("{}")
+    for paths in ([stranger], []):
+        with pytest.raises(lp.BenchmarkError, match="committed fixtures only"):
+            lp.refuse_unless_corpus(paths)
+
+
+def test_the_inputs_and_the_sweep_refuse_a_private_directory(tmp_path: Path) -> None:
+    private = tmp_path / "private-data"
+    private.mkdir()
+    with pytest.raises(lp.BenchmarkError, match="private-data"):
+        lp.build_inputs("tiny", 1, private)
+    with pytest.raises(lp.BenchmarkError, match="private-data"):
+        lp.run_sweep(commit="a" * 40, device_name="cpu", model="tiny", work_dir=private)
+
+
+# -- the inputs ---------------------------------------------------------------------------------
+
+
+def test_the_teacher_is_a_synthetic_stream_of_the_asked_size(inputs: lp.Inputs) -> None:
+    assert inputs.teacher_examples >= 400
+    assert len(inputs.teacher) == inputs.teacher_examples
+    assert set(inputs.per_role) == {"preview", "battle"}
+    battle = inputs.per_role["battle"]
+    # twice what one update draws, by default
+    assert lp.teacher_examples_for(inputs.steps, 250_000) == 2 * (battle // 4)
+    assert lp.teacher_examples_for(inputs.steps, 250_000, 7) == 7
+    assert lp.teacher_examples_for([], 250_000) == 1
+
+
+def test_an_empty_corpus_gives_no_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lp, "episode_lines", lambda *_a: [])
+    with pytest.raises(lp.BenchmarkError, match="no Battle decisions"):
+        lp.teacher_stream(1)
+
+
+def test_the_production_config_is_the_lineage_settings(inputs: lp.Inputs) -> None:
+    found = lp.production_config("public", 256, 2, "cuda", inputs.teacher_hash)
+    assert (found.model.d_model, found.model.n_layers) == (256, 6)
+    ppo = found.ppo
+    assert (ppo.epochs, ppo.minibatch_size, ppo.value_warmup) == (2, 256, 2)
+    assert ppo.anchor is not None
+    assert ppo.target_kl is not None
+    assert ppo.imitation is not None
+    assert ppo.imitation.training_set_hash == inputs.teacher_hash
+    assert found.raw["warm_start"] == lp.WARM_START
+    assert found.raw["learner"]["device"] == "cuda"
+    assert lp.production_config("public", 1024, 1, "cuda", "0" * 64).ppo.minibatch_size == 1024
+    with pytest.raises(lp.BenchmarkError, match="public or tiny"):
+        lp.production_config("huge", 256, 2, "cpu", "0" * 64)
+
+
+def test_the_learner_is_built_as_the_loop_builds_it(inputs: lp.Inputs) -> None:
+    learner = lp.build_learner(config(inputs), inputs.game, CPU, 64, 1 << 20)
+    assert set(learner.anchors) == {"battle"}
+    assert learner.shared_trunk
+    assert (learner.micro_batch, learner.resident_bytes) == (64, 1 << 20)
+    assert learner.generation == lp.PRODUCTION_GENERATION
+
+
+# -- the phase split ----------------------------------------------------------------------------
+
+
+def test_phases_nest_exclusively_and_sum_to_the_time_inside() -> None:
+    ticks = iter([0.0, 1.0, 4.0, 6.0, 7.0, 10.0])
+    timer = lp.PhaseTimer(CPU, lambda: next(ticks))
+    timer.enter("outer")  # 0
+    timer.enter("inner")  # 1: outer ran 1 s
+    timer.leave()  # 4: inner 3 s
+    timer.leave()  # 6: outer 2 s more
+    timer.enter("outer")  # 7
+    timer.leave()  # 10
+    assert dict(timer.totals) == {"outer": 6.0, "inner": 3.0}
+
+
+def test_the_timer_waits_for_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda _d: calls.append("sync"))
+    timer = lp.PhaseTimer(torch.device("cuda"), lambda: 0.0)
+    timer.enter("a")
+    timer.leave()
+    assert calls == ["sync", "sync"]
+
+
+def test_a_wrapped_call_is_timed_even_when_it_raises() -> None:
+    ticks = iter([0.0, 2.0])
+    timer = lp.PhaseTimer(CPU, lambda: next(ticks))
+
+    def boom() -> None:
+        raise ValueError("x")
+
+    with pytest.raises(ValueError, match="x"):
+        timer.wrap("p", boom)()
+    assert timer.totals["p"] == 2.0
+
+
+def test_the_phase_wrappers_are_removed_after_the_block_and_after_an_error() -> None:
+    before = {(o, a): getattr(o, a) for o, a, _ in lp._targets()}
+    timer = lp.PhaseTimer(CPU)
+    with lp.timed_phases(timer):
+        assert all(getattr(o, a) is not before[(o, a)] for o, a, _ in lp._targets())
+    assert all(getattr(o, a) is before[(o, a)] for o, a, _ in lp._targets())
+    with pytest.raises(RuntimeError, match="stop"), lp.timed_phases(timer):
+        raise RuntimeError("stop")
+    assert all(getattr(o, a) is before[(o, a)] for o, a, _ in lp._targets())
+
+
+def test_the_split_covers_the_step_and_sums_to_its_total(inputs: lp.Inputs) -> None:
+    learner = lp.build_learner(config(inputs), inputs.game, CPU, 64, 1 << 30)
+    learner.train(inputs.steps, None, inputs.teacher)  # warm
+    found = lp.profile_step(
+        lambda teacher: learner.train(inputs.steps, None, teacher), inputs.teacher, CPU
+    )
+    seconds = found["phase_seconds"]
+    assert list(seconds) == [*lp.PHASES, "other"]
+    assert all(v >= 0 for v in seconds.values())
+    assert sum(seconds.values()) == pytest.approx(found["total_seconds"])
+    assert sum(found["phase_share"].values()) == pytest.approx(1.0)
+    # every phase of the production step ran, and the named phases are nearly all of it
+    assert all(seconds[name] > 0 for name in lp.PHASES)
+    assert seconds["other"] < 0.25 * found["total_seconds"]
+
+
+def test_a_zero_length_profile_has_zero_shares() -> None:
+    clock = iter([0.0, 0.0])
+    found = lp.profile_step(lambda _t: TrainReport({}), None, CPU, lambda: next(clock))  # type: ignore[arg-type]
+    assert set(found["phase_share"].values()) == {0.0}
+
+
+def test_the_median_split_takes_each_phase_median() -> None:
+    def profile(total: float, other: float) -> dict[str, Any]:
+        seconds = {name: 1.0 for name in lp.PHASES} | {"other": other}
+        return {"total_seconds": total, "phase_seconds": seconds}
+
+    found = lp.median_split([profile(10.0, 3.0), profile(20.0, 1.0), profile(30.0, 2.0)])
+    assert found["profile_runs"] == 3
+    assert found["profile_total_seconds"] == 20.0
+    assert found["phase_seconds"]["other"] == 2.0
+    assert found["phase_share"]["backward"] == pytest.approx(0.05)
+    assert lp.median_split([profile(0.0, 0.0)])["phase_share"]["other"] == 0.0
+
+
+# -- the same step as the normal learner path ---------------------------------------------------
+
+
+def test_the_benchmark_learner_trains_bit_identically_to_a_hand_built_one(
+    inputs: lp.Inputs,
+) -> None:
+    cfg = config(inputs)
+    mine = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+    plain = Learner(
+        cfg,
+        support_networks(cfg),
+        CPU,
+        {"battle": support_networks(cfg)["battle"]},
+        64,
+    )
+    plain.generation = lp.PRODUCTION_GENERATION
+    assert mine.train(inputs.steps, None, inputs.teacher) == plain.train(
+        inputs.steps, None, inputs.teacher
+    )
+    assert_same_weights(weights(mine), weights(plain))
+
+
+def test_the_phase_timers_and_the_resident_store_change_no_bit(inputs: lp.Inputs) -> None:
+    cfg = config(inputs)
+    plain = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+    reference = plain.train(inputs.steps, None, inputs.teacher)
+    resident = lp.build_learner(cfg, inputs.game, CPU, 64, 1 << 30)
+    assert resident.train(inputs.steps, None, inputs.teacher) == reference
+    assert resident._resident_used > 0
+    timed = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+    seen: list[TrainReport] = []
+
+    def train(teacher: Any) -> TrainReport:
+        seen.append(timed.train(inputs.steps, None, teacher))
+        return seen[-1]
+
+    lp.profile_step(train, inputs.teacher, CPU)
+    assert seen[0] == reference
+    assert_same_weights(weights(timed), weights(plain))
+    assert_same_weights(weights(resident), weights(plain))
+
+
+def test_the_teacher_draw_is_in_the_step(inputs: lp.Inputs) -> None:
+    report = lp.build_learner(config(inputs), inputs.game, CPU, 64, None).train(
+        inputs.steps, None, inputs.teacher
+    )
+    battle = report.roles["battle"]
+    assert battle.imitation_steps == inputs.per_role["battle"] // 4
+    assert battle.anchor_kl is not None
+
+
+# -- measuring ----------------------------------------------------------------------------------
+
+
+def run(inputs: lp.Inputs, **overrides: Any) -> dict[str, Any]:
+    arguments: dict[str, Any] = {
+        "inputs": inputs, "model": "tiny", "minibatch": 256, "epochs": 1,
+        "placement_name": "host", "load_processes": 1, "micro_batch": 64, "resident_mb": 64,
+        "device_name": "cpu", "iterations": 1, "warmup": 0, "profile_runs": 1,
+    }  # fmt: skip
+    return lp.measure(**{**arguments, **overrides})
+
+
+def test_a_host_configuration_is_timed_and_split(inputs: lp.Inputs) -> None:
+    entry = run(inputs)
+    assert entry["status"] == "ok"
+    assert entry["precision"] == "fp32"
+    assert entry["resident_budget_bytes"] is None
+    assert entry["resident_bytes_used"] is None
+    assert entry["optimiser_steps_per_iteration"] > 0
+    assert entry["samples_per_second"] > 0
+    assert set(entry["phase_seconds"]) == {*lp.PHASES, "other"}
+    json.dumps(entry)
+
+
+def test_a_resident_configuration_uses_the_store_or_says_it_did_not(
+    inputs: lp.Inputs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = run(inputs, placement_name="resident")
+    assert fits["status"] == "ok"
+    assert fits["resident_bytes_used"] > 0
+    assert fits["resident_budget_bytes"] == 64 << 20
+    monkeypatch.setattr(Learner, "_resident", lambda *_a: None)  # nothing fits the budget
+    over = run(inputs, placement_name="resident", resident_mb=1)
+    assert over["status"] == "resident_over_budget"
+    assert over["resident_bytes_used"] == 0
+
+
+def test_the_fetch_workers_are_set_and_change_no_result(inputs: lp.Inputs) -> None:
+    one = run(inputs)
+    assert inputs.teacher.processes == 1
+    four = run(inputs, load_processes=4)
+    assert inputs.teacher.processes == 4
+    assert four["first_iteration_losses"] == one["first_iteration_losses"]
+
+
+def test_a_configuration_without_profile_runs_has_no_split(inputs: lp.Inputs) -> None:
+    assert "phase_seconds" not in run(inputs, profile_runs=0)
+
+
+def test_a_bad_configuration_is_refused(inputs: lp.Inputs) -> None:
+    with pytest.raises(lp.BenchmarkError, match="placement"):
+        run(inputs, placement_name="gpu")
+    with pytest.raises(lp.BenchmarkError, match="load_processes"):
+        run(inputs, load_processes=0)
+
+
+def test_an_out_of_memory_is_a_result(inputs: lp.Inputs, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_a: object, **_k: object) -> None:
+        raise torch.cuda.OutOfMemoryError("full")
+
+    monkeypatch.setattr(base, "time_iterations", boom)
+    assert run(inputs)["status"] == "out_of_memory"
+
+
+def test_the_environment_records_the_cpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    facts = lp.environment(CPU, "e" * 40)
+    assert facts["commit"] == "e" * 40
+    assert facts["cpu_count"] == os.cpu_count()
+    assert facts["cpu_affinity_count"] >= 1
+    assert facts["torch_threads"] >= 1
+    monkeypatch.delattr(os, "sched_getaffinity")
+    assert lp.environment(CPU, "e" * 40)["cpu_affinity_count"] is None
+
+
+# -- the sweep and the command line -------------------------------------------------------------
+
+
+def test_the_sweep_runs_every_configuration_and_the_budget_skips(tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+    ticks = iter(range(0, 100_000, 100))
+    record = lp.run_sweep(
+        commit="c" * 40, device_name="cpu", model="tiny", load_processes=(1, 2), decisions=1,
+        teacher_examples=300, epochs=1, iterations=1, warmup=0, profile_runs=0,
+        budget_seconds=250.0, work_dir=tmp_path, clock=lambda: float(next(ticks)),
+        progress=seen.append,
+    )  # fmt: skip
+    found = [(r["placement"], r["load_processes"], r["status"]) for r in record["results"]]
+    assert found[:2] == [("host", 1, "ok"), ("host", 2, "ok")] or found[0] == ("host", 1, "ok")
+    assert [f[:2] for f in found] == [("host", 1), ("host", 2), ("resident", 1), ("resident", 2)]
+    assert "skipped_time_budget" in {f[2] for f in found}
+    assert len(seen) == 4
+    assert record["environment"]["commit"] == "c" * 40
+    assert record["settings"]["micro_batch"] == 64
+    assert record["settings"]["shared_trunk"] is True
+    assert "synthetic" in record["data"]
+    assert record["teacher_battle_examples"] >= 300
+    assert not list(tmp_path.iterdir())  # the temporary stream is gone
+    json.dumps(record)
+
+
+def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:
+    out = tmp_path / "r.json"
+    code = lp.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
+         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "1"]
+    )  # fmt: skip
+    assert code == 0
+    results = json.loads(out.read_text())["results"]
+    assert [r["status"] for r in results] == ["ok"]
+    assert "phase_seconds" in results[0]

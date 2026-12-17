@@ -1,7 +1,9 @@
-"""Reader and writer of the ``ring/1`` shared-memory object (ADR-034 §2, #1682).
+"""Reader and writer of the ``ring/1`` shared-memory object.
 
-``ServiceRing`` is the inference service's side: it creates the object (mode 0600) and the eventfd
-pair, finds published half-waves, reads their rows as ``EncodedQuery`` through the existing
+``ServiceRing`` is the inference service's side: it creates the object as an anonymous memfd (no
+name in ``/dev/shm``, so a killed process leaves nothing behind; the descriptor is sealed against
+resizing and handed to the worker by inheritance) and the eventfd pair, finds published
+half-waves, reads their rows as ``EncodedQuery`` through the existing
 ``ArenaQuerySource`` and answers with probabilities. ``WorkerRing`` is the worker's side, used here
 as the fake peer of the tests (the real worker is Rust and codes against the same spec,
 ``docs/architecture/native-inference-ring.md``).
@@ -18,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import fcntl
 import mmap
 import os
 import platform
@@ -37,7 +40,17 @@ from areneon_ml.native_play.host import RowInfo
 from areneon_ml.native_play.ring_layout import RingFormatError, RingParams, Section
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
-SHM_DIR = "/dev/shm"  # POSIX shm_open is a file here; mode 0600
+# memfd_create(2) and the seal commands, by their Linux numbers: the Python builds this runs on
+# (python-build-standalone) lack ``os.memfd_create`` and the ``fcntl`` seal constants.
+SYS_MEMFD_CREATE = 319  # x86-64 (this module refuses every other machine)
+MFD_CLOEXEC = 0x1
+MFD_ALLOW_SEALING = 0x2
+F_ADD_SEALS = 1033
+F_GET_SEALS = 1034
+F_SEAL_SEAL = 0x1
+F_SEAL_SHRINK = 0x2
+F_SEAL_GROW = 0x4
+SEALS = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL  # no resize, no more seals
 RUN_ID = re.compile(r"^[0-9a-f]{1,32}$")
 FLAG_PREVIEW = 1
 _NP: dict[str, tuple[Any, torch.dtype]] = {
@@ -92,6 +105,22 @@ def pidfd_open(pid: int) -> int:
     raise RingPlatformError("the kernel refused a pidfd for the service process")
 
 
+def memfd_create(label: str, flags: int = MFD_CLOEXEC | MFD_ALLOW_SEALING) -> int:
+    """An anonymous in-memory file (``memfd_create(2)``): the descriptor.
+
+    It has no name in any directory: it lives while a process holds the descriptor or a mapping
+    of it, so a killed process leaves nothing behind. ``label`` shows in ``/proc/<pid>/fd``.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.argtypes = [ctypes.c_long, ctypes.c_char_p, ctypes.c_uint]
+    libc.syscall.restype = ctypes.c_long
+    fd = int(libc.syscall(SYS_MEMFD_CREATE, label.encode(), flags))
+    if fd < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return fd
+
+
 def _require_tso(machine: str) -> None:
     """The ring's release/acquire pairs are plain stores in the order written: x86-64 only."""
     if machine not in ("x86_64", "AMD64"):
@@ -107,14 +136,15 @@ NAME = re.compile(r"^areneon-ring-[0-9a-f]{1,32}-[0-9]{1,9}$")
 
 
 def check_name(name: str) -> str:
-    """The object name, if it is exactly what ``ring_name`` makes (no ``/``, no ``..``)."""
+    """The object's label, if it is exactly what ``ring_name`` makes (no ``/``, no ``..``)."""
     if not NAME.match(name):
         raise RingProtocolError("a ring name must be areneon-ring-<hex run id>-<worker index>")
     return name
 
 
 def ring_name(run_id: str, index: int) -> str:
-    """``areneon-ring-<run id>-<worker index>``; the run id is lowercase hex, at most 32 chars."""
+    """``areneon-ring-<run id>-<worker index>``, the label of a ring's memfd (it shows in
+    ``/proc/<pid>/fd``); the run id is lowercase hex, at most 32 chars."""
     if not RUN_ID.match(run_id) or index < 0:
         raise RingProtocolError("a ring name needs a lowercase hex run id and a worker index")
     return f"areneon-ring-{run_id}-{index}"
@@ -128,6 +158,7 @@ class _Ring:
         self.req_fd = req_fd
         self.done_fd = done_fd
         self.pidfd: int | None = None
+        self.owned_fds: tuple[int, ...] = ()  # descriptors beside the eventfds this end closes
         self.closed = False
         holder = ctypes.c_char.from_buffer(mm)
         self.base = ctypes.addressof(holder)
@@ -260,7 +291,7 @@ class _Ring:
         self.mm.close()
         if self.pidfd is not None:
             os.close(self.pidfd)
-        for fd in {self.req_fd, self.done_fd}:
+        for fd in {self.req_fd, self.done_fd, *self.owned_fds}:
             with contextlib.suppress(OSError):
                 os.close(fd)
 
@@ -269,10 +300,10 @@ class ServiceRing(_Ring):
     """The service's end of one worker's ring."""
 
     def __init__(self, name: str, params: RingParams, timeout: float = DEFAULT_TIMEOUT_SECONDS):
-        path = os.path.join(SHM_DIR, check_name(name))
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-        self.path = path
+        label = check_name(name)
+        fd = memfd_create(label)
         self.timeout = timeout
+        self.fd = fd
         fds: list[int] = []
         mm: mmap.mmap | None = None
         try:
@@ -281,27 +312,23 @@ class ServiceRing(_Ring):
             os.ftruncate(fd, len(image))
             mm = mmap.mmap(fd, len(image))
             mm[:] = bytes(image)
+            fcntl.fcntl(fd, F_ADD_SEALS, SEALS)
         except BaseException:
             if mm is not None:
                 mm.close()
-            for each in fds:
+            for each in (*fds, fd):
                 os.close(each)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(path)
             raise
-        finally:
-            os.close(fd)
         super().__init__(mm, params, fds[0], fds[1])
+        self.owned_fds = (fd,)
 
     def set_ready(self) -> None:
         self._set("<I", self.params.control_offset() + rl.G_SERVICE_STATE, rl.SERVICE_READY)
 
     def stop(self) -> None:
-        """Mark the service stopped, wake the worker and unlink the object."""
+        """Mark the service stopped and wake the worker."""
         self._set("<I", self.params.control_offset() + rl.G_SERVICE_STATE, rl.SERVICE_STOPPED)
         self._signal(self.done_fd)
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(self.path)
 
     def wait_request(self, timeout: float | None = None) -> bool:
         """Block until the worker's wake; ``False`` on a timeout. The caller then calls ``poll``."""
@@ -390,12 +417,27 @@ class ServiceRing(_Ring):
         self._signal(self.done_fd)
 
 
+def require_sealed(fd: int) -> None:
+    """Fail closed unless ``fd`` is a memfd sealed against shrinking, growing and more seals."""
+    try:
+        target = os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        raise RingProtocolError("the ring descriptor is not an open descriptor") from None
+    if not target.startswith("/memfd:"):
+        raise RingProtocolError("the ring descriptor is not a memfd")
+    seals = int(fcntl.fcntl(fd, F_GET_SEALS))
+    if seals & SEALS != SEALS:
+        raise RingProtocolError("the ring descriptor is not sealed against resizing")
+
+
 class WorkerRing(_Ring):
-    """The worker's end (the tests' fake peer): opens the service's object, asks for answers."""
+    """The worker's end (the tests' fake peer): maps the service's memfd, asks for answers.
+
+    ``fd`` stays the caller's: it is mapped and not closed here."""
 
     def __init__(  # noqa: PLR0913
         self,
-        name: str,
+        fd: int,
         expect: RingParams,
         req_fd: int,
         done_fd: int,
@@ -403,16 +445,14 @@ class WorkerRing(_Ring):
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         service_pid: int | None = None,
     ) -> None:
-        path = os.path.join(SHM_DIR, check_name(name))
         pidfd: int | None = None
         if service_pid is not None:
             pidfd = pidfd_open(service_pid)
         try:
-            fd = os.open(path, os.O_RDWR)
-            try:
-                mm = mmap.mmap(fd, 0)
-            finally:
-                os.close(fd)
+            require_sealed(fd)
+            if os.fstat(fd).st_size < rl.HEADER_SIZE:
+                raise RingProtocolError("the ring object is too small to be a ring")
+            mm = mmap.mmap(fd, 0)
             try:
                 params = rl.parse_ring(mm[:], expect)
             except RingFormatError:

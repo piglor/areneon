@@ -28,9 +28,10 @@ from typing import Any
 from areneon_ml.model.encoder import Encoder, EncoderConfig
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.reducer import ReducerError
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE_DATA = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc" / "engine-data.json"
+ENGINE_DATA = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT / "engine-data.json"
 # The training config's encoder section (max_moves 8: a Pokemon may show more than four moves).
 DEFAULT_ENCODER = {
     "volatile_buckets": 64, "condition_buckets": 64, "max_moves": 8, "max_team": 6,

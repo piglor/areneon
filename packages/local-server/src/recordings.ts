@@ -1,7 +1,8 @@
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import type { DropPlan } from "./harness.ts";
 
 /** The format of the fixtures under fixtures/a2/. */
-export const FIXTURE_FORMAT = "gen9championsvgc2026regmc";
+export const FIXTURE_FORMAT = ACTIVE_FORMAT;
 
 export interface Recording {
   /** The fixture's file name under fixtures/a2/<format>/. */

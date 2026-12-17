@@ -1,6 +1,6 @@
 // Verify a generated team dataset directory and print its dataset hash, the
 // value a run config's `team_dataset.dataset_hash` must hold:
-//   node packages/team-dataset/scripts/dataset-hash.ts --dir OUT_DIR --format gen9championsvgc2026regmc [--rebind-dir DIR]
+//   node packages/team-dataset/scripts/dataset-hash.ts --dir OUT_DIR --format <format> [--rebind-dir DIR]
 // --rebind-dir looks for the dataset rebind records in DIR instead of config/identity (the dataset-rebind workflow's end to end
 // step reads the real dataset at the new pin through the run's own record, approved in a temporary directory).
 import { parseArgs } from "node:util";
