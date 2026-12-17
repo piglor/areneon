@@ -416,7 +416,8 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     expect(share(reviewed)[0] * share(source)[1]).toBe(share(source)[0] * share(reviewed)[1]);
     expect(reviewed.generation.baseline_games.map((b) => b.games)).toEqual(source.generation.baseline_games.map((b) => (b.games * reviewed.generation.games) / source.generation.games));
     const f = files();
-    writeFileSync(f.config, JSON.stringify(reviewed));
+    // the reviewed config names no backend entry (the window's run adds the one of its ledger)
+    writeFileSync(f.config, JSON.stringify({ ...reviewed, generation: { ...reviewed.generation, backends: [BACKEND] } }));
     const v = v4Window(f);
     const fake = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), fake);

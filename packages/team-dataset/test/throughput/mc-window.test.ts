@@ -222,7 +222,11 @@ describe("checkPreconditions", () => {
     }
     expect(detail(withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]))).toMatch(/admission_hash is not the full ledger's/);
     expect(detail(withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]))).not.toContain("0".repeat(64));
-    expect(failed({ ...withBackends([BACKEND]), battle_ledger: null })).toEqual(["battle ledger", "run config"]);
+    // a ledger the "battle ledger" check refuses is that one fault: the config is not failed a second time for it
+    expect(failed({ ...withBackends([BACKEND]), battle_ledger: null })).toEqual(["battle ledger"]);
+    expect(failed({ ...withBackends([BACKEND]), battle_ledger: lines({ tier: "provisional" }) })).toEqual(["battle ledger"]);
+    // a ledger that passes, held to an entry that is not its own, fails the config alone
+    expect(failed({ ...withBackends([{ ...BACKEND, admission_hash: "0".repeat(64) }]), battle_ledger: LEDGER_TEXT })).toEqual(["run config"]);
   });
   it("requires the shell's audit mode to be the plan's: sampled plan, sampled shell passes; full, another stride, unset or off refuse", () => {
     expect(checkPreconditions(PLAN, facts()).find((c) => c.name === "audit mode")).toMatchObject({ ok: true, detail: expect.stringContaining("sampled:13") });
