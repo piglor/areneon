@@ -380,8 +380,11 @@ def _observation_sound(found: object) -> bool:
 
 def _candidates_sound(whole: dict[str, Any]) -> bool:
     """True when ``candidates`` is an optional array of ``Candidate`` and nothing else."""
-    entry = whole.get("properties", {}).get("candidates")
-    if not isinstance(entry, dict) or "candidates" in whole.get("required", []):
+    properties, required = whole.get("properties", {}), whole.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        return False
+    entry = properties.get("candidates")
+    if not isinstance(entry, dict) or "candidates" in required:
         return False
     if not set(entry) <= {"description", "type", "minItems", "maxItems", "items"}:
         return False
