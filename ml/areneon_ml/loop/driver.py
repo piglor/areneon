@@ -38,12 +38,12 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.learner.data import LearnerDataError, trajectories
-from areneon_ml.learner.imitation import TeacherSet, open_teacher
+from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, teacher_prefetch
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
@@ -270,6 +270,9 @@ class Loop:
         self._learner: Learner | None = None
         self._frozen: Frozen | None = None
         self._teacher: TeacherSet | None = None
+        #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
+        #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
+        self.prefetch_teacher = True
         #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
         #: attempt machine and its events staged, committed and appended by this driver.
         self.native: NativeRun | None = None
@@ -481,6 +484,35 @@ class Loop:
     def _generation(self, previous: Frozen, result: RunResult) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
+        teacher = self._teacher_set() if self.prefetch_teacher else None
+        pending = None
+        if teacher is not None:
+            # Before the play starts any thread or child: the workers fork from a quiet process.
+            teacher.processes = load_workers(
+                self.load_processes, self.load_auto, self.load_memory_mb
+            )
+            pending = teacher_prefetch.start(
+                teacher,
+                [
+                    (
+                        learner,
+                        teacher_prefetch.previous_battle_steps(
+                            layout.generation_dir(self.run_dir, previous.generation)
+                            / "train-report.json"
+                        ),
+                    )
+                ],
+            )
+        try:
+            return self._play_and_train(previous, result, pending)
+        finally:
+            teacher_prefetch.finish(teacher, pending)
+
+    def _play_and_train(  # noqa: PLR0915
+        self, previous: Frozen, result: RunResult, pending: PendingFetch | None
+    ) -> Frozen:
+        learner = self._learner
+        assert learner is not None  # set by _initial or _resume
         generation = previous.generation + 1
         work = layout.partial_dir(self.run_dir, generation)
         work.mkdir(parents=True)
@@ -526,6 +558,8 @@ class Loop:
                 )
                 labels, label_sets = self._load_labels(generation, work, summary, pair)
                 teacher, label_sets = self._load_teacher(label_sets)
+                if pending is not None:
+                    pending.join()
             if self.profile:
                 timing.profile = profile_record(
                     dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
@@ -660,9 +694,20 @@ class Loop:
         Battle examples (byte offsets) is kept for the process: each update encodes just the
         examples it draws. A resumed run indexes again.
         """
+        teacher = self._teacher_set()
+        if teacher is None:
+            return None, label_sets
+        settings = self.config.ppo.imitation
+        assert settings is not None  # a set is opened only under the block
+        # The draw is encoded in the train phase: by as many workers as the load (operational).
+        teacher.processes = load_workers(self.load_processes, self.load_auto, self.load_memory_mb)
+        return teacher, tuple(sorted({*label_sets, settings.training_set_hash}))
+
+    def _teacher_set(self) -> TeacherSet | None:
+        """The teacher's index, opened on first use (``None`` without ``ppo.imitation``)."""
         settings = self.config.ppo.imitation
         if settings is None:
-            return None, label_sets
+            return None
         if self._teacher is None:
             stream, manifest_path = teacher_paths(self.run_dir, settings.training_set_hash)
             if not stream.is_file() or not manifest_path.is_file():
@@ -676,11 +721,7 @@ class Loop:
                 settings.training_set_hash,
                 self._encoders,
             )
-        # The draw is encoded in the train phase: by as many workers as the load (operational).
-        self._teacher.processes = load_workers(
-            self.load_processes, self.load_auto, self.load_memory_mb
-        )
-        return self._teacher, tuple(sorted({*label_sets, settings.training_set_hash}))
+        return self._teacher
 
     def _load_labels(
         self, generation: int, work: Path, summary: dict[str, Any], pair: str
