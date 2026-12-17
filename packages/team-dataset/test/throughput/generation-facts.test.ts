@@ -74,7 +74,7 @@ describe("generationChecks", () => {
     Object.fromEntries(generationChecks(plan, facts(w, env, over)).filter((c) => !c.ok).map((c) => [c.name, c.detail]));
   it("names the missing facts when none were collected", () => {
     const failed = generationChecks(plan, undefined).filter((c) => !c.ok).map((c) => c.name);
-    expect(failed).toEqual(["checkpoints", "seat shadow", "service command", "service slots"]);
+    expect(failed).toEqual(["checkpoints", "seat shadow", "service slots", "service command"]);
     const w = windowDir();
     expect(failing(w, {})["seat shadow"]).toMatch(/inference service command is not set/);
     expect(generationChecks({ ...plan, native_workers: 0 }, undefined)[1]?.detail).toMatch(/wave host command is not set/);
