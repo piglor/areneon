@@ -61,7 +61,7 @@ const worker = (): RescoreWorker => ({
   ask: (_battle, query) => Promise.resolve(answer(query)) as never,
   // One forward answers both, as the play did: the prior and the action the sampling draw takes.
   evaluate: (_battle, query) => {
-    const pick = (query.sampling as { pick: Record<string, unknown> }).pick;
+    const pick = (query.sampling as unknown as { pick: Record<string, unknown> }).pick;
     const found = answer({ ...query, sampling: { kind: "sample", ...pick } } as never) as unknown as { choice: string };
     return Promise.resolve({ identity: query.identity, prior_ppm: priorOf(query), value_ppm: 0, choice: found.choice }) as never;
   },
