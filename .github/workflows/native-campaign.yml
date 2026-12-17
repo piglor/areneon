@@ -8,6 +8,8 @@ name: Native campaign
 #           with S a multiple of 4 holds one mix alone: K mod 4 = 3 is the pair's and is NOT run here (the pair's weights never leave
 #           the owner's machine; `--pair-identity` carries the identity, which is hashes only, and the corpus's source, into the
 #           scripted shards). The pair's shards are run locally and the ledger is built from all of them.
+#           With an empty `pair_identity` the run is scripted: the corpus has the 3 scripted mixes (battle i takes the mix i mod 3),
+#           every shard K/S runs here, S need not be a multiple of 4, and no pair is named (a smoke or a scripted-only run).
 #   probe   the native-probe campaign: shards of the fresh corpus (`differential-native-admission.ts fresh`) on train-v1, then the
 #           ledger (`ledger`) from them, here.
 #   kernel  the damage kernel's campaign (`differential-kernel-admission.ts fresh`, then `ledger`), no native code.
@@ -31,7 +33,7 @@ on:
         type: choice
         options: [battle, probe, kernel]
       shards:
-        description: The shard count S (battle - a multiple of 4, the real run is 24; probe and kernel - the real run is 8)
+        description: The shard count S (battle - a multiple of 4 with a pair, any count without one, the real run is 24; probe and kernel - the real run is 8)
         required: true
         type: string
       groups:
@@ -54,7 +56,7 @@ on:
         default: ""
         type: string
       pair_identity:
-        description: Battle - the pair's identity JSON (what areneon_ml.loop.pair_identity prints; hashes only)
+        description: Battle - the pair's identity JSON (what areneon_ml.loop.pair_identity prints; hashes only); empty runs every shard with the 3 scripted mixes
         required: false
         default: ""
         type: string
@@ -62,10 +64,13 @@ on:
 permissions:
   contents: read
 
+# ---- Pinned inputs: the verified dataset (a Release asset, checked against this SHA-256 before it is read) and the format. ----
+# Edit here only, with the dataset's own release: no dispatch input can change them.
 env:
   DATASET_TAG: dataset-train-v1-40016f7f1036
   DATASET_TARBALL_SHA256: f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2
   FORMAT_ID: gen9championsvgc2026regmc
+# ---- End of the pinned inputs. ----
 
 jobs:
   plan:
@@ -99,12 +104,16 @@ jobs:
           ids=()
           case "$CAMPAIGN" in
             battle)
-              (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
-              [[ -n "$PAIR" ]] || { echo "battle needs the pair's identity (pair_identity)" >&2; exit 1; }
-              # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is an absolute, home, parent-relative, drive or backslash path.
-              echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$"))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
-              # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
-              for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done ;;
+              if [[ -z "$PAIR" ]]; then
+                # Scripted mode: the corpus has the 3 scripted mixes (battle i takes the mix i mod 3), so every shard runs here.
+                for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done
+              else
+                (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
+                # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is an absolute, home, parent-relative, drive or backslash path.
+                echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$"))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
+                # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
+                for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done
+              fi ;;
             probe | kernel)
               for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done ;;
             *) echo "unknown campaign" >&2; exit 1 ;;
@@ -311,7 +320,11 @@ jobs:
           fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
-          if [[ "$CAMPAIGN" == battle ]]; then printf '%s\n' "$PAIR" > "$RUNNER_TEMP/pair-identity.json"; fi
+          pair_args=()
+          if [[ "$CAMPAIGN" == battle && -n "$PAIR" ]]; then
+            printf '%s\n' "$PAIR" > "$RUNNER_TEMP/pair-identity.json"
+            pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json")
+          fi
           free -g | head -2
           run_one() {
             local k=$1
@@ -319,7 +332,7 @@ jobs:
               battle)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/native-campaign.ts shard --fork-commit "$fork" --shard "$k/$S" --battles "$COUNT" \
-                  --pool "dataset:$DATASET_DIR" --pair-identity "$RUNNER_TEMP/pair-identity.json" \
+                  --pool "dataset:$DATASET_DIR" "${pair_args[@]}" \
                   --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
                   --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
               probe)
