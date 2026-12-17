@@ -16,9 +16,8 @@ from typing import Any
 
 from areneon_contracts.backend_admission import (
     AdmissionError,
-    admission_hash,
     check_routing,
-    read_backend_admission_lines,
+    read_backend_admission_lines_hashed,
 )
 
 from areneon_ml.loop.driver import LoopError
@@ -61,12 +60,12 @@ def load_backend_ledger(
     if entry is None or routing is None:
         raise LoopError("the run config declares no native battle backend")
     try:
-        ledger = read_backend_admission_lines(
+        ledger, ledger_hash = read_backend_admission_lines_hashed(
             path.read_text(encoding="utf-8") if text is None else text, showdown_commit
         )
     except AdmissionError as exc:
         raise LoopError(f"backend ledger: {exc}") from exc
-    if admission_hash(ledger) != entry["admission_hash"]:
+    if ledger_hash != entry["admission_hash"]:
         raise LoopError("backend ledger: it is not the one the run's admission_hash names")
     backend = ledger["backend"]
     if (backend["backend_format"], backend["backend_commit"]) != (

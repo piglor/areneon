@@ -155,10 +155,13 @@ def test_an_empty_ledger_admits_nothing() -> None:
 
 # ---------------------------------------------------------------- the committed lines form (#1457)
 
+from areneon_contracts import backend_admission as module  # noqa: E402
 from areneon_contracts.backend_admission import (  # noqa: E402
     backend_admission_lines,
     read_backend_admission_lines,
+    read_backend_admission_lines_hashed,
 )
+from areneon_contracts.contracts import CanonicalError, jcs  # noqa: E402
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in (SAMPLES / DIR / "valid").iterdir()))
@@ -192,6 +195,60 @@ def test_lines_refusals() -> None:
         read([*lines[:-1], " " + lines[-1]])
     with pytest.raises(AdmissionError, match="newline"):
         read_backend_admission_lines(backend_admission_lines(ledger).rstrip("\n"), PIN)
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in (SAMPLES / DIR / "valid").iterdir()))
+def test_the_hashed_reader_gives_the_hash_of_the_full_jcs(name: str) -> None:
+    ledger = read_backend_admission(load(f"{DIR}/valid/{name}"), PIN)
+    got, digest = read_backend_admission_lines_hashed(backend_admission_lines(ledger), PIN)
+    assert got == ledger
+    assert digest == admission_hash(ledger)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"entity": {"id": "a", "n": 3, "ok": True, "none": None, "list": [1, -2, 0]}},
+        {"entity": {"b": 1, "a": 2, "B": 3, "_": 4}},
+        {"entity": {"s": 'quote " back \\ tab \t nl \n bell \x07 del \x7f \x1f'}},
+        {"entity": {"big": 9007199254740991}},
+        {"entity": {"unicode": "caf\u00e9 \u2028 \ufffd"}},
+        {"entity": {"\U00010000": 1, "\uffff": 2}},
+        {"entity": {"f": 1.5}},
+        {"entity": {"f": 1.0}},
+        {"entity": {"f": 1e21}},
+        {"entity": {"f": float("nan")}},
+        {"entity": {"i": 12345678901234567}},
+        {"entity": {"s": "\ud800"}},
+    ],
+)
+def test_the_simple_line_check_agrees_with_jcs_on_every_line_it_accepts(value: Any) -> None:
+    try:
+        canonical = jcs(value).decode("utf-8")
+    except CanonicalError:
+        return  # JCS refuses the value; no line holds it
+    parsed, plain = module._parse_line(canonical)
+    assert parsed == value
+    if plain:
+        assert module._simple_json(parsed) == canonical
+    # a line that is not the canonical one is not accepted by either check
+    spaced = canonical.replace(":", ": ", 1)
+    parsed, plain = module._parse_line(spaced)
+    if plain:
+        assert module._simple_json(parsed) != spaced
+
+
+def test_the_simple_check_is_used_only_for_ascii_lines_without_floats_or_long_numbers() -> None:
+    assert module._parse_line('{"a":1}')[1] is True
+    for line in ('{"a":1.5}', '{"a":1e2}', '{"a":NaN}', '{"a":"\u00e9"}', '{"a":1234567890123456}'):
+        assert module._parse_line(line)[1] is False, line
+    assert module._parse_line('{"\u00e9":1}')[1] is False
+
+
+def test_the_kernel_ledger_has_its_pinned_hash_through_the_hashed_reader() -> None:
+    text = KERNEL_LEDGER.read_text(encoding="utf-8")
+    ledger, digest = read_backend_admission_lines_hashed(text, PIN)
+    assert digest == KERNEL_ADMISSION_HASH == admission_hash(ledger)
 
 
 # The kernel version's committed ledger (ADR-030 step 3): its lines form, read by the

@@ -373,20 +373,55 @@ def backend_admission_lines(ledger: dict[str, Any]) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def read_backend_admission_lines(text: str, showdown_commit: str) -> dict[str, Any]:
-    """Read the lines form back (the same rules as the TS reader), then the ledger's reader."""
+class _NotSimple(Exception):
+    """A value the fast canonical check does not cover (a float or a constant)."""
+
+
+def _no_number(_: str) -> float:
+    raise _NotSimple
+
+
+#: Sixteen digits in a row: an integer that may lie beyond +-(2^53-1), which JCS refuses.
+_LONG_NUMBER = re.compile(r"[0-9]{16}")
+
+
+def _parse_line(line: str) -> tuple[Any, bool]:
+    """The value of a line and whether its canonical form is the one ``json.dumps`` writes.
+
+    It is, for a line of ASCII only with no float, no constant and no integer of sixteen digits:
+    the keys then sort alike (code point and UTF-16 order agree below U+0080), strings escape
+    alike (the short forms of RFC 8785 and ``\\u00xx`` in lower case), and integers print alike.
+    Anything else takes the full ``jcs`` check.
+    """
+    if line.isascii() and _LONG_NUMBER.search(line) is None:
+        try:
+            return json.loads(line, parse_float=_no_number, parse_constant=_no_number), True
+        except _NotSimple:
+            pass
+    return json.loads(line), False
+
+
+def _simple_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _read_lines(text: str, showdown_commit: str) -> tuple[dict[str, Any], bool]:
+    """The ledger of the lines form, and whether every line was of the simple kind."""
     if not text.endswith("\n"):
         raise AdmissionError("the admission lines end with a newline")
     parsed: list[dict[str, Any]] = []
+    simple = True
     for line in text[:-1].split("\n"):
         try:
-            value = json.loads(line)
+            value, plain = _parse_line(line)
         except ValueError as exc:
             raise AdmissionError("an admission line is not JSON") from exc
         if not isinstance(value, dict) or len(value) != 1:
             raise AdmissionError("an admission line holds one kind of value")
-        if jcs(value).decode("utf-8") != line:
+        canonical = _simple_json(value) if plain else jcs(value).decode("utf-8")
+        if canonical != line:
             raise AdmissionError("an admission line is not canonical (RFC 8785)")
+        simple = simple and plain
         parsed.append(value)
     if not parsed or "header" not in parsed[0]:
         raise AdmissionError("the admission lines start with the header")
@@ -406,4 +441,25 @@ def read_backend_admission_lines(text: str, showdown_commit: str) -> dict[str, A
             )
         section = at
         ledger[_FIELD[kind]].append(value[kind])
-    return read_backend_admission(ledger, showdown_commit)
+    return read_backend_admission(ledger, showdown_commit), simple
+
+
+def read_backend_admission_lines(text: str, showdown_commit: str) -> dict[str, Any]:
+    """Read the lines form back (the same rules as the TS reader), then the ledger's reader."""
+    return _read_lines(text, showdown_commit)[0]
+
+
+def read_backend_admission_lines_hashed(
+    text: str, showdown_commit: str
+) -> tuple[dict[str, Any], str]:
+    """The ledger of the lines form and its ``admission_hash``, the same as
+    ``admission_hash(read_backend_admission_lines(...))``.
+
+    When every line passed the simple check, the ledger's canonical bytes are those of
+    ``json.dumps`` too (the same argument as for a line, over its parts), so the hash does not
+    re-run the JCS of the whole ledger.
+    """
+    ledger, simple = _read_lines(text, showdown_commit)
+    if simple:
+        return ledger, sha256_hex(_simple_json(ledger).encode("utf-8"))
+    return ledger, admission_hash(ledger)
