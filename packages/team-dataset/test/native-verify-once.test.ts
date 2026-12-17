@@ -62,7 +62,7 @@ const worker = (): RescoreWorker => ({
   evaluate: (_battle, query) => Promise.resolve({ prior_ppm: priorOf(query), value_ppm: 0 }) as never,
 });
 const standIn = (): NativeBackend => {
-  const real = showdownBattleBackend(engine) as unknown as ReturnType<Parameters<typeof nativeHost>[0]["natural"]>;
+  const real = showdownBattleBackend(engine) as unknown as ReturnType<NonNullable<Parameters<typeof nativeHost>[0]["natural"]>>;
   return nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
 };
 
