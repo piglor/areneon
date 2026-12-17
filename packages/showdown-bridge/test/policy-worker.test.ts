@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PolicyWorkerError, UnsupportedCandidateError } from "../src/evaluation-harness.ts";
-import { type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, type ValueQueryInput } from "../src/policy-protocol.ts";
+import { type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, readPolicyQuery, type ValueQueryInput } from "../src/policy-protocol.ts";
 import { PolicyHandshakeError, PolicyReplyError, PolicyWorkerClient, type PolicyWorkerOptions } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
@@ -213,6 +213,10 @@ describe("evaluate queries (ADR-026 section 5)", () => {
   it("an evaluation with a choice nobody asked for is a PolicyReplyError", async () => {
     const worker = await started("eval-choice-unasked");
     await expect(worker.evaluate("g1", EVALUATE)).rejects.toThrow(/asked no pick/);
+  });
+
+  it("readPolicyQuery refuses an explicit default temperature in a pick", () => {
+    expect(() => readPolicyQuery({ ...INPUT, query_id: 1, sampling: { kind: "evaluate", pick: { u: 1, temperature_ppm: 1_000_000 } } })).toThrow(/must be omitted/);
   });
 
   it("keeps the two entry points apart", async () => {
