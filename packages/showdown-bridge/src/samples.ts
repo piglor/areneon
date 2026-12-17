@@ -107,6 +107,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
   });
   const league = { kind: "league", run_id: "league-run-1", seed: record.seed, opponent_policy_id: "first-legal@golden" } as const;
@@ -120,6 +121,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
     collection: league,
   });
@@ -127,12 +129,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     team,
     opponent_team: team,
     known_synthetic: known,
+    engine,
     behaviour_policy_id: "first-legal@golden",
     collection: evaluation,
   });
   // Hash-only: all of a sealed run that may leave the isolated store (ADR-009 §4).
   const sealedManifest = await evaluationRunManifest({ run_id: "eval-run-1", sealed: true, episodes: [sealedEpisode] });
-  const training = await loadTrainingSet({ episodes: [leagueEpisode], evaluation_manifests: [sealedManifest], known_synthetic: known, behaviour_policy_id: "first-legal@golden" });
+  const training = await loadTrainingSet({ engine, episodes: [leagueEpisode], evaluation_manifests: [sealedManifest], known_synthetic: known, behaviour_policy_id: "first-legal@golden" });
   const exampleOf = (kind: "preview" | "battle") => training.examples.find((e) => e.observation.kind === kind) as (typeof training.examples)[number];
   // The stored shape before candidates and outcome: still valid (ADR-010 section 5).
   const legacyExample = mutated(exampleOf("battle"), (e) => {

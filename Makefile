@@ -1,9 +1,9 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-lint rust-cover rust-tail rust-deny
+.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown sample-engine ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-lint rust-cover rust-tail rust-deny
 
 # One-time setup for a clean clone.
-setup: showdown
+setup: showdown sample-engine
 	uv sync
 	pnpm install
 	uv run pre-commit install
@@ -13,6 +13,19 @@ setup: showdown
 showdown:
 	git submodule update --init vendor/pokemon-showdown
 	cd vendor/pokemon-showdown && npm ci --ignore-scripts --no-audit --no-fund && node build
+
+# Build the frozen engine the contract samples are captured at (fixtures/contracts/sample-engine.json): a separate shallow
+# checkout of the sample commit from the submodule's own remote, built like `make showdown`. It never touches
+# vendor/pokemon-showdown, so a pin bump does not move it. One variable names the build: ARENEON_SAMPLE_ENGINE_DIR (an absolute path), read by this target and by the TypeScript loader.
+SAMPLE_ENGINE_DIR ?= $(or $(ARENEON_SAMPLE_ENGINE_DIR),.tmp/sample-engine/pokemon-showdown)
+sample-engine:
+	sha=$$(node -p "JSON.parse(require('fs').readFileSync('fixtures/contracts/sample-engine.json','utf8')).showdown_commit"); \
+	url=$$(git config -f .gitmodules submodule.vendor/pokemon-showdown.url); \
+	if [ ! -f "$(SAMPLE_ENGINE_DIR)/dist/sim/index.js" ] || [ "$$(git -C "$(SAMPLE_ENGINE_DIR)" rev-parse HEAD 2>/dev/null)" != "$$sha" ]; then \
+	  mkdir -p "$(SAMPLE_ENGINE_DIR)" && cd "$(SAMPLE_ENGINE_DIR)" && \
+	  git init -q && git fetch -q --depth=1 "$$url" "$$sha" && git checkout -q -f --detach FETCH_HEAD && \
+	  npm ci --ignore-scripts --no-audit --no-fund && node build; \
+	fi
 
 # Build the vendored CPU-native training-play engine, the Areneon fork of Ninjask (#1531). Pokemon Showdown stays the
 # referee and the only authority on legality (ADR-003); this engine plays training games only, and no evaluation path
@@ -154,7 +167,7 @@ python:
 	uv run mypy
 	uv run pytest
 
-ts: showdown
+ts: showdown sample-engine
 	pnpm lint
 	pnpm typecheck
 	pnpm test
