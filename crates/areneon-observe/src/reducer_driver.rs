@@ -738,6 +738,19 @@ pub fn make_reducer<'v>(
     team: &[Value],
     vocab: &'v Vocab<'v>,
 ) -> Result<Box<Reducer<'v>>, Record> {
+    build_reducer(seat, team, vocab).map_err(|fail| fail_record(0, &fail, None))
+}
+
+/// The reducer of [`make_reducer`], or the reducer's own refusal of its construction.
+///
+/// A frame of its own and never inlined: the reducer is a large fixed-capacity value, built here with the `Result` it is returned
+/// in, and the caller keeps only the box, so none of that is on the stack while the lines are fed.
+#[inline(never)]
+fn build_reducer<'v>(
+    seat: &str,
+    team: &[Value],
+    vocab: &'v Vocab<'v>,
+) -> Result<Box<Reducer<'v>>, Fail> {
     let storage: Vec<Vec<&str>> = team
         .iter()
         .map(|set| {
@@ -764,9 +777,7 @@ pub fn make_reducer<'v>(
             nature: set.get("nature").and_then(Value::as_str),
         })
         .collect();
-    Reducer::new(seat, &sets, vocab)
-        .map(Box::new)
-        .map_err(|fail| fail_record(0, &fail, None))
+    Reducer::new(seat, &sets, vocab).map(Box::new)
 }
 
 /// One line of the channel at `index` fed to `reducer`: the subset checks of the Python reference, then the reducer.
@@ -795,33 +806,7 @@ pub fn feed_line(
 /// The records the reference driver gives for `seat`'s `lines` and own `team`.
 #[must_use]
 pub fn records(seat: &str, lines: &[String], team: &[Value], vocab: &Vocab<'_>) -> Vec<Record> {
-    let storage: Vec<Vec<&str>> = team
-        .iter()
-        .map(|set| {
-            set.get("moves")
-                .and_then(Value::as_array)
-                .map(|m| m.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default()
-        })
-        .collect();
-    let sets: Vec<TeamSet<'_>> = team
-        .iter()
-        .zip(&storage)
-        .map(|(set, moves)| TeamSet {
-            species: set.get("species").and_then(Value::as_str),
-            name: set.get("name").and_then(Value::as_str),
-            item: set.get("item").and_then(Value::as_str),
-            ability: set.get("ability").and_then(Value::as_str),
-            moves: set
-                .get("moves")
-                .and_then(Value::as_array)
-                .map(|_| moves.as_slice()),
-            level: set.get("level").and_then(Value::as_i64),
-            gender: set.get("gender").and_then(Value::as_str),
-            nature: set.get("nature").and_then(Value::as_str),
-        })
-        .collect();
-    let mut reducer = match Reducer::new(seat, &sets, vocab) {
+    let mut reducer = match build_reducer(seat, team, vocab) {
         Ok(reducer) => reducer,
         Err(fail) => return vec![fail_record(0, &fail, None)],
     };
