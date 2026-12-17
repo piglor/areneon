@@ -17,8 +17,6 @@ vi.mock("node:fs", async (original) => {
   return { ...real, readFileSync, default: { ...real, readFileSync } };
 });
 
-import { type BackendAdmission } from "@areneon/differential";
-import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding } from "@areneon/native-engine-bridge";
 import { actorRule, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
@@ -36,7 +34,7 @@ const ROUTED = `policy:${"d".repeat(64)}`;
 const TEAM = entitiesOf(traceNamed("x"));
 let pool: TrainingPool;
 let dir: string;
-let ledger: BackendAdmission;
+let ledger: ReturnType<typeof ledgerOf>;
 beforeAll(() => {
   pool = trainingTeamPool(engine, config.generation.excluded_abilities);
   dir = mkdtempSync(join(tmpdir(), "areneon-native-verify-once-"));
@@ -64,7 +62,7 @@ const worker = (): RescoreWorker => ({
   evaluate: (_battle, query) => Promise.resolve({ prior_ppm: priorOf(query), value_ppm: 0 }) as never,
 });
 const standIn = (): NativeBackend => {
-  const real = showdownBattleBackend(engine) as unknown as BattleBackend;
+  const real = showdownBattleBackend(engine) as unknown as ReturnType<Parameters<typeof nativeHost>[0]["natural"]>;
   return nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
 };
 
