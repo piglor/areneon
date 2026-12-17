@@ -1,11 +1,12 @@
 // The native loop-play arm of the M-A comparison: the command it runs, the ArmReport and the per-game sidecar it leaves, the cases that
 // void a run, the standing preparation, and the accounting of every process of its tree (a stand-in play with a child for the engine's server).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { readLoopPlay, routedPolicyIdOf } from "../../src/throughput/loop-play.ts";
-import { classifyNative, nativeLoopArm, type NativeLoopArmOptions, prepareStanding } from "../../src/throughput/native-loop-arm.ts";
+import { classifyNative, nativeLoopArm, type NativeLoopArmOptions, prepareStanding, standingServerArgs, startStandingServer } from "../../src/throughput/native-loop-arm.ts";
 import { defaultRunOptions, runArm } from "../../src/throughput/runner.ts";
 import { fakeDeps, tempDir } from "./support.ts";
 
@@ -143,5 +144,35 @@ describe("the accounting of the arm's whole tree", () => {
     expect(record.report.counts).toMatchObject({ games: 6, games_on_showdown: 1, decisions: 122 });
     const sidecar = readLoopPlay(outDir);
     expect(sidecar?.per_game.reduce((n, g) => n + g.decisions, 0)).toBe(122);
+  });
+});
+
+describe("the standing server (one Python process for the run)", () => {
+  const FAKE_SERVER = new URL("./fake-standing-server.ts", import.meta.url).pathname;
+  const request = { python: "/venv/bin/python", repoRoot: "/repo", config: "/c.json", engineData: "/e.json", ledger: "/l.jsonl", runDir: "/run" };
+  const spawnFake = (env: Record<string, string> = {}) => () => spawn(process.execPath, [FAKE_SERVER], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
+
+  it("is asked for the driver's standing in serve mode, with no generation and no output file of its own", () => {
+    expect(standingServerArgs(request)).toEqual(["-s", "-P", "-m", "areneon_ml.loop.native_standing", "--config", "/c.json", "--engine-data", "/e.json", "--backend-ledger", "/l.jsonl", "--run-dir", "/run", "--serve"]);
+  });
+
+  it("answers every generation from the one process, and reports the CPU it used since its last answer, its start in the first", async () => {
+    const dir = tempDir();
+    const server = startStandingServer(request, spawnFake({ FAKE_START_MS: "300", FAKE_BUILD_MS: "50" }));
+    const first = await server.build({ generation: 3, statePath: join(dir, "a.json"), threads: 2, writers: null });
+    const second = await server.build({ generation: 4, statePath: join(dir, "b.json"), threads: 2, writers: null });
+    expect(first).toBeGreaterThanOrEqual(350);
+    expect(second).toBeGreaterThanOrEqual(50);
+    expect(second).toBeLessThan(first);
+    expect(readFileSync(join(dir, "a.json"), "utf8").split(" ")[0]).toBe(readFileSync(join(dir, "b.json"), "utf8").split(" ")[0]);
+    await server.close();
+  });
+
+  it("refuses with the server's own sentence, and with a rule when it is gone", async () => {
+    const dir = tempDir();
+    const server = startStandingServer(request, spawnFake());
+    await expect(server.build({ generation: 0, statePath: join(dir, "x.json"), threads: null, writers: null })).rejects.toThrow("native-standing: --generation must be at least 1");
+    await expect(server.build({ generation: 13, statePath: join(dir, "y.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
+    await server.close();
   });
 });

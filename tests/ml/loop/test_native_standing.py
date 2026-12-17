@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
 import pytest
+from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout, native_standing
+from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import HISTORY
 from areneon_ml.loop.routed_id import routed_policy_id_of
 
@@ -147,3 +150,147 @@ def test_window_generations_after_the_committed_ones_get_the_fresh_play_standing
     stale = json.loads((tmp_path / "state.json").read_text())
     assert stale["last_committed"] == 0
     assert stale["committed"] == []
+
+
+# -- the root ledger is read, canonically checked and hashed once per run ------------------------
+
+
+def arg(args: list[str], name: str) -> Path:
+    return Path(args[args.index(name) + 1])
+
+
+def open_builder(args: list[str]) -> native_standing.StandingBuilder:
+    return native_standing.StandingBuilder.open(
+        arg(args, "--config"),
+        arg(args, "--engine-data"),
+        arg(args, "--backend-ledger"),
+        arg(args, "--run-dir"),
+    )
+
+
+def committed_run(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    for generation in (1, 2):
+        layout.generation_dir(run, generation).mkdir(parents=True)
+    layout.write_json(
+        layout.generation_dir(run, 2) / HISTORY, {"generation": 2, "entities": [{"entity": "e"}]}
+    )
+
+
+class Counter:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls = 0
+        real = native_standing.load_backend_ledger
+
+        def counted(*args: object, **kwargs: object) -> dict[str, object]:
+            self.calls += 1
+            return real(*args, **kwargs)  # type: ignore[no-any-return]
+
+        monkeypatch.setattr(native_standing, "load_backend_ledger", counted)
+
+
+def test_the_standing_bytes_are_the_same_with_the_run_held_root_as_fresh(tmp_path: Path) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    builder = open_builder(args)
+    for generation in (3, 4, 5):
+        held = tmp_path / f"held-{generation}.json"
+        builder.build(generation, held, threads=2, writers=None)
+        fresh_args = [*args]
+        fresh_args[fresh_args.index("--state-out") + 1] = str(tmp_path / "fresh.json")
+        assert (
+            native_standing.main([*fresh_args, "--generation", str(generation), "--threads", "2"])
+            == 0
+        )
+        assert held.read_bytes() == (tmp_path / "fresh.json").read_bytes()
+
+
+def test_the_root_is_loaded_and_checked_once_for_all_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    counter = Counter(monkeypatch)
+    builder = open_builder(args)
+    for generation in (3, 4, 5, 6):
+        builder.build(generation, tmp_path / f"s{generation}.json", threads=None, writers=None)
+    assert counter.calls == 1
+
+
+def test_a_resume_after_a_kill_rebuilds_and_verifies_the_root_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    counter = Counter(monkeypatch)
+    open_builder(args).build(3, tmp_path / "a.json", threads=None, writers=None)
+    # the process was killed: a new one holds nothing, so it verifies again
+    open_builder(args).build(3, tmp_path / "b.json", threads=None, writers=None)
+    assert counter.calls == 2
+    assert (tmp_path / "a.json").read_bytes() == (tmp_path / "b.json").read_bytes()
+
+
+def test_a_changed_ledger_is_refused_and_never_reused(tmp_path: Path) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    ledger_path = arg(args, "--backend-ledger")
+    original = ledger_path.read_text()
+    builder = open_builder(args)
+    builder.build(3, tmp_path / "a.json", threads=None, writers=None)
+    other = ledger(tier="full", mix=[LEARNED])
+    other["tier"] = "provisional"
+    (tmp_path / "other").mkdir()
+    ledger_path.write_text(write(tmp_path / "other", other).read_text())
+    with pytest.raises(LoopError, match="backend ledger"):
+        builder.build(4, tmp_path / "b.json", threads=None, writers=None)
+    assert not (tmp_path / "b.json").exists()
+    ledger_path.write_text(original)
+    builder.build(4, tmp_path / "c.json", threads=None, writers=None)
+    assert (tmp_path / "c.json").exists()
+
+
+def test_a_changed_admission_hash_of_the_config_is_refused(tmp_path: Path) -> None:
+    args = files(tmp_path)
+    cache = native_standing.RootCache()
+    cfg = read_run_config(json.loads(arg(args, "--config").read_text()))
+    path = arg(args, "--backend-ledger")
+    first = cache.load(cfg, path, PIN)
+    assert cache.load(cfg, path, PIN) is first
+    cfg.raw["generation"]["backends"][0]["admission_hash"] = "0" * 64
+    with pytest.raises(LoopError, match="admission_hash"):
+        cache.load(cfg, path, PIN)
+
+
+def test_a_changed_pin_is_refused(tmp_path: Path) -> None:
+    args = files(tmp_path)
+    cache = native_standing.RootCache()
+    cfg = read_run_config(json.loads(arg(args, "--config").read_text()))
+    cache.load(cfg, arg(args, "--backend-ledger"), PIN)
+    with pytest.raises(LoopError, match="backend ledger"):
+        cache.load(cfg, arg(args, "--backend-ledger"), "f" * 40)
+
+
+def test_serve_answers_each_request_from_the_held_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    counter = Counter(monkeypatch)
+    out = [tmp_path / "s3.json", tmp_path / "s4.json"]
+    requests = [
+        {"generation": 3, "state_out": str(out[0]), "threads": 2},
+        {"generation": 0, "state_out": str(tmp_path / "bad.json")},
+        {"generation": 4, "state_out": str(out[1]), "threads": 2, "writers": 3},
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(json.dumps(r) + "\n" for r in requests)))
+    serve_args = [
+        a for a in args if a != "--state-out" and a != args[args.index("--state-out") + 1]
+    ]
+    assert native_standing.main([*serve_args, "--serve"]) == 0
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert replies[0] == {"state": str(out[0])}
+    assert "error" in replies[1]
+    assert replies[2] == {"state": str(out[1])}
+    assert json.loads(out[1].read_text())["writers"] == 3
+    assert counter.calls == 1
+    assert not (tmp_path / "bad.json").exists()
