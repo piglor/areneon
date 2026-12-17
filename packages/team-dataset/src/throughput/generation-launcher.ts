@@ -63,8 +63,10 @@ export interface SessionHandle {
   exited: Promise<number>;
   /** The live processes of its session (the session itself included while it runs). */
   members(): number[];
-  /** Ends every process of its group and its session, and returns once none is left. */
-  kill(): Promise<void>;
+  /** How long `kill` waits for the session's output to close once its processes are gone, in ms. */
+  killWaitMs: number;
+  /** Ends every process of its group and its session, and returns once none is left; true when the session's output had not closed within `killWaitMs` of that. */
+  kill(): Promise<boolean>;
 }
 
 export interface LaunchPorts {
@@ -106,6 +108,7 @@ export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchP
         next: async () => ((await lines.next()).value as string | undefined) ?? null,
         exited,
         members,
+        killWaitMs,
         kill: async () => {
           // the group first, then whatever of the session is left (a process that left the group stays in the session), until none is
           for (let round = 0; round < 250; round++) {
@@ -127,7 +130,7 @@ export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchP
           }
           // a member that left the session may still hold the inherited output pipe: the pipe is dropped, and the wait is bounded
           child.stdout?.destroy();
-          await within(exited, killWaitMs);
+          return (await within(exited, killWaitMs)) === null;
         },
       };
     },
@@ -223,8 +226,11 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
     return { status: "void", run_id: spec.run_id, reason: `the session could not be started: ${(error as Error).message}` };
   }
   const voided = async (reason: string): Promise<LaunchOutcome> => {
-    await session.kill();
-    return { status: "void", run_id: spec.run_id, reason };
+    const timedOut = await session.kill();
+    const left = session.members();
+    const seconds = Math.round(session.killWaitMs / 100) / 10;
+    const detail = [...(timedOut ? [`the session's output did not close within ${seconds} s of ending its processes`] : []), ...(left.length > 0 ? [`session pids still present: ${left.join(", ")}`] : [])];
+    return { status: "void", run_id: spec.run_id, reason: [reason, ...detail].join("; ") };
   };
   // The cold generation starts with the session: its CPU and wall time include the start-up.
   const boundary = (): { cpu: number | null; wall: number } => ({ cpu: ports.snapshot(session.pid), wall: ports.mono() });
@@ -341,12 +347,32 @@ export interface CheckpointIds {
   policyId: string;
 }
 
+/** The idle guard's answer: its exit code (0: every condition holds) and its last line. */
+export interface GuardResult {
+  code: number;
+  detail: string;
+}
+
+/** The harness's own idle guard (`throughput-bench.ts guard`, the one the window's start gate runs) through the command runner: a non-zero exit is what `execFileSync` throws, its stderr says which condition broke. */
+export function runIdleGuard(io: Pick<GenerationLauncherIo, "repoRoot" | "run">): GuardResult {
+  const script = join(io.repoRoot, "packages/team-dataset/scripts/throughput-bench.ts");
+  const last = (text: unknown): string => (typeof text === "string" ? (text.trim().split("\n").at(-1) ?? "") : "").slice(0, 300);
+  try {
+    return { code: 0, detail: last(io.run(process.execPath, [script, "guard"], {})) };
+  } catch (error) {
+    const failure = error as { status?: unknown; stdout?: unknown; stderr?: unknown };
+    return { code: typeof failure.status === "number" ? failure.status : 1, detail: last(failure.stderr) || last(failure.stdout) || "the guard failed without a message" };
+  }
+}
+
 export interface GenerationLauncherIo {
   repoRoot: string;
   env: Readonly<Record<string, string | undefined>>;
   /** Runs a command to completion and returns its stdout (the standing and the policy ids; before the session starts, so never part of its CPU). */
   run: RunCommand;
   ports?: LaunchPorts;
+  /** The idle guard before a run (default: `runIdleGuard`). */
+  guard?: () => GuardResult;
 }
 
 const OPTIONS = {
@@ -417,6 +443,17 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const workers = native && plan.native_workers > 0 ? plan.native_workers : undefined;
   const serviceCommand = native && workers !== undefined ? parseServiceCommand(io.env.ARENEON_WAVE_SERVICE_COMMAND) : "";
   const hostCommand = native && workers === undefined ? parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND) : "";
+  // A run played again replaces what the earlier one of this id left, and the host must be idle before this run starts anything (a run, a worker or a service left over from the
+  // one before, the load of its last minutes, too little memory, a busy GPU): the window's own idle guard, run again for every run.
+  const write = (outcome: LaunchOutcome): LauncherResult => {
+    mkdirSync(outDir, { recursive: true });
+    const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
+    writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);
+    return { outcome, path };
+  };
+  for (const stale of [VOID_FILE, cost ? COST_FILE : RUN_FILE]) rmSync(join(outDir, stale), { force: true });
+  const idle = (io.guard ?? (() => runIdleGuard(io)))();
+  if (idle.code !== 0) return write({ status: "void", run_id: runId, reason: `the host was not idle before the run (the idle guard exited ${idle.code}): ${idle.detail}` });
   const { poolId, poolHash } = poolOf(isObject(configJson) ? (configJson as Parameters<typeof poolOf>[0]) : {});
   // The policy ids of the two checkpoints and the standing are made before the session starts: their processes are not part of any generation's CPU.
   const resolved = (generation: "a" | "b"): CheckpointIds & { encoderVersion: string } => {
@@ -455,8 +492,5 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     ? { ...io.env, ARENEON_NATIVE_AUDIT: auditMode, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(setting), ARENEON_NATIVE_THREADS: String(setting), ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }) }
     : { ...io.env };
   const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms } }, io.ports ?? realPorts());
-  mkdirSync(outDir, { recursive: true });
-  const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
-  writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);
-  return { outcome, path };
+  return write(outcome);
 }

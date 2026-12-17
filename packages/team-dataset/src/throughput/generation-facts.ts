@@ -143,8 +143,10 @@ export function generationChecks(plan: WindowPlanV4, facts: GenerationFacts | un
       if (!isObject(facts.seat_config)) throw new Error("the command names no readable --damage-aware-config file of JSON");
       const { rate_ppm, seed } = plan.seat_shadow;
       if (facts.seat_config.shadow_rate_ppm !== rate_ppm) throw new Error(`the damage-aware config's shadow_rate_ppm is not set explicitly to the plan's ${rate_ppm}`);
-      if (facts.seat_config.shadow_seed !== seed) throw new Error(`the damage-aware config's shadow_seed is not set explicitly to the plan's ${seed}`);
-      return `the damage-aware config sets shadow_rate_ppm ${rate_ppm} and shadow_seed ${seed}, the plan's`;
+      // the seat maker reads the seed as a string of lower-case hexadecimal digits (a number is refused), so the plan's seed is written in hex
+      const seedText = seed.toString(16);
+      if (facts.seat_config.shadow_seed !== seedText) throw new Error(`the damage-aware config's shadow_seed is not set explicitly to the plan's ${seed} as the string "${seedText}"`);
+      return `the damage-aware config sets shadow_rate_ppm ${rate_ppm} and shadow_seed "${seedText}", the plan's`;
     }),
     check("service command", () => {
       if (facts === undefined || facts.command === null) throw new Error(`the ${plan.native_workers > 0 ? "inference service" : "wave host"} command is not set to a JSON list of strings`);

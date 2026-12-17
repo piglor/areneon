@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { jcs, type Json, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { type GenerationFacts, generationChecks } from "./generation-facts.ts";
 import { medianInt } from "./summary.ts";
+import { hostChecks, type HostFacts } from "./window-host.ts";
 
 export class WindowPlanError extends Error {
   override name = "WindowPlanError";
@@ -176,6 +177,8 @@ export interface Facts {
   audit_mode: string | undefined;
   /** A `mc-window/4` plan's own facts: the two checkpoints, the seat shadow's configuration and the service command (`generation-facts.ts`). */
   generation?: GenerationFacts;
+  /** A `mc-window/4` plan's host facts: the engine and native builds, the wave worker's identity and the GPU (`window-host.ts`). */
+  host?: HostFacts;
 }
 
 const pass = (name: string, detail: string): Check => ({ name, ok: true, detail });
@@ -352,7 +355,8 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
   // A generation of a `mc-window/4` window is the config's `generation.games`: it must reach the plan's native games per generation (the plan's size, not the whole window's).
   const sizeMin = plan.format === "mc-window/4" ? plan.min_native_games_per_generation : plan.min_games;
   const baselines = at(facts.run_config, "generation", "baseline_games");
-  const damageAware = Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3");
+  const damageAwareNeeded = plan.format !== "mc-window/4"; // a window of generations plays the training loop's game mix, which seats no damage-aware baseline
+  const damageAware = !damageAwareNeeded || (Array.isArray(baselines) && baselines.some((b) => isObject(b) && b.actor === "damage-aware" && b.policy_id === "damage-aware@v3"));
   checks.push(
     isObject(facts.run_config) && typeof games === "number" && games >= sizeMin && featureKeys.length === 0 && damageAware
       ? pass("run config", `generation.games ${games} (at least ${sizeMin}), features off, damage-aware@v3 among the baseline games`)
@@ -372,7 +376,7 @@ export function checkPreconditions(plan: WindowPlan, facts: Facts): Check[] {
       return `ARENEON_NATIVE_AUDIT is ${mode}, the plan's audit mode`;
     }),
   );
-  if (plan.format === "mc-window/4") checks.push(...generationChecks(plan, facts.generation));
+  if (plan.format === "mc-window/4") checks.push(...generationChecks(plan, facts.generation), ...hostChecks(plan, facts.pinned, facts.host));
   return checks;
 }
 
