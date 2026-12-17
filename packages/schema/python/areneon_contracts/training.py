@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel
 
 from areneon_contracts.contracts import ContractError, _model, parse, schema, sha256_hex, validate
@@ -535,6 +536,10 @@ def _static_shortcut() -> _Shortcut | None:
     example is checked as before, when it says anything else.
     """
     whole = schema("training-example")
+    try:
+        Draft202012Validator.check_schema(whole)  # a schema the validator cannot read: no shortcut
+    except SchemaError:
+        return None
     if not _static_sound(whole):
         return None
     definitions = whole["$defs"]
