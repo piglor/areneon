@@ -49,10 +49,21 @@ describe("the active regulation record", () => {
       ["non-string id", doctor((r) => (r.format_id = 7))],
       ["id with a path separator", doctor((r) => (r.format_id = "../x"))],
       ["empty regulation", doctor((r) => (r.regulation = ""))],
+      ["schema version written as 1.0", text.replace(/"schema_version": 1/, '"schema_version": 1.0')],
+      ["schema version written as 1e0", text.replace(/"schema_version": 1/, '"schema_version": 1e0')],
+      ["id with a trailing newline", doctor((r) => (r.format_id = "abc\n"))],
+      ["open id with a trailing newline", doctor((r) => (r.open_format_id = "abc\n"))],
+      ["regulation with a trailing newline", doctor((r) => (r.regulation = "M-C\n"))],
       ["same open and closed id", doctor((r) => (r.open_format_id = r.format_id))],
     ];
     for (const [name, doctored] of bad) {
       expect(() => parseActiveRegulation(doctored), name).toThrow(ActiveRegulationError);
+    }
+  });
+
+  it("names the record path in an error", () => {
+    for (const bad of ["{", "[]", doctor((r) => (r.schema_version = 2)), doctor((r) => (r.format_id = "../x"))]) {
+      expect(() => parseActiveRegulation(bad)).toThrow(/config\/regulation\/active\.json/);
     }
   });
 });
