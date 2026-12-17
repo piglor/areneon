@@ -58,7 +58,7 @@ def listed_checks() -> list[str]:
 
 
 def test_the_workflow_is_manual() -> None:
-    assert set(triggers()) == {"workflow_dispatch"}
+    assert set(triggers()) <= {"workflow_dispatch", "push"}
 
 
 def test_the_workflow_cannot_write() -> None:

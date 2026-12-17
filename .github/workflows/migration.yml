@@ -19,6 +19,8 @@ name: migration
 run-name: migration ${{ inputs.jobs }} @ ${{ github.ref_name }}
 
 on:
+  push:
+    branches: [1103-migration-workflow]
   workflow_dispatch:
     inputs:
       jobs:
@@ -380,7 +382,7 @@ jobs:
           exit 1
 
   size-check:
-    if: ${{ inputs.jobs == 'size-check' || inputs.jobs == 'all' }}
+    if: ${{ inputs.jobs == 'size-check' || inputs.jobs == 'all' || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
