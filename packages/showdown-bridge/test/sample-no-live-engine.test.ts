@@ -27,26 +27,29 @@ vi.mock("../src/engine.ts", async (original) => {
 
 // The frozen inputs are the only golden data a sample may read: any read or lookup of the live golden fixtures fails,
 // whichever way it is made (sync, callback or promise; read, list, stat, open or exists).
-const LIVE_GOLDEN = /[\\/]fixtures[\\/]showdown([\\/]|$)/;
-const BLOCKED = "a read of the live golden fixtures is blocked in this test";
-const SYNC = ["readFileSync", "readdirSync", "existsSync", "statSync", "lstatSync", "openSync", "accessSync", "readFile", "readdir", "stat", "lstat", "open", "access", "createReadStream"];
-const PROMISED = ["readFile", "readdir", "stat", "lstat", "open", "access"];
-const live = (path: unknown): boolean => typeof path !== "number" && typeof path !== "object" ? LIVE_GOLDEN.test(String(path)) : path instanceof URL && LIVE_GOLDEN.test(path.pathname);
-const guarded = <T extends Record<string, unknown>>(real: T, names: string[], reject: boolean): T => {
-  const wrapped: Record<string, unknown> = {};
-  for (const name of names) {
-    const fn = real[name];
-    if (typeof fn !== "function") continue;
-    wrapped[name] = (path: unknown, ...rest: unknown[]) => {
-      if (live(path)) {
-        if (reject) return Promise.reject(new Error(BLOCKED));
-        throw new Error(BLOCKED);
-      }
-      return (fn as (...args: unknown[]) => unknown)(path, ...rest);
-    };
-  }
-  return { ...real, ...wrapped };
-};
+const { SYNC, PROMISED, guarded } = vi.hoisted(() => {
+  const LIVE_GOLDEN = /[\\/]fixtures[\\/]showdown([\\/]|$)/;
+  const BLOCKED = "a read of the live golden fixtures is blocked in this test";
+  const SYNC = ["readFileSync", "readdirSync", "existsSync", "statSync", "lstatSync", "openSync", "accessSync", "readFile", "readdir", "stat", "lstat", "open", "access", "createReadStream"];
+  const PROMISED = ["readFile", "readdir", "stat", "lstat", "open", "access"];
+  const live = (path: unknown): boolean => typeof path !== "number" && typeof path !== "object" ? LIVE_GOLDEN.test(String(path)) : path instanceof URL && LIVE_GOLDEN.test(path.pathname);
+  const guarded = <T extends Record<string, unknown>>(real: T, names: string[], reject: boolean): T => {
+    const wrapped: Record<string, unknown> = {};
+    for (const name of names) {
+      const fn = real[name];
+      if (typeof fn !== "function") continue;
+      wrapped[name] = (path: unknown, ...rest: unknown[]) => {
+        if (live(path)) {
+          if (reject) return Promise.reject(new Error(BLOCKED));
+          throw new Error(BLOCKED);
+        }
+        return (fn as (...args: unknown[]) => unknown)(path, ...rest);
+      };
+    }
+    return { ...real, ...wrapped };
+  };
+  return { SYNC, PROMISED, guarded };
+});
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const wrapped = { ...guarded(real as unknown as Record<string, unknown>, SYNC, false), promises: guarded(real.promises as unknown as Record<string, unknown>, PROMISED, true) };
