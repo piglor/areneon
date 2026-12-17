@@ -5,12 +5,13 @@
 // Teams are the random-play corpus's synthetic teams, which the open-sheet
 // format accepts (it differs from the target in the sheet and series rules
 // only, `checkSheetVariants`). CI replays each committed spec and compares.
+import { ACTIVE_OPEN_FORMAT } from "./active-regulation.ts";
 import { join } from "node:path";
 import { GOLDEN_DIR } from "./golden.ts";
 import { loadRandomCorpus, type RandomBattleFile, type RandomBattleSpec } from "./random-corpus.ts";
 
 /** The engine's open-sheet variant of the target (`team_sheets: open`). */
-export const OPEN_SHEET_FORMAT = "gen9championsvgc2026regmcbo3";
+export const OPEN_SHEET_FORMAT = ACTIVE_OPEN_FORMAT;
 export const OPEN_SHEET_DIR = join(GOLDEN_DIR, "..", OPEN_SHEET_FORMAT, "open-regime");
 export const OPEN_SHEET_BATTLES = 8;
 /** Seeds sit apart from the random corpus's (`i` from 0), so no battle repeats one. */

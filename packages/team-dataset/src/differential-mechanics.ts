@@ -3,6 +3,7 @@
 // not import the core. Its queries are the ones the feature builders themselves issue: every request of each seat of a
 // committed battle is built with `probe-damage/2` and `probe-outcome/1` (`buildFeaturesG`, the builders' generator form) and
 // every query they yield is recorded, as `feature-bench.ts` replays real decisions. Evaluation code never imports this module.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -72,7 +73,7 @@ export const COMMITTED_CORPORA: readonly { id: string; dir: string }[] = [
 ];
 
 /** Where the committed self-differential report lives, and its title. */
-export const SELF_REPORT_DIR = fileURLToPath(new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/differential/", import.meta.url));
+export const SELF_REPORT_DIR = fileURLToPath(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/differential/`, import.meta.url));
 export const SELF_REPORT_TITLE = "Differential harness: the pinned probe against itself (level 1)";
 
 const BATTLE_FILE = /^b\d+\.json$/;

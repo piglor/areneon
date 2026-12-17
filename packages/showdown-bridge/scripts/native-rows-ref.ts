@@ -17,12 +17,13 @@
 //   pastes              the sets the builders exported as PokePaste (the set as exported and the engine's text);
 //   legality            the validator's outcome of each pre-validation set the assumed-set builder asked about, by legality key.
 // This file decides nothing: every value is a builder's or the probe's own.
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const FORMAT_DIR = "fixtures/showdown/gen9championsvgc2026regmc/";
+const FORMAT_DIR = `fixtures/showdown/${ACTIVE_FORMAT}/`;
 const SETS = ["probe-damage/1", "probe-damage/2"] as const;
 const REQUEST = "|request|";
 

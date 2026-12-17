@@ -4,6 +4,7 @@
 // expected.json (the SHA-256 of the JCS bytes of each record the reference gives, for every channel of every channel
 // corpus and both seats). The Rust test recomputes the records from the same data and channels and compares the digests,
 // so the comparison runs without Node; test/native-history-gate.test.ts holds these files equal to a fresh reference run.
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { historyRecords, readBattle } from "./native-observation-ref.ts";
 
 export const GATE_DIR = join(import.meta.dirname, "..", "..", "..", "fixtures", "native-observation", "history-facts");
-const FORMAT_DIR = join(import.meta.dirname, "..", "..", "..", "fixtures", "showdown", "gen9championsvgc2026regmc");
+const FORMAT_DIR = join(import.meta.dirname, "..", "..", "..", "fixtures", "showdown", ACTIVE_FORMAT);
 /** The channel corpora (the harness's `Kind::Channels`): directory and whether the files are `b<N>.json` or `battle.json`. */
 const CORPORA: readonly [string, boolean][] = [["random", true], ["unavailable", true], ["illusion", false], ["transform", false], ["baton-pass", false], ["fling", false], ["revival", false], ["search-fidelity", true]];
 
@@ -23,7 +24,7 @@ export function buildHistoryGate(): { data: unknown; expected: Expected } {
   for (const [dir, numbered] of CORPORA) {
     const names = readdirSync(join(FORMAT_DIR, dir)).filter((n) => (numbered ? /^b\d+\.json$/.test(n) : n === "battle.json")).sort();
     for (const name of names) {
-      const file = `fixtures/showdown/gen9championsvgc2026regmc/${dir}/${name}`;
+      const file = `fixtures/showdown/${ACTIVE_FORMAT}/${dir}/${name}`;
       for (const seat of ["p1", "p2"]) {
         const { lines } = readBattle({ view: "history-facts", root: join(import.meta.dirname, "..", "..", ".."), corpus: dir, file, seat });
         expected[`${file}|${seat}`] = [...historyRecords(seat, lines)].map((r) => [r.index, createHash("sha256").update(jcs(r as unknown as Json)).digest("hex")]);

@@ -12,6 +12,7 @@
 //! encoded from the seat's own validated channel into a pinned arena, with the whole-query digest). The crate
 //! has no CUDA, torch or network dependency and decides nothing about mechanics or legality.
 
+pub mod active;
 pub mod damage_aware;
 pub mod damage_seat;
 pub mod encode;

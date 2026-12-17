@@ -13,6 +13,7 @@
 // The fork commit is the code that ran: the fork checkout's HEAD must be it (the audits are hashes of its files), and the native module
 // must have been built from it (`make ninjask` writes `build.json` beside the module). The backends of an admission are judged ones:
 // `judge` is `all` (checked), never `none`.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,7 +30,7 @@ import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
 import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const OPTIONS = {
   "fork-commit": { type: "string" },
   shard: { type: "string" },

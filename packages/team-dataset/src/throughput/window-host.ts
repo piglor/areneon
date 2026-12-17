@@ -1,6 +1,7 @@
 // What a window of generations (plan format `mc-window/4`) needs from the host beyond the checkout and the run: the pinned engine's build, the native engine's
 // build (the probe binary and its format export), the wave worker's identity (its hash and the fork commit it was built for, recorded in the journal line) and a
 // visible GPU. The facts are read by `mc-window.ts preconditions` (files and two probes, `git rev-parse` in the engine checkout and `nvidia-smi`); the checks are pure.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ export interface HostFacts {
 }
 
 /** The native engine's format export the wave host reads (`--dex`). */
-export const FORMAT_EXPORT = "data/format/gen9championsvgc2026regmc.json";
+export const FORMAT_EXPORT = `data/format/${ACTIVE_FORMAT}.json`;
 
 const isFile = (path: string, mode: number): boolean => {
   try {

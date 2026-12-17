@@ -1,3 +1,4 @@
+import { ACTIVE_FORMAT } from "./active-regulation.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,9 +22,9 @@ import type { PlayerChannelLog } from "@areneon/schema/types/v1/player-channel-l
 
 /** Sanitized request fixtures for the pinned engine (CC0, see fixtures/LICENSE). */
 export const GOLDEN_DIR = fileURLToPath(
-  new URL("../../../fixtures/showdown/gen9championsvgc2026regmc", import.meta.url),
+  new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}`, import.meta.url),
 );
-export const GOLDEN_FORMAT = "gen9championsvgc2026regmc";
+export const GOLDEN_FORMAT = ACTIVE_FORMAT;
 export const GOLDEN_SEED = "sodium,000102030405060708090a0b0c0d0e0f";
 
 export interface RequestFixture {
@@ -200,7 +201,7 @@ export function syntheticFixtureHashes(engine: Engine): SyntheticTeamHashes {
 
 /** Sanitized PokePaste team fixtures and their committed validator log. */
 export const TEAMS_DIR = fileURLToPath(
-  new URL("../../../fixtures/teams/gen9championsvgc2026regmc", import.meta.url),
+  new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}`, import.meta.url),
 );
 export const TEAM_VERDICTS = "verdicts.json";
 

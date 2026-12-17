@@ -6,6 +6,7 @@
 // the corpus id does: it is `freshCorpusId(backend)` for `probe-damage/2` alone (the original corpus, unchanged bytes) and a hash of the
 // seed and the sorted feature sets otherwise, so a ledger of one corpus is never mistaken for another's. The pool is the corpus's `pool`
 // (`poolHash`: the team hashes in pool order).
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, type CorpusSpec, sha256Jcs } from "@areneon/differential";
 import { type Engine, type GenerationTeamPool, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "./dataset-reader.ts";
@@ -55,7 +56,7 @@ export function regressionRuns(h: NativeHarness, limit?: number, featureSets: re
   return COMMITTED_CORPORA.flatMap((corpus) => featureSets.map((set) => run(h, corpus, limit, set)));
 }
 
-const FIXTURES_DIR = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+const FIXTURES_DIR = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
 
 /**
  * The team pool of a fresh corpus: `fixtures` (the default: the committed fixtures-v1 dataset, as before) or `dataset:<dir>` (a verified

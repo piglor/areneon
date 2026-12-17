@@ -12,6 +12,7 @@
 //       the BackendAdmission ledger and a counts report.
 //   node packages/team-dataset/scripts/differential-kernel-admission.ts bench --queries FILE [--n N]
 //       the kernel and the probe on the same damage queries, one at a time: per-query median and p99.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -23,7 +24,7 @@ import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
 const mode = args[0];
 const flag = (name: string, fallback?: string): string => {
@@ -45,7 +46,7 @@ function frozen(commit: string): string {
 }
 
 function generatorPool() {
-  const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+  const dir = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   return datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
 }
