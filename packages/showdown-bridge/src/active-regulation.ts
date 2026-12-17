@@ -1,6 +1,6 @@
 // The active regulation (`config/regulation/active.json`): the one reviewed record that names the live format, its
 // open-sheet variant and the regulation label. TypeScript, Python (`areneon_ml.regulation`) and Rust
-// (`areneon-loop`, `active`) read this same file, so a regulation switch is a change to one record and no source
+// (the Rust loop crate, `active`) read this same file, so a regulation switch is a change to one record and no source
 // file. Imports Node built-ins only. A record that is not exactly this shape is a typed failure.
 
 import { readFileSync } from "node:fs";

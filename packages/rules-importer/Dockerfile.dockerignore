@@ -19,4 +19,5 @@
 !packages/schema/src
 !packages/schema/rules
 !packages/schema/contracts
+!config/regulation
 !fixtures/rules-releases

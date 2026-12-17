@@ -1,7 +1,7 @@
 """The active regulation: the one reviewed record that names the live format.
 
 ``config/regulation/active.json`` holds the format id, its open-sheet variant and the
-regulation label. TypeScript (``@areneon/showdown-bridge``) and Rust (``areneon-loop``)
+regulation label. TypeScript (``@areneon/showdown-bridge``) and the Rust loop crate
 read the same file, so a regulation switch changes one record and no source file. A record
 that is not exactly this shape raises :class:`ActiveRegulationError`.
 """
