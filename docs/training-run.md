@@ -1510,6 +1510,8 @@ A run whose config declares `generation.backends` plays its generations through 
 
 ### Running a native run (the owner's M-A command)
 
+A run that declares `generation.backends` plays each generation in one game process: leave `--game-processes` at 1 (the loop refuses any other number).
+
 The native backend plays training generations only (ADR-031); evaluation, progress and search never reach it. A run needs the built module, the real full-tier root ledger the repository's routing form names, and a config whose `generation.backends` names that ledger (`backend_format`, `backend_commit`, `admission_hash`, `routing_format` 2, `tier` `full`); `backend_format` and `backend_commit` are the ledger header's `backend` fields, `admission_hash` is the ledger's computed hash (the header has none):
 
 ```json

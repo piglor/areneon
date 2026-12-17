@@ -906,6 +906,11 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
     """The rules of ``--native-wave`` and ``--native-routed`` (ADR-032 sections 1 and 7)."""
     if args.native_wave and args.backend_ledger is None:
         raise LoopError("--native-wave needs the native battle backend: give --backend-ledger")
+    if args.backend_ledger is not None and args.game_processes != 1:
+        raise LoopError(
+            "--game-processes: a run with a native battle backend plays each generation "
+            "in one game process (give 1)"
+        )
     if args.native_routed is not None and not args.native_wave:
         raise LoopError("--native-routed is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
