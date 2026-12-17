@@ -37,10 +37,10 @@ evidence only, never hashed. ``r_inv.queries`` stays the query count of the last
 the gate report), so a rerun that writes the same environment finds the file as it expects.
 
 Spawn contract (the Rust worker, ``areneon-wave-worker``): ``spawn_workers`` starts worker ``i``
-with ``--policy ring --ring-name <n> --ring-req-fd <fd> --ring-done-fd <fd> --service-pid <pid>
---encoder-version enc<N>:<hex> --environment <inference-env.json>`` and ``pass_fds`` the eventfd
-pair; its stdin and stdout are the descriptors the driver gave the service (``3 + 2i`` and
-``4 + 2i``), see ``docs/architecture/native-inference-ring.md``.
+with ``--policy ring --ring-fd <fd> --ring-req-fd <fd> --ring-done-fd <fd> --service-pid <pid>
+--encoder-version enc<N>:<hex> --environment <inference-env.json>`` and ``pass_fds`` the
+ring's memfd and the eventfd pair; its stdin and stdout are the descriptors the driver gave the
+service (``3 + 2i`` and ``4 + 2i``), see ``docs/architecture/native-inference-ring.md``.
 """
 
 from __future__ import annotations
@@ -836,8 +836,8 @@ class InferenceService:
             binary,
             "--policy",
             "ring",
-            "--ring-name",
-            "/" + os.path.basename(ring.path),  # the worker names the object with a leading slash
+            "--ring-fd",
+            str(ring.fd),
             "--ring-req-fd",
             str(ring.req_fd),
             "--ring-done-fd",
@@ -861,7 +861,8 @@ class InferenceService:
         """Start every worker (from this, the service's main thread: PR_SET_PDEATHSIG follows it).
 
         Worker ``i``'s stdin and stdout are this process's fds ``stdio_base + 2i`` and
-        ``stdio_base + 2i + 1`` (the driver's pipes); its eventfd pair is inherited. After each
+        ``stdio_base + 2i + 1`` (the driver's pipes); its ring memfd and eventfd pair are
+        inherited. After each
         start this process closes its own copies of the two pipe descriptors, so the driver sees
         end of file when the worker dies.
         """
@@ -875,7 +876,7 @@ class InferenceService:
                         self.worker_command(i, binary, environment, extra),
                         stdin=stdin,
                         stdout=stdout,
-                        pass_fds=(ring.req_fd, ring.done_fd),
+                        pass_fds=(ring.fd, ring.req_fd, ring.done_fd),
                         close_fds=True,
                     )
                 )
@@ -907,8 +908,8 @@ class InferenceService:
         return 1 if failed else 0
 
     def stop(self) -> None:
-        """Unlink the rings, wake and reap the workers, close what the service holds. Once begun
-        it is not repeated or interrupted by a signal (``exit_on_signal``)."""
+        """Mark the rings stopped, wake and reap the workers, close what the service holds.
+        Once begun it is not repeated or interrupted by a signal (``exit_on_signal``)."""
         if self.stopping:
             return
         self.stopping = True
@@ -1076,7 +1077,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
         )
         return 1
     if args.control:
-        for signum in (signal.SIGTERM, signal.SIGHUP):  # so that stop() runs: rings unlinked
+        for signum in (signal.SIGTERM, signal.SIGHUP):  # so that stop() runs: workers reaped
             signal.signal(signum, exit_on_signal(running))
         try:
             bind_to_parent(args.parent_pid)

@@ -1,5 +1,5 @@
 // A stand-in for the inference service, in both of its lifetimes. Started as the driver starts it (`--run-id`, `--workers`, `--environment-dir`, `--stdio-base`, fixed
-// arguments, `--preview` and `--battle`), it starts one fake session worker per `--workers` on its descriptors and creates a ring object per worker in /dev/shm.
+// arguments, `--preview` and `--battle`), it starts one fake session worker per `--workers` on its descriptors.
 // Without `--control` it serves until its workers have exited (a worker ends when its input does). With `--control` it also speaks `service-control/1` on stdin and
 // stdout: `reload` (replies `reloaded` with the digest of each role, which is also what the workers stamp), `status`, `stop` (or the end of stdin).
 // ARGV_LOG: a file the start arguments go to; CONTROL_LOG: a file every control line received goes to. MODE: `ok`; `refuse-at-<g>` answers the reload of generation g with
@@ -8,7 +8,7 @@
 // `hang` never answers a reload; `worker-crash-at-<g>` makes the workers exit 3 on the request of generation g.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, writeFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -26,8 +26,6 @@ const served = (preview: string, battle: string): { preview: string; battle: str
 const servedFile = `${value("--environment-dir")}/served.json`;
 const publish = (now: { preview: string; battle: string }): void => writeFileSync(servedFile, JSON.stringify(now));
 const count = Number(value("--workers"));
-const ids = Array.from({ length: count }, (_, i) => `/dev/shm/areneon-ring-${value("--run-id")}-${i}`);
-for (const path of ids) writeFileSync(path, "");
 publish(served(value("--preview"), value("--battle")));
 process.stderr.write(`dir ${value("--environment-dir")}\n`);
 const control = argv.includes("--control");
@@ -40,18 +38,13 @@ const children: ChildProcess[] = Array.from({ length: count }, (_, i) => {
   return child;
 });
 const ended = Promise.all(children.map((child) => new Promise<number>((resolve) => child.once("close", (code) => resolve(code ?? 1)))));
-const cleanup = (): void => {
-  for (const path of ids) rmSync(path, { force: true });
-};
 const stop = (code: number): never => {
   for (const child of children) child.kill("SIGTERM");
-  cleanup();
   process.exit(code);
 };
 const reply = (document: unknown): void => void process.stdout.write(`${JSON.stringify(document)}\n`);
 if (!control) {
   const codes = await ended;
-  cleanup();
   process.exit(codes.some((code) => code !== 0) ? 1 : 0);
 } else {
   process.stderr.write(`pid ${process.pid}\n`);
