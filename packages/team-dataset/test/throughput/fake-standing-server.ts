@@ -15,6 +15,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     process.stdout.write(`${JSON.stringify({ error: "native-standing: --generation must be at least 1" })}\n`);
     continue;
   }
+  if (process.env.FAKE_REPLY === "garbage") {
+    process.stdout.write("not json\n");
+    continue;
+  }
+  if (process.env.FAKE_REPLY === "wrong") {
+    process.stdout.write(`${JSON.stringify({ state: "/other.json" })}\n`);
+    continue;
+  }
   burn(Number(process.env.FAKE_BUILD_MS ?? "0"));
   writeFileSync(request.state_out, `${process.pid} ${request.generation}\n`);
   process.stdout.write(`${JSON.stringify({ state: request.state_out })}\n`);

@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { type Proc } from "../../src/throughput/procfs.ts";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { readLoopPlay, routedPolicyIdOf } from "../../src/throughput/loop-play.ts";
@@ -175,5 +176,26 @@ describe("the standing server (one Python process for the run)", () => {
     await expect(server.build({ generation: 0, statePath: join(dir, "x.json"), threads: null, writers: null })).rejects.toThrow("native-standing: --generation must be at least 1");
     await expect(server.build({ generation: 13, statePath: join(dir, "y.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
     await server.close();
+  });
+
+  it("refuses an answer that is not JSON or does not name the file, whatever the process", async () => {
+    const dir = tempDir();
+    for (const reply of ["garbage", "wrong"]) {
+      const server = startStandingServer(request, spawnFake({ FAKE_REPLY: reply }));
+      await expect(server.build({ generation: 3, statePath: join(dir, "z.json"), threads: null, writers: 1 })).rejects.toThrow("did not report the standing file it wrote");
+      await server.close();
+    }
+  });
+
+  it("reports no CPU when its process cannot be read, and starts the real process by default (one that cannot start ends the run with a rule)", async () => {
+    const dir = tempDir();
+    const unreadable = { stat: () => null } as unknown as Proc;
+    const server = startStandingServer(request, spawnFake(), unreadable);
+    expect(await server.build({ generation: 3, statePath: join(dir, "p.json"), threads: null, writers: null })).toBe(0);
+    await server.close();
+    // the default starter runs `python` with the module's arguments: node refuses them and exits, which the server reports as its end
+    const gone = startStandingServer({ ...request, python: process.execPath });
+    await expect(gone.build({ generation: 3, statePath: join(dir, "q.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
+    await gone.close();
   });
 });
