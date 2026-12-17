@@ -2269,13 +2269,13 @@ mod tests {
         fainted.fainted = true;
         let own = side(
             "p1",
-            &[mon("aaa"), mon("bbb"), fainted],
+            &std::vec![mon("aaa"), mon("bbb"), fainted],
             [Some(0), Some(1), None],
             2,
         );
         let foes = side(
             "p2",
-            &[mon("aaa"), fainted, mon("ccc")],
+            &std::vec![mon("aaa"), fainted, mon("ccc")],
             [Some(0), Some(1), None],
             2,
         );

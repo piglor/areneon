@@ -3074,9 +3074,9 @@ mod tests {
             let mut text = String::new();
             let mut writer = JsonWriter::new(&mut text);
             reducer.write_state(&mut writer).unwrap();
-            let pp = text.find("\"pp\":{").unwrap();
-            let end = text[pp..].find('}').unwrap();
-            assert_eq!(text[pp..pp + end].matches(":5").count(), PP);
+            let (_, from_pp) = text.split_once("\"pp\":{").unwrap();
+            let (pp, _) = from_pp.split_once('}').unwrap();
+            assert_eq!(pp.matches(":5").count(), PP);
             // The next new move is a refusal, not a truncation.
             let one = [ReqMove {
                 object: true,
