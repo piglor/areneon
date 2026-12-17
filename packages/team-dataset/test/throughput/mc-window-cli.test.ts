@@ -33,6 +33,7 @@ const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { b
 const ledgerHeader = { backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
 const ledgerLines = `${JSON.stringify({ header: ledgerHeader })}\n`;
 const hash = createHash("sha256").update(jcs({ ...ledgerHeader, entities: [], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
+const BACKEND = { kind: "battle-native", backend_format: 1, backend_commit: probeHeader.backend.backend_commit, admission_hash: hash, routing_format: 2, tier: "full" };
 const formLines = `${JSON.stringify({ header: { ...ledgerHeader, admission_hash: hash } })}\n`;
 
 /** The files of a window at the real pins; the checkout says the pins the constants say. */
@@ -41,7 +42,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   writeFileSync(join(dir, "seat.json"), `${JSON.stringify({ record: { backend: { backend_commit: "a".repeat(40) } }, record_hash: "0".repeat(64) })}\n`);
   writeFileSync(join(dir, "ledger.jsonl"), ledgerLines);
   writeFileSync(join(dir, "form.jsonl"), formLines);
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ generation: { games: 2048, backends: [BACKEND], baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
   mkdirSync(join(dir, "module"));
   mkdirSync(join(dir, "ext"));
   writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
@@ -300,7 +301,7 @@ describe("mc-window preconditions with an mc-window/4 plan", () => {
     const none = io(fakeProc([]), {}, v.env);
     expect(runMcWindowCli(args(f, ["--plan", V4_PLAN]), none)).toBe(1);
     expect(failedOf(none)).toEqual(["checkpoints"]);
-    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1000, backends: [BACKEND], baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 64 }] }, model: { encoder: { options: {} } } }));
     const small = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), small);
     expect(failedOf(small)).toEqual(["run config", "checkpoints"]);
@@ -391,7 +392,7 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
   });
   it("does not ask for a damage-aware baseline entry of a generation plan: the training loop seats none", () => {
     const f = files();
-    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, baseline_games: [] }, model: { encoder: { options: {} } } }));
+    writeFileSync(f.config, JSON.stringify({ generation: { games: 1536, backends: [BACKEND], baseline_games: [] }, model: { encoder: { options: {} } } }));
     const v = v4Window(f);
     const fake = io(fakeProc([]), {}, v.env);
     runMcWindowCli(v4Args(f, v.run), fake);
