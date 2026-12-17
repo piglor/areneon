@@ -139,7 +139,7 @@ describe("the accounting of the arm's whole tree", () => {
     const roles = Object.fromEntries(record.cpu.by_role.map((r) => [r.role, r]));
     expect(Object.keys(roles).sort()).toEqual(["native_server", "node"]); // the stand-in is not named play-generation.ts, so the harness calls it by its program
     // the server child measured its own CPU; the accounting must hold at least that much of it, less a clock tick or two (the kernel counts in 10 ms ticks)
-    const burned = Math.floor((JSON.parse(readFileSync(join(outDir, "server-cpu.json"), "utf8")) as { cpu_us: number }).cpu_us / 1000);
+    const burned = Math.floor((JSON.parse(readFileSync(join(dir, "arm", "server-cpu.json"), "utf8")) as { cpu_us: number }).cpu_us / 1000);
     expect(burned).toBeGreaterThanOrEqual(200);
     const TICKS_MS = 20;
     expect(roles.native_server?.cpu_ms).toBeGreaterThanOrEqual(burned - TICKS_MS);
