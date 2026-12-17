@@ -2720,6 +2720,7 @@ mod tests {
     use super::*;
     use crate::history::{HistoryData, StallCounter};
     use crate::reducer::request::ReqMove;
+    use crate::reducer::state::PP;
 
     /// A reducer is a fixed-capacity value of hundreds of kilobytes: the tests run on a stack that holds it.
     fn big(body: impl FnOnce() + Send + 'static) {
@@ -2989,7 +2990,7 @@ mod tests {
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = numbered("m", 17);
+            let move_ids = numbered("m", PP + 1);
             let rows: Vec<ReqMove<'_>> = move_ids
                 .iter()
                 .map(|id| ReqMove {
@@ -3004,7 +3005,7 @@ mod tests {
                 let mut reducer = start(&v);
                 reducer.feed_request("|request|{}", Ok(input))
             };
-            // move PP of one Pokemon (16)
+            // move PP of one Pokemon (PP)
             let entries = [entry(&[], &[])];
             let active = [ReqActive::Entry {
                 extra: &[],
@@ -3017,7 +3018,7 @@ mod tests {
             ));
             let ok = [ReqActive::Entry {
                 extra: &[],
-                moves: &rows[..16],
+                moves: &rows[..PP],
                 mega: true,
             }];
             assert!(run(&request_for(&entries, &ok)).is_ok());
@@ -3038,6 +3039,60 @@ mod tests {
             assert!(matches!(
                 run(&request_for(&entries, &[])),
                 Err(Fail::Cap(Field::Roster))
+            ));
+        });
+    }
+
+    #[test]
+    fn the_pp_of_every_move_a_copying_pokemon_listed_is_kept_and_written() {
+        big(|| {
+            let v = vocab(true, false);
+            let move_ids = numbered("m", PP);
+            let entries = [entry(&[], &[])];
+            let mut reducer = start(&v);
+            // A Ditto that copied a new foe each time lists four new moves in each request.
+            for group in move_ids.chunks(4) {
+                let rows: Vec<ReqMove<'_>> = group
+                    .iter()
+                    .map(|id| ReqMove {
+                        object: true,
+                        extra: &[],
+                        id: Some(id),
+                        pp: Some(5),
+                        maxpp_numeric: true,
+                    })
+                    .collect();
+                let active = [ReqActive::Entry {
+                    extra: &[],
+                    moves: &rows,
+                    mega: false,
+                }];
+                reducer
+                    .feed_request("|request|{}", Ok(&request_for(&entries, &active)))
+                    .unwrap();
+            }
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            reducer.write_state(&mut writer).unwrap();
+            let pp = text.find("\"pp\":{").unwrap();
+            let end = text[pp..].find('}').unwrap();
+            assert_eq!(text[pp..pp + end].matches(":5").count(), PP);
+            // The next new move is a refusal, not a truncation.
+            let one = [ReqMove {
+                object: true,
+                extra: &[],
+                id: Some("extra"),
+                pp: Some(5),
+                maxpp_numeric: true,
+            }];
+            let active = [ReqActive::Entry {
+                extra: &[],
+                moves: &one,
+                mega: false,
+            }];
+            assert!(matches!(
+                reducer.feed_request("|request|{}", Ok(&request_for(&entries, &active))),
+                Err(Fail::Cap(Field::Pp))
             ));
         });
     }
