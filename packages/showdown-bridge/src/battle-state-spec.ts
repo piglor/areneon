@@ -259,15 +259,15 @@ function checkBinding(spec: BattleStateSpec, binding: BattleStateBinding): void 
 export const battleStateSpecHash = (spec: BattleStateSpec): string => sha256Hex(jcs(spec as unknown as Json));
 
 /** The binding of the pinned engine: the golden engine-data v2 table and team vocabulary, and the counts read from the engine. */
-export function bindingFor(engine: Engine, formatId: string, dir: string = GOLDEN_DIR): BattleStateBinding {
+export function bindingFor(engine: Engine, formatId: string, read: (name: string) => string = (name) => readFileSync(join(GOLDEN_DIR, name), "utf8")): BattleStateBinding {
   const format = engine.sim.Dex.formats.get(formatId);
   const rules = engine.sim.Dex.formats.getRuleTable(format);
   if (rules.maxMoveCount === undefined) throw new BattleStateSpecError(`the rule table of ${formatId} has no move count`);
   const battle = new engine.sim.Battle({ formatid: formatId, seed: `sodium,${"0".repeat(31)}1` }) as unknown as { activePerHalf: number; sides: unknown[]; prng: { getSeed(): string } };
   const seed = battle.prng.getSeed().split(",")[1] as string;
-  const vocabulary = JSON.parse(readFileSync(join(dir, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string };
+  const vocabulary = JSON.parse(read("team-vocabulary.summary.json")) as { vocabulary_hash: string };
   return {
-    engine_data: JSON.parse(readFileSync(join(dir, "engine-data-2.json"), "utf8")) as VocabularyTable,
+    engine_data: JSON.parse(read("engine-data-2.json")) as VocabularyTable,
     vocabulary_hash: vocabulary.vocabulary_hash,
     counts: {
       players: battle.sides.length,
@@ -283,8 +283,8 @@ export function bindingFor(engine: Engine, formatId: string, dir: string = GOLDE
 }
 
 /** The committed record for a format, read through the reader against the pinned engine. */
-export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.27c735b6.json`, import.meta.url)): BattleStateSpec {
-  const spec = readBattleStateSpec(JSON.parse(readFileSync(path, "utf8")), bindingFor(engine, formatId));
+export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.27c735b6.json`, import.meta.url), read?: (name: string) => string): BattleStateSpec {
+  const spec = readBattleStateSpec(JSON.parse(readFileSync(path, "utf8")), bindingFor(engine, formatId, read));
   if (spec.format_id !== formatId) throw new BattleStateSpecError(`the record is for ${spec.format_id}, not ${formatId}`);
   return spec;
 }

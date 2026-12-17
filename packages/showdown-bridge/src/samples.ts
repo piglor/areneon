@@ -6,8 +6,6 @@
 // capture with the committed files.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { jcs, type Json } from "./canonical-json.ts";
@@ -17,9 +15,8 @@ import { evaluationSamples } from "./evaluation-samples.ts";
 import { type EngineData, engineDataHash, exportEngineData, exportEngineDataV2 } from "./engine-data.ts";
 import type { Engine } from "./engine.ts";
 import { episodeFromRecord } from "./episode-io.ts";
-import { GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticFixtureHashes, syntheticTeam } from "./golden.ts";
+import { GOLDEN_FORMAT, syntheticFixtureHashes } from "./golden.ts";
 import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
-import { MOVE_CLASSES_FILE, type MoveClassTable } from "./move-classes.ts";
 import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
 import { usageWeightTableSamples } from "./usage-weight-table-samples.ts";
@@ -48,7 +45,8 @@ import { contractVersions } from "./policy-protocol.ts";
 import { battleClass, stampTeam, teamHash } from "./team-class.ts";
 import { canonicalTeamHash, logicalSnapshotHash, recordHash, shardLogicalHash } from "./team-records.ts";
 import { exportPaste } from "./teams.ts";
-import { readTeamVocabulary, TEAM_VOCABULARY_FILE, teamVocabularyHash } from "./team-vocabulary.ts";
+import { sampleGoldenBattle, sampleMoveClasses, sampleSyntheticTeam, sampleTeamVocabulary } from "./sample-inputs.ts";
+import { readTeamVocabulary, teamVocabularyHash } from "./team-vocabulary.ts";
 import { evaluationRunManifest, loadTrainingSet } from "./training-loader.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 import type { RequestRecord } from "./runner.ts";
@@ -75,9 +73,9 @@ function mutated<T>(value: T, change: (copy: Record<string, unknown>) => void): 
  * A `reader-invalid` sample passes the schema; the contract's reader refuses it.
  */
 export async function contractSamples(engine: Engine): Promise<Record<string, unknown>> {
-  const record = await goldenBattle(engine);
-  const known = syntheticFixtureHashes(engine);
-  const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], known);
+  const record = await sampleGoldenBattle(engine);
+  const known = syntheticFixtureHashes(engine, sampleSyntheticTeam());
+  const team = stampTeam(sampleSyntheticTeam() as PrivateTeamSpec["team"], known);
   // The golden battle has all three phases (golden.test.ts pins GOLDEN_PHASES).
   const first = (phase: RequestRecord["phase"]) => record.requests.p1.find((r) => r.phase === phase) as RequestRecord;
   const preview = first("preview");
@@ -472,7 +470,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
 
   // The team system's records (ADR-013 section 4). The team is the golden
   // synthetic one; ids and keys that name no real artefact are placeholders.
-  const goldenSets = syntheticTeam();
+  const goldenSets = sampleSyntheticTeam();
   const labelSet = {
     schema_version: 1,
     label_set_id: "golden-labels",
@@ -539,8 +537,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const mixtureUsage = { kind: "usage", share_permille: 500, usage_table_hash: hexOf("c"), species_root: 2, set_root: 1, floor_permille: 100 };
   const mixture = (components: unknown[] = [mixtureRoleSets, mixtureUniform]) => ({ kind: "mixture", components });
   const gates = (change: Record<string, unknown> = {}) => ({ p2_min_accept_permille: 500, p3_min_bits: 40, p4_min_strata_permille: 750, ...change });
-  // The golden vocabulary is read, not exported: the export takes seconds, and team-vocabulary.test.ts holds the file equal to a fresh one.
-  const fullVocabulary = readTeamVocabulary(JSON.parse(readFileSync(join(GOLDEN_DIR, TEAM_VOCABULARY_FILE), "utf8")), full);
+  // The frozen sample vocabulary is read, not exported: the export takes seconds, and sample-engine.test.ts holds its hash equal to a fresh export at the sample commit.
+  const fullVocabulary = readTeamVocabulary(sampleTeamVocabulary(), full);
   const vocabularyEntries = fullVocabulary.roster.filter((r) =>
     full.species.some((x) => x.id === r.id && x.base_species === r.id),
   ).slice(0, 2).map((r) => ({ ...r, moves: r.moves.slice(0, 2) as [string, ...string[]] }));
@@ -578,8 +576,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     })),
   };
   const roleSetsWith = (change: (t: Record<string, unknown>) => void) => mutated(roleSets, change);
-  // The move classes (#1164): the golden file, read (move-classes.test.ts holds it equal to a fresh export); the complete table closes against `full`.
-  const moveClasses = JSON.parse(readFileSync(join(GOLDEN_DIR, MOVE_CLASSES_FILE), "utf8")) as MoveClassTable;
+  // The move classes (#1164): the frozen file, read; the complete table closes against `full`.
+  const moveClasses = sampleMoveClasses();
   const moveClassesWith = (change: (t: Record<string, unknown>) => void) => mutated(moveClasses, change);
   const firstSets = (t: Record<string, unknown>) => (t.species as { sets: Record<string, unknown>[] }[])[0]?.sets as Record<string, unknown>[];
   const datasetManifest = {

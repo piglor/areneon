@@ -10,7 +10,8 @@
 
 import type { Engine } from "./engine.ts";
 import { playGame } from "./evaluation-harness.ts";
-import { firstLegal, GOLDEN_FORMAT, syntheticTeam } from "./golden.ts";
+import { firstLegal, GOLDEN_FORMAT } from "./golden.ts";
+import { sampleSyntheticTeam } from "./sample-inputs.ts";
 import { buildProgressGameRecord } from "./progress-evaluation.ts";
 import { omniscientLogHash, progressRecordHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts } from "./progress-records.ts";
 import { progressGameStreams } from "./progress-seed.ts";
@@ -32,7 +33,7 @@ export interface ProgressSamples {
 
 export async function progressSamples(engine: Engine): Promise<ProgressSamples> {
   const run_id = "tiny-run";
-  const team = syntheticTeam();
+  const team = sampleSyntheticTeam();
   const played = await playGame({
     engine,
     formatId: GOLDEN_FORMAT,

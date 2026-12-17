@@ -2,13 +2,14 @@
 // golden team (the recorder's own traces are long; its tests hold them to the contract). Reader-invalid traces pass the schema
 // and break one rule of the core's reader each (`@areneon/differential`'s `readBattleTrace`, whose tests read these files).
 import { SAMPLE_SHOWDOWN_COMMIT } from "./sample-engine.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "./golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED } from "./golden.ts";
+import { sampleSyntheticTeam } from "./sample-inputs.ts";
 import { teamHash } from "./team-class.ts";
 
 type Cases = Record<string, unknown>;
 
 const HASH = (c: string): string => c.repeat(64);
-const team = syntheticTeam();
+const team = sampleSyntheticTeam();
 const lines = (...l: string[]): { p1: string[]; p2: string[] } => ({ p1: [...l], p2: [...l] });
 
 /** A two-step trace: the start (Team Preview requests) and the step of both seats' orders, which ends the battle. */

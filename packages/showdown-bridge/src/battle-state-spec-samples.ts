@@ -5,14 +5,15 @@
 
 import type { Engine } from "./engine.ts";
 import { loadBattleStateSpec } from "./battle-state-spec.ts";
+import { readSampleInput, SAMPLE_INPUTS_DIR } from "./sample-inputs.ts";
 
 type Cases = Record<string, unknown>;
 
 const field = (copy: any, id: string): any => copy.fields.find((f: any) => f.id === id);
 const column = (copy: any, name: string): any => copy.encoder.find((c: any) => c.column === name);
 
-export function battleStateSpecSamples(engine: Engine, formatId: string): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const base = loadBattleStateSpec(engine, formatId);
+export function battleStateSpecSamples(engine: Engine, formatId: string, dir: string = SAMPLE_INPUTS_DIR): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
+  const base = loadBattleStateSpec(engine, formatId, undefined, (name) => readSampleInput(name, dir));
   const change = (fn: (copy: any) => void): Record<string, unknown> => {
     const copy = structuredClone(base) as unknown as Record<string, unknown>;
     fn(copy);

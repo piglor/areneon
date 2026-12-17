@@ -1,6 +1,7 @@
 // The engine the shared contract samples are captured and checked against (`fixtures/contracts/sample-engine.json`).
 // It is a fixed commit with its own build (`make sample-engine`, under `.tmp/sample-engine`), never the live pin, so a
-// change of the live engine or the active format does not change a sample. Imports no other Areneon module but the
+// change of the live engine pin does not change a sample. (The team pastes, the mechanics config and the format id the
+// samples use still follow the active format.) Imports no other Areneon module but the
 // engine loader. A record that is not exactly this shape is a typed failure.
 
 import { existsSync, readFileSync } from "node:fs";

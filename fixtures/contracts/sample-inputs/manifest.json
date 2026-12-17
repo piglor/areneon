@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "files": {
+    "engine-data-2.json": "ad14ed029d3337a412aa919b393936202cfd289be298f4d34afcc114a326c062",
+    "move-classes.json": "c05e57db54a1264ca5a989c2fee98aaecba98367f6d1684f3429391776501659",
+    "synthetic-team.json": "a223187cdcbbf06a6ac8b37777567d6880c42d2a9b38200082a26f2471672ba0",
+    "team-vocabulary.json": "9873815c5e156591c31d970c8ca244da09279a39f56b945c2d7fb062c798aa41",
+    "team-vocabulary.summary.json": "e224df1758cfe313bc4abad460194757a3304b33ab4cbf2119a4613e3974af12"
+  }
+}

@@ -86,10 +86,18 @@ const LIVE_PIN_READS: [string, RegExp][] = [
   ["the submodule path", /vendor\/pokemon-showdown/],
   ["loadEngine with its defaults", /\bloadEngine\(\s*\)/],
   ["the live engine memo", /\bpinnedEngine\b/],
+  ["the live golden directory", /\bGOLDEN_DIR\b/],
+  ["the live golden battle", /\bgoldenBattle\b/],
+  ["the live synthetic team", /\bsyntheticTeam\(/],
+  ["the live golden vocabulary", /\bgoldenTeamVocabulary\b/],
+  ["a live golden file name", /\b(MOVE_CLASSES_FILE|TEAM_VOCABULARY_FILE)\b/],
+  ["the live golden fixtures path", /fixtures\/showdown/],
+  ["a live engine-data file", /["'`/]engine-data(-2)?\.json/],
 ];
 
 // Each of these falls back to the live pin when it is not given `engine`, so a call must name one.
 const NEEDS_ENGINE = ["readEpisode", "readEpisodeObserved", "episodeFromRecord", "loadTrainingSet", "policyActor"];
+const callWithoutSampleTeam = /\bsyntheticFixtureHashes\(([^;]*)/g;
 const callWithoutEngine = new RegExp(`\\b(${NEEDS_ENGINE.join("|")})\\(([^;]*)`, "g");
 
 /** The live-pin reads in `source`, ignoring whole-line comments. */
@@ -100,6 +108,7 @@ function liveReads(source: string): string[] {
     .join("\n");
   const reads = LIVE_PIN_READS.filter(([, pattern]) => pattern.test(code)).map(([what]) => what);
   for (const [, , rest] of code.matchAll(callWithoutEngine)) if (!/\bengine\b/.test(rest as string)) reads.push("a call that falls back to the live engine");
+  for (const [, rest] of code.matchAll(callWithoutSampleTeam)) if (!/\bsample/i.test(rest as string)) reads.push("a call that falls back to the live synthetic team");
   return reads;
 }
 
@@ -126,6 +135,15 @@ describe("the contract sample generators", () => {
     expect(liveReads("await loadTrainingSet({ episodes, known_synthetic: known });")).toEqual(["a call that falls back to the live engine"]);
     expect(liveReads("await readEpisode(value, { known_synthetic, engine });")).toEqual([]);
     expect(liveReads("await loadTrainingSet({ episodes, engine, known_synthetic: known });")).toEqual([]);
+    expect(liveReads("const record = await goldenBattle(engine);")).toEqual(["the live golden battle"]);
+    expect(liveReads("const sets = syntheticTeam();")).toEqual(["the live synthetic team"]);
+    expect(liveReads("join(GOLDEN_DIR, MOVE_CLASSES_FILE)")).toEqual(["the live golden directory", "a live golden file name"]);
+    expect(liveReads("readTeamVocabulary(goldenTeamVocabulary())")).toEqual(["the live golden vocabulary"]);
+    expect(liveReads("const f = 'fixtures/showdown/x';")).toEqual(["the live golden fixtures path"]);
+    expect(liveReads("join(dir, 'engine-data-2.json')")).toEqual(["a live engine-data file"]);
+    expect(liveReads("const known = syntheticFixtureHashes(engine);")).toEqual(["a call that falls back to the live synthetic team"]);
+    expect(liveReads("const known = syntheticFixtureHashes(engine, sampleSyntheticTeam());")).toEqual([]);
+    expect(liveReads("const record = await sampleGoldenBattle(engine);")).toEqual([]);
     expect(liveReads("// PINNED_SHOWDOWN_COMMIT is not read here\nconst engine = loadSampleEngine();")).toEqual([]);
   });
 });
