@@ -191,8 +191,10 @@ def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
     assert "# ---- Pinned inputs:" in text
     assert "# ---- End of the pinned inputs. ----" in text
     # The pins are not inputs: no dispatch input can change them.
+    triggers: dict[Any, Any] = doc()
+    inputs = triggers[True]["workflow_dispatch"]["inputs"]  # YAML reads the key `on` as True
     for name in ("dataset", "tag", "sha256", "format"):
-        assert not any(name in key for key in doc()[True]["workflow_dispatch"]["inputs"])
+        assert not any(name in key for key in inputs)
 
 
 def report_check(report: dict[str, Any], tmp_path: Path) -> subprocess.CompletedProcess[str]:
