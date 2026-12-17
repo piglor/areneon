@@ -308,3 +308,200 @@ def test_the_shortcut_needs_the_schema_to_say_nothing_more_about_a_log(
 
     monkeypatch.setattr("areneon_contracts.training.schema", odd)
     assert training._log_shortcut_sound() is False
+
+
+FEATURES = ("battle-features.json", "battle-features-2.json", "battle-features-3.json")
+OUTCOME = "battle-features-outcome.json"
+
+
+class Spy:
+    """A validator that records the instances it is asked about."""
+
+    def __init__(self, inner: Any, seen: list[Any]) -> None:
+        self.inner = inner
+        self.seen = seen
+
+    def is_valid(self, instance: Any) -> bool:
+        self.seen.append(instance)
+        return bool(self.inner.is_valid(instance))
+
+
+def test_a_valid_features_block_is_not_checked_by_the_row_unions() -> None:
+    base = load(CORPUS / "valid" / OUTCOME)
+    reader = ExampleReader()
+    assert reader._split is not None
+    seen: list[Any] = []
+    reader._split = dataclasses.replace(reader._split, reduced=Spy(reader._split.reduced, seen))
+    for _ in range(3):
+        reader.parse(copy.deepcopy(base))
+    assert seen
+    assert all("candidate_features" not in instance for instance in seen)
+
+
+@pytest.mark.parametrize("name", [*FEATURES, OUTCOME, "battle-features-3-refused.json"])
+def test_the_features_corpus_samples_agree(name: str) -> None:
+    base = load(CORPUS / "valid" / name)
+    agree([base, copy.deepcopy(base), base])
+
+
+def first_rows(example: dict[str, Any]) -> tuple[str, list[Any]]:
+    features = example["candidate_features"]
+    for key, value in features.items():
+        if isinstance(value, list) and value and isinstance(value[0], dict):
+            return key, value
+    raise AssertionError("no rows")
+
+
+def test_damaged_features_get_the_verdicts_and_messages_of_the_whole_check() -> None:
+    base = load(CORPUS / "valid" / OUTCOME)
+    key, rows = first_rows(base)
+    assert rows
+    cases: list[Any] = [
+        lambda e: first_rows(e)[1][0].__setitem__("kind", "other"),
+        lambda e: first_rows(e)[1][0].__setitem__("kind", 3),
+        lambda e: first_rows(e)[1][0].pop("kind"),
+        lambda e: first_rows(e)[1][0].__setitem__("extra", 1),
+        lambda e: first_rows(e)[1][0].__setitem__("slot", 99999999999),
+        lambda e: first_rows(e)[1][0].__setitem__("slot", -1),
+        lambda e: first_rows(e)[1][0].__setitem__("slot", "0"),
+        lambda e: first_rows(e)[1][0].__setitem__("slot", 1.5),
+        lambda e: first_rows(e)[1][0].__setitem__("slot", True),
+        lambda e: first_rows(e)[1][0].__setitem__(1, 2),  # not a JSON value
+        lambda e: first_rows(e)[1].__setitem__(0, 5),
+        lambda e: first_rows(e)[1].__setitem__(0, None),
+        lambda e: first_rows(e)[1].__setitem__(0, {"kind": "computed"}),
+        lambda e: e["candidate_features"].__setitem__(first_rows(e)[0], "rows"),
+        lambda e: e["candidate_features"].__setitem__(first_rows(e)[0], [{}] * 2000),
+        lambda e: e["candidate_features"].__setitem__("unknown", []),
+        lambda e: e["candidate_features"].pop("feature_set"),
+        lambda e: e["candidate_features"].__setitem__("feature_set_hash", "zz"),
+        lambda e: e.__setitem__("candidate_features", None),
+        lambda e: e.__setitem__("candidate_features", []),
+    ]
+    for position, damage in enumerate(cases):
+        broken = copy.deepcopy(base)
+        damage(broken)
+        # The damaged example comes after a valid one, so the memory holds the valid rows.
+        agree([base, broken, base])
+        reader = ExampleReader()
+        assert outcome(reader.parse, copy.deepcopy(broken)) == outcome(full, broken), position
+    assert outcome(full, base)[0] == "accepted"
+    assert key
+
+
+def test_a_row_valid_in_one_array_is_not_taken_as_valid_in_another() -> None:
+    base = load(CORPUS / "valid" / OUTCOME)
+    features = base["candidate_features"]
+    names = [k for k, v in features.items() if isinstance(v, list) and v]
+    assert len(names) >= 2
+    moved = copy.deepcopy(base)
+    moved["candidate_features"][names[1]] = copy.deepcopy(features[names[0]])
+    agree([base, moved, base])
+    assert outcome(full, moved)[0] == "refused"
+
+
+def test_the_features_memory_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = load(CORPUS / "valid" / OUTCOME)
+    key, rows = first_rows(base)
+    monkeypatch.setattr(training, "_ROW_MEMORY", 5)
+    reader = ExampleReader()
+    for ppm in range(40):
+        example = copy.deepcopy(base)
+        example["candidate_features"][key] = [{**rows[0], "mean_ppm": ppm}]
+        reader.parse(example)
+    assert 1 <= len(reader._rows) <= 5
+
+
+def test_the_features_shortcut_needs_the_schema_to_say_exactly_what_it_assumes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = load(CORPUS / "valid" / OUTCOME)
+    real = schema
+
+    def altered(change: Any) -> Any:
+        def fake(name: str, version: int = 1) -> dict[str, Any]:
+            found = copy.deepcopy(real(name, version))
+            if name == "training-example":
+                change(found)
+            return found
+
+        return fake
+
+    def rows(s: dict[str, Any]) -> dict[str, Any]:
+        found: dict[str, Any] = s["$defs"]["CandidateFeatures"]["properties"]["rows"]
+        return found
+
+    breaks = [
+        lambda s: s["$defs"]["CandidateFeatures"].__setitem__("additionalProperties", True),
+        lambda s: s["$defs"]["CandidateFeatures"].__setitem__("allOf", []),
+        lambda s: s["$defs"]["CandidateFeatures"].__setitem__("dependentRequired", {}),
+        lambda s: rows(s)["items"].__setitem__("minProperties", 1),
+        lambda s: rows(s)["items"].__setitem__("required", ["kind"]),
+        lambda s: rows(s)["items"].__setitem__("type", "array"),
+        lambda s: rows(s)["items"]["oneOf"].append({"type": "object"}),
+        lambda s: rows(s)["items"]["oneOf"].__setitem__(0, {"type": "object"}),
+        lambda s: rows(s)["items"].pop("oneOf"),
+        lambda s: rows(s).__setitem__("items", {"$ref": "#/$defs/ComputedFeatureRow"}),
+        lambda s: s["$defs"]["ComputedFeatureRow"]["properties"]["kind"].__setitem__(
+            "const", "unsupported"
+        ),
+        lambda s: s["$defs"]["ComputedFeatureRow"]["properties"]["kind"].pop("const"),
+        lambda s: s["$defs"]["ComputedFeatureRow"]["required"].remove("kind"),
+        lambda s: s["$defs"]["UnsupportedFeatureRow"].__setitem__("type", "array"),
+        lambda s: s["$defs"]["UnsupportedFeatureRow"]["properties"]["kind"].__setitem__(
+            "const", "computed"
+        ),
+        lambda s: rows(s)["items"]["oneOf"][0].__setitem__(
+            "$ref",
+            "#/properties/candidate_features",  # resolves, but not under #/$defs/
+        ),
+        lambda s: rows(s)["items"]["oneOf"][0].__setitem__("description", "x"),
+        lambda s: rows(s).pop("items"),
+        lambda s: s["properties"]["candidate_features"].__setitem__("minProperties", 1),
+        lambda s: s["properties"]["candidate_features"].__setitem__("$ref", "#/$defs/Candidate"),
+        lambda s: s["required"].append("candidate_features"),
+        lambda s: s["properties"].pop("candidate_features"),
+    ]
+    for position, change in enumerate(breaks):
+        monkeypatch.setattr("areneon_contracts.training.schema", altered(change))
+        split = training._static_shortcut()
+        assert split is None or split.features is None, position
+        # Whatever the schema says, the reader decides as the whole check does on the real one.
+        reader = ExampleReader()
+        assert outcome(reader.parse, copy.deepcopy(base))[0] in ("accepted", "refused")
+    monkeypatch.undo()
+    split = training._static_shortcut()
+    assert split is not None
+    assert split.features is not None
+
+
+def test_a_description_beside_the_row_union_keeps_the_shortcut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = schema
+
+    def described(name: str, version: int = 1) -> dict[str, Any]:
+        found = copy.deepcopy(real(name, version))
+        if name == "training-example":
+            found["$defs"]["CandidateFeatures"]["properties"]["rows"]["items"]["description"] = "x"
+        return found
+
+    monkeypatch.setattr("areneon_contracts.training.schema", described)
+    split = training._static_shortcut()
+    assert split is not None
+    assert split.features is not None
+
+
+def test_a_row_array_that_is_not_a_list_is_left_to_the_full_check() -> None:
+    reader = ExampleReader()
+    assert reader._split is not None
+    features = reader._split.features
+    assert features is not None
+
+    class Anything:
+        def is_valid(self, instance: Any) -> bool:
+            return True
+
+    open_shell = dataclasses.replace(features, shell=Anything())
+    for value in (None, 5, "rows", {"kind": "computed"}):
+        assert reader._features_valid({"rows": value}, open_shell) is False
