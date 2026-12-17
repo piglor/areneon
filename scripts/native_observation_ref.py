@@ -33,10 +33,11 @@ from areneon_ml.model.encoder import (
 )
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.reducer import ReducerError, Vocabulary
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts.native_reducer_subset import reducer_records
 
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 
 # The harness's encoder option set (ADR-033 section 4 gives the main lineage's option sets at A3):
 # the small, optionless configuration the encoder tests use. It reaches `bit-equality.json` through

@@ -16,6 +16,7 @@
 //   x (every ability, item and condition of the effects record that acts on that move's events), derived from the record and the
 //   engine's data, never by hand; the rare pairs a random draw misses.
 // Evaluation code never imports this module (a source scan in its test).
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import {
   addBatch,
   type Backend,
@@ -175,9 +176,9 @@ export function kernelLedger(h: KernelHarness, runs: readonly KernelCorpusRun[])
  * mechanics config the envelope reads, and its data.
  */
 export const KERNEL_INPUTS: readonly string[] = [
-  "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
-  "config/mechanics/gen9championsvgc2026regmc.json",
-  "fixtures/showdown/gen9championsvgc2026regmc/mechanics-inventory.json",
+  `config/backends/${ACTIVE_FORMAT}.damage-kernel.effects.27c735b6.json`,
+  `config/mechanics/${ACTIVE_FORMAT}.json`,
+  `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
   "packages/showdown-bridge/src/canonical-json.ts",
   "packages/showdown-bridge/src/damage-kernel-backend.ts",
   "packages/showdown-bridge/src/damage-kernel-data.ts",
@@ -191,7 +192,7 @@ export const KERNEL_INPUTS: readonly string[] = [
 ];
 
 /** The committed ledger of the kernel version (its lines form, `admissionLines`) and the hash it must have. */
-export const KERNEL_LEDGER = "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl";
+export const KERNEL_LEDGER = `config/backends/${ACTIVE_FORMAT}.damage-kernel.admission.27c735b6.jsonl`;
 export const KERNEL_ADMISSION_HASH = "e7c24895e4f4d9c69e4ea93118d8384b5fc9eda2fc09dcebdbdb76e086d5f81d";
 
 /** The names the bridge's index exports from the kernel's modules (read from the index, so a new export is scanned too). */
@@ -256,7 +257,7 @@ export interface QuerySpec {
   state: { weather?: string | null; terrain?: string | null; trick_room?: boolean; sides?: Partial<Record<"aurora_veil" | "light_screen" | "reflect" | "tailwind", boolean>>[] };
 }
 
-export const TARGETED_FILE = fileURLToPath(new URL("../../../fixtures/backends/gen9championsvgc2026regmc/damage-kernel-targeted.json", import.meta.url));
+export const TARGETED_FILE = fileURLToPath(new URL(`../../../fixtures/backends/${ACTIVE_FORMAT}/damage-kernel-targeted.json`, import.meta.url));
 
 interface NameDex {
   species: { get(id: string): { name: string } };

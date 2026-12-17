@@ -1372,9 +1372,10 @@ mod tests {
     #[test]
     fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let path = root.join(
-            "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl",
-        );
+        let format = crate::active::format_id().unwrap();
+        let path = root.join(format!(
+            "config/backends/{format}.native-probe.admission.27c735b6-b50684fa.jsonl"
+        ));
         let header: Value =
             serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())
                 .unwrap();
@@ -1386,7 +1387,7 @@ mod tests {
         )
         .expect("the committed ledger reads under its own commits")
         .with_form_table(
-            &root.join("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+            &root.join(format!("fixtures/showdown/{format}/form-table.json")),
             header["showdown_commit"].as_str().unwrap(),
         )
         .expect("the engine's form table");

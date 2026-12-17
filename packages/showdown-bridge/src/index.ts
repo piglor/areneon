@@ -892,3 +892,4 @@ export { type GamePlan, type GenerationOptions, type GenerationResult, type Nati
 export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, replyTo, serveLine, slimReply } from "./probe-service.ts";
 export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";
 export { supersededRecords } from "./superseded-records.ts";
+export { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, ACTIVE_REGULATION, ActiveRegulationError, parseActiveRegulation, readActiveRegulation, type ActiveRegulation } from "./active-regulation.ts";

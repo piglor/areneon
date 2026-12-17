@@ -25,6 +25,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from areneon_ml.regulation import ACTIVE_FORMAT
+
 PASS = "PASS"
 DRIFT = "DRIFT"  # a command failed: a golden, table or parity result differs
 REWRITTEN = "REWRITTEN"  # the check passed but a tracked data file changed while it ran
@@ -33,7 +35,7 @@ ERROR = "ERROR"  # the check could not run (interpreter or engine missing, timeo
 ABSENT = "ABSENT"  # listed but not built yet
 FAILING = (DRIFT, REWRITTEN, SKIPPED, ERROR)
 
-SHOWDOWN = "fixtures/showdown/gen9championsvgc2026regmc"
+SHOWDOWN = f"fixtures/showdown/{ACTIVE_FORMAT}"
 BRIDGE = "packages/showdown-bridge"
 VITEST = ("pnpm", "exec", "vitest", "run")
 PYTEST = ("{py}", "-m", "pytest", "--no-cov", "-q", "-rs", "-p", "no:cacheprovider")

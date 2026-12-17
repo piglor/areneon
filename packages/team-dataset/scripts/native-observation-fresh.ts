@@ -3,13 +3,14 @@
 // Plays N seeded battles on the fixtures' dev teams (seeds from the commit) and replays every recipe of the regression corpus,
 // writing one battle file per battle to DIR (`<seed hex>.json`) and its recipe to DIR/recipes/. Exit 0 when every battle was
 // played, 1 when a battle itself failed (its recipe is still written, and recipes/_failures.json names it), 2 on a usage error.
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadEngine } from "@areneon/showdown-bridge";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { FreshUsageError, freshRecipes, parseFreshArgs, playRecipe, type Recipe, seedHex } from "../src/native-observation-fresh.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 
 let args;
 try {
