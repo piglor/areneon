@@ -51,7 +51,7 @@ import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, BattleRecord, ForfeitCause, Player } from "./runner.ts";
 import { importPaste } from "./teams.ts";
 import { stampTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
-import { loadTrainingSet, type StoredEpisode, type TrainingSet, writeStoredTrainingStream, writeTrainingStream } from "./training-loader.ts";
+import { loadTrainingSet, type StoredEpisode, type TrainSetup, type TrainingSet, writeStoredTrainingStream, writeTrainingStream } from "./training-loader.ts";
 import { type ChunkLimits } from "./chunked-file.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "./feature-recompute.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
@@ -861,6 +861,15 @@ export async function seatEpisodes(record: BattleRecord, teams: Record<Player, n
 }
 
 /** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
+/** What the examples of an Episode are made from beyond the Episode itself: the run's feature set, sheet source and formats, with the sidecars its play left. */
+function trainSetupParts(options: GenerationOptions, config: TrainingRunConfig, engine: Engine): Pick<TrainSetup, "features" | "sheet" | "formats"> {
+  return {
+    ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }),
+    ...(options.sheet === undefined ? {} : { sheet: { ...options.sheet, ...(options.features_dir === undefined ? {} : { precomputed: readSheetBlocks(options.sheet.port.features_hash, options.features_dir) }) } }),
+    ...formatsOf(config),
+  };
+}
+
 const formatsOf = (config: TrainingRunConfig): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
 
 /**
@@ -1024,6 +1033,12 @@ export interface NativePlay {
   audit?: { digest: NonNullable<NativeWriterOptions["audit"]>; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
   /** Called with the writers' result once the attempt's Episodes are written (the audit's count). */
   on_written?: (result: NativeAttemptResult) => void;
+  /**
+   * The attempt's scratch directory for the training examples of the Episodes the writers verify (`<hash>.jsonl`, `spoolExamples`): each
+   * Episode's persisted bytes are verified once, by the writer, and the training pass makes the stream from what was spooled. The owner of
+   * the directory removes it (a host that scores a sample again reads it first).
+   */
+  spool?: string;
 }
 
 /** What a native host needs from the generation to play a game: the game's guarded actors. */
@@ -1152,7 +1167,8 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: resolveFormat(options.engine, config.format_id).manifest, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
+    ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {} } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
   const played = result.games.map(({ plan_index, stored }) => {
     const entry = byGame.get(plan_index) as GamePlan;
@@ -1283,7 +1299,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await writeStoredTrainingStream({ episodes: stored, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...(options.features === undefined ? {} : { features: { engine, configs: options.features, ...(options.features_dir === undefined ? {} : { precomputed: readFeatureRows(engine, options.features, options.features_dir) }) } }), ...(options.sheet === undefined ? {} : { sheet: { ...options.sheet, ...(options.features_dir === undefined ? {} : { precomputed: readSheetBlocks(options.sheet.port.features_hash, options.features_dir) }) } }), ...formatsOf(config) }, { ...limits, path: options.stream_path });
+    set = await writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, engine) }, { ...limits, path: options.stream_path });
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");

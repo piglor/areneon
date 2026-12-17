@@ -9,7 +9,8 @@
 // checks against the stream.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ajvFor } from "@areneon/schema/ajv";
 import evaluationRunManifestSchema from "@areneon/schema/contracts/v1/evaluation-run-manifest.schema.json" with { type: "json" };
 import trainingExampleSchema from "@areneon/schema/contracts/v1/training-example.schema.json" with { type: "json" };
@@ -18,7 +19,7 @@ import type { EvaluationRunManifest } from "@areneon/schema/types/v1/evaluation-
 import type { TrainingExample } from "@areneon/schema/types/v1/training-example.ts";
 import type { TrainingSet } from "@areneon/schema/types/v1/training-set.ts";
 import { type FeatureConfigs, createFeatureMemo, FeatureBuildError } from "./candidate-features.ts";
-import { buildFeatures } from "./feature-build.ts";
+import { buildFeatures, configuredSetHash } from "./feature-build.ts";
 import { jcs, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
@@ -375,7 +376,7 @@ export async function loadTrainingSet(input: TrainingInput, limits: ChunkLimits 
   const pieces: string[] = [];
   let chars = 0;
   const set = await streamTraining(input, memoryFeed(input), limits, (example, line) => {
-    examples.push(example);
+    examples.push(example as TrainingExample);
     pieces.push(line);
     chars += line.length;
     // The stream as one string must fit one: a larger one is written with `writeTrainingStream`.
@@ -415,6 +416,12 @@ export interface StoredEpisode {
 export interface StoredTrainingInput extends Omit<TrainingInput, "episodes"> {
   /** In any order; the stream lists them by hash. */
   episodes: readonly StoredEpisode[];
+  /**
+   * The directory a native writer left each trained seat's training examples in (`spoolExamples`), as `<hash>.jsonl`: the lines the stream holds
+   * for that Episode, made from the Episode's one verification (of its persisted bytes). An Episode with a spool file is not read here; one
+   * without is read and checked as always.
+   */
+  spool?: string;
 }
 
 /**
@@ -437,7 +444,82 @@ export async function writeStoredTrainingStream(input: StoredTrainingInput, opti
 }
 
 /** Every Episode as `[hash, Episode]`, validated, in the order the stream lists them (hash order). */
-export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[string, Episode] | [string, Episode, readonly Observation[] | undefined]>;
+export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[string, Episode] | [string, Episode, readonly Observation[] | undefined] | [string, Spooled]>;
+
+/** The stream lines of one Episode that were made when its persisted bytes were verified (`spoolExamples`). */
+export class Spooled {
+  readonly lines: readonly string[];
+  constructor(lines: readonly string[]) {
+    this.lines = lines;
+  }
+}
+
+const SPOOL_FORMAT = "training-spool/1";
+
+/** What a spool file is made for besides its Episode: the trained policies, the formats, the run's feature set and sheet source, and the spool and example formats. */
+export function spoolSetupDigest(setup: {
+  behaviour_policy_id: string;
+  routed_behaviour_policy_id?: string | undefined;
+  features?: TrainSetup["features"] | undefined;
+  sheet?: TrainSetup["sheet"] | undefined;
+  formats?: readonly string[] | undefined;
+}): string {
+  const identity = {
+    format: SPOOL_FORMAT,
+    example_schema_version: 1,
+    behaviour_policy_id: setup.behaviour_policy_id,
+    routed_behaviour_policy_id: setup.routed_behaviour_policy_id ?? null,
+    formats: setup.formats ?? null,
+    features: setup.features === undefined ? null : configuredSetHash(setup.features.engine, setup.features.configs),
+    sheet: setup.sheet === undefined ? null : { features_hash: setup.sheet.port.features_hash, scenario_id: setup.sheet.scenario_id },
+  };
+  return createHash("sha256").update(jcs(identity as unknown as Json), "utf8").digest("hex");
+}
+
+/**
+ * The example lines (each ended by its newline) of a spool file, or undefined when there is none. A file is trusted only for what it says it
+ * is for: its header names the Episode hash (and, when `setup` is given, the digest of the run's training setup) and every line carries that
+ * Episode's hash. Anything else (a stale file, another Episode's, another run's) is refused.
+ */
+export function readSpool(path: string, hash: string, setup?: string): string[] | undefined {
+  if (!existsSync(path)) return undefined;
+  const [header, ...rest] = readFileSync(path, "utf8").split("\n");
+  const lines = rest.filter((line) => line !== "");
+  let head: { format?: unknown; episode_hash?: unknown; setup?: unknown } = {};
+  try {
+    head = JSON.parse(header as string) as typeof head;
+  } catch {
+    // the refusal below
+  }
+  const named = `"episode_hash":"${hash}"`;
+  if (head.format !== SPOOL_FORMAT || head.episode_hash !== hash || (setup !== undefined && head.setup !== setup) || lines.some((line) => !line.includes(named))) {
+    throw new TrainingLoaderError("a spooled Episode is not the one its name addresses, or was made for another training setup");
+  }
+  return lines.map((line) => `${line}\n`);
+}
+
+/** What a trained seat's examples are made from (the training input without its Episodes). */
+export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_policy_id" | "routed_behaviour_policy_id" | "features" | "sheet" | "formats">;
+
+/**
+ * The training examples of one Episode, written as `path` (the lines of its part of the stream), from the Episode's one verification
+ * (`verified`: what `readEpisodeObserved` built from its persisted bytes). The per-Episode checks of the training pass are made here, before
+ * anything is written; the generation-wide ones stay in the pass. The file appears whole or not at all.
+ */
+export async function spoolExamples(verified: { episode: Episode; observations: readonly Observation[] | undefined }, hash: string, setup: TrainSetup, limits: ChunkLimits, path: string): Promise<void> {
+  const { episode, observations } = verified;
+  checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id);
+  checkRegime(episode, hash, setup.formats, setup.sheet);
+  const lines: string[] = [];
+  for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations)) {
+    const line = `${jcs(example as unknown as Json)}\n`;
+    checkStringLength(line, limits, "a stream line");
+    lines.push(line);
+  }
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup) } as unknown as Json)}\n${lines.join("")}`);
+  renameSync(tmp, path);
+}
 
 function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: TrainingInput): EpisodeFeed {
   return async function* (evaluated) {
@@ -457,7 +539,8 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id }: StoredTrainingInput): EpisodeFeed {
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, features, sheet, formats }: StoredTrainingInput): EpisodeFeed {
+  const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats });
   return async function* (evaluated) {
     const seen = new Set<string>();
     for (const [index, { hash }] of episodes.entries()) {
@@ -468,6 +551,11 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
     if (seen.size === 0) throw new TrainingLoaderError("no Episode to load");
     const order = episodes.map((stored, index) => ({ ...stored, index })).sort((a, b) => (a.hash < b.hash ? -1 : 1));
     for (const { hash, path, index } of order) {
+      const spooled = spool === undefined ? undefined : readSpool(join(spool, `${hash}.jsonl`), hash, digest);
+      if (spooled !== undefined) {
+        yield [hash, new Spooled(spooled)];
+        continue;
+      }
       let stored: unknown;
       let text: string;
       try {
@@ -489,7 +577,7 @@ export async function streamTraining(
   { evaluation_manifests, behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats }: Pick<TrainingInput, "evaluation_manifests" | "behaviour_policy_id" | "routed_behaviour_policy_id" | "features" | "sheet" | "formats">,
   feed: EpisodeFeed,
   limits: ChunkLimits,
-  each: (example: TrainingExample, line: string) => void,
+  each: (example: TrainingExample | null, line: string) => void,
   data_class: TrainingSet["data_class"] = "synthetic",
 ): Promise<TrainingSet> {
   if (routed_behaviour_policy_id === "") throw new TrainingLoaderError("a TrainingSet's routed_behaviour_policy_id must not be empty");
@@ -509,6 +597,15 @@ export async function streamTraining(
   let count = 0;
   for await (const [hash, episode, observed] of feed(evaluated)) {
     hashes.push(hash);
+    if (episode instanceof Spooled) {
+      // The per-Episode checks and the examples were made when its persisted bytes were verified; the lines are the stream's own.
+      for (const line of episode.lines) {
+        digest.update(line, "utf8");
+        count++;
+        each(null, line);
+      }
+      continue;
+    }
     checkRegime(episode, hash, formats, sheet);
     for (const example of await examplesOf(episode, hash, features, sheet, undefined, observed)) {
       const line = `${jcs(example as unknown as Json)}\n`;
@@ -549,6 +646,12 @@ export async function readTrainingObserved(
   const { episode, observations } = await readEpisodeObserved(value, { known_synthetic, owned }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
   });
+  checkTrainingEpisode(episode, index, behaviour_policy_id, routed_behaviour_policy_id);
+  return { episode, observations };
+}
+
+/** What makes a checked Episode training data: a league Episode of the trained policy's own seats, synthetic with cc0-synthetic rights, and no class floor. */
+function checkTrainingEpisode(episode: Episode, index: number | string, behaviour_policy_id: string, routed_behaviour_policy_id?: string): void {
   const collection = episode.provenance.collection;
   if (collection === undefined) throw new TrainingLoaderError(`Episode ${index} has no collection record: it is not known to be training data`);
   if (collection.kind !== "league") {
@@ -565,5 +668,4 @@ export async function readTrainingObserved(
     const wanted = routed_behaviour_policy_id === undefined ? behaviour_policy_id : `${behaviour_policy_id} or ${routed_behaviour_policy_id}`;
     throw new TrainingLoaderError(`Episode ${index} was played by ${played}, not ${wanted}: only the trained policy's own seats train`);
   }
-  return { episode, observations };
 }

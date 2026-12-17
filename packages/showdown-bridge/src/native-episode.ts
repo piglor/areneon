@@ -173,6 +173,7 @@ export async function nativeSeatEpisodes(
   run_id: string,
   sides: Record<Player, string>,
   manifest: VersionManifest,
+  { verify = true }: { verify?: boolean } = {},
 ): Promise<Episode[]> {
   const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
   const episodes: Episode[] = [];
@@ -185,7 +186,7 @@ export async function nativeSeatEpisodes(
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
-      }),
+      }, { verify }),
     );
   }
   return episodes;
