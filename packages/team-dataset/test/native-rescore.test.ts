@@ -41,8 +41,11 @@ const answer = (query: Parameters<PolicyClient["ask"]>[1]) => {
 };
 const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({ beginGame: () => Promise.resolve(), ask: (_battle, query) => Promise.resolve(answer(query)) });
 
-type Mode = "same" | "flip" | "ask-fails" | "start-fails" | "close-fails" | "ask-fails-close-fails";
-type Log = { started: number; closed: number; queries: Parameters<PolicyClient["ask"]>[1][] };
+type Mode = "same" | "flip" | "ask-fails" | "start-fails" | "close-fails" | "ask-fails-close-fails" | "drift-first";
+/** The pick of a combined query: the draw, temperature and truncation of the play's own sample query. */
+type Pick = { u: number; temperature_ppm?: number; truncation?: { kind: "threshold"; min_ppm: number } };
+type Sent = Parameters<PolicyClient["ask"]>[1] & { sampling: { kind: string; pick?: Pick } };
+type Log = { started: number; closed: number; asked: number; queries: Sent[] };
 
 /** The fake policy's probabilities of a query: weights 1, 2, 3... over its candidates, in ppm (the first takes the rounding). */
 const priorOf = (query: Parameters<PolicyClient["ask"]>[1]): number[] => {
@@ -70,15 +73,22 @@ const playedWith = (offset: number, temperature_ppm?: number): RescoreInput["pla
 const batch1 = (log: Log, mode: Mode = "same"): (() => RescoreWorker) => () => ({
   start: () => (log.started++, mode === "start-fails" ? Promise.reject(new PolicyHandshakeError("secret handshake words")) : Promise.resolve()),
   close: () => (log.closed++, mode === "close-fails" || mode === "ask-fails-close-fails" ? Promise.reject(new Error("close failed")) : Promise.resolve()),
-  ask: (_battle, query) => {
-    log.queries.push(query);
+  // One forward answers both: the worker's second call is never made.
+  ask: () => (log.asked++, Promise.reject(new Error("the re-score asked a second forward"))),
+  evaluate: (_battle, query) => {
+    log.queries.push(query as Sent);
     if (mode === "ask-fails" || mode === "ask-fails-close-fails") return Promise.reject(new PolicyReplyError("secret reply words"));
-    const found = answer(query) as { choice: string };
-    return Promise.resolve(mode === "flip" ? { ...found, choice: `${found.choice} other` } : found) as never;
+    const pick = (query.sampling as { pick?: Pick }).pick as Pick;
+    const found = answer({ ...query, sampling: { kind: "sample", ...pick } } as never) as { choice: string };
+    const prior = priorOf(query);
+    if (mode === "drift-first" && log.queries.length === 1 && prior.length > 1) {
+      prior[0] = (prior[0] as number) + loadRescoreBound().bound_ppm + 1;
+      prior[1] = (prior[1] as number) - loadRescoreBound().bound_ppm - 1;
+    }
+    return Promise.resolve({ identity: query.identity, prior_ppm: prior, value_ppm: 0, choice: mode === "flip" ? `${found.choice} other` : found.choice }) as never;
   },
-  evaluate: (_battle, query) => Promise.resolve({ prior_ppm: priorOf(query), value_ppm: 0 }) as never,
 });
-const logOf = (): Log => ({ started: 0, closed: 0, queries: [] });
+const logOf = (): Log => ({ started: 0, closed: 0, asked: 0, queries: [] });
 
 const standIn = (): NativeBackend => {
   const real = showdownBattleBackend(engine) as unknown as BattleBackend;
@@ -213,11 +223,13 @@ describe("a generation scored again at batch 1", () => {
     expect(seen?.ms).toBeGreaterThanOrEqual(0);
     expect(log).toMatchObject({ started: 1, closed: 1 });
     expect(log.queries).toHaveLength(seen?.sampled as number);
-    expect(log.queries.every((q) => q.sampling.kind === "sample" && Number.isInteger(q.sampling.u) && q.policy_id === POLICY)).toBe(true);
+    expect(log.queries.every((q) => q.sampling.kind === "evaluate" && Number.isInteger(q.sampling.pick?.u) && q.policy_id === POLICY)).toBe(true);
+    // One forward per decision: the combined query, never a second ask.
+    expect(log.asked).toBe(0);
     // The same generation draws the same sample again.
     const again = logOf();
     await playNativeGeneration(input(join(dir, "clean-again"), withPlayed(playedWith(0), batch1(again))));
-    const ids = (l: Log): string[] => l.queries.map((q) => `${q.identity.request_hash}/${q.sampling.kind === "sample" ? q.sampling.u : ""}`).sort();
+    const ids = (l: Log): string[] => l.queries.map((q) => `${q.identity.request_hash}/${q.sampling.pick?.u ?? ""}`).sort();
     expect(ids(again)).toEqual(ids(log));
   }, 300_000);
 
@@ -250,6 +262,21 @@ describe("a generation scored again at batch 1", () => {
     expect((above as Error).message).toMatch(/more than the reviewed bound/);
     expect((error as NativeRescoreError).seen).toMatchObject({ max_prior_diff_ppm: bound + 1, bound_ppm: bound });
     expect(existsSync(join(dir, "above", "attempts", "1"))).toBe(false);
+  }, 300_000);
+
+  it("trips on one planted divergence in the worker's own prior, and on a sampled decision the worker answers without a choice", async () => {
+    const bound = loadRescoreBound().bound_ppm;
+    const planted = await playNativeGeneration(input(join(dir, "planted"), { ...withPlayed(playedWith(0), batch1(logOf(), "drift-first")), max_attempts: 1 })).catch((e: unknown) => e as Error);
+    let error: unknown = planted;
+    while (error instanceof Error && !(error instanceof NativeRescoreError)) error = error.cause;
+    expect(error).toBeInstanceOf(NativeRescoreError);
+    expect((error as NativeRescoreError).seen).toMatchObject({ max_prior_diff_ppm: bound + 1, bound_ppm: bound });
+    // A worker that answers the combined query with no choice is a typed failure of the rule, not a silent pass.
+    const headless = (): RescoreWorker => ({ ...batch1(logOf())(), evaluate: (_battle, query) => Promise.resolve({ identity: query.identity, prior_ppm: priorOf(query), value_ppm: 0 }) as never });
+    const failure = await playNativeGeneration(input(join(dir, "headless"), { ...withPlayed(playedWith(0), headless), max_attempts: 1 })).catch((e: unknown) => e as Error);
+    let cause: unknown = failure;
+    while (cause instanceof Error && !(cause instanceof NativeRescoreError)) cause = cause.cause;
+    expect((cause as NativeRescoreError).message).toMatch(/^the batch-1 worker could not score the sample/);
   }, 300_000);
 
   it("takes the bound from the config record, not from the code", async () => {
@@ -287,7 +314,7 @@ describe("a generation scored again at batch 1", () => {
     const log = logOf();
     await playNativeGeneration(input(out, { options: { engine, config: truncated, generation: 1, policy_id: POLICY, client: client(), pool }, ...withPlayed(playedWith(0, 500_000), batch1(log)) }));
     expect(log.queries.length).toBeGreaterThan(0);
-    expect(log.queries.every((q) => q.sampling.kind === "sample" && q.sampling.temperature_ppm === 500_000 && q.sampling.truncation?.kind === "threshold" && q.sampling.truncation.min_ppm === 50_000)).toBe(true);
+    expect(log.queries.every((q) => q.sampling.kind === "evaluate" && q.sampling.pick?.temperature_ppm === 500_000 && q.sampling.pick.truncation?.kind === "threshold" && q.sampling.pick.truncation.min_ppm === 50_000)).toBe(true);
   }, 300_000);
 
   it("voids the attempt, and leaves its files, when the worker cannot start", async () => {
@@ -372,6 +399,6 @@ describe("a generation scored again at batch 1", () => {
     const log2 = logOf();
     const seen = await rescoreAttempt({ ...bare, temperature_ppm: 500_000, played: playedWith(0, 500_000), worker: batch1(log2), clock: () => 7 });
     expect(seen).toMatchObject({ max_prior_diff_ppm: 0, ms: 0 });
-    expect(log2.queries.every((q) => q.sampling.kind === "sample" && q.sampling.temperature_ppm === 500_000)).toBe(true);
+    expect(log2.queries.every((q) => q.sampling.kind === "evaluate" && q.sampling.pick?.temperature_ppm === 500_000)).toBe(true);
   }, 300_000);
 });

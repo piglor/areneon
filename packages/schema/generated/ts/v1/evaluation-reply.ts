@@ -40,6 +40,10 @@ export interface Evaluation {
    * The value head's output for the state.
    */
   value_ppm: number;
+  /**
+   * Present exactly when the query's sampling carried a pick: the candidate's choice string a sample query with the pick's u, temperature and truncation would be answered with, drawn from the same forward pass as prior_ppm (one of the query's candidates; a reader rule). Absent keeps every byte of an evaluation without a pick.
+   */
+  choice?: string;
 }
 /**
  * The request the query asked about.

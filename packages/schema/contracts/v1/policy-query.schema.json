@@ -882,7 +882,7 @@
       }
     },
     "EvaluateSampling": {
-      "description": "No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked.",
+      "description": "No candidate is chosen: the worker answers with an EvaluationReply (not a PolicyReply recommendation) holding the policy's probability of each candidate (temperature 1, no truncation) and its value of the state, from one batch-1 forward pass. candidate_features are read as for any other query. The query is a decision-time search's question; policy_id names the policy asked. Optionally (pick) the same pass also draws the choice a sample query with the same u, temperature and truncation would be answered with, so one forward pass gives both the prior and the pick: the reply's evaluation then carries choice.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -891,6 +891,44 @@
       "properties": {
         "kind": {
           "const": "evaluate"
+        },
+        "pick": {
+          "description": "Also draw a choice from the same forward pass: the first candidate, in order, whose cumulative probability exceeds u / 2^53 under the temperature and truncation below (exactly SampleSampling's rule). The reply's prior_ppm stays at temperature 1 with no truncation. Absent means no choice is drawn and the reply carries none.",
+          "$ref": "#/$defs/EvaluatePick"
+        }
+      }
+    },
+    "EvaluatePick": {
+      "description": "The draw of an evaluate query that also picks: SampleSampling's u, temperature_ppm and truncation, with the same reader rule (an explicit temperature_ppm of 1,000,000 is refused).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "u"
+      ],
+      "properties": {
+        "u": {
+          "description": "The first 53 bits of SHA-256(JCS({seed, game, player, policy_id, request_seq})), computed by the client: the worker never receives the seed.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "temperature_ppm": {
+          "description": "Play temperature in millionths (ADR-023 §1): the probabilities are softmax(logits * 10^6 / temperature_ppm) over the real candidates, in float32. Absent means 1,000,000 (temperature 1). Writers omit it at the default: a reader rule refuses an explicit 1,000,000, so one rule has one encoding.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "truncation": {
+          "description": "An optional play-time truncation of the probabilities before the draw (ADR-023 §1). Absent means none.",
+          "type": "object",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ThresholdTruncation"
+            }
+          ],
+          "discriminator": {
+            "propertyName": "kind"
+          }
         }
       }
     },
