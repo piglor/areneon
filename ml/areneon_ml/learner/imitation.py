@@ -17,6 +17,8 @@ import re
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -101,11 +103,60 @@ class TeacherSet:
         #: Worker processes a ``fetch`` may use (operational: the steps are the same bytes for
         #: any number, in the same order); 1 reads them here.
         self.processes = 1
+        #: Steps a ``prefetch`` has brought in, by index, kept until ``drop_prefetch``.
+        self._ready: dict[int, Step] = {}
 
     def __len__(self) -> int:
         return len(self._offsets)
 
+    @property
+    def prefetched(self) -> int:
+        """How many steps a joined prefetch holds."""
+        return len(self._ready)
+
+    def prefetch(self, indices: Sequence[int]) -> PendingFetch | None:
+        """Start reading and encoding ``indices`` in worker processes of their own and return at
+        once; ``None`` where there is nothing to fetch or no ``fork``.
+
+        Call it from the main thread before any other thread or child exists (a play phase starts
+        them), and ``join`` the result before the update: ``fetch`` then takes these steps from
+        memory and reads only the indices missing here. The steps are the same bytes a ``fetch``
+        of the same indices gives, so a prefetch changes the time, never a value.
+        """
+        if not indices or "fork" not in multiprocessing.get_all_start_methods():
+            return None
+        workers = max(1, min(self.processes, -(-len(indices) // MIN_FETCH_PER_WORKER)))
+        bounds = [round(k * len(indices) / workers) for k in range(workers + 1)]
+        pieces = [list(indices[bounds[k] : bounds[k + 1]]) for k in range(workers)]
+        context = multiprocessing.get_context("fork")
+        pending = PendingFetch(self, pieces)
+        try:
+            for piece in pieces:
+                receiver, sender = context.Pipe(duplex=False)
+                process = context.Process(
+                    target=_prefetch_worker, args=(self, piece, sender), daemon=True
+                )
+                process.start()
+                sender.close()  # only the worker holds the sending end: its death is an EOF here
+                pending.add(process, receiver)
+        except BaseException:
+            pending.cancel()
+            raise
+        return pending
+
+    def drop_prefetch(self) -> None:
+        """Forget the prefetched steps (their memory goes back)."""
+        self._ready = {}
+
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]:
+        """The steps of ``indices``, in that order: prefetched ones from memory, the rest read."""
+        if self._ready:
+            missing = list(dict.fromkeys(i for i in indices if i not in self._ready))
+            found = dict(zip(missing, self._read_all(missing), strict=True)) if missing else {}
+            return tuple(self._ready[i] if i in self._ready else found[i] for i in indices)
+        return self._read_all(indices)
+
+    def _read_all(self, indices: Sequence[int]) -> tuple[Step, ...]:
         workers = min(self.processes, len(indices) // MIN_FETCH_PER_WORKER)
         if workers < MIN_FETCH_WORKERS or "fork" not in multiprocessing.get_all_start_methods():
             return self._read(indices)
@@ -139,15 +190,69 @@ class TeacherSet:
         return tuple(out)
 
 
+class PendingFetch:
+    """A ``TeacherSet.prefetch`` in flight: forked workers, each sending its piece's steps as one
+    byte blob. No thread is involved. ``join`` collects the pieces into the set; ``cancel`` stops
+    and reaps the workers (safe at any time, and a no-op once they are gone)."""
+
+    def __init__(self, owner: TeacherSet, pieces: list[list[int]]) -> None:
+        self._owner = owner
+        self._pieces = pieces
+        self.processes: list[BaseProcess] = []
+        self._receivers: list[Connection] = []
+
+    def add(self, process: BaseProcess, receiver: Connection) -> None:
+        self.processes.append(process)
+        self._receivers.append(receiver)
+
+    def join(self) -> None:
+        """Wait for every piece and hand the steps to the set; the workers are reaped either way."""
+        try:
+            blobs = []
+            for receiver in self._receivers:
+                try:
+                    blobs.append(receiver.recv_bytes())
+                except (EOFError, OSError) as exc:
+                    raise LearnerDataError(
+                        "a teacher fetch worker died before it finished"
+                    ) from exc
+            for piece, blob in zip(self._pieces, blobs, strict=True):
+                steps = _steps_of(unpack_piece(blob))
+                self._owner._ready.update(zip(piece, steps, strict=True))
+        finally:
+            self.cancel()
+
+    def cancel(self) -> None:
+        """Stop the workers that still run and reap every one."""
+        for process in self.processes:
+            if process.is_alive():
+                process.terminate()
+        for process in self.processes:
+            process.join()
+        for receiver in self._receivers:
+            receiver.close()
+
+
 _KEY = ("teacher", "battle")
+
+
+def _blob(steps: list[Step]) -> bytes:
+    return pack_piece(_Piece(Collected(["teacher"], {"teacher": 0.0}, {_KEY: steps}), set(), set()))
 
 
 def _fetch_piece(indices: list[int]) -> bytes:
     """One worker's share of a fetch, as the loader's byte blob (a tensor sent as an object costs
     a file descriptor each; see ``parallel._run_piece``)."""
     torch.set_num_threads(1)
-    steps = list(_FETCHING[0]._read(indices))
-    return pack_piece(_Piece(Collected(["teacher"], {"teacher": 0.0}, {_KEY: steps}), set(), set()))
+    return _blob(list(_FETCHING[0]._read(indices)))
+
+
+def _prefetch_worker(source: TeacherSet, indices: list[int], sender: Connection) -> None:
+    """One prefetch worker: its piece's steps to the parent as one blob. It gets example indices
+    and the set's own file and encoder, nothing else."""
+    torch.set_num_threads(1)
+    sender.send_bytes(_blob(list(source._read(indices))))
+    sender.close()
 
 
 def _steps_of(piece: _Piece) -> list[Step]:
