@@ -27,13 +27,15 @@ const { loadSampleEngine } = await import("../src/sample-engine.ts");
 const { contractSamples, SAMPLES_DIR } = await import("../src/samples.ts");
 
 const REFUSED = "v1/episode/reader-invalid/sparring-synthetic.json";
+// The reader refuses a sparring Episode before it looks for an engine, so the control needs one that passes every earlier check.
+const READABLE = "v1/episode/valid/p1.json";
 const committed = (file: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, file), "utf8"));
 
 describe("the contract samples with the live engine unavailable", () => {
   it("negative control: a read of the live engine fails, directly and through an omitted option", async () => {
     expect(() => pinnedEngine()).toThrow(EngineError);
     const known_synthetic = syntheticFixtureHashes(loadSampleEngine());
-    await expect(readEpisode(committed(REFUSED), { known_synthetic })).rejects.toThrow(EngineError);
+    await expect(readEpisode(committed(READABLE), { known_synthetic })).rejects.toThrow(EngineError);
   });
 
   it("captures every sample and checks a reader-invalid one on the frozen engine alone", async () => {
