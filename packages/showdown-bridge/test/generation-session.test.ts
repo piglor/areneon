@@ -20,6 +20,8 @@ import { writeCheckpoint } from "./checkpoint-store.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url));
+const HANGS = fileURLToPath(new URL("./close-hangs-script.ts", import.meta.url));
+const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
 let dir: string;
@@ -235,6 +237,95 @@ describe("play-generation --session", () => {
     expect(readFileSync(join(root, "g4", SERVED_WEIGHTS_FILE), "utf8")).toContain("served-weights/1");
   }, 120_000);
 
+  describe("--service-lifetime", () => {
+    const digest = (c: string): string => c.repeat(64);
+    /** A native runner with a run-lifetime host factory that records what the process asks of it. */
+    const kit = (failAt?: number) => {
+      const log: string[] = [];
+      const runner = Object.assign(
+        (context: { generation: number; early?: { handle: unknown; cancel(): Promise<void> } }) => (log.push(`play ${context.generation} ${String((context.early?.handle as { tag?: string } | undefined)?.tag)}`), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 1, summary: { committed_attempt: 1 } })),
+        {
+          start: () => (log.push("start"), undefined),
+          run_host: (wave: { workers?: number }, run: { run_dir: string }) => {
+            log.push(`open ${String(wave.workers)} ${run.run_dir === dir}`);
+            return {
+              warm: (first: { preview: string; battle: string }) => void log.push(`warm ${first.preview === A}`),
+              begin: (next: { generation: number; preview: string; battle: string }) => {
+                log.push(`begin ${next.generation}`);
+                if (next.generation === failAt) return Promise.reject(new Error("the service refused the reload"));
+                return Promise.resolve({ handle: { tag: `g${next.generation}` }, served: { preview: digest("1"), battle: digest(next.generation === 1 ? "2" : "3") } });
+              },
+              close: () => (log.push("close"), Promise.resolve()),
+            };
+          },
+        },
+      );
+      return { log, runner };
+    };
+    const play = async (flags: string[], generations: number[], runner: unknown) => {
+      const root = mkdtempSync(join(dir, "lifetime-"));
+      const state = join(root, "state.json");
+      writeFileSync(state, "{}");
+      const printed: string[] = [];
+      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
+      return { code, root, printed };
+    };
+
+    it("keeps one host for the whole run by default: warmed, reloaded before each generation, closed at the end, and the served digests are the reloaded ones", async () => {
+      const { log, runner } = kit();
+      const { code, root } = await play([], [1, 2], runner);
+      expect(code).toBe(0);
+      expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "close"]);
+      expect(readFileSync(join(root, "g1", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}","served_weights_digest":"${digest("2")}"},"format":"served-weights/1","preview":{"id":"${A}","served_weights_digest":"${digest("1")}"}}\n`);
+      expect(readFileSync(join(root, "g2", SERVED_WEIGHTS_FILE), "utf8")).toContain(digest("3"));
+    }, 120_000);
+
+    it("starts a service for each generation with --service-lifetime play, as before, and writes no digest", async () => {
+      const { log, runner } = kit();
+      const { code, root } = await play(["--service-lifetime", "play"], [1, 2], runner);
+      expect(code).toBe(0);
+      expect(log.filter((line) => line.startsWith("open") || line.startsWith("begin") || line === "close")).toEqual([]);
+      expect(log.filter((line) => line === "start")).toHaveLength(2);
+      expect(readFileSync(join(root, "g1", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}"},"format":"served-weights/1","preview":{"id":"${A}"}}\n`);
+    }, 120_000);
+
+    it("ends the session with code 1 and closes the host when a reload fails", async () => {
+      const error = quiet();
+      try {
+        const { log, runner } = kit(2);
+        const { code, printed } = await play([], [1, 2, 3], runner);
+        expect(code).toBe(1);
+        expect(printed.at(-1)).toBe('{"code":1,"generation":2,"kind":"generation_end"}');
+        expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "close"]);
+        expect(error.mock.calls.flat().join(" ")).toContain("the service refused the reload");
+      } finally {
+        error.mockRestore();
+      }
+    }, 120_000);
+
+    it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
+      const signals = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
+      for (const [name, number] of Object.entries(signals)) {
+        const root = mkdtempSync(join(dir, "signal-"));
+        const state = join(root, "state.json");
+        writeFileSync(state, "{}");
+        const child = spawn(process.execPath, [SIGNAL, ...common(), "--session", "--native-wave", "--native-workers", "2"], { stdio: ["pipe", "ignore", "inherit"], env: { ...process.env, SIGNAL_DIR: root } });
+        const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+        child.stdin.write(`${request(1, A, B, join(root, "g"), { native_state: state, native_summary: join(root, "s.json"), routed_policy_id: `policy:${"e".repeat(64)}` })}\n`);
+        await vi.waitFor(() => expect(readdirSync(root)).toContain("begun"), { timeout: 60_000 });
+        child.kill(name as NodeJS.Signals);
+        expect(await exited, name).toBe(128 + number);
+        expect(readdirSync(root).filter((entry) => entry === "scratch" || entry.startsWith("closed"))).toEqual(["closed"]);
+      }
+    }, 180_000);
+
+    it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
+      const { runner } = kit();
+      await expect(runGenerationCli([...common(), "--session", "--native-wave", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
+      await expect(runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "2", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, (() => undefined) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
+    });
+  });
+
   it("refuses a request without native_state while the run's native flags are set, instead of ignoring them", async () => {
     const error = quiet();
     try {
@@ -262,9 +353,19 @@ describe("play-generation --session", () => {
     expect(stdout.trim().split("\n").at(-1)).toBe('{"code":1,"generation":1,"kind":"generation_end"}');
   }, 120_000);
 
+  it("exits with 128 plus the signal even when closing never ends", async () => {
+    const child = spawn(process.execPath, [HANGS], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    await vi.waitFor(() => expect(out).toContain("ready"), { timeout: 30_000 });
+    child.kill("SIGTERM");
+    expect(await exited).toBe(143);
+  }, 60_000);
+
   it("refuses --service-lifetime run, and the flags that do not fit a session", async () => {
     await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toBeInstanceOf(ServiceLifetimeError);
-    await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toThrow(/run-lifetime host factory/);
+    await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "run"], () => undefined, pool({ n: 0 }) as never)).rejects.toThrow(/run-lifetime host/);
     expect(new ServiceLifetimeError("x")).toBeInstanceOf(UsageError);
     await expect(runGenerationCli([...common(), "--session", "--service-lifetime", "forever"])).rejects.toThrow(/run or play/);
     await expect(runGenerationCli([...common(), "--service-lifetime", "play"])).rejects.toThrow(/is for a --session/);
@@ -285,6 +386,12 @@ describe("served-weights.json", () => {
     const record = servedWeights(dir, A, B);
     expect(record).toEqual({ format: "served-weights/1", preview: { id: A }, battle: { id: B } });
     expect(servedWeights(dir, A, B)).toEqual(record);
+  });
+
+  it("names the digests a long-lived service reloaded, and refuses one that is not 64 hex digits", () => {
+    const digests = { preview: "1".repeat(64), battle: "2".repeat(64) };
+    expect(servedWeights(dir, A, B, digests)).toEqual({ format: "served-weights/1", preview: { id: A, served_weights_digest: digests.preview }, battle: { id: B, served_weights_digest: digests.battle } });
+    expect(() => servedWeights(dir, A, B, { ...digests, battle: "short" })).toThrow(/digest is 64 lowercase hex digits/);
   });
 
   it("is written into every generation, as one canonical line", async () => {

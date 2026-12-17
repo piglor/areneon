@@ -10,8 +10,7 @@
 // Fail closed. A service or a worker that cannot start, dies, exits non-zero, or says something unreadable, a worker whose stream ends without its `done` line or whose
 // `done` count is not its share, all end the attempt with a `WaveHostError` naming the rule. Nothing is handed on until every worker has finished and the service has
 // exited cleanly, so a failed attempt yields no record at all (a partial generation is never seen by the writers). The service is torn down on every exit: killed if
-// it is still alive, its private directory and any ring object it left behind removed. One service lives for one `play` (one attempt); a persistent service across
-// attempts needs a weight-reload step and is not part of this path. `warm()` starts that service before the plan is known to be ready, so its start-up runs beside the caller's own
+// it is still alive, its private directory and any ring object it left behind removed. One service lives for one `play` (one attempt); a service that lives for a whole run is `native-wave-run-ring.ts`. `warm()` starts that service before the plan is known to be ready, so its start-up runs beside the caller's own
 // preparation; the first `play` then uses it when its worker count is the one asked for, and `close` removes it if no `play` ever does.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -26,8 +25,8 @@ import { splitWaveRequest } from "./native-wave-request.ts";
 /** The service's descriptor of worker 0's stdin; worker `i` has `BASE + 2i` (stdin) and `BASE + 2i + 1` (stdout). */
 export const SERVICE_STDIO_BASE = 3;
 /** Where the shared-memory objects of a ring live; the service unlinks them at a clean exit, the driver after a service that did not. */
-const SHM_DIRECTORY = "/dev/shm";
-const RUN_ID = /^[0-9a-f]{1,32}$/;
+export const SHM_DIRECTORY = "/dev/shm";
+export const RUN_ID = /^[0-9a-f]{1,32}$/;
 
 export interface RingWaveHostOptions {
   /** The service program and the arguments that do not change from attempt to attempt (`-m areneon_ml.native_play.service --worker-bin ... --dex ... --run-dir ...`). */
@@ -44,7 +43,7 @@ export interface RingWaveHostOptions {
 
 const ignore = (): void => undefined;
 /** How much of the service's (and its workers') stderr an error carries: the last bytes, enough to name what broke. */
-const STDERR_TAIL = 4096;
+export const STDERR_TAIL = 4096;
 const SETTLE_MS = 1000;
 const sum = (parts: readonly (Record<string, number> | undefined)[]): Record<string, number> | undefined => {
   const named = parts.filter((part): part is Record<string, number> => part !== undefined);
@@ -57,7 +56,7 @@ const sum = (parts: readonly (Record<string, number> | undefined)[]): Record<str
 type Done = Extract<WaveEvent, { kind: "done" }>;
 
 /** One done line for the attempt: the games, counters and stage times added over the workers' lines, their seat reports in worker order. */
-function mergedDone(dones: readonly Done[]): Done {
+export function mergedDone(dones: readonly Done[]): Done {
   const stats = sum(dones.map((done) => done.stats));
   const stages = sum(dones.map((done) => done.stages as Record<string, number> | undefined));
   const reports = dones.flatMap((done) => done.seat_reports ?? []);

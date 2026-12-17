@@ -1052,6 +1052,8 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
         out += ["--regime", args.regime]
     if args.damage_aware_config is not None:
         out += ["--damage-aware-config", args.damage_aware_config]
+    if args.control:  # a run-lifetime service: a worker serves one request line per generation
+        out += ["--requests", "session"]
     return out
 
 
