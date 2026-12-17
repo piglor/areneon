@@ -59,7 +59,12 @@ const worker = (): RescoreWorker => ({
   start: () => Promise.resolve(),
   close: () => Promise.resolve(),
   ask: (_battle, query) => Promise.resolve(answer(query)) as never,
-  evaluate: (_battle, query) => Promise.resolve({ prior_ppm: priorOf(query), value_ppm: 0 }) as never,
+  // One forward answers both, as the play did: the prior and the action the sampling draw takes.
+  evaluate: (_battle, query) => {
+    const pick = (query.sampling as { pick: Record<string, unknown> }).pick;
+    const found = answer({ ...query, sampling: { kind: "sample", ...pick } } as never) as unknown as { choice: string };
+    return Promise.resolve({ identity: query.identity, prior_ppm: priorOf(query), value_ppm: 0, choice: found.choice }) as never;
+  },
 });
 const standIn = (): NativeBackend => {
   const real = showdownBattleBackend(engine) as unknown as ReturnType<NonNullable<Parameters<typeof nativeHost>[0]["natural"]>>;
