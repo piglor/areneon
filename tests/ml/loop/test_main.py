@@ -424,6 +424,17 @@ def test_a_run_with_a_native_backend_needs_its_ledger_and_checks_it(
     assert built == []
 
 
+def test_a_native_backend_run_refuses_more_than_one_game_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), "--game-processes", "2")
+    assert main(args) != 0
+    assert "--game-processes" in capsys.readouterr().err
+    assert built == []
+
+
 def test_a_run_with_its_ledger_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     built = fake_node(monkeypatch)
     config, ledger = backend_config(tmp_path)
