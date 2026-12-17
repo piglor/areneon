@@ -1,0 +1,387 @@
+{
+  "schema_version": 1,
+  "seed": "sodium,1d9ed1a54a436edb68e86b497c90234c",
+  "mix": "uniform-all",
+  "run_key": "native-observation/7eba11a79f4a99a868df004f8b8748b680ea1bc3",
+  "index": 1,
+  "teams": {
+    "p1": [
+      {
+        "name": "Avalugg",
+        "species": "Avalugg-Hisui",
+        "item": "Choice Scarf",
+        "ability": "Strong Jaw",
+        "gender": "",
+        "nature": "Lonely",
+        "evs": {
+          "hp": 9,
+          "atk": 32,
+          "def": 16,
+          "spa": 1,
+          "spd": 8,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Bite",
+          "Giga Impact",
+          "Wide Guard",
+          "Stealth Rock"
+        ]
+      },
+      {
+        "name": "Ditto",
+        "species": "Ditto",
+        "item": "Expert Belt",
+        "ability": "Imposter",
+        "gender": "N",
+        "nature": "Impish",
+        "evs": {
+          "hp": 5,
+          "atk": 0,
+          "def": 0,
+          "spa": 26,
+          "spd": 3,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Transform"
+        ]
+      },
+      {
+        "name": "Samurott",
+        "species": "Samurott",
+        "item": "Haban Berry",
+        "ability": "Torrent",
+        "gender": "",
+        "nature": "Quirky",
+        "evs": {
+          "hp": 0,
+          "atk": 27,
+          "def": 7,
+          "spa": 21,
+          "spd": 11,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Screech",
+          "Aerial Ace",
+          "Bulldoze",
+          "Avalanche"
+        ]
+      },
+      {
+        "name": "Slurpuff",
+        "species": "Slurpuff",
+        "item": "Psychic Seed",
+        "ability": "Sweet Veil",
+        "gender": "",
+        "nature": "Calm",
+        "evs": {
+          "hp": 4,
+          "atk": 25,
+          "def": 2,
+          "spa": 1,
+          "spd": 3,
+          "spe": 31
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Drain Punch",
+          "Calm Mind",
+          "Surf",
+          "Rest"
+        ]
+      },
+      {
+        "name": "Toxicroak",
+        "species": "Toxicroak",
+        "item": "Wacan Berry",
+        "ability": "Anticipation",
+        "gender": "",
+        "nature": "Docile",
+        "evs": {
+          "hp": 7,
+          "atk": 0,
+          "def": 9,
+          "spa": 6,
+          "spd": 15,
+          "spe": 29
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Flatter",
+          "Bullet Punch",
+          "Focus Punch",
+          "Throat Chop"
+        ]
+      },
+      {
+        "name": "Vivillon",
+        "species": "Vivillon-Pokeball",
+        "item": "Chilan Berry",
+        "ability": "Shield Dust",
+        "gender": "",
+        "nature": "Relaxed",
+        "evs": {
+          "hp": 0,
+          "atk": 0,
+          "def": 29,
+          "spa": 7,
+          "spd": 0,
+          "spe": 30
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "U-turn",
+          "Bug Buzz",
+          "Weather Ball",
+          "Rage Powder"
+        ]
+      }
+    ],
+    "p2": [
+      {
+        "name": "Baxcalibur",
+        "species": "Baxcalibur",
+        "item": "Focus Sash",
+        "ability": "Thermal Exchange",
+        "gender": "",
+        "nature": "Impish",
+        "evs": {
+          "hp": 0,
+          "atk": 0,
+          "def": 0,
+          "spa": 24,
+          "spd": 26,
+          "spe": 16
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Giga Impact",
+          "Body Press",
+          "Dragon Cheer",
+          "Rain Dance"
+        ]
+      },
+      {
+        "name": "Sableye",
+        "species": "Sableye",
+        "item": "Shuca Berry",
+        "ability": "Keen Eye",
+        "gender": "",
+        "nature": "Careful",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 9,
+          "spa": 4,
+          "spd": 14,
+          "spe": 7
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Energy Ball",
+          "Nasty Plot",
+          "Calm Mind",
+          "Flatter"
+        ]
+      },
+      {
+        "name": "Sinistcha",
+        "species": "Sinistcha-Masterpiece",
+        "item": "Leek",
+        "ability": "Hospitality",
+        "gender": "N",
+        "nature": "Naive",
+        "evs": {
+          "hp": 8,
+          "atk": 15,
+          "def": 0,
+          "spa": 0,
+          "spd": 12,
+          "spe": 31
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Imprison",
+          "Trick Room",
+          "Pain Split",
+          "Stun Spore"
+        ]
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "Hard Stone",
+        "ability": "Immunity",
+        "gender": "",
+        "nature": "Lax",
+        "evs": {
+          "hp": 20,
+          "atk": 0,
+          "def": 10,
+          "spa": 16,
+          "spd": 7,
+          "spe": 13
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Encore",
+          "Sunny Day",
+          "Stomping Tantrum",
+          "Dig"
+        ]
+      },
+      {
+        "name": "Staraptor",
+        "species": "Staraptor",
+        "item": "Staraptite",
+        "ability": "Intimidate",
+        "gender": "",
+        "nature": "Docile",
+        "evs": {
+          "hp": 0,
+          "atk": 16,
+          "def": 16,
+          "spa": 3,
+          "spd": 1,
+          "spe": 30
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Giga Impact",
+          "Brave Bird",
+          "Sleep Talk",
+          "Endeavor"
+        ]
+      },
+      {
+        "name": "Vivillon",
+        "species": "Vivillon-Savanna",
+        "item": "Life Orb",
+        "ability": "Shield Dust",
+        "gender": "",
+        "nature": "Naughty",
+        "evs": {
+          "hp": 1,
+          "atk": 32,
+          "def": 0,
+          "spa": 31,
+          "spd": 2,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Facade",
+          "Stun Spore",
+          "Confuse Ray",
+          "Draining Kiss"
+        ]
+      }
+    ]
+  },
+  "actor_seeds": {
+    "p1": 2185379976,
+    "p2": 477444401
+  },
+  "max_turns": 100
+}

@@ -1108,6 +1108,16 @@
       ],
       "kind": "a2-pairs",
       "name": "a2-pairs"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/native-observation/regressions/1d9ed1a54a436edb68e86b497c90234c.json",
+          "sha256": "2a6b6603d78a98e8fd99ef89435d03793a31a4b6c756763bec7c08c73efe692f"
+        }
+      ],
+      "kind": "regression-recipes",
+      "name": "regressions"
     }
   ],
   "crate_trees": {
