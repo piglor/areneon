@@ -186,6 +186,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const kept: { written?: NativeAttemptResult } = {};
       // Each Episode's persisted bytes are verified once, by its writer, which leaves its training examples here: the training pass and the re-score read these, not the Episode again. Scratch: removed below, whatever happens.
       const spool = join(dir, "spool");
+      // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
+      rmSync(spool, { recursive: true, force: true });
       const digest = audit.digest;
       const native = {
         spool,
