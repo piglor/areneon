@@ -3113,9 +3113,10 @@ mod tests {
             let mut text = String::new();
             let mut writer = JsonWriter::new(&mut text);
             reducer.write_state(&mut writer).unwrap();
-            let (_, from_pp) = text.split_once("\"pp\":{").unwrap();
-            let (pp, _) = from_pp.split_once('}').unwrap();
-            assert_eq!(pp.matches(":5").count(), PP);
+            // The keys are sorted, so the first listed move opens the entries of the Pokemon the requests named.
+            let (_, after_first) = text.split_once("\"m01\":5").unwrap();
+            let (rest, _) = after_first.split_once('}').unwrap();
+            assert_eq!(rest.matches(":5").count() + 1, PP);
             // The next new move is a refusal, not a truncation.
             let one = [ReqMove {
                 object: true,
