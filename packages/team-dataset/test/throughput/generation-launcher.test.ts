@@ -606,6 +606,12 @@ describe("a native generation's standing", () => {
     expect(result.outcome).toMatchObject({ status: "void", reason: "generation 3 cannot be prepared: native-standing: refused" });
     expect(s.servers.closed).toBe(1);
   });
+  it("is closed when the session exits non-zero after its last generation", async () => {
+    const s = setup();
+    const result = await runGenerationLauncher(s.argv(), s.io({ FAKE_END_CODE: "3" }));
+    expect(result.outcome).toMatchObject({ status: "void", reason: "the session exited with code 3 after its last generation" });
+    expect(s.servers).toEqual({ started: 1, closed: 1 });
+  });
   it("is not part of the Showdown arm, which the real loop does not give one", async () => {
     const s = setup("showdown");
     await runGenerationLauncher(s.argv(), s.io());

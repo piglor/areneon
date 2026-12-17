@@ -198,4 +198,11 @@ describe("the standing server (one Python process for the run)", () => {
     await expect(gone.build({ generation: 3, statePath: join(dir, "q.json"), threads: null, writers: null })).rejects.toThrow("the standing server ended");
     await gone.close();
   });
+
+  it("answers a binary that cannot be started with a rule sentence, never a crash of the launcher", async () => {
+    const dir = tempDir();
+    const server = startStandingServer({ ...request, python: join(dir, "no-such-python") });
+    await expect(server.build({ generation: 3, statePath: join(dir, "n.json"), threads: null, writers: null })).rejects.toThrow("the standing server could not be started");
+    await server.close();
+  });
 });
