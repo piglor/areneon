@@ -184,8 +184,13 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       let digestMs = 0;
       let checked = 0;
       const kept: { written?: NativeAttemptResult } = {};
+      // Each Episode's persisted bytes are verified once, by its writer, which leaves its training examples here: the training pass and the re-score read these, not the Episode again. Scratch: removed below, whatever happens.
+      const spool = join(dir, "spool");
+      // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
+      rmSync(spool, { recursive: true, force: true });
       const digest = audit.digest;
       const native = {
+        spool,
         route: () => routed,
         writers: input.writers,
         ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
@@ -218,37 +223,42 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
+        rmSync(spool, { recursive: true, force: true });
         if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
         throw error;
       }
-      // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
-      const shadowed = natives.filter((g) => backend.has(g.id));
-      // A full audit that compared nothing although native games were played (no seat accepted, no decision recorded) proves nothing: fail closed, the attempt's files go.
-      if (audit.mode === "full" && kept.written !== undefined && shadowed.length > 0 && checked === 0) {
-        rmSync(dir, { recursive: true, force: true });
-        throw new NativeAuditEmptyError();
-      }
-      if (options.features !== undefined && kept.written !== undefined) {
-        const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
-        // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
-        if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true };
-      }
-      // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
-      let rescored: RescoreSeen | null = null;
-      const truncation = truncationOf(config);
-      if (input.rescore !== undefined && kept.written !== undefined) {
-        try {
-          rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), worker: input.rescore.worker });
-        } catch (error) {
+      try {
+        // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
+        const shadowed = natives.filter((g) => backend.has(g.id));
+        // A full audit that compared nothing although native games were played (no seat accepted, no decision recorded) proves nothing: fail closed, the attempt's files go.
+        if (audit.mode === "full" && kept.written !== undefined && shadowed.length > 0 && checked === 0) {
           rmSync(dir, { recursive: true, force: true });
-          throw error;
-        } finally {
-          // The played priors are scratch beside the attempt, read once: they never stay in a directory that is hashed into the generation.
-          rmSync(priorsDir(out, attempt), { recursive: true, force: true });
+          throw new NativeAuditEmptyError();
         }
+        if (options.features !== undefined && kept.written !== undefined) {
+          const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
+          // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
+          if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true };
+        }
+        // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
+        let rescored: RescoreSeen | null = null;
+        const truncation = truncationOf(config);
+        if (input.rescore !== undefined && kept.written !== undefined) {
+          try {
+            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
+          } catch (error) {
+            rmSync(dir, { recursive: true, force: true });
+            throw error;
+          } finally {
+            // The played priors are scratch beside the attempt, read once: they never stay in a directory that is hashed into the generation.
+            rmSync(priorsDir(out, attempt), { recursive: true, force: true });
+          }
+        }
+        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) }, rescore: rescored });
+        return attemptPlay(shadowed);
+      } finally {
+        rmSync(spool, { recursive: true, force: true });
       }
-      state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) }, rescore: rescored });
-      return attemptPlay(shadowed);
     },
     forced: (game) => backend.forced(game),
     async discard(_generation, attempt) {
