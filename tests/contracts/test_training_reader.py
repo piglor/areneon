@@ -461,6 +461,12 @@ def test_the_features_shortcut_needs_the_schema_to_say_exactly_what_it_assumes(
         lambda s: s["properties"]["candidate_features"].__setitem__("$ref", "#/$defs/Candidate"),
         lambda s: s["required"].append("candidate_features"),
         lambda s: s["properties"].pop("candidate_features"),
+        # A boolean rule, or a non-container where a dict or list belongs, fails closed.
+        lambda s: s["$defs"]["CandidateFeatures"]["properties"].__setitem__("extra", True),
+        lambda s: s["$defs"]["CandidateFeatures"].__setitem__("properties", []),
+        lambda s: s.__setitem__("required", 7),
+        lambda s: s["$defs"]["ComputedFeatureRow"].__setitem__("properties", []),
+        lambda s: s["$defs"]["ComputedFeatureRow"].__setitem__("required", "kind"),
     ]
     for position, change in enumerate(breaks):
         monkeypatch.setattr("areneon_contracts.training.schema", altered(change))
