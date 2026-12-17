@@ -381,8 +381,11 @@ def _no_number(_: str) -> float:
     raise _NotSimple
 
 
-#: Sixteen digits in a row: an integer that may lie beyond +-(2^53-1), which JCS refuses.
-_LONG_NUMBER = re.compile(r"[0-9]{16}")
+def _short_int(text: str) -> int:
+    """An integer of at most fifteen digits; longer may lie beyond +-(2^53-1), which JCS refuses."""
+    if len(text) > 15 + text.startswith("-"):
+        raise _NotSimple
+    return int(text)
 
 
 def _parse_line(line: str) -> tuple[Any, bool]:
@@ -393,9 +396,12 @@ def _parse_line(line: str) -> tuple[Any, bool]:
     alike (the short forms of RFC 8785 and ``\\u00xx`` in lower case), and integers print alike.
     Anything else takes the full ``jcs`` check.
     """
-    if line.isascii() and _LONG_NUMBER.search(line) is None:
+    if line.isascii():
         try:
-            return json.loads(line, parse_float=_no_number, parse_constant=_no_number), True
+            value = json.loads(
+                line, parse_float=_no_number, parse_constant=_no_number, parse_int=_short_int
+            )
+            return value, True
         except _NotSimple:
             pass
     return json.loads(line), False

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import rfc8785
 from areneon_contracts.backend_admission import (
     AdmissionError,
     admission_hash,
@@ -240,7 +241,16 @@ def test_the_simple_line_check_agrees_with_jcs_on_every_line_it_accepts(value: A
 
 def test_the_simple_check_is_used_only_for_ascii_lines_without_floats_or_long_numbers() -> None:
     assert module._parse_line('{"a":1}')[1] is True
-    for line in ('{"a":1.5}', '{"a":1e2}', '{"a":NaN}', '{"a":"\u00e9"}', '{"a":1234567890123456}'):
+    assert module._parse_line('{"a":-123456789012345}')[1] is True
+    assert module._parse_line('{"a":"4339223194326325"}')[1] is True  # digits in a string
+    for line in (
+        '{"a":1.5}',
+        '{"a":1e2}',
+        '{"a":NaN}',
+        '{"a":"\u00e9"}',
+        '{"a":1234567890123456}',
+        '{"a":-1234567890123456}',
+    ):
         assert module._parse_line(line)[1] is False, line
     assert module._parse_line('{"\u00e9":1}')[1] is False
 
@@ -347,3 +357,30 @@ def test_actor_mix_is_part_of_the_hash_and_check_routing_follows_the_ts_rules() 
     query = copy.deepcopy(load(f"{DIR}/valid/admitted.json"))
     with pytest.raises(AdmissionError, match="battle-step"):
         check_routing(query, routing_format=1, tier="full", experiment_arm=False)
+
+
+def test_a_simple_ledger_is_read_and_hashed_without_one_call_of_the_rfc8785_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cost of the once-per-run check, as a count: the full JCS ran once per line and once
+    over the whole ledger (every call a pure-Python walk plus the pure-Python canonicaliser);
+    for a ledger of simple lines it runs for none."""
+    calls = 0
+    real = rfc8785.dumps
+
+    def counted(value: Any) -> bytes:
+        nonlocal calls
+        calls += 1
+        return real(value)
+
+    monkeypatch.setattr(rfc8785, "dumps", counted)
+    text = KERNEL_LEDGER.read_text(encoding="utf-8")
+    _, digest = read_backend_admission_lines_hashed(text, PIN)
+    assert digest == KERNEL_ADMISSION_HASH
+    assert calls == 0
+    # the full check, for comparison, calls it once per line and once for the whole ledger
+    lines = text.count("\n")
+    for line in text[:-1].split("\n"):
+        jcs(json.loads(line))
+    admission_hash(read_backend_admission_lines(text, PIN))
+    assert calls >= lines + 1
