@@ -448,6 +448,14 @@ def test_the_features_shortcut_needs_the_schema_to_say_exactly_what_it_assumes(
         lambda s: s["$defs"]["ComputedFeatureRow"]["properties"]["kind"].pop("const"),
         lambda s: s["$defs"]["ComputedFeatureRow"]["required"].remove("kind"),
         lambda s: s["$defs"]["UnsupportedFeatureRow"].__setitem__("type", "array"),
+        lambda s: s["$defs"]["UnsupportedFeatureRow"]["properties"]["kind"].__setitem__(
+            "const", "computed"
+        ),
+        lambda s: rows(s)["items"]["oneOf"][0].__setitem__(
+            "$ref", "#/definitions/ComputedFeatureRow"
+        ),
+        lambda s: rows(s)["items"]["oneOf"][0].__setitem__("description", "x"),
+        lambda s: rows(s).pop("items"),
         lambda s: s["properties"]["candidate_features"].__setitem__("minProperties", 1),
         lambda s: s["properties"]["candidate_features"].__setitem__("$ref", "#/$defs/Candidate"),
         lambda s: s["required"].append("candidate_features"),
@@ -464,3 +472,35 @@ def test_the_features_shortcut_needs_the_schema_to_say_exactly_what_it_assumes(
     split = training._static_shortcut()
     assert split is not None
     assert split.features is not None
+
+
+def test_a_description_beside_the_row_union_keeps_the_shortcut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = schema
+
+    def described(name: str, version: int = 1) -> dict[str, Any]:
+        found = copy.deepcopy(real(name, version))
+        if name == "training-example":
+            found["$defs"]["CandidateFeatures"]["properties"]["rows"]["items"]["description"] = "x"
+        return found
+
+    monkeypatch.setattr("areneon_contracts.training.schema", described)
+    split = training._static_shortcut()
+    assert split is not None
+    assert split.features is not None
+
+
+def test_a_row_array_that_is_not_a_list_is_left_to_the_full_check() -> None:
+    reader = ExampleReader()
+    assert reader._split is not None
+    features = reader._split.features
+    assert features is not None
+
+    class Anything:
+        def is_valid(self, instance: Any) -> bool:
+            return True
+
+    open_shell = dataclasses.replace(features, shell=Anything())
+    for value in (None, 5, "rows", {"kind": "computed"}):
+        assert reader._features_valid({"rows": value}, open_shell) is False
