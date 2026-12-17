@@ -85,7 +85,12 @@ const LIVE_PIN_READS: [string, RegExp][] = [
   ["the live engine directory", /\bDEFAULT_SHOWDOWN_DIR\b/],
   ["the submodule path", /vendor\/pokemon-showdown/],
   ["loadEngine with its defaults", /\bloadEngine\(\s*\)/],
+  ["the live engine memo", /\bpinnedEngine\b/],
 ];
+
+// Each of these falls back to the live pin when it is not given `engine`, so a call must name one.
+const NEEDS_ENGINE = ["readEpisode", "readEpisodeObserved", "episodeFromRecord", "loadTrainingSet", "policyActor"];
+const callWithoutEngine = new RegExp(`\\b(${NEEDS_ENGINE.join("|")})\\(([^;]*)`, "g");
 
 /** The live-pin reads in `source`, ignoring whole-line comments. */
 function liveReads(source: string): string[] {
@@ -93,7 +98,9 @@ function liveReads(source: string): string[] {
     .split("\n")
     .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
     .join("\n");
-  return LIVE_PIN_READS.filter(([, pattern]) => pattern.test(code)).map(([what]) => what);
+  const reads = LIVE_PIN_READS.filter(([, pattern]) => pattern.test(code)).map(([what]) => what);
+  for (const [, , rest] of code.matchAll(callWithoutEngine)) if (!/\bengine\b/.test(rest as string)) reads.push("a call that falls back to the live engine");
+  return reads;
 }
 
 describe("the contract sample generators", () => {
@@ -113,6 +120,12 @@ describe("the contract sample generators", () => {
     expect(liveReads('const dir = "vendor/pokemon-showdown";')).toEqual(["the submodule path"]);
     expect(liveReads("const engine = loadEngine( );")).toEqual(["loadEngine with its defaults"]);
     expect(liveReads("const engine = loadEngine(dir, commit);")).toEqual([]);
+    expect(liveReads("const engine = pinnedEngine();")).toEqual(["the live engine memo"]);
+    expect(liveReads("await readEpisode(value, { known_synthetic });")).toEqual(["a call that falls back to the live engine"]);
+    expect(liveReads("await episodeFromRecord(record, 'p1', {\n team,\n known_synthetic: known,\n});")).toEqual(["a call that falls back to the live engine"]);
+    expect(liveReads("await loadTrainingSet({ episodes, known_synthetic: known });")).toEqual(["a call that falls back to the live engine"]);
+    expect(liveReads("await readEpisode(value, { known_synthetic, engine });")).toEqual([]);
+    expect(liveReads("await loadTrainingSet({ episodes, engine, known_synthetic: known });")).toEqual([]);
     expect(liveReads("// PINNED_SHOWDOWN_COMMIT is not read here\nconst engine = loadSampleEngine();")).toEqual([]);
   });
 });
