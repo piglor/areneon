@@ -1,0 +1,42 @@
+# Spike for Redmine #1103 (slice P3). Never merged: it runs only from its own branch and measures what the upstream
+# Showdown commit 71f3f3178 (Reg M-D) means for the pinned engine. No secrets beyond the default token (read only).
+name: md-revalidate-spike
+
+on:
+  push:
+    branches: [1103-md-revalidate-spike]
+
+permissions:
+  contents: read
+
+env:
+  DATASET_TAG: dataset-train-v1-40016f7f1036
+  DATASET_TARBALL_SHA256: f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2
+
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --force vendor/pokemon-showdown
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the spike
+        run: bash spike/md-revalidate/run.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: md-revalidate-spike
+          path: spike-out
+          if-no-files-found: warn
