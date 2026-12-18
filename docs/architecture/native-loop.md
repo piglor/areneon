@@ -306,7 +306,7 @@ drops in later. `packages/team-dataset/src`:
   batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
   byte-identical records and steps while the games end in different orders (negative control: the orders differ).
 - **`native-wave-eligible.ts`**: the run-level predicate (`opponent_sheet`, `probe-damage-belief/1` and any feature set the native path does not
-  serve, `sheet_regimes`, `search_labels`, a search candidate, a Team Preview solver) as rule sentences; `fixtures/native-loop/native-eligible.json`
+  serve, `search_labels`, a search candidate, a Team Preview solver) as rule sentences; `fixtures/native-loop/native-eligible.json`
   holds the cases both languages must agree on.
 
 Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through

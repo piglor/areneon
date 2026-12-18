@@ -26,7 +26,7 @@ pub mod ring;
 pub mod ring_layout;
 pub mod ring_sys;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{BufRead, Write};
@@ -38,7 +38,9 @@ use serde_json::Value;
 use crate::core::{EncoderSetup, PlanRow, Setup};
 use events::{ContractError, Report, checked_records, events_of, split_stats, write_environment};
 use policy::{FakePolicy, PolicyPort};
-use request::{RequestError, SEAT_DAMAGE_AWARE, SEAT_RANDOM_LEGAL, WaveRequest, parse_request};
+use request::{
+    Entry, RequestError, SEAT_DAMAGE_AWARE, SEAT_RANDOM_LEGAL, WaveRequest, parse_request,
+};
 
 pub const EXIT_REQUEST: i32 = 2;
 pub const EXIT_FAILURE: i32 = 1;
@@ -95,6 +97,8 @@ fn failure(rule: &str) -> Fail {
 pub struct Args {
     /// The format export (`dex.json`) the host reads.
     pub dex: String,
+    /// The open format's export, for the entries of a request that name the open regime; `None` refuses such an entry.
+    pub open_dex: Option<String>,
     /// The root of the engine data.
     pub root: String,
     /// The encoder's configuration (a JSON file: `core::encoder_config`).
@@ -164,6 +168,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     }
     let known = [
         "dex",
+        "open-dex",
         "root",
         "encoder-config",
         "policy",
@@ -232,6 +237,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     };
     Ok(Args {
         dex: need("dex")?,
+        open_dex: found.get("open-dex").map(|v| (*v).to_owned()),
         root: need("root")?,
         encoder_config: need("encoder-config")?,
         policy,
@@ -509,8 +515,15 @@ fn play_on(
     damage: Option<Value>,
     policy: &mut dyn PolicyPort,
 ) -> Result<Vec<String>, Fail> {
-    let buckets = buckets_with(args.rows);
-    let replays_before = policy.replays();
+    let any_open = request.entries.iter().any(|e| e.open);
+    // Checked before anything is written: an open entry without the open format's export plays nothing.
+    let open_dex = if any_open {
+        Some(args.open_dex.as_deref().ok_or_else(|| {
+            failure("an open-sheet entry needs --open-dex naming the open format's export")
+        })?)
+    } else {
+        None
+    };
     policy
         .accepts_temperature(request.sampling.temperature_ppm)
         .map_err(|e| Fail::Failure(e.0))?;
@@ -518,6 +531,82 @@ fn play_on(
         &request.inference_env_path,
         &policy.environment().map_err(|e| Fail::Failure(e.0))?,
     )?;
+    if !any_open {
+        let (records, report) = play_group(request, args, &args.dex, &args.regime, damage, policy)?;
+        return Ok(events_of(&records, Some(&report)));
+    }
+    // An open-sheet entry is played on the open format's export, recorded and validated as open: the entries of each
+    // regime are one host of their own, one after the other on the same policy, and the attempt reports their sum.
+    let (open, closed): (Vec<Entry>, Vec<Entry>) =
+        request.entries.iter().cloned().partition(|e| e.open);
+    let mut records: Vec<Json> = Vec::new();
+    let mut total: Option<Report> = None;
+    for (entries, is_open) in [(closed, false), (open, true)] {
+        if entries.is_empty() {
+            continue;
+        }
+        let used: BTreeSet<u64> = entries.iter().flat_map(|e| e.teams).collect();
+        let sub = WaveRequest {
+            teams: request
+                .teams
+                .iter()
+                .filter(|t| used.contains(&t.index))
+                .cloned()
+                .collect(),
+            entries,
+            ..request.clone()
+        };
+        let (dex, record) = if is_open {
+            (open_dex.unwrap_or_default(), "open")
+        } else {
+            (args.dex.as_str(), args.regime.as_str())
+        };
+        let group_damage = damage_aware_config(&sub, args)?;
+        let (found, report) = play_group(&sub, args, dex, record, group_damage, policy)?;
+        records.extend(found);
+        total = Some(match total {
+            None => report,
+            Some(mut sum) => {
+                add_counts(&mut sum.stats, &report.stats);
+                add_counts(&mut sum.stages, &report.stages);
+                sum.seats.extend(report.seats);
+                sum
+            }
+        });
+    }
+    Ok(events_of(&records, total.as_ref()))
+}
+
+/// Add the whole-number counters of `more` to those of `total`, by name (a name `total` lacks is added).
+fn add_counts(total: &mut Json, more: &Json) {
+    let (Json::Obj(into), Json::Obj(from)) = (total, more) else {
+        return;
+    };
+    for (name, value) in from {
+        if !into.iter().any(|entry| &entry.0 == name) {
+            into.push((name.clone(), value.clone()));
+            continue;
+        }
+        if let (Some((_, Json::Int(have))), Json::Int(add)) =
+            (into.iter_mut().find(|entry| &entry.0 == name), value)
+        {
+            *have = have.saturating_add(*add);
+        }
+    }
+}
+
+/// One host over `request`'s entries (all of one regime): the checked records and the counters of its play. The policy's
+/// replay counter is read as a difference, so the counters are this host's.
+fn play_group(
+    request: &WaveRequest,
+    args: &Args,
+    dex_path: &str,
+    record: &str,
+    damage: Option<Value>,
+    policy: &mut dyn PolicyPort,
+) -> Result<(Vec<Json>, Report), Fail> {
+    let buckets = buckets_with(args.rows);
+    let replays_before = policy.replays();
     let slots = slots_for(request.entries.len(), args.slots);
     let widest = buckets.last().map_or(0, |b| b.max_candidates as usize);
     let team_sets: Vec<Value> = request
@@ -526,14 +615,14 @@ fn play_on(
         .map(|t| Value::Array(t.sets.clone()))
         .collect();
     let setup = Setup {
-        dex_path: args.dex.clone(),
+        dex_path: dex_path.to_owned(),
         teams: request.teams.iter().map(|t| t.packed.clone()).collect(),
         plan: plan_rows(request)?,
         slots,
         threads: request.threads,
         max_turns: request.max_turns,
         policy_id: request.policy_id.clone(),
-        record: args.regime.clone(),
+        record: record.to_owned(),
         argmax: request.sampling.argmax,
         truncation_min_ppm: Some(request.sampling.truncation_min_ppm).filter(|n| *n != 0),
         buckets: Some(buckets.iter().map(|b| (b.max_candidates, b.rows)).collect()),
@@ -561,18 +650,18 @@ fn play_on(
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let per_seat = host
+    let seats = host
         .seat_reports()
         .iter()
         .map(areneon_loop::damage_seat::GameReport::to_json)
         .collect::<Vec<Json>>();
-    Ok(events_of(
-        &records,
-        Some(&Report {
+    Ok((
+        records,
+        Report {
             stats,
             stages,
-            seats: per_seat,
-        }),
+            seats,
+        },
     ))
 }
 
@@ -1333,5 +1422,39 @@ mod tests {
         let request = parse_request(&request_value().to_string()).unwrap();
         let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
         assert!(refused.to_string().contains("no admitted record, no seat"));
+    }
+
+    #[test]
+    fn an_open_entry_needs_the_open_export() {
+        let args = parse_args(&argv(&["--requests", "session"])).unwrap();
+        assert_eq!(args.open_dex, None);
+        let with = parse_args(&argv(&["--open-dex", "/d/open.json"])).unwrap();
+        assert_eq!(with.open_dex.as_deref(), Some("/d/open.json"));
+        let mut open = request_value();
+        open["entries"][1]["seats"]["p2"] = serde_json::json!(0);
+        open["entries"][1]["regime"] = serde_json::json!("open");
+        let request = parse_request(&open.to_string()).unwrap();
+        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        assert!(refused.to_string().contains("needs --open-dex"));
+    }
+
+    #[test]
+    fn counters_of_two_hosts_add_by_name() {
+        let mut total = Json::obj([("a", Json::Int(2)), ("b", Json::Int(5))]);
+        add_counts(
+            &mut total,
+            &Json::obj([("b", Json::Int(1)), ("c", Json::Int(7))]),
+        );
+        assert_eq!(
+            total,
+            Json::obj([
+                ("a", Json::Int(2)),
+                ("b", Json::Int(6)),
+                ("c", Json::Int(7))
+            ])
+        );
+        let mut other = Json::Int(1);
+        add_counts(&mut other, &Json::Int(2));
+        assert_eq!(other, Json::Int(1));
     }
 }
