@@ -30,9 +30,10 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import read_options
 from areneon_ml.reducer import Vocabulary
 from areneon_ml.reducer.reducer import ChannelReducer
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FORMAT_DIR = ROOT / "fixtures" / "showdown" / FORMAT
 SPEC_DIR = ROOT / "config" / "engine-state" / FORMAT
 SPEC_PATH = SPEC_DIR / "battle-state-spec.v1.27c735b6.json"

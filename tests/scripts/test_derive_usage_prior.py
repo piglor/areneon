@@ -20,20 +20,21 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.usage_prior import read_usage_prior
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import derive_usage_prior as derive_mod
 from scripts.derive_usage_prior import derive, main, run
 from scripts.usage_common import DerivationError, parse_source
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FIXTURES = ROOT / "fixtures" / "showdown" / FORMAT
 VOCABULARY = json.loads((FIXTURES / "team-vocabulary.json").read_text())
 ENGINE_DATA = json.loads((FIXTURES / "engine-data.json").read_text())
 SHOWS_AS = {"rillaboom": "rillaboom", "salamence": "salamence", "salamencemega": "salamence"}
 
 CHAOS_TEXT = """
-{"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "cutoff deviation": 0,
+{"info": {"metagame": "__FORMAT__", "cutoff": 1630, "cutoff deviation": 0,
           "team type": null, "number of battles": 1000},
  "data": {
   "Rillaboom": {
@@ -62,7 +63,7 @@ CHAOS_TEXT = """
     "Abilities": {"keeneye": 1}, "Items": {"nothing": 1, "stick": 1},
     "Moves": {"": 1, "fly": 3}, "Spreads": {"Adamant:0/0/0/0/0/0": 1}}
  }}
-"""
+""".replace("__FORMAT__", ACTIVE_FORMAT)
 
 INPUTS: dict[str, Any] = {
     "month": "2026-09",

@@ -12,11 +12,12 @@ from typing import Any
 from areneon_ml.model.encoder import Encoder, EncoderConfig
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ModelConfig
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-FORMAT_DIR = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc"
+FORMAT_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT
 SAMPLES = ROOT / "fixtures" / "contracts" / "v1"
-A2_DIR = ROOT / "fixtures" / "a2" / "gen9championsvgc2026regmc"
+A2_DIR = ROOT / "fixtures" / "a2" / ACTIVE_FORMAT
 RANDOM = sorted((FORMAT_DIR / "random").glob("b*.json"))
 
 # A small model: the sizes are configuration, the tests run fast on CPU.

@@ -19,11 +19,12 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import page, replay, replay_page
 from areneon_ml.inspector.readers import InspectError
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.inspector.support import FIXTURE, ROOT
 from tests.ml.inspector.test_pages import LS, PS, audit
 
-ENGINE_DATA = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc" / "engine-data.json"
+ENGINE_DATA = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT / "engine-data.json"
 NICK = "</script><img src=x onerror=alert(1)>"
 LOG = "a </script> b <!-- c " + LS + " d " + PS + " e \"q\" 's' & <b>"
 POLICY = "policy</script><svg onload=alert(3)>"
@@ -37,7 +38,7 @@ ATTRS = {"charset", "class", "content", "href", "http-equiv", "id", "lang", "nam
 
 
 def table() -> dict[str, Any]:
-    return replay_page.read_engine_data(ENGINE_DATA, "gen9championsvgc2026regmc")
+    return replay_page.read_engine_data(ENGINE_DATA, ACTIVE_FORMAT)
 
 
 def game(index: int = 0) -> replay.GameReplay:

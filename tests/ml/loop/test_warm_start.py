@@ -34,13 +34,14 @@ from areneon_ml.loop.warm_start import (
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.learner.test_clone import teacher_stream, written
 from tests.ml.loop.support import MANIFEST, FakePlayer, Killed, killer, make_loop, manifests
 from tests.ml.model.support import game
 
-FORMAT_DIR = Path(__file__).resolve().parents[3] / "fixtures/showdown/gen9championsvgc2026regmc"
+FORMAT_DIR = Path(__file__).resolve().parents[3] / f"fixtures/showdown/{ACTIVE_FORMAT}"
 
 TEACHER = "c" * 64
 
