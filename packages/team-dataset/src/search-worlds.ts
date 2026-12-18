@@ -47,7 +47,7 @@ export class SearchWorldsError extends Error {
 
 /** The committed files an arm is built from. Tests pass other directories. */
 export interface SearchWorldsFiles {
-  /** `config/opponent-model/<format>`: the two prior records and `belief.v1.json`. */
+  /** `config/opponent-model/<format>`: the two prior records, `belief.v1.json` and `belief.v2.json`. */
   readonly model_dir: string;
   readonly generator_prior_file: string;
   readonly role_sets_prior_file: string;
@@ -93,7 +93,12 @@ export interface ArmParts {
   readonly identity_hash: string;
 }
 
-export function armParts(context: SearchWorldsContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id), legality?: SetLegality): ArmParts {
+/** The belief config of the world and full-team ports (no support floor: the identity every run that used them holds). */
+export const BELIEF_CONFIG_FILE = "belief.v1.json";
+/** The belief config of the opponent sheet block (`createBeliefFeatures`): `belief.v1.json` and a support floor, so a sheet value the prior lacks is still explained. */
+export const SHEET_BELIEF_CONFIG_FILE = "belief.v2.json";
+
+export function armParts(context: SearchWorldsContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id), legality?: SetLegality, configFile: string = BELIEF_CONFIG_FILE): ArmParts {
   const { engine, vocabulary, reader_sha256, manifest, arm } = context;
   const generator = readTeamGeneratorConfig(json(files.generator_file), readEngineData(json(files.engine_data_file)));
   const matched = readUsagePrior(json(files.generator_prior_file), vocabulary);
@@ -107,7 +112,7 @@ export function armParts(context: SearchWorldsContext, files: SearchWorldsFiles 
     if (prior.source.fill_prior_hash !== usagePriorHash(matched)) throw new SearchWorldsError("the role-sets prior was filled from another prior than the committed generator-matched one");
     if (prior.source.role_set_table_hash !== roleSetTableHash(readRoleSetTable(json(files.role_sets_file), vocabulary))) throw new SearchWorldsError("the role-sets prior was not derived from the committed role-set table");
   }
-  const beliefConfig = readBeliefConfig(json(join(files.model_dir, "belief.v1.json")), vocabulary);
+  const beliefConfig = readBeliefConfig(json(join(files.model_dir, configFile)), vocabulary);
   const prior_hash = usagePriorHash(prior);
   const belief_config_hash = beliefConfigHash(beliefConfig);
   const vocabulary_hash = teamVocabularyHash(vocabulary);

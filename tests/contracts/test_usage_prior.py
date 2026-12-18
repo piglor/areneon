@@ -67,6 +67,13 @@ def test_the_belief_config_with_speed_evidence_reads_and_hashes_as_the_ts_side_d
     assert belief_config_hash(config) == HASHES[path] == sha256_hex(jcs(load(path)))
 
 
+def test_the_belief_config_with_a_support_floor_reads_and_hashes_as_the_ts_side_does() -> None:
+    path = "v1/belief-config/valid/support-floor.json"
+    config = read_belief_config(load(path), VOCABULARY)
+    assert config["support_floor_ppm"] == 10
+    assert belief_config_hash(config) == HASHES[path] == sha256_hex(jcs(load(path)))
+
+
 @pytest.mark.parametrize("name", names("usage-prior", "reader-invalid"))
 def test_the_prior_reader_refuses_each_reader_invalid_sample(name: str) -> None:
     with pytest.raises(UsagePriorError):

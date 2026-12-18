@@ -106,4 +106,36 @@ describe("the committed generator-matched prior on the committed corpora", () =>
     // the stone holders of the corpus teams whose ability the validator would not have left them: moves still possible, ability outside the prior's support
     expect(result.holders.size).toBeGreaterThan(0);
   });
+
+  it("the committed floor leaves the closed belief where it was: no marginal of any request moves by 2e-3, and no request that was explained is refused", { timeout: 300_000 }, () => {
+    const record = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "belief.v2.json"), "utf8")) as { support_floor_ppm: number };
+    expect(record.support_floor_ppm).toBe(10);
+    const floored = { ...hiding, support_floor_ppm: record.support_floor_ppm };
+    const share = (r: { num: bigint; den: bigint }): number => Number((r.num * 1_000_000_000n) / r.den) / 1e9;
+    let compared = 0;
+    let widest = 0;
+    for (const g of games({ random: 6 })) {
+      for (const p of points(g)) {
+        let before: ReturnType<typeof belief>;
+        try {
+          before = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.state.opponent, flags: p.flags });
+        } catch (e) {
+          if (!(e instanceof BeliefError)) throw e;
+          continue;
+        }
+        const after = belief({ prior, vocabulary: realVocabulary, config: floored, opponent: p.state.opponent, flags: p.flags });
+        before.slots.forEach((s, i) => {
+          const t = after.slots[i]!;
+          widest = Math.max(widest, Math.abs(share(s.p_brought) - share(t.p_brought)));
+          for (const key of ["items", "abilities", "moves", "spreads"] as const) {
+            const was = new Map<string | null, number>(s[key].map((m) => [m.id, share(m.p)]));
+            for (const m of t[key]) widest = Math.max(widest, Math.abs(share(m.p) - (was.get(m.id) ?? 0)));
+          }
+        });
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(200);
+    expect(widest).toBeLessThan(2e-3);
+  });
 });
