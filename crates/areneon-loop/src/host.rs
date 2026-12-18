@@ -38,7 +38,7 @@ use crate::plan::PlanEntry;
 use crate::policy::Policy;
 use crate::record::NativeGameRecord;
 use crate::sampler::Player;
-use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half};
+use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half, skip_cap};
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
@@ -55,6 +55,11 @@ pub const EXPORTS: [&str; 11] = [
     "stats",
     "seat_reports",
 ];
+
+/// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game whose
+/// reader refuses a line for capacity, and the plan indices skipped. A source scan holds the public methods to
+/// [`EXPORTS`] and these.
+pub const WORKER_ONLY: [&str; 2] = ["skipping", "skipped"];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,6 +220,10 @@ pub struct Host<E: Engine> {
     halves: [Phase<E>; 2],
     buffers: [PageBuffer; 2],
     records: Vec<NativeGameRecord>,
+    /// The plan indices of the games skipped for a reader capacity refusal.
+    skipped: Vec<u32>,
+    /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
+    skip_cap: usize,
     stats: Stats,
 }
 
@@ -261,8 +270,33 @@ impl<E: Engine> Host<E> {
                 PageBuffer::new(sizes[1] * 2 * widest),
             ],
             records: Vec::new(),
+            skipped: Vec::new(),
+            skip_cap: 0,
             stats: Stats::default(),
         })
+    }
+
+    /// Let the attempt skip a game whose reader refuses a line for capacity: the game has no record and no rows, the
+    /// next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
+    /// plan's games; one more fails the attempt, and any other reader refusal still does. Call it before the first
+    /// `advance`.
+    #[must_use]
+    pub fn skipping(mut self) -> Self {
+        self.skip_cap = skip_cap(self.plan.len());
+        for phase in &mut self.halves {
+            if let Phase::Idle(half) = phase {
+                half.allow_reader_skips();
+            }
+        }
+        self
+    }
+
+    /// The plan indices of the games skipped so far, ascending.
+    #[must_use]
+    pub fn skipped(&self) -> Vec<u32> {
+        let mut skipped = self.skipped.clone();
+        skipped.sort_unstable();
+        skipped
     }
 
     fn phase(&self, half: usize) -> Result<&Phase<E>, HostError> {
@@ -336,6 +370,14 @@ impl<E: Engine> Host<E> {
         };
         let mut done = handle.wait()?;
         self.records.extend(done.take_finished());
+        self.skipped.extend(done.take_skipped());
+        if self.skipped.len() > self.skip_cap {
+            return Err(AttemptError::SkipCap {
+                skipped: self.skipped.len(),
+                cap: self.skip_cap,
+            }
+            .into());
+        }
         let waited = Waited {
             rows: done.row_count(),
             answer_len: done.answer_len(),

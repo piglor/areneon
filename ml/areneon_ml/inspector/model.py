@@ -72,8 +72,8 @@ class Game:
         return "baseline" if self.plan.policy_seat not in ("both", seat) else "pair"
 
     def result(self, seat: str) -> str:
-        if self.row.outcome == "forfeit":
-            return "forfeit"
+        if self.row.outcome in ("forfeit", "skipped"):
+            return self.row.outcome
         if self.row.winner is None:
             return "tie"
         return "win" if self.row.winner == seat else "loss"
@@ -325,10 +325,10 @@ def _check_episodes(
     claimed = 0
     for game in games:
         mine = [(seat, facts.get((game.row.seed, seat))) for seat in SEATS]
-        if game.row.outcome == "forfeit":
+        if game.row.outcome in ("forfeit", "skipped"):
             if any(f is not None for _, f in mine):
                 raise InspectError(
-                    f"g{number:06d} game {game.plan.game}: a forfeited game has an Episode"
+                    f"g{number:06d} game {game.plan.game}: a {game.row.outcome} game has an Episode"
                 )
             continue
         for seat, episode in mine:
@@ -351,10 +351,13 @@ def _check_counts(
 ) -> None:
     """generation.json, league-run.json and the plan's rows must tell one story."""
     played = sum(1 for g in games if g.row.outcome == "played")
-    if (gen_file.forfeits, record.played, record.forfeits) != (
-        len(games) - played,
+    skipped = sum(1 for g in games if g.row.outcome == "skipped")
+    forfeits = len(games) - played - skipped
+    if (gen_file.forfeits, record.played, record.forfeits, record.reader_capacity_skips) != (
+        forfeits,
         played,
-        len(games) - played,
+        forfeits,
+        skipped,
     ):
         raise InspectError(f"g{number:06d}: the forfeit and played counts of its files differ")
     if record.episodes != len(gen_file.episode_hashes):
@@ -372,6 +375,8 @@ def _check_counts(
 
 def _tally(games: tuple[Game, ...], use: dict[str, TeamUse], cumulative: Counter[str]) -> None:
     for game in games:
+        if game.row.outcome == "skipped":
+            continue  # a skipped game played nothing: no appearance, no result
         for seat in SEATS:
             team_use = use[game.hashes[seat]]
             team_use.draws += 1

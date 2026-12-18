@@ -108,6 +108,9 @@ export {
   type NativeForfeit,
   type NativeGameRecord,
   type NativePool,
+  type NativeSkip,
+  SKIP_READER_CAPACITY,
+  skipCap,
 } from "./native-episode.ts";
 export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
 export { auditNativeTensors, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
