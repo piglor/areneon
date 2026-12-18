@@ -94,10 +94,10 @@ describe("sources", () => {
     expect(text).toContain("declareReadsLegal(actor, preview_actor !== undefined)");
   });
 
-  it("sets skip_unread_judge only in the runner, the policy game and the training generation", () => {
+  it("sets skip_unread_judge only in the runner, the policy game, the training generation and the shadow replay", () => {
     const users = readdirSync(src)
       .filter((f) => f.endsWith(".ts") && readFileSync(join(src, f), "utf8").includes("skip_unread_judge"))
       .sort();
-    expect(users).toEqual(["league-generation.ts", "policy-actor.ts", "runner.ts"]);
+    expect(users).toEqual(["battle-trace.ts", "league-generation.ts", "policy-actor.ts", "runner.ts"]);
   });
 });

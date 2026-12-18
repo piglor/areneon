@@ -263,13 +263,14 @@ export function replayActor(choices: BattleRecord["choices"], player: Player): A
   const bySeq = new Map(
     choices.filter((c) => c.player === player).map((c) => [c.request_seq, c.choice]),
   );
-  return (request) => {
+  // It answers from the recorded choices alone and never reads `request.legal`.
+  return declareReadsLegal((request) => {
     const choice = bySeq.get(request.request_seq);
     if (choice === undefined) {
       throw new BattleAbortedError(`${player}: no recorded choice for this request`);
     }
     return choice;
-  };
+  }, false);
 }
 
 /**
