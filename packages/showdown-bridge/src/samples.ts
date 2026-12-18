@@ -1179,6 +1179,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/sheet-regimes": sheetLeagueRun,
     "league-run-record/native": nativeLeagueRun,
     "league-run-record/native-exposure": { ...nativeLeagueRun, native: exposureCounts },
+    // One native game skipped for a reader capacity refusal: neither played nor forfeited, and no Episode (played + forfeits + skips = games).
+    "league-run-record/native-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1 },
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
     "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
@@ -1335,6 +1337,13 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
     "league-run-record/native-exposure-max-wrong": mutated(nativeLeagueRun, (r) => (r.native = { ...exposureCounts, max_expected_contaminated: 2 })),
     "league-run-record/native-exposure-half": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000 })),
+    "league-run-record/skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.reader_capacity_skips = 2)),
+    "league-run-record/skips-exceed-native": mutated(nativeLeagueRun, (r) => {
+      r.played = 4;
+      r.episodes = 8;
+      r.reader_capacity_skips = 1;
+      r.native = { ...nativeCounts, native_games: 0, routed_games: 6, shadow_games: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
+    }),
     "league-run-record/native-games-do-not-sum": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, routed_games: 2 })),
     "league-run-record/native-shadow-exceeds-native": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, shadow_games: 6, routed_games: 1 })),
     "league-run-record/native-divergences-exceed-shadow": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, divergences: 3 })),

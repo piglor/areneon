@@ -261,8 +261,8 @@ def _opponent(game: Game) -> str:
 
 def _replay_cell(game: Game, replays: frozenset[tuple[int, int]]) -> str:
     """A link to the game's replay page when it exists (``replay.page_path``), else why not."""
-    if game.row.outcome == "forfeit":
-        return "none (forfeit)"
+    if game.row.outcome in ("forfeit", "skipped"):
+        return f"none ({game.row.outcome})"
     if (game.generation, game.plan.game) in replays:
         return f'<a href="{esc(replay_path(game.generation, game.plan.game))}">replay</a>'
     return "not built"
