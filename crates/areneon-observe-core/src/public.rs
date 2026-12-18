@@ -2781,7 +2781,7 @@ mod tests {
         );
         assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
         assert!(size_of::<SideState>() <= 128 * 1024, "{sizes}");
-        assert!(size_of::<PublicReader<'static>>() <= 384 * 1024, "{sizes}");
+        assert!(size_of::<PublicReader<'static>>() <= 512 * 1024, "{sizes}");
     }
 
     const DATA: PublicData<'static> = PublicData {

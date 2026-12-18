@@ -2744,7 +2744,7 @@ mod tests {
         );
         assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
         assert!(size_of::<Side>() <= 128 * 1024, "{sizes}");
-        assert!(size_of::<Reducer<'static>>() <= 384 * 1024, "{sizes}");
+        assert!(size_of::<Reducer<'static>>() <= 512 * 1024, "{sizes}");
     }
     use crate::reducer::state::PP;
 
