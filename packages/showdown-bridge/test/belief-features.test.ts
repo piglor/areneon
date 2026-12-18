@@ -9,7 +9,9 @@ import {
   BeliefFeaturesError,
   type BeliefFeaturesPort,
   createSheetBuilder,
+  engineSheetHashOf,
   opponentSheetProblem,
+  SheetBuildError,
   SheetInputError,
   SheetTotals,
   sheetForChannel,
@@ -151,5 +153,67 @@ describe("the totals of a process's games", () => {
     } finally {
       error.mockRestore();
     }
+  });
+});
+
+// The open regime (ADR-027 section 3, slice 6): the block is the engine-sent sheet, and the belief given that sheet as hard
+// evidence supplies brought_ppm alone. The block's source names the belief through its feature set hash.
+describe("the open-regime sheet builder (engine-sheet/1 with brought_ppm from the belief)", () => {
+  const sheetMon = { species: "alpha", item: "leftovers", ability: "intimidate", moves: ["tackle", "protect"], nature: "adamant", gender: null, level: 50 };
+  const openInput = (change: { sheet?: unknown; flags?: unknown[]; roster?: unknown[] } = {}): SheetInput =>
+    ({ ...input, flags: change.flags ?? [], state: { player: "p1", opponent: { roster: change.roster ?? [{ base_species: "alpha" }], ...(change.sheet === null ? {} : { sheet: change.sheet ?? [sheetMon] }) } } }) as unknown as SheetInput;
+  const belief = (brought_ppm: number, brought_source: "predicted" | "revealed" | "unknown" = "predicted", species = "alpha"): OpponentSheet => ({
+    source: { kind: "belief", hash: HASH },
+    slots: [{ ...unknownSlot(species), brought_ppm, brought_source }],
+  });
+  const open = (results: Parameters<typeof portOf>[0]) => {
+    const port = portOf(results);
+    return { port, builder: createSheetBuilder({ engine, vocabulary, port, scenario_id: "scenario" }, "open") };
+  };
+
+  it("keeps every sheet field from the sheet and takes brought_ppm from the belief; the source names the belief", () => {
+    const { port, builder } = open([belief(640000)]);
+    const built = builder.build(openInput());
+    expect(built.source).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(HASH) });
+    expect(built.source.hash).not.toBe(HASH);
+    expect(built.slots[0]).toMatchObject({ species: "alpha", brought_ppm: 640000, brought_source: "predicted" });
+    expect(built.slots[0]?.item).toEqual({ source: "sheet", entries: [{ id: "leftovers", ppm: 1000000 }], other_ppm: 0 });
+    expect(built.slots[0]?.nature.entries).toEqual([{ id: "adamant", ppm: 1000000 }]);
+    expect(built.slots[0]?.moves).toEqual({ source: "sheet", entries: [{ id: "protect", inclusion_ppm: 1000000 }, { id: "tackle", inclusion_ppm: 1000000 }], slots_known: 2 });
+    expect(opponentSheetProblem(built)).toBeNull();
+    // The belief is handed the reader's opponent half with the sheet in it (the hard evidence), the flags and the trapping check.
+    expect(port.calls).toHaveLength(1);
+    expect((port.calls[0] as { opponent: { sheet: unknown[] } }).opponent.sheet).toHaveLength(1);
+  });
+
+  it("states a settled brought share as predicted (an engine-sheet block never carries brought_source revealed)", () => {
+    const { builder } = open([belief(1000000, "revealed")]);
+    const built = builder.build(openInput());
+    expect(built.slots[0]).toMatchObject({ brought_ppm: 1000000, brought_source: "predicted" });
+    expect(opponentSheetProblem(built)).toBeNull();
+  });
+
+  it("leaves brought unknown when the belief refuses, keeps the same source, and counts the refusal", () => {
+    const { builder } = open([block("evidence_has_no_support"), belief(500000)]);
+    const refused = builder.build(openInput());
+    expect(refused.source).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(HASH) });
+    expect(refused.slots[0]).toMatchObject({ brought_ppm: 0, brought_source: "unknown" });
+    expect(refused.slots[0]?.item.source).toBe("sheet");
+    expect(opponentSheetProblem(refused)).toBeNull();
+    builder.build(openInput());
+    expect(builder.counts()).toEqual({ requests: 2, refused: 1, refusals: [{ code: "evidence_has_no_support", count: 1 }] });
+  });
+
+  it("fails closed: no sheet, a flagged line, a belief of another roster", () => {
+    expect(() => open([belief(1)]).builder.build(openInput({ sheet: null }))).toThrow(SheetBuildError);
+    expect(() => open([belief(1)]).builder.build(openInput({ flags: [{ index: 3, line: "|x|", reason: "r" }] }))).toThrow(SheetBuildError);
+    expect(() => open([belief(1, "predicted", "beta")]).builder.build(openInput())).toThrow(SheetBuildError);
+    expect(() => open([{ source: { kind: "belief", hash: HASH }, slots: [] }]).builder.build(openInput())).toThrow(SheetBuildError);
+  });
+
+  it("a closed-format builder refuses a state that holds an engine sheet, and the default regime is closed", () => {
+    const closed = createSheetBuilder({ engine, vocabulary, port: portOf([belief(1)]), scenario_id: "scenario" });
+    expect(() => closed.build(openInput())).toThrow(BeliefFeaturesError);
+    expect(() => createSheetBuilder({ engine, vocabulary, port: portOf([belief(1)]), scenario_id: "scenario" }, "closed").build(openInput())).toThrow("closed-format");
   });
 });

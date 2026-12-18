@@ -1,0 +1,247 @@
+// The belief as the sheet source of a mixed-regime run (ADR-027 sections 2, 3 and 5, slice 6): the closed games carry the belief's
+// block, the open games the engine-sent sheet with brought_ppm from the belief given the sheet as hard evidence (ADR-025 erratum E1),
+// at play time and in the loader's recompute, byte for byte; and the cost-gate measurement script runs on a tiny input.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  actorRule,
+  createSheetBuilder,
+  engineSheetHashOf,
+  jcs,
+  type Json,
+  type PolicyClient,
+  type PolicyQueryInput,
+  randomLegalActor,
+  readOpponentSheet,
+  readPolicyQuery,
+  readTrainingExample,
+  readTrainingRunConfig,
+  resolveFormat,
+  type SheetSetup,
+  sheetForChannel,
+  sheetFromChannel,
+  sheetSetup,
+  type TrainingRunConfig,
+} from "@areneon/showdown-bridge";
+import { beforeAll, describe, expect, it } from "vitest";
+import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
+import type { PokemonSet } from "../../showdown-bridge/src/engine.ts";
+import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
+import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
+import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
+import { type GenerationResult, playGeneration, trainingTeamPool, type TrainingPool } from "../../showdown-bridge/src/league-generation.ts";
+import { loadOpenSheetCorpus, OPEN_SHEET_FORMAT } from "../../showdown-bridge/src/open-sheet-corpus.ts";
+import { playRandomBattle, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
+import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { createBeliefFeatures } from "../src/belief-features.ts";
+import { measureSheetCost, SHEET_COST_CAPS } from "../scripts/sheet-cost.ts";
+import { engine } from "./support.ts";
+
+const POLICY = `policy:${"d".repeat(64)}`;
+const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } }; sheet_regimes?: unknown };
+const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
+const newPort = () => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest });
+const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);
+const scenario_id = checkScenario(engine, loadMechanicsConfig(GOLDEN_FORMAT));
+
+function mixedConfig(hash: string): TrainingRunConfig {
+  const raw = structuredClone(tiny);
+  raw.sheet_regimes = { open_format: OPEN_SHEET_FORMAT, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "belief" };
+  raw.model.encoder.options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hash } };
+  return readTrainingRunConfig(raw);
+}
+
+/** The lines of a player's channel up to each of its requests (the first, then every `every`-th). */
+function prefixes(battle: RandomBattleFile, player: "p1" | "p2", every: number): string[][] {
+  const lines = battle.channels[player].lines;
+  const found: string[][] = [];
+  let k = 0;
+  lines.forEach((line, i) => {
+    if (!line.startsWith("|request|") || line.startsWith("|request|null")) return;
+    if (k++ % every === 0) found.push(lines.slice(0, i + 1));
+  });
+  return found;
+}
+
+describe("the open-regime block over the committed open-sheet games", () => {
+  const port = newPort();
+  const setup: SheetSetup = { engine, vocabulary: goldenTeamVocabulary(), port, scenario_id };
+  const open = loadOpenSheetCorpus().slice(0, 3);
+
+  it("is the engine sheet field for field, with brought_ppm from the belief, a source naming the belief, and a valid block", () => {
+    let checked = 0;
+    let refused = 0;
+    for (const battle of open) {
+      for (const player of ["p1", "p2"] as const) {
+        const team = battle.teams[player] as unknown as PokemonSet[];
+        for (const lines of prefixes(battle, player, 4)) {
+          const block = sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team });
+          expect(block.source).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(port.features_hash) });
+          expect(readOpponentSheet(JSON.parse(JSON.stringify(block)))).toEqual(block);
+          const sheet = sheetFromChannel({ schema_version: 1, data_class: "synthetic", player, lines } as never, { team_sheets: "open" });
+          block.slots.forEach((slot, i) => expect({ ...slot, brought_ppm: 0, brought_source: "unknown" }).toEqual(sheet.slots[i]));
+          if (block.slots.every((s) => s.brought_source === "unknown")) {
+            refused++;
+            continue;
+          }
+          // The belief's P(brought) sums to the number brought (four), each slot rounded alone.
+          expect(Math.abs(block.slots.reduce((sum, s) => sum + s.brought_ppm, 0) - 4_000_000)).toBeLessThanOrEqual(6);
+          expect(block.slots.every((s) => s.brought_source === "predicted")).toBe(true);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(6);
+    expect(refused).toBeLessThan(checked);
+  }, 600_000);
+
+  it("is the same block as the closed-regime belief block on every field the sheet fixes: the belief agrees with the sheet", () => {
+    const [battle] = open as [RandomBattleFile];
+    const [lines] = prefixes(battle, "p1", 4) as [string[]];
+    const team = battle.teams.p1 as unknown as PokemonSet[];
+    const belief = sheetForChannel(createSheetBuilder(setup), { player: "p1", lines, team });
+    const block = sheetForChannel(createSheetBuilder(setup, "open"), { player: "p1", lines, team });
+    expect(belief.source.kind).toBe("belief");
+    if (belief.source.refusal !== undefined) return;
+    belief.slots.forEach((slot, i) => {
+      expect(block.slots[i]?.brought_ppm).toBe(slot.brought_ppm);
+      // E1: the sheet's item and ability are the belief's hard evidence.
+      expect(slot.item.entries[0]?.id).toBe(block.slots[i]?.item.entries[0]?.id);
+      expect(slot.ability.entries[0]?.id).toBe(block.slots[i]?.ability.entries[0]?.id);
+    });
+  }, 300_000);
+
+  it("a closed-regime builder refuses an open channel, and an open-regime builder a closed one", () => {
+    const [battle] = open as [RandomBattleFile];
+    const [lines] = prefixes(battle, "p1", 4) as [string[]];
+    const team = battle.teams.p1 as unknown as PokemonSet[];
+    expect(() => sheetForChannel(createSheetBuilder(setup), { player: "p1", lines, team })).toThrow(/closed-format/);
+    const stripped = lines.filter((l) => !l.startsWith("|showteam|"));
+    expect(() => sheetForChannel(createSheetBuilder(setup, "open"), { player: "p1", lines: stripped, team })).toThrow(/no opponent team sheet/);
+    expect(interpretChannel("p1", lines).flags).toEqual([]);
+  }, 300_000);
+
+  it("is invariant to the opponent's Stat Points, and reads the sheet (negative control: the nature)", async () => {
+    const spec = open[0] as RandomBattleFile;
+    const changed = structuredClone(spec.teams);
+    for (const set of changed.p2) {
+      const evs = { ...(set.evs ?? {}) } as Record<string, number>;
+      [evs.atk, evs.def] = [evs.def ?? 0, evs.atk ?? 0];
+      set.evs = evs as never;
+    }
+    const natured = structuredClone(spec.teams);
+    for (const set of natured.p2) set.nature = set.nature === "Timid" ? "Jolly" : "Timid";
+    const first = async (teams: RandomBattleFile["teams"]): Promise<string> => {
+      const record = await playRandomBattle(engine, { ...spec, teams }, randomLegalActor, OPEN_SHEET_FORMAT);
+      const lines = record.channels.p1;
+      const upto = lines.findIndex((l) => l.startsWith("|request|")) + 1;
+      return JSON.stringify(sheetForChannel(createSheetBuilder(setup, "open"), { player: "p1", lines: lines.slice(0, upto), team: teams.p1 as unknown as PokemonSet[] }));
+    };
+    const base = await first(spec.teams);
+    expect(await first(changed)).toBe(base);
+    expect(await first(natured)).not.toBe(base);
+  }, 600_000);
+});
+
+/** A worker stand-in: the shared actor rule over the query's own candidates, stating the run's sheet source. */
+function standIn(source: { feature_set: string; feature_set_hash: string }): PolicyClient & { queries: PolicyQueryInput[] } {
+  const queries: PolicyQueryInput[] = [];
+  return {
+    queries,
+    sheetSource: source,
+    ask(_battle, query) {
+      readPolicyQuery({ ...query, query_id: queries.length + 1 });
+      queries.push(query);
+      const open = query.candidates.filter((c) => !c.pending).map((c) => c.choice);
+      const pending = query.candidates.filter((c) => c.pending).map((c) => c.choice);
+      return Promise.resolve({ schema_version: 1, identity: query.identity, choice: actorRule({ choices: open, pending }), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_budget" });
+    },
+  };
+}
+
+describe("a tiny mixed-regime generation with the belief as the closed source", () => {
+  let config: TrainingRunConfig;
+  let setup: NonNullable<ReturnType<typeof sheetSetup>>;
+  let pool: TrainingPool;
+  let features_hash: string;
+  const runs: { client: ReturnType<typeof standIn>; result: GenerationResult }[] = [];
+
+  beforeAll(async () => {
+    features_hash = newPort().features_hash;
+    config = mixedConfig(features_hash);
+    const found = sheetSetup(engine, config, factory);
+    if (found === undefined) throw new Error("no sheet setup");
+    setup = found;
+    pool = trainingTeamPool(engine, config.generation.excluded_abilities);
+    // generation 2 is half closed (2 open and 4 closed games with the tiny config); the second play is the byte-identical rerun
+    for (let run = 0; run < 2; run++) {
+      const client = standIn(setup.statement);
+      runs.push({ client, result: await playGeneration({ engine, config, generation: 2, policy_id: POLICY, client, pool, sheet: setup.setup }) });
+    }
+  }, 2_400_000);
+
+  it("sends the engine-sheet block for an open game and the belief block for a closed one, each of the run's source", () => {
+    const [{ client, result }] = runs as [(typeof runs)[number]];
+    expect(result.run_record.regimes).toEqual({ open: 2, closed: 4 });
+    expect(client.queries.length).toBeGreaterThan(0);
+    const kinds = new Set<string>();
+    for (const query of client.queries) {
+      const block = query.opponent_sheet;
+      expect(block).toBeDefined();
+      kinds.add(block?.source.kind ?? "none");
+      expect(block?.source.hash).toBe(block?.source.kind === "engine-sheet" ? engineSheetHashOf(features_hash) : features_hash);
+    }
+    expect([...kinds].sort()).toEqual(["belief", "engine-sheet"]);
+  });
+
+  it("writes the very blocks that were sent into the stream (play time and loader recompute agree, both regimes)", () => {
+    const [{ client, result }] = runs as [(typeof runs)[number]];
+    const examples = (result.stream as string).split("\n").filter((line) => line !== "").map((line) => readTrainingExample(JSON.parse(line)));
+    expect(examples.length).toBeGreaterThan(0);
+    const sent = new Set(client.queries.map((query) => jcs(query.opponent_sheet as unknown as Json)));
+    for (const example of examples) expect(sent.has(jcs(example.opponent_sheet as unknown as Json))).toBe(true);
+    expect(examples.some((example) => example.opponent_sheet?.source.kind === "engine-sheet")).toBe(true);
+    expect(examples.some((example) => example.opponent_sheet?.source.kind === "belief")).toBe(true);
+  });
+
+  it("is byte-identical on a rerun", () => {
+    const [one, two] = runs as [(typeof runs)[number], (typeof runs)[number]];
+    expect(two.result.stream).toBe(one.result.stream);
+    expect(jcs({ plan: two.result.plan, run: two.result.run_record, set: two.result.set } as unknown as Json)).toBe(jcs({ plan: one.result.plan, run: one.result.run_record, set: one.result.set } as unknown as Json));
+    expect(two.client.queries.map((q) => jcs(q.opponent_sheet as unknown as Json))).toEqual(one.client.queries.map((q) => jcs(q.opponent_sheet as unknown as Json)));
+  });
+
+  it("counts the blocks of every game that read one", () => {
+    const [{ result }] = runs as [(typeof runs)[number]];
+    const own = result.games.filter((game) => game.sheet !== undefined);
+    expect(own.length).toBeGreaterThan(0);
+    for (const game of own) expect(game.sheet?.requests).toBeGreaterThan(0);
+  });
+
+  it("the cost-gate measurement runs on this tiny input and reports both regimes, the load phase and the verdict against the caps", async () => {
+    const [{ result }] = runs as [(typeof runs)[number]];
+    const own = result.episodes.filter((e) => e.provenance.behaviour_policy_id === POLICY);
+    const report = await measureSheetCost({
+      engine,
+      config,
+      policy_id: POLICY,
+      episodes: own,
+      known_synthetic: pool.known_synthetic,
+      makeSetup: () => ({ ...setup.setup, port: newPort() }),
+      repeats: 1,
+    });
+    expect(SHEET_COST_CAPS).toEqual({ p99_ms: 200, extra_load_pct: 25 });
+    expect(report.requests.open.n).toBeGreaterThan(0);
+    expect(report.requests.closed.n).toBeGreaterThan(0);
+    expect(report.requests.all.n).toBe(report.requests.open.n + report.requests.closed.n);
+    for (const p of [report.requests.open, report.requests.closed, report.requests.all]) expect(p.median_ms).toBeLessThanOrEqual(p.p99_ms);
+    expect(report.load.without_ms).toBeGreaterThan(0);
+    expect(report.load.with_ms).toBeGreaterThan(0);
+    expect(report.load.examples).toBeGreaterThan(0);
+    expect(report.caps).toEqual(SHEET_COST_CAPS);
+    expect(report.verdict.p99_within_cap).toBe(report.requests.all.p99_ms <= 200);
+    expect(report.verdict.load_within_cap).toBe(report.load.extra_pct <= 25);
+    expect(report.verdict.within_caps).toBe(report.verdict.p99_within_cap && report.verdict.load_within_cap);
+    expect(report.belief_features_hash).toBe(features_hash);
+  }, 1_200_000);
+});
