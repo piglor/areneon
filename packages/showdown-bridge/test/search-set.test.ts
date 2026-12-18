@@ -9,8 +9,9 @@ import { decodeRequest } from "../src/request.ts";
 import { loadRandomCorpus, UNAVAILABLE_DIR } from "../src/random-corpus.ts";
 import { searchedIndices, slotCover } from "../src/search-set.ts";
 import { STALL_MOVES_DIR, stallMovesFile } from "../src/stall-moves.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const cand = (choice: string, pending = false): Candidate => ({ choice, pending });
 
 describe("slotCover, worked by hand", () => {

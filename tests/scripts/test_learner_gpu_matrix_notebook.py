@@ -89,6 +89,24 @@ def test_the_notebook_pin_is_in_the_history_of_head() -> None:
     )
 
 
+DOC = ROOT / "docs" / "colab-learner-gpu-matrix.md"
+
+
+def test_the_doc_names_the_notebook_pin() -> None:
+    assert f"`{_pin()}`" in DOC.read_text(), "the doc's default commit is not the notebook's pin"
+
+
+def test_the_notebook_pin_is_on_main() -> None:
+    pin = _pin()
+    if _git("rev-parse", "--verify", "-q", "origin/main").returncode != 0:
+        pytest.skip("origin/main is not fetched in this checkout")
+    if _git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
+        pytest.skip("the pinned commit is not fetched in this checkout")
+    assert _git("merge-base", "--is-ancestor", pin, "origin/main").returncode == 0, (
+        "the pinned commit is not on main"
+    )
+
+
 def _imports() -> list[tuple[int, int, str]]:
     out: list[tuple[int, int, str]] = []
     for index, source in _all_code():

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import {
   type BattleRecord,
   type CollectionInput,
@@ -30,8 +30,12 @@ import {
 import { decisionObservations, readEpisodeObserved } from "../src/episode-io.ts";
 import { examplesOf, readTrainingObserved } from "../src/training-loader.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
 
-const KNOWN = syntheticFixtureHashes(loadEngine());
+const teamFx = teamFixtures(ACTIVE_FORMAT);
+
+const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
 const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);
 const league = (record: BattleRecord) => ({ kind: "league", run_id: "league-1", seed: record.seed, opponent_policy_id: "first-legal" }) as const;
 const manifest = (episode_hashes: string[], run_id = "eval-1", sealed = true) => ({ schema_version: 1, run_id, sealed, episode_hashes });

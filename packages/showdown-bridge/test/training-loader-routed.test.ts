@@ -5,12 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { type BattleRecord, type Episode, episodeFromRecord, episodeHash, loadEngine, loadTrainingSet, nodeSha256, readTrainingSet, stampTeam, writeStoredTrainingStream, writeTrainingStream } from "../src/index.ts";
 import { ownSeat } from "../src/league-generation.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
 
-const KNOWN = syntheticFixtureHashes(loadEngine());
+const teamFx = teamFixtures(ACTIVE_FORMAT);
+
+const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
 const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);
 const PRIMARY = "policy:primary";
 const ROUTED = "policy:routed";

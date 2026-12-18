@@ -9,8 +9,9 @@ import {
   sheetVariantPairs,
 } from "../src/index.ts";
 import type { SimFormat, SimRuleTable } from "../src/engine.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const CLOSED = "gen9championsvgc2026regmc";
+const CLOSED = ACTIVE_FORMAT;
 const OPEN = "gen9championsvgc2026regmcbo3";
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const snapshot = loadRulesSnapshot(engine.commit);

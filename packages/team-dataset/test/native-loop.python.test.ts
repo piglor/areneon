@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines, readBackendEventLog } from "@areneon/differential";
 import { newStanding, routePlan } from "@areneon/native-engine-bridge";
-import { loadEngine, planGeneration, poolShape, readFormTable, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, planGeneration, poolShape, readFormTable, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { jcs } from "@areneon/differential";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -27,7 +27,7 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const LEDGER = process.env.ARENEON_NATIVE_LEDGER ?? join(ROOT, ".tmp/native-ledger.jsonl");
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 const gen = (n: number): string => `g${String(n).padStart(6, "0")}`;

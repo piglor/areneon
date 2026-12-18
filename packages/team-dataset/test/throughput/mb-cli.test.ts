@@ -3,7 +3,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addItem, admissionHash, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, N_EXERCISED, newTally } from "@areneon/differential";
-import { NATIVE_PROBE_FORMAT, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, NATIVE_PROBE_FORMAT, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, readThroughputRecord, type ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { runThroughputCli } from "../../src/throughput/cli.ts";
 import { renderComparison } from "../../src/throughput/summary.ts";
@@ -13,7 +13,7 @@ import { fakeDeps, tempDir } from "./support.ts";
 const FAKE_PLAY = new URL("./fake-native-play.ts", import.meta.url).pathname;
 const POLICY = `policy:${"a".repeat(64)}`;
 const quick = ["--proc-interval-ms", "50", "--condition-interval-ms", "150", "--start-window-ms", "5", "--mode", "non-idle"];
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 // The committed probe ledger is history of the pins before #1636 (the live pins refuse it), so the runs here use a small ledger built at the live
 // pins: one entity admitted, the rest of the fresh corpus a filler.
 const LIVE_LEDGER = (() => {

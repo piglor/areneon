@@ -17,8 +17,9 @@ import {
 } from "@areneon/showdown-bridge";
 import { Drawer } from "../src/draw.ts";
 import { Proposal } from "../src/proposal.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
-export const FORMAT = "gen9championsvgc2026regmc";
+export const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const CONFIG_DIR = join(ROOT, "config/teams", FORMAT);
 export const VOCABULARY_FILE = join(ROOT, "fixtures/showdown", FORMAT, "team-vocabulary.json");

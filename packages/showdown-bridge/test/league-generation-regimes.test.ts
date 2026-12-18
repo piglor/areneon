@@ -11,9 +11,10 @@ import { readTrainingExample } from "../src/training-loader.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { loadTrainingSet } from "../src/training-loader.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine();
-const CLOSED = "gen9championsvgc2026regmc";
+const CLOSED = ACTIVE_FORMAT;
 const OPEN = "gen9championsvgc2026regmcbo3";
 const POLICY = `policy:${"c".repeat(64)}`;
 const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;

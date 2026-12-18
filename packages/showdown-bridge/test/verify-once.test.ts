@@ -13,10 +13,14 @@ vi.mock("../src/own-team-stats.ts", async (original) => {
 
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { type BattleRecord, type Episode, episodeFromRecord, episodeHash, loadEngine, nodeSha256, spoolExamples, stampTeam, TrainingLoaderError, writeStoredTrainingStream } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
 
-const KNOWN = syntheticFixtureHashes(loadEngine());
+const teamFx = teamFixtures(ACTIVE_FORMAT);
+
+const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
 const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);
 const POLICY = "first-legal";
 let p1: Episode;

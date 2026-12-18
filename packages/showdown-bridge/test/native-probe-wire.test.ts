@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { PokemonSet } from "../src/engine.ts";
 import { type MechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
 import { hasHistory, NativeProtocolError, readQueueNotes, readResponse, wireQuery, wireSet } from "../src/native-probe-wire.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const fixture = JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${FORMAT}/damage/cases.json`, import.meta.url), "utf8")) as { cases: { query: unknown }[] };
 const damage = (): MechanicsQuery => structuredClone(readMechanicsQuery(fixture.cases[0]?.query)) as MechanicsQuery;
 

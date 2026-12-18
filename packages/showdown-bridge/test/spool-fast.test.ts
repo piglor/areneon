@@ -8,11 +8,15 @@ import { join } from "node:path";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Json, jcs } from "../src/canonical-json.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { type Episode, episodeFromRecord, episodeHash, loadEngine, nodeSha256, readSpool, spoolExamples, stampTeam, TrainingLoaderError, writeStoredTrainingStream } from "../src/index.ts";
 import { examplesOf, readSpoolBody } from "../src/training-loader.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
 
-const KNOWN = syntheticFixtureHashes(loadEngine());
+const teamFx = teamFixtures(ACTIVE_FORMAT);
+
+const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
 const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);
 const POLICY = "first-legal";
 const setup = { known_synthetic: KNOWN, behaviour_policy_id: POLICY };
