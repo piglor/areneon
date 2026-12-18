@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import RunConfigError, read_run_config
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
 
 from tests.ml.model.support import SAMPLES
 
@@ -245,7 +245,7 @@ def test_the_population_samples_are_read_and_hash_apart(name: str) -> None:
 def mixed(source: str, option: bool) -> dict[str, Any]:
     body = raw()
     body["sheet_regimes"] = {
-        "open_format": "gen9championsvgc2026regmcbo3",
+        "open_format": ACTIVE_OPEN_FORMAT,
         "closed_share_ppm": 500000,
         "open_only_generations": 1,
         "closed_sheet_source": source,

@@ -1658,7 +1658,7 @@ What differs from the M-A preparation:
 
 - The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
 - `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
-- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
 
 The window (same machine conditions as M-A):
 
@@ -1669,7 +1669,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/m
   --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
   --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
   --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl \
   --native-threads 1 --policy-workers 1
 node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
 node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
@@ -1853,7 +1853,7 @@ The seat's configuration carries `form_table`, so a declared Mega Evolution is n
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
-  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.27c735b6-b50684fa.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
+  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.27c735b6-f1623a2d.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
     probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
     ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),

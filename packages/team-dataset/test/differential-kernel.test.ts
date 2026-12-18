@@ -123,7 +123,7 @@ describe("2. negative controls", () => {
 });
 
 describe("3. the ledger", () => {
-  const datasetDir = `${teamFixtures("gen9championsvgc2026regmc").datasetDir("fixtures-v1")}/`;
+  const datasetDir = `${teamFixtures(ACTIVE_FORMAT).datasetDir("fixtures-v1")}/`;
   it("a small fresh corpus, drawn by the kernel version's own seed, builds a ledger that admits nothing below the minimum size", async () => {
     const dataset = readDataset(datasetDir, loadFixtureInputs(engine, ACTIVE_FORMAT, datasetDir));
     const pool = datasetPoolDetail(engine, { format_id: ACTIVE_FORMAT, team_dataset: { path: datasetDir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
