@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +32,12 @@ SHA = "c" * 40
 
 def test_the_helper_imports_only_the_standard_library() -> None:
     tree = ast.parse(Path(np.__file__).read_text())
-    modules = {
-        n.module.split(".")[0]
-        if isinstance(n, ast.ImportFrom) and n.module
-        else a.name.split(".")[0]
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.Import, ast.ImportFrom))
-        for a in (n.names if isinstance(n, ast.Import) else [n])
-    }
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module.split(".")[0])
     assert modules <= set(sys.stdlib_module_names), modules - set(sys.stdlib_module_names)
 
 
@@ -158,9 +157,12 @@ def test_node_is_downloaded_checked_and_unpacked(tmp_path: Path) -> None:
     root.mkdir()
     (root / ".nvmrc").write_text("24\n")
     ran: list[list[str]] = []
-    bin_dir = np.install_node(
-        root, tmp_path / "node", lambda argv: ran.append(list(argv)) or "", base=base
-    )
+
+    def record(argv: Sequence[str]) -> str:
+        ran.append(list(argv))
+        return ""
+
+    bin_dir = np.install_node(root, tmp_path / "node", record, base=base)
     assert bin_dir == tmp_path / "node/node-v24.1.0-linux-x64/bin"
     assert ran[0][:2] == ["tar", "-xJf"]
     assert not (tmp_path / "node/node-v24.1.0-linux-x64.tar.xz").exists()
@@ -195,6 +197,19 @@ def test_the_torch_pin_must_exist(tmp_path: Path) -> None:
     (tmp_path / "ml/pyproject.toml").write_text("[project]\ndependencies = []\n")
     with pytest.raises(np.Refused, match="no torch version"):
         np.torch_requirement(tmp_path)
+
+
+def test_the_format_id_and_engine_table_come_from_the_active_regulation() -> None:
+    live = json.loads((ROOT / "config/regulation/active.json").read_text())["format_id"]
+    assert np.format_id(ROOT) == live
+    assert np.engine_data(ROOT) == ROOT / "fixtures/showdown" / live / "engine-data.json"
+
+
+def test_a_regulation_record_without_a_format_id_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "config/regulation").mkdir(parents=True)
+    (tmp_path / np.ACTIVE_REGULATION).write_text('{"format_id": 5}')
+    with pytest.raises(np.Refused, match="no usable format id"):
+        np.format_id(tmp_path)
 
 
 def test_the_routing_form_of_the_ledger_is_found_by_its_admission_hash() -> None:
@@ -306,7 +321,12 @@ def test_a_step_runs_with_its_own_environment_and_a_failure_stops_it(
 
 def test_execute_runs_every_step_in_order() -> None:
     seen: list[str] = []
-    np.execute(steps(), lambda s: seen.append(s.name) or "")
+
+    def record(step: np.Step) -> str:
+        seen.append(step.name)
+        return ""
+
+    np.execute(steps(), record)
     assert seen == [s.name for s in steps()]
 
 
@@ -1039,7 +1059,7 @@ def timed(
 
 
 def test_the_summary_gives_ms_per_decision_per_arm_the_ratio_and_the_profiles() -> None:
-    results = [
+    results: list[dict[str, Any]] = [
         timed(
             "nat-A-r1",
             "native-wave",

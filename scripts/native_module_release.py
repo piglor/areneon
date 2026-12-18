@@ -259,7 +259,7 @@ def install_release(release: Path, pinned: str, sha: str, dest_arg: str, mkparen
     """Checks the release's manifest and tarball, unpacks, verifies and installs the module at `dest_arg`."""
     tarball_name, manifest_name = asset_names(sha)
     try:
-        dest = ARTIFACT.check_dest(dest_arg, mkparent)
+        dest: Path = ARTIFACT.check_dest(dest_arg, mkparent)
     except ARTIFACT.Refused as exc:
         raise Refused(str(exc)) from None
     manifest = read_manifest(release / manifest_name, pinned, sha)

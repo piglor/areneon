@@ -52,8 +52,7 @@ DATASET_TARBALL_SHA256 = "f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8
 DATASET_HASH = "40016f7f10364fa3359236c6f548072b9029ad8a778a91b7b0b64885626a7144"
 DATASET_ASSET = "train-v1.tar.gz"
 GITHUB = "https://github.com"
-FORMAT_ID = "gen9championsvgc2026regmc"
-ENGINE_DATA = f"fixtures/showdown/{FORMAT_ID}/engine-data.json"
+ACTIVE_REGULATION = "config/regulation/active.json"
 BASE_CONFIG = "config/training/public-gpu16-window.json"
 BASE_PLAN = "config/throughput/mc-window-generations.json"
 #: Environment names a variant may not set: the harness sets them itself, or they would break what is measured.
@@ -263,6 +262,19 @@ def torch_requirement(root: Path) -> str:
     if found is None:
         raise Refused("ml/pyproject.toml pins no torch version")
     return found[1]
+
+
+def format_id(root: Path) -> str:
+    """The live format id, from the active regulation record (never a literal here)."""
+    value = json.loads((root / ACTIVE_REGULATION).read_text(encoding="utf-8")).get("format_id")
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9]+", value):
+        raise Refused("the active regulation record has no usable format id")
+    return value
+
+
+def engine_data(root: Path) -> Path:
+    """The engine-derived table of the live format."""
+    return root / "fixtures/showdown" / format_id(root) / "engine-data.json"
 
 
 def ledger_form(root: Path, admission12: str) -> Path:
@@ -487,13 +499,13 @@ def service_command(root: Path, plan: Mapping[str, Any], damage_aware: Path) -> 
         "--worker-bin",
         str(root / ".tmp/loop-py/bin/areneon-wave-worker"),
         "--dex",
-        str(root / f".tmp/ninjask/data/format/{FORMAT_ID}.json"),
+        str(root / f".tmp/ninjask/data/format/{format_id(root)}.json"),
         "--root",
         str(root),
         "--run-dir",
         str(root / ".tmp/mc/run"),
         "--engine-data",
-        str(root / ENGINE_DATA),
+        str(engine_data(root)),
         "--slots",
         str(plan["service_slots"]),
         "--damage-aware-config",
@@ -524,7 +536,7 @@ def lineage_step(
             "--run-dir",
             str(run_dir),
             "--engine-data",
-            str(root / ENGINE_DATA),
+            str(engine_data(root)),
             "--generations",
             str(generations),
             "--backend-ledger",
@@ -943,7 +955,7 @@ def launcher_argv(ctx: Context, spec: RunSpec) -> list[str]:
         "--run-dir",
         str(ctx.run_dir),
         "--engine-data",
-        str(ctx.root / ENGINE_DATA),
+        str(engine_data(ctx.root)),
         "--worker-python",
         py,
         "--ids-python",

@@ -85,7 +85,8 @@ def test_the_dry_run_switch_skips_only_the_release() -> None:
 
 def test_the_package_job_takes_a_run_of_this_commit_by_its_title_and_verifies_it() -> None:
     text = "\n".join(str(s.get("run") or "") for s in job("package")["steps"])
-    assert "gh run list --workflow native-module.yml" in text
+    assert "gh run list" in text
+    assert "--workflow native-module.yml" in text
     assert "--event workflow_dispatch" in text
     assert 'headSha == \\"$GITHUB_SHA\\"' in text or 'headSha == "$GITHUB_SHA"' in text
     assert "native module @ $GITHUB_SHA" in text

@@ -85,4 +85,4 @@ jobs:
           fi
           gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
             --title "Native module $tag" \
-            --notes "The native module, the wave host extension and the wave worker built by CI for commit $GITHUB_SHA. The manifest holds the SHA-256 of the tarball. Install: scripts/native_module_release.py fetch --sha $GITHUB_SHA --root <a checkout of this commit> --dest .tmp/ninjask --mkparent (no token needed)."
+            --notes "The native module, the wave host extension and the wave worker built by CI for commit $GITHUB_SHA. The manifest holds the SHA-256 of the tarball. Install: scripts/native_module_release.py fetch --sha $GITHUB_SHA --root <a checkout of this commit> --dest <a directory> --mkparent (no token needed)."
