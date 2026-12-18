@@ -2,7 +2,7 @@
 // a run, for either arm, and the launcher measures each generation from the live process tree. Usage:
 //
 //   mc-generations.ts --arm native-wave|showdown --setting N --run-id ID --out DIR --work-dir DIR --config C --run-dir R --engine-data E --worker-python W --ids-python PY
-//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost]
+//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost] [--shared-machine]
 //
 // The session is started detached (its own session and process group), so everything it starts is of its session and a void run can end all of it. The window's
 // generations are numbered after the run directory's last committed generation, so the play accepts each as the next; the checkpoints alternate, A on odd requests
@@ -393,7 +393,7 @@ const OPTIONS = {
   arm: { type: "string" }, setting: { type: "string" }, "run-id": { type: "string" }, out: { type: "string" }, "work-dir": { type: "string" },
   plan: { type: "string", default: "config/throughput/mc-window-generations.json" }, config: { type: "string" }, "run-dir": { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
-  "full-audit-cost": { type: "boolean" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" }, node: { type: "string", default: process.execPath },
+  "full-audit-cost": { type: "boolean" }, "shared-machine": { type: "boolean" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" }, node: { type: "string", default: process.execPath },
   "policy-workers": { type: "string", default: "1" }, "wave-host-command": { type: "string" }, "generation-timeout-minutes": { type: "string", default: "240" },
 } as const;
 
@@ -466,7 +466,8 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     return { outcome, path };
   };
   for (const stale of [VOID_FILE, cost ? COST_FILE : RUN_FILE]) rmSync(join(outDir, stale), { force: true });
-  const idle = (io.guard ?? (() => runIdleGuard(io)))();
+  // `--shared-machine`: a rented or shared host (a notebook runtime) is never idle by the guard's rules; its figures are for comparing two runs on it, never a window's verdict.
+  const idle = values["shared-machine"] === true ? { code: 0, detail: "" } : (io.guard ?? (() => runIdleGuard(io)))();
   if (idle.code !== 0) return write({ status: "void", run_id: runId, reason: `the host was not idle before the run (the idle guard exited ${idle.code}): ${idle.detail}` });
   const { poolId, poolHash } = poolOf(isObject(configJson) ? (configJson as Parameters<typeof poolOf>[0]) : {});
   // The policy ids of the two checkpoints and the standing are made before the session starts: their processes are not part of any generation's CPU.
