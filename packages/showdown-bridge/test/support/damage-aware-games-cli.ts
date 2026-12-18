@@ -1,5 +1,5 @@
 // node packages/showdown-bridge/test/support/damage-aware-games-cli.ts [--per-corpus 4] [--pairs 3] [--max-turns 30] [--out FILE]
-// Records `fixtures/loop/damage-aware-v3/games.json` (see `damage-aware-games.ts`). SHOWDOWN_DIR points at a built checkout.
+// Records `fixtures/loop/<format>/damage-aware-v3/games.json` (see `damage-aware-games.ts`). SHOWDOWN_DIR points at a built checkout.
 import { writeFileSync } from "node:fs";
 import { recordGames } from "./damage-aware-games.ts";
 

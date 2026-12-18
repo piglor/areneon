@@ -95,7 +95,7 @@ export interface FreshShard extends GamesRecord {
   shard: { index: number; of: number };
 }
 
-/** One shard of the fresh corpus: the TypeScript actor's recorded games (the format of `fixtures/loop/damage-aware-v3/games.json` plus `fresh` and `shard`). */
+/** One shard of the fresh corpus: the TypeScript actor's recorded games (the format of `fixtures/loop/<format>/damage-aware-v3/games.json` plus `fresh` and `shard`). */
 export async function recordFreshShard(options: FreshShardOptions): Promise<FreshShard> {
   const { engine, vocabulary, snapshot, pool, shard } = options;
   if (!Number.isInteger(shard.index) || !Number.isInteger(shard.of) || shard.of < 1 || shard.index < 0 || shard.index >= shard.of) throw new SeatAdmissionError("a shard is index/of with 0 <= index < of");

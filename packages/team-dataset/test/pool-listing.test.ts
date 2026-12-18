@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Json, jcs, readTrainingRunConfig, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type Json, jcs, readTrainingRunConfig, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
@@ -10,7 +10,7 @@ import { listPool } from "../src/pool-listing.ts";
 import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const RUN = join(ROOT, "fixtures/loop/inspector-run");
+const RUN = join(ROOT, `fixtures/loop/${ACTIVE_FORMAT}/inspector-run`);
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
 const datasetConfig = (): TrainingRunConfig =>

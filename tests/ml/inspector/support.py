@@ -12,9 +12,10 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.inspector.model import InspectModel, build_model, read_run_dir_config
 from areneon_ml.inspector.pool import Pool, read_pool_text
 from areneon_ml.loop import layout
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-FIXTURE = ROOT / "fixtures" / "loop" / "inspector-run"
+FIXTURE = ROOT / "fixtures" / "loop" / ACTIVE_FORMAT / "inspector-run"
 
 
 def fixture_pool() -> Pool:

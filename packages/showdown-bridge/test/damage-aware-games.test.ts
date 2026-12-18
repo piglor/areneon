@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { recordGames, type GamesRecord } from "./support/damage-aware-games.ts";
 
 // ADR-032 L4b-2b (#1588): the recorded seat games the native observed view, assumer and reader are held to.
 
-const FIXTURE = join(import.meta.dirname, "../../../fixtures/loop/damage-aware-v3/games.json");
+const FIXTURE = join(import.meta.dirname, `../../../fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/games.json`);
 
 describe("the damage-aware seat games record", () => {
   it("is what the actor plays now: a fresh recording is the committed bytes", async () => {

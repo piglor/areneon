@@ -21,11 +21,14 @@ from areneon_ml.loop.pair_identity import PairIdentityError, main, pair_identity
 from areneon_ml.loop.records import policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.helpers import ENGINE_DATA
 
 RECORD_FILE = "encoder-rebind-6f3d19f02b0e-ed2e3d2e33d8.json"
-FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / "population-run"
+FIXTURE = (
+    Path(__file__).resolve().parents[3] / "fixtures" / "loop" / ACTIVE_FORMAT / "population-run"
+)
 MEMBER_RECORDS = "generations/g000002/members/m0/records"
 
 
