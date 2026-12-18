@@ -147,7 +147,13 @@ the load flags by a digest over every tensor). None is in the run config.
 or the hashes of anything but the learner's weights, and the chunked gradients equal the single pass's
 only up to float32 rounding (the sums are taken in another order), so a run is reproducible only for
 the same value (and, as ever, the same machine and software). Absent, the learner is the single pass of
-every earlier release, byte for byte. **Use it on a 16 GB card: `--learner-micro-batch 64`.** Each query
+every earlier release, byte for byte. **Use it on a card with 24 GB or more: `--learner-micro-batch 256`**
+(the whole 256-decision minibatch in one chunk; measured on an L4 with the encoded teacher cache, a
+generation's learner step ran 825 decisions a second against 427 at 64, and the two updates agree: mean
+policy KL 6e-8, top-1 agreement 1.0). The learner stays in float32 with TF32 off: TF32 gave 7 % more
+throughput and a different policy (top-1 agreement 0.94). With the encoded teacher cache (on by default,
+below) one `--load-processes` worker is as fast as four, so leave it at 1 and keep the cores for game
+generation. **On a 16 GB card use `--learner-micro-batch 64`.** Each query
 in a minibatch is padded to the minibatch's largest candidate count (about 45 MB of activations a query
 at width 256), so one optimiser step reached about 16 GB on a 16 GB card, WSL then paged to system
 memory and the train phase ran 8 to 9 times slower (463 s against 53 s for the same work). With 64 the
