@@ -12,6 +12,7 @@ import type { TrainingExample } from "@areneon/schema/types/v1/training-example.
 import { type Json, jcs } from "./canonical-json.ts";
 import { decisionObservations } from "./episode-io.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
+import { sheetSourceFits } from "./sheet-builders.ts";
 
 type TrainingBlock = NonNullable<TrainingExample["opponent_sheet"]>;
 
@@ -33,7 +34,7 @@ export async function writePlaySheets(
   const request_seqs: number[] = [];
   for (const observation of await decisionObservations(episode)) {
     const found = played.get(observation.identity.request_seq);
-    if (found === undefined || found.source.hash !== sourceHash) return false;
+    if (found === undefined || !sheetSourceFits(found, sourceHash)) return false;
     blocks.push(found);
     request_seqs.push(observation.identity.request_seq);
   }
@@ -56,7 +57,7 @@ export function readSheetBlocks(sourceHash: string, dir: string): (hash: string,
       // The cast is checked right below: every block is of the stream's source, not an oracle block, and passes the reader rules.
       const blocks = found.blocks as TrainingBlock[];
       if (blocks.length !== request_seqs.length) return undefined;
-      return blocks.every((block) => block.source.hash === sourceHash && (block.source.kind as string) !== "oracle-diagnostic" && opponentSheetProblem(block as OpponentSheet) === null) ? blocks : undefined;
+      return blocks.every((block) => sheetSourceFits(block as OpponentSheet, sourceHash) && (block.source.kind as string) !== "oracle-diagnostic" && opponentSheetProblem(block as OpponentSheet) === null) ? blocks : undefined;
     } catch {
       return undefined;
     }

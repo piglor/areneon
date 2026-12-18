@@ -26,6 +26,7 @@ import { type Json, jcs } from "./canonical-json.ts";
 import { PolicyWorkerError, UnsupportedCandidateError } from "./evaluation-harness.ts";
 import { answersRequest } from "./episode.ts";
 import { largest, peakRssOf } from "./process-usage.ts";
+import { sheetSourceFits } from "./sheet-builders.ts";
 import {
   contractVersions,
   type EvaluateQueryInput,
@@ -354,7 +355,7 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
       if (sent !== undefined) throw new PolicyProtocolError("the query carries opponent_sheet, but the worker stated no sheet source");
     } else if (sent === undefined) {
       throw new PolicyProtocolError("the worker stated a sheet source, but the query carries no opponent_sheet");
-    } else if (sent.source.hash !== stated.feature_set_hash) {
+    } else if (!sheetSourceFits(sent, stated.feature_set_hash)) {
       throw new PolicyProtocolError("the query's opponent_sheet is of another source than the worker stated");
     }
   }

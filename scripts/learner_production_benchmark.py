@@ -334,7 +334,10 @@ def precision_context(precision: str, device: torch.device) -> Iterator[None]:
 
         PolicyNetwork.forward = widened  # type: ignore[method-assign]
         try:
-            with torch.autocast(device.type, dtype=torch.bfloat16):
+            # The weight-cast cache lives as long as the autocast block, which here spans every
+            # optimiser step of the update: left on, the forward keeps reading the bf16 copies of
+            # the weights from before the first step, so the policy never moves in the loss.
+            with torch.autocast(device.type, dtype=torch.bfloat16, cache_enabled=False):
                 yield
         finally:
             PolicyNetwork.forward = forward  # type: ignore[method-assign]

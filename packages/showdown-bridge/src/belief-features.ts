@@ -17,7 +17,9 @@ import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
+import { engineSheetOf, sheetWithBrought } from "./sheet-builders.ts";
 import { type SheetCounts, sortedByCode } from "./sheet-counts.ts";
+import type { SheetRegime } from "./sheet-regimes.ts";
 import { createTrappingCheck, type TrappingCheckPort } from "./trapping-check.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
@@ -117,8 +119,15 @@ export interface SheetBuilder {
   counts(): SheetCounts;
 }
 
-/** A builder for one game. The port's prior must be of the vocabulary's format (a prior of another format is never used silently). */
-export function createSheetBuilder(context: BeliefFeaturesContext): SheetBuilder {
+/**
+ * A builder for one game. The port's prior must be of the vocabulary's format (a prior of another format is never used silently).
+ *
+ * `regime` is the game's (ADR-027 section 3): `closed` (the default, every byte as before) gives the belief's block; `open`
+ * gives the engine-sent sheet with `brought_ppm` from the same belief, which holds the sheet as hard evidence (ADR-025
+ * erratum E1). A closed builder refuses a state that holds an engine sheet and an open one a state that holds none: the regime
+ * comes from the game's format, and a spliced or mislabelled channel stops here.
+ */
+export function createSheetBuilder(context: BeliefFeaturesContext, regime: SheetRegime = "closed"): SheetBuilder {
   const { engine, vocabulary, port, scenario_id } = context;
   if (port.prior_format_id !== vocabulary.format_id) throw new BeliefFeaturesError("the usage prior is for another format than the vocabulary's: it is never used silently");
   let requests = 0;
@@ -126,6 +135,9 @@ export function createSheetBuilder(context: BeliefFeaturesContext): SheetBuilder
   const byCode = new Map<string, number>();
   return {
     build({ request, team, state, flags }) {
+      if (regime === "closed" && state.opponent.sheet !== undefined) throw new BeliefFeaturesError("a closed-format game has no engine-sent sheet");
+      // The open regime's block needs the sheet (and an unflagged channel) before the belief is worth computing.
+      const sheet = regime === "open" ? engineSheetOf(state.opponent, flags) : undefined;
       const trapping = createTrappingCheck({ engine, vocabulary, scenario_id }, { request, team, state });
       // A refusal caused by the engine-sent sheet (`refusal_detail`, not part of the closed block) is counted under its own key.
       const { refusal_detail: detail, ...block } = port.sheet({ opponent: state.opponent, flags, trapping });
@@ -136,7 +148,7 @@ export function createSheetBuilder(context: BeliefFeaturesContext): SheetBuilder
         const key = detail ?? code;
         byCode.set(key, (byCode.get(key) ?? 0) + 1);
       }
-      return block;
+      return sheet === undefined ? block : sheetWithBrought(sheet, block, port.features_hash);
     },
     counts: () => ({ requests, refused, refusals: sortedByCode(byCode) }),
   };

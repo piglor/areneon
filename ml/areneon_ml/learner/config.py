@@ -539,10 +539,11 @@ def _sheet_regimes(raw: dict[str, Any]) -> SheetRegimes | None:
 
     if found["open_format"] == raw["format_id"]:
         fail("open_format must be another format than format_id (the closed target format)")
-    if found["closed_sheet_source"] == "belief":
+    named = "opponent_sheet" in raw["model"].get("encoder", {}).get("options", {})
+    if found["closed_sheet_source"] == "belief" and not named:
         fail(
-            "closed_sheet_source belief is accepted once the belief source for the closed games "
-            "exists (ADR-027 slice 6)"
+            "closed_sheet_source belief is accepted once the opponent_sheet encoder option "
+            "names the belief source"
         )
     if "population" in raw:
         fail("cannot be combined with a population (its records are version 2)")
@@ -550,10 +551,11 @@ def _sheet_regimes(raw: dict[str, Any]) -> SheetRegimes | None:
         fail(
             "cannot be combined with generation.search_labels (the search plays the closed format)"
         )
-    if "opponent_sheet" in raw["model"].get("encoder", {}).get("options", {}):
+    if named and found["closed_sheet_source"] != "belief":
         fail(
-            "cannot be combined with the opponent_sheet encoder option yet "
-            "(the open regime's engine-sheet source is a later slice)"
+            "cannot be combined with the opponent_sheet encoder option unless "
+            "closed_sheet_source is belief (the revealed-only/1 block of a mixed run is built by "
+            "no run yet)"
         )
     return SheetRegimes(
         found["open_format"],
