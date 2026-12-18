@@ -440,3 +440,12 @@ def test_the_equivalence_cli_writes_one_json_file(tmp_path: Path) -> None:
     assert json.loads(out.read_text())["variants"][1]["micro_batch"] == 128
     with pytest.raises(lp.BenchmarkError, match="two variants"):
         lp.main(["--out", str(out), "--device", "cpu", "--model", "tiny", "--equivalence", "64"])
+
+
+def test_the_parameter_bound_is_not_vacuous_a_perturbed_set_exceeds_it() -> None:
+    start = {"w": torch.ones(8), "b": torch.full((4,), 0.5)}
+    near = {k: v + 1e-6 for k, v in start.items()}
+    far = {k: v * 1.1 for k, v in start.items()}
+    assert lp.parameter_distance(near, start, start)["relative_max"] < 1e-2
+    assert lp.parameter_distance(far, start, start)["relative_max"] > 1e-2
+    assert lp.parameter_distance(start, start, start)["relative_max"] == 0.0
