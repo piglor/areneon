@@ -852,7 +852,10 @@ enum Crowd {
 
 /// The move ids of the engine data, in its order: the vocabulary the reader knows.
 fn known_moves() -> Vec<String> {
-    let path = root().join("fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json");
+    let path = root()
+        .join("fixtures/showdown")
+        .join(areneon_loop::active::format_id().unwrap())
+        .join("engine-data-2.json");
     let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     table["moves"]
         .as_array()
