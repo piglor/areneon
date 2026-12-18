@@ -122,7 +122,7 @@ def golden_record(micro_batch: int, directory: Path) -> dict[str, Any]:
     for optimiser in optimisers.values():
         optimiser.register_step_pre_hook(gradients)
     reports = []
-    torch.autograd.backward = recorded  # type: ignore[assignment]
+    torch.autograd.backward = recorded
     try:
         for _ in range(UPDATES):
             report = learner.train(inputs.steps, None, inputs.teacher).as_dict()
@@ -230,9 +230,13 @@ def test_the_tolerance_catches_a_change_and_a_missing_number() -> None:
     }
     assert all(d == 0.0 for _, d in deviations(reference, reference))
     moved = {**reference, "losses": [1.0 + 2e-4, -2.0]}
-    assert deviations(moved, reference)[0] == ("losses[0]", pytest.approx(2e-4))
+    name, found = deviations(moved, reference)[0]
+    assert name == "losses[0]"
+    assert found == pytest.approx(2e-4)
     shifted = {**reference, "weights": {"w": [3e-4, 4.0, 2.0]}}  # a sum against its L1
-    assert deviations(shifted, reference)[0] == ("weights.w.sum", pytest.approx(7.5e-5))
+    name, found = deviations(shifted, reference)[0]
+    assert name == "weights.w.sum"
+    assert found == pytest.approx(7.5e-5)
     shorter = {**reference, "grad_norms": []}
     assert deviations(shorter, reference)[0] == ("grad_norms[0]", math.inf)
 
