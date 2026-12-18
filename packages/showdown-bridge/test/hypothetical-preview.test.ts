@@ -2,11 +2,9 @@
 // opponent equals what a real battle of the same teams shows that seat; the brands keep every hypothetical channel and
 // observation out of the real paths; a marker in a world's sets reaches the hypothetical channels and no real artifact;
 // opponents with the same public Team Preview give our side the same hypothetical inputs.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { jcs } from "../src/canonical-json.ts";
-import { firstLegal, GOLDEN_FORMAT, syntheticFixtureHashes, syntheticTeam, TEAMS_DIR } from "../src/golden.ts";
+import { firstLegal, GOLDEN_FORMAT, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
 import {
   battleClass,
   type BattleRecord,
@@ -51,12 +49,16 @@ import { exportPaste } from "../src/teams.ts";
 import { AssumedSetError } from "../src/damage-aware-assumed-set.ts";
 import { HypotheticalFeatureError } from "../src/index.ts";
 import { config as baselineConfig, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const STREAM = new Uint8Array(32).fill(7);
 let engine: Engine;
 let own: PokemonSet[];
 let world: PokemonSet[];
-const paste = (file: string): PokemonSet[] => importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"));
+const paste = (file: string): PokemonSet[] => importPaste(engine, teamFx.paste(file));
 beforeAll(() => {
   engine = loadEngine();
   own = syntheticTeam();

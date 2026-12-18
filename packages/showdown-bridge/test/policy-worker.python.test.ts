@@ -11,11 +11,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { engineDataHash, readEngineData } from "../src/engine-data.ts";
 import { GOLDEN_DIR, GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
 import { type BattleRecord, buildPayoffTable, importPaste, loadEngine, type PayoffConfig, startHypothetical } from "../src/index.ts";
-import { TEAMS_DIR } from "../src/golden.ts";
 import { policyGame } from "../src/policy-actor.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import type { EvaluateQueryInput, PolicyQueryInput, ValueQueryInput } from "../src/policy-protocol.ts";
 import { PolicyHandshakeError, PolicyWorkerClient, type PolicyWorkerOptions } from "../src/policy-worker.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -150,7 +153,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   // ADR-029 section 3 (#1256): the payoff table of a Team Preview decision from the real networks is the same integers on a rerun, for both leaves.
   it("builds bit-identical Team Preview payoff tables on a rerun, first-request and rollout leaves", async () => {
-    const opponent = importPaste(engine, readFileSync(join(TEAMS_DIR, "legal-opponent.txt"), "utf8"));
+    const opponent = importPaste(engine, teamFx.paste("legal-opponent.txt"));
     const channel = JSON.parse(readFileSync(join(GOLDEN_DIR, "channels/p1.json"), "utf8")) as { channel: { lines: string[] } };
     const own_request = (channel.channel.lines.find((line) => line.startsWith("|request|")) as string).slice("|request|".length);
     const tables = async (leaf: PayoffConfig["leaf"]) => {

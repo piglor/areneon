@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { enumerateCandidates } from "../src/choices.ts";
 import { DamageAwareError, foeTargetKind } from "../src/damage-aware-view.ts";
 import { type DamageAnswer, DAMAGE_VALUE_FORMAT, damageValue } from "../src/damage-aware-score.ts";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { type BattleRecord, type HiddenVerdicts, type OmniscientLog, loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig } from "../src/mechanics-config.ts";
 import { MechanicsProbeError } from "../src/mechanics-error.ts";
@@ -17,12 +16,16 @@ import { loadWorldWriters } from "../src/world-writers.ts";
 import { createWorldBuilder, type ScenarioWorld } from "../src/world-builder.ts";
 import { config, mechanics, snapshot, stubProbe, vocabulary } from "./damage-aware-support.ts";
 import { cases } from "./world-builder-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 let engine: Engine;
 let scenarioId: string;
 let ownSets: PokemonSet[];
 let foeSets: PokemonSet[];
-const paste = (file: string): PokemonSet[] => importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"));
+const paste = (file: string): PokemonSet[] => importPaste(engine, teamFx.paste(file));
 beforeAll(() => {
   engine = loadEngine();
   scenarioId = checkScenario(engine, loadMechanicsConfig(GOLDEN_FORMAT));
