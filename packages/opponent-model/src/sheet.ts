@@ -26,7 +26,7 @@ import type { Marginal, OpponentBelief } from "./types.ts";
 import { BeliefError, type BeliefErrorCode } from "./error.ts";
 
 /** Bumped when the builder computes a value differently (rounding, ordering, sources, the cut). Part of the feature set hash. */
-export const OPPONENT_SHEET_FORMAT = "opponent-sheet-builder/2";
+export const OPPONENT_SHEET_FORMAT = "opponent-sheet-builder/3";
 
 /** The feature set the block belongs to; the block's `source.hash` is its hash. */
 export const SHEET_FEATURE_SET = "opponent-sheet/1";

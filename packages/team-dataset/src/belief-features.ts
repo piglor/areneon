@@ -11,7 +11,7 @@
 
 import { belief, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
-import { type SearchWorldsContext, type SearchWorldsFiles, armParts, searchWorldsFiles } from "./search-worlds.ts";
+import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
 export type BeliefFeaturesContext = Omit<SearchWorldsContext, "arm"> & {
   /** The prior arm. Today's synthetic opponents are the generator's, so `generator-matched` is the primary arm (an upper bound for this evaluation). */
@@ -65,7 +65,7 @@ function remember<V>(memo: Map<string, V>, key: string, value: V): V {
 /** The port: belief over the committed prior, then the closed-regime block. */
 export function createBeliefFeatures(context: BeliefFeaturesContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id)): BeliefFeaturesPort & BeliefThreatsPort {
   const k = context.k ?? SHEET_K;
-  const parts = armParts({ ...context, arm: context.arm ?? "generator-matched" }, files);
+  const parts = armParts({ ...context, arm: context.arm ?? "generator-matched" }, files, undefined, SHEET_BELIEF_CONFIG_FILE);
   const { prior, view, beliefConfig, prior_hash, belief_config_hash } = parts;
   const uninformative = context.evidence === EVIDENCE_NONE;
   const identity_hash = uninformative ? uninformativeIdentityHash(parts.identity_hash) : parts.identity_hash;
