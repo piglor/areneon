@@ -2,7 +2,7 @@
 // for every value (it falls back to `jcs` for anything it cannot prove), so the training stream and its hash never move.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { type Json, jcs, jcsFast } from "../src/canonical-json.ts";
+import { type Json, jcs, jcsFast, jcsFastCovers } from "../src/canonical-json.ts";
 import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
 import { episodeFromRecord, episodeHash, loadEngine, loadTrainingSet, nodeSha256, stampTeam } from "../src/index.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
@@ -65,7 +65,10 @@ describe("jcsFast on every shape of training example the encoder makes", () => {
     const episodes = await Promise.all((["p1", "p2"] as const).map((player) => episodeFromRecord(record, player, { team, opponent_team: team, known_synthetic: known, behaviour_policy_id: "first-legal", collection: { kind: "league", run_id: "league-1", seed: record.seed, opponent_policy_id: "first-legal" } })));
     const { examples, stream, set } = await loadTrainingSet({ episodes: episodes as unknown as unknown[], evaluation_manifests: [], known_synthetic: known, behaviour_policy_id: "first-legal" });
     expect(examples.length).toBeGreaterThan(10);
-    for (const example of examples) expect(jcsFast(example as unknown as Json)).toBe(jcs(example as unknown as Json));
+    for (const example of examples) {
+      expect(jcsFast(example as unknown as Json)).toBe(jcs(example as unknown as Json));
+      expect(jcsFastCovers(example as unknown as Json)).toBe(true); // every example of a real game: the log's rule line names "Pokémon"
+    }
     const reference = examples.map((example) => `${jcs(example as unknown as Json)}\n`).join("");
     expect(stream).toBe(reference);
     expect(set.stream_sha256).toBe(createHash("sha256").update(reference, "utf8").digest("hex"));

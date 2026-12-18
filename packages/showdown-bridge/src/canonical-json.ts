@@ -173,3 +173,8 @@ function fast(value: unknown): string | undefined {
 export function jcsFast(value: Json): string {
   return fast(value) ?? jcs(value);
 }
+
+/** Whether `jcsFast` prints `value` on its own fast path (true) or hands it to `jcs` (false); the bytes are the same either way. */
+export function jcsFastCovers(value: Json): boolean {
+  return fast(value) !== undefined;
+}
