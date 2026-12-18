@@ -27,7 +27,7 @@ effect of a faster setting is measured, not assumed.
 1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, or upload the file).
 2. Runtime > Change runtime type, and pick the GPU to measure (T4, L4, A100 or H100, whichever Colab offers).
    Repeat the whole run once per GPU type. Do not mix two GPUs in one run.
-3. In the first cell set `COMMIT` to the full hash to test (the default is pinned), and optionally `PROFILE`,
+3. In the first cell set `COMMIT` to the full hash to test (the default is pinned to `650c942e223bb3610cb3cf07d20bc58aba0f0896`), and optionally `PROFILE`,
    `BUDGET_MINUTES` and `LOADERS`.
 4. Runtime > Run all. The cells fetch the commit, install `uv` and the learner's packages (torch stays Colab's CUDA
    build), record the GPU and driver, run the cases, then print the result and download it.
