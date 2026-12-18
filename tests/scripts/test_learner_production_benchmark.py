@@ -358,7 +358,7 @@ def test_the_sweep_runs_every_configuration_and_the_budget_skips(tmp_path: Path)
     assert "skipped_time_budget" in {f[2] for f in found}
     assert len(seen) == 4
     assert record["environment"]["commit"] == "c" * 40
-    assert record["settings"]["micro_batch"] == 64
+    assert record["settings"]["micro_batch"] == lp.MICRO_BATCH
     assert record["settings"]["shared_trunk"] is True
     assert "synthetic" in record["data"]
     assert record["teacher_battle_examples"] >= 300
