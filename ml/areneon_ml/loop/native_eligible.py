@@ -1,7 +1,9 @@
 """The run-level native-eligible predicate of ``native-wave`` (ADR-032 section 7).
 
 The batched native loop refuses the runs whose consumers need TypeScript belief, sheet or search
-code that the native observation path does not port. The reasons are rule sentences, never a value
+code that the native observation path does not port. A run with ``sheet_regimes`` is eligible: its
+open-sheet games are played natively on the open format's export (the ``opponent_sheet`` encoder
+option stays refused). The reasons are rule sentences, never a value
 of the config. The TypeScript twin is ``nativeWaveRefusals``; both read
 ``fixtures/native-loop/native-eligible.json``.
 """
@@ -34,8 +36,6 @@ def native_wave_refusals(
     named = _member(_member(options, "candidate_features"), "feature_set")
     if named is not _ABSENT and named not in NATIVE_FEATURE_SETS:
         why.append("the candidate feature set is not served natively (ADR-032 section 7)")
-    if _member(config, "sheet_regimes") is not _ABSENT:
-        why.append(f"sheet_regimes{_TAIL}")
     if _member(_member(config, "generation"), "search_labels") is not _ABSENT:
         why.append(f"generation.search_labels{_TAIL}")
     if search:

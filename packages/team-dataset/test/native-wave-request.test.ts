@@ -107,7 +107,9 @@ describe("the wave request", () => {
     expect(() => buildWaveRequest({ ...common, plan: [selfEntry(0, { p1: 0, p2: 1000 })] })).toThrow(/outside the pool/);
     expect(() => buildWaveRequest({ ...common, plan: [{ ...selfEntry(0), opponent: baseline, policy_seat: "both" }] })).toThrow(/one seat/);
     expect(seatCodes({ ...selfEntry(0), opponent: baseline, policy_seat: "p1" })).toEqual({ p1: 0, p2: 1 });
-    expect(() => buildWaveRequest({ ...common, plan: [{ ...selfEntry(0), format_id: "open" }] })).toThrow(/own format/);
+    // an entry of a run with sheet_regimes has seats like any other; a baseline game is never open
+    expect(seatCodes({ ...selfEntry(0), format_id: "open" })).toEqual({ p1: 0, p2: 0 });
+    expect(() => buildWaveRequest({ ...common, open_format: "open", plan: [{ ...selfEntry(0), opponent: baseline, policy_seat: "p1", format_id: "open" }] })).toThrow(/closed format only/);
     expect(buildWaveRequest({ ...common, plan: [] }).teams).toEqual([]);
     expect(() => parseWaveRequest({ ...base, teams: [], entries: base.entries })).toThrow(/carries the teams/);
     expect(() => parseWaveRequest({ ...base, entries: "x" })).toThrow(/entries/);
@@ -123,5 +125,22 @@ describe("the wave request", () => {
     for (const bad of [4, { ...entry, game: -1 }, { ...entry, baseline_seed: 2 ** 32 }, { ...entry, teams: 1 }, { ...entry, teams: { ...entry.teams, p1: 99 } }, { ...entry, seats: { p1: 0 } }]) {
       expect(() => parseWaveRequest({ ...base, entries: [bad] })).toThrow(WaveRequestError);
     }
+  });
+
+  it("marks the entries of the open format `regime: open`, and leaves every other entry byte for byte what it was", () => {
+    const common = { engine: stubEngine, teams: stubTeams, team_hashes: stubHashes, ctx: { generation: 1, attempt: 1, ledger_hash: "l" }, policy_id: "p", threads: 1, sampling: SAMPLING, inference_env_path: "e.json" };
+    const closedFirst = { ...selfEntry(0), format_id: "closed" };
+    const openSecond = { ...selfEntry(1), format_id: "open" };
+    const closedOnly = buildWaveRequest({ ...common, plan: [selfEntry(0), selfEntry(1)] });
+    expect(closedOnly.entries.every((e) => !("regime" in e))).toBe(true);
+    const mixed = buildWaveRequest({ ...common, open_format: "open", plan: [closedFirst, openSecond] });
+    expect(mixed.entries.map((e) => e.regime)).toEqual([undefined, "open"]);
+    expect(JSON.stringify(mixed.entries[0])).toBe(JSON.stringify(closedOnly.entries[0]));
+    expect(parseWaveRequest(JSON.parse(JSON.stringify(mixed)))).toEqual(mixed);
+    // a shard keeps the regime of each of its entries
+    const base = fixture() as unknown as WaveRequest;
+    const entry = base.entries[0] as WaveRequest["entries"][number];
+    expect(parseWaveRequest({ ...base, entries: [{ ...entry, regime: "open" }, ...base.entries.slice(1)] }).entries[0]?.regime).toBe("open");
+    for (const bad of ["closed", "", 1, null]) expect(() => parseWaveRequest({ ...base, entries: [{ ...entry, regime: bad }] })).toThrow(/regime is open/);
   });
 });

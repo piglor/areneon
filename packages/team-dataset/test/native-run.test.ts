@@ -294,8 +294,8 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   it("refuses a run the predicate refuses, naming the rules, before any host is started", async () => {
     stub();
     const made: unknown[] = [];
-    const refused = { ...withBackend, sheet_regimes: {} } as never;
-    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/sheet_regimes is refused for native-wave runs/);
+    const refused = { ...withBackend, generation: { ...withBackend.generation, search_labels: {} } } as never;
+    await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => (made.push(1), fakeHost()) })(wave(refused, "x"))).rejects.toThrow(/generation.search_labels is refused for native-wave runs/);
     expect(made).toEqual([]);
   });
 
@@ -419,8 +419,8 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(ran.examples).toBeGreaterThan(0);
     expect(host.closed).toBe(1);
     expect(cancelled).toEqual([1]);
-    const refused = { ...withBackend, sheet_regimes: {} } as never;
-    await expect(nativeRunnerWith({ audit: auditPort() })({ ...wave(refused, "x", { workers: 2 }), early })).rejects.toThrow(/sheet_regimes is refused/);
+    const refused = { ...withBackend, generation: { ...withBackend.generation, search_labels: {} } } as never;
+    await expect(nativeRunnerWith({ audit: auditPort() })({ ...wave(refused, "x", { workers: 2 }), early })).rejects.toThrow(/generation.search_labels is refused/);
     expect(cancelled).toEqual([1, 1]);
   });
 

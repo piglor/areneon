@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { goldenTeamVocabulary, loadEngine, loadRulesSnapshot, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, goldenTeamVocabulary, loadEngine, loadRulesSnapshot, teamFixtures } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
@@ -10,7 +10,7 @@ import { jcs } from "@areneon/showdown-bridge";
 import { ADMISSION_FLOOR, freshSpec, recordFreshShard, shardText, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
 
 const BACKEND = "a".repeat(40);
-const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl", import.meta.url), "utf8");
+const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", import.meta.url), "utf8");
 const header = (JSON.parse(LEDGER.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const PROBE = header.backend.backend_commit;
 const ENGINE = header.showdown_commit;
@@ -88,7 +88,7 @@ describe("the native seat admission record", () => {
 
 describe("the fresh corpus", () => {
   const engine = loadEngine();
-  const FORMAT = "gen9championsvgc2026regmc";
+  const FORMAT = ACTIVE_FORMAT;
   const dir = `${teamFixtures(FORMAT).datasetDir("fixtures-v1")}/`;
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
