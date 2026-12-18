@@ -178,6 +178,7 @@ fn play(record: RecordMode, lines: &[Vec<String>; 2]) -> Result<Vec<Vec<String>>
     });
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)
+        .stack_size(16 << 20)
         .build()
         .unwrap();
     let lines = lines.clone();
@@ -283,6 +284,7 @@ fn play_host(lines: &[Vec<String>; 2]) -> Result<Vec<Vec<String>>, HostError> {
     let pool = Arc::new(
         rayon::ThreadPoolBuilder::new()
             .num_threads(2)
+            .stack_size(16 << 20)
             .build()
             .unwrap(),
     );

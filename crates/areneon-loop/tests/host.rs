@@ -63,6 +63,7 @@ fn pool(threads: usize) -> Arc<rayon::ThreadPool> {
     Arc::new(
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
+            .stack_size(16 << 20)
             .build()
             .unwrap(),
     )

@@ -389,6 +389,7 @@ fn config(maker: Arc<dyn SeatMaker>) -> Arc<Config> {
 fn pool(threads: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
+        .stack_size(16 << 20)
         .build()
         .unwrap()
 }
