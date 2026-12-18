@@ -617,18 +617,19 @@ jobs:
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
-        # The full root ledger is the Release asset the committed routing form names (checked against its admission hash). No skip (ARENEON_REQUIRE_NINJASK=1).
+        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and a sheet_regimes run (open-sheet games on the service with a Rust worker). No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
           set -euo pipefail
-          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
+          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-f1623a2d.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
           export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
           export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
