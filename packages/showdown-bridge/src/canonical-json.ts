@@ -101,16 +101,19 @@ export function jcs(value: Json): string {
   return write(value, true, value);
 }
 
-const PLAIN_TEXT = /^[\x20-\x7e]*$/;
 const FAST_KEYS = new Map<string, string>();
 
-/** A leaf `JSON.stringify` and `jcs` print alike: a safe integer, a boolean, null, or a string of printable ASCII (quote and backslash escape the same way in both). */
+/**
+ * A leaf `JSON.stringify` and `jcs` print alike: a finite number (both use the ECMAScript number form, so -0, floats and integers beyond
+ * 2^53 agree), a boolean, null, or a well-formed string (both escape the quote, the backslash and the control characters the same way and
+ * leave every other character, non-ASCII included, as it is; only a lone surrogate differs, and `jcs` refuses it).
+ */
 function leafOk(value: unknown): boolean {
   switch (typeof value) {
     case "string":
-      return PLAIN_TEXT.test(value);
+      return value.isWellFormed();
     case "number":
-      return Number.isSafeInteger(value);
+      return Number.isFinite(value);
     case "boolean":
       return true;
     default:
@@ -153,7 +156,7 @@ function fast(value: unknown): string | undefined {
     const key = keys[i] as string;
     let quoted = FAST_KEYS.get(key);
     if (quoted === undefined) {
-      if (!PLAIN_TEXT.test(key)) return undefined;
+      if (!key.isWellFormed()) return undefined;
       quoted = JSON.stringify(key);
       if (key.length <= 40 && FAST_KEYS.size < 4096) FAST_KEYS.set(key, quoted);
     }
@@ -165,11 +168,16 @@ function fast(value: unknown): string | undefined {
 }
 
 /**
- * `jcs` for the values a training example is made of: when every number is a safe integer, every string and key is printable ASCII and
- * every object is plain, the form is the same bytes (RFC 8785 and `JSON.stringify` agree on those, and keys are sorted here), printed
- * with the engine's own stringifier for each flat array; anything else is handed to `jcs`, so the result, or the error, is always
- * `jcs`'s own.
+ * `jcs` for the values a training example is made of: when every number is finite, every string and key is well-formed (a log line names
+ * "Pokémon", so non-ASCII is the rule) and every object is plain, the form is the same bytes (RFC 8785 and `JSON.stringify` agree on those,
+ * and keys are sorted here), printed with the engine's own stringifier for each flat array; anything else is handed to `jcs`, so the
+ * result, or the error, is always `jcs`'s own.
  */
 export function jcsFast(value: Json): string {
   return fast(value) ?? jcs(value);
+}
+
+/** Whether `jcsFast` prints `value` on its own fast path (true) or hands it to `jcs` (false); the bytes are the same either way. */
+export function jcsFastCovers(value: Json): boolean {
+  return fast(value) !== undefined;
 }
