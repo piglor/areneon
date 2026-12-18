@@ -4,15 +4,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ajvFor } from "@areneon/schema/ajv";
 import { beforeAll, describe, expect, it } from "vitest";
-import { syntheticFixtureHashes } from "../src/golden.ts";
-import { sampleSyntheticTeam } from "../src/sample-inputs.ts";
+import { SAMPLE_FORMAT, sampleSyntheticFixtureHashes } from "../src/sample-inputs.ts";
 import { EngineDataError, readEngineData, readEngineDataV2 } from "../src/engine-data.ts";
 import { contractVersions, EpisodeError, readTeamDatasetManifest, readTeamGeneratorConfig, readTeamLabelSet, readTeamRecord, readTeamSnapshotManifest, readTeamVocabulary, readRoleSetTable, RoleSetError, readMoveClassTable, MoveClassError, TeamRecordError, TeamVocabularyError, PolicyProtocolError, readEvaluationReply, readHandshake, readPolicyQuery, readPolicyReply, readEpisode, readTrainingRunConfig, readCloneRunConfig, CloneRunConfigError, readLeagueRunRecord, readLeagueRunRecordV2, LeagueRunRecordError, TrainingRunConfigError, readEvaluationRunManifest, readTrainingExample, readTrainingSet, TrainingLoaderError } from "../src/index.ts";
 import { EvaluationConfigError, readEvaluationParameters, readEntry, RegisterError, readEvaluationPlan, readSealedSetCommitment, readTrainingGateRule, readEvaluationConfig, readSealedTeamSetManifest, readRetiredSealedManifest } from "../src/index.ts";
 import { OpponentSheetError, readOpponentSheet } from "../src/index.ts";
 import { contractSamples, SAMPLE_HASHES, sampleBytes, SAMPLES_DIR } from "../src/samples.ts";
 import { exportEngineData } from "../src/engine-data.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadSampleEngine } from "../src/sample-engine.ts";
 
 // The Ajv classification below compiles every contract and checks every sample: CPU-bound work that
@@ -87,7 +85,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
   ])("readEpisode refuses %s: %s", async (file, message) => {
     expect(Object.keys(fresh)).toContain(file);
     const engine = loadSampleEngine();
-    const known_synthetic = syntheticFixtureHashes(engine, sampleSyntheticTeam());
+    const known_synthetic = sampleSyntheticFixtureHashes(engine);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(message);
   });
@@ -1141,7 +1139,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
 
   // ADR-013 section 4: the team readers refuse what the profile cannot compute or compare.
   describe("the team records", () => {
-    const table = exportEngineData(loadSampleEngine(), GOLDEN_FORMAT);
+    const table = exportEngineData(loadSampleEngine(), SAMPLE_FORMAT);
     const slimTable = (): ReturnType<typeof exportEngineData> => {
       const vocabulary = committed("v1/team-vocabulary/valid/golden.json") as { roster: { id: string; moves: string[] }[]; items: string[] };
       const species = new Set(vocabulary.roster.map((r) => r.id));
