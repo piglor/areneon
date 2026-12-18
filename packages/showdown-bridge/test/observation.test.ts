@@ -7,16 +7,7 @@ import type { PlayerChannelLog } from "@areneon/schema/types/v1/player-channel-l
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { jcs } from "../src/canonical-json.ts";
-import {
-  type ChannelFixture,
-  firstLegal,
-  GOLDEN_CHANNELS,
-  GOLDEN_DIR,
-  GOLDEN_FORMAT,
-  goldenBattle,
-  syntheticFixtureHashes,
-  syntheticTeam,
-} from "../src/golden.ts";
+import { type ChannelFixture, firstLegal, GOLDEN_CHANNELS, GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticTeam } from "../src/golden.ts";
 import {
   battleClass,
   type BattleRecord,
@@ -37,6 +28,10 @@ import {
   webSha256,
 } from "../src/index.ts";
 import type { Json } from "../src/canonical-json.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const contract = ajvFor("contract");
 const validPreview = contract.compile(previewSchema);
@@ -66,7 +61,7 @@ function decisionPrefixes(log: PlayerChannelLog): PlayerChannelLog[] {
 }
 
 let engine: Engine;
-const synthClass = (record: BattleRecord) => battleClass(record.team_hashes, syntheticFixtureHashes(engine));
+const synthClass = (record: BattleRecord) => battleClass(record.team_hashes, teamFx.syntheticHashes(engine, syntheticTeam()));
 let golden: BattleRecord;
 beforeAll(async () => {
   engine = loadEngine();

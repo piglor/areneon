@@ -4,7 +4,7 @@
 // opponents with the same public Team Preview give our side the same hypothetical inputs.
 import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { jcs } from "../src/canonical-json.ts";
-import { firstLegal, GOLDEN_FORMAT, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { firstLegal, GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import {
   battleClass,
   type BattleRecord,
@@ -102,7 +102,7 @@ describe("what a real battle of the same teams gives", () => {
   beforeAll(async () => {
     record = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed: hypotheticalEngineSeed(STREAM, 0), teams: { p1: own, p2: world }, actors: { p1: firstLegal, p2: firstLegal } });
   });
-  const cls = () => battleClass(record.team_hashes, syntheticFixtureHashes(engine));
+  const cls = () => battleClass(record.team_hashes, teamFx.syntheticHashes(engine, syntheticTeam()));
 
   it("the hypothetical opponent's Team Preview request and channel equal the real seat's (closed sheets)", async () => {
     const preview = start();
@@ -233,7 +233,7 @@ describe("canary: marker values of a world's sets (N6)", () => {
 
     // Now the real game, on the same engine instance.
     const record = await runBattle({ engine, formatId: GOLDEN_FORMAT, seed: hypotheticalEngineSeed(STREAM, 0), teams: { p1: own, p2: world }, actors: { p1: firstLegal, p2: firstLegal } });
-    const known = syntheticFixtureHashes(engine);
+    const known = teamFx.syntheticHashes(engine, syntheticTeam());
     const cls = battleClass(record.team_hashes, known);
     const stamp = (team: PokemonSet[]): StampedTeam => stampTeam(team as never, known);
     const write = (player: "p1" | "p2") =>

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { beforeAll, describe, expect, it } from "vitest";
-import { goldenBattle, syntheticFixtureHashes } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import {
   assertSheetBinding,
   type BattleRecord,
@@ -26,6 +26,10 @@ import {
 import { loadOpenSheetCorpus, OPEN_SHEET_FORMAT } from "../src/open-sheet-corpus.ts";
 import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const CLOSED_FORMAT = "gen9championsvgc2026regmc";
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -235,7 +239,7 @@ describe("the Episode and the training loader bind the format's regime", () => {
 
   it("refuses a closed-format Episode with a spliced |showteam| line, in readEpisode and in the loader", async () => {
     const golden = await goldenBattle(engine);
-    const goldenKnown = syntheticFixtureHashes(engine);
+    const goldenKnown = teamFx.syntheticHashes(engine, syntheticTeam());
     const teams = (await import("../src/golden.ts")).syntheticTeam() as PrivateTeamSpec["team"];
     const stamped = stampTeam(teams, goldenKnown);
     const made = await episodeFromRecord(golden, "p1", {

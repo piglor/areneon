@@ -12,7 +12,7 @@ import { jcs, type Json } from "../src/canonical-json.ts";
 import { configuredSetHash, featureSetOf } from "../src/feature-build.ts";
 import { readFeatureRows, writeFeatureRows } from "../src/feature-recompute.ts";
 import { featureCoverageProblem, featureRowsProblem, type WireFeatureRows } from "../src/feature-rows.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
 import { episodeFromRecord, loadEngine, loadTrainingSet, readTrainingExample, stampTeam } from "../src/index.ts";
 import { policyGame } from "../src/policy-actor.ts";
 import { type PolicyQueryInput, readPolicyQuery } from "../src/policy-protocol.ts";
@@ -20,6 +20,10 @@ import { type PolicyClient, PolicyWorkerClient } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { config, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
 type Sample = Record<string, unknown> & { candidate_features: WireFeatureRows & Record<string, unknown[]>; observation: { log: string[] }; candidates: { choice: string }[] };
@@ -172,7 +176,7 @@ describe("the handshake states probe-damage/2 (ADR-022 erratum E-22.3.2)", () =>
 });
 
 describe("a played game under probe-damage/2: the arrays sent equal the arrays the loader recomputes", () => {
-  const known = syntheticFixtureHashes(engine);
+  const known = teamFx.syntheticHashes(engine, syntheticTeam());
   const sets = syntheticTeam();
   const team = stampTeam(sets as PrivateTeamSpec["team"], known);
   const configs = (change: Partial<FeatureConfigs> = {}): FeatureConfigs => ({ vocabulary, config, mechanics, snapshot, data_class: "synthetic", feature_set: "probe-damage/2", ...change });
