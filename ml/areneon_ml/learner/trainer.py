@@ -261,6 +261,12 @@ class _Table:
     uniform_floor_ppm: int | None = None
     #: The role's decisions held on the device (``resident_bytes``); ``None`` when off or too big.
     resident: ResidentQueries | None = None
+    #: Per step, the chosen candidate and the threat flag (False when unset), on the device.
+    chosen: torch.Tensor | None = None
+    threatened: torch.Tensor | None = None
+    #: The drawn teacher steps held on the device (``resident_bytes``); ``None`` when off or too
+    #: big, or with no teacher steps.
+    teacher_resident: ResidentQueries | None = None
 
 
 @dataclass(frozen=True)
@@ -847,7 +853,7 @@ class Learner:
         all_returns = torch.cat(returns)
         # float32 tensors widened exactly to float64 for the diagnostics.
         value_list = values.double().tolist()
-        drawn, stream, ce_before = self._draw_teacher(role, len(steps), teacher)
+        drawn, stream, ce_before, drawn_store = self._draw_teacher(role, len(steps), teacher)
         # Under ppo.shaping the head estimates the shaped return (score - Phi at gamma 1), so the
         # calibration compares V + Phi with the final score; explained variance stays against the
         # returns the learner trains on.
@@ -872,6 +878,9 @@ class Learner:
             int(shaped_abs / len(steps) * MICRO) if shaping and steps else (0 if shaping else None),
             *self._uniform_frozen(role, steps, warm, resident),
             resident=resident,
+            chosen=torch.tensor([s.chosen for s in steps], device=self.device),
+            threatened=torch.tensor([bool(s.threatened) for s in steps], device=self.device),
+            teacher_resident=drawn_store,
         )
 
     def _uniform_frozen(
@@ -922,19 +931,23 @@ class Learner:
 
     def _draw_teacher(
         self, role: str, battle_steps: int, teacher: TeacherSource | None
-    ) -> tuple[tuple[Step, ...], DrawStream | None, float | None]:
+    ) -> tuple[tuple[Step, ...], DrawStream | None, float | None, ResidentQueries | None]:
         """This update's teacher steps (``ppo.imitation``): K = floor(share * N_battle / 10^6)
-        drawn without replacement by the update's own stream, and their cross-entropy at the
-        frozen weights. Nothing is drawn, and the stream is not built, without the block."""
+        drawn without replacement by the update's own stream, their cross-entropy at the frozen
+        weights and, under the resident budget, their store on the device. Nothing is drawn, and
+        the stream is not built, without the block."""
         settings = self.config.ppo.imitation
         if role != "battle" or settings is None or teacher is None:
-            return (), None, None
+            return (), None, None, None
         stream = DrawStream(self.config.learner_seed, self.generation)
         picked = stream.draw(len(teacher), settings.steps(battle_steps, len(teacher)))
         drawn = teacher.fetch(picked)  # encoded now, held for this update only
-        return drawn, stream, self._imitation_eval(drawn)[0]
+        store = self._resident(drawn)
+        return drawn, stream, self._imitation_eval(drawn, store)[0], store
 
-    def _imitation_eval(self, steps: Sequence[Step]) -> tuple[float, int]:
+    def _imitation_eval(
+        self, steps: Sequence[Step], store: ResidentQueries | None = None
+    ) -> tuple[float, int]:
         """Mean cross-entropy (at the play temperature) of the Battle network over ``steps``, and
         how many of them it ranks the teacher's choice first (0.0 and 0 if none); no gradient."""
         if not steps:
@@ -948,7 +961,7 @@ class Learner:
         with torch.no_grad():
             for start in range(0, len(steps), size):
                 chunk = steps[start : start + size]
-                batch = to_device(collate([s.query for s in chunk]), self.device)
+                batch = self._batch(steps, store, range(start, start + len(chunk)))
                 logits = network(batch).logits
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
                 total += (-policy_terms(logits, batch.cand_mask, chosen, tau).log_prob).sum().cpu()
@@ -1049,21 +1062,23 @@ class Learner:
             batch = self._batch(table.steps, table.resident, index)
         aux = self.config.ppo.aux_moves if role == "battle" else None
         out, aux_ce, opp_ce = self._forward(role, table, index, batch)
-        chosen = torch.tensor([table.steps[i].chosen for i in index], device=self.device)
+        # One host-to-device copy of the minibatch's rows; every per-step tensor is picked by it.
+        rows = torch.tensor(index, device=self.device)
+        assert table.chosen is not None  # set by _table
+        assert table.threatened is not None
+        chosen = table.chosen[rows]
         # `policy_terms` masks padding again although the network already pushes padded
         # logits to the dtype minimum: defence in depth, so a loss never depends on it.
         loss = ppo_loss(
             policy_terms(out.logits, batch.cand_mask, chosen, tau),
             out.value,
-            Targets(table.old_log_prob[index], table.advantages[index], table.returns[index]),
+            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
             weights,
         )
         total = scaled(loss.total, main_share)
         kl = None
         if table.anchor_log_probs is not None:
-            dense = table.anchor_log_probs.rows(
-                torch.tensor(index, device=self.device), batch.cand_mask.shape[1]
-            )
+            dense = table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1])
             kl_rows = anchor_kl(out.logits, batch.cand_mask, dense, tau)
             kl = kl_rows.mean()
             threatened = self._threatened_beta() if role == "battle" else None
@@ -1071,8 +1086,7 @@ class Learner:
                 total = total + scaled(beta * kl, main_share)
             else:
                 # ADR-010 erratum A11.2: beta(d) per decision, not renormalised.
-                flags = [bool(table.steps[i].threatened) for i in index]
-                hot = torch.tensor(flags, device=self.device)
+                hot = table.threatened[rows]
                 betas = torch.where(hot, threatened / MICRO, beta)
                 total = total + scaled((betas * kl_rows).mean(), main_share)
                 tally = self._threatened_kl.setdefault(role, [0.0, 0.0])
@@ -1100,7 +1114,7 @@ class Learner:
             # states, with no clip and no value term. The gradient reaches the shared trunk under
             # shared_trunk, as the anchor's does.
             steps = [table.teacher[i] for i in teacher_index]
-            teacher_batch = to_device(collate([s.query for s in steps]), self.device)
+            teacher_batch = self._batch(table.teacher, table.teacher_resident, teacher_index)
             picked = torch.tensor([s.chosen for s in steps], device=self.device)
             terms = policy_terms(
                 self.networks[role](teacher_batch).logits, teacher_batch.cand_mask, picked, tau
@@ -1352,7 +1366,7 @@ class Learner:
     def _imitation_report(self, role: str, table: _Table) -> tuple[Any, Any, Any, Any, Any]:
         if role != "battle" or self.config.ppo.imitation is None:
             return None, None, None, None, None
-        after, hits = self._imitation_eval(table.teacher)
+        after, hits = self._imitation_eval(table.teacher, table.teacher_resident)
         size = len(table.teacher)
         return (
             size,
