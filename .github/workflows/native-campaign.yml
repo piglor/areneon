@@ -531,10 +531,13 @@ jobs:
       # The ledger scripts exit 0 and only revoke or leave entities unadmitted: the bar (zero fresh differences, zero count mismatches,
       # nothing revoked) is checked here, after the evidence is uploaded.
       - name: the fresh corpus has no difference
+        env:
+          CAMPAIGN: ${{ inputs.campaign }}
         shell: bash
         run: |
           set -euo pipefail
-          jq -e '(.fresh.differences == 0) and ((.fresh.count_mismatches // 0) == 0) and ((.revoked // 0) == 0)' out/report.json > /dev/null || {
+          # A battle report has no count_mismatches (the corpus compares steps, not queries).
+          jq -e --arg campaign "${CAMPAIGN:-}" '(.fresh.differences == 0) and ($campaign == "battle" or .fresh.count_mismatches == 0) and (.revoked == 0)' out/report.json > /dev/null || {
             jq -c '{differences: .fresh.differences, count_mismatches: .fresh.count_mismatches, revoked: .revoked}' out/report.json >&2
             echo "the fresh corpus differs, or an entity is revoked (report.json in the ledger artifact)" >&2
             exit 1
