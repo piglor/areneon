@@ -21,8 +21,10 @@ const STAT_SORTED: [usize; 7] = [5, 0, 1, 6, 2, 3, 4];
 pub const LETTERS: [&str; 4] = ["a", "b", "c", "d"];
 /// Types a Pokemon holds after a type change.
 pub const TYPES: usize = 4;
-/// Move PP entries of an own Pokemon.
-pub const PP: usize = 16;
+/// Move PP entries of an own Pokemon, one per distinct move id its requests ever listed (measured 17: a Ditto that
+/// copied four different foes holds four moves for each, plus its own Transform). Equal to the public reader's `PP`; see
+/// there for the bound.
+pub const PP: usize = 32;
 /// Entries of a request's `stats` object.
 pub const STATS: usize = 8;
 /// Side conditions held at once.
@@ -388,9 +390,16 @@ impl Mon {
     }
 }
 
+/// The longest counter list `write_counters` sorts: the PP entries of a Pokemon or the side conditions of a side.
+const COUNTERS: usize = if PP > SIDE_CONDITIONS {
+    PP
+} else {
+    SIDE_CONDITIONS
+};
+
 /// A `dict[str, int]` written with its keys sorted.
 fn write_counters<W: Write>(w: &mut JsonWriter<'_, W>, list: &[Counter]) -> Result<(), WriteError> {
-    let mut copy: FixedVec<Counter, SIDE_CONDITIONS> = FixedVec::new();
+    let mut copy: FixedVec<Counter, COUNTERS> = FixedVec::new();
     for entry in list {
         if copy.push(crate::error::Field::Pp, *entry).is_err() {
             return Err(WriteError::Depth);

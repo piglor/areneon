@@ -1108,11 +1108,21 @@
       ],
       "kind": "a2-pairs",
       "name": "a2-pairs"
+    },
+    {
+      "files": [
+        {
+          "path": "fixtures/native-observation/regressions/1d9ed1a54a436edb68e86b497c90234c.json",
+          "sha256": "2a6b6603d78a98e8fd99ef89435d03793a31a4b6c756763bec7c08c73efe692f"
+        }
+      ],
+      "kind": "regression-recipes",
+      "name": "regressions"
     }
   ],
   "crate_trees": {
-    "areneon-observe": "ed6462f6d6a73f9bf589e99ae230319991444d9d",
-    "areneon-observe-core": "da60729d87ae0ab97e9c6f18f6a17c8b6b831b2f"
+    "areneon-observe": "634de9aef9f9c05f7e9631d1a8dd16d5eeff452d",
+    "areneon-observe-core": "be4869f7feb3315cf0ff08d11b029538759effdc"
   },
   "encoder_versions": {
     "harness-default": "enc1:efe7a6f0d0db9d8bfb110f92c0ac5a468548842f5ec403c15b123e3ee6a6003c"

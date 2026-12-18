@@ -149,7 +149,7 @@ fn generate_then_check_is_fresh_and_each_kind_of_change_makes_it_stale() {
             .len(),
         40
     );
-    assert_eq!(document["corpora"].as_array().unwrap().len(), 10);
+    assert_eq!(document["corpora"].as_array().unwrap().len(), 11);
     assert_eq!(
         identity::check(&repo, &real, &declared).unwrap(),
         Vec::<String>::new()
