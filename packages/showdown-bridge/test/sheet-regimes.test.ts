@@ -143,7 +143,7 @@ describe("the manifests a league record lists (ADR-027 section 5a)", () => {
 describe("the belief as the closed-game sheet source (ADR-027 slice 6)", () => {
   const named = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: "c".repeat(64) } };
   const raw = (source: string, options?: unknown): unknown => {
-    const config = structuredClone({ ...sample("tiny"), sheet_regimes: regimes({ closed_sheet_source: source }) }) as unknown as { model: { encoder: { options?: unknown } } };
+    const config = structuredClone({ ...sample("tiny"), sheet_regimes: regimes({ closed_sheet_source: source as "belief" }) }) as unknown as { model: { encoder: { options?: unknown } } };
     if (options !== undefined) config.model.encoder.options = options;
     return config;
   };

@@ -208,7 +208,7 @@ describe("the open-regime sheet builder (engine-sheet/1 with brought_ppm from th
     expect(() => open([belief(1)]).builder.build(openInput({ sheet: null }))).toThrow(SheetBuildError);
     expect(() => open([belief(1)]).builder.build(openInput({ flags: [{ index: 3, line: "|x|", reason: "r" }] }))).toThrow(SheetBuildError);
     expect(() => open([belief(1, "predicted", "beta")]).builder.build(openInput())).toThrow(SheetBuildError);
-    expect(() => open([{ source: { kind: "belief", hash: HASH }, slots: [] }]).builder.build(openInput())).toThrow(SheetBuildError);
+    expect(() => open([{ source: { kind: "belief", hash: HASH }, slots: [] as never }]).builder.build(openInput())).toThrow(SheetBuildError);
   });
 
   it("a closed-format builder refuses a state that holds an engine sheet, and the default regime is closed", () => {
