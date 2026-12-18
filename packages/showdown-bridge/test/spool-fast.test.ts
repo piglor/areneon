@@ -34,7 +34,7 @@ const spoolInto = async (name: string): Promise<{ spool: string; file: string }>
   await spoolExamples({ episode, observations: undefined }, hash, setup, {}, join(spool, `${hash}.jsonl`));
   return { spool, file: join(spool, `${hash}.jsonl`) };
 };
-const input = { episodes: [{ hash, path: "" }], evaluation_manifests: [], known_synthetic: KNOWN, behaviour_policy_id: POLICY };
+const input = { evaluation_manifests: [], known_synthetic: KNOWN, behaviour_policy_id: POLICY };
 const stream = (spool: string | undefined, name: string, limits: { chunk_chars?: number; max_string_chars?: number } = {}) =>
   writeStoredTrainingStream({ ...input, episodes: [{ hash, path: join(dir, `${hash}.json`) }], ...(spool === undefined ? {} : { spool }) }, { path: join(dir, name), ...limits });
 
