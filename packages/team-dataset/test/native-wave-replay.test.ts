@@ -3,10 +3,10 @@
 import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
 import { teamEntities } from "@areneon/differential/battle";
 import { playBackendGame, runShadow } from "@areneon/native-engine-bridge";
-import { type Actor, actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, type NativeGameRecord, type PokemonSet, readTrainingRunConfig, recordBattleTrace, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
+import { type Actor, actorRule, CloneJudge, replayActor, GOLDEN_FORMAT, type GamePlan, loadEngine, type NativeGameRecord, type PokemonSet, readTrainingRunConfig, recordBattleTrace, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { firstReplayDifference, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 
@@ -82,5 +82,28 @@ describe("a wave record that carries steps", () => {
     await backend.replay("game-4");
     expect(backend.steps("game-4")).toEqual(played.steps);
     expect(opened).toBe(0);
+  }, 120_000);
+});
+
+describe("the shadow's Showdown replay", () => {
+  // A seat that tries a pending candidate whenever one is offered, so the game holds hidden verdicts for a judge to produce.
+  const pendingFirst: Actor = (request) => actorRule({ choices: request.legal?.pending.length ? request.legal.pending : (request.legal?.choices ?? []), pending: [] });
+  it("judges each request once (the trace's judge), not a second time in the runner", async () => {
+    const pending = await playBackendGame({ engine, backend: showdown(), battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: entry.seed, teams: { p1: pool.teams[2] as PokemonSet[], p2: pool.teams[3] as PokemonSet[] }, actors: { p1: pendingFirst, p2: pendingFirst }, plan_index: 4, team_indices: { p1: 2, p2: 3 }, attempt: 1, ledger_hash: CTX.ledger_hash, max_turns: 300 });
+    const record = pending.record as NativeGameRecord;
+    const spec = { battle_id: "game-4", format_id: GOLDEN_FORMAT, seed: entry.seed, teams: { p1: pool.teams[2] as PokemonSet[], p2: pool.teams[3] as PokemonSet[] }, actors: { p1: replayActor(record.choices as never, "p1"), p2: replayActor(record.choices as never, "p2") }, max_turns: 300 };
+    const judge = vi.spyOn(CloneJudge.prototype, "judge");
+    const both = await recordBattleTrace(engine, spec);
+    const judgedTwice = judge.mock.calls.length;
+    judge.mockClear();
+    const backend = backendOf(hostOf(record, pending.steps), showdown);
+    await drain(backend);
+    const trace = await backend.replay("game-4");
+    const judgedOnce = judge.mock.calls.length;
+    judge.mockRestore();
+    expect(judgedTwice).toBeGreaterThan(0);
+    expect(judgedOnce * 2).toBeLessThanOrEqual(judgedTwice + 1);
+    expect(judgedOnce).toBeLessThan(judgedTwice);
+    expect(JSON.stringify(trace)).toBe(JSON.stringify(both.trace));
   }, 120_000);
 });

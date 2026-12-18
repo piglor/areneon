@@ -270,6 +270,11 @@ export interface TraceSpec {
   actors: Record<Seat, Actor>;
   max_turns: number;
   snapshot?: RulesSnapshot;
+  /**
+   * Play the runner with `skip_unread_judge` (its replay actors declare they read no legal set), so it records no hidden verdicts. The trace's
+   * own per-step judge still builds every mask; only the runner's second judgement, a cross-check of the first, is left out.
+   */
+  unjudged_runner?: true;
 }
 
 /** Collect a message's lines into a step's or write's output (the bodies of its `|request|` lines apart). */
@@ -343,11 +348,12 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
     teams: spec.teams,
     actors: spec.actors,
     maxTurns: spec.max_turns,
+    ...(spec.unjudged_runner === true ? { skip_unread_judge: true as const } : {}),
     ...(spec.snapshot === undefined ? {} : { snapshot: spec.snapshot }),
   });
   if (record.forfeit !== undefined || writes.some((w) => w.unsupported)) throw new TraceRecordError("a forfeit or another harness command cannot be traced", record.forfeit);
   const trace = buildTrace(engine, spec, record, writes);
-  agreesWithRecord(trace, record);
+  agreesWithRecord(trace, record, spec.unjudged_runner === true ? { unjudged_runner: true } : {});
   return { trace, record };
 }
 
@@ -387,7 +393,7 @@ function buildTrace(engine: Engine, spec: TraceSpec, record: BattleRecord, write
 }
 
 /** The trace must say what the runner recorded: its requests' hashes, and its legal sets and hidden verdicts where it judged. */
-export function agreesWithRecord(trace: BattleTrace, record: BattleRecord): void {
+export function agreesWithRecord(trace: BattleTrace, record: BattleRecord, options: { unjudged_runner?: true } = {}): void {
   const verdicts = new Map(record.hidden_verdicts.map((h: HiddenVerdicts) => [`${h.player}:${h.request_seq}`, h.verdicts]));
   for (const seat of SEATS) {
     const requests = trace.steps.flatMap((s) => s.requests[seat]);
@@ -401,7 +407,7 @@ export function agreesWithRecord(trace: BattleTrace, record: BattleRecord): void
       const same =
         JSON.stringify(mask.filter((m) => m.verdict === "legal").map((m) => m.choice)) === JSON.stringify(judged.legal.choices) &&
         JSON.stringify(mask.filter((m) => m.verdict !== "legal").map((m) => m.choice)) === JSON.stringify(judged.legal.pending) &&
-        mask.every((m) => m.verdict === "legal" || hidden.get(m.choice) === (m.verdict === "pending_legal"));
+        (options.unjudged_runner === true || mask.every((m) => m.verdict === "legal" || hidden.get(m.choice) === (m.verdict === "pending_legal")));
       if (!same) throw new TraceRecordError("the runner's legal set or hidden verdicts differ from the trace's mask");
     }
   }
