@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { type Engine, importPaste, teamHash } from "@areneon/showdown-bridge";
+import { readFileSync } from "node:fs";
+import { type Engine, importPaste, teamHash, teamFixtures } from "@areneon/showdown-bridge";
 import { fileURLToPath } from "node:url";
 import { FIXTURE_FORMAT, RECORDINGS } from "../src/recordings.ts";
 import { type HarnessFixture, type HarnessFixtureV2, upgradeFixture, withPlayedForms } from "../src/harness.ts";
@@ -20,9 +20,7 @@ export const COMMITTED = RECORDINGS.map((recording) => ({ recording, fixture: co
 
 /** The hashes of every committed paste fixture (CC0, synthetic): the synthetic teams there are. */
 export function fixtureTeamHashes(engine: Engine): Set<string> {
-  const dir = fileURLToPath(new URL(`../../../fixtures/teams/${FIXTURE_FORMAT}/`, import.meta.url));
-  const teams = readdirSync(dir)
-    .filter((file) => file.endsWith(".txt"))
-    .map((file) => importPaste(engine, readFileSync(`${dir}${file}`, "utf8")));
+  const fixtures = teamFixtures(FIXTURE_FORMAT);
+  const teams = fixtures.files().map((file) => importPaste(engine, fixtures.paste(file)));
   return withPlayedForms(engine, FIXTURE_FORMAT, new Set(teams.map(teamHash)), teams);
 }

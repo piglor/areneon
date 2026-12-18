@@ -7,11 +7,11 @@ import { loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult } from "../src/index.ts";
-import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAMS_DIR, tempDir } from "./local-battle.ts";
+import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAM_FIXTURES, tempDir } from "./local-battle.ts";
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
-const TEAM = join(TEAMS_DIR, "legal-synthetic.txt");
+const TEAM = join(TEAM_FIXTURES.dir, "legal-synthetic.txt");
 const RECORD = { room: "battle-x-1", ots: "idle", ots_failure: null, fatal: null } as A2BattleRecord;
 const REPO = "/repo";
 const PRIVATE = "/repo/private-data";

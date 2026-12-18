@@ -107,3 +107,34 @@ describe("the tests that need the hashes of the synthetic teams", () => {
     }
   });
 });
+
+// The other packages' test files that read the team fixtures: they go through the helper (or the one local helper that
+// does), with the format named in the file, and none builds a `fixtures/teams` path or reads the live constant.
+const PACKAGES = join(TEST_DIR, "../../");
+const THROUGH_HELPER = [
+  "bot-client/test/local-battle.ts",
+  "local-server/test/harness-fixtures.ts",
+  "team-dataset/test/shards/paths.ts",
+  "team-dataset/test/sheet-transport.test.ts",
+  "team-dataset/test/differential-kernel.test.ts",
+  "team-dataset/test/differential-native-fresh.test.ts",
+  "team-dataset/test/differential-native-seat.test.ts",
+  "team-dataset/test/differential-native.test.ts",
+  "team-dataset/test/native-wave-real-host.test.ts",
+  "team-dataset/test/native-wave-ring-real.test.ts",
+  "team-dataset/test/native-wave-run-ring-real.test.ts",
+].map((file) => join(PACKAGES, file));
+const READ_LOCAL_HELPER = ["bot-client/test/session-cli.test.ts", "bot-client/test/session.test.ts"].map((file) => join(PACKAGES, file));
+
+describe("the other packages' tests that read team fixtures", () => {
+  it("call the helper with the format they pin, and build no fixtures path", () => {
+    for (const file of THROUGH_HELPER) {
+      const source = readFileSync(file, "utf8");
+      expect([file, liveTeamReads(source), /\bteamFixtures\(/.test(source), /\bsyntheticFixtureHashes\b/.test(source)]).toEqual([file, [], true, false]);
+    }
+  });
+
+  it("read the pastes through the local helper's fixtures, not a directory constant", () => {
+    for (const file of READ_LOCAL_HELPER) expect([file, liveTeamReads(readFileSync(file, "utf8"))]).toEqual([file, []]);
+  });
+});
