@@ -374,3 +374,78 @@ def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:
     results = json.loads(out.read_text())["results"]
     assert [r["status"] for r in results] == ["ok"]
     assert "phase_seconds" in results[0]
+
+
+# -- the equivalence mode -----------------------------------------------------------------------
+
+
+def test_a_variant_is_parsed_and_a_bad_one_refused() -> None:
+    assert lp.parse_variant("64") == lp.Variant(64, None)
+    assert lp.parse_variant("none:512") == lp.Variant(None, 512)
+    assert lp.parse_variant("256:1024") == lp.Variant(256, 1024)
+    for bad in ("1:2:3", "x", "64:y"):
+        with pytest.raises(lp.BenchmarkError, match="variant"):
+            lp.parse_variant(bad)
+
+
+def equivalent(inputs: lp.Inputs, first: str, second: str) -> dict[str, Any]:
+    return lp.equivalence(
+        inputs=inputs,
+        model="tiny",
+        minibatch=256,
+        epochs=2,
+        device_name="cpu",
+        first=lp.parse_variant(first),
+        second=lp.parse_variant(second),
+        probe=40,
+    )
+
+
+def test_the_same_variant_twice_is_zero_apart_and_the_update_moves_the_policy(
+    inputs: lp.Inputs,
+) -> None:
+    found = equivalent(inputs, "64", "64")
+    json.dumps(found)
+    assert found["parameters"]["relative_max"] == 0.0
+    assert found["parameters"]["max_abs_element"] == 0.0
+    assert found["policy_between_variants"] == {
+        "kl_mean": 0.0,
+        "kl_max": 0.0,
+        "top1_agreement": 1.0,
+    }
+    assert found["value_mse_between_variants"] == 0.0
+    assert 0 < found["probe_decisions"] <= 40
+    assert found["policy_start_to_end"]["first"] == found["policy_start_to_end"]["second"]
+    assert found["policy_start_to_end"]["first"]["kl_mean"] > 0.0  # the update moved the policy
+    assert found["value_mse_start_to_end"]["first"] > 0.0
+
+
+def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
+    inputs: lp.Inputs,
+) -> None:
+    found = equivalent(inputs, "64", "256:1024")
+    moved = found["policy_start_to_end"]["first"]["kl_mean"]
+    assert found["policy_between_variants"]["kl_mean"] <= moved
+    assert found["parameters"]["relative_max"] < 1e-2
+    assert found["policy_between_variants"]["top1_agreement"] >= 0.9
+
+
+def test_the_equivalence_cli_writes_one_json_file(tmp_path: Path) -> None:
+    out = tmp_path / "eq.json"
+    code = lp.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
+         "--teacher-examples", "300", "--epochs", "1", "--equivalence", "64,128", "--probe", "20"]
+    )  # fmt: skip
+    assert code == 0
+    assert json.loads(out.read_text())["variants"][1]["micro_batch"] == 128
+    with pytest.raises(lp.BenchmarkError, match="two variants"):
+        lp.main(["--out", str(out), "--device", "cpu", "--model", "tiny", "--equivalence", "64"])
+
+
+def test_the_parameter_bound_is_not_vacuous_a_perturbed_set_exceeds_it() -> None:
+    start = {"w": torch.ones(8), "b": torch.full((4,), 0.5)}
+    near = {k: v + 1e-6 for k, v in start.items()}
+    far = {k: v * 1.1 for k, v in start.items()}
+    assert lp.parameter_distance(near, start, start)["relative_max"] < 1e-2
+    assert lp.parameter_distance(far, start, start)["relative_max"] > 1e-2
+    assert lp.parameter_distance(start, start, start)["relative_max"] == 0.0
