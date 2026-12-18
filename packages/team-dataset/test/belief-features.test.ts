@@ -25,7 +25,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "bd900a72681b70ed867a2b3ce187c3553c7658a6092decca0a18d7339b4a8b45";
+const GOLDEN_BLOCKS = "7cab6ff0ea6485e9f84fa3283d2b36201dcdce7d7e510e89e26d48f2661fa1a9";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);
@@ -38,7 +38,7 @@ describe("the port", () => {
     expect(port.k).toEqual(SHEET_K);
     expect(port.features_hash).toBe(sheetFeatureSetHash(port.identity_hash, SHEET_K));
     expect(port.features_hash).not.toBe(port.identity_hash);
-    expect(OPPONENT_SHEET_FORMAT).toBe("opponent-sheet-builder/2");
+    expect(OPPONENT_SHEET_FORMAT).toBe("opponent-sheet-builder/3");
   });
 
   it("a k value, the belief identity or the reader changes the feature set hash", () => {
