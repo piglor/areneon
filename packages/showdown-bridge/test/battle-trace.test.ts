@@ -8,7 +8,7 @@ import { ReplayError, showdownBattleBackend } from "../src/battle-replay.ts";
 import { loadEngine } from "../src/engine.ts";
 import { decodeRequest } from "../src/request.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
-import { type BattleRecord, ForfeitSignal } from "../src/runner.ts";
+import { type BattleRecord, EnumeratorDefectError, ForfeitSignal, replayActor } from "../src/runner.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
 import { loadRandomCorpus, pendingFirstActor, playRandomBattle, RANDOM_DIR, UNAVAILABLE_DIR } from "../src/random-corpus.ts";
 
@@ -308,4 +308,54 @@ describe("the Showdown battle backend", () => {
     expect(stateHash(fake(["|x"]))).not.toBe(stateHash(fake(["|y"])));
     expect(interceptedSource({ v: 1 }, () => []).v).toBe(1);
   });
+});
+
+describe("a shadow replay without the runner's clone judge", () => {
+  // The shadow's Showdown side replays a recorded game's choices. The trace's own per-step judge supplies the masks the shadow compares;
+  // the runner's second judge (hidden verdicts) is only a cross-check, so the replay may leave it out.
+  const replayed = () => {
+    const { record: r, trace } = unavailable[0] as { record: BattleRecord; trace: Awaited<ReturnType<typeof record>>[number]["trace"] };
+    const { spec } = committedBattles(["unavailable"])[0] as { spec: Parameters<typeof recordBattleTrace>[1] };
+    return { r, trace, spec: { ...spec, actors: { p1: replayActor(r.choices, "p1"), p2: replayActor(r.choices, "p2") } } };
+  };
+
+  it("records no hidden verdicts and yields the same trace, channels and requests as the judged replay", async () => {
+    const { r, trace, spec } = replayed();
+    const judged = await recordBattleTrace(engine, spec);
+    expect(judged.record.hidden_verdicts.length).toBeGreaterThan(0);
+    const skipped = await recordBattleTrace(engine, { ...spec, unjudged_runner: true });
+    expect(skipped.record.hidden_verdicts).toEqual([]);
+    expect(JSON.stringify(skipped.trace)).toBe(JSON.stringify(trace));
+    expect(skipped.record.channels).toEqual(r.channels);
+    expect(skipped.record.choices).toEqual(r.choices);
+    expect(skipped.record.requests).toEqual(judged.record.requests);
+  }, 120_000);
+
+  it("still detects a channel or request-hash difference (negative control)", async () => {
+    const { r, spec } = replayed();
+    const skipped = await recordBattleTrace(engine, { ...spec, unjudged_runner: true });
+    const tampered = structuredClone(skipped.record);
+    tampered.channels.p2 = [...tampered.channels.p2.slice(0, -1), "|tampered|"];
+    expect(tampered.channels).not.toEqual(r.channels);
+    const rehashed = structuredClone(skipped.record);
+    (rehashed.requests.p2[0] as { request_hash: string }).request_hash = "0".repeat(64);
+    expect(() => agreesWithRecord(skipped.trace, rehashed, { unjudged_runner: true })).toThrow("does not match the line");
+    const fewer = { ...skipped.record, requests: { ...skipped.record.requests, p1: skipped.record.requests.p1.slice(1) } };
+    expect(() => agreesWithRecord(skipped.trace, fewer, { unjudged_runner: true })).toThrow("another number of requests");
+    // The legal set the runner enumerated is still compared with the mask.
+    const altered = structuredClone(skipped.record);
+    const seat = (["p1", "p2"] as const).find((s) => altered.requests[s].some((q) => q.legal !== undefined && q.legal.choices.length > 1)) as "p1" | "p2";
+    const q = altered.requests[seat].find((x) => x.legal !== undefined && x.legal.choices.length > 1) as { legal: { choices: string[] } };
+    q.legal.choices = q.legal.choices.slice(1);
+    expect(() => agreesWithRecord(skipped.trace, altered, { unjudged_runner: true })).toThrow("legal set or hidden verdicts differ");
+  }, 120_000);
+
+  it("still refuses an illegal recorded choice, judged or not", async () => {
+    const { r, spec } = replayed();
+    const bad = r.choices.map((c, i) => (i === 3 ? { ...c, choice: "move 9" } : c));
+    const actors = { p1: replayActor(bad, "p1"), p2: replayActor(bad, "p2") };
+    await expect(recordBattleTrace(engine, { ...spec, actors })).rejects.toThrow();
+    await expect(recordBattleTrace(engine, { ...spec, actors, unjudged_runner: true })).rejects.toThrow();
+    await expect(recordBattleTrace(engine, { ...spec, actors, unjudged_runner: true })).rejects.toSatisfy((e: unknown) => e instanceof EnumeratorDefectError || e instanceof Error);
+  }, 120_000);
 });
