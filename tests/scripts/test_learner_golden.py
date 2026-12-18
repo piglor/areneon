@@ -7,7 +7,7 @@ process pinned to one thread and to the AVX2 paths of ATen, MKL and oneDNN.
 
 The child's results are checked against ``fixtures/learner/golden-updates.json`` within a
 relative tolerance: every minibatch loss, every optimiser step's gradient norm, each final weight
-and Adam state tensor summarised as (sum, L1, L2), and the reports' numbers. The bits still
+and Adam state tensor summarised as (L1, L2), and the reports' numbers. The bits still
 differ between CPU models (an Intel AVX2 desktop and an AMD EPYC runner give different last
 bits), so the exact digest of the same run is printed for the record, not asserted. A change
 meant to compute the same numbers keeps the digest on any one machine; a change that moves the
@@ -42,9 +42,11 @@ from tests.ml.model.support import FORMAT_DIR
 
 #: The committed reference values of the golden run, per micro-batch.
 REFERENCE = lp.ROOT / "fixtures/learner/golden-updates.json"
-REFERENCE_FORMAT = 1
+REFERENCE_FORMAT = 2
 MICRO_BATCHES = (64, 256)
-#: |found - reference| <= RELATIVE * scale + ABSOLUTE, scale = |reference| (a sum: its L1).
+#: |found - reference| <= RELATIVE * scale, scale = |reference| (at least ABSOLUTE / RELATIVE),
+#: except Adam's first moments, whose scale is the largest first-moment L2 of the reference: a
+#: parameter whose gradients nearly cancel has a first moment that is mostly rounding.
 RELATIVE = 1e-4
 ABSOLUTE = 1e-12
 #: Updates the golden run takes; each is ``epochs`` passes over the decisions in minibatches.
@@ -66,9 +68,9 @@ def _feed(digest: Any, tensor: torch.Tensor) -> None:
 
 
 def _summary(tensor: torch.Tensor) -> list[float]:
-    """(sum, L1, L2) of a tensor, in float64."""
+    """(L1, L2) of a tensor, in float64 (no signed sum: it cancels)."""
     wide = tensor.detach().double().reshape(-1)
-    return [float(wide.sum()), float(wide.abs().sum()), float(wide.norm())]
+    return [float(wide.abs().sum()), float(wide.norm())]
 
 
 def _numbers(value: Any, path: str = "") -> Iterator[tuple[str, float]]:
@@ -190,17 +192,22 @@ def write_reference(path: Path = REFERENCE) -> None:
     path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
 
 
+FIRST_MOMENT = ".exp_avg"
+
+
 def _checks(values: dict[str, Any]) -> dict[str, tuple[float, float]]:
     """Every compared number by name, with the scale its tolerance is relative to."""
     out: dict[str, tuple[float, float]] = {}
     for group in ("losses", "grad_norms"):
         for i, v in enumerate(values[group]):
             out[f"{group}[{i}]"] = (v, abs(v))
+    moments = [l2 for name, (_, l2) in values["adam"].items() if name.endswith(FIRST_MOMENT)]
+    first = max(moments, default=0.0)
     for group in ("weights", "adam"):
-        for name, (total, l1, l2) in values[group].items():
-            out[f"{group}.{name}.sum"] = (total, l1)
-            out[f"{group}.{name}.l1"] = (l1, l1)
-            out[f"{group}.{name}.l2"] = (l2, l2)
+        for name, (l1, l2) in values[group].items():
+            whole = group == "adam" and name.endswith(FIRST_MOMENT)
+            out[f"{group}.{name}.l1"] = (l1, first if whole else l1)
+            out[f"{group}.{name}.l2"] = (l2, first if whole else l2)
     for name, v in values["reports"].items():
         out[f"reports.{name}"] = (v, abs(v))
     return out
@@ -221,11 +228,16 @@ def deviations(found: dict[str, Any], reference: dict[str, Any]) -> list[tuple[s
 
 
 def test_the_tolerance_catches_a_change_and_a_missing_number() -> None:
-    reference = {
+    adam: dict[str, list[float]] = {
+        "0.exp_avg": [1.0, 0.5],
+        "1.exp_avg": [1e-9, 1e-9],
+        "1.exp_avg_sq": [1e-6, 1e-6],
+    }
+    reference: dict[str, Any] = {
         "losses": [1.0, -2.0],
         "grad_norms": [3.0],
-        "weights": {"w": [0.0, 4.0, 2.0]},
-        "adam": {},
+        "weights": {"w": [4.0, 2.0]},
+        "adam": adam,
         "reports": {"r": 0.0},
     }
     assert all(d == 0.0 for _, d in deviations(reference, reference))
@@ -233,10 +245,16 @@ def test_the_tolerance_catches_a_change_and_a_missing_number() -> None:
     name, found = deviations(moved, reference)[0]
     assert name == "losses[0]"
     assert found == pytest.approx(2e-4)
-    shifted = {**reference, "weights": {"w": [3e-4, 4.0, 2.0]}}  # a sum against its L1
-    name, found = deviations(shifted, reference)[0]
-    assert name == "weights.w.sum"
-    assert found == pytest.approx(7.5e-5)
+    # a first moment is measured against the largest first moment (L2 0.5), a second moment
+    # against itself
+    tiny = {**reference, "adam": {**adam, "1.exp_avg": [2e-9, 1e-9]}}
+    name, found = deviations(tiny, reference)[0]
+    assert name == "adam.1.exp_avg.l1"
+    assert found == pytest.approx(2e-9)
+    squared = {**reference, "adam": {**adam, "1.exp_avg_sq": [2e-6, 1e-6]}}
+    name, found = deviations(squared, reference)[0]
+    assert name == "adam.1.exp_avg_sq.l1"
+    assert found == pytest.approx(1.0)
     shorter = {**reference, "grad_norms": []}
     assert deviations(shorter, reference)[0] == ("grad_norms[0]", math.inf)
 
