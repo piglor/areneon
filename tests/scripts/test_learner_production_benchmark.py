@@ -737,3 +737,10 @@ def test_the_cli_takes_the_overlap_flags(tmp_path: Path) -> None:
     record = json.loads(out.read_text())
     assert record["settings"]["prefetch"] is True
     assert record["results"][0]["fused_adam"] is True
+
+
+def test_the_production_micro_batch_is_the_minibatch_and_the_docs_say_so() -> None:
+    assert lp.MICRO_BATCH == lp.PRODUCTION_PPO["minibatch_size"] == 256
+    text = (lp.ROOT / "docs" / "training-run.md").read_text()
+    assert "`--learner-micro-batch 256`" in text
+    assert "fp32" in text
