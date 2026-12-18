@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadEngine } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine } from "@areneon/showdown-bridge";
 import { collectFacts, corpusDigestOf, corpusSources } from "../src/feature-set-rebind-facts.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -15,17 +15,17 @@ const config = (options: unknown): unknown => ({ ...tiny, model: { ...tiny.model
 describe("collectFacts", () => {
   it("reads the set the run names, its identity and the rows of one battle per corpus as digests, the same twice", () => {
     const named = config({ candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: OLD } });
-    const a = collectFacts(engine, named, ROOT, 1);
+    const a = collectFacts(engine, named, ACTIVE_FORMAT, ROOT, 1);
     expect(a.showdown_commit).toBe(engine.commit);
     expect(a.named_hash).toBe(OLD);
     expect(a.computed_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(a.corpus.map((c) => c.id)).toEqual(["random", "search-fidelity", "unavailable", "revival", "revival-attacked"]);
     expect(a.decisions.length).toBeGreaterThan(5);
     expect(a.decisions.some((d) => d.revive)).toBe(true);
-    expect(collectFacts(engine, named, ROOT, 1)).toEqual(a);
-    expect(corpusDigestOf(corpusSources(ROOT))).toMatch(/^[0-9a-f]{64}$/);
+    expect(collectFacts(engine, named, ACTIVE_FORMAT, ROOT, 1)).toEqual(a);
+    expect(corpusDigestOf(corpusSources(ROOT, ACTIVE_FORMAT))).toMatch(/^[0-9a-f]{64}$/);
   }, 300_000);
   it("refuses a run config that names no candidate feature set", () => {
-    expect(() => collectFacts(engine, config(undefined), ROOT, 1)).toThrow(/names no candidate feature set/);
+    expect(() => collectFacts(engine, config(undefined), ACTIVE_FORMAT, ROOT, 1)).toThrow(/names no candidate feature set/);
   });
 });

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop.records import policy_id, search_identity_hash
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads((ROOT / "config/search/rerank-1.v1.27c735b6.json").read_text())
@@ -42,7 +43,7 @@ def identity() -> dict[str, Any]:
         "reader_sha256": "4" * 64,
         "version_manifest": {
             "showdown_commit": "c" * 40,
-            "format_id": "gen9championsvgc2026regmc",
+            "format_id": ACTIVE_FORMAT,
             "regulation": "M-C",
             "ruleset_hash": "5" * 64,
             "format_rules_hash": "6" * 64,

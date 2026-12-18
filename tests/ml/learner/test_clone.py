@@ -36,6 +36,7 @@ from areneon_ml.learner.trainer import configure_learner
 from areneon_ml.model.batch import collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import episode_lines, stream_of
 from tests.ml.model.support import SAMPLES, game, sample, table
@@ -128,7 +129,7 @@ def test_the_tiny_sample_is_read_with_every_real_value_exact() -> None:
     assert settings.max_grad_norm == 1.0
     assert (settings.holdout_key, settings.holdout_ppm) == (bytes.fromhex("d" * 64), 200000)
     assert config.model.d_model == 16
-    assert config.format_id == "gen9championsvgc2026regmc"
+    assert config.format_id == ACTIVE_FORMAT
 
 
 def test_the_hash_is_the_sha256_of_the_jcs_bytes_and_ignores_key_order() -> None:

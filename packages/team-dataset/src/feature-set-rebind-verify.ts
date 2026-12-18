@@ -12,7 +12,6 @@ const bad = (message: string): never => {
   throw new FeatureSetRebindVerifyError(message);
 };
 
-const FORMAT = "gen9championsvgc2026regmc";
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** The leaf paths of an identity (dotted through objects) with their JCS bytes. */
@@ -58,7 +57,7 @@ function measure(old: PinFacts, now: PinFacts): Measured {
 const TAMPERED = 3;
 
 /** The record body (no approval) two pins' facts prove, or a refusal that names the rule that failed. */
-export function compareFacts(old: PinFacts, now: PinFacts): FeatureSetRebind {
+export function compareFacts(old: PinFacts, now: PinFacts, format: string): FeatureSetRebind {
   if (old.schema_version !== 1 || now.schema_version !== 1) bad("the facts are not schema version 1");
   if (old.feature_set !== now.feature_set) bad("the two pins' facts are of different feature sets");
   if (old.showdown_commit === now.showdown_commit) bad("the two pins' facts are of the same Showdown commit");
@@ -88,7 +87,7 @@ export function compareFacts(old: PinFacts, now: PinFacts): FeatureSetRebind {
   const decisions = old.decisions.length;
   return {
     schema_version: 1,
-    format_id: FORMAT,
+    format_id: format,
     feature_set: old.feature_set,
     old: { showdown_commit: old.showdown_commit, engine_data_hash: old.engine_data_hash, feature_set_hash: old.computed_hash },
     new: { showdown_commit: now.showdown_commit, engine_data_hash: now.engine_data_hash, feature_set_hash: now.computed_hash },
