@@ -3,18 +3,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { MECHANICS_CONFIG_DIR } from "../src/mechanics-config.ts";
 import { nodeMechanicsIo, runMechanicsCli } from "../src/mechanics-cli.ts";
 import { readMechanicsResult } from "../src/mechanics-result.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 let engine: Engine;
 let own: string;
 beforeAll(() => {
   engine = loadEngine();
-  own = exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, "legal-synthetic.txt"), "utf8"))[0] as never]);
+  own = exportPaste(engine, [importPaste(engine, teamFx.paste("legal-synthetic.txt"))[0] as never]);
 });
 
 interface Run {
@@ -55,7 +59,7 @@ describe("scripts/mechanics.ts", () => {
   });
 
   it("prints a refusal as a result and the validator's words on stderr", () => {
-    const bad = exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, "illegal-stat-points-over-32.txt"), "utf8"))[0] as never]);
+    const bad = exportPaste(engine, [importPaste(engine, teamFx.paste("illegal-stat-points-over-32.txt"))[0] as never]);
     const { code, out, err } = run(["/dev/stdin"], { "/dev/stdin": query(bad) });
     expect(code).toBe(0);
     expect(JSON.parse(out)).toMatchObject({ kind: "refused", code: "invalid_set", position: 0 });

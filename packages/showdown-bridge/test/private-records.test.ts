@@ -5,13 +5,17 @@ import privateTeamRecordSchema from "@areneon/schema/contracts/v1/private-team-r
 import teamRecordSchema from "@areneon/schema/contracts/v1/team-record.schema.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { loadEngine } from "../src/engine.ts";
-import { syntheticFixtureHashes, TEAMS_DIR } from "../src/golden.ts";
+import { syntheticFixtureHashes } from "../src/golden.ts";
 import { checkPrivateRecordSet, PrivateRecordError, type PrivateTeamRecord, readPrivateTeamRecord } from "../src/private-records.ts";
 import { PRIVATE_SAMPLE_PASTES } from "../src/private-samples.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { teamHash } from "../src/team-class.ts";
 import { recordHash } from "../src/team-records.ts";
 import { importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const REPO = join(SAMPLES_DIR, "..", "..");
 const engine = loadEngine();
@@ -47,7 +51,7 @@ describe("the private-sample markers (ADR-015 section 6)", () => {
 
   it("round-trips every marked paste through importPaste, and its team_hash is a synthetic fixture hash", () => {
     const known = syntheticFixtureHashes(engine);
-    const corpus = PRIVATE_SAMPLE_PASTES.map((file) => readFileSync(join(TEAMS_DIR, file), "utf8"));
+    const corpus = PRIVATE_SAMPLE_PASTES.map((file) => teamFx.paste(file));
     for (const marker of markers) {
       const record = JSON.parse(readFileSync(join(REPO, marker), "utf8")) as PrivateTeamRecord;
       expect(corpus, marker).toContain(record.paste);

@@ -1,9 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { withStartDraws } from "../src/mechanics-history.ts";
@@ -12,6 +10,10 @@ import { checkScenario } from "../src/mechanics-scenario.ts";
 import { MechanicsProbeError, probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-022 E-22.5.3: the order a Pokemon's history is declared in (its last move before its volatiles: Encore's start handler reads it)
 // and the draws of a volatile's start handler (a confusion's length), answered at both ends.
@@ -49,7 +51,7 @@ beforeAll(() => {
   engine = loadEngine();
   config = withMoveOutcome(loadMechanicsConfig(GOLDEN_FORMAT));
 });
-const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[index] as PokemonSet]);
+const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[index] as PokemonSet]);
 const ZERO = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
 const NO = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
 const known = (value: unknown) => ({ kind: "known", value });

@@ -1,10 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { declaredOutcomeScenario, observationOf, OUTCOME_FORMAT } from "../src/mechanics-outcome.ts";
@@ -14,6 +12,10 @@ import { MECHANICS_ADAPTER_FORMAT, readMechanicsResult } from "../src/mechanics-
 import { checkScenario } from "../src/mechanics-scenario.ts";
 import { SPEED_FIXTURE } from "./mechanics-speed-cases.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-022 erratum E-22.5.3, slice H2: the `move_outcome` kind and the declared history, against the pinned engine. Each case is worked
 // from the engine's own data (the move's `onTry`, `onPrepareHit`, `accuracy`, the stall condition's counter): the probe names no move.
@@ -28,7 +30,7 @@ beforeAll(() => {
 });
 
 /** One Pokemon of a committed synthetic team as the engine's canonical PokePaste. */
-const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[index] as PokemonSet]);
+const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[index] as PokemonSet]);
 const canonical = (text: string): string => exportPaste(engine, engine.sim.Teams.import(text) as PokemonSet[]);
 
 // Venusaur (own), Snorlax, Tyranitar and Garchomp (foes): the committed legal teams.

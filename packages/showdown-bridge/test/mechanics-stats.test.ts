@@ -4,13 +4,17 @@ import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import type { Engine, PokemonSet, StatTable } from "../src/engine.ts";
-import { GOLDEN_FORMAT, syntheticTeam, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig, mechanicsConfigHash } from "../src/mechanics-config.ts";
 import { type MechanicsContext, probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery, type ParsedMechanicsQuery } from "../src/mechanics-query.ts";
 import { readMechanicsResult } from "../src/mechanics-result.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-016 section 3, the required test: for every fixture set the probe's six
 // stats equal the stats of the target format's own Team Preview request (the
@@ -50,13 +54,13 @@ function previewStats(sets: PokemonSet[]): StatTable[] {
 }
 
 const jsonl = (file: string): { paste: string }[] => readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { paste: string });
-const DATASET = join(TEAMS_DIR, "datasets", "fixtures-v1");
+const DATASET = teamFx.datasetDir("fixtures-v1");
 
 describe("the probe's stats equal the target format's Team Preview request stats", () => {
   const teams: [string, PokemonSet[]][] = [
     ["the golden synthetic team", syntheticTeam()],
-    ["legal-synthetic.txt", importPaste(loadEngine(), readFileSync(join(TEAMS_DIR, "legal-synthetic.txt"), "utf8"))],
-    ["legal-opponent.txt", importPaste(loadEngine(), readFileSync(join(TEAMS_DIR, "legal-opponent.txt"), "utf8"))],
+    ["legal-synthetic.txt", importPaste(loadEngine(), teamFx.paste("legal-synthetic.txt"))],
+    ["legal-opponent.txt", importPaste(loadEngine(), teamFx.paste("legal-opponent.txt"))],
     ...["teams-dev.jsonl", "teams-validation.jsonl"].flatMap((file) =>
       jsonl(join(DATASET, file)).map((record, index): [string, PokemonSet[]] => [`${file} #${index}`, importPaste(loadEngine(), record.paste)]),
     ),
