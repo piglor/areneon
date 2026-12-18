@@ -2758,6 +2758,9 @@ impl PublicReader<'_> {
     clippy::indexing_slicing
 )]
 mod tests {
+    /// The PP entries one Pokemon holds: 64 distinct move ids, the 65th refused.
+    const PP_CAPACITY: usize = 64;
+
     extern crate std;
     use super::*;
     use std::format;
@@ -3019,7 +3022,7 @@ mod tests {
     #[test]
     fn the_pp_of_every_move_a_copying_pokemon_listed_across_requests_is_kept() {
         // A Ditto that copied four different foes holds 17 entries with its own Transform (the sweep seed 1d9ed1a5).
-        let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
+        let ids: Vec<String> = (0..=PP_CAPACITY).map(|i| format!("move{i}")).collect();
         let mut reader = PublicReader::new(0, &DATA).unwrap();
         let own = [entry("p1: A", &[], &[])];
         let mut last = None;
@@ -3052,12 +3055,12 @@ mod tests {
             kept += 4;
         }
         // Moves 0..PP fit; the one past them is the only refusal.
-        assert_eq!((kept, last), (PP, Some(Field::Pp)));
+        assert_eq!((kept, last), (PP_CAPACITY, Some(Field::Pp)));
     }
 
     #[test]
     fn more_pp_entries_than_capacity_are_refused() {
-        let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
+        let ids: Vec<String> = (0..=PP_CAPACITY).map(|i| format!("move{i}")).collect();
         let moves: Vec<ActiveMove<'_>> = ids
             .iter()
             .map(|id| ActiveMove {
@@ -3067,7 +3070,7 @@ mod tests {
             })
             .collect();
         let fits = [RequestActive {
-            moves: &moves[..PP],
+            moves: &moves[..PP_CAPACITY],
             can_mega: false,
         }];
         let over = [RequestActive {
