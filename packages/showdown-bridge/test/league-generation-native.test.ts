@@ -156,8 +156,8 @@ describe("the native play seam", () => {
     for (const entry of played) {
       const format = plan[entry.game]?.format_id;
       for (const ref of entry.stored ?? []) {
-        const episode = JSON.parse(readFileSync(join(dir, "regimes", "episodes", `${ref.hash}.json`), "utf8")) as { manifest: { format_id: string } };
-        expect(episode.manifest.format_id).toBe(format);
+        const episode = JSON.parse(readFileSync(join(dir, "regimes", "episodes", `${ref.hash}.json`), "utf8")) as { provenance: { manifest: { format_id: string } } };
+        expect(episode.provenance.manifest.format_id).toBe(format);
       }
     }
   }, 300_000);
