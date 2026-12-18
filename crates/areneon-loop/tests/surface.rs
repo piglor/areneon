@@ -14,7 +14,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use areneon_loop::host::EXPORTS;
+use areneon_loop::host::{EXPORTS, WORKER_ONLY};
 use serde_json::{Value, json};
 
 fn crate_dir() -> PathBuf {
@@ -337,7 +337,11 @@ fn surface_violations(text: &str) -> Vec<String> {
         .map(|i| i.name.clone())
         .collect();
     methods.sort();
-    let mut allowed: Vec<String> = EXPORTS.iter().map(|s| (*s).to_owned()).collect();
+    let mut allowed: Vec<String> = EXPORTS
+        .iter()
+        .chain(WORKER_ONLY.iter())
+        .map(|s| (*s).to_owned())
+        .collect();
     allowed.sort();
     if methods != allowed {
         out.push(format!("exports {methods:?} are not the allowlist"));
@@ -356,7 +360,7 @@ fn surface_violations(text: &str) -> Vec<String> {
                 }
             }
             "const" => {
-                if item.name != "EXPORTS" {
+                if item.name != "EXPORTS" && item.name != "WORKER_ONLY" {
                     out.push(format!("{what}: a public constant that is not allowed"));
                 }
             }
@@ -386,7 +390,7 @@ fn the_host_exports_exactly_the_allowlist_and_none_returns_engine_state() {
         .iter()
         .filter(|i| i.kind == "fn" && i.indent > 0)
         .count();
-    assert_eq!(methods, EXPORTS.len());
+    assert_eq!(methods, EXPORTS.len() + WORKER_ONLY.len());
     assert_eq!(surface_violations(&text), Vec::<String>::new());
 }
 

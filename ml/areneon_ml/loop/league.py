@@ -72,6 +72,8 @@ class LeagueRunRecord:
     regimes: tuple[int, int] | None = None
     #: ``native`` (ADR-032, E31.1), only for a run with a native battle backend: the counts as read.
     native: dict[str, int] | None = None
+    #: Games skipped for a reader capacity refusal (0 when none): neither played nor forfeited.
+    reader_capacity_skips: int = 0
 
 
 def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
@@ -81,8 +83,13 @@ def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
     except ContractError as exc:
         raise LeagueRecordError(str(exc)) from exc
     assert isinstance(raw, dict)  # validate() accepted an object
-    if raw["played"] + raw["forfeits"] != raw["games"]:
-        raise LeagueRecordError("played + forfeits must equal games")
+    skips = raw.get("reader_capacity_skips", 0)
+    if raw["played"] + raw["forfeits"] + skips != raw["games"]:
+        raise LeagueRecordError(
+            "played + forfeits + reader_capacity_skips must equal games"
+            if "reader_capacity_skips" in raw
+            else "played + forfeits must equal games"
+        )
     if raw["episodes"] != 2 * raw["played"]:
         raise LeagueRecordError("episodes must be two per played game")
     opponents = tuple((o["opponent_policy_id"], o["games"]) for o in raw["opponents"])
@@ -127,6 +134,7 @@ def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
         raw=raw,
         regimes=regimes,
         native=native,
+        reader_capacity_skips=skips,
     )
 
 
@@ -146,6 +154,8 @@ def _check_native(raw: dict[str, Any], config: RunConfig) -> dict[str, int] | No
     n: dict[str, int] = raw["native"]
     if n["native_games"] + n["routed_games"] != raw["games"]:
         raise LeagueRecordError("native_games + routed_games must equal games")
+    if raw.get("reader_capacity_skips", 0) > n["native_games"]:
+        raise LeagueRecordError("reader_capacity_skips cannot exceed native_games")
     if n["shadow_games"] > n["native_games"]:
         raise LeagueRecordError("shadow_games cannot exceed native_games")
     if n["divergences"] > n["shadow_games"]:

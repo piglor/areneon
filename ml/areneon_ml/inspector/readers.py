@@ -221,15 +221,21 @@ def _read_engine(row: dict[str, Any], what: str) -> str | None:
     return None if engine is None else str(engine)
 
 
+def _check_outcome(row: dict[str, Any], what: str) -> None:
+    if row["outcome"] not in ("played", "forfeit", "skipped"):
+        raise InspectError(f"{what} outcome is not played, forfeit or skipped")
+    if row["winner"] not in (*SEATS, None):
+        raise InspectError(f"{what} winner is not p1, p2 or null")
+    if row["outcome"] == "skipped" and (row["winner"] is not None or row["turns"] != 0):
+        raise InspectError(f"{what} was skipped but has a winner or turns")
+
+
 def _read_game(item: object, index: int) -> GameRow:
     what = f"generation.json game {index}"
     row = closed(item, GAME_KEYS, what)
     if integer(row["game"], f"{what} game") != index:
         raise InspectError(f"{what} is numbered {row['game']}")
-    if row["outcome"] not in ("played", "forfeit"):
-        raise InspectError(f"{what} outcome is not played or forfeit")
-    if row["winner"] not in (*SEATS, None):
-        raise InspectError(f"{what} winner is not p1, p2 or null")
+    _check_outcome(row, what)
     forfeit = None
     if "forfeit" in row:
         if row["outcome"] != "forfeit":

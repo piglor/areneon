@@ -60,7 +60,7 @@
       "maximum": 9007199254740991
     },
     "played": {
-      "description": "Games played to an end (each wrote two Episodes). played + forfeits = games.",
+      "description": "Games played to an end (each wrote two Episodes). played + forfeits + reader_capacity_skips = games.",
       "type": "integer",
       "minimum": 0,
       "maximum": 9007199254740991
@@ -78,6 +78,12 @@
       "items": {
         "$ref": "#/$defs/ForfeitCauseCount"
       }
+    },
+    "reader_capacity_skips": {
+      "description": "Games the native host skipped because the player-view reader refused a line for want of capacity: no Episode, no result and no training row, neither played nor forfeited. played + forfeits + reader_capacity_skips = games. Absent when no game was skipped, so every other record keeps its bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     },
     "episodes": {
       "description": "Episodes written: two per played game.",

@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use areneon_observe::encoder_driver::EncoderData;
+use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
@@ -74,6 +75,10 @@ pub enum EncodeError {
     Channel(SeatLogError),
     /// The reducer refused a line or the channel shrank. Carries the reader's record of the refusal.
     Reader(String),
+    /// The reducer refused a line for want of capacity (the refusal class `CapacityOverflow`: a Pokemon past a fixed
+    /// bound of the reader). The one reader refusal a wave may skip a game for, within its cap; any other fails closed.
+    /// Carries the reader's record of the refusal.
+    ReaderCapacity(String),
     /// The seat's last request is missing or not one the encoder reads.
     Request(&'static str),
     /// The encoder refused the query.
@@ -98,6 +103,7 @@ impl fmt::Display for EncodeError {
             Self::Team(index) => write!(f, "rows: the pool has no team {index}"),
             Self::Channel(error) => write!(f, "rows: {error}"),
             Self::Reader(why) => write!(f, "rows: reader: {why}"),
+            Self::ReaderCapacity(why) => write!(f, "rows: reader capacity: {why}"),
             Self::Request(why) => write!(f, "rows: request: {why}"),
             Self::Encoder(why) => write!(f, "rows: encoder: {why}"),
             Self::Digest(why) => write!(f, "rows: digest: {why}"),
@@ -112,6 +118,20 @@ impl std::error::Error for EncodeError {}
 
 fn data(why: &str) -> EncodeError {
     EncodeError::Data(why.to_owned())
+}
+
+/// The refusal class the reader gives a line it cannot hold (`reducer_driver`).
+const CAPACITY_CLASS: &str = "CapacityOverflow";
+
+/// The reader's refusal of a line as a typed error: a capacity refusal is [`EncodeError::ReaderCapacity`], every other
+/// one [`EncodeError::Reader`]. The class is read from the record's `refusal.class`, never from its text.
+fn reader_error(record: &Record) -> EncodeError {
+    let value = record.value();
+    if value["refusal"]["class"].as_str() == Some(CAPACITY_CLASS) {
+        EncodeError::ReaderCapacity(record.jcs.clone())
+    } else {
+        EncodeError::Reader(record.jcs.clone())
+    }
 }
 
 // ---- the leaked vocabulary and tables ----
@@ -994,7 +1014,7 @@ impl SeatRows {
             let at = start + at;
             self.channel.push(line).map_err(EncodeError::Channel)?;
             feed_line(&mut self.reducer, &self.player, at, line)
-                .map_err(|record| EncodeError::Reader(record.jcs))?;
+                .map_err(|record| reader_error(&record))?;
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
