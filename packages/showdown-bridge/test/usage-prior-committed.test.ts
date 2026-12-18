@@ -4,11 +4,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { readUsagePrior, usagePriorHash } from "../src/usage-prior.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // The committed Smogon prior of 2026-09, cutoff 1630 (#1120): read against the golden team vocabulary by the TS reader
 // (the Python reader and the byte-for-byte re-derivation are tests/scripts/test_usage_prior_record.py).
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const text = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.json"), "utf8");
 const text2 = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.v2.27c735b6.json"), "utf8");
 const vocabulary = JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "team-vocabulary.json"), "utf8"));

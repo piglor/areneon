@@ -35,7 +35,7 @@ const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const fixture = (name: string): string => teamFx.paste(name);
 
 // Everything here is synthetic: the committed fixtures, or a copy of one.

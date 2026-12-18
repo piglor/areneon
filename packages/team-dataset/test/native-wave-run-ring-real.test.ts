@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WaveEvent } from "../src/native-wave-host.ts";
 import { buildWaveRequest, type WaveRequest } from "../src/native-wave-request.ts";
@@ -36,7 +36,7 @@ const madeDirectories = (): string[] => (existsSync(traceFile) ? readFileSync(tr
 
 const GAMES = 6;
 const WORKERS = 3;
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 let dir: string;
 let runDir: string;
 let pairs: { preview: string; battle: string }[];

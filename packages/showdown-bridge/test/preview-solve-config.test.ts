@@ -8,8 +8,9 @@ import { PAYOFF_LEAF_FORMAT } from "../src/preview-payoff.ts";
 import { drawFromMixture, previewSolveStream, previewSolveU } from "../src/preview-solve.ts";
 import { loadPreviewSolveConfig, PreviewSolveConfigError, previewSolveConfigHash, previewSolveIdentity, previewSolveIdentityHash, type PreviewSolveIdentityInputs, readPreviewSolveConfig } from "../src/preview-solve-config.ts";
 import { PolicyProtocolError, policyId } from "../src/policy-protocol.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const SAMPLES = new URL("../../../fixtures/contracts/v1/preview-solve-config/", import.meta.url);
 const sample = (kind: string, name: string): unknown => JSON.parse(readFileSync(new URL(`${kind}/${name}.json`, SAMPLES), "utf8"));
 

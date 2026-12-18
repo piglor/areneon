@@ -12,7 +12,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Backend, freshSeed, MIN_FRESH_ITEMS, readBackendAdmission, compareBatch, newTally, addBatch } from "@areneon/differential";
-import { loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS, remembering } from "../src/differential-mechanics.ts";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -22,7 +22,7 @@ import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-
 import { regressionRuns } from "../src/differential-native-fresh.ts";
 import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const PROBE = process.env.ARENEON_NINJASK_PROBE;
 const DATA = process.env.ARENEON_NINJASK_DATA;
 const REQUIRED = process.env.ARENEON_REQUIRE_NINJASK === "1";

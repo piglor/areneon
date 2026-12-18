@@ -1,4 +1,4 @@
-import { loadEngine, loadRulesSnapshot, type RulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, loadRulesSnapshot, type RulesSnapshot } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import {
   type ChallengeDecision,
@@ -22,7 +22,7 @@ import { battle, serverFrame } from "./frames.ts";
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const BOT = "Areneon-bot-0000";
 const HUMAN = "Sparring Human";
 const OPTIONS: ChallengeFilterOptions = { engine, snapshot, botName: BOT, challenger: HUMAN };

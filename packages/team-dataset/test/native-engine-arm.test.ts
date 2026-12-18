@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nativeBattleBackend } from "@areneon/native-engine-bridge";
-import { readArmReport, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, readArmReport, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ArmUsageError, armPool, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
 import { engineArmReport, type GameResult, planHash, plannedGame, playOnBackend, playShowdownGame } from "../src/native-engine-arm.ts";
 
 import { PYTHON_MESSAGE, PYTHON_OK } from "../../native-engine-bridge/test/support.ts";
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const engine = loadEngine();
 const SEED = "a".repeat(64);

@@ -5,11 +5,12 @@ import { gzipSync } from "node:zlib";
 import { admissionHash, admissionLines, type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { assetLocation, fetchLedgerAsset, ledgerAsset, MAX_ASSET_BYTES, MAX_LEDGER_BYTES, readLedgerAsset, releaseCommand } from "../src/native-campaign-ledger-asset.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 const SAMPLE = new URL("../../../fixtures/contracts/v1/backend-admission/valid/battle-step-provisional.json", import.meta.url);
 const ledger = (): BackendAdmission => readBackendAdmission(JSON.parse(readFileSync(SAMPLE, "utf8")), { showdown_commit: PIN });
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 
 describe("where an asset lives", () => {
   it("follows from the format and the ledger's hash alone", () => {
