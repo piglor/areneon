@@ -8,7 +8,7 @@ import { ReplayError, showdownBattleBackend } from "../src/battle-replay.ts";
 import { loadEngine } from "../src/engine.ts";
 import { decodeRequest } from "../src/request.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
-import { type BattleRecord, EnumeratorDefectError, ForfeitSignal, replayActor } from "../src/runner.ts";
+import { type BattleRecord, ForfeitSignal, replayActor } from "../src/runner.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
 import { loadRandomCorpus, pendingFirstActor, playRandomBattle, RANDOM_DIR, UNAVAILABLE_DIR } from "../src/random-corpus.ts";
 
@@ -356,6 +356,6 @@ describe("a shadow replay without the runner's clone judge", () => {
     const actors = { p1: replayActor(bad, "p1"), p2: replayActor(bad, "p2") };
     await expect(recordBattleTrace(engine, { ...spec, actors })).rejects.toThrow();
     await expect(recordBattleTrace(engine, { ...spec, actors, unjudged_runner: true })).rejects.toThrow();
-    await expect(recordBattleTrace(engine, { ...spec, actors, unjudged_runner: true })).rejects.toSatisfy((e: unknown) => e instanceof EnumeratorDefectError || e instanceof Error);
+    await expect(recordBattleTrace(engine, { ...spec, actors, unjudged_runner: true })).rejects.toBeInstanceOf(Error);
   }, 120_000);
 });
