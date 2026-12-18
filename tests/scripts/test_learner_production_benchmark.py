@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 import torch
 from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
-from areneon_ml.model.network import ROLES
+from areneon_ml.model.batch import collate
+from areneon_ml.model.network import ROLES, PolicyNetwork
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
@@ -688,3 +689,17 @@ def test_bf16_scoring_passes_run_and_fp32_stays_bit_identical(inputs: lp.Inputs)
     assert all(torch.isfinite(m).all() for m in mixed)
     again = learner._anchor_scores("battle", steps)
     assert all(torch.equal(a, b) for a, b in zip(plain, again, strict=True))
+
+
+def test_bf16_runs_the_matmuls_in_bf16_but_hands_the_loss_float32(inputs: lp.Inputs) -> None:
+    learner = lp.build_learner(config(inputs), inputs.game, CPU, 64, None)
+    steps = [s for t in inputs.steps if t.role == "battle" for s in t.steps][:4]
+    batch = collate([s.query for s in steps])
+    original = PolicyNetwork.forward
+    with lp.precision_context("bf16", CPU):
+        out = learner.networks["battle"](batch)
+        assert out.logits.dtype == torch.float32
+        assert out.value.dtype == torch.float32
+        assert PolicyNetwork.forward is not original
+    assert PolicyNetwork.forward is original
+    assert learner.networks["battle"](batch).logits.dtype == torch.float32

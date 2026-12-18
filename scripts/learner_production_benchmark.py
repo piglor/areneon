@@ -74,7 +74,7 @@ from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner, 
 from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
-from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
+from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
@@ -306,8 +306,20 @@ def precision_context(precision: str, device: torch.device) -> Iterator[None]:
     if precision not in PRECISIONS:
         raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
     if precision == "bf16":
-        with torch.autocast(device.type, dtype=torch.bfloat16):
-            yield
+        # The networks' outputs are widened to float32, as mixed-precision training does with the
+        # loss inputs: the matmuls run in bf16, the loss and the stored log-probabilities do not.
+        forward = PolicyNetwork.forward
+
+        def widened(self: PolicyNetwork, batch: Any) -> PolicyOutput:
+            out = forward(self, batch)
+            return PolicyOutput(out.logits.float(), out.value.float())
+
+        PolicyNetwork.forward = widened  # type: ignore[method-assign]
+        try:
+            with torch.autocast(device.type, dtype=torch.bfloat16):
+                yield
+        finally:
+            PolicyNetwork.forward = forward  # type: ignore[method-assign]
     elif precision == "tf32":
         matmul, cudnn = torch.get_float32_matmul_precision(), torch.backends.cudnn.allow_tf32
         torch.set_float32_matmul_precision("high")
