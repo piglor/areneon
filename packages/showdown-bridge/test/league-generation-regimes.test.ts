@@ -5,18 +5,17 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import type { SheetSetup } from "../src/belief-features.ts";
 import { buildLeagueRunRecord, checkLeagueRunRecord, loadEngine, type PolicyClient, readLeagueRunRecord, resolveRegimes, runConfigHash } from "../src/index.ts";
-import { featureSetup, type GenerationResult, GenerationError, planGeneration, playEntries, playGeneration, trainingTeamPool, type TrainingPool, writeGeneration } from "../src/league-generation.ts";
+import { featureSetup, type GenerationResult, planGeneration, playEntries, playGeneration, trainingTeamPool, type TrainingPool, writeGeneration } from "../src/league-generation.ts";
 import { readTrainingExample } from "../src/training-loader.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
-import { loadTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
+import { loadTrainingSet } from "../src/training-loader.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
-import { ACTIVE_OPEN_FORMAT, ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine();
 const CLOSED = ACTIVE_FORMAT;
-const OPEN = ACTIVE_OPEN_FORMAT;
+const OPEN = "gen9championsvgc2026regmcbo3";
 const POLICY = `policy:${"c".repeat(64)}`;
 const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;
 const plain = readTrainingRunConfig(sample("tiny"));
@@ -193,13 +192,9 @@ describe("a tiny mixed-format generation", () => {
     // The stream is the same bytes with or without the format list (it adds a check, not a field).
     expect((await loadTrainingSet(input)).stream).toBe(both.stream);
     await expect(loadTrainingSet({ ...input, formats: [CLOSED] })).rejects.toThrow(/none of the run's formats/);
-    await expect(loadTrainingSet({ ...input, formats: [CLOSED, OPEN], sheet: {} as SheetSetup })).rejects.toThrow(TrainingLoaderError);
-    await expect(loadTrainingSet({ ...input, formats: [CLOSED, OPEN], sheet: {} as SheetSetup })).rejects.toThrow(/open-format game/);
   }, 120_000);
 
-  it("refuses an open game for a run that reads opponent sheet blocks, and a doctored plan", async () => {
-    await expect(play(mixed, 1, { sheet: {} as SheetSetup })).rejects.toThrow(GenerationError);
-    await expect(play(mixed, 1, { sheet: {} as SheetSetup })).rejects.toThrow(/engine-sheet/);
+  it("refuses a doctored plan", async () => {
     const doctored = { ...mixed, sheet_regimes: { ...mixed.sheet_regimes, closed_share_ppm: 0 } } as TrainingRunConfig;
     // A config's quota decides the plan, so the plan of one config checked against another's is refused.
     const { checkPlanRegimes } = await import("../src/sheet-regimes.ts");

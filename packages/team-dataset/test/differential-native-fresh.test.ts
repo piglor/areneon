@@ -2,7 +2,7 @@
 // native binary is needed (the byte-equality of the native answers is `differential-native.test.ts`'s, in the `ninjask` CI job).
 import { admissionLines, buildLedger, freshCorpusId, freshSeed, readAdmissionLines, addItem, newTally, MIN_FRESH_ITEMS, N_EXERCISED, admissionRouter } from "@areneon/differential";
 import { type Backend } from "@areneon/differential";
-import { ACTIVE_FORMAT, loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { mechanicsEntities } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -16,7 +16,7 @@ import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
 const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine();
 const backend = { backend_commit: "c".repeat(40), backend_format: 1 };
-const FIXTURES = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
+const FIXTURES = `${teamFixtures(FORMAT).datasetDir("fixtures-v1")}/`;
 const POOL = "9".repeat(64);
 
 describe("the feature sets of a fresh corpus", () => {

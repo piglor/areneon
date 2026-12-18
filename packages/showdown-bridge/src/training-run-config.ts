@@ -87,8 +87,9 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
 /**
  * The rules of `sheet_regimes` the profile cannot say (ADR-027 5a, #1153): the open format is another format than the closed one
  * (that its rules record is open and the pair passes the sheet-variant check is asked of the engine where one is loaded, `resolveRegimes`);
- * the belief closed-game source, the opponent sheet block in a mixed run (the open regime's engine-sheet source and the closed regime's
- * revealed-only source are later slices), a population (its records are version 2) and search labels (they play the closed format) are refused.
+ * the closed-game source (`belief` needs the `opponent_sheet` encoder option that names the belief, and that option in a mixed run needs
+ * `belief`: the `revealed-only/1` block of a mixed run is built by no run yet, ADR-027 slice 6), a population (its records are
+ * version 2) and search labels (they play the closed format) are refused.
  */
 function checkSheetRegimes(config: TrainingRunConfig): void {
   const sheet = config.sheet_regimes;
@@ -97,10 +98,11 @@ function checkSheetRegimes(config: TrainingRunConfig): void {
     throw new TrainingRunConfigError(`sheet_regimes: ${message}`);
   };
   if (sheet.open_format === config.format_id) fail("open_format must be another format than format_id (the closed target format)");
-  if (sheet.closed_sheet_source === "belief") fail("closed_sheet_source belief is accepted once the belief source for the closed games exists (ADR-027 slice 6)");
+  const named = config.model.encoder.options?.opponent_sheet;
+  if (sheet.closed_sheet_source === "belief" && named === undefined) fail("closed_sheet_source belief is accepted once the opponent_sheet encoder option names the belief source");
   if (config.population !== undefined) fail("cannot be combined with a population (its records are version 2)");
   if (config.generation.search_labels !== undefined) fail("cannot be combined with generation.search_labels (the search plays the closed format)");
-  if (config.model.encoder.options?.opponent_sheet !== undefined) fail("cannot be combined with the opponent_sheet encoder option yet (the open regime's engine-sheet source is a later slice)");
+  if (named !== undefined && sheet.closed_sheet_source !== "belief") fail("cannot be combined with the opponent_sheet encoder option unless closed_sheet_source is belief (the revealed-only/1 block of a mixed run is built by no run yet)");
 }
 
 /**

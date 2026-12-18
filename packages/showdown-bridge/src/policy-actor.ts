@@ -13,6 +13,7 @@ import { type Json, jcs } from "./canonical-json.ts";
 import { type AnyCandidateFeatures, buildFeatures, buildFeaturesG, isFeatureSetId } from "./feature-build.ts";
 import type { WaveSeam } from "./probe-batch.ts";
 import { sheetForChannel, type SheetBuilder } from "./belief-features.ts";
+import { sheetSourceFits } from "./sheet-builders.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import { createFeatureMemo, type FeatureBuildCode, FeatureBuildError, type FeatureConfigs, type FeatureMemo } from "./candidate-features.ts";
 import { enumerateCandidates } from "./choices.ts";
@@ -221,7 +222,7 @@ export function policyActor(options: PolicyActorOptions): Actor {
     let opponent_sheet;
     if (sheet !== undefined && sheetStated !== null) {
       opponent_sheet = timed("e_probe", () => sheetForChannel(sheet.builder, { player, lines: context.channel, team: team.team }));
-      if (opponent_sheet.source.hash !== sheetStated.feature_set_hash) throw new PolicyProtocolError("the opponent sheet this side builds is of another source than the worker stated");
+      if (!sheetSourceFits(opponent_sheet, sheetStated.feature_set_hash)) throw new PolicyProtocolError("the opponent sheet this side builds is of another source than the worker stated");
       sheet.record?.(identity.request_seq, opponent_sheet);
     }
     const query = {
