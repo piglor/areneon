@@ -1,19 +1,19 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { admissionRouter, mechanicsEntities, readAdmissionLines } from "@areneon/differential";
-import { GOLDEN_FORMAT, loadEngine, queryFacts, readMechanicsQuery } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, GOLDEN_FORMAT, loadEngine, queryFacts, readMechanicsQuery } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
-// (fixtures/loop/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
+// (fixtures/loop/<format>/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
 // `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 1,717 of the
 // 1,794 queries (1,274 of the 1,336 without a declared Mega Evolution, where it admitted 3 when every move of a set counted).
 // A declared Mega Evolution names the Mega forme from the engine's `megaStone` data (#1687).
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
-const games = JSON.parse(read("fixtures/loop/damage-aware-v3/games.json")) as { probe: Record<string, unknown> };
-const expected = JSON.parse(read("fixtures/loop/damage-aware-v3/admission-entities.json")) as { queries: number; admitted_by_committed_ledger: number; entities: Record<string, string[] | null> };
+const games = JSON.parse(read(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/games.json`)) as { probe: Record<string, unknown> };
+const expected = JSON.parse(read(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/admission-entities.json`)) as { queries: number; admitted_by_committed_ledger: number; entities: Record<string, string[] | null> };
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("the entities of the recorded damage-aware queries", () => {

@@ -17,6 +17,7 @@ import { UnsupportedCandidateError } from "../src/evaluation-harness.ts";
 import { loadTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { populationConfig } from "./population-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const scratch = mkdtempSync(join(tmpdir(), "population-play-"));
@@ -125,8 +126,8 @@ describe("a tiny population generation (M = 2, the stand-in worker)", () => {
     expect(record.members.reduce((sum, m) => sum + m.episodes, 0)).toBe(2 * (ladder + selfGames) + anchor);
   });
 
-  it("writes the files the Python readers refuse in fixtures/loop/population-play (the inspector's refusal tests read them)", () => {
-    const fixtures = fileURLToPath(new URL("../../../fixtures/loop/population-play", import.meta.url));
+  it("writes the files the Python readers refuse in fixtures/loop/<format>/population-play (the inspector's refusal tests read them)", () => {
+    const fixtures = fileURLToPath(new URL(`../../../fixtures/loop/${ACTIVE_FORMAT}/population-play`, import.meta.url));
     for (const name of ["plan.json", "generation.json", "league-run.json"]) {
       expect(readFileSync(join(dirs[0] as string, name), "utf8")).toBe(readFileSync(join(fixtures, name), "utf8"));
     }

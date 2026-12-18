@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { MechanicsProbeError } from "../src/mechanics-error.ts";
 import type { ParsedMechanicsQuery } from "../src/mechanics-query.ts";
@@ -10,7 +11,7 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 
 // ADR-032 L4b-2b-ii (#1588): the pinned probe as the line service the native seat's `LineTransport` talks to. It must say, for every
 // query the TypeScript actor met on the committed games, exactly what the recorded answer says.
-const FIXTURE = join(import.meta.dirname, "../../../fixtures/loop/damage-aware-v3/games.json");
+const FIXTURE = join(import.meta.dirname, `../../../fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/games.json`);
 const options: ProbeServiceOptions = { context: { engine, config: mechanics, snapshot }, format_id: GOLDEN_FORMAT, data_class: "synthetic" };
 
 describe("the probe service", () => {

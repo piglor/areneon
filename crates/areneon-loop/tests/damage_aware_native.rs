@@ -1,6 +1,6 @@
 //! The native `damage-aware@v3` seat with the REAL native probe against the TypeScript actor (ADR-032 L4b-2b-ii, #1588).
 //!
-//! The games record (`fixtures/loop/damage-aware-v3/games.json`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
+//! The games record (`fixtures/loop/<format>/damage-aware-v3/games.json`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
 //! list of fresh records from `packages/team-dataset/scripts/differential-native-seat.ts record`) holds seeded battles played by the
 //! TypeScript actor with the pinned probe. Here the same decisions are made by the native seat whose probe is `Routed`: the fork's
 //! `ninjask-probe` process where the ledger admits a query and it models it, the recorded answers of the pinned probe for the rest.
@@ -37,6 +37,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// A file of the active format's `damage-aware-v3` golden record, under `fixtures/loop/<format>/`.
+fn loop_fixture(name: &str) -> PathBuf {
+    root().join(format!(
+        "fixtures/loop/{}/damage-aware-v3/{name}",
+        areneon_loop::active::format_id().unwrap()
+    ))
+}
+
 /// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
 fn on_a_worker(body: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
@@ -50,7 +58,7 @@ fn on_a_worker(body: impl FnOnce() + Send + 'static) {
 fn records() -> Vec<Value> {
     let files = std::env::var("ARENEON_NATIVE_SEAT_GAMES").unwrap_or_default();
     let paths: Vec<PathBuf> = if files.is_empty() {
-        vec![root().join("fixtures/loop/damage-aware-v3/games.json")]
+        vec![loop_fixture("games.json")]
     } else {
         files.split(',').map(PathBuf::from).collect()
     };

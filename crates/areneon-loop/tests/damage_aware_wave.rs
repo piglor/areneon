@@ -1,6 +1,6 @@
 //! The native `damage-aware@v3` seat as a scripted seat of the wave (ADR-032 L4b, #1588, slice MC-DA).
 //!
-//! The wave plays recorded games: `fixtures/loop/damage-aware-v3/games.json` holds seeded battles played by the TypeScript actor
+//! The wave plays recorded games: `fixtures/loop/<format>/damage-aware-v3/games.json` holds seeded battles played by the TypeScript actor
 //! (each seat's channel, own team, every request's legal set, the actor's choice and counts, every verdict and probe answer). The
 //! engine here serves one recorded seat's requests and own channel to the wave, which answers them with the native seat
 //! (`ShadowedSeat` over the routed probe, the shadow check on every decision). Held:
@@ -62,6 +62,14 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A file of the active format's `damage-aware-v3` golden record, under `fixtures/loop/<format>/`.
+fn loop_fixture(name: &str) -> PathBuf {
+    root().join(format!(
+        "fixtures/loop/{}/damage-aware-v3/{name}",
+        areneon_loop::active::format_id().unwrap()
+    ))
 }
 
 /// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
@@ -389,6 +397,7 @@ fn config(maker: Arc<dyn SeatMaker>) -> Arc<Config> {
 fn pool(threads: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
+        .stack_size(16 << 20)
         .build()
         .unwrap()
 }
@@ -455,7 +464,7 @@ fn leak(record: Value) -> &'static Value {
 }
 
 fn fixture() -> &'static Value {
-    leak(read_games(&root().join("fixtures/loop/damage-aware-v3/games.json")).expect("games"))
+    leak(read_games(&loop_fixture("games.json")).expect("games"))
 }
 
 /// Every recorded game once, the wave's choices and counts against the TypeScript actor's. Returns the routing totals

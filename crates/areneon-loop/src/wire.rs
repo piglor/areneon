@@ -2,7 +2,7 @@
 //! TypeScript probe and the native probe's declared layer read, and the answer back as a [`ProbeResult`] or a failure.
 //!
 //! The TypeScript actor keys its probe answers by the canonical JSON of that object, so [`query_key`] is the one string both
-//! sides can compare: the recorded games of `fixtures/loop/damage-aware-v3/games.json` answer by it, and a real transport sends
+//! sides can compare: the recorded games of `fixtures/loop/<format>/damage-aware-v3/games.json` answer by it, and a real transport sends
 //! the object itself. [`WireProbe`] is the [`Probe`] over any [`Transport`]: it sends the query, reads the outcome (or the refusal
 //! or limit the pinned probe raised) and maps it, deciding nothing itself. The process transports (the native probe's pipes, the
 //! pinned probe's service) are implementations of [`Transport`] in the host that owns the processes.

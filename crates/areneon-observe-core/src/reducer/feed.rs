@@ -2744,9 +2744,18 @@ mod tests {
         );
         assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
         assert!(size_of::<Side>() <= 128 * 1024, "{sizes}");
-        assert!(size_of::<Reducer<'static>>() <= 384 * 1024, "{sizes}");
+        assert!(size_of::<Reducer<'static>>() <= 512 * 1024, "{sizes}");
     }
     use crate::reducer::state::PP;
+
+    /// The PP entries one Pokemon holds: 64 distinct move ids, the 65th refused.
+    const PP_CAPACITY: usize = 64;
+
+    #[test]
+    fn both_readers_hold_the_same_pp_capacity() {
+        assert_eq!(PP, PP_CAPACITY);
+        assert_eq!(crate::public::PP, PP_CAPACITY);
+    }
 
     /// A reducer is a fixed-capacity value of hundreds of kilobytes: the tests run on a stack that holds it.
     fn big(body: impl FnOnce() + Send + 'static) {
@@ -2774,6 +2783,7 @@ mod tests {
     fn known_moves(count: usize) -> Vec<&'static str> {
         let mut ids = numbered("m", 30);
         ids.extend(numbered("qg", 10));
+        ids.extend(numbered("x", 30));
         assert!(
             count <= ids.len(),
             "the test vocabulary knows {} moves",
@@ -2811,6 +2821,7 @@ mod tests {
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.
     fn vocab(version2: bool, history: bool) -> Vocab<'static> {
         let mut moves = numbered("m", 30);
+        moves.extend(numbered("x", 30));
         moves.extend(["protect", "tackle", "gastroacid"]);
         let mut conditions = numbered("v", 20);
         conditions.extend(["da", "db", "dc", "dd", "de", "gastroacid", "substitute"]);
@@ -3029,7 +3040,7 @@ mod tests {
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = known_moves(PP + 1);
+            let move_ids = known_moves(PP_CAPACITY + 1);
             let rows: Vec<ReqMove<'_>> = move_ids
                 .iter()
                 .map(|id| ReqMove {
@@ -3057,7 +3068,7 @@ mod tests {
             ));
             let ok = [ReqActive::Entry {
                 extra: &[],
-                moves: &rows[..PP],
+                moves: &rows[..PP_CAPACITY],
                 mega: true,
             }];
             assert!(run(&request_for(&entries, &ok)).is_ok());
@@ -3086,7 +3097,7 @@ mod tests {
     fn the_pp_of_every_move_a_copying_pokemon_listed_is_kept_and_written() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = known_moves(PP);
+            let move_ids = known_moves(PP_CAPACITY);
             let entries = [entry(&[], &[])];
             let mut reducer = start(&v);
             // A Ditto that copied a new foe each time lists four new moves in each request.
@@ -3116,7 +3127,7 @@ mod tests {
             // The keys are sorted, so the first listed move opens the entries of the Pokemon the requests named.
             let (_, after_first) = text.split_once("\"m01\":5").unwrap();
             let (rest, _) = after_first.split_once('}').unwrap();
-            assert_eq!(rest.matches(":5").count() + 1, PP);
+            assert_eq!(rest.matches(":5").count() + 1, PP_CAPACITY);
             // The next new move is a refusal, not a truncation.
             let one = [ReqMove {
                 object: true,

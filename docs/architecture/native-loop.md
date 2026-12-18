@@ -197,7 +197,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
 - **L4b-1 (`damage_aware`)**: the scorer, reproducing `damage-aware-actor.ts` and `-view.ts` decision for decision behind the
   `Port` trait (own slots, foes, `damage` and `speed_order` queries): choice parser, value function, target rules, turn-order
   discount, tie order, fallbacks, the epsilon stream and the ten counts. Held to the TypeScript actor by recorded decisions:
-  `fixtures/loop/damage-aware-v3/regression.json` (the committed corpora, 26 games) and `branches.json` (the same actor with faults
+  `fixtures/loop/<format>/damage-aware-v3/regression.json` (the committed corpora, 26 games) and `branches.json` (the same actor with faults
   injected through its own seams: refused probe answers, a refused `stats` query, an assumed set that cannot be built, flagged
   lines, a speed-order tie group; `scripts/damage-aware-regression.ts [--branches]`). The tie group is a TypeScript-parity case, not a
   real probe tie: the honest probe never gave one, so the recorder's probe seam merges a speed order's groups. `damage-aware-regression.test.ts` replays every
@@ -223,7 +223,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   facts and the declared field; `ObservedAssumer` drives the assumed-set round machine over the legality cache, answering the
   public-status question once per ability the port ruled out. `wire` is the probe query's JSON and canonical key and the outcome
   reader a transport answers through (`Transport`, `WireProbe`). `tests/damage_aware_observed.rs` replays
-  `fixtures/loop/damage-aware-v3/games.json` (seeded battles played by the TypeScript actor, with each seat's channel, team, legal
+  `fixtures/loop/<format>/damage-aware-v3/games.json` (seeded battles played by the TypeScript actor, with each seat's channel, team, legal
   sets, verdicts and probe answers; `damage-aware-games.test.ts` holds it equal to a fresh recording): choices and the nine
   counts equal the TypeScript actor's at every request, and a query that differs by a byte finds no recorded answer. The
   invariance test compares two battles of a pair whose opponents differ only in unrevealed fields (equal asks, choices and counts at

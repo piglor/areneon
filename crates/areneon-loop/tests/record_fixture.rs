@@ -26,6 +26,7 @@ fn the_record() -> String {
     });
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
+        .stack_size(16 << 20)
         .build()
         .unwrap();
     for index in 0..200_u32 {

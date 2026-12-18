@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { damageAwareActor } from "../src/damage-aware-actor.ts";
 import { loadDamageAwareConfig } from "../src/damage-aware-config.ts";
 import { recordBranches, recordRegression, type RegressionRecord } from "../src/damage-aware-regression.ts";
@@ -13,8 +14,8 @@ import { engine, snapshot, vocabulary } from "./damage-aware-support.ts";
 
 // ADR-032 L4b (#1588): the recording seam of the damage-aware actor and the regression set the native port is held to.
 
-const FIXTURE = join(import.meta.dirname, "../../../fixtures/loop/damage-aware-v3/regression.json");
-const BRANCHES = join(import.meta.dirname, "../../../fixtures/loop/damage-aware-v3/branches.json");
+const FIXTURE = join(import.meta.dirname, `../../../fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/regression.json`);
+const BRANCHES = join(import.meta.dirname, `../../../fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/branches.json`);
 const config = loadDamageAwareConfig("v3", vocabulary);
 const mechanics = loadMechanicsConfig(GOLDEN_FORMAT);
 const setup = { engine, vocabulary, config, mechanics, snapshot };
