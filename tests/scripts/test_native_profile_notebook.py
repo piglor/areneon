@@ -84,6 +84,12 @@ def test_the_notebook_pins_a_full_commit_and_names_its_parameters_in_the_first_c
     assert values["GAMES"] >= 1280 and values["GAMES"] % 4 == 0
 
 
+def test_the_doc_names_the_release_of_the_pinned_commit_and_claims_no_other_default() -> None:
+    doc = (ROOT / "docs/colab-native-profile.md").read_text()
+    assert f"native-module-{_pin()[:12]}" in doc, "the doc names the release the pin installs"
+    assert "added the notebook" not in doc, "the doc does not name the default commit by history"
+
+
 def test_the_notebook_pin_is_in_the_history_of_head() -> None:
     pin = _pin()
     if _git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
