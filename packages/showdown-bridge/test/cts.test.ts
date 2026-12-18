@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
 import { importPaste, loadEngine, type PokemonSet } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // CTS invariant (ADR-003, #676): with Open Team Sheets declined, Team
 // Preview shows the opponent's species, level, gender and, under the
@@ -16,7 +18,7 @@ import { importPaste, loadEngine, type PokemonSet } from "../src/index.ts";
 
 const engine = loadEngine();
 const own = syntheticTeam();
-const opponent = importPaste(engine, readFileSync(join(TEAMS_DIR, "legal-opponent.txt"), "utf8"));
+const opponent = importPaste(engine, teamFx.paste("legal-opponent.txt"));
 
 /** Every spelling the engine uses for a name: as written, as an ID, and packed. */
 const spellings = (name: string): string[] => [

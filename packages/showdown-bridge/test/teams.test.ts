@@ -1,14 +1,6 @@
-import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  TEAM_VERDICTS,
-  type TeamVerdictLog,
-  TEAMS_DIR,
-  teamFixtureFiles,
-  teamFixtureManifest,
-  teamVerdicts,
-} from "../src/golden.ts";
+import { TEAM_VERDICTS, type TeamVerdictLog, teamVerdicts } from "../src/golden.ts";
 import {
   exportPaste,
   importPaste,
@@ -17,9 +9,13 @@ import {
   TeamImportError,
   validateTeam,
 } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
-const paste = (file: string): string => readFileSync(join(TEAMS_DIR, file), "utf8");
+const paste = (file: string): string => teamFx.paste(file);
 
 describe("PokePaste import and export", () => {
   it("round-trip the legal fixture byte for byte", () => {
@@ -80,14 +76,14 @@ describe("PokePaste import and export", () => {
 });
 
 describe("team fixtures", () => {
-  const manifest = teamFixtureManifest();
+  const manifest = teamFx.manifest();
 
   it("live in the directory named after their format", () => {
-    expect(basename(TEAMS_DIR)).toBe(manifest.format_id);
+    expect(basename(teamFx.dir)).toBe(manifest.format_id);
   });
 
   it("list exactly the paste files on disk, with provenance", () => {
-    expect(Object.keys(manifest.fixtures).sort()).toEqual(teamFixtureFiles());
+    expect(Object.keys(manifest.fixtures).sort()).toEqual(teamFx.files());
     expect(manifest.provenance).toMatch(/^synthetic: /);
     expect(manifest.license).toBe("CC0-1.0");
   });
@@ -116,7 +112,7 @@ describe("team fixtures", () => {
 });
 
 describe("validateTeam over many teams", () => {
-  const manifest = teamFixtureManifest();
+  const manifest = teamFx.manifest();
   const format = resolveFormat(engine, manifest.format_id);
 
   it("builds the pinned validator once per format and gives each team the verdict a fresh validator gives", () => {
