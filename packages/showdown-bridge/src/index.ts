@@ -72,6 +72,7 @@ export {
   type StoredEpisode,
   type StoredTrainingInput,
   readSpool,
+  readSpoolBody,
   spoolExamples,
   spoolSetupDigest,
   type TrainingExample,
