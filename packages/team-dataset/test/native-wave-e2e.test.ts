@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -24,7 +24,7 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { runWaveLauncher, WaveLauncherError } from "../src/throughput/wave-launcher.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const python = process.env.ARENEON_WAVE_HOST_PYTHON;
 const loopPy = process.env.ARENEON_LOOP_PY_PATH;
 const ledgerPath = process.env.ARENEON_NATIVE_LEDGER;

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAdmissionLines } from "@areneon/differential";
-import { loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
@@ -16,7 +16,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const engine = loadEngine();
 const PY = process.env.ARENEON_NINJASK_PYTHON;

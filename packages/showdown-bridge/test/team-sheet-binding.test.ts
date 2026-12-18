@@ -31,7 +31,7 @@ import { teamFixtures } from "../src/team-fixtures.ts";
 
 const teamFx = teamFixtures(ACTIVE_FORMAT);
 
-const CLOSED_FORMAT = "gen9championsvgc2026regmc";
+const CLOSED_FORMAT = ACTIVE_FORMAT;
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);

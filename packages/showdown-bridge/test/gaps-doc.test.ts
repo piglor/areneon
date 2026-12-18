@@ -14,9 +14,10 @@ import {
   rulesSnapshotHash,
   type RulesSnapshot,
 } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine();
 const dirs: string[] = [];
 

@@ -2,7 +2,7 @@
 // native binary is needed (the byte-equality of the native answers is `differential-native.test.ts`'s, in the `ninjask` CI job).
 import { admissionLines, buildLedger, freshCorpusId, freshSeed, readAdmissionLines, addItem, newTally, MIN_FRESH_ITEMS, N_EXERCISED, admissionRouter } from "@areneon/differential";
 import { type Backend } from "@areneon/differential";
-import { loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { mechanicsEntities } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -13,7 +13,7 @@ import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine();
 const backend = { backend_commit: "c".repeat(40), backend_format: 1 };
 const FIXTURES = `${teamFixtures(FORMAT).datasetDir("fixtures-v1")}/`;

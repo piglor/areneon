@@ -19,8 +19,9 @@ import {
   sortManifests,
   type TrainingRunConfig,
 } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const CLOSED = "gen9championsvgc2026regmc";
+const CLOSED = ACTIVE_FORMAT;
 const OPEN = "gen9championsvgc2026regmcbo3";
 const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;
 const regimes = (change: Partial<NonNullable<TrainingRunConfig["sheet_regimes"]>> = {}) => ({ open_format: OPEN, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1", ...change });

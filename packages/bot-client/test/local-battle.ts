@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRuntimeCopy, launch, type LocalServer } from "@areneon/local-server";
 import { withPlayedForms } from "@areneon/local-server/harness";
-import { importPaste, loadEngine, loadRulesSnapshot, type PokemonSet, teamHash, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, importPaste, loadEngine, loadRulesSnapshot, type PokemonSet, teamHash, teamFixtures } from "@areneon/showdown-bridge";
 import { type A2BattleRecord, connectWebSocket, runA2Bot } from "../src/index.ts";
 
 /** Helpers for the tests that run the pinned server on 127.0.0.1 (ADR-005 §4). */
 
-export const FORMAT = "gen9championsvgc2026regmc";
+export const FORMAT = ACTIVE_FORMAT;
 
 /** The synthetic team fixtures of the format these tests pin. */
 export const TEAM_FIXTURES = teamFixtures(FORMAT);
