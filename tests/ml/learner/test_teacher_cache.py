@@ -283,7 +283,7 @@ def test_a_failed_write_is_tried_once_and_every_later_fetch_reads_only_its_draw(
         raise OSError("no space left")
 
     source = opened(tmp_path)
-    monkeypatch.setattr(tempfile, "mkstemp", refuse)
+    monkeypatch.setattr(os, "replace", refuse)  # after the whole stream was encoded and written
     source.fetch([0, 1])
     first = encodes.count
     assert first >= len(source)  # the one attempt encoded the whole stream
@@ -292,6 +292,7 @@ def test_a_failed_write_is_tried_once_and_every_later_fetch_reads_only_its_draw(
     source.fetch([5])
     assert encodes.count == first + 4
     assert caches(tmp_path) == []
+    assert list(tmp_path.glob(".encoded-*")) == []
 
 
 def test_a_write_that_fails_part_way_is_tried_once_and_leaves_no_file(
