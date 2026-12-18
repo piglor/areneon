@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type ChoiceCase, loadCorpus } from "../src/choice-corpus.ts";
 import { firstLegal, GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import {
   type BattleRecord,
   loadEngine,
@@ -114,7 +115,7 @@ describe("randomLegal (baseline actor, evaluation protocol pool B)", () => {
   });
 
   it("only picks candidates of the request, on the golden request fixtures", () => {
-    const dir = new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/", import.meta.url);
+    const dir = new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/`, import.meta.url);
     for (const name of ["preview", "turn", "force-switch"]) {
       const text = readFileSync(new URL(`${name}.request.json`, dir), "utf8");
       const legal = (JSON.parse(text) as { legal?: { choices: string[]; pending: string[] } }).legal;

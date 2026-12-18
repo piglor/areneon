@@ -33,7 +33,7 @@ const teamFx = teamFixtures(ACTIVE_FORMAT);
 // a screen's 2732/4096 apply there), as the probe's scenario battle is.
 const CALC_GEN = Generations.get(0);
 const dex = (): SimModdedDex => engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod);
-const FIXTURES = new URL("../../../fixtures/mechanics/gen9championsvgc2026regmc/", import.meta.url);
+const FIXTURES = new URL(`../../../fixtures/mechanics/${ACTIVE_FORMAT}/`, import.meta.url);
 
 interface Divergence {
   case: string;

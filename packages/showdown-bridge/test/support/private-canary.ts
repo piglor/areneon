@@ -19,9 +19,10 @@ import { importPaste } from "../../src/teams.ts";
 import type { Engine, PokemonSet } from "../../src/engine.ts";
 import { canonicalTeamHash } from "../../src/team-records.ts";
 import { classOfSets, teamHash } from "../../src/team-class.ts";
+import { ACTIVE_FORMAT } from "../../src/active-regulation.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const DEV_TEAMS = join(ROOT, "fixtures", "teams", "gen9championsvgc2026regmc", "datasets", "fixtures-v1", "teams-dev.jsonl");
+const DEV_TEAMS = join(ROOT, "fixtures", "teams", ACTIVE_FORMAT, "datasets", "fixtures-v1", "teams-dev.jsonl");
 
 export type NeedleKind = "marker" | "species" | "item" | "ability" | "move" | "set_line" | "team_hash" | "paste" | "file_name";
 export interface Needle {

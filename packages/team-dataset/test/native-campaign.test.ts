@@ -9,7 +9,7 @@ import { NATIVE_BATTLE_FORMAT, recordedBattleBackend } from "@areneon/native-eng
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { loadEngine } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine } from "@areneon/showdown-bridge";
 import { poolHash } from "../src/differential-battle.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, ledgerTier, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
@@ -18,7 +18,7 @@ const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`,
 const classes = readInteractionClasses(JSON.parse(readFileSync(root("config/differential/battle-interaction-classes.v1.json"), "utf8")));
 const trace = (name: string, id: string): BattleTrace => ({ ...readBattleTrace(JSON.parse(readFileSync(root(`fixtures/contracts/v1/battle-trace/valid/${name}.json`), "utf8"))), battle_id: id });
 const COMMIT = "c".repeat(40);
-const SOURCE: CampaignSource = { fork_commit: COMMIT, pool_hash: "9".repeat(64), format_id: "gen9championsvgc2026regmc", max_turns: 100 };
+const SOURCE: CampaignSource = { fork_commit: COMMIT, pool_hash: "9".repeat(64), format_id: ACTIVE_FORMAT, max_turns: 100 };
 const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 
 const echo = (t: BattleTrace): BattleStepOutput[] =>

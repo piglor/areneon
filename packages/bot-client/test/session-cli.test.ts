@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LaunchOptions, LocalServer, RuntimeCopyOptions } from "@areneon/local-server";
-import { loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult } from "../src/index.ts";
@@ -295,7 +295,7 @@ describe("runCli (the A2 sparring entry point)", () => {
 
   it("refuses the open-sheet Bo3 format as usage (no confirmready path)", async () => {
     const f = fake();
-    expect(await runCli(["--challenger", "h", "--team", TEAM, "--format", "gen9championsvgc2026regmcbo3"], f.deps)).toBe(2);
+    expect(await runCli(["--challenger", "h", "--team", TEAM, "--format", ACTIVE_OPEN_FORMAT], f.deps)).toBe(2);
     expect(f.err[0]).toContain("is an open-sheet format");
     expect(f.calls).toEqual([]);
   });

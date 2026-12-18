@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { engineDataHash, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataHash, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { GOLDEN_DIR, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
@@ -26,7 +26,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("play-generation --session with a sheet source", () => {
   it("builds the setups again for generation 2, and leaves the shared team pool as it was after three generations", async () => {
-    const hash = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, "gen9championsvgc2026regmc").manifest }).features_hash;
+    const hash = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest }).features_hash;
     const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };
     raw.seeds.run_key = "session-setup";
     raw.generation.games = 2;

@@ -6,6 +6,7 @@ import { admissionHash, admissionLines, readBackendAdmission, routingFormLines, 
 import { beforeAll, describe, expect, it } from "vitest";
 import { LedgerAssetUsageError, runLedgerAsset } from "../src/native-campaign-ledger-asset-cli.ts";
 import { ledgerAsset } from "../src/native-campaign-ledger-asset.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
 const SAMPLE = new URL("../../../fixtures/contracts/v1/backend-admission/valid/battle-step-provisional.json", import.meta.url);
@@ -26,7 +27,7 @@ describe("pack", () => {
     const out = await run("pack", "--ledger", ledgerFile, "--form", formFile, "--asset-dir", join(dir, "asset"));
     expect(out.admission_hash).toBe(admissionHash(ledger()));
     expect(readFileSync(formFile, "utf8")).toBe(routingFormLines(routingForm(ledger())));
-    const expectedAsset = ledgerAsset(ledger(), "gen9championsvgc2026regmc");
+    const expectedAsset = ledgerAsset(ledger(), ACTIVE_FORMAT);
     expect(readFileSync(out.asset as string).equals(expectedAsset.bytes)).toBe(true);
     expect(out.release_command).toEqual(expect.arrayContaining(["gh", "release", "create", expectedAsset.location.tag, "--repo", "piglor/areneon"]));
     expect(out.form_bytes).toBeLessThan(readFileSync(ledgerFile).length);
@@ -43,7 +44,7 @@ describe("check and fetch", () => {
   });
   it("fetches from a local asset or a download, and writes the ledger only if its hash is the form's", async () => {
     await run("pack", "--ledger", ledgerFile, "--form", formFile, "--asset-dir", join(dir, "asset"));
-    const asset = ledgerAsset(ledger(), "gen9championsvgc2026regmc");
+    const asset = ledgerAsset(ledger(), ACTIVE_FORMAT);
     const out = join(dir, "back.jsonl");
     await run("fetch", "--form", formFile, "--out", out, "--asset", join(dir, "asset", asset.location.name));
     expect(readFileSync(out, "utf8")).toBe(readFileSync(ledgerFile, "utf8"));
@@ -65,7 +66,7 @@ describe("usage", () => {
     await expect(run("pack", "--ledger", ledgerFile)).rejects.toThrow("--form is required");
     await expect(run("check", "--form", formFile)).rejects.toThrow("--ledger is required");
     await expect(run("pack", "--unknown")).rejects.toThrow(LedgerAssetUsageError);
-    await expect(run("fetch", "--form", formFile, "--asset", join(dir, "asset", ledgerAsset(ledger(), "gen9championsvgc2026regmc").location.name))).rejects.toThrow("--out is required");
+    await expect(run("fetch", "--form", formFile, "--asset", join(dir, "asset", ledgerAsset(ledger(), ACTIVE_FORMAT).location.name))).rejects.toThrow("--out is required");
     const untouched = join(dir, "untouched.jsonl");
     await expect(run("pack", "--ledger", ledgerFile, "--form", untouched)).rejects.toThrow("--asset-dir is required");
     expect(() => readFileSync(untouched)).toThrow();

@@ -12,6 +12,7 @@ import {
 } from "../src/open-sheet-corpus.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import { loadRandomCorpus, playRandomBattle, RANDOM_MANIFEST, randomBattleFile } from "../src/random-corpus.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // The open-regime channel corpus (scripts/capture-open-regime-corpus.ts):
 // seeded A1 battles of the engine's open-sheet format, one game, no series.
@@ -115,7 +116,7 @@ describe("the open-regime channel corpus (ADR-027 slice 1)", () => {
 
   it("binds the open-sheet format's own replay identity, unlike the closed corpus", () => {
     const open = resolveFormat(engine, OPEN_SHEET_FORMAT);
-    const closed = resolveFormat(engine, "gen9championsvgc2026regmc");
+    const closed = resolveFormat(engine, ACTIVE_FORMAT);
     expect(open.manifest.format_rules_hash).toBe(formatRulesHash(open.rules));
     expect(open.manifest.format_rules_hash).not.toBe(closed.manifest.format_rules_hash);
     const closedText = loadRandomCorpus().map((b) => b.channels.p1.lines.join("\n")).join("\n");

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ACTIVE_FORMAT,
   actorRule,
   jcs,
   type Json,
@@ -54,7 +55,7 @@ function standIn(source: { feature_set: string; feature_set_hash: string } | nul
 
 describe("a generation of a sheet pair", () => {
   it("sends a block per request, writes the very blocks into the stream and counts them in every game row", async () => {
-    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, "gen9championsvgc2026regmc").manifest });
+    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest });
     const config = configWith(found.features_hash);
     const setup = sheetSetup(engine, config, factory);
     expect(setup).toBeDefined();
@@ -84,7 +85,7 @@ describe("a generation of a sheet pair", () => {
   }, 300_000);
 
   it("under the uninformative mode (#1309) a seat sends one block a game and a rerun is byte-identical", async () => {
-    const manifest = resolveFormat(engine, "gen9championsvgc2026regmc").manifest;
+    const manifest = resolveFormat(engine, ACTIVE_FORMAT).manifest;
     const blind = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest, evidence: "none" });
     const informative = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest });
     expect(blind.features_hash).not.toBe(informative.features_hash);
@@ -114,7 +115,7 @@ describe("the play-time sheet sidecar", () => {
   const dir = mkdtempSync(join(tmpdir(), "areneon-sheet-sidecar-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   it("is written during play, equals the recomputation byte for byte and is what the stream writer reads", async () => {
-    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, "gen9championsvgc2026regmc").manifest });
+    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest });
     const config = configWith(found.features_hash);
     const setup = sheetSetup(engine, config, factory);
     if (setup === undefined) throw new Error("no sheet setup");
@@ -165,7 +166,7 @@ describe("the play-time sheet sidecar", () => {
   }, 900_000);
 
   it("a failing sidecar write is skipped and logged without content, and the generation still completes", async () => {
-    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, "gen9championsvgc2026regmc").manifest });
+    const found = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest });
     const config = configWith(found.features_hash);
     const setup = sheetSetup(engine, config, factory);
     if (setup === undefined) throw new Error("no sheet setup");
