@@ -440,3 +440,175 @@ def test_the_equivalence_cli_writes_one_json_file(tmp_path: Path) -> None:
     assert json.loads(out.read_text())["variants"][1]["micro_batch"] == 128
     with pytest.raises(lp.BenchmarkError, match="two variants"):
         lp.main(["--out", str(out), "--device", "cpu", "--model", "tiny", "--equivalence", "64"])
+
+
+# -- precision, the teacher cache and the matrix -------------------------------------------------
+
+
+def test_a_precision_is_known_and_a_context_leaves_the_flags_as_they_were() -> None:
+    assert lp.PRECISIONS == ("fp32", "tf32", "bf16")
+    before = (torch.backends.cuda.matmul.allow_tf32, torch.get_float32_matmul_precision())
+    with lp.precision_context("tf32", CPU):
+        assert torch.backends.cuda.matmul.allow_tf32 is True
+        assert torch.get_float32_matmul_precision() == "high"
+    assert (torch.backends.cuda.matmul.allow_tf32, torch.get_float32_matmul_precision()) == before
+    with lp.precision_context("fp32", CPU):
+        assert torch.backends.cuda.matmul.allow_tf32 is False
+    with lp.precision_context("bf16", CPU):
+        assert torch.is_autocast_enabled("cpu")
+    with pytest.raises(lp.BenchmarkError, match="precision"):
+        lp.precision_context("fp8", CPU).__enter__()
+
+
+def test_the_flags_come_back_after_an_error_inside_the_context() -> None:
+    before = torch.backends.cuda.matmul.allow_tf32
+    with pytest.raises(RuntimeError), lp.precision_context("tf32", CPU):
+        raise RuntimeError("boom")
+    assert torch.backends.cuda.matmul.allow_tf32 == before
+
+
+def test_tf32_needs_an_ampere_gpu_and_bf16_the_device_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert lp.precision_supported("fp32", CPU)
+    assert not lp.precision_supported("tf32", CPU)
+    assert lp.precision_supported("bf16", CPU)
+    cuda = torch.device("cuda")
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _d: (8, 0))
+    assert lp.precision_supported("tf32", cuda)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _d: (7, 5))
+    assert not lp.precision_supported("tf32", cuda)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda **_k: False)
+    assert not lp.precision_supported("bf16", cuda)
+
+
+def test_a_precision_the_device_cannot_run_is_a_status_not_a_crash(inputs: lp.Inputs) -> None:
+    entry = run(inputs, precision="tf32")
+    assert entry["status"] == "unsupported"
+    assert entry["precision"] == "tf32"
+
+
+def test_a_bf16_configuration_is_timed_and_says_its_precision(inputs: lp.Inputs) -> None:
+    entry = run(inputs, precision="bf16")
+    assert entry["status"] == "ok"
+    assert entry["precision"] == "bf16"
+    assert entry["samples_per_second"] > 0
+    assert set(entry["phase_seconds"]) == {*lp.PHASES, "other"}
+
+
+def test_a_tf32_configuration_runs_where_the_device_supports_it(
+    inputs: lp.Inputs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lp, "precision_supported", lambda *_a: True)
+    entry = run(inputs, precision="tf32")
+    assert entry["status"] == "ok"
+    assert entry["precision"] == "tf32"
+
+
+def test_the_cache_off_teacher_shares_the_stream_but_reads_no_cache(inputs: lp.Inputs) -> None:
+    plain = lp.uncached_teacher(inputs.teacher)
+    assert len(plain) == len(inputs.teacher)
+    assert plain._cache_key is None
+    assert plain.fetch([0, 1]) == inputs.teacher.fetch([0, 1])
+    assert plain._cache is None
+    assert inputs.teacher._cache is not None  # the original still has (and built) its cache
+
+
+def test_a_configuration_says_whether_the_teacher_cache_was_on(inputs: lp.Inputs) -> None:
+    cached = run(inputs, teacher_cache=True)
+    plain = run(inputs, teacher_cache=False)
+    assert (cached["teacher_cache"], cached["teacher_cache_active"]) == (True, True)
+    assert (plain["teacher_cache"], plain["teacher_cache_active"]) == (False, False)
+    assert plain["first_iteration_losses"] == cached["first_iteration_losses"]
+
+
+def test_a_variant_may_name_a_precision() -> None:
+    assert lp.parse_variant("64@bf16") == lp.Variant(64, None, "bf16")
+    assert lp.parse_variant("64:1024@tf32") == lp.Variant(64, 1024, "tf32")
+    for bad in ("64@fp8", "64@", "64@bf16@fp32"):
+        with pytest.raises(lp.BenchmarkError, match="variant"):
+            lp.parse_variant(bad)
+
+
+def test_bf16_against_fp32_is_measured_and_not_assumed(inputs: lp.Inputs) -> None:
+    found = equivalent(inputs, "64", "64@bf16")
+    assert found["variants"][1]["precision"] == "bf16"
+    assert found["parameters"]["relative_max"] > 0.0  # bf16 is not bit-equal
+    assert found["policy_between_variants"]["kl_mean"] >= 0.0
+
+
+MATRIX_ARGS: dict[str, Any] = {
+    "commit": "c" * 40, "device_name": "cpu", "model": "tiny", "decisions": 1,
+    "teacher_examples": 300, "epochs": 1, "iterations": 1, "warmup": 0, "profile_runs": 0,
+    "placement": "host", "probe": 20,
+}  # fmt: skip
+
+
+def small_cases() -> list[Any]:
+    return [lp.matrix.Case(64, 1, False, "fp32"), lp.matrix.Case(128, 2, True, "bf16")]
+
+
+def test_the_matrix_runs_every_case_and_every_equivalence_on_one_set_of_inputs(
+    tmp_path: Path,
+) -> None:
+    seen: list[dict[str, Any]] = []
+    record = lp.run_matrix(
+        cases=small_cases(), equivalences=[("64", "128")], work_dir=tmp_path,
+        progress=seen.append, **MATRIX_ARGS,
+    )  # fmt: skip
+    json.dumps(record)
+    assert [r["case"] for r in record["results"]] == [c.name for c in small_cases()]
+    assert [r["status"] for r in record["results"]] == ["ok", "ok"]
+    assert [r["load_processes"] for r in record["results"]] == [1, 2]
+    assert record["results"][1]["precision"] == "bf16"
+    assert len(seen) == 2
+    assert record["teacher_cache_build_seconds"] >= 0.0
+    assert record["equivalence"][0]["pair"] == "64,128"
+    assert record["equivalence"][0]["status"] == "ok"
+    assert record["environment"]["commit"] == "c" * 40
+    assert "synthetic" in record["data"]
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_are_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticks = iter(range(0, 100_000, 100))
+    record = lp.run_matrix(
+        cases=small_cases(), equivalences=[("64", "64@tf32")], work_dir=tmp_path,
+        budget_seconds=150.0, clock=lambda: float(next(ticks)), **MATRIX_ARGS,
+    )  # fmt: skip
+    assert [r["status"] for r in record["results"]] == ["ok", "skipped_time_budget"]
+    assert record["equivalence"] == [{"pair": "64,64@tf32", "status": "unsupported"}]
+
+    def boom(**_k: object) -> None:
+        raise torch.cuda.OutOfMemoryError("full")
+
+    monkeypatch.setattr(lp, "equivalence", boom)
+    full = lp.run_matrix(
+        cases=[], equivalences=[("64", "256")], work_dir=tmp_path, **MATRIX_ARGS
+    )  # fmt: skip
+    assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
+
+
+def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:
+    with pytest.raises(lp.BenchmarkError, match="private-data"):
+        lp.run_matrix(
+            cases=[], equivalences=[], work_dir=tmp_path / "private-data", **MATRIX_ARGS
+        )  # fmt: skip
+
+
+def test_the_matrix_command_writes_one_summary_json(tmp_path: Path) -> None:
+    out = tmp_path / "m.json"
+    code = lp.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
+         "--teacher-examples", "300", "--epochs", "1", "--iterations", "1", "--warmup", "0",
+         "--profile-runs", "0", "--probe", "20", "--matrix", "quick", "--matrix-loaders", "1",
+         "--matrix-placement", "host"]
+    )  # fmt: skip
+    assert code == 0
+    summary = json.loads(out.read_text())
+    assert summary["summary_format"] == 1
+    assert summary["cases"][0]["case"] == "mb64-lp1-nocache-fp32"
+    assert summary["raw"]["results"][0]["case"] == "mb64-lp1-nocache-fp32"
+    assert all(e["pair"] for e in summary["equivalence"])
