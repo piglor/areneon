@@ -358,7 +358,7 @@ def test_the_sweep_runs_every_configuration_and_the_budget_skips(tmp_path: Path)
     assert "skipped_time_budget" in {f[2] for f in found}
     assert len(seen) == 4
     assert record["environment"]["commit"] == "c" * 40
-    assert record["settings"]["micro_batch"] == 64
+    assert record["settings"]["micro_batch"] == lp.MICRO_BATCH
     assert record["settings"]["shared_trunk"] is True
     assert "synthetic" in record["data"]
     assert record["teacher_battle_examples"] >= 300
@@ -769,3 +769,10 @@ def test_the_cli_takes_the_overlap_flags(tmp_path: Path) -> None:
     record = json.loads(out.read_text())
     assert record["settings"]["prefetch"] is True
     assert record["results"][0]["fused_adam"] is True
+
+
+def test_the_production_micro_batch_is_the_minibatch_and_the_docs_say_so() -> None:
+    assert lp.MICRO_BATCH == lp.PRODUCTION_PPO["minibatch_size"] == 256
+    text = (lp.ROOT / "docs" / "training-run.md").read_text()
+    assert "`--learner-micro-batch 256`" in text
+    assert "stays in float32 with TF32 off" in text
