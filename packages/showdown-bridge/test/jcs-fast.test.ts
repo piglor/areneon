@@ -32,6 +32,16 @@ describe("jcsFast prints the bytes of jcs", () => {
     expect(outcome(() => jcsFast(Object.create(null) as Json))).toBe("{}");
   });
 
+  it("on the fast path for non-ASCII, floats, -0 and integers beyond 2^53, and on jcs for lone surrogates, NaN and odd objects", () => {
+    const fast: unknown[] = ["caf\u00e9", "\u2028\u2029", "\ud83d\ude00", { ["\u00e9"]: 1, e: 2 }, 2 ** 53, 1e21, 1.5, -0.1, 1e-7, -0, [1.5, "\u00e9"], { a: [{ b: "\u00e9" }, 0.25] }];
+    for (const value of fast) {
+      expect(jcsFastCovers(value as Json)).toBe(true);
+      same(value);
+    }
+    const slow: unknown[] = ["\ud800", "\udc00", { ["\ud800"]: 1 }, [["\udc00"]], Number.NaN, [[Number.POSITIVE_INFINITY]], { a: undefined }, [[undefined]], new Date(0), { f: () => 1 }];
+    for (const value of slow) expect(jcsFastCovers(value as Json)).toBe(false);
+  });
+
   it("for seeded random documents of every kind", () => {
     let state = 0x1f2e3d4c;
     const next = (): number => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32);
@@ -54,6 +64,37 @@ describe("jcsFast prints the bytes of jcs", () => {
       return out;
     };
     for (let i = 0; i < 3000; i++) same(make(4));
+  });
+});
+
+describe("jcsFast on seeded random well-formed documents", () => {
+  it("takes the fast path for all of them and prints the bytes of jcs", () => {
+    let state = 0x9e3779b9;
+    const next = (): number => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+    const text = ["", "a", "Z", "ab", "|rule|Species Clause: Limit one of each Pok\u00e9mon", "\u2028", "\u00e9\u0301", "\ud83d\ude00", 'q"\\', "\b\f\n\r\t", "\u0000\u001f\u007f", "\uffff", "\u3042", "10"];
+    const scalar = (): Json => {
+      const r = next();
+      if (r < 0.2) return Math.floor(next() * 2000) - 1000;
+      if (r < 0.3) return (next() < 0.5 ? 1 : -1) * Math.floor(next() * 2 ** 60);
+      if (r < 0.4) return (next() - 0.5) * 10 ** Math.floor(next() * 40 - 20);
+      if (r < 0.45) return -0;
+      if (r < 0.5) return null;
+      if (r < 0.55) return next() < 0.5;
+      return text[Math.floor(next() * text.length)] as string;
+    };
+    const make = (depth: number): Json => {
+      const r = next();
+      if (depth === 0 || r < 0.3) return scalar();
+      if (r < 0.55) return Array.from({ length: Math.floor(next() * 6) }, () => make(depth - 1));
+      const out: { [key: string]: Json } = {};
+      for (let i = Math.floor(next() * 6); i > 0; i--) out[text[Math.floor(next() * text.length)] as string] = make(depth - 1);
+      return out;
+    };
+    for (let i = 0; i < 4000; i++) {
+      const value = make(4);
+      expect(jcsFastCovers(value)).toBe(true);
+      expect(jcsFast(value)).toBe(jcs(value));
+    }
   });
 });
 
