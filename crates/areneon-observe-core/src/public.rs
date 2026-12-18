@@ -57,14 +57,15 @@ pub const VOLATILES: usize = 16;
 pub const MOVES_REVEALED: usize = 16;
 /// Moves a request lists for a Pokemon (measured 4).
 pub const MOVES_OWN: usize = 8;
-/// PP entries per Pokemon, one per distinct move id its requests ever listed (measured 17). The reference never
-/// forgets a key, and a request lists the Pokemon's four moves, so every Transform (Imposter at a switch-in, or the
-/// move) adds up to four new ids to a Ditto's entries: a Ditto that copied four different foes holds 17 with its own
-/// Transform. 32 holds seven copies of four moves with its own; past it the reader refuses with `Overflow(Pp)`, an
-/// observation fallback for the game. No smaller bound is a rule of the game (the engine's move table is the only one,
-/// 510 ids, about 28 KB per roster entry), so this is a margin over what the sweeps measure, as the other rows are, and
-/// it is kept small because the state lives on the stack of every reader (about 1 KB more per roster entry than 16).
-pub const PP: usize = 32;
+/// PP entries per Pokemon, one per distinct move id its requests ever listed (measured 32 and more). The reference
+/// never forgets a key, and a request lists the Pokemon's four moves, so every Transform (Imposter at a switch-in, or
+/// the move) adds up to four new ids to a Ditto's entries: a Ditto that copied four different foes holds 17 with its own
+/// Transform, and one that copies many foes over a long game holds more. 64 holds fifteen copies of four moves with its
+/// own; past it the reader refuses with `Overflow(Pp)`, an observation fallback for the game. No smaller bound is a rule
+/// of the game (the engine's move table is the only one, 510 ids, about 28 KB per roster entry), so this is a margin
+/// over what the sweeps measure, as the other rows are, and it is kept small because the state lives on the stack of
+/// every reader (about 2 KB more per roster entry than 32).
+pub const PP: usize = 64;
 /// Stat entries per Pokemon (measured 5).
 pub const STATS: usize = 8;
 /// Display labels: one per distinct id whose printed name is not the id (a move, ability, item or condition named
@@ -2758,6 +2759,9 @@ impl PublicReader<'_> {
     clippy::indexing_slicing
 )]
 mod tests {
+    /// The PP entries one Pokemon holds: 64 distinct move ids, the 65th refused.
+    const PP_CAPACITY: usize = 64;
+
     extern crate std;
     use super::*;
     use std::format;
@@ -2777,7 +2781,7 @@ mod tests {
         );
         assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
         assert!(size_of::<SideState>() <= 128 * 1024, "{sizes}");
-        assert!(size_of::<PublicReader<'static>>() <= 384 * 1024, "{sizes}");
+        assert!(size_of::<PublicReader<'static>>() <= 512 * 1024, "{sizes}");
     }
 
     const DATA: PublicData<'static> = PublicData {
@@ -3019,7 +3023,7 @@ mod tests {
     #[test]
     fn the_pp_of_every_move_a_copying_pokemon_listed_across_requests_is_kept() {
         // A Ditto that copied four different foes holds 17 entries with its own Transform (the sweep seed 1d9ed1a5).
-        let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
+        let ids: Vec<String> = (0..=PP_CAPACITY).map(|i| format!("move{i}")).collect();
         let mut reader = PublicReader::new(0, &DATA).unwrap();
         let own = [entry("p1: A", &[], &[])];
         let mut last = None;
@@ -3052,12 +3056,12 @@ mod tests {
             kept += 4;
         }
         // Moves 0..PP fit; the one past them is the only refusal.
-        assert_eq!((kept, last), (PP, Some(Field::Pp)));
+        assert_eq!((kept, last), (PP_CAPACITY, Some(Field::Pp)));
     }
 
     #[test]
     fn more_pp_entries_than_capacity_are_refused() {
-        let ids: Vec<String> = (0..=PP).map(|i| format!("move{i}")).collect();
+        let ids: Vec<String> = (0..=PP_CAPACITY).map(|i| format!("move{i}")).collect();
         let moves: Vec<ActiveMove<'_>> = ids
             .iter()
             .map(|id| ActiveMove {
@@ -3067,7 +3071,7 @@ mod tests {
             })
             .collect();
         let fits = [RequestActive {
-            moves: &moves[..PP],
+            moves: &moves[..PP_CAPACITY],
             can_mega: false,
         }];
         let over = [RequestActive {
