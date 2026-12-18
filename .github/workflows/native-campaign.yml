@@ -404,7 +404,7 @@ jobs:
   # Probe and kernel: the ledger from the shards, here (no pair, so nothing needs the owner's machine). A difference stops the run.
   ledger:
     needs: [plan, native, shard]
-    if: ${{ !cancelled() && needs.shard.result == 'success' && inputs.campaign != 'battle' }}
+    if: ${{ !cancelled() && needs.shard.result == 'success' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -445,12 +445,12 @@ jobs:
         run: make showdown
       - name: the Showdown build is for the pinned commit
         run: test -f vendor/pokemon-showdown/dist/sim/index.js
-      - if: ${{ inputs.campaign == 'probe' }}
+      - if: ${{ inputs.campaign != 'kernel' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: campaign-native-module
           path: ${{ runner.temp }}/native
-      - if: ${{ inputs.campaign == 'probe' }}
+      - if: ${{ inputs.campaign != 'kernel' }}
         name: the native module, installed at .tmp/ninjask and held to the pinned fork commit
         run: |
           set -euo pipefail
@@ -458,7 +458,7 @@ jobs:
           chmod +x .tmp/ninjask/target/release/ninjask-probe
           test "$(node -p "require('./.tmp/ninjask/build.json').fork_commit")" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
           test "$(node -p "require('./.tmp/ninjask/build.json').fork_clean")" = "true"
-      - if: ${{ inputs.campaign == 'probe' }}
+      - if: ${{ inputs.campaign != 'kernel' }}
         name: the dataset train-v1, from the release, checked before it is read
         id: data
         env:
@@ -490,6 +490,7 @@ jobs:
           S: ${{ inputs.shards }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           COMMIT: ${{ needs.plan.outputs.commit }}
+          COUNT: ${{ inputs.count }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
         shell: bash
         run: |
@@ -502,7 +503,13 @@ jobs:
           done
           list="${list#,}"
           mkdir -p out
-          if [[ "$CAMPAIGN" == probe ]]; then
+          if [[ "$CAMPAIGN" == battle ]]; then
+            # A scripted-only corpus (no pair): the ledger's tier is provisional, whatever the count, so production routing refuses it.
+            fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+            node --max-old-space-size=9000 packages/team-dataset/scripts/native-campaign.ts ledger --fork-commit "$fork" --shards "$list" --battles "$COUNT" \
+              --pool "dataset:$DATASET_DIR" --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
+              --regression --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+          elif [[ "$CAMPAIGN" == probe ]]; then
             export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
             export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
             fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
@@ -527,7 +534,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          jq -e '(.fresh.differences == 0) and (.fresh.count_mismatches == 0) and (.revoked == 0)' out/report.json > /dev/null || {
+          jq -e '(.fresh.differences == 0) and ((.fresh.count_mismatches // 0) == 0) and ((.revoked // 0) == 0)' out/report.json > /dev/null || {
             jq -c '{differences: .fresh.differences, count_mismatches: .fresh.count_mismatches, revoked: .revoked}' out/report.json >&2
             echo "the fresh corpus differs, or an entity is revoked (report.json in the ledger artifact)" >&2
             exit 1
