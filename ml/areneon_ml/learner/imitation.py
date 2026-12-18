@@ -26,7 +26,7 @@ import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.training import TrainingStreamError, check_stream_digest, check_stream_file
 
-from areneon_ml.learner import teacher_marker
+from areneon_ml.learner import teacher_cache, teacher_marker
 from areneon_ml.learner.data import Collected, LearnerDataError, Step, _Collector
 from areneon_ml.learner.parallel import _Piece, pack_piece, unpack_piece
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncodingError
@@ -96,8 +96,19 @@ class TeacherSet:
     file, in stream order. Nothing encoded is kept: ``fetch`` reads and encodes only the examples
     asked for, so memory is bounded by the draw (K), not by the set's size (A11.3, #1367)."""
 
-    def __init__(self, stream: Path, offsets: Sequence[int], encoder: Encoder) -> None:
+    def __init__(
+        self,
+        stream: Path,
+        offsets: Sequence[int],
+        encoder: Encoder,
+        cache_key: Mapping[str, Any] | None = None,
+    ) -> None:
         self._stream = stream
+        #: The key of the encoded-example cache beside the stream (``teacher_cache``); ``None``
+        #: encodes every fetch from the stream, as before the cache.
+        self._cache_key = None if cache_key is None else dict(cache_key)
+        self._cache: teacher_cache.EncodedCache | None = None
+        self._cache_tried = False
         self._offsets = tuple(offsets)
         self._encoder = encoder
         #: Worker processes a ``fetch`` may use (operational: the steps are the same bytes for
@@ -128,6 +139,7 @@ class TeacherSet:
         """
         if not indices or "fork" not in multiprocessing.get_all_start_methods():
             return None
+        self._open_cache()  # the workers inherit a verified cache, and never build one
         workers = max(1, min(self.processes, -(-len(indices) // MIN_FETCH_PER_WORKER)))
         bounds = [round(k * len(indices) / workers) for k in range(workers + 1)]
         pieces = [list(indices[bounds[k] : bounds[k + 1]]) for k in range(workers)]
@@ -152,14 +164,42 @@ class TeacherSet:
         self._ready = {}
 
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]:
-        """The steps of ``indices``, in that order: prefetched ones from memory, the rest read."""
+        """The steps of ``indices``, in that order: prefetched ones from memory, the rest read.
+
+        The first fetch of a run (of a stream, an encoder and a code) with no cache beside the
+        stream encodes every Battle example once and writes it; every later one, in this process
+        or another, reads only the drawn examples from it."""
+        self._ensure_cache()
         if self._ready:
             missing = list(dict.fromkeys(i for i in indices if i not in self._ready))
             found = dict(zip(missing, self._read_all(missing), strict=True)) if missing else {}
             return tuple(self._ready[i] if i in self._ready else found[i] for i in indices)
         return self._read_all(indices)
 
+    def _open_cache(self) -> None:
+        """Use the verified cache beside the stream if there is one (looked for once)."""
+        if self._cache_tried or self._cache_key is None:
+            return
+        self._cache_tried = True
+        self._cache = teacher_cache.open_cache(
+            self._stream.parent, self._cache_key, len(self._offsets)
+        )
+
+    def _ensure_cache(self) -> None:
+        """The cache, built from the whole stream where it is missing or not trusted."""
+        self._open_cache()
+        if self._cache is not None or self._cache_key is None:
+            return
+        step = MIN_FETCH_PER_WORKER * max(1, self.processes) * 8
+        batches = (
+            self._read_all(range(start, min(start + step, len(self._offsets))))
+            for start in range(0, len(self._offsets), step)
+        )
+        self._cache = teacher_cache.write_cache(self._stream.parent, self._cache_key, batches)
+
     def _read_all(self, indices: Sequence[int]) -> tuple[Step, ...]:
+        if self._cache is not None:
+            return self._read(indices)
         workers = min(self.processes, len(indices) // MIN_FETCH_PER_WORKER)
         if workers < MIN_FETCH_WORKERS or "fork" not in multiprocessing.get_all_start_methods():
             return self._read(indices)
@@ -179,6 +219,8 @@ class TeacherSet:
         return tuple(step for blob in blobs for step in _steps_of(unpack_piece(blob)))
 
     def _read(self, indices: Sequence[int]) -> tuple[Step, ...]:
+        if self._cache is not None:
+            return self._cache.read(indices)
         out = []
         with self._stream.open("rb") as handle:
             for i in indices:
@@ -378,11 +420,11 @@ def open_teacher(
     if key is not None:
         offsets = teacher_marker.read_marker(stream.parent, key)
         if offsets is not None and _digest_holds(stream, manifest):
-            return TeacherSet(stream, offsets, encoders["battle"])
+            return TeacherSet(stream, offsets, encoders["battle"], key)
     offsets = _full_pass(stream, manifest, encoders)
     if key is not None and _size(stream) == key["stream_bytes"]:
         teacher_marker.write_marker(stream.parent, key, offsets)
-    return TeacherSet(stream, offsets, encoders["battle"])
+    return TeacherSet(stream, offsets, encoders["battle"], key)
 
 
 class DrawStream:

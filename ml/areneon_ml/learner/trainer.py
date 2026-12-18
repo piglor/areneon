@@ -286,6 +286,11 @@ def value_warmup_active(config: RunConfig, generation: int) -> bool:
     return warmup is not None and generation < warmup
 
 
+def _at_least_one(value: int | None, message: str) -> None:
+    if value is not None and value < 1:
+        raise LearnerError(message)
+
+
 class Learner:
     """Both networks, their optimisers and the generator of one run."""
 
@@ -297,11 +302,11 @@ class Learner:
         anchors: Mapping[str, PolicyNetwork] | None = None,
         micro_batch: int | None = None,
         resident_bytes: int | None = None,
+        score_batch: int | None = None,
     ) -> None:
-        if micro_batch is not None and micro_batch < 1:
-            raise LearnerError("the learner micro-batch must be at least 1")
-        if resident_bytes is not None and resident_bytes < 1:
-            raise LearnerError("the learner resident budget must be at least 1 byte")
+        _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
+        _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
+        _at_least_one(score_batch, "the learner scoring batch must be at least 1")
         #: Operational (``--learner-resident-mb``, not a config field): a role's decisions are
         #: padded once and held on the learner's device when they fit this many bytes, and each
         #: minibatch is gathered there and cut to the width ``collate`` would pad it to, so the
@@ -314,6 +319,12 @@ class Learner:
         #: scaled by its share (gradient accumulation), so the activations of one optimiser step
         #: never exceed one chunk's. ``None`` is the single pass of every earlier release.
         self.micro_batch = micro_batch
+        #: Operational (not a config field): decisions per forward pass of the no-gradient scoring
+        #: passes (frozen, anchor, uniform, teacher), independent of the micro-batch. ``None``
+        #: keeps ``_pass_size`` (the minibatch or micro-batch). Each row's output does not depend
+        #: on its neighbours on a CPU; a GPU kernel may differ at rounding level for another
+        #: batch size, so a run that must stay bit-identical to an earlier one leaves it unset.
+        self.score_batch = score_batch
         if set(networks) != set(ROLES):
             raise LearnerError(f"one network per role is needed: {sorted(ROLES)}")
         if (anchors is None) != (config.ppo.anchor is None):
@@ -559,7 +570,9 @@ class Learner:
 
     def _pass_size(self) -> int:
         """Decisions per forward pass of the no-gradient passes: the minibatch, or the
-        micro-batch when that is smaller."""
+        micro-batch when that is smaller, or ``score_batch`` when it is set."""
+        if self.score_batch is not None:
+            return self.score_batch
         size = self.config.ppo.minibatch_size
         return size if self.micro_batch is None else min(size, self.micro_batch)
 

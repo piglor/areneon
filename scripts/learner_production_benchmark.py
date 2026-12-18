@@ -20,6 +20,12 @@ Swept per configuration: the data placement (``host``: every minibatch is padded
 step; ``resident``: the learner's own device-resident store, ``--learner-resident-mb``) and the
 teacher fetch's worker processes (``--load-processes``). Precision is fp32 only.
 
+The teacher's encoded examples are cached beside the stream (``teacher_cache``): the first
+``fetch`` of a stream encodes all of them and writes the cache, every later one reads only the
+drawn examples. The first (warm-up) iteration of the first configuration pays that one-time build,
+so keep ``--warmup`` at 1 or more for timed figures. ``--score-batch`` sets the decisions per
+no-gradient scoring pass independently of the micro-batch.
+
 Each configuration reports the median seconds per generation-sized set, decisions per second, GPU
 utilisation, peak memory and, from separate profiled runs, a phase split taken with device
 synchronised timers (the synchronising slows the step, so the split is a share of that run's own
@@ -251,12 +257,13 @@ def production_config(  # noqa: PLR0913, PLR0917
     return read_run_config(raw)
 
 
-def build_learner(
+def build_learner(  # noqa: PLR0913, PLR0917
     config: RunConfig,
     game: GameData,
     device: torch.device,
     micro_batch: int | None,
     resident_bytes: int | None,
+    score_batch: int | None = None,
 ) -> Learner:
     """A seeded learner as the loop builds one: both networks, the frozen anchor of the warm-started
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
@@ -265,7 +272,7 @@ def build_learner(
     anchors: dict[str, PolicyNetwork] = {
         role: init_network(role, game, config.model, seeds[role]) for role in sorted(WARM_START)
     }
-    learner = Learner(config, networks, device, anchors, micro_batch, resident_bytes)
+    learner = Learner(config, networks, device, anchors, micro_batch, resident_bytes, score_batch)
     learner.generation = PRODUCTION_GENERATION
     return learner
 
@@ -429,6 +436,7 @@ def measure(  # noqa: PLR0913
     warmup: int,
     profile_runs: int,
     clock: Callable[[], float] = time.perf_counter,
+    score_batch: int | None = None,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
     on the device is a result."""
@@ -442,6 +450,7 @@ def measure(  # noqa: PLR0913
         "model": model,
         "minibatch_size": minibatch,
         "micro_batch": micro_batch,
+        "score_batch": score_batch,
         "epochs": epochs,
         "placement": placement_name,
         "load_processes": load_processes,
@@ -457,6 +466,7 @@ def measure(  # noqa: PLR0913
             device,
             micro_batch,
             resident_mb << 20 if placement_name == "resident" else None,
+            score_batch,
         )
         inputs.teacher.processes = load_processes
 
@@ -525,6 +535,7 @@ def run_sweep(  # noqa: PLR0913
     work_dir: Path | None = None,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
+    score_batch: int | None = None,
 ) -> dict[str, Any]:
     """The sweep over data placement and fetch workers; the results record, ready to write.
 
@@ -562,6 +573,7 @@ def run_sweep(  # noqa: PLR0913
                         warmup=warmup,
                         profile_runs=profile_runs,
                         clock=clock,
+                        score_batch=score_batch,
                     )
                 results.append(entry)
                 progress(entry)
@@ -578,6 +590,7 @@ def run_sweep(  # noqa: PLR0913
         "settings": {
             "ppo": PRODUCTION_PPO,
             "micro_batch": micro_batch,
+            "score_batch": score_batch,
             "learner_generation": PRODUCTION_GENERATION,
             "shared_trunk": True,
         },
@@ -597,6 +610,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--load-processes", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--minibatch", type=int, default=PRODUCTION_PPO["minibatch_size"])
     parser.add_argument("--micro-batch", type=int, default=MICRO_BATCH)
+    parser.add_argument(
+        "--score-batch",
+        type=int,
+        default=None,
+        help="decisions per no-gradient scoring forward pass (default: the micro-batch)",
+    )
     parser.add_argument("--resident-mb", type=int, default=8192)
     parser.add_argument("--decisions", type=int, default=9654)
     parser.add_argument("--teacher-examples", type=int, default=None)
@@ -615,6 +634,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         minibatch=args.minibatch,
         epochs=args.epochs,
         micro_batch=args.micro_batch,
+        score_batch=args.score_batch,
         resident_mb=args.resident_mb,
         decisions=args.decisions,
         teacher_examples=args.teacher_examples,

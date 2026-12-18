@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -267,7 +268,7 @@ def test_a_directory_that_cannot_take_the_cache_does_not_fail_the_fetch(
 
     source = opened(tmp_path)
     expected = blobs(uncached(source).fetch([0, 3, 4]))
-    monkeypatch.setattr(teacher_cache.tempfile, "mkstemp", refuse)
+    monkeypatch.setattr(tempfile, "mkstemp", refuse)
     assert blobs(source.fetch([0, 3, 4])) == expected
     assert caches(tmp_path) == []
 
