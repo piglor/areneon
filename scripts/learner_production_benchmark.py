@@ -27,6 +27,12 @@ drawn examples. The first (warm-up) iteration of the first configuration pays th
 so keep ``--warmup`` at 1 or more for timed figures. ``--score-batch`` sets the decisions per
 no-gradient scoring pass independently of the micro-batch.
 
+The teacher's encoded examples are cached beside the stream (``teacher_cache``): the first
+``fetch`` of a stream encodes all of them and writes the cache, every later one reads only the
+drawn examples. The first (warm-up) iteration of the first configuration pays that one-time build,
+so keep ``--warmup`` at 1 or more for timed figures. ``--score-batch`` sets the decisions per
+no-gradient scoring pass independently of the micro-batch.
+
 Each configuration reports the median seconds per generation-sized set, decisions per second, GPU
 utilisation, peak memory and, from separate profiled runs, a phase split taken with device
 synchronised timers (the synchronising slows the step, so the split is a share of that run's own

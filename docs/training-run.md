@@ -1700,6 +1700,8 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`.
+
 #### The M-C measurement window (runbook, #1539, #1538)
 
 The window measures the native wave play against the Showdown baseline on one idle machine, then judges the ratio against the ADR-031 floor. Run it from the main checkout on `main` (fast-forwarded), as the owner: it needs the owner's machine (the native module, the wave host's Python extension, the GPU) and the owner's go. Every step below is a command; the two gates are scripts that read and refuse, never fix (`packages/team-dataset/scripts/mc-window.ts`, `src/throughput/mc-window.ts`, the window's reviewed data in `config/throughput/mc-window.json`).
