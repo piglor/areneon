@@ -20,6 +20,7 @@ import teamVocabularySchema from "@areneon/schema/contracts/v1/team-vocabulary.s
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import { jcs, type Json } from "./canonical-json.ts";
 import { type EngineData, engineDataHash, exportEngineData, readEngineData } from "./engine-data.ts";
+import { loadUnsupportedSet, restrictVocabulary, type UnsupportedSet } from "./unsupported-set.ts";
 import { type Engine, EngineError, type SimFormat, type SimRuleTable } from "./engine.ts";
 
 export type { TeamVocabulary };
@@ -114,12 +115,12 @@ function natureOf(entry: Raw): TeamVocabulary["natures"][number] {
 }
 
 /**
- * Export the team vocabulary of `formatId` from the pinned engine. `table` is
+ * Export the team vocabulary of `formatId` from the pinned engine, without the ids the format's `native-unsupported.json` lists (or `unsupportedSet`, which overrides it). `table` is
  * the engine-data table for the same format (exported here when omitted); the
  * result names it by hash and is checked against it (`readTeamVocabulary`).
  * Refuses any value of a shape it does not know.
  */
-export function exportTeamVocabulary(engine: Engine, formatId: string, table?: EngineData): TeamVocabulary {
+export function exportTeamVocabulary(engine: Engine, formatId: string, table?: EngineData, unsupportedSet?: UnsupportedSet): TeamVocabulary {
   const sim = engine.sim as unknown as RawSim;
   const format = sim.Dex.formats.get(formatId);
   if (!format.exists) throw new EngineError(`unknown format ${formatId}`);
@@ -182,20 +183,20 @@ export function exportTeamVocabulary(engine: Engine, formatId: string, table?: E
     .map((i) => str(i.id, "item id"))
     .sort();
 
-  return readTeamVocabulary(
-    {
-      schema_version: 1,
-      showdown_commit: engine.commit,
-      format_id: formatId,
-      mod: format.mod,
-      engine_data_hash: engineDataHash(data),
-      rules,
-      natures,
-      items,
-      roster: roster.sort(byId),
-    },
-    data,
-  );
+  const unsupported = unsupportedSet ?? loadUnsupportedSet(formatId);
+  const full: TeamVocabulary = {
+    schema_version: 1,
+    showdown_commit: engine.commit,
+    format_id: formatId,
+    mod: format.mod,
+    engine_data_hash: engineDataHash(data),
+    rules,
+    natures,
+    items,
+    roster: roster.sort(byId),
+  };
+  // A format with a record of ids the native engine does not support is exported without them.
+  return readTeamVocabulary(unsupported === undefined ? full : restrictVocabulary(full, unsupported), data);
 }
 
 const toId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
