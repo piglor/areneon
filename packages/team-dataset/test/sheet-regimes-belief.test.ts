@@ -140,6 +140,8 @@ describe("the open-regime block over the committed open-sheet games", () => {
     const base = await first(spec.teams);
     expect(await first(changed)).toBe(base);
     expect(await first(natured)).not.toBe(base);
+    // the block is the training example's opponent_sheet field: the reader of an example takes it as it is
+    expect(readOpponentSheet(JSON.parse(await first(changed)))).toEqual(readOpponentSheet(JSON.parse(base)));
   }, 600_000);
 });
 
@@ -209,6 +211,32 @@ describe("a tiny mixed-regime generation with the belief as the closed source", 
     expect(two.result.stream).toBe(one.result.stream);
     expect(jcs({ plan: two.result.plan, run: two.result.run_record, set: two.result.set } as unknown as Json)).toBe(jcs({ plan: one.result.plan, run: one.result.run_record, set: one.result.set } as unknown as Json));
     expect(two.client.queries.map((q) => jcs(q.opponent_sheet as unknown as Json))).toEqual(one.client.queries.map((q) => jcs(q.opponent_sheet as unknown as Json)));
+  });
+
+  it("canary: no |showteam| line and no sheet-source field in any closed-regime channel or example; every open example has both", () => {
+    const [{ result }] = runs as [(typeof runs)[number]];
+    const closedFormat = config.format_id;
+    const examples = (result.stream as string).split("\n").filter((line) => line !== "").map((line) => readTrainingExample(JSON.parse(line)));
+    let closed = 0;
+    let opened = 0;
+    for (const example of examples) {
+      const hasShowteam = example.observation.log.some((line) => line.startsWith("|showteam|"));
+      const fields = (example.opponent_sheet?.slots ?? []).flatMap((s) => [s.item.source, s.ability.source, s.nature.source, s.moves.source]);
+      if (example.opponent_sheet?.source.kind === "belief") {
+        closed++;
+        expect(hasShowteam).toBe(false);
+        expect(fields).not.toContain("sheet");
+      } else {
+        opened++;
+        expect(example.opponent_sheet?.source.kind).toBe("engine-sheet");
+        expect(hasShowteam).toBe(true);
+        expect(fields.every((f) => f === "sheet")).toBe(true);
+      }
+    }
+    expect(closed).toBeGreaterThan(0);
+    expect(opened).toBeGreaterThan(0);
+    // the closed format's Episodes exist and none of their channels holds a sheet
+    expect(result.episodes.some((e) => e.provenance.manifest.format_id === closedFormat)).toBe(true);
   });
 
   it("counts the blocks of every game that read one", () => {
