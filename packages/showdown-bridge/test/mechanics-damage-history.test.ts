@@ -1,15 +1,17 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+ 
 import { beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig } from "../src/mechanics-config.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-022 erratum E-22.5.3, slice H2: the declared history in `damage` and `speed_order` queries. A move whose power reads a history fact
 // (Last Respects, Rage Fist, Assurance, Stomping Tantrum, Lash Out) is scaled by the declared fact: the engine's own `basePowerCallback`
@@ -22,7 +24,7 @@ beforeAll(() => {
   config = loadMechanicsConfig(GOLDEN_FORMAT);
 });
 
-const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[index] as PokemonSet]);
+const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[index] as PokemonSet]);
 // Snorlax (a strong physical attacker) against Tyranitar and Garchomp
 const SNORLAX = () => setOf("legal-synthetic.txt", 4);
 const TYRANITAR = () => setOf("legal-opponent.txt", 0);

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig } from "../src/mechanics-config.ts";
 import { MechanicsProbeError, probeMechanics } from "../src/mechanics-probe.ts";
@@ -10,6 +10,10 @@ import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { checkScenario, startScenario } from "../src/mechanics-scenario.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
 import { fullSpeedQuery, SPEED_FIXTURE, type SpeedCase } from "./mechanics-speed-cases.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-016 slice 2, cross-check: for an untied case the probe's order equals
 // the order of the `|move|` lines of a real battle turn of the engine, run on
@@ -136,7 +140,7 @@ describe("the probe's order is the real turn's order, case by case", () => {
 });
 
 describe("the probe's order is the real turn's order on the committed fixture teams, with the state the real battle starts in", () => {
-  const records = readFileSync(join(TEAMS_DIR, "datasets", "fixtures-v1", "teams-dev.jsonl"), "utf8")
+  const records = readFileSync(join(teamFx.datasetDir("fixtures-v1"), "teams-dev.jsonl"), "utf8")
     .trim()
     .split("\n")
     .map((line) => importPaste(loadEngine(), (JSON.parse(line) as { paste: string }).paste));

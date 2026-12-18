@@ -1,13 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, SimFormat, SimRuleTable } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine, UnsupportedFormatError } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig } from "../src/mechanics-config.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 let engine: Engine;
 let config: MechanicsConfig;
@@ -17,7 +19,7 @@ let invalid: string;
 beforeAll(() => {
   engine = loadEngine();
   config = loadMechanicsConfig(GOLDEN_FORMAT);
-  const set = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[index] as never]);
+  const set = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[index] as never]);
   own = set("legal-synthetic.txt", 0);
   foe = set("legal-opponent.txt", 0);
   invalid = set("illegal-stat-points-over-32.txt", 0);
@@ -51,7 +53,7 @@ describe("a refused set (ADR-016 figure 4: SetCheck)", () => {
     const noisy = probeMechanics({ engine, config }, wrap({ kind: "stats", set: own.replace("Level: 50", "Level: 50\nSPs: 1 HP") }));
     expect(noisy.result).toMatchObject({ kind: "refused", position: 0 });
     expect(noisy.diagnostics[0]).toContain("not reproduced");
-    const team = readFileSync(join(TEAMS_DIR, "legal-synthetic.txt"), "utf8");
+    const team = teamFx.paste("legal-synthetic.txt");
     const two = probeMechanics({ engine, config }, wrap({ kind: "stats", set: team.split(/\n\s*\n/).slice(0, 2).join("\n\n") }));
     expect(two.result).toMatchObject({ kind: "refused", position: 0 });
     expect(two.diagnostics).toEqual(["a set is one Pokémon, the paste has 2"]);
