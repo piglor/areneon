@@ -710,8 +710,8 @@ class Learner:
             for batch in self._batches(
                 steps, store, [range(s, min(s + size, len(steps))) for s in starts]
             ):
-                floor = torch.finfo(torch.float32).min
                 logits = temper(network(batch).logits, tau)
+                floor = torch.finfo(logits.dtype).min
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
                 out.extend(log_probs[i][batch.cand_mask[i]] for i in range(log_probs.shape[0]))
         return out
