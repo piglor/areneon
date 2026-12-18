@@ -276,6 +276,7 @@ fn the_records_carry_the_digest_of_the_engines_own_channel_and_candidates() {
         let threads = Arc::new(
             rayon::ThreadPoolBuilder::new()
                 .num_threads(2)
+                .stack_size(16 << 20)
                 .build()
                 .unwrap(),
         );

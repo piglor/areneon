@@ -721,9 +721,12 @@ impl Setup {
             let text = std::fs::read_to_string(&self.dex_path)
                 .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
             let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
+            // A worker holds the observation readers while it plays: they are large fixed-capacity values, so the
+            // workers get a stack of their own, not the default 2 MB.
             let pool = Arc::new(
                 rayon::ThreadPoolBuilder::new()
                     .num_threads(self.threads)
+                    .stack_size(16 << 20)
                     .build()
                     .map_err(|_| SetupError::Threads)?,
             );
