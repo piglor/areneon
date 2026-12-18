@@ -20,7 +20,7 @@ describe("the entities of the recorded damage-aware queries", () => {
   const engine = loadEngine();
   const facts = queryFacts(engine);
   // The committed ledger is the one of the live pin (#1636).
-  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl"), { showdown_commit: engine.commit });
+  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl"), { showdown_commit: engine.commit });
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {
@@ -37,8 +37,8 @@ describe("the entities of the recorded damage-aware queries", () => {
     }
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
-    // 443 of the 458 queries that declare a Mega Evolution are admitted (#1687): the Mega forme is the species entity
-    expect(admitted).toBe(1717);
+    // the Mega forme is the species entity of a declared Mega Evolution (the ledger of the live fork is a smaller corpus than the one before, so it admits fewer of the recorded queries)
+    expect(admitted).toBe(1318);
   });
 
   it("refused only for an unused move before: a recorded damage query whose used move and combatants are admitted now routes", () => {

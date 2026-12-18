@@ -136,7 +136,7 @@
    ]
   },
   {
-   "name": "sheet regimes are refused",
+   "name": "sheet regimes are eligible",
    "config": {
     "generation": {},
     "model": {
@@ -146,9 +146,7 @@
      "open": {}
     }
    },
-   "refusals": [
-    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)"
-   ]
+   "refusals": []
   },
   {
    "name": "search labels are refused",
@@ -231,12 +229,11 @@
    "refusals": [
     "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
     "the candidate feature set is not served natively (ADR-032 section 7)",
-    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
    ]
   },
   {
-   "name": "all six together",
+   "name": "every refusal together",
    "config": {
     "generation": {
      "search_labels": {}
@@ -259,7 +256,6 @@
    "refusals": [
     "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
     "the candidate feature set is not served natively (ADR-032 section 7)",
-    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)",
     "a search candidate is refused for native-wave runs (ADR-032 section 7)",
     "a Team Preview solver is refused for native-wave runs (ADR-032 section 7)"
@@ -300,7 +296,7 @@
    ]
   },
   {
-   "name": "a null sheet_regimes and search_labels are present, so refused",
+   "name": "a null sheet_regimes is eligible, a null search_labels is present, so refused",
    "config": {
     "generation": {
      "search_labels": null
@@ -313,7 +309,6 @@
     "sheet_regimes": null
    },
    "refusals": [
-    "sheet_regimes is refused for native-wave runs (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
    ]
   }

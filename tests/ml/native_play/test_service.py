@@ -619,6 +619,17 @@ def test_main_without_optional_arguments_gives_the_workers_only_the_root_and_the
     ]  # fmt: skip
 
 
+def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    args = service_module.parse_args(
+        [*base, "--dex", "/d/dex.json", "--open-dex", "/d/open.json", "--rows", "1"]
+    )
+    assert service_module.worker_arguments(args, tmp_path / "c.json", "/r") == [
+        "--root", "/r", "--encoder-config", str(tmp_path / "c.json"),
+        "--dex", "/d/dex.json", "--open-dex", "/d/open.json", "--rows", "1",
+    ]  # fmt: skip
+
+
 def test_a_control_service_starts_its_workers_in_session_mode(tmp_path: Path) -> None:
     """A run-lifetime service's workers serve a request line for each generation until their
     input ends; without --control a worker serves one request."""

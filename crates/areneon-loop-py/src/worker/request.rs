@@ -59,6 +59,8 @@ pub struct Entry {
     pub teams: [u64; 2],
     pub seats: [u8; 2],
     pub baseline_seed: u32,
+    /// The entry names the open-sheet regime (`"regime": "open"`); an entry without the field is closed, as every request was before it.
+    pub open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,11 +180,17 @@ fn team(value: &Value) -> Result<Team, RequestError> {
 }
 
 fn entry(value: &Value, held: &BTreeSet<u64>) -> Result<Entry, RequestError> {
-    let found = closed(
-        "an entry",
-        value,
-        &["game", "seed", "teams", "seats", "baseline_seed"],
-    )?;
+    let mut keys = vec!["game", "seed", "teams", "seats", "baseline_seed"];
+    // optional: absent, the entry is what it was before the field
+    if value.as_object().is_some_and(|o| o.contains_key("regime")) {
+        keys.push("regime");
+    }
+    let found = closed("an entry", value, &keys)?;
+    let open = match found.get("regime") {
+        None => false,
+        Some(regime) if regime.as_str() == Some("open") => true,
+        Some(_) => return refuse("an entry's regime is open (a closed entry names none)"),
+    };
     let (Some(game), Some(seed), Some(baseline)) = (
         count(field(found, "game")).and_then(|n| u32::try_from(n).ok()),
         text(field(found, "seed")),
@@ -212,6 +220,7 @@ fn entry(value: &Value, held: &BTreeSet<u64>) -> Result<Entry, RequestError> {
         teams: [p1, p2],
         seats: [s1, s2],
         baseline_seed: baseline,
+        open,
     })
 }
 
@@ -417,6 +426,22 @@ mod tests {
         r["max_turns"] = json!(40);
         r["extra"] = json!(1);
         assert!(rule(&r).contains("exactly the fields"));
+    }
+
+    #[test]
+    fn an_entry_regime_is_optional_and_open_only() {
+        let parsed = parse_request(&request().to_string()).unwrap();
+        assert!(parsed.entries.iter().all(|e| !e.open));
+        let mut r = request();
+        r["entries"][0]["regime"] = json!("open");
+        let parsed = parse_request(&r.to_string()).unwrap();
+        assert!(parsed.entries[0].open);
+        assert!(!parsed.entries[1].open);
+        for bad in [json!("closed"), json!(1), json!(null)] {
+            let mut r = request();
+            r["entries"][0]["regime"] = bad;
+            assert!(rule(&r).contains("regime is open"));
+        }
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //  - `teams`: only the pool indices the entries use, each with its pool hash, its packed form (what the engine is given) and its set JSON;
 //  - per entry: the seat code of each seat (0 policy, 1 actor-rule, 2 random-legal, 3 the native `damage-aware@v3`; anything else is refused; a request that seats 3 is served only by a host given the seat's admitted record, which the host checks and the request does not carry) and the
 //    `baseline_seed` that seeds a scripted seat's stream;
+//    and, for an open-sheet game of a run with `sheet_regimes`, `regime: "open"` (the host plays the entry on the open format's export and records its channels as open);
+//    an entry without the field is closed, byte for byte what it was before the field existed;
 //  - `sampling`: how the policy seats choose (mode, temperature in ppm, truncation threshold in ppm, 0 for none), from the run config;
 //  - `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4) inside the generation;
 //  - `max_turns` (optional): the turn at which the engine stops a game and writes no result line (the record has no winner), the run config's `generation.max_turns`. Absent, the host plays
@@ -55,6 +57,8 @@ export interface WaveEntry {
   teams: { p1: number; p2: number };
   seats: { p1: number; p2: number };
   baseline_seed: number;
+  /** `"open"`: the game is played in the open-sheet format (`|showteam|` lines in both channels); absent: the closed format. */
+  regime?: "open";
 }
 
 /** What an attempt asks of the wave host: the natively routed plan entries, in plan order, and what the attempt is. */
@@ -124,7 +128,8 @@ export function parseWaveRequest(value: unknown): WaveRequest {
   const used = new Set<number>();
   const entries: WaveEntry[] = value.entries.map((raw: unknown) => {
     if (!isObject(raw)) throw new WaveRequestError("an entry of a wave request is an object");
-    closed("an entry", raw, ["game", "seed", "teams", "seats", "baseline_seed"]);
+    closed("an entry", raw, raw.regime === undefined ? ["game", "seed", "teams", "seats", "baseline_seed"] : ["game", "seed", "teams", "seats", "baseline_seed", "regime"]);
+    if (raw.regime !== undefined && raw.regime !== "open") throw new WaveRequestError("an entry's regime is open (a closed entry names none)");
     if (!isCount(raw.game) || !isText(raw.seed) || !isCount(raw.baseline_seed) || raw.baseline_seed > 0xffffffff) throw new WaveRequestError("an entry of a wave request has a game, a seed and a 32-bit baseline_seed");
     if (!isObject(raw.teams) || !isObject(raw.seats)) throw new WaveRequestError("an entry of a wave request names its teams and its seats");
     closed("an entry's teams", raw.teams, SEATS);
@@ -135,7 +140,7 @@ export function parseWaveRequest(value: unknown): WaveRequest {
       if (!isCount(index) || !held.has(index)) throw new WaveRequestError("an entry names a team the request does not carry");
       used.add(index);
     }
-    return { game: raw.game, seed: raw.seed, teams: named as WaveEntry["teams"], seats: { p1: seatCode(raw.seats.p1), p2: seatCode(raw.seats.p2) }, baseline_seed: raw.baseline_seed };
+    return { game: raw.game, seed: raw.seed, teams: named as WaveEntry["teams"], seats: { p1: seatCode(raw.seats.p1), p2: seatCode(raw.seats.p2) }, baseline_seed: raw.baseline_seed, ...(raw.regime === undefined ? {} : { regime: "open" as const }) };
   });
   for (const index of held) if (!used.has(index)) throw new WaveRequestError("a wave request carries a team no entry uses");
   return { request_format: WAVE_REQUEST_FORMAT, generation: value.generation, attempt: value.attempt, ledger_hash: value.ledger_hash, policy_id: value.policy_id, threads: value.threads, sampling, inference_env_path: value.inference_env_path, ...(value.max_turns === undefined ? {} : { max_turns: value.max_turns }), teams, entries };
@@ -143,7 +148,6 @@ export function parseWaveRequest(value: unknown): WaveRequest {
 
 /** The seat codes of a plan entry: self-play is both seats the policy; a baseline game gives the policy seat 0 and the other seat the baseline's code. */
 export function seatCodes(entry: GamePlan): { p1: number; p2: number } {
-  if (entry.format_id !== undefined) throw new WaveRequestError("a plan entry with its own format (sheet_regimes) is not a wave entry: the request carries no format");
   if (entry.opponent === "self") return { p1: SEAT_POLICY, p2: SEAT_POLICY };
   const { actor, policy_id: policyId } = entry.opponent;
   const code = actor === "actor-rule" ? SEAT_ACTOR_RULE : actor === "random-legal" ? SEAT_RANDOM_LEGAL : actor === "damage-aware" && policyId === DAMAGE_AWARE_POLICY_ID ? SEAT_DAMAGE_AWARE : null;
@@ -165,6 +169,8 @@ export interface BuildWaveRequestInput {
   inference_env_path: string;
   /** The run config's `generation.max_turns`; left out, the request names none and the host plays its default. */
   max_turns?: number;
+  /** A run with `sheet_regimes`: the open-sheet format's id. A plan entry of that format is an open entry (`regime: "open"`); any other entry is closed. */
+  open_format?: string;
 }
 
 /** The request for an attempt's natively routed plan entries; checked by `parseWaveRequest` before it is handed out. */
@@ -176,7 +182,11 @@ export function buildWaveRequest(input: BuildWaveRequestInput): WaveRequest {
     if (sets === undefined || hash === undefined) throw new WaveRequestError("a plan entry names a team outside the pool");
     return { index, hash, packed: input.engine.sim.Teams.pack(sets as PokemonSet[]), sets: structuredClone(sets) as PokemonSet[] };
   });
-  const entries = input.plan.map((entry) => ({ game: entry.game, seed: entry.seed, teams: { p1: entry.teams.p1, p2: entry.teams.p2 }, seats: seatCodes(entry), baseline_seed: entry.baseline_seed }));
+  const entries = input.plan.map((entry) => {
+    const open = input.open_format !== undefined && entry.format_id === input.open_format;
+    if (open && entry.opponent !== "self") throw new WaveRequestError("a baseline game is played in the closed format only");
+    return { game: entry.game, seed: entry.seed, teams: { p1: entry.teams.p1, p2: entry.teams.p2 }, seats: seatCodes(entry), baseline_seed: entry.baseline_seed, ...(open ? { regime: "open" as const } : {}) };
+  });
   return parseWaveRequest({ request_format: WAVE_REQUEST_FORMAT, generation: input.ctx.generation, attempt: input.ctx.attempt, ledger_hash: input.ctx.ledger_hash, policy_id: input.policy_id, threads: input.threads, sampling: input.sampling, inference_env_path: input.inference_env_path, ...(input.max_turns === undefined ? {} : { max_turns: input.max_turns }), teams, entries });
 }
 
