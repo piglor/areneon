@@ -904,6 +904,15 @@ of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_
   relative parameter difference, the policy KL (mean, max) and top-1 agreement between the two
   updated networks on held-out teacher decisions, the value MSE, and the same KL and MSE between the
   update's start and end, the scale to judge the difference against.
+- **Copy overlap and fused Adam (operational, both off by default):** `Learner(prefetch=True)`, on a
+  CUDA device and without a resident store, collates the next chunk's batch, pins it and copies it
+  on a side stream while the current chunk computes (micro-batched training and the no-gradient
+  scoring passes). Only copies move, so every value, gradient and report is the default path's; on
+  a CPU it changes nothing. `Learner(fused_adam=True)` uses torch's fused Adam kernel, which rounds
+  differently from the default Adam (the default is already the foreach kernel on CUDA, bit-equal
+  to the per-tensor loop, a test pins that), so a run that must stay bit-identical leaves it unset.
+  The benchmark takes `--prefetch` and `--fused-adam`, and the equivalence variants take
+  `+prefetch` and `+fused` (`--equivalence 64,64+prefetch`).
 - **Loss:** `lambda_im(t) * mean(-log pi_theta(teacher choice))` over the minibatch's teacher
   steps, the softmax over each example's real candidates at the run's play temperature, no clip and
   no value term. K = floor(`share_ppm` * N_battle / 10^6) steps per update (capped at the set's
