@@ -133,11 +133,16 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   // is raced again and again keeps every race (and what the race resolved to) alive for the life of the process, so nothing here is shared across calls.
   const watchers = new Set<(error: RunHostError) => void>();
   /** `work`, or the run's failure when that comes first. Every caller checks `usable()` just before and registers in the same turn, so no failure falls between. */
-  const unlessFailed = <T>(work: Promise<T>): Promise<T> =>
-    new Promise<T>((resolve, reject) => {
-      watchers.add(reject);
-      work.then(resolve, reject).finally(() => watchers.delete(reject));
+  const unlessFailed = <T>(work: Promise<T>): Promise<T> => {
+    let watcher: (error: RunHostError) => void = () => undefined;
+    const failure = new Promise<never>((_resolve, reject) => {
+      watcher = reject;
     });
+    failure.catch(() => undefined);
+    watchers.add(watcher);
+    // As a race against a promise of the run: whichever of the two is settled first wins. Only this call holds `failure`, and it leaves `watchers` when the call is over.
+    return Promise.race([work, failure]).finally(() => watchers.delete(watcher));
+  };
 
   const remove = (done: Live): void => {
     rmSync(done.directory, { recursive: true, force: true });
