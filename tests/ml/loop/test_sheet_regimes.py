@@ -33,7 +33,7 @@ from areneon_ml.loop.sheet_regimes import (
     regime_digest,
     self_play_regimes,
 )
-from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import MANIFEST, FakePlayer, make_loop
@@ -426,7 +426,7 @@ def test_a_generation_that_does_not_report_its_manifests_is_refused(tmp_path: Pa
 
 def test_a_closed_only_run_rebuilds_a_committed_checkpoint_record_byte_for_byte() -> None:
     """No-change pin: the committed population fixture's records, rebuilt without game_manifests."""
-    root = SAMPLES.parent.parent.parent / "fixtures" / "loop" / "population-run"
+    root = SAMPLES.parent.parent.parent / "fixtures" / "loop" / ACTIVE_FORMAT / "population-run"
     config = read_run_config(json.loads((root / "run-config.json").read_text()))
     assert config.sheet_regimes is None
     paths = sorted(root.glob("generations/*/members/*/records/*.json"))

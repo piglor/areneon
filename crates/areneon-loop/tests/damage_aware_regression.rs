@@ -1,6 +1,6 @@
 //! The native `damage-aware@v3` scorer against the TypeScript actor's recorded decisions (ADR-032 L4b, #1588).
 //!
-//! `fixtures/loop/damage-aware-v3/regression.json` is written by
+//! `fixtures/loop/<format>/damage-aware-v3/regression.json` is written by
 //! `packages/showdown-bridge/scripts/damage-aware-regression.ts`: for each decision the scorer's inputs (the legal set,
 //! the request's moves, the foes), every probe answer in the order it was asked, the choice and the nine counts after it.
 //! The port replays the answers and must reproduce every choice and every count, and ask exactly the queries the TypeScript
@@ -221,7 +221,9 @@ fn phase_of(name: &str) -> Phase {
 
 fn load_file(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/loop/damage-aware-v3")
+        .join("../../fixtures/loop")
+        .join(areneon_loop::active::format_id().unwrap())
+        .join("damage-aware-v3")
         .join(name);
     serde_json::from_slice(&fs::read(path).expect("the regression fixture")).expect("valid JSON")
 }

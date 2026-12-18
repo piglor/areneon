@@ -18,7 +18,7 @@ import { approveForTest } from "../src/feature-set-rebind-verify.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const FIXTURE_RUN = join(ROOT, "fixtures/loop/population-run");
+const FIXTURE_RUN = join(ROOT, `fixtures/loop/${ACTIVE_FORMAT}/population-run`);
 const FAKE_WORKER = join(ROOT, "packages/showdown-bridge/test/fake-policy-worker.ts");
 const DATA_FILE = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
 const ENCODER_RECORD = "encoder-rebind-6f3d19f02b0e-ed2e3d2e33d8.json";

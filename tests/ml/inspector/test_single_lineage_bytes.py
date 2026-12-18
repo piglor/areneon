@@ -12,6 +12,7 @@ import hashlib
 import os
 
 from areneon_ml.inspector import render, replay, replay_page
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.inspector.support import FIXTURE, ROOT, fixture_model
 from tests.ml.inspector.test_replay_pages import table
@@ -48,4 +49,4 @@ def test_the_single_lineage_pages_are_byte_for_byte_what_they_were() -> None:
         for name, digest in digests.items():
             print(f'    "{name}": "{digest}",')
     assert digests == PAGES
-    assert (ROOT / "fixtures" / "loop" / "inspector-run").is_dir()
+    assert (ROOT / "fixtures" / "loop" / ACTIVE_FORMAT / "inspector-run").is_dir()

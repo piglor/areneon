@@ -15,6 +15,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.inspector import readers
 from areneon_ml.inspector.model import read_run_dir_config
 from areneon_ml.inspector.readers import POPULATION_REFUSAL, InspectError
+from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.report import model as report_model
 from areneon_ml.report.model import ReportError
 
@@ -22,7 +23,9 @@ from tests.ml.inspector.support import FIXTURE
 
 #: Files written by the Node population play; population-generation.test.ts requires them to equal
 #: a fresh tiny M = 2 generation.
-POPULATION = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / "population-play"
+POPULATION = (
+    Path(__file__).resolve().parents[3] / "fixtures" / "loop" / ACTIVE_FORMAT / "population-play"
+)
 
 
 def load(name: str) -> Any:

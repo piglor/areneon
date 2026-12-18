@@ -4,7 +4,7 @@
 the inspector reads them with closed key sets, as :mod:`areneon_ml.inspector.readers` does for a
 single lineage: a key it does not know, or a missing one, is an :class:`InspectError`.
 ``tests/ml/inspector/test_population_readers.py`` pins the key sets against the files a real tiny
-population loop wrote (``fixtures/loop/population-run``). ``league-run.json`` (version 2),
+population loop wrote (``fixtures/loop/<format>/population-run``). ``league-run.json`` (version 2),
 ``ladder.json``, ``past-pool.json`` and a member's checkpoint records go through the loop's own
 readers, which tie them to the run config.
 """

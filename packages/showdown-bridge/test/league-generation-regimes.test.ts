@@ -51,8 +51,8 @@ const play = (config: TrainingRunConfig, generation: number, extra: object = {})
   playGeneration({ engine, config, generation, policy_id: POLICY, client: actorClient(), pool, ...extra });
 
 describe("a closed-only run keeps its bytes (the no-change test)", () => {
-  // fixtures/loop/inspector-run is a two-generation run of the tiny loop, played before sheet_regimes existed.
-  const run = fileURLToPath(new URL("../../../fixtures/loop/inspector-run", import.meta.url));
+  // fixtures/loop/<format>/inspector-run is a two-generation run of the tiny loop, played before sheet_regimes existed.
+  const run = fileURLToPath(new URL(`../../../fixtures/loop/${ACTIVE_FORMAT}/inspector-run`, import.meta.url));
   const read = (path: string): { text: string; value: unknown } => {
     const text = readFileSync(join(run, path), "utf8");
     return { text, value: JSON.parse(text) };
@@ -89,7 +89,7 @@ describe("a closed-only run keeps its bytes (the no-change test)", () => {
 });
 
 describe("a closed-only run writes the committed generation.json bytes", () => {
-  const run = fileURLToPath(new URL("../../../fixtures/loop/inspector-run", import.meta.url));
+  const run = fileURLToPath(new URL(`../../../fixtures/loop/${ACTIVE_FORMAT}/inspector-run`, import.meta.url));
   it("writes generation.json, plan.json and league-run.json of the committed generations byte for byte", () => {
     const dir = mkdtempSync(join(tmpdir(), "regimes-pin-"));
     try {
