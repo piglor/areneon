@@ -29,13 +29,13 @@ from areneon_ml.progress.records import (
 )
 from areneon_ml.progress.run import ProgressRequest
 from areneon_ml.progress.seeds import progress_game_seed
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import edited_config
 from tests.ml.loop.support import FakePlayer, make_loop, reseal
 
 DATASET = (
-    Path(__file__).resolve().parents[3]
-    / "fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1"
+    Path(__file__).resolve().parents[3] / f"fixtures/teams/{ACTIVE_FORMAT}/datasets/fixtures-v1"
 )
 SAMPLES = Path(__file__).resolve().parents[3] / "fixtures" / "contracts" / "v1"
 BASELINES = (("actor-rule", "actor-rule@v1"), ("random-legal", "random-legal@v1"))

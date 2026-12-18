@@ -1,6 +1,6 @@
 // The feature-set rebind's comparison (#1636): two pins' facts become the record, or the rule that failed is named.
 import { describe, expect, it } from "vitest";
-import { ALLOWED_DIFFERING_FIELDS, featureSetHash, featureSetRebindSha256, readFeatureSetRebind } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ALLOWED_DIFFERING_FIELDS, featureSetHash, featureSetRebindSha256, readFeatureSetRebind } from "@areneon/showdown-bridge";
 import type { PinFacts } from "../src/feature-set-rebind-facts.ts";
 import { approveForTest, checkCommitted, compareFacts, differingFields, FeatureSetRebindVerifyError, recordFileName } from "../src/feature-set-rebind-verify.ts";
 
@@ -28,22 +28,22 @@ function facts(commit: string, id: Record<string, unknown>, over: Partial<PinFac
 }
 const old = (over: Partial<PinFacts> = {}) => facts("1", OLD_IDENTITY, over);
 const now = (over: Partial<PinFacts> = {}) => facts("2", NEW_IDENTITY, over);
-const refuses = (a: PinFacts, b: PinFacts, text: string): void => expect(() => compareFacts(a, b)).toThrow(new RegExp(text));
+const refuses = (a: PinFacts, b: PinFacts, text: string): void => expect(() => compareFacts(a, b, ACTIVE_FORMAT)).toThrow(new RegExp(text));
 
 describe("compareFacts", () => {
   it("writes the record two pins prove, which the gate's reader accepts, with every difference declared and the control caught", () => {
     const newer = now({ decisions: decisions(20, [4, 5]).map((d, i) => (i === 4 ? { ...d, digest: hex("2") } : d)) });
-    const record = compareFacts(old(), newer);
+    const record = compareFacts(old(), newer, ACTIVE_FORMAT);
     expect(readFeatureSetRebind(record).feature_set).toBe("probe-outcome/1");
     expect(record.identity.differing_fields).toEqual([...ALLOWED_DIFFERING_FIELDS]);
     expect(record.verification).toMatchObject({ decisions: 20, differing: 1, differing_share_ppm: 50000, differences: [{ decision: "random|b0.json|p1|4", old_digest: hex("1"), new_digest: hex("2") }], negative_control: { tampered: 3, tampered_caught: 3 } });
     expect(record.old.feature_set_hash).toBe(OLD_HASH);
     expect(record.new.feature_set_hash).toBe(NEW_HASH);
     expect(recordFileName(record)).toBe(`feature-set-rebind-${OLD_HASH.slice(0, 12)}-${NEW_HASH.slice(0, 12)}.json`);
-    expect(compareFacts(old(), newer)).toEqual(record);
+    expect(compareFacts(old(), newer, ACTIVE_FORMAT)).toEqual(record);
   });
   it("writes a record with no difference when the rows are equal", () => {
-    expect(compareFacts(old(), now()).verification.differences).toEqual([]);
+    expect(compareFacts(old(), now(), ACTIVE_FORMAT).verification.differences).toEqual([]);
   });
   it("refuses an identity that differs in a field a pin may not change, and names it", () => {
     refuses(old(), facts("2", { ...NEW_IDENTITY, mechanics_config_hash: hex("9") }), "may not change: mechanics_config_hash");
@@ -77,12 +77,12 @@ describe("compareFacts", () => {
 
 describe("the committed record and the test approval", () => {
   it("equals the verified one in everything but its approval", () => {
-    const record = compareFacts(old(), now());
+    const record = compareFacts(old(), now(), ACTIVE_FORMAT);
     expect(() => checkCommitted(record, { ...record, approval: { journal: 5, record_sha256: hex("0") } })).not.toThrow();
     expect(() => checkCommitted(record, { ...record, format_id: "x" })).toThrow(FeatureSetRebindVerifyError);
   });
   it("approves for a test only, binding the content", () => {
-    const record = compareFacts(old(), now());
+    const record = compareFacts(old(), now(), ACTIVE_FORMAT);
     const approved = approveForTest(record);
     expect(approved.approval).toEqual({ journal: 1, record_sha256: featureSetRebindSha256(record) });
   });

@@ -38,6 +38,7 @@ from areneon_ml.model.options import (
     sheet_set,
 )
 from areneon_ml.reducer import reduce_channel
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from .support import TINY_ENCODER, TINY_MODEL, game, sample
 from .test_options import TODAY_ENCODER_VERSION
@@ -46,8 +47,7 @@ SCHEMA = (
     Path(__file__).resolve().parents[3] / "packages/schema/contracts/v1/opponent-sheet.schema.json"
 )
 FORMAT_VOCABULARY = (
-    Path(__file__).resolve().parents[3]
-    / "fixtures/showdown/gen9championsvgc2026regmc/team-vocabulary.json"
+    Path(__file__).resolve().parents[3] / f"fixtures/showdown/{ACTIVE_FORMAT}/team-vocabulary.json"
 )
 HASH = "5" * 64
 SET = {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}

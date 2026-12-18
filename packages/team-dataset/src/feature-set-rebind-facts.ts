@@ -10,7 +10,6 @@ import * as bridge from "@areneon/showdown-bridge";
 import type { Engine, FeatureConfigs, Player, PokemonSet, RandomBattleFile, TrainingRunConfig } from "@areneon/showdown-bridge";
 
 const BATTLE_FILE = /^b\d+\.json$/;
-const FORMAT = "gen9championsvgc2026regmc";
 
 /** How a checkout reads the set a run config names, without checking its hash (the old pin's checkout reads it with its checked read). */
 export type SetupReader = (engine: Engine, config: TrainingRunConfig) => { configs: FeatureConfigs } | undefined;
@@ -32,8 +31,8 @@ export interface PinFacts {
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 /** The corpora of a repository root: the committed battle directories and the two single-battle revival fixtures. */
-export function corpusSources(root: string): { id: string; files: string[] }[] {
-  const base = join(root, "fixtures/showdown", FORMAT);
+export function corpusSources(root: string, format: string): { id: string; files: string[] }[] {
+  const base = join(root, "fixtures/showdown", format);
   const dir = (id: string, rel: string): { id: string; files: string[] } => ({ id, files: readdirSync(join(base, rel)).filter((n) => BATTLE_FILE.test(n)).sort().map((n) => join(base, rel, n)) });
   return [dir("random", "random"), dir("search-fidelity", "search-fidelity"), dir("unavailable", "unavailable"), { id: "revival", files: [join(base, "revival/battle.json")] }, { id: "revival-attacked", files: [join(base, "revival-attacked/battle.json")] }];
 }
@@ -49,7 +48,7 @@ const revived = (lines: readonly string[]): boolean => lines.some((l) => l.start
  * The facts of the pin `engine` is: the set the run config names, computed unchecked (a checkout that refuses the named hash still
  * says what it computes), its identity, and the rows of every decision of the corpora of `corpusRoot`, as digests of their JSON.
  */
-export function collectFacts(engine: Engine, runConfig: unknown, corpusRoot: string, limit = Number.POSITIVE_INFINITY, read: SetupReader = bridge.computedFeatureSetup as SetupReader): PinFacts {
+export function collectFacts(engine: Engine, runConfig: unknown, format: string, corpusRoot: string, limit = Number.POSITIVE_INFINITY, read: SetupReader = bridge.computedFeatureSetup as SetupReader): PinFacts {
   const config = bridge.readTrainingRunConfig(runConfig as never);
   const named = (config.model.encoder.options as { candidate_features?: { feature_set: string; feature_set_hash: string } } | undefined)?.candidate_features;
   if (named === undefined) throw new Error("the run config names no candidate feature set");
@@ -58,7 +57,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, corpusRoot: str
   const set = bridge.featureSetOf(configs);
   const identity = bridge.featureSetIdentity(engine, configs, set);
   const computed = bridge.featureSetHash(identity);
-  const sources = corpusSources(corpusRoot).map((c) => ({ ...c, files: c.files.slice(0, limit) }));
+  const sources = corpusSources(corpusRoot, format).map((c) => ({ ...c, files: c.files.slice(0, limit) }));
   const decisions: PinFacts["decisions"] = [];
   const corpus: PinFacts["corpus"] = [];
   for (const source of sources) {
@@ -86,7 +85,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, corpusRoot: str
   return {
     schema_version: 1,
     showdown_commit: engine.commit,
-    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${FORMAT}/engine-data.json`, import.meta.url)), "utf8")))),
+    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${format}/engine-data.json`, import.meta.url)), "utf8")))),
     feature_set: set,
     named_hash: named.feature_set_hash,
     computed_hash: computed,

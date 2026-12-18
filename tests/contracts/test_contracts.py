@@ -25,10 +25,11 @@ from areneon_contracts.contracts import (
     sha256_hex,
     validate,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 REPO = Path(__file__).resolve().parents[2]
 SAMPLES = REPO / "fixtures/contracts"
-GOLDEN = REPO / "fixtures/showdown/gen9championsvgc2026regmc"
+GOLDEN = REPO / f"fixtures/showdown/{ACTIVE_FORMAT}"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
 VECTORS: list[dict[str, Any]] = (
     json.loads((SAMPLES / "jcs-vectors.json").read_text(encoding="utf-8"))["vectors"]

@@ -20,6 +20,7 @@ from areneon_ml.inspector.model import read_run_dir_config
 from areneon_ml.inspector.readers import InspectError
 from areneon_ml.loop import __main__ as loop_main
 from areneon_ml.loop import layout
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.inspector.support import FIXTURE, ROOT, copy_run, edit_episode
 from tests.ml.inspector.test_pages import LS, PS, audit
@@ -134,7 +135,7 @@ def test_a_run_is_resimulated_through_the_runner_and_the_run_is_read_only() -> N
         return json.dumps(fake_result(g))
 
     done, format_id = resimulate.resimulate(FIXTURE, 1, 0, runner=run)
-    assert format_id == "gen9championsvgc2026regmc"
+    assert format_id == ACTIVE_FORMAT
     assert done.game == g
     assert seen[0]["max_turns"] == read_run_dir_config(FIXTURE).generation.max_turns
 
@@ -314,7 +315,7 @@ def test_the_engine_reproduces_every_fixture_game_from_the_episodes() -> None:
 @needs_engine
 def test_the_engine_refuses_a_choice_list_that_is_not_the_battles() -> None:
     g = game()
-    request = resimulate.request_for(g, "gen9championsvgc2026regmc", 4)
+    request = resimulate.request_for(g, ACTIVE_FORMAT, 4)
     run = resimulate.node_runner(ROOT, "node")
     assert json.loads(run(request))["channels"]["p1"] == list(g.views[0].lines)
     # a turn cap that ends the battle early: the recorded choices are not the ones it took

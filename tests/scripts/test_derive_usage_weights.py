@@ -20,19 +20,20 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.usage_weight_table import read_usage_weight_table
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import derive_usage_weights as mod
 from scripts.derive_usage_weights import derive, main, run
 from scripts.usage_common import DerivationError, parse_source
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FIXTURES = ROOT / "fixtures" / "showdown" / FORMAT
 VOCABULARY = json.loads((FIXTURES / "team-vocabulary.json").read_text())
 ENGINE_DATA = json.loads((FIXTURES / "engine-data.json").read_text())
 
 CHAOS_TEXT = """
-{"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1000},
+{"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1000},
  "data": {
   "Rillaboom": {
     "Abilities": {"grassysurge": 7, "overgrow": 1},
@@ -52,17 +53,17 @@ CHAOS_TEXT = """
     "Abilities": {"x": 1}, "Items": {"nothing": 1.5}, "Moves": {"": 1},
     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {"Rillaboom": 5}}
  }}
-"""
+""".replace("__FORMAT__", ACTIVE_FORMAT)
 
 CLEAN_TEXT = """
-{"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1000},
+{"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1000},
  "data": {"Rillaboom": {
     "Abilities": {"grassysurge": 3, "overgrow": 1},
     "Items": {"leftovers": 1, "lifeorb": 1, "nothing": 2},
     "Moves": {"fakeout": 4, "grassyglide": 4, "woodhammer": 4, "uturn": 4},
     "Spreads": {"Adamant:32/0/0/0/34/0": 1, "Jolly:0/32/0/0/2/32": 1},
     "Teammates": {"Salamence": 1}}}}
-"""
+""".replace("__FORMAT__", ACTIVE_FORMAT)
 
 FILES = {
     "chaos": ("chaos.json", "https://example.test/c.json"),
@@ -260,13 +261,13 @@ def test_the_same_input_gives_the_same_bytes() -> None:
 
 def test_a_species_below_one_ppm_is_omitted_and_counted() -> None:
     text = """
-    {"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1},
+    {"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1},
      "data": {
       "Rillaboom": {"Abilities": {"grassysurge": 1}, "Items": {"nothing": 1}, "Moves": {"": 1},
                     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {}},
       "Salamence": {"Abilities": {"intimidate": 1}, "Items": {"nothing": 0.0000001}, "Moves": {"": 1},
                     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {}}}}
-    """
+    """.replace("__FORMAT__", ACTIVE_FORMAT)
     table, report = toy(text)
     assert [s["id"] for s in table["species"]] == ["rillaboom"]
     assert table["species"][0]["usage_ppm"] == 1_000_000
