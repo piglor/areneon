@@ -708,6 +708,38 @@ def test_bf16_runs_the_matmuls_in_bf16_but_hands_the_loss_float32(inputs: lp.Inp
     assert learner.networks["battle"](batch).logits.dtype == torch.float32
 
 
+def test_bf16_takes_the_optimiser_steps_of_fp32_and_a_sane_first_loss(inputs: lp.Inputs) -> None:
+    cfg = config(inputs)
+    reports = {}
+    for precision in ("fp32", "bf16"):
+        learner = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+        with lp.precision_context(precision, CPU):
+            reports[precision] = learner.train(inputs.steps, None, inputs.teacher)
+    fp32, bf16 = reports["fp32"], reports["bf16"]
+    for role in fp32.roles:
+        assert bf16.roles[role].optimiser_steps == fp32.roles[role].optimiser_steps
+        assert bf16.roles[role].epochs_run == fp32.roles[role].epochs_run
+        # A sanity bound only: bf16 noise differs by CPU. The stale-weight bug is pinned below.
+        assert abs(bf16.roles[role].policy_loss - fp32.roles[role].policy_loss) < 1e-3
+
+
+def test_bf16_forward_sees_parameters_changed_in_place_inside_one_block(inputs: lp.Inputs) -> None:
+    learner = lp.build_learner(config(inputs), inputs.game, CPU, 64, None)
+    steps = [s for t in inputs.steps if t.role == "battle" for s in t.steps][:4]
+    batch = collate([s.query for s in steps])
+    network = learner.networks["battle"]
+    with lp.precision_context("bf16", CPU), torch.no_grad():
+        before = network(batch).logits.clone()
+        for param in network.parameters():
+            param.add_(0.5)  # what an optimiser step does: in place, same tensor objects
+        after = network(batch).logits.clone()
+    # A fresh forward, computed outside any cast cache, on the changed parameters.
+    with lp.precision_context("bf16", CPU), torch.no_grad():
+        fresh = network(batch).logits.clone()
+    assert not torch.equal(before, after)
+    assert torch.equal(after, fresh)
+
+
 # -- the overlap and fused-Adam options ---------------------------------------------------------
 
 
