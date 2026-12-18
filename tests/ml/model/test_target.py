@@ -37,6 +37,7 @@ from areneon_ml.model.encoder import (
 from areneon_ml.model.network import ConfigError, ModelConfig, init_network
 from areneon_ml.model.options import CANDIDATE_MATCHUP, CANDIDATE_TARGET, read_options
 from areneon_ml.model.runtime import configure_cpu_inference
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from .support import (
     RANDOM,
@@ -76,9 +77,7 @@ def targets(encoded: Any, index: int) -> list[int]:
 def channels() -> dict[str, Any]:
     """Each corpus case's player channel (a Node test holds the file against the engine)."""
     loaded: dict[str, Any] = json.loads(
-        (
-            ROOT / "fixtures/showdown/gen9championsvgc2026regmc/choice-channels/channels.json"
-        ).read_text()
+        (ROOT / f"fixtures/showdown/{ACTIVE_FORMAT}/choice-channels/channels.json").read_text()
     )
     return loaded
 

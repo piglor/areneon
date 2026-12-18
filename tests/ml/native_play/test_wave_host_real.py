@@ -20,9 +20,10 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs
 from areneon_ml.native_play import wave_host as wh
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 REPO = Path(__file__).resolve().parents[3]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 TEAMS = os.environ.get("ARENEON_LOOP_TEAMS")
 DATA = os.environ.get("ARENEON_NINJASK_DATA")
 HAVE = (

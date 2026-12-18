@@ -55,6 +55,21 @@ export interface NativeForfeit {
   turns: number;
 }
 
+/** Why a native game was skipped: the player-view reader's capacity refused a line (the reader refusal class `CapacityOverflow`). The only cause there is. */
+export const SKIP_READER_CAPACITY = "reader_capacity";
+
+/**
+ * A native game the host skipped (a reader capacity refusal, within the attempt's cap): no record, no Episode, no scored result and no training row.
+ * It is neither played nor forfeited; the generation lists it as a `skipped` game and counts it in `native.reader_capacity_skips`.
+ */
+export interface NativeSkip {
+  plan_index: number;
+  skipped: typeof SKIP_READER_CAPACITY;
+}
+
+/** The most games an attempt of `planned` games may skip for a reader capacity refusal: one in a hundred, rounded up, at least one. A reader that refuses more has a defect, not an unusual game, and the attempt fails. */
+export const skipCap = (planned: number): number => Math.max(1, Math.ceil(planned / 100));
+
 /** The verified pool the plan drew from, and the run's version manifest. */
 export interface NativePool {
   teams: readonly (readonly PokemonSet[])[];

@@ -38,6 +38,7 @@ from areneon_ml.learner.data import LearnerDataError, _Collector
 from areneon_ml.learner.imitation import TeacherSet, open_teacher
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import make_stream, stream_of, tiny_config
 from tests.ml.model.support import game
@@ -714,7 +715,7 @@ def test_the_default_identity_covers_what_the_validation_runs() -> None:
         "ml/areneon_ml/model/encoder.py",
         "ml/areneon_ml/reducer/reducer.py",
         "ml/areneon_ml/worker/view.py",
-        "ml/areneon_ml/reducer/data/stall-moves.gen9championsvgc2026regmc.json",
+        f"ml/areneon_ml/reducer/data/stall-moves.{ACTIVE_FORMAT}.json",
         "packages/schema/python/areneon_contracts/training.py",
         "packages/schema/python/areneon_contracts/contracts.py",
         "packages/schema/contracts/v1/training-example.schema.json",

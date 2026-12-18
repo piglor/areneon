@@ -506,6 +506,8 @@ def _tallies(
     causes: Counter[str] = Counter()
     for row, entry in zip(games, plan, strict=True):
         kind = "self-play" if entry.opponent == "self" else entry.opponent
+        if row.outcome == "skipped":
+            continue  # a skipped game has no result: it is in no tally
         tally = counts.setdefault(kind, Counter())
         tally["games"] += 1
         if row.outcome == "forfeit":
@@ -552,12 +554,10 @@ def _played_generation(
         if row.seed != entry.seed:
             raise ReportError(f"g{number:06d} game {row.game}: the seed differs between files")
     played = sum(1 for g in file.games if g.outcome == "played")
-    if (file.forfeits, record.played, record.forfeits, record.games) != (
-        len(file.games) - played,
-        played,
-        len(file.games) - played,
-        len(file.games),
-    ):
+    skipped = sum(1 for g in file.games if g.outcome == "skipped")
+    forfeits = len(file.games) - played - skipped
+    found = (file.forfeits, record.played, record.forfeits, record.reader_capacity_skips)
+    if (*found, record.games) != (forfeits, played, forfeits, skipped, len(file.games)):
         raise ReportError(f"g{number:06d}: the game counts of its files differ")
     if record.episodes != len(file.episode_hashes):
         raise ReportError(f"g{number:06d}: the Episode counts of its files differ")

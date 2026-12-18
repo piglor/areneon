@@ -14,6 +14,7 @@ from areneon_ml.inspector.progress_replay import decision_points
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.progress.run import progress_generation
+from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.move_use import (
     CLASS_ORDER,
@@ -35,7 +36,7 @@ from tests.ml.progress.support import FakeProgressPlayer, committed_manifest
 from tests.ml.report.support import make_run, progress_root
 from tests.ml.report.test_report import HOSTILE, assert_inert
 
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "showdown" / FORMAT
 _FOUND = committed_move_classes(FORMAT)
 assert _FOUND is not None
@@ -377,7 +378,7 @@ def test_the_page_shows_the_table_the_label_and_the_class_table_hash(run: Path, 
     assert CLASSES.table_sha256 in text
     assert CLASSES.engine_data_hash in text
     assert "Protect family" in text
-    assert "fixtures/showdown/gen9championsvgc2026regmc/move-classes.json" in model.inputs
+    assert f"fixtures/showdown/{ACTIVE_FORMAT}/move-classes.json" in model.inputs
     assert_inert(text, ())
 
 

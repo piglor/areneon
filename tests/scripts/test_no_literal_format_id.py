@@ -37,8 +37,6 @@ ALLOWED = {
     "packages/showdown-bridge/src/scripted-h2h-samples.ts": SAMPLE_CORPUS,
     "packages/showdown-bridge/src/dataset-rebind-samples.ts": REBIND,
     "packages/showdown-bridge/src/feature-set-rebind-samples.ts": REBIND,
-    "packages/team-dataset/src/feature-set-rebind-facts.ts": REBIND,
-    "packages/team-dataset/src/feature-set-rebind-verify.ts": REBIND,
     "scripts/verify_encoder_rebind.py": REBIND,
     "crates/areneon-observe/src/corpus.rs": HASHED_CRATE,
     "crates/areneon-observe/src/assumed_driver.rs": HASHED_CRATE,

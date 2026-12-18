@@ -14,6 +14,7 @@ import areneon_ml.report.dominated as module
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.report.dominated import (
     INTERVAL_LABEL,
     LABEL,
@@ -55,7 +56,7 @@ from tests.ml.report.test_move_use import (
 )
 from tests.ml.report.test_report import HOSTILE, assert_inert
 
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 _FOUND = committed_dominated_table(FORMAT)
 assert _FOUND is not None
 TABLE: DominatedTable = _FOUND

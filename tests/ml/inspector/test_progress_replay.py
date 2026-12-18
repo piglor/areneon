@@ -28,6 +28,7 @@ from areneon_ml.progress.looks import looks_path, read_looks
 from areneon_ml.progress.records import log_hash, read_game_record, record_hash
 from areneon_ml.progress.run import ProgressRequest, progress_generation
 from areneon_ml.progress.seeds import progress_game_seed
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.inspector.test_pages import LS, PS, audit
 from tests.ml.progress.support import (
@@ -39,7 +40,7 @@ from tests.ml.progress.support import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-ENGINE_DATA = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc" / "engine-data.json"
+ENGINE_DATA = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT / "engine-data.json"
 NICK = "</script><img src=x onerror=alert(1)>"
 LOG = "a </script> b <!-- c " + LS + " d " + PS + " e \"q\" 's' & <b>"
 POLICY = "policy</script><svg onload=alert(3)>"
@@ -163,7 +164,7 @@ def games_of(root: Path, **kwargs: Any) -> list[pr.ProgressGame]:
 
 
 def table() -> dict[str, Any]:
-    return read_engine_data(ENGINE_DATA, "gen9championsvgc2026regmc")
+    return read_engine_data(ENGINE_DATA, ACTIVE_FORMAT)
 
 
 def build(game: pr.ProgressGame, *, inspector: bool = False) -> str:

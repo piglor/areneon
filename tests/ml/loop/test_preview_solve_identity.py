@@ -14,6 +14,7 @@ from areneon_ml.loop.records import (
     preview_solve_identity_hash,
     read_preview_solve_config,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads(
@@ -38,7 +39,7 @@ def identity() -> dict[str, Any]:
         "reader_sha256": "4" * 64,
         "version_manifest": {
             "showdown_commit": "c" * 40,
-            "format_id": "gen9championsvgc2026regmc",
+            "format_id": ACTIVE_FORMAT,
             "regulation": "M-C",
             "ruleset_hash": "5" * 64,
             "format_rules_hash": "6" * 64,
