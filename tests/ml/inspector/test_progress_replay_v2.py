@@ -25,6 +25,7 @@ from areneon_ml.progress.records import (
     SOLVE_PRIOR_LABEL,
 )
 from areneon_ml.progress.run import VersusSpec, progress_generation
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from tests.ml.inspector.test_progress_replay import (
     GAMES,
@@ -372,7 +373,7 @@ def test_an_open_sheet_game_is_checked_against_the_open_manifest_and_replays(
     progress_generation(run, 1, root, player, GAMES, GAMES, (), 4, team_sheets_open=True)
     (found,) = games(root, 1, match="open-actor-rule-argmax", games=[0])[:1]
     assert found.match_id == "open-actor-rule-argmax"
-    assert found.record["version_manifest"]["format_id"] == "gen9championsvgc2026regmcbo3"
+    assert found.record["version_manifest"]["format_id"] == ACTIVE_OPEN_FORMAT
     assert page(found)
     # the engine data is the closed format's: the progress record's manifest, not the open game's
     done = command.replay_progress(

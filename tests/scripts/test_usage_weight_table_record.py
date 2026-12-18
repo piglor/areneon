@@ -12,9 +12,10 @@ from pathlib import Path
 
 from areneon_contracts.contracts import jcs
 from areneon_contracts.usage_weight_table import read_usage_weight_table, usage_table_hash
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 TABLE = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-09-1630.27c735b6.json"
 INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-09-1630.inputs.json"
 LATER = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-10-1630.27c735b6.json"

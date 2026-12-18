@@ -24,11 +24,12 @@ import pytest
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.buckets import make_buckets
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from .test_wave_host_real import HAVE_SEAT, admission_line, damage_config
 
 REPO = Path(__file__).resolve().parents[3]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 TEAMS = os.environ.get("ARENEON_LOOP_TEAMS")
 DATA = os.environ.get("ARENEON_NINJASK_DATA")
 WORKER = os.environ.get("ARENEON_WAVE_WORKER")

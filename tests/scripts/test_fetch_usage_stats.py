@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import fetch_usage_stats as fetch
 
-FMT = "gen9championsvgc2026regmc"
+FMT = ACTIVE_FORMAT
 BODIES = {
     f"/stats/2026-09/chaos/{FMT}-1630.json": b'{"info": {}, "data": {}}',
     f"/stats/2026-09/{FMT}-1630.txt": b"Total battles: 12\n rest\n",

@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import check_data_class as guard
 
@@ -365,7 +366,7 @@ def test_the_paste_shape_is_enforced_on_files(repo: Path) -> None:
 
 def test_the_corpus_is_the_committed_one() -> None:
     corpus = guard.team_corpus()
-    assert (ROOT / "fixtures/teams/gen9championsvgc2026regmc/legal-synthetic.txt").read_text(
+    assert (ROOT / f"fixtures/teams/{ACTIVE_FORMAT}/legal-synthetic.txt").read_text(
         encoding="utf-8"
     ) in corpus
 

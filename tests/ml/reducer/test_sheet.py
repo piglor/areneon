@@ -13,10 +13,11 @@ from areneon_ml.reducer import (
     VocabularyError,
     reduce_channel,
 )
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from .support import FORMAT_DIR, ROOT, VOCAB
 
-OPEN_DIR = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmcbo3" / "open-regime"
+OPEN_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_OPEN_FORMAT / "open-regime"
 GAMES = [json.loads(path.read_text()) for path in sorted(OPEN_DIR.glob("o[0-9]*.json"))]
 
 TEAM: list[dict[str, Any]] = [

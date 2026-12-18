@@ -39,11 +39,12 @@ from areneon_ml.progress.eval_dataset import EvalDataset
 from areneon_ml.progress.looks import LookError, read_looks, verify_looks
 from areneon_ml.progress.run import ProgressError
 from areneon_ml.progress.stats import PPM, bootstrap_stream_key, pair_interval
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 REPO = Path(__file__).resolve().parents[3]
 SAMPLES = REPO / "fixtures/contracts/v1/best-response-record"
 TINY = REPO / "fixtures/contracts/v1/training-run-config/valid/tiny.json"
-ENGINE_DATA = REPO / "fixtures/showdown/gen9championsvgc2026regmc/engine-data.json"
+ENGINE_DATA = REPO / f"fixtures/showdown/{ACTIVE_FORMAT}/engine-data.json"
 MANIFEST_SHA = "7" * 64
 PREVIEW, BATTLE = "1" * 64, "2" * 64
 

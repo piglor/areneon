@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from areneon_ml.reducer import Vocabulary, VocabularyError
 from areneon_ml.reducer.vocab import to_id
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from .support import VOCAB
 
@@ -33,5 +34,5 @@ def test_an_unsupported_export_version_is_refused() -> None:
 
 
 def test_the_vocabulary_knows_its_engine() -> None:
-    assert VOCAB.format_id == "gen9championsvgc2026regmc"
+    assert VOCAB.format_id == ACTIVE_FORMAT
     assert len(VOCAB.showdown_commit) == 40
