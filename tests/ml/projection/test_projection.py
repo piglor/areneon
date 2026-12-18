@@ -49,9 +49,10 @@ from areneon_ml.projection.packer import (
     unpack_reveal,
     unpack_volatiles,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FORMAT_DIR = ROOT / "fixtures" / "showdown" / FORMAT
 SPEC_DIR = ROOT / "config" / "engine-state" / FORMAT
 

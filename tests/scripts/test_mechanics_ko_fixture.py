@@ -11,12 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 FIXTURE = (
     Path(__file__).resolve().parents[2]
     / "fixtures"
     / "mechanics"
-    / "gen9championsvgc2026regmc"
+    / ACTIVE_FORMAT
     / "damage"
     / "cases.json"
 )

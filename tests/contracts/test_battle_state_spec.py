@@ -23,10 +23,11 @@ from areneon_contracts.battle_state_spec import (
     vocabulary_ids,
 )
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "fixtures/contracts/v1/battle-state-spec"
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.27c735b6.json"
 TABLE = json.loads((ROOT / f"fixtures/showdown/{FORMAT}/engine-data-2.json").read_text())
 # Pinned by the TS test too (`battle-state-spec.test.ts`): a change of the record is a new record.

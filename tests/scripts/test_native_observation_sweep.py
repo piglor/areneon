@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import native_observation_sweep as sw
 
@@ -134,7 +135,7 @@ def test_a_difference_on_a_fresh_battle_is_red_and_leaves_its_recipe_as_the_arti
 
 
 def test_a_difference_on_a_committed_file_is_red_without_a_recipe(out: str) -> None:
-    committed = "fixtures/showdown/gen9championsvgc2026regmc/random/b00.json"
+    committed = f"fixtures/showdown/{ACTIVE_FORMAT}/random/b00.json"
     line = f"public: public {committed} p1: Failed(x)\n"
     bad = sw.RunResult(1, line + "equal 0 / differing or failed 1 / not ported 0\n")
     assert sweep(out, runner(public=bad)) == sw.EXIT_FAILED

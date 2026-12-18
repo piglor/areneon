@@ -36,7 +36,9 @@ use areneon_loop::policy_id::Bucket;
 use serde_json::Value;
 
 use crate::core::{EncoderSetup, PlanRow, Setup};
-use events::{ContractError, Report, checked_records, events_of, split_stats, write_environment};
+use events::{
+    ContractError, Report, checked_records, events_of, split_stats, with_skips, write_environment,
+};
 use policy::{FakePolicy, PolicyPort};
 use request::{
     Entry, RequestError, SEAT_DAMAGE_AWARE, SEAT_RANDOM_LEGAL, WaveRequest, parse_request,
@@ -570,6 +572,7 @@ fn play_on(
                 add_counts(&mut sum.stats, &report.stats);
                 add_counts(&mut sum.stages, &report.stages);
                 sum.seats.extend(report.seats);
+                sum.skipped.extend(report.skipped);
                 sum
             }
         });
@@ -640,17 +643,19 @@ fn play_group(
     let damage_text = damage.map(|v| v.to_string());
     let mut host = setup
         .build_with(damage_text.as_deref())
-        .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?;
+        .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?
+        .skipping();
     let played = driver::play(&mut host, &mut *policy, request.sampling.temperature_ppm)
         .map_err(|e| Fail::Failure(e.to_string()))?;
-    let records = checked_records(request, played.records)?;
+    let records = checked_records(request, played.records, &played.skipped)?;
     let (stats, stages) = split_stats(
         host.stats(),
         played.rows,
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let seat_games = host
+    let stats = with_skips(stats, played.skipped.len())?;
+    let per_seat = host
         .seat_reports()
         .iter()
         .map(areneon_loop::damage_seat::GameReport::to_json)
@@ -660,7 +665,8 @@ fn play_group(
         Report {
             stats,
             stages,
-            seats: seat_games,
+            seats: per_seat,
+            skipped: played.skipped,
         },
     ))
 }

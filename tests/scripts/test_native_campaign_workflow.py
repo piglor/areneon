@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[2]
 PATH = ROOT / ".github/workflows/native-campaign.yml"
@@ -185,7 +186,7 @@ def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
         "DATASET_TARBALL_SHA256": (
             "f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2"
         ),
-        "FORMAT_ID": "gen9championsvgc2026regmc",
+        "FORMAT_ID": ACTIVE_FORMAT,
     }
     text = PATH.read_text(encoding="utf-8")
     assert "# ---- Pinned inputs:" in text

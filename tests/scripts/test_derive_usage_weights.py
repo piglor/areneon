@@ -20,19 +20,20 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.usage_weight_table import read_usage_weight_table
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import derive_usage_weights as mod
 from scripts.derive_usage_weights import derive, main, run
 from scripts.usage_common import DerivationError, parse_source
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmc"
+FORMAT = ACTIVE_FORMAT
 FIXTURES = ROOT / "fixtures" / "showdown" / FORMAT
 VOCABULARY = json.loads((FIXTURES / "team-vocabulary.json").read_text())
 ENGINE_DATA = json.loads((FIXTURES / "engine-data.json").read_text())
 
 CHAOS_TEXT = """
-{"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1000},
+{"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1000},
  "data": {
   "Rillaboom": {
     "Abilities": {"grassysurge": 7, "overgrow": 1},
@@ -52,17 +53,17 @@ CHAOS_TEXT = """
     "Abilities": {"x": 1}, "Items": {"nothing": 1.5}, "Moves": {"": 1},
     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {"Rillaboom": 5}}
  }}
-"""
+""".replace("__FORMAT__", ACTIVE_FORMAT)
 
 CLEAN_TEXT = """
-{"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1000},
+{"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1000},
  "data": {"Rillaboom": {
     "Abilities": {"grassysurge": 3, "overgrow": 1},
     "Items": {"leftovers": 1, "lifeorb": 1, "nothing": 2},
     "Moves": {"fakeout": 4, "grassyglide": 4, "woodhammer": 4, "uturn": 4},
     "Spreads": {"Adamant:32/0/0/0/34/0": 1, "Jolly:0/32/0/0/2/32": 1},
     "Teammates": {"Salamence": 1}}}}
-"""
+""".replace("__FORMAT__", ACTIVE_FORMAT)
 
 FILES = {
     "chaos": ("chaos.json", "https://example.test/c.json"),
@@ -260,13 +261,13 @@ def test_the_same_input_gives_the_same_bytes() -> None:
 
 def test_a_species_below_one_ppm_is_omitted_and_counted() -> None:
     text = """
-    {"info": {"metagame": "gen9championsvgc2026regmc", "cutoff": 1630, "number of battles": 1},
+    {"info": {"metagame": "__FORMAT__", "cutoff": 1630, "number of battles": 1},
      "data": {
       "Rillaboom": {"Abilities": {"grassysurge": 1}, "Items": {"nothing": 1}, "Moves": {"": 1},
                     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {}},
       "Salamence": {"Abilities": {"intimidate": 1}, "Items": {"nothing": 0.0000001}, "Moves": {"": 1},
                     "Spreads": {"Adamant:0/0/0/0/0/0": 1}, "Teammates": {}}}}
-    """
+    """.replace("__FORMAT__", ACTIVE_FORMAT)
     table, report = toy(text)
     assert [s["id"] for s in table["species"]] == ["rillaboom"]
     assert table["species"][0]["usage_ppm"] == 1_000_000
@@ -372,3 +373,42 @@ def test_an_unmapped_species_with_non_positive_teammates_still_counts_its_mass()
     table, report = derive(parse_source(json.dumps(chaos)), INPUTS, VOCABULARY, ENGINE_DATA)
     assert report["mapping_detail_ppm"]["teammates"]["no_engine_id"] > 0
     assert copy.deepcopy(table["unmapped_species_ppm"]) == 125_000
+
+
+SOURCE_FORMAT = "gen9championsvgc2026regmx"
+INTERIM_TEXT = CLEAN_TEXT.replace(FORMAT, SOURCE_FORMAT)
+
+
+def test_an_interim_record_derives_the_targets_table_from_another_formats_statistics() -> None:
+    inputs = {**INPUTS, "format_id": SOURCE_FORMAT, "target_format_id": FORMAT}
+    table, _ = derive(parse_source(INTERIM_TEXT), inputs, VOCABULARY, ENGINE_DATA)
+    assert table["format_id"] == FORMAT
+    assert all(f"{SOURCE_FORMAT}, rating cutoff" in s["attribution"] for s in table["sources"])
+    assert all(f"(interim source for {FORMAT})" in s["attribution"] for s in table["sources"])
+    read_usage_weight_table(table, VOCABULARY)
+    # The same file under the target's own record carries no interim mark.
+    own, _ = derive(parse_source(CLEAN_TEXT), INPUTS, VOCABULARY, ENGINE_DATA)
+    assert all("interim" not in s["attribution"] for s in own["sources"])
+
+
+def test_an_interim_record_refuses_a_vocabulary_of_another_format() -> None:
+    inputs = {**INPUTS, "format_id": SOURCE_FORMAT, "target_format_id": "gen9other"}
+    with pytest.raises(DerivationError, match="target format"):
+        derive(parse_source(INTERIM_TEXT), inputs, VOCABULARY, ENGINE_DATA)
+
+
+def test_an_interim_record_is_derived_through_the_command_in_the_targets_fixtures(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    inputs = {
+        **inputs_for(raw, INTERIM_TEXT),
+        "format_id": SOURCE_FORMAT,
+        "target_format_id": FORMAT,
+    }
+    record = tmp_path / "inputs.json"
+    record.write_text(json.dumps(inputs))
+    out = tmp_path / "table.json"
+    assert run(record, raw, ROOT, out, None) == 0
+    assert json.loads(out.read_text())["format_id"] == FORMAT

@@ -24,6 +24,7 @@ from areneon_ml.progress.team_sheets import (
     team_sheets_view,
     twin_of,
 )
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from tests.ml.progress.support import (
     FakeProgressPlayer,
@@ -32,7 +33,7 @@ from tests.ml.progress.support import (
     make_run,
 )
 
-OPEN_FORMAT = "gen9championsvgc2026regmcbo3"
+OPEN_FORMAT = ACTIVE_OPEN_FORMAT
 
 
 @pytest.fixture(scope="module")

@@ -1,5 +1,5 @@
 // The native backend over a wave host (ADR-032 L5a): what crosses the port, in plan order, and every way the host can break its word, each ending the attempt.
-import type { GamePlan, NativeForfeit, NativeGameRecord } from "@areneon/showdown-bridge";
+import type { GamePlan, NativeForfeit, NativeGameRecord, NativeSkip } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
@@ -12,11 +12,12 @@ const goodRecord = (entry: GamePlan): Record<string, unknown> => recordFor(entry
 const record = (entry: Pick<GamePlan, "game" | "seed" | "teams">, change: Partial<NativeGameRecord> = {}): WaveEvent => ({ kind: "record", record: { ...recordFor(entry, CTX), ...change }, steps: stepsFor(entry) });
 const forfeit = (entry: GamePlan): NativeForfeit => ({ plan_index: entry.game, loser: "p1", winner: "p2", cause: "timeout", request_seq: 3, detail: "x", turns: 2 }) as unknown as NativeForfeit;
 const done = (games: number): WaveEvent => ({ kind: "done", games });
+const skipped = (entry: Pick<GamePlan, "game">): WaveEvent => ({ kind: "skipped", skipped: { plan_index: entry.game, cause: "reader_capacity" } });
 const backendOf = (host: WaveHost, extra: Record<string, unknown> = {}) =>
   waveBackend({ host, format_id: "f", ...waveDefaults, max_turns: 100, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 7, forced: () => null as never, ...extra });
-const collect = async (host: WaveHost, plan: GamePlan[], extra: Record<string, unknown> = {}): Promise<{ items: (NativeGameRecord | NativeForfeit)[]; backend: ReturnType<typeof backendOf> }> => {
+const collect = async (host: WaveHost, plan: GamePlan[], extra: Record<string, unknown> = {}): Promise<{ items: (NativeGameRecord | NativeForfeit | NativeSkip)[]; backend: ReturnType<typeof backendOf> }> => {
   const backend = backendOf(host, extra);
-  const items: (NativeGameRecord | NativeForfeit)[] = [];
+  const items: (NativeGameRecord | NativeForfeit | NativeSkip)[] = [];
   for await (const item of backend.play(plan, null as never, CTX)) items.push(item);
   return { items, backend };
 };
@@ -209,6 +210,57 @@ describe("parseWaveEvent", () => {
 
   it("refuses everything else with a rule", () => {
     for (const bad of [null, 5, [], "x", {}, { kind: "record" }, { kind: "record", record: {}, steps: 1 }, { kind: "record", record: {}, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), team_indices: {} }, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), decisions: 1 }, steps: [] }, { kind: "forfeit" }, { kind: "forfeit", forfeit: {} }, { kind: "forfeit", forfeit: { ...forfeit(entries(1)[0] as GamePlan), loser: "p3" } }, { kind: "sample", dt_ms: -1, live: 0, slots: 0, busy: true }, { kind: "sample", dt_ms: 1, live: 0, slots: 0, busy: 1 }, { kind: "done" }, { kind: "done", games: 1.5 }]) {
+      expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
+    }
+  });
+});
+
+describe("a game the host skipped for a reader capacity refusal", () => {
+  const plan = entries(3);
+  const played = (index: number): WaveEvent => record(plan[index] as GamePlan);
+
+  it("is handed on in plan order as a skip, keeps no steps, and is accounted for in the done line's game count", async () => {
+    const { items, backend } = await collect(scriptedHost([played(2), skipped(plan[1] as GamePlan), played(0), done(3)]), plan);
+    expect(items.map((i) => i.plan_index)).toEqual([10, 11, 12]);
+    expect(items[1]).toEqual({ plan_index: 11, skipped: "reader_capacity" });
+    expect(backend.has("game-11")).toBe(false);
+    expect(backend.has("game-10")).toBe(true);
+  });
+
+  it("is not a damage-aware seat to wait a report for", async () => {
+    const counters = new WaveCounters();
+    const seated = plan.map((entry) => ({ ...entry, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1" }) as unknown as GamePlan);
+    const report = (plan_index: number) => ({ plan_index, seat: "p2" as const, counts: {}, routing: { native: 0, unadmitted: 0, abstained: {} }, shadow: { decisions: 9, differences: 0, reference_errors: 0 } });
+    const events: WaveEvent[] = [record(seated[0] as GamePlan), skipped(seated[1] as GamePlan), record(seated[2] as GamePlan), { kind: "done", games: 3, seat_reports: [report(10), report(12)] }];
+    await collect(scriptedHost(events), seated, { counters });
+    expect(counters.hostReport()).toEqual({ seat_shadow: { differences: 0, missing_reports: 0, reference_errors: 0 } });
+  });
+
+  it("is held to the cap of the attempt: one game in a hundred, at least one", async () => {
+    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), skipped(plan[2] as GamePlan), done(3)]), plan)).rejects.toThrow(/more games than the attempt's cap/);
+    const many = Array.from({ length: 200 }, (_, game) => selfEntry(game + 10));
+    const events: WaveEvent[] = [...many.slice(2).map((e) => record(e)), skipped(many[0] as GamePlan), skipped(many[1] as GamePlan), done(200)];
+    const { items } = await collect(scriptedHost(events), many);
+    expect(items).toHaveLength(200);
+    const three: WaveEvent[] = [...many.slice(3).map((e) => record(e)), ...many.slice(0, 3).map((e) => skipped(e)), done(200)];
+    await expect(collect(scriptedHost(three), many)).rejects.toThrow(/more games than the attempt's cap/);
+  });
+
+  it("fails closed on a skip for a game the plan did not ask for, a game skipped twice, or a game that also has a record", async () => {
+    const stranger = skipped({ game: 99 });
+    await expect(collect(scriptedHost([played(0), stranger, done(3)]), plan)).rejects.toThrow(/did not ask for/);
+    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), skipped(plan[1] as GamePlan), done(3)]), plan)).rejects.toThrow(/twice/);
+    await expect(collect(scriptedHost([played(0), skipped(plan[0] as GamePlan), done(3)]), plan)).rejects.toThrow(/twice/);
+  });
+
+  it("counts toward the done line's games: a host that leaves a game out of both fails closed", async () => {
+    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), done(2)]), plan)).rejects.toThrow(/game count is not the plan's/);
+    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), done(3)]), plan)).rejects.toThrow(/without all of the attempt's games/);
+  });
+
+  it("is a line of exactly a plan index and the cause reader_capacity", () => {
+    expect(parseWaveEvent({ kind: "skipped", skipped: { plan_index: 3, cause: "reader_capacity" } }).kind).toBe("skipped");
+    for (const bad of [{ kind: "skipped" }, { kind: "skipped", skipped: { plan_index: 3 } }, { kind: "skipped", skipped: { plan_index: -1, cause: "reader_capacity" } }, { kind: "skipped", skipped: { plan_index: 1.5, cause: "reader_capacity" } }, { kind: "skipped", skipped: { plan_index: 3, cause: "other" } }, { kind: "skipped", skipped: { plan_index: 3, cause: "reader_capacity", extra: 1 } }, { kind: "skipped", skipped: [] }]) {
       expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
     }
   });

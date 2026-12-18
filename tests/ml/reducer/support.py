@@ -8,9 +8,10 @@ from typing import Any
 
 from areneon_ml.reducer import BattleState, PokemonState, Vocabulary, reduce_channel
 from areneon_ml.reducer.vocab import to_id
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-FORMAT_DIR = ROOT / "fixtures" / "showdown" / "gen9championsvgc2026regmc"
+FORMAT_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT
 VOCAB = Vocabulary.from_engine_data(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
 TEAM: list[dict[str, Any]] = json.loads((FORMAT_DIR / "synthetic-team.json").read_text())
 

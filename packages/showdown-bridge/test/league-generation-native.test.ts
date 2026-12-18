@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { GOLDEN_FORMAT, firstLegal } from "../src/golden.ts";
-import { type Engine, loadEngine, type NativeGameRecord, type PolicyClient } from "../src/index.ts";
+import { type Engine, loadEngine, type NativeGameRecord, type NativeSkip, type PolicyClient } from "../src/index.ts";
 import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -186,6 +186,53 @@ describe("the native play seam", () => {
     const change = { routed_policy_id: ROUTED, native: { route: () => all, play: short, writers: 1 } };
     await expect(playEntries(opts("short", change))).rejects.toThrow(/played 2 of the/);
     expect(existsSync(join(dir, "short", "episodes"))).toBe(false);
+  }, 300_000);
+});
+
+describe("a native game the backend skipped for a reader capacity refusal", () => {
+  /** The backend plays every routed game but the ones named, which it says it skipped. */
+  const skipping = (skip: ReadonlySet<number>) =>
+    async function* (entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | NativeSkip> {
+      for (const entry of entries) {
+        if (skip.has(entry.game)) yield { plan_index: entry.game, skipped: "reader_capacity" };
+        else yield* nativePlay([entry]);
+      }
+    };
+
+  it("is listed as skipped, with no Episode, no winner and no turns, and every other game is as in a run that played them all", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    const target = (plan[1] as GamePlan).game;
+    const route = { route: () => all, writers: 2 };
+    const played = await playEntries(opts("skipped", { routed_policy_id: ROUTED, native: { ...route, play: skipping(new Set([target])) } }));
+    const whole = await playEntries(opts("not-skipped", { routed_policy_id: ROUTED, native: { ...route, play: nativePlay } }));
+    expect(played.map((e) => e.game)).toEqual(plan.map((e) => e.game));
+    const skipped = played.find((e) => e.game === target);
+    expect(skipped?.row).toMatchObject({ game: target, outcome: "skipped", winner: null, turns: 0, engine: "native" });
+    expect(skipped?.stored).toEqual([]);
+    expect(played.filter((e) => e.game !== target)).toEqual(whole.filter((e) => e.game !== target));
+    const files = readdirSync(join(dir, "skipped", "episodes")).filter((n) => n.endsWith(".json")).map((n) => n.replace(".json", "")).sort();
+    expect(files).toEqual(stored(played));
+  }, 300_000);
+
+  it("is held to the cap: one game in a hundred, at least one; a second skip in a small generation fails it and leaves no Episode", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    const two = new Set([(plan[0] as GamePlan).game, (plan[1] as GamePlan).game]);
+    await expect(playEntries(opts("over-cap", { routed_policy_id: ROUTED, native: { route: () => all, play: skipping(two), writers: 2 } }))).rejects.toThrow(/more games than the attempt's cap/);
+    expect(existsSync(join(dir, "over-cap", "episodes"))).toBe(false);
+  }, 300_000);
+
+  it("is neither played twice nor also given a record", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    async function* both(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | NativeSkip> {
+      for (const entry of entries.slice(0, 1)) {
+        yield { plan_index: entry.game, skipped: "reader_capacity" };
+        yield* nativePlay([entry]);
+      }
+    }
+    await expect(playEntries(opts("both", { routed_policy_id: ROUTED, native: { route: () => all, play: both, writers: 1 } }))).rejects.toThrow(/did not ask it to play, or returned it twice/);
   }, 300_000);
 });
 

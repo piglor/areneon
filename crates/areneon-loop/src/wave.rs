@@ -107,6 +107,20 @@ pub enum AttemptError {
     DamageAware(DamageAwareError),
     /// The played-priors file could not be written: the re-score would find none (fail closed).
     Priors(PriorsError),
+    /// More games were skipped for a reader capacity refusal than the attempt's cap allows (fail closed: a defect that
+    /// refuses many games is not a rare game).
+    SkipCap {
+        skipped: usize,
+        cap: usize,
+    },
+}
+
+/// The most games an attempt of `planned` games may skip for a reader capacity refusal: one in a hundred, rounded up,
+/// and at least one. A reader that refuses more than that has a defect, not an unusual game, and the attempt fails.
+#[must_use]
+pub const fn skip_cap(planned: usize) -> usize {
+    let cap = planned.div_ceil(100);
+    if cap == 0 { 1 } else { cap }
 }
 
 impl fmt::Display for AttemptError {
@@ -127,6 +141,10 @@ impl fmt::Display for AttemptError {
             Self::Rows(e) => e.fmt(f),
             Self::DamageAware(e) => e.fmt(f),
             Self::Priors(e) => e.fmt(f),
+            Self::SkipCap { skipped, cap } => write!(
+                f,
+                "{skipped} games were skipped for a reader capacity refusal, over the cap of {cap}"
+            ),
         }
     }
 }
@@ -443,6 +461,10 @@ pub struct Half<E: Engine> {
     /// The pinned rows of the half-wave, allocated once (step L3c); `None` when the observer encodes none.
     arena: Option<RowArena>,
     finished: Vec<NativeGameRecord>,
+    /// Whether a game the reader refuses for capacity is skipped (see [`Half::allow_reader_skips`]).
+    skips: bool,
+    /// The plan indices of the games skipped, in the order they were.
+    skipped: Vec<u32>,
     stats: Stats,
 }
 
@@ -468,8 +490,23 @@ impl<E: Engine> Half<E> {
             rows: Vec::new(),
             arena,
             finished: Vec::new(),
+            skips: false,
+            skipped: Vec::new(),
             stats: Stats::default(),
         }
+    }
+
+    /// From now on a game whose reader refuses a line for capacity ([`EncodeError::ReaderCapacity`]) is dropped from its
+    /// slot, with no record and no rows, and its plan index is kept ([`Half::take_skipped`]); the slot is free for the next
+    /// game. Any other refusal still fails the attempt. Off by default, so a half fails closed on every refusal; the
+    /// caller holds the number of skips to a cap ([`skip_cap`]).
+    pub const fn allow_reader_skips(&mut self) {
+        self.skips = true;
+    }
+
+    /// The plan indices of the games skipped since the last call, emptying the list.
+    pub fn take_skipped(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.skipped)
     }
 
     /// The empty slots, ascending.
@@ -803,7 +840,26 @@ impl<E: Engine> Half<E> {
     /// arena no other job holds. The places, the answer offsets and every written value are those of encoding the
     /// rows one after the other in slot order, whatever the number of workers; the first error in that order is
     /// the attempt's (an arena too small for the rows is found before any row is encoded).
+    ///
+    /// A game whose reader refuses a line for capacity is dropped (when the half skips such games) and the rows are
+    /// built again without it, so the places and offsets are those of a wave that never held the game.
     fn build_rows(&mut self) -> Result<(), AttemptError> {
+        loop {
+            let refused = self.build_rows_once()?;
+            if refused.is_empty() {
+                return Ok(());
+            }
+            for slot in refused {
+                if let Some(game) = self.games[slot].take() {
+                    self.skipped.push(game.entry.index);
+                }
+            }
+        }
+    }
+
+    /// One pass of [`Half::build_rows`]: the slots of the games the reader refused for capacity, none when every row
+    /// is built.
+    fn build_rows_once(&mut self) -> Result<Vec<Slot>, AttemptError> {
         self.rows.clear();
         let cfg = self.cfg.clone();
         let encoder = cfg.observer.rows();
@@ -841,18 +897,19 @@ impl<E: Engine> Half<E> {
             }
         }
         let Some(encoder) = encoder else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         if self.rows.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let no_rows = EncodeError::Request("a policy seat has no rows to fill");
         let arena = self.arena.as_mut().ok_or(no_rows)?;
         let counts: Vec<usize> = self.rows.iter().map(|r| r.n).collect();
         let mut outs = arena.split(&counts)?.into_iter();
         let mut channels = channels.into_iter();
-        let (mut jobs, mut ordinal, mut offset) = (Vec::new(), 0, 0);
-        for game in self.games.iter_mut().flatten() {
+        let (mut jobs, mut job_slots, mut ordinal, mut offset) = (Vec::new(), Vec::new(), 0, 0);
+        for (slot, game) in self.games.iter_mut().enumerate() {
+            let Some(game) = game else { continue };
             let Game {
                 parked,
                 decisions,
@@ -881,6 +938,7 @@ impl<E: Engine> Half<E> {
                 ordinal += 1;
                 offset += request.candidates.len();
             }
+            job_slots.push(slot);
             jobs.push(job);
         }
         let done: Vec<Result<Vec<RowRef>, AttemptError>> = jobs
@@ -888,12 +946,21 @@ impl<E: Engine> Half<E> {
             .map(|job| encode_game(encoder, job))
             .collect();
         let mut places = self.rows.iter_mut();
-        for game in done {
-            for row in game? {
-                places.next().expect("a place per row").row = Some(row);
+        let mut refused = Vec::new();
+        for (slot, game) in job_slots.into_iter().zip(done) {
+            match game {
+                Ok(rows) => {
+                    for row in rows {
+                        places.next().expect("a place per row").row = Some(row);
+                    }
+                }
+                Err(AttemptError::Rows(EncodeError::ReaderCapacity(_))) if self.skips => {
+                    refused.push(slot);
+                }
+                Err(error) => return Err(error),
             }
         }
-        Ok(())
+        Ok(refused)
     }
 
     fn apply_now(&mut self, answers: &[f32]) -> Result<(), AttemptError> {

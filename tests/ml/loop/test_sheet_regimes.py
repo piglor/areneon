@@ -33,12 +33,13 @@ from areneon_ml.loop.sheet_regimes import (
     regime_digest,
     self_play_regimes,
 )
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import MANIFEST, FakePlayer, make_loop
 from tests.ml.model.support import SAMPLES
 
-OPEN = "gen9championsvgc2026regmcbo3"
+OPEN = ACTIVE_OPEN_FORMAT
 
 
 def raw_config(**sheet: Any) -> dict[str, Any]:

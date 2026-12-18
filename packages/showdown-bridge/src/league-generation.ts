@@ -37,7 +37,7 @@ import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-ha
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
-import type { NativeForfeit, NativeGameRecord } from "./native-episode.ts";
+import { type NativeForfeit, type NativeGameRecord, type NativeSkip, skipCap } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -585,7 +585,11 @@ export interface GameRow {
   game: number;
   seed: string;
   opponent: string;
-  outcome: "played" | "forfeit";
+  /**
+   * `skipped` is only a native game the host skipped for a reader capacity refusal (`native.reader_capacity_skips`): it has no winner, no turns and no Episode,
+   * and is neither played nor forfeited. Absent from every run that skipped no game, so those keep their bytes.
+   */
+  outcome: "played" | "forfeit" | "skipped";
   winner: Player | null;
   turns: number;
   /** Only on a forfeited game: the seat that lost, why, at which request of its channel, and the harness's detail (#912). */
@@ -1025,7 +1029,7 @@ const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">)
 export interface NativePlay {
   route: (plan: readonly GamePlan[]) => ReadonlySet<number>;
   /** Yields the records of the games it is given; `tools` builds the guarded actors of a game, as a Showdown game's are built. */
-  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | NativeForfeit>;
+  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
   writers: number;
   /** The counts of a game's native damage-aware seat, readable once `play` has ended (a wave host reports them in its done line). Absent for a host that seats none: a damage-aware game it plays then has no baseline report. */
   seat_counts?: (plan_index: number) => Readonly<Record<string, number>> | undefined;
@@ -1154,11 +1158,17 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   const manifestOf = (record: NativeGameRecord): VersionManifest =>
     regimes !== undefined && (byGame.get(record.plan_index) as GamePlan).format_id === config.sheet_regimes?.open_format ? regimes.open : closedManifest;
   const forfeited = new Map<number, NativeForfeit>();
+  const skipped = new Set<number>();
   async function* seen(): AsyncGenerator<NativeGameRecord> {
     const tools = nativeTools(options);
     for await (const record of native.play(plan, tools)) {
-      if (!byGame.has(record.plan_index) || finished.has(record.plan_index) || forfeited.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
+      if (!byGame.has(record.plan_index) || finished.has(record.plan_index) || forfeited.has(record.plan_index) || skipped.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
       const rows = tools.finish(record.plan_index);
+      // A skipped game has no Episode and no result: it is listed as skipped and counted, and never reaches the Episode writer.
+      if ("skipped" in record) {
+        skipped.add(record.plan_index);
+        continue;
+      }
       // A forfeit has no Episode: it is a scored loss with its cause, and never reaches the Episode writer.
       if ("loser" in record) {
         forfeited.set(record.plan_index, record);
@@ -1168,7 +1178,8 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
       yield Object.keys(rows).length === 0 ? record : { ...record, decisions: [...record.decisions, ...decisionsWithRows(record, rows)] };
     }
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
-    if (finished.size + forfeited.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size} of the ${plan.length} games it was given`);
+    if (skipped.size > skipCap(plan.length)) throw new GenerationError("the native backend skipped more games than the attempt's cap allows");
+    if (finished.size + forfeited.size + skipped.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size + skipped.size} of the ${plan.length} games it was given`);
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
@@ -1184,7 +1195,12 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     const entry = byGame.get(plan_index) as GamePlan;
     return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [], ...(native.seat_counts?.(plan_index) === undefined ? {} : nativeBaseline(withRecords, native, entry)) };
   });
-  return [...played, ...lost].sort((a, b) => a.game - b.game);
+  // A skipped game keeps its place in the plan's order, with no winner, no turns and no Episode.
+  const left = [...skipped].map((plan_index) => {
+    const entry = byGame.get(plan_index) as GamePlan;
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "skipped" as const, winner: null, turns: 0, engine: "native" as const }, episodes: [], stored: [] };
+  });
+  return [...played, ...lost, ...left].sort((a, b) => a.game - b.game);
 }
 
 /** The routed id of a native generation must name another policy than the pair's own and than any configured baseline (ADR-032 section 4). */

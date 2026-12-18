@@ -192,10 +192,11 @@ def read_games(
             raise InspectError(
                 f"g{generation:06d} game {index}: plan.json and generation.json differ"
             )
-        if row.outcome == "forfeit":
+        if row.outcome in ("forfeit", "skipped"):
             if games is None:
                 continue
-            raise InspectError(f"g{generation:06d} game {index} was forfeited: it has no replay")
+            what = "forfeited" if row.outcome == "forfeit" else "skipped"
+            raise InspectError(f"g{generation:06d} game {index} was {what}: it has no replay")
         files = by_seed.get(row.seed, {})
         if sorted(files) != sorted(SEATS):
             raise InspectError(f"g{generation:06d} game {index}: it needs one Episode per seat")
