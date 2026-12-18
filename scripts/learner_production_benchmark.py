@@ -18,7 +18,14 @@ features) are not on; the model sizes are the production ones.
 
 Swept per configuration: the data placement (``host``: every minibatch is padded and copied per
 step; ``resident``: the learner's own device-resident store, ``--learner-resident-mb``) and the
-teacher fetch's worker processes (``--load-processes``). Precision is fp32 only.
+teacher fetch's worker processes (``--load-processes``). Precision is fp32 unless the matrix
+(``--matrix``) asks for the TF32 and bf16 measurements.
+
+The teacher's encoded examples are cached beside the stream (``teacher_cache``): the first
+``fetch`` of a stream encodes all of them and writes the cache, every later one reads only the
+drawn examples. The first (warm-up) iteration of the first configuration pays that one-time build,
+so keep ``--warmup`` at 1 or more for timed figures. ``--score-batch`` sets the decisions per
+no-gradient scoring pass independently of the micro-batch.
 
 The teacher's encoded examples are cached beside the stream (``teacher_cache``): the first
 ``fetch`` of a stream encodes all of them and writes the cache, every later one reads only the
@@ -73,9 +80,10 @@ from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner, 
 from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
-from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
+from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
 
 from scripts import learner_benchmark as base
+from scripts import learner_benchmark_matrix as matrix
 from tests.ml.learner.support import episode_lines, stream_of
 from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
 
@@ -83,6 +91,10 @@ ROOT = base.ROOT
 BenchmarkError = base.BenchmarkError
 RESULT_FORMAT = 1
 PLACEMENTS = base.PLACEMENTS
+#: ``fp32`` is the learner as it is; ``tf32`` lets float32 matmuls and convolutions use TF32 tensor
+#: cores; ``bf16`` runs ``Learner.train`` under bfloat16 autocast. The last two are measurements:
+#: the learner's own default never changes.
+PRECISIONS = matrix.PRECISIONS
 
 #: The settings of the l1 lineage run's learner that the step's cost depends on (the run config
 #: of ``public-l1-lineage-001``, the ``ppo`` block; ``epochs`` and ``minibatch_size`` are the
@@ -295,6 +307,60 @@ def build_learner(  # noqa: PLR0913, PLR0917
     return learner
 
 
+# ---------------------------------------------------------------- precision and the teacher cache
+
+
+def precision_supported(precision: str, device: torch.device) -> bool:
+    """Whether ``device`` can run ``precision``: TF32 needs a CUDA device of compute capability 8
+    or more, bf16 needs native bf16 on a CUDA device (anything on the CPU)."""
+    if precision == "tf32":
+        return device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8  # noqa: PLR2004
+    return base.precision_supported(precision, device)
+
+
+@contextlib.contextmanager
+def precision_context(precision: str, device: torch.device) -> Iterator[None]:
+    """Run the block in ``precision`` and leave the process-wide matmul settings as they were."""
+    if precision not in PRECISIONS:
+        raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
+    if precision == "bf16":
+        # The networks' outputs are widened to float32, as mixed-precision training does with the
+        # loss inputs: the matmuls run in bf16, the loss and the stored log-probabilities do not.
+        forward = PolicyNetwork.forward
+
+        def widened(self: PolicyNetwork, batch: Any) -> PolicyOutput:
+            out = forward(self, batch)
+            return PolicyOutput(out.logits.float(), out.value.float())
+
+        PolicyNetwork.forward = widened  # type: ignore[method-assign]
+        try:
+            with torch.autocast(device.type, dtype=torch.bfloat16):
+                yield
+        finally:
+            PolicyNetwork.forward = forward  # type: ignore[method-assign]
+    elif precision == "tf32":
+        matmul, cudnn = torch.get_float32_matmul_precision(), torch.backends.cudnn.allow_tf32
+        torch.set_float32_matmul_precision("high")
+        torch.backends.cudnn.allow_tf32 = True
+        try:
+            yield
+        finally:
+            torch.set_float32_matmul_precision(matmul)
+            torch.backends.cudnn.allow_tf32 = cudnn
+    else:
+        yield
+
+
+def uncached_teacher(teacher: TeacherSet) -> TeacherSet:
+    """The same teacher stream without its encoded-example cache: every fetch reads and encodes
+    from the stream, as a run did before the cache. The original keeps its cache."""
+    plain = copy.copy(teacher)
+    plain._cache_key = None
+    plain._cache = None
+    plain._ready = {}
+    return plain
+
+
 # ---------------------------------------------------------------- the phase split
 
 
@@ -455,11 +521,15 @@ def measure(  # noqa: PLR0913
     profile_runs: int,
     clock: Callable[[], float] = time.perf_counter,
     score_batch: int | None = None,
+    precision: str = "fp32",
+    teacher_cache: bool = True,
     prefetch: bool = False,
     fused_adam: bool = False,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
-    on the device is a result."""
+    on the device is a result, and so is a precision the device cannot run."""
+    if precision not in PRECISIONS:
+        raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
     if placement_name not in PLACEMENTS:
         raise BenchmarkError(f"the placement is one of {PLACEMENTS}, not {placement_name!r}")
     if load_processes < 1:
@@ -476,11 +546,16 @@ def measure(  # noqa: PLR0913
         "epochs": epochs,
         "placement": placement_name,
         "load_processes": load_processes,
-        "precision": "fp32",
+        "precision": precision,
+        "teacher_cache": teacher_cache,
         "resident_budget_bytes": resident_mb << 20 if placement_name == "resident" else None,
         "run_config_hash": config.hash,
     }
+    if not precision_supported(precision, device):
+        entry["status"] = "unsupported"
+        return entry
     learner: Learner | None = None
+    teacher_set = inputs.teacher if teacher_cache else uncached_teacher(inputs.teacher)
     try:
         learner = build_learner(
             config,
@@ -492,11 +567,12 @@ def measure(  # noqa: PLR0913
             prefetch,
             fused_adam,
         )
-        inputs.teacher.processes = load_processes
+        teacher_set.processes = load_processes
 
-        def train_step(teacher: Any = inputs.teacher) -> TrainReport:
+        def train_step(teacher: Any = teacher_set) -> TrainReport:
             assert learner is not None
-            return learner.train(inputs.steps, None, teacher)
+            with precision_context(precision, device):
+                return learner.train(inputs.steps, None, teacher)
 
         entry |= base.time_iterations(
             train_step,
@@ -506,6 +582,7 @@ def measure(  # noqa: PLR0913
             clock=clock,
             meter=base.cuda_meter(device),
         )
+        entry["teacher_cache_active"] = teacher_set._cache is not None
         entry["resident_bytes_used"] = learner._resident_used if learner.resident_bytes else None
         entry["status"] = (
             "resident_over_budget"
@@ -513,8 +590,7 @@ def measure(  # noqa: PLR0913
             else "ok"
         )
         profiles = [
-            profile_step(train_step, inputs.teacher, device, clock=clock)
-            for _ in range(profile_runs)
+            profile_step(train_step, teacher_set, device, clock=clock) for _ in range(profile_runs)
         ]
         if profiles:
             entry |= median_split(profiles)
@@ -548,6 +624,7 @@ class Variant:
 
     micro_batch: int | None
     score_batch: int | None
+    precision: str = "fp32"
     #: ``+prefetch``: copy the next chunk on a side stream (bit-identical, CUDA only).
     prefetch: bool = False
     #: ``+fused``: the fused Adam kernel (rounds differently from the default).
@@ -555,21 +632,27 @@ class Variant:
 
 
 def parse_variant(text: str) -> Variant:
-    """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value,
-    each optionally followed by ``+prefetch`` and/or ``+fused`` (``64+prefetch+fused``)."""
-    text, *flags = text.split("+")
+    """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value, each
+    optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``), then by
+    ``+prefetch`` and/or ``+fused`` (``64@bf16+prefetch+fused``)."""
+    head, *flags = text.split("+")
     if not set(flags) <= {"prefetch", "fused"}:
         raise BenchmarkError(f"a variant's options are +prefetch and +fused, not {flags}")
-    parts = text.split(":")
+    body, *tail = head.split("@")
+    if len(tail) > 1 or (tail and tail[0] not in PRECISIONS):
+        raise BenchmarkError(f"a variant ends in @{'|@'.join(PRECISIONS)} or nothing, not {text!r}")
+    parts = body.split(":")
     if not 1 <= len(parts) <= 2:  # noqa: PLR2004
         raise BenchmarkError(f"a variant is MICRO or MICRO:SCORE, not {text!r}")
     try:
         values = [None if p.lower() == "none" else int(p) for p in parts]
     except ValueError as error:
         raise BenchmarkError(f"a variant is made of integers or none, not {text!r}") from error
+    second = values[1] if len(values) > 1 else None
     return Variant(
         values[0],
-        values[1] if len(values) == 2 else None,  # noqa: PLR2004
+        second,
+        tail[0] if tail else "fp32",
         "prefetch" in flags,
         "fused" in flags,
     )
@@ -696,7 +779,8 @@ def equivalence(  # noqa: PLR0913
         )
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
-        learner.train(inputs.steps, None, inputs.teacher)
+        with precision_context(variant.precision, device):
+            learner.train(inputs.steps, None, inputs.teacher)
         rows, values = probe_outputs(learner, held_out)
         runs.append((start_params, start_rows, start_values, _floats(learner), rows, values))
     (p0, r0, v0, pa, ra, va), (p1, _r1, _v1, pb, rb, vb) = runs
@@ -813,6 +897,187 @@ def run_sweep(  # noqa: PLR0913
     }
 
 
+def run_matrix(  # noqa: PLR0913
+    *,
+    commit: str,
+    cases: Sequence[matrix.Case],
+    equivalences: Sequence[tuple[str, str]],
+    device_name: str = "cuda",
+    model: str = "public",
+    placement: str = "resident",
+    minibatch: int = PRODUCTION_PPO["minibatch_size"],
+    epochs: int = PRODUCTION_PPO["epochs"],
+    resident_mb: int = 8192,
+    decisions: int = 9654,
+    teacher_examples: int | None = None,
+    iterations: int = 3,
+    warmup: int = 1,
+    profile_runs: int = 1,
+    probe: int = 512,
+    equivalence_load_processes: int = 1,
+    profile: str | None = None,
+    budget_seconds: float | None = None,
+    work_dir: Path | None = None,
+    clock: Callable[[], float] = time.perf_counter,
+    progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
+) -> dict[str, Any]:
+    """Every case of the matrix, then every equivalence pair, on one set of synthetic inputs.
+
+    The teacher cache is built once and timed before the first case, so a cache-on case measures
+    the steady state. Cases still waiting when ``budget_seconds`` has passed are recorded as
+    skipped; a pair that needs a precision the device lacks, or that does not fit its memory, is
+    recorded with that status. The result is the raw record ``matrix.summarise`` reads.
+    """
+    if work_dir is not None:
+        refuse_private_path(work_dir)
+    device = configure_learner(production_config(model, minibatch, epochs, device_name, "0" * 64))
+    torch.manual_seed(0)
+    with tempfile.TemporaryDirectory(dir=work_dir, prefix="learner-production-") as directory:
+        inputs = build_inputs(model, decisions, Path(directory), teacher_examples)
+        built = clock()
+        inputs.teacher.fetch([0])  # the one-time encode of the whole stream into its cache
+        build_seconds = clock() - built
+        started = clock()
+        results: list[dict[str, Any]] = []
+        for case in cases:
+            if budget_seconds is not None and clock() - started > budget_seconds:
+                entry: dict[str, Any] = {
+                    "model": model,
+                    "micro_batch": case.micro_batch,
+                    "load_processes": case.load_processes,
+                    "teacher_cache": case.teacher_cache,
+                    "precision": case.precision,
+                    "status": "skipped_time_budget",
+                }
+            else:
+                entry = _guarded(
+                    measure,
+                    inputs=inputs,
+                    model=model,
+                    minibatch=minibatch,
+                    epochs=epochs,
+                    placement_name=placement,
+                    load_processes=case.load_processes,
+                    micro_batch=case.micro_batch,
+                    resident_mb=resident_mb,
+                    device_name=device_name,
+                    iterations=iterations,
+                    warmup=warmup,
+                    profile_runs=profile_runs,
+                    clock=clock,
+                    precision=case.precision,
+                    teacher_cache=case.teacher_cache,
+                )
+            entry["case"] = case.name
+            results.append(entry)
+            progress(entry)
+        compared = [
+            _pair_record(
+                pair,
+                device,
+                lambda first, second: equivalence(
+                    inputs=inputs,
+                    model=model,
+                    minibatch=minibatch,
+                    epochs=epochs,
+                    device_name=device_name,
+                    first=first,
+                    second=second,
+                    load_processes=equivalence_load_processes,
+                    probe=probe,
+                ),
+            )
+            for pair in equivalences
+        ]
+        per_role, teacher_size = inputs.per_role, inputs.teacher_examples
+    return {
+        "result_format": RESULT_FORMAT,
+        "data": (
+            "synthetic: the committed random-play corpus of the Reg M-C format, repeated, for the "
+            "generation's decisions and for the teacher stream; freshly initialised seeded networks"
+        ),
+        "profile": profile,
+        "environment": environment(device, commit),
+        "synthetic_decisions_per_role": per_role,
+        "teacher_battle_examples": teacher_size,
+        "teacher_cache_build_seconds": build_seconds,
+        "placement": placement,
+        "settings": {"ppo": PRODUCTION_PPO, "learner_generation": PRODUCTION_GENERATION},
+        "iterations": iterations,
+        "warmup": warmup,
+        "results": results,
+        "equivalence": compared,
+    }
+
+
+def _guarded(function: Callable[..., dict[str, Any]], **arguments: Any) -> dict[str, Any]:
+    """``function(**arguments)``, or, if it raises, a result with status ``error`` and the
+    exception's type (never its message), so one bad case never takes down the whole run."""
+    try:
+        return function(**arguments)
+    except Exception as error:
+        return {
+            "model": arguments.get("model"),
+            "micro_batch": arguments.get("micro_batch"),
+            "load_processes": arguments.get("load_processes"),
+            "teacher_cache": arguments.get("teacher_cache"),
+            "precision": arguments.get("precision"),
+            "status": "error",
+            "error_type": type(error).__name__,
+        }
+
+
+def _pair_record(
+    pair: tuple[str, str],
+    device: torch.device,
+    compare: Callable[[Variant, Variant], dict[str, Any]],
+) -> dict[str, Any]:
+    """One equivalence pair as a record: the comparison, or why there is none."""
+    name = ",".join(pair)
+    first, second = (parse_variant(p) for p in pair)
+    if not all(precision_supported(v.precision, device) for v in (first, second)):
+        return {"pair": name, "status": "unsupported"}
+    try:
+        record = {"status": "ok"} | compare(first, second)
+    except torch.cuda.OutOfMemoryError:
+        record = {"status": "out_of_memory"}
+    except Exception as error:
+        record = {"status": "error", "error_type": type(error).__name__}
+    finally:
+        gc.collect()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+    return {"pair": name, **record}
+
+
+def _matrix_main(args: argparse.Namespace) -> int:
+    record = run_matrix(
+        commit=base.head_commit(),
+        cases=matrix.build_cases(args.matrix, args.matrix_loaders),
+        equivalences=matrix.equivalence_pairs(args.matrix),
+        device_name=args.device,
+        model=args.model,
+        placement=args.matrix_placement,
+        minibatch=args.minibatch,
+        epochs=args.epochs,
+        resident_mb=args.resident_mb,
+        decisions=args.decisions,
+        teacher_examples=args.teacher_examples,
+        iterations=args.iterations,
+        warmup=args.warmup,
+        profile_runs=args.profile_runs,
+        probe=args.probe,
+        equivalence_load_processes=args.load_processes[0],
+        profile=args.matrix,
+        budget_seconds=args.budget_seconds,
+        progress=lambda e: print(
+            json.dumps({k: v for k, v in e.items() if k != "utilisation_readings"})
+        ),
+    )
+    args.out.write_text(json.dumps(matrix.summarise(record), indent=1, sort_keys=True) + "\n")
+    return 0
+
+
 def _equivalence_main(args: argparse.Namespace) -> int:
     parts = args.equivalence.split(",")
     if len(parts) != 2:  # noqa: PLR2004
@@ -881,7 +1146,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "and data, and how far apart they end (a variant is MICRO or MICRO:SCORE, e.g. 64,256)",
     )
     parser.add_argument("--probe", type=int, default=512, help="held-out decisions to compare on")
+    parser.add_argument(
+        "--matrix",
+        default=None,
+        choices=matrix.PROFILES,
+        help="instead of the sweep: the run matrix of that profile (micro-batch, workers, teacher "
+        "cache, precision) and its equivalence pairs, as one summary JSON",
+    )
+    parser.add_argument("--matrix-loaders", type=int, nargs="+", default=[1, 2, 4])
+    parser.add_argument("--matrix-placement", default="resident", choices=PLACEMENTS)
     args = parser.parse_args(argv)
+    if args.matrix is not None:
+        return _matrix_main(args)
     if args.equivalence is not None:
         return _equivalence_main(args)
     record = run_sweep(
