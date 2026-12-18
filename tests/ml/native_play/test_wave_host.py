@@ -565,3 +565,22 @@ def test_a_wave_without_a_damage_aware_seat_keeps_its_bytes(tmp_path: Path) -> N
     code, out, err = run(tmp_path, text)
     assert code == 0, err
     assert "seat_reports" not in lines_of(out)[-1]
+
+
+def test_a_wave_asks_for_blocking_sync_before_its_context_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from areneon_ml.native_play import cuda_sync  # noqa: PLC0415
+
+    asked: list[str] = []
+    event = {"kind": "cuda_sync", "device": 0, "sync": "blocking"}
+
+    def fake(device: Any, loader: Any = None) -> dict[str, Any]:
+        asked.append(str(device))
+        return event
+
+    monkeypatch.setattr(cuda_sync, "set_blocking_sync", fake)
+    code, _out, err = run(tmp_path, json.dumps(request(2, tmp_path / "inference-env.json")) + "\n")
+    assert code == 0, err
+    assert len(asked) == 1
+    assert wh.EVIDENCE_PREFIX + '{"device":0,"kind":"cuda_sync","sync":"blocking"}' in err
