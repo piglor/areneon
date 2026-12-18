@@ -1,5 +1,6 @@
 // The engine-sheet/1 and revealed-only/1 builders (ADR-027 slice 3, #1151): values against the true teams, the
 // open-regime and closed-regime invariance with negative controls, A1/A2 equality, the type rule and a source scan.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { interpretChannel, type PublicState } from "@areneon/public-state";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -12,13 +13,17 @@ import {
   type PlayerChannel,
   playerChannel,
   randomLegalActor,
+  opponentSheetProblem,
   readOpponentSheet,
   readTrainingExample,
   revealedOnlySheet,
   REVEALED_ONLY_HASH,
   ENGINE_SHEET_HASH,
+  engineSheetHashOf,
   SheetBuildError,
   sheetFromChannel,
+  sheetSourceFits,
+  sheetWithBrought,
   type StampedTeam,
 } from "../src/index.ts";
 import { loadOpenSheetCorpus, OPEN_SHEET_FORMAT } from "../src/open-sheet-corpus.ts";
@@ -312,5 +317,64 @@ describe("what the builders can see", () => {
   it("a TrainingExample carrying an oracle block is refused by the reader", () => {
     const example = JSON.parse(readFileSync(`${SAMPLES_DIR}/v1/training-example/invalid/opponent-sheet-oracle-kind.json`, "utf8")) as Json;
     expect(() => readTrainingExample(example)).toThrow();
+  });
+});
+
+// The open regime with the belief as the source of brought_ppm (ADR-027 section 2 and 3, slice 6).
+describe("engineSheetHashOf and sheetWithBrought", () => {
+  const FEATURES = "ab".repeat(32);
+  const [firstOpen] = open as [RandomBattleFile];
+  const [first] = requestPrefixes(firstOpen, "p1", "open") as [PlayerChannel];
+  const base = sheetFromChannel(first, OPEN);
+  const belief = (brought: [number, "predicted" | "revealed" | "unknown"][], refusal?: "reader_flagged") =>
+    ({
+      source: { kind: "belief", hash: FEATURES, ...(refusal === undefined ? {} : { refusal }) },
+      slots: base.slots.map((slot, i) => ({ ...slot, item: { source: "unknown", entries: [], other_ppm: 0 }, ability: { source: "unknown", entries: [], other_ppm: 0 }, nature: { source: "unknown", entries: [], other_ppm: 0 }, moves: { source: "unknown", entries: [], slots_known: 0 }, brought_ppm: brought[i]?.[0] ?? 0, brought_source: brought[i]?.[1] ?? "unknown" })),
+    }) as unknown as typeof base;
+
+  it("hashes the JCS of the feature set, the builders format and the belief feature set hash (written out by hand, as the Python worker derives it)", () => {
+    const literal = `{"belief_features_hash":"${FEATURES}","feature_set":"engine-sheet/1","sheet_builders_format":"sheet-builders/1"}`;
+    expect(engineSheetHashOf(FEATURES)).toBe(createHash("sha256").update(literal).digest("hex"));
+    expect(engineSheetHashOf(FEATURES)).not.toBe(ENGINE_SHEET_HASH);
+    expect(engineSheetHashOf("cd".repeat(32))).not.toBe(engineSheetHashOf(FEATURES));
+    expect(() => engineSheetHashOf("not a hash")).toThrow(RangeError);
+  });
+
+  it("takes brought from the belief and every other field from the sheet; the result passes the reader", () => {
+    const brought = base.slots.map((_, i): [number, "predicted"] => [i < 4 ? 900000 : 100000, "predicted"]);
+    const block = sheetWithBrought(base, belief(brought), FEATURES);
+    expect(block.source).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(FEATURES) });
+    block.slots.forEach((slot, i) => {
+      expect(slot).toEqual({ ...(base.slots[i] as object), brought_ppm: brought[i]?.[0], brought_source: "predicted" });
+    });
+    expect(readOpponentSheet(JSON.parse(JSON.stringify(block)))).toEqual(block);
+    // the sheet block itself is unchanged
+    expect(base.source.hash).toBe(ENGINE_SHEET_HASH);
+    expect(base.slots.every((s) => s.brought_source === "unknown")).toBe(true);
+  });
+
+  it("maps a revealed brought share to predicted at 1000000, and a refused belief to unknown, with the same source", () => {
+    const settled = sheetWithBrought(base, belief(base.slots.map((): [number, "revealed"] => [1000000, "revealed"])), FEATURES);
+    expect(settled.slots.every((s) => s.brought_source === "predicted" && s.brought_ppm === 1000000)).toBe(true);
+    expect(opponentSheetProblem(settled)).toBeNull();
+    const refused = sheetWithBrought(base, belief([], "reader_flagged"), FEATURES);
+    expect(refused.source).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(FEATURES) });
+    expect(refused.slots.every((s) => s.brought_source === "unknown" && s.brought_ppm === 0)).toBe(true);
+  });
+
+  it("refuses a belief block of another roster", () => {
+    const wrong = belief([]);
+    (wrong.slots[0] as { species: string }).species = "someoneelse";
+    expect(() => sheetWithBrought(base, wrong, FEATURES)).toThrow(SheetBuildError);
+    expect(() => sheetWithBrought(base, { ...wrong, slots: wrong.slots.slice(1) } as typeof base, FEATURES)).toThrow(SheetBuildError);
+  });
+
+  it("an engine-sheet block fits the derived hash of the stated source, any other block its stated hash", () => {
+    const withBelief = sheetWithBrought(base, belief([]), FEATURES);
+    expect(sheetSourceFits(withBelief, FEATURES)).toBe(true);
+    expect(sheetSourceFits(withBelief, engineSheetHashOf(FEATURES))).toBe(false);
+    expect(sheetSourceFits(base, FEATURES)).toBe(false);
+    expect(sheetSourceFits({ ...base, source: { kind: "belief", hash: FEATURES } } as typeof base, FEATURES)).toBe(true);
+    expect(sheetSourceFits({ ...base, source: { kind: "belief", hash: engineSheetHashOf(FEATURES) } } as typeof base, FEATURES)).toBe(false);
   });
 });
