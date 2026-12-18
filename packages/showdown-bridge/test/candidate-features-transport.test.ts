@@ -7,7 +7,7 @@ import { actorRule } from "../src/actor-rule.ts";
 import { candidateFeatures, createFeatureMemo, featureSetHash, featureSetIdentity, type FeatureConfigs } from "../src/candidate-features.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { FOE_SPREAD_TARGET_TYPES, featureCoverageProblem, featureRowsProblem, type WireFeatureRows } from "../src/feature-rows.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { episodeFromRecord, loadEngine, loadTrainingSet, readTrainingExample, stampTeam } from "../src/index.ts";
 import { MechanicsProbeError } from "../src/mechanics-probe.ts";
 import { type PolicyClient, PolicyHandshakeError, PolicyWorkerClient } from "../src/policy-worker.ts";
@@ -16,6 +16,10 @@ import { type PolicyQueryInput, readPolicyQuery } from "../src/policy-protocol.t
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { config, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
 const sample = (file: string): Record<string, unknown> & { candidate_features: WireFeatureRows; observation: { log: string[] }; candidates: { choice: string }[] } =>
@@ -146,7 +150,7 @@ describe("the handshake states a feature set (ADR-022 section 3)", () => {
 });
 
 describe("a played game: the rows sent equal the rows the loader recomputes (ADR-022 section 3)", () => {
-  const known = syntheticFixtureHashes(engine);
+  const known = teamFx.syntheticHashes(engine, syntheticTeam());
   const sets = syntheticTeam();
   const team = stampTeam(sets as PrivateTeamSpec["team"], known);
   const configs = (change: Partial<FeatureConfigs> = {}): FeatureConfigs => ({ vocabulary, config, mechanics, snapshot, data_class: "synthetic", ...change });
@@ -283,7 +287,7 @@ describe("old values keep their bytes (ADR-008 section 3)", () => {
 
 describe("loadTrainingSet with a feature set that cannot be built", () => {
   it("is a TrainingLoaderError naming the Episode and request, never a skipped example", async () => {
-    const known = syntheticFixtureHashes(engine);
+    const known = teamFx.syntheticHashes(engine, syntheticTeam());
     const sets = syntheticTeam();
     const team = stampTeam(sets as PrivateTeamSpec["team"], known);
     const record = await goldenBattle(engine);

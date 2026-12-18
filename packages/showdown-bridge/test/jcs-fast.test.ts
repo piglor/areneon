@@ -3,9 +3,13 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { type Json, jcs, jcsFast } from "../src/canonical-json.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { episodeFromRecord, episodeHash, loadEngine, loadTrainingSet, nodeSha256, stampTeam } from "../src/index.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const outcome = (run: () => string): string => {
   try {
@@ -59,7 +63,7 @@ describe("jcsFast prints the bytes of jcs", () => {
 
 describe("jcsFast on every shape of training example the encoder makes", () => {
   it("prints the bytes of jcs for each example of a golden game, and the stream is the jcs lines", async () => {
-    const known = syntheticFixtureHashes(loadEngine());
+    const known = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
     const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], known);
     const record = await goldenBattle(loadEngine());
     const episodes = await Promise.all((["p1", "p2"] as const).map((player) => episodeFromRecord(record, player, { team, opponent_team: team, known_synthetic: known, behaviour_policy_id: "first-legal", collection: { kind: "league", run_id: "league-1", seed: record.seed, opponent_policy_id: "first-legal" } })));
