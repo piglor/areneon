@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
-import { firstLegal, goldenBattle, GOLDEN_FORMAT, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { firstLegal, goldenBattle, GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import {
   type BattleRecord,
   type CollectionInput,
@@ -25,9 +25,13 @@ import type { PokemonSet } from "../src/engine.ts";
 import { runBattle } from "../src/runner.ts";
 import { canonicalTeamHash } from "../src/team-records.ts";
 import { expectNoLeak, findLeaks, makeCanaryWorld, observe } from "./support/private-canary.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
-const KNOWN = syntheticFixtureHashes(engine);
+const KNOWN = teamFx.syntheticHashes(engine, syntheticTeam());
 const RUN = "private-run-1";
 const POLICY = "first-legal";
 const synthetic = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);

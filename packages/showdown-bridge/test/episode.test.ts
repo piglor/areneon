@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
-import { firstLegal, GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { firstLegal, GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticTeam } from "../src/golden.ts";
 import {
   answersRequest,
   battleClass,
@@ -29,6 +29,10 @@ import {
   teamHash,
   webSha256,
 } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // Hand-built, so cast: a test of the run-time checks needs a label stampTeam
 // would not give (a lie, or a class chosen by the test).
@@ -41,7 +45,7 @@ const spec = (team: PrivateTeamSpec["team"], data_class: PrivateTeamSpec["data_c
 const synthetic = (): StampedTeam => spec(syntheticTeam() as PrivateTeamSpec["team"]);
 const POLICY = "first-legal@test";
 
-const KNOWN = syntheticFixtureHashes(loadEngine());
+const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
 const both = (team: StampedTeam, opponent_team: StampedTeam = team) => ({
   team,
   opponent_team,
