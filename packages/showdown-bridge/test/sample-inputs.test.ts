@@ -41,7 +41,7 @@ describe("the frozen sample inputs", () => {
   it("hold exactly the recorded bytes, and nothing else sits beside them", () => {
     const record = parseSampleInputs(text);
     for (const [name, hash] of Object.entries(record.files)) expect([name, sha(readFileSync(join(SAMPLE_INPUTS_DIR, name)))]).toEqual([name, hash]);
-    expect(readdirSync(SAMPLE_INPUTS_DIR).sort()).toEqual([...SAMPLE_INPUT_NAMES, "manifest.json"].sort());
+    expect(readdirSync(SAMPLE_INPUTS_DIR).sort()).toEqual([...SAMPLE_INPUT_NAMES, "manifest.json", "teams"].sort());
   });
 
   it("read as the synthetic team and the move classes", () => {

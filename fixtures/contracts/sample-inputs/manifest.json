@@ -1,11 +1,25 @@
 {
   "schema_version": 1,
   "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "format_id": "gen9championsvgc2026regmc",
   "files": {
     "engine-data-2.json": "ad14ed029d3337a412aa919b393936202cfd289be298f4d34afcc114a326c062",
     "move-classes.json": "c05e57db54a1264ca5a989c2fee98aaecba98367f6d1684f3429391776501659",
     "synthetic-team.json": "a223187cdcbbf06a6ac8b37777567d6880c42d2a9b38200082a26f2471672ba0",
     "team-vocabulary.json": "9873815c5e156591c31d970c8ca244da09279a39f56b945c2d7fb062c798aa41",
     "team-vocabulary.summary.json": "e224df1758cfe313bc4abad460194757a3304b33ab4cbf2119a4613e3974af12"
+  },
+  "teams": {
+    "illegal-five-pokemon.txt": "7a46d2e0d0a6a4ff50d8091b95610ca460cd7b4310e5cb41eb6b5f159775a0e9",
+    "illegal-item-clause.txt": "534dfa393a1f1543c227e300da681310435abfaea63edffe990197e647fac5fa",
+    "illegal-not-in-roster.txt": "c4f8f8f4924ab41ac828b524ede1744d67cf1406d369ba613f8a9f37954c1fed",
+    "illegal-restricted-legendary.txt": "77e21e297d5f2e2de2908ab8d45632200d6360b64c9e8968c250879de911687a",
+    "illegal-species-clause.txt": "dcfeb0a62e6344163d49113471ec2fdce7f19beed277a27dc30d8e6e4f5cad0d",
+    "illegal-stat-points-over-32.txt": "e4d529ad39d195654f1ecde6a9a4794750a3408c499a8b97ee92b992e8614890",
+    "illegal-stat-points-over-total.txt": "1408d5fdcd763578faeff8b94ba16ec956d2d14036afc7d8195436edc2a75e28",
+    "illegal-unlearnable-move.txt": "63dc13601e8d44c0aef99fe622dde13915ec305998282ad5ae5134e66eed6065",
+    "illegal-zero-stat-points.txt": "d9d8c2f10273b9f628c442509f929bf59cfe548ca8062c2589cad829dc802314",
+    "legal-opponent.txt": "f7fe19c3d8190a0fc58a16ac96dd5f904709da93584104f89c28a88710904975",
+    "legal-synthetic.txt": "0fcc55ba2df2c141ecd7bd2585d9a2cdf53f5bbc2fe4d015ed1795fa1f84e652"
   }
 }
