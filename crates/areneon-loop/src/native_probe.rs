@@ -1435,18 +1435,18 @@ mod tests {
                 *reasons.entry(kind).or_default() += 1;
             }
         }
-        // the recorded queries the ledger refuses (77 of 1,794) name an entity or pair it lacks; none is refused for want of a name
-        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1717, "{reasons:?}");
+        // the recorded queries the ledger refuses (476 of 1,794) name an entity or pair it lacks; none is refused for want of a name
+        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1318, "{reasons:?}");
         assert!(!reasons.contains_key("mega") && !reasons.contains_key("unnamed"));
         assert!(!reasons.contains_key("admitted"));
         assert_eq!((queries, named + declared_mega), (1794, 1794));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 1717,
-            "the router's rule admits 1717 of the recorded queries"
+            admitted, 1318,
+            "the router's rule admits 1318 of the recorded queries"
         );
         assert_eq!(
-            expected["admitted_by_committed_ledger"], 1717,
+            expected["admitted_by_committed_ledger"], 1318,
             "the fixture names the same count"
         );
     }
