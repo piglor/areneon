@@ -25,11 +25,11 @@ vi.mock("../src/engine.ts", async (original) => {
   };
 });
 
-// The frozen inputs are the only golden data a sample may read: any read or lookup of the live golden fixtures fails,
+// The frozen inputs are the only golden or team data a sample may read: any read or lookup of the live golden fixtures fails,
 // whichever way it is made (sync, callback or promise; read, list, stat, open or exists).
 const { SYNC, PROMISED, guarded } = vi.hoisted(() => {
-  const LIVE_GOLDEN = /[\\/]fixtures[\\/]showdown([\\/]|$)/;
-  const BLOCKED = "a read of the live golden fixtures is blocked in this test";
+  const LIVE_GOLDEN = /[\\/]fixtures[\\/](showdown|teams)([\\/]|$)/;
+  const BLOCKED = "a read of the live golden or team fixtures is blocked in this test";
   const SYNC = ["readFileSync", "readdirSync", "existsSync", "statSync", "lstatSync", "openSync", "accessSync", "readFile", "readdir", "stat", "lstat", "open", "access", "createReadStream"];
   const PROMISED = ["readFile", "readdir", "stat", "lstat", "open", "access"];
   const live = (path: unknown): boolean => typeof path !== "number" && typeof path !== "object" ? LIVE_GOLDEN.test(String(path)) : path instanceof URL && LIVE_GOLDEN.test(path.pathname);
@@ -63,10 +63,10 @@ vi.mock("node:fs/promises", async (original) => {
 
 const { DEFAULT_SHOWDOWN_DIR, EngineError, loadEngine } = await import("../src/engine.ts");
 const { EpisodeError, readEpisode } = await import("../src/episode-io.ts");
-const { GOLDEN_DIR, goldenBattle, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam } = await import("../src/golden.ts");
+const { GOLDEN_DIR, goldenBattle, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam, TEAMS_DIR } = await import("../src/golden.ts");
 const { pinnedEngine } = await import("../src/own-team-stats.ts");
 const { loadSampleEngine, SAMPLE_ENGINE_DIR, SAMPLE_SHOWDOWN_COMMIT } = await import("../src/sample-engine.ts");
-const { sampleSyntheticTeam } = await import("../src/sample-inputs.ts");
+const { sampleSyntheticFixtureHashes, sampleSyntheticTeam } = await import("../src/sample-inputs.ts");
 const { contractSamples, SAMPLES_DIR } = await import("../src/samples.ts");
 
 const REFUSED = "v1/episode/reader-invalid/sparring-synthetic.json";
@@ -77,7 +77,7 @@ const committed = (file: string): unknown => JSON.parse(readFileSync(join(SAMPLE
 describe("the contract samples with the live engine unavailable", () => {
   it("negative control: a read of the live engine fails, directly and through an omitted option", async () => {
     expect(() => pinnedEngine()).toThrow(EngineError);
-    const known_synthetic = syntheticFixtureHashes(loadSampleEngine(), sampleSyntheticTeam());
+    const known_synthetic = sampleSyntheticFixtureHashes(loadSampleEngine());
     await expect(readEpisode(committed(READABLE), { known_synthetic })).rejects.toThrow(EngineError);
   });
 
@@ -94,11 +94,17 @@ describe("the contract samples with the live engine unavailable", () => {
     expect(() => goldenBattle(loadSampleEngine())).toThrow(/live golden/);
   });
 
+  it("negative control: a read of the live team fixtures fails, through each helper that reads them", () => {
+    expect(() => syntheticFixtureHashes(loadSampleEngine(), sampleSyntheticTeam())).toThrow(/live golden/);
+  });
+
   it("negative control: a lookup, a listing and a promise read of the live golden fixtures fail too", async () => {
     const fs = await import("node:fs");
     const fsp = await import("node:fs/promises");
     expect(() => fs.existsSync(join(GOLDEN_DIR, "synthetic-team.json"))).toThrow(/live golden/);
     expect(() => fs.readdirSync(GOLDEN_DIR)).toThrow(/live golden/);
+    expect(() => fs.readdirSync(TEAMS_DIR)).toThrow(/live golden/);
+    expect(() => fs.readFileSync(join(TEAMS_DIR, "legal-synthetic.txt"))).toThrow(/live golden/);
     expect(() => fs.statSync(GOLDEN_DIR)).toThrow(/live golden/);
     await expect(fsp.readFile(join(GOLDEN_DIR, "synthetic-team.json"))).rejects.toThrow(/live golden/);
     await expect(fs.promises.readdir(GOLDEN_DIR)).rejects.toThrow(/live golden/);
@@ -109,7 +115,7 @@ describe("the contract samples with the live engine unavailable", () => {
     const engine = loadSampleEngine();
     const samples = await contractSamples(engine);
     expect(Object.keys(samples).length).toBeGreaterThan(20);
-    const known_synthetic = syntheticFixtureHashes(engine, sampleSyntheticTeam());
+    const known_synthetic = sampleSyntheticFixtureHashes(engine);
     await expect(readEpisode(committed(REFUSED), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
   }, 120_000);
 });
