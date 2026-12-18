@@ -239,6 +239,35 @@ describe("move requests", () => {
     const candidates = enumerate("turn.request.json", (r) => (r.side.pokemon[1].commanding = true));
     expect(part(candidates, 1)).toEqual(["pass"]);
   });
+
+  it("passes for a commanding Pokémon in the first slot and still enumerates the other", () => {
+    const candidates = enumerate("turn.request.json", (r) => (r.side.pokemon[0].commanding = true));
+    expect(part(candidates, 0)).toEqual(["pass"]);
+    expect(part(candidates, 1).length).toBeGreaterThan(1);
+    expect(choices(candidates).every((c) => c.startsWith("pass, "))).toBe(true);
+  });
+
+  it.each<[string, Edit]>([
+    ["a non-boolean flag", (r) => (r.side.pokemon[0].commanding = "yes")],
+    ["a numeric flag", (r) => (r.side.pokemon[1].commanding = 1)],
+    ["a flag on a bench Pokémon", (r) => (r.side.pokemon[2].commanding = true)],
+    [
+      "both active Pokémon commanding",
+      (r) => {
+        r.side.pokemon[0].commanding = true;
+        r.side.pokemon[1].commanding = true;
+      },
+    ],
+  ])("fails closed on %s", (_name, edit) => {
+    expect(() => enumerate("turn.request.json", edit)).toThrow(EnumerationError);
+  });
+
+  it("accepts commanding false on every Pokémon", () => {
+    const candidates = enumerate("turn.request.json", (r) => {
+      for (const mon of r.side.pokemon) mon.commanding = false;
+    });
+    expect(candidates).toEqual(enumerate("turn.request.json"));
+  });
 });
 
 describe("hidden information makes candidates pending (ADR-006 rule 5)", () => {
