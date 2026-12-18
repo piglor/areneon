@@ -12,7 +12,7 @@ import { jcs, type Json } from "../src/canonical-json.ts";
 import { configuredSetHash, featureSetOf, isFeatureSetId, type AnyCandidateFeatures } from "../src/feature-build.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "../src/feature-recompute.ts";
 import { featureCoverageProblem, featureRowsProblem, MAX_OUTCOME_BRANCHES, type WireFeatureRows } from "../src/feature-rows.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
 import { episodeFromRecord, loadEngine, loadTrainingSet, readTrainingExample, stampTeam } from "../src/index.ts";
 import { decisionObservations, readEpisode } from "../src/episode-io.ts";
 import { episodeHash } from "../src/episode.ts";
@@ -25,6 +25,10 @@ import { type PolicyClient, PolicyWorkerClient } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { config, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
 type Sample = Record<string, unknown> & { candidate_features: WireFeatureRows & Record<string, unknown[]>; observation: { log: string[] }; candidates: { choice: string }[] };
@@ -211,7 +215,7 @@ describe("the handshake states probe-outcome/1", () => {
 });
 
 describe("a played game under probe-outcome/1: the features sent equal the features the loader recomputes and the sidecar holds", () => {
-  const known = syntheticFixtureHashes(engine);
+  const known = teamFx.syntheticHashes(engine, syntheticTeam());
   const sets = syntheticTeam();
   const team = stampTeam(sets as PrivateTeamSpec["team"], known);
   const withOutcomeMechanics = withMoveOutcome(mechanics);

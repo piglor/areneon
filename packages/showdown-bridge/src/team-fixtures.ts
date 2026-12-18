@@ -5,7 +5,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Engine, PokemonSet } from "./engine.ts";
 import type { TeamFixtureManifest } from "./golden.ts";
+import { teamHash } from "./team-class.ts";
+import { importPaste } from "./teams.ts";
 
 export class TeamFixturesError extends Error {
   override name = "TeamFixturesError";
@@ -26,6 +29,8 @@ export interface TeamFixtures {
   paste(file: string): string;
   /** The manifest of the pastes. */
   manifest(): TeamFixtureManifest;
+  /** The hashes of the synthetic teams there are: `golden` (named by the caller) and every paste of the format. */
+  syntheticHashes(engine: Engine, golden: PokemonSet[]): Set<string>;
   /** The directory of one committed dataset. */
   datasetDir(name: string): string;
 }
@@ -40,11 +45,13 @@ export function teamFixtures(formatId: string, root: string = TEAM_FIXTURES_ROOT
   if (typeof formatId !== "string" || !FORMAT_ID.test(formatId)) throw new TeamFixturesError("the format id is not a plain id");
   const dir = join(root, formatId);
   if (!existsSync(dir)) throw new TeamFixturesError("the format has no team fixtures");
+  const files = (): string[] => readdirSync(dir).filter((file) => file.endsWith(".txt")).sort();
   return {
     format_id: formatId,
     dir,
-    files: () => readdirSync(dir).filter((file) => file.endsWith(".txt")).sort(),
+    files,
     paste: (file) => readFileSync(join(dir, plain(file, "file name")), "utf8"),
+    syntheticHashes: (engine, golden) => new Set([golden, ...files().map((file) => importPaste(engine, readFileSync(join(dir, file), "utf8")))].map(teamHash)),
     manifest: () => JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as TeamFixtureManifest,
     datasetDir: (name) => join(dir, "datasets", plain(name, "dataset name")),
   };

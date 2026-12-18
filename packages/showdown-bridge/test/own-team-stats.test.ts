@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { type ChannelFixture, GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { type ChannelFixture, GOLDEN_DIR, GOLDEN_FORMAT, goldenBattle, syntheticTeam } from "../src/golden.ts";
 import {
   assertOwnTeamStats,
   buildObservation,
@@ -23,6 +23,10 @@ import { resolveFormat } from "../src/formats.ts";
 import { syntheticTeamHashes } from "../src/team-class.ts";
 import { loadRandomCorpus } from "../src/random-corpus.ts";
 import type { PokemonSet } from "../src/engine.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 let engine: Engine;
 beforeAll(() => {
@@ -138,7 +142,7 @@ describe("assertOwnTeamStats", () => {
 describe("the pairing points", () => {
   it("readEpisode refuses a stored Episode whose team gives other stats", async () => {
     const record = await goldenBattle(engine);
-    const known = syntheticFixtureHashes(engine);
+    const known = teamFx.syntheticHashes(engine, syntheticTeam());
     const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], known);
     const episode = await episodeFromRecord(record, "p1", {
       team,
@@ -174,7 +178,7 @@ describe("the pairing points", () => {
 
   it("refuses an Episode of a format the repo does not support, before the stats check", async () => {
     const record = await goldenBattle(engine);
-    const known = syntheticFixtureHashes(engine);
+    const known = teamFx.syntheticHashes(engine, syntheticTeam());
     const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], known);
     const episode = await episodeFromRecord(record, "p1", { team, opponent_team: team, known_synthetic: known, behaviour_policy_id: "x" });
     const other = structuredClone(episode);
@@ -201,7 +205,7 @@ describe("the pairing points", () => {
       const fresh = await import("../src/own-team-stats.ts");
       expect(() => fresh.pinnedEngine()).toThrow("the pinned Showdown engine is not available");
       const record = await goldenBattle(engine);
-      const known = syntheticFixtureHashes(engine);
+      const known = teamFx.syntheticHashes(engine, syntheticTeam());
       const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], known);
       const episode = await episodeFromRecord(record, "p1", { team, opponent_team: team, known_synthetic: known, behaviour_policy_id: "x" });
       const reader = await import("../src/episode-io.ts");

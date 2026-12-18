@@ -4,9 +4,13 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { checkStringLength, ChunkedFileWriter, readFileLines } from "../src/chunked-file.ts";
-import { goldenBattle, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { goldenBattle, syntheticTeam } from "../src/golden.ts";
 import { type BattleRecord, type Episode, episodeFromRecord, loadEngine, loadTrainingSet, nodeSha256, stampTeam, writeTrainingStream } from "../src/index.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 let dir: string;
 beforeAll(() => {
@@ -47,7 +51,7 @@ describe("ChunkedFileWriter and readFileLines", () => {
 });
 
 describe("the training stream writer against the in-memory loader (committed fixtures)", () => {
-  const KNOWN = syntheticFixtureHashes(loadEngine());
+  const KNOWN = teamFx.syntheticHashes(loadEngine(), syntheticTeam());
   const team = stampTeam(syntheticTeam() as PrivateTeamSpec["team"], KNOWN);
   let record: BattleRecord;
   let episodes: Episode[];
