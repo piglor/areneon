@@ -22,6 +22,7 @@ import {
   sheetFromChannel,
   sheetSetup,
   type TrainingRunConfig,
+  trainingTeamPool,
 } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
@@ -95,13 +96,9 @@ describe("the open-regime block over open games between generator-drawn teams", 
           const sheet = sheetFromChannel({ schema_version: 1, data_class: "synthetic", player, lines } as never, { team_sheets: "open" });
           block.slots.forEach((slot, i) => expect({ ...slot, brought_ppm: 0, brought_source: "unknown" }, where).toEqual(sheet.slots[i]));
           // The belief explains the sheet: every share is stated (predicted), P(brought) sums to the number brought (four), each slot rounded alone.
-          // A Skill Swap hands the Pokemon another ability with no `[from]` on the line that shows it (the reader keeps it as the
-          // Pokemon's own), so the belief finds the reveal against the sheet and refuses by design: every share stays unknown.
-          if (lines.some((line) => /^\|-activate\|[^|]*\|(move: )?Skill Swap\|/.test(line)) && block.slots.every((s) => s.brought_source === "unknown")) {
-            expect(block.slots.every((s) => s.brought_ppm === 0), where).toBe(true);
-            swapped++;
-            continue;
-          }
+          // A Skill Swap hands the Pokemon another ability with no `[from]` on the line that shows it (the reader keeps it as the Pokemon's own):
+          // a revealed ability that differs from the sheet is an in-battle change, so the belief explains these requests too.
+          if (lines.some((line) => /^\|-activate\|[^|]*\|(move: )?Skill Swap\|/.test(line))) swapped++;
           expect(block.slots.every((s) => s.brought_source === "predicted"), where).toBe(true);
           expect(Math.abs(block.slots.reduce((sum, s) => sum + s.brought_ppm, 0) - 4_000_000), where).toBeLessThanOrEqual(6);
           expect(block.slots.some((s) => s.brought_ppm > 0), where).toBe(true);
@@ -145,6 +142,58 @@ describe("the open-regime block over open games between generator-drawn teams", 
     // the block is the training example's opponent_sheet field: the reader of an example takes it as it is
     expect(readOpponentSheet(JSON.parse(await first(changed)))).toEqual(readOpponentSheet(JSON.parse(base)));
   }, 600_000);
+});
+
+describe("the open-regime block over teams the generator never draws", () => {
+  const port = newPort();
+  const setup: SheetSetup = { engine, vocabulary: goldenTeamVocabulary(), port, scenario_id };
+
+  /** Every request of both seats (the first, then every `every`-th) is explained: no refusal, every share stated, four brought. Returns the number of requests checked. */
+  const explained = (battle: { channels: Record<"p1" | "p2", { lines: string[] } | string[]>; teams: unknown }, label: string, every: number): number => {
+    let checked = 0;
+    for (const player of ["p1", "p2"] as const) {
+      const team = battle.teams[player as keyof typeof battle.teams] as unknown as PokemonSet[];
+      for (const lines of prefixes(battle, player, every)) {
+        const where = `${label} ${player} line ${lines.length}`;
+        const block = sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team });
+        expect(block.source.kind, where).toBe("engine-sheet");
+        expect(block.slots.every((s) => s.brought_source === "predicted"), where).toBe(true);
+        expect(Math.abs(block.slots.reduce((sum, s) => sum + s.brought_ppm, 0) - 4_000_000), where).toBeLessThanOrEqual(6);
+        expect(block.slots.some((s) => s.brought_ppm > 0), where).toBe(true);
+        checked++;
+      }
+    }
+    return checked;
+  };
+
+  it("the interim pool's teams (golden, paste fixtures, random corpus) are explained at every request of every open game: refused is zero", async () => {
+    const pool = trainingTeamPool(engine, ["Illusion"]);
+    let checked = 0;
+    for (let index = 0; index < 12; index++) {
+      const battle = await playSweepBattle(engine, OPEN_SHEET_FORMAT, pool, { run_key: "sheet-interim", mix: "random-legal", index, max_turns: 60 });
+      expect(battle.failure).toBeUndefined();
+      checked += explained(battle, `interim game ${index}`, 4);
+    }
+    expect(checked).toBeGreaterThan(100);
+  }, 900_000);
+
+  it("the committed open-sheet corpus (random-corpus teams, stones on other species) is explained at every request: refused is zero", () => {
+    let checked = 0;
+    for (const battle of loadOpenSheetCorpus().filter((b) => !b.channels.p1.lines.some((l) => /Illusion/.test(l)))) checked += explained(battle, battle.id, 2);
+    expect(checked).toBeGreaterThan(40);
+  }, 900_000);
+
+  it("negative control: a sheet that holds an item the format does not have is still refused, every share unknown", () => {
+    const [battle] = loadOpenSheetCorpus() as [RandomBattleFile];
+    const [lines] = prefixes(battle, "p1", 4) as [string[]];
+    const team = battle.teams.p1 as unknown as PokemonSet[];
+    const honest = sheetForChannel(createSheetBuilder(setup, "open"), { player: "p1", lines, team });
+    expect(honest.slots.every((s) => s.brought_source === "predicted")).toBe(true);
+    const wrong = lines.map((line) => (line.startsWith("|showteam|p2|") ? line.replace(/^(\|showteam\|p2\|[^|]*\|[^|]*\|)[^|]*/, "$1Nonesuch") : line));
+    expect(wrong).not.toEqual(lines);
+    const refused = sheetForChannel(createSheetBuilder(setup, "open"), { player: "p1", lines: wrong, team });
+    expect(refused.slots.every((s) => s.brought_source === "unknown" && s.brought_ppm === 0)).toBe(true);
+  }, 300_000);
 });
 
 /** A worker stand-in: the shared actor rule over the query's own candidates, stating the run's sheet source. */
