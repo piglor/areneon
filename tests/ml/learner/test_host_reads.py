@@ -50,7 +50,9 @@ def counted_reads() -> Iterator[list[int]]:
 
         return call
 
-    targets = [(torch.Tensor, name, counting) for name in READS]
+    targets: list[tuple[Any, str, Callable[..., Any]]] = [
+        (torch.Tensor, name, counting) for name in READS
+    ]
     targets += [
         (torch.optim.Adam, "step", pausing),
         (torch.nn.utils, "clip_grad_norm_", pausing),
