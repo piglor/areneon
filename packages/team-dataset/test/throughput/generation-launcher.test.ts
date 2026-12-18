@@ -496,6 +496,14 @@ describe("the between-run guard", () => {
     expect(s.log()).toEqual([]);
     expect(s.standings).toEqual([]);
   });
+  it("--shared-machine plays the run without asking the idle guard (a shared host, for relative figures only)", async () => {
+    const s = setup();
+    let asked = 0;
+    const io = { ...s.io(), guard: () => { asked++; return { code: 3, detail: "not idle" }; } };
+    const result = await runGenerationLauncher(s.argv(["--shared-machine"]), io);
+    expect(result.outcome.status).toBe("ok");
+    expect(asked).toBe(0);
+  });
   it("runs the harness's own guard through the launcher's command runner when none is given, and reads its stderr when it fails", async () => {
     const s = setup();
     const seen: string[][] = [];
