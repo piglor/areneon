@@ -877,6 +877,33 @@ of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_
   directory pays one pass. **Documented follow-up, not built:** an optional fast path that trusts
   the stream's size, mtime and inode and skips the SHA-256 would save the 2 s (cold: up to minutes)
   per start, at the price of not noticing an in-place edit that restores the mtime or silent bit rot.
+- **Encoded teacher cache:** the first `fetch` of a run directory (and of every new code identity,
+  encoder or stream) encodes every Battle example of the teacher stream once and writes
+  `R/teacher/<hash>/encoded-<64 hex>.bin` beside the stream: one byte blob per example (the
+  loader's `pack_piece` format, tensors bit for bit) and a sealed footer holding the marker's key,
+  each blob's place and the SHA-256 of the blobs. Every later process reads only the examples its
+  draw names, so the per-generation fetch no longer reads, parses or encodes. The file is used only
+  when the footer seals, holds this key and the stream's example count and the blobs hash to the
+  footer's digest (a read of the file at the first use, like the stream's own digest check);
+  anything else is built again. A build that fails (a full disk, a read-only directory) is not
+  tried again by that process: its fetches read only their draw, as before the cache. A good
+  write deletes the other `encoded-*.bin` files of the directory (older code identities, other
+  encoders; each is as large as the whole encoded stream). It is written atomically, never committed, and is a pure cache: the
+  draw and every step it returns are the bytes of the uncached path, and no generation file,
+  checkpoint or hash depends on it. Delete it to force a rebuild. The disk it needs is the encoded
+  size of the whole stream (not just one draw). `scripts/learner_production_benchmark.py` pays the
+  one-time build in its warm-up iteration, so keep `--warmup` at 1 or more.
+- **Scoring batch (operational, off by default):** `Learner(score_batch=N)` runs the no-gradient
+  passes (frozen, anchor, uniform and teacher scoring) in forward passes of N decisions whatever the
+  micro-batch. Another batch size is not bit-equal even on a CPU (rows differ at float32 rounding,
+  a test bounds it at 1e-5); on a GPU a kernel may round differently too, so a run that must stay
+  bit-identical to an earlier one leaves it unset. No command line or run config sets it; the
+  benchmark takes `--score-batch`.
+  `python -m scripts.learner_production_benchmark --equivalence 64,256:1024` runs one update under
+  each variant (`MICRO` or `MICRO:SCORE`) from the same weights, data and seeds and writes JSON: the
+  relative parameter difference, the policy KL (mean, max) and top-1 agreement between the two
+  updated networks on held-out teacher decisions, the value MSE, and the same KL and MSE between the
+  update's start and end, the scale to judge the difference against.
 - **Loss:** `lambda_im(t) * mean(-log pi_theta(teacher choice))` over the minibatch's teacher
   steps, the softmax over each example's real candidates at the run's play temperature, no clip and
   no value term. K = floor(`share_ppm` * N_battle / 10^6) steps per update (capped at the set's
