@@ -6,7 +6,9 @@
 //! submitted job runs on the host's pool, which is the overlap.
 //!
 //! Fail closed (ADR-010 erratum A10): any host or policy error, or an answer that is not a probability row, fails the
-//! attempt as a whole and nothing is committed. The loop reads no candidate text, channel or seed: only the rows'
+//! attempt as a whole and nothing is committed. The one exception is a game whose reader refuses a line for capacity
+//! (`CapacityOverflow`): a host that skips such games ([`Host::skipping`]) drops that game alone, within its cap, and the
+//! attempt reports it. The loop reads no candidate text, channel or seed: only the rows'
 //! counts and ids and the encoder's buffers of the players' own views.
 
 use std::fmt;
@@ -58,6 +60,9 @@ fn rule(phase: &'static str, message: &str) -> AttemptFailed {
 /// A finished attempt: the host's records in the order taken, and the work done.
 pub struct Played {
     pub records: Vec<NativeGameRecord>,
+    /// The plan indices of the games the host skipped for a reader capacity refusal, ascending (none unless the host
+    /// skips them).
+    pub skipped: Vec<u32>,
     /// Policy rows answered.
     pub rows: u64,
     /// Nanoseconds spent in the policy port (the policy stage).
@@ -203,6 +208,7 @@ pub fn play<E: Engine>(
     records.extend(host.take_records());
     Ok(Played {
         records,
+        skipped: host.skipped(),
         rows,
         policy_ns,
     })

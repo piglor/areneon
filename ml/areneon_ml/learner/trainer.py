@@ -74,6 +74,10 @@ def configure_learner(config: Placement) -> torch.device:
         # cuBLAS is deterministic only with a fixed workspace; set before the first CUDA call.
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True, warn_only=config.device == "cuda")
+    # The learner is fp32: no TF32 rounding in a matmul or a convolution.
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
     torch.set_num_threads(config.threads)
     return torch.device(config.device)
 

@@ -373,3 +373,42 @@ def test_an_unmapped_species_with_non_positive_teammates_still_counts_its_mass()
     table, report = derive(parse_source(json.dumps(chaos)), INPUTS, VOCABULARY, ENGINE_DATA)
     assert report["mapping_detail_ppm"]["teammates"]["no_engine_id"] > 0
     assert copy.deepcopy(table["unmapped_species_ppm"]) == 125_000
+
+
+SOURCE_FORMAT = "gen9championsvgc2026regmx"
+INTERIM_TEXT = CLEAN_TEXT.replace(FORMAT, SOURCE_FORMAT)
+
+
+def test_an_interim_record_derives_the_targets_table_from_another_formats_statistics() -> None:
+    inputs = {**INPUTS, "format_id": SOURCE_FORMAT, "target_format_id": FORMAT}
+    table, _ = derive(parse_source(INTERIM_TEXT), inputs, VOCABULARY, ENGINE_DATA)
+    assert table["format_id"] == FORMAT
+    assert all(f"{SOURCE_FORMAT}, rating cutoff" in s["attribution"] for s in table["sources"])
+    assert all(f"(interim source for {FORMAT})" in s["attribution"] for s in table["sources"])
+    read_usage_weight_table(table, VOCABULARY)
+    # The same file under the target's own record carries no interim mark.
+    own, _ = derive(parse_source(CLEAN_TEXT), INPUTS, VOCABULARY, ENGINE_DATA)
+    assert all("interim" not in s["attribution"] for s in own["sources"])
+
+
+def test_an_interim_record_refuses_a_vocabulary_of_another_format() -> None:
+    inputs = {**INPUTS, "format_id": SOURCE_FORMAT, "target_format_id": "gen9other"}
+    with pytest.raises(DerivationError, match="target format"):
+        derive(parse_source(INTERIM_TEXT), inputs, VOCABULARY, ENGINE_DATA)
+
+
+def test_an_interim_record_is_derived_through_the_command_in_the_targets_fixtures(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    inputs = {
+        **inputs_for(raw, INTERIM_TEXT),
+        "format_id": SOURCE_FORMAT,
+        "target_format_id": FORMAT,
+    }
+    record = tmp_path / "inputs.json"
+    record.write_text(json.dumps(inputs))
+    out = tmp_path / "table.json"
+    assert run(record, raw, ROOT, out, None) == 0
+    assert json.loads(out.read_text())["format_id"] == FORMAT

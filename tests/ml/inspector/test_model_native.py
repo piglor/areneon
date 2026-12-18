@@ -35,6 +35,11 @@ def test_the_opponent_counts_key_self_rows_by_the_label_the_row_carries() -> Non
     games = _join(1, plan, generation, pool, PAIR, native=True)  # type: ignore[arg-type]
     gen_file = SimpleNamespace(forfeits=0, episode_hashes=["a", "b"], forfeit_causes=None)
     record = SimpleNamespace(
-        played=1, forfeits=0, episodes=2, pair_policy_id=PAIR, opponents=[(ROUTED, 1)]
+        played=1,
+        forfeits=0,
+        reader_capacity_skips=0,
+        episodes=2,
+        pair_policy_id=PAIR,
+        opponents=[(ROUTED, 1)],
     )
     _check_counts(1, games, gen_file, record)  # type: ignore[arg-type]

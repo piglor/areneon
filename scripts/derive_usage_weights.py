@@ -33,6 +33,10 @@ Rules (each is tested on a hand-computed toy file):
   (``floor((ppm * 10^(6 * (r - 1)))^(1/r))``, so r = 1 leaves the ppm and a full share stays a
   million), with the table's ``species_root`` and ``teammate_root``.
 * The key ``evs`` is never used; spreads are ``Nature:hp/atk/def/spa/spd/spe`` Stat Points.
+* An interim record has a ``target_format_id`` besides the statistics' ``format_id``: the
+  vocabulary and engine data are the target's, the table is the target's, and every source name the
+  target does not allow counts as unmapped. Swapping to the target's own file later is a new record
+  without ``target_format_id`` and a new table hash in the generator config.
 * Gate (ADR-020 P1): at least 95% of each list kind's mass maps, else no table is written.
 """
 
@@ -274,8 +278,14 @@ def derive(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The table and the report of one derivation (pure; the gate is the caller's)."""
     info = chaos["info"]
-    if info["metagame"] != vocabulary["format_id"] or info["cutoff"] != inputs["cutoff"]:
+    # An interim record names the format of the statistics (`format_id`) and the format the table
+    # is for (`target_format_id`); the vocabulary is the target's, so only what it allows is kept.
+    target = inputs.get("target_format_id", inputs["format_id"])
+    if info["metagame"] != inputs["format_id"] or info["cutoff"] != inputs["cutoff"]:
         raise DerivationError("the file is for another format or cutoff than the input record")
+    if vocabulary["format_id"] != target:
+        raise DerivationError("the vocabulary is not the one of the record's target format")
+    interim = target != inputs["format_id"]
     deriver = Deriver(vocabulary, engine_data)
     weights: dict[str, Fraction] = {}
     lists: dict[str, dict[str, Any]] = {}
@@ -335,6 +345,7 @@ def derive(
                     "attribution": (
                         f"Smogon University usage statistics, {inputs['month']}, "
                         f"{inputs['format_id']}, rating cutoff {inputs['cutoff']}: {f['url']}"
+                        + (f" (interim source for {target})" if interim else "")
                     ),
                     "basis": BASIS,
                     "basis_reference": BASIS_REFERENCE,
@@ -381,7 +392,7 @@ def report_of(
 
 def run(inputs_path: Path, raw_dir: Path, root: Path, out: Path, report_path: Path | None) -> int:
     inputs = json.loads(inputs_path.read_text())
-    fmt = inputs["format_id"]
+    fmt = inputs.get("target_format_id", inputs["format_id"])
     fixtures = root / "fixtures" / "showdown" / fmt
     vocabulary = json.loads((fixtures / "team-vocabulary.json").read_text())
     engine_data = json.loads((fixtures / "engine-data.json").read_text())
