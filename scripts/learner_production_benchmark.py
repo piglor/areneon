@@ -62,9 +62,15 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner import trainer
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.learner.data import LearnerDataError, Step, Trajectory
-from areneon_ml.learner.imitation import TeacherSet, check_teacher_manifest, open_teacher
-from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
-from areneon_ml.model.batch import ResidentQueries
+from areneon_ml.learner.imitation import (
+    DrawStream,
+    TeacherSet,
+    check_teacher_manifest,
+    open_teacher,
+)
+from areneon_ml.learner.ppo import temper
+from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner, to_device
+from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
@@ -515,6 +521,168 @@ def environment(device: torch.device, commit: str) -> dict[str, Any]:
     return facts
 
 
+# ---------------------------------------------------------------- the equivalence mode
+
+
+@dataclasses.dataclass(frozen=True)
+class Variant:
+    """One configuration of the learner step to compare: micro-batch and scoring batch."""
+
+    micro_batch: int | None
+    score_batch: int | None
+
+
+def parse_variant(text: str) -> Variant:
+    """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value."""
+    parts = text.split(":")
+    if not 1 <= len(parts) <= 2:  # noqa: PLR2004
+        raise BenchmarkError(f"a variant is MICRO or MICRO:SCORE, not {text!r}")
+    try:
+        values = [None if p.lower() == "none" else int(p) for p in parts]
+    except ValueError as error:
+        raise BenchmarkError(f"a variant is made of integers or none, not {text!r}") from error
+    return Variant(values[0], values[1] if len(values) == 2 else None)  # noqa: PLR2004
+
+
+def probe_steps(inputs: Inputs, config: RunConfig, size: int) -> tuple[Step, ...]:
+    """Held-out decisions: teacher examples the update's draw does not take (all of them if the
+    draw takes every one), at most ``size``."""
+    settings = config.ppo.imitation
+    assert settings is not None
+    battle = sum(len(t.steps) for t in inputs.steps if t.role == "battle")
+    available = len(inputs.teacher)
+    taken = set(
+        DrawStream(config.learner_seed, PRODUCTION_GENERATION).draw(
+            available, settings.steps(battle, available)
+        )
+    )
+    rest = [i for i in range(available) if i not in taken] or list(range(available))
+    return inputs.teacher.fetch(rest[:size])
+
+
+def probe_outputs(
+    learner: Learner, steps: Sequence[Step]
+) -> tuple[list[torch.Tensor], torch.Tensor]:
+    """The Battle network's tempered log-probabilities over each probe decision's real candidates
+    (one float64 vector per decision) and its value of each, no gradient."""
+    network = learner.networks["battle"]
+    tau = learner.config.generation.temperature_ppm
+    rows: list[torch.Tensor] = []
+    values: list[torch.Tensor] = []
+    network.eval()
+    with torch.no_grad():
+        for start in range(0, len(steps), 256):
+            batch = to_device(
+                collate([s.query for s in steps[start : start + 256]]), learner.device
+            )
+            out = network(batch)
+            floor = torch.finfo(torch.float32).min
+            logp = torch.log_softmax(
+                temper(out.logits, tau).masked_fill(~batch.cand_mask, floor), dim=-1
+            ).double()
+            for row, mask in zip(logp.cpu(), batch.cand_mask.cpu(), strict=True):
+                rows.append(row[mask])
+            values.append(out.value.double().cpu())
+    return rows, torch.cat(values)
+
+
+def policy_distance(a: Sequence[torch.Tensor], b: Sequence[torch.Tensor]) -> dict[str, float]:
+    """KL(a || b) per decision (mean and max) and the share of decisions with the same top-1."""
+    kl = torch.stack([(x.exp() * (x - y)).sum() for x, y in zip(a, b, strict=True)]).clamp_min(0.0)
+    same = sum(int(x.argmax() == y.argmax()) for x, y in zip(a, b, strict=True))
+    return {
+        "kl_mean": float(kl.mean()),
+        "kl_max": float(kl.max()),
+        "top1_agreement": same / len(a),
+    }
+
+
+def parameter_distance(
+    a: dict[str, torch.Tensor], b: dict[str, torch.Tensor], start: dict[str, torch.Tensor]
+) -> dict[str, float]:
+    """Relative differences of two updated parameter sets: per tensor ``|a-b| / |a|`` (and
+    ``|a-b| / |a-start|``, the difference against how far the update moved), max and mean over the
+    tensors, and the largest absolute element difference."""
+    rel: list[float] = []
+    against_move: list[float] = []
+    largest = 0.0
+    for name, tensor in a.items():
+        x, y, z = tensor.double(), b[name].double(), start[name].double()
+        diff = float((x - y).norm())
+        rel.append(diff / max(float(x.norm()), 1e-30))
+        moved = float((x - z).norm())
+        if moved > 0:
+            against_move.append(diff / moved)
+        if x.numel():
+            largest = max(largest, float((x - y).abs().max()))
+    return {
+        "relative_max": max(rel),
+        "relative_mean": statistics.fmean(rel),
+        "relative_to_update_max": max(against_move, default=0.0),
+        "relative_to_update_mean": statistics.fmean(against_move) if against_move else 0.0,
+        "max_abs_element": largest,
+    }
+
+
+def _floats(learner: Learner) -> dict[str, torch.Tensor]:
+    return {
+        f"{role}.{name}": tensor.detach().clone().cpu()
+        for role in ROLES
+        for name, tensor in learner.networks[role].state_dict().items()
+        if tensor.is_floating_point()
+    }
+
+
+def equivalence(  # noqa: PLR0913
+    *,
+    inputs: Inputs,
+    model: str,
+    minibatch: int,
+    epochs: int,
+    device_name: str,
+    first: Variant,
+    second: Variant,
+    load_processes: int = 1,
+    probe: int = 512,
+) -> dict[str, Any]:
+    """One ``Learner.train`` under each variant from the same initial weights, data and seeds, and
+    how far apart the two updated networks are, set against how far one update moves the policy."""
+    config = production_config(model, minibatch, epochs, device_name, inputs.teacher_hash)
+    device = configure_learner(config)
+    inputs.teacher.processes = load_processes
+    held_out = probe_steps(inputs, config, probe)
+    runs = []
+    for variant in (first, second):
+        learner = build_learner(
+            config, inputs.game, device, variant.micro_batch, None, variant.score_batch
+        )
+        start_params = _floats(learner)
+        start_rows, start_values = probe_outputs(learner, held_out)
+        learner.train(inputs.steps, None, inputs.teacher)
+        rows, values = probe_outputs(learner, held_out)
+        runs.append((start_params, start_rows, start_values, _floats(learner), rows, values))
+    (p0, r0, v0, pa, ra, va), (p1, _r1, _v1, pb, rb, vb) = runs
+    if p0.keys() != p1.keys() or any(not torch.equal(p0[k], p1[k]) for k in p0):
+        raise BenchmarkError("the two variants did not start from the same weights")
+    return {
+        "result_format": RESULT_FORMAT,
+        "variants": [dataclasses.asdict(first), dataclasses.asdict(second)],
+        "probe_decisions": len(held_out),
+        "parameters": parameter_distance(pa, pb, p0),
+        "policy_between_variants": policy_distance(ra, rb),
+        "value_mse_between_variants": float(((va - vb) ** 2).mean()),
+        "policy_start_to_end": {
+            "first": policy_distance(r0, ra),
+            "second": policy_distance(r0, rb),
+        },
+        "value_mse_start_to_end": {
+            "first": float(((v0 - va) ** 2).mean()),
+            "second": float(((v0 - vb) ** 2).mean()),
+        },
+        "environment": environment(device, base.head_commit()),
+    }
+
+
 def run_sweep(  # noqa: PLR0913
     *,
     commit: str,
@@ -601,6 +769,32 @@ def run_sweep(  # noqa: PLR0913
     }
 
 
+def _equivalence_main(args: argparse.Namespace) -> int:
+    parts = args.equivalence.split(",")
+    if len(parts) != 2:  # noqa: PLR2004
+        raise BenchmarkError("--equivalence takes two variants: A,B")
+    first, second = (parse_variant(p) for p in parts)
+    configure_learner(
+        production_config(args.model, args.minibatch, args.epochs, args.device, "0" * 64)
+    )
+    torch.manual_seed(0)
+    with tempfile.TemporaryDirectory(prefix="learner-production-") as directory:
+        inputs = build_inputs(args.model, args.decisions, Path(directory), args.teacher_examples)
+        record = equivalence(
+            inputs=inputs,
+            model=args.model,
+            minibatch=args.minibatch,
+            epochs=args.epochs,
+            device_name=args.device,
+            first=first,
+            second=second,
+            load_processes=args.load_processes[0],
+            probe=args.probe,
+        )
+    args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, default=Path("learner-production-benchmark.json"))
@@ -624,7 +818,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--profile-runs", type=int, default=1)
     parser.add_argument("--budget-seconds", type=float, default=None)
+    parser.add_argument(
+        "--equivalence",
+        default=None,
+        metavar="A,B",
+        help="instead of the sweep: one update under variant A and under B from the same weights "
+        "and data, and how far apart they end (a variant is MICRO or MICRO:SCORE, e.g. 64,256)",
+    )
+    parser.add_argument("--probe", type=int, default=512, help="held-out decisions to compare on")
     args = parser.parse_args(argv)
+    if args.equivalence is not None:
+        return _equivalence_main(args)
     record = run_sweep(
         commit=base.head_commit(),
         device_name=args.device,
