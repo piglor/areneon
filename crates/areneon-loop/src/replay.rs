@@ -1,6 +1,6 @@
 //! Replay of recorded `damage-aware@v3` games through the native seat (ADR-032 step L4b-2b-ii, #1588).
 //!
-//! A games record (`fixtures/loop/damage-aware-v3/games.json`, written by `packages/showdown-bridge/test/support/damage-aware-games.ts`,
+//! A games record (`fixtures/loop/<format>/damage-aware-v3/games.json`, written by `packages/showdown-bridge/test/support/damage-aware-games.ts`,
 //! or a fresh one from `packages/team-dataset/scripts/differential-native-seat.ts`) holds seeded battles played by the TypeScript
 //! actor: each seat's channel, own team, every request's legal set, the actor's choice and counts and the probe queries each decision
 //! ran, plus the validator's verdict of every set the actor asked about and every probe answer it met. [`play_game`] feeds the
@@ -497,6 +497,14 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
 
+    /// A file of the active format's `damage-aware-v3` golden record, under `fixtures/loop/<format>/`.
+    fn loop_fixture(name: &str) -> PathBuf {
+        root().join(format!(
+            "fixtures/loop/{}/damage-aware-v3/{name}",
+            crate::active::format_id().unwrap()
+        ))
+    }
+
     /// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
     fn on_a_worker(body: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
@@ -534,8 +542,7 @@ mod tests {
     #[test]
     fn replay_reproduces_the_record_and_names_every_difference() {
         on_a_worker(|| {
-            let record = read_games(&root().join("fixtures/loop/damage-aware-v3/games.json"))
-                .expect("the games record");
+            let record = read_games(&loop_fixture("games.json")).expect("the games record");
             let tables = SeatTables::shared(&root()).expect("the seat tables");
             let game = &record["games"][0];
             // the recorded probe answers: nothing differs
@@ -606,8 +613,7 @@ mod tests {
     #[test]
     fn a_shadow_counts_equal_and_differing_choices_and_never_changes_a_choice() {
         on_a_worker(|| {
-            let record = read_games(&root().join("fixtures/loop/damage-aware-v3/games.json"))
-                .expect("the games record");
+            let record = read_games(&loop_fixture("games.json")).expect("the games record");
             let tables = SeatTables::shared(&root()).expect("the seat tables");
             let recorded = || WireProbe::new(RecordedTransport::new(&record).unwrap());
             let always = ShadowPolicy::new("fedc210b07b5ce31", 1_000_000).unwrap();
@@ -692,8 +698,7 @@ mod tests {
     #[test]
     fn a_record_of_the_wrong_shape_is_refused() {
         on_a_worker(|| {
-            let record = read_games(&root().join("fixtures/loop/damage-aware-v3/games.json"))
-                .expect("the games record");
+            let record = read_games(&loop_fixture("games.json")).expect("the games record");
             let tables = SeatTables::shared(&root()).expect("the seat tables");
             let mut game = record["games"][0].clone();
             game["channel"] = json!([1]);
@@ -703,9 +708,7 @@ mod tests {
             game["decisions"] = json!([{"request_seq": "x"}]);
             let probe = WireProbe::new(RecordedTransport::new(&record).unwrap());
             assert!(play_game(&record, tables, &game, probe).is_err());
-            assert!(
-                read_games(&root().join("fixtures/loop/damage-aware-v3/nothing.json")).is_err()
-            );
+            assert!(read_games(&loop_fixture("nothing.json")).is_err());
             let not_json =
                 std::env::temp_dir().join(format!("areneon-replay-{}", std::process::id()));
             fs::write(&not_json, "nope").unwrap();

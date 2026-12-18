@@ -1392,12 +1392,17 @@ mod tests {
         )
         .expect("the engine's form table");
         let games: Value = serde_json::from_str(
-            &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/games.json")).unwrap(),
+            &fs::read_to_string(
+                root.join(format!("fixtures/loop/{format}/damage-aware-v3/games.json")),
+            )
+            .unwrap(),
         )
         .unwrap();
         let expected: Value = serde_json::from_str(
-            &fs::read_to_string(root.join("fixtures/loop/damage-aware-v3/admission-entities.json"))
-                .unwrap(),
+            &fs::read_to_string(root.join(format!(
+                "fixtures/loop/{format}/damage-aware-v3/admission-entities.json"
+            )))
+            .unwrap(),
         )
         .unwrap();
         let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);

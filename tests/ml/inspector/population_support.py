@@ -16,10 +16,11 @@ from areneon_ml.inspector.population_model import (
     read_population_config,
 )
 from areneon_ml.loop import layout
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.inspector.support import ROOT
 
-POP_FIXTURE = ROOT / "fixtures" / "loop" / "population-run"
+POP_FIXTURE = ROOT / "fixtures" / "loop" / ACTIVE_FORMAT / "population-run"
 
 
 def pop_pool() -> Pool:

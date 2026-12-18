@@ -13,6 +13,7 @@ import { jcs } from "../src/canonical-json.ts";
 import { runGenerationCli } from "../src/generation-cli.ts";
 import { GOLDEN_DIR } from "../src/golden.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -190,10 +191,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     }
   });
 
-  it("writes the files the training-data inspector reads with exactly the key sets it pins (fixtures/loop/inspector-run)", () => {
+  it("writes the files the training-data inspector reads with exactly the key sets it pins (fixtures/loop/<format>/inspector-run)", () => {
     // The inspector's strict readers (ml/areneon_ml/inspector/readers.py) are tested against the committed fixture run,
     // whose key sets tests/ml/inspector/test_readers.py ties to the readers. A change to the loop's writer shows here.
-    const fixture = join(ROOT, "fixtures/loop/inspector-run");
+    const fixture = join(ROOT, `fixtures/loop/${ACTIVE_FORMAT}/inspector-run`);
     const keys = (value: unknown): string[] => Object.keys(value as object).sort();
     const shape = (root: string): Record<string, unknown> => {
       const plan = json<Record<string, unknown>[]>(root, "generations", gen(1), "plan.json");
