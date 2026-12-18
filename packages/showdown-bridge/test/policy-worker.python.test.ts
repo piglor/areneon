@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { engineDataHash, readEngineData } from "../src/engine-data.ts";
-import { GOLDEN_DIR, GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { GOLDEN_DIR, GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
 import { type BattleRecord, buildPayoffTable, importPaste, loadEngine, type PayoffConfig, startHypothetical } from "../src/index.ts";
 import { policyGame } from "../src/policy-actor.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -34,7 +34,7 @@ const TINY_MODEL = {
 // CI sets ARENEON_REQUIRE_PYTHON_WORKER, so a missing environment fails there instead of skipping.
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("the Python policy worker behind the TS client", () => {
   const engine = loadEngine();
-  const known = syntheticFixtureHashes(engine);
+  const known = teamFx.syntheticHashes(engine, syntheticTeam());
   const sets = syntheticTeam();
   const dataFile = join(GOLDEN_DIR, "engine-data.json");
   const expectedHash = engineDataHash(readEngineData(JSON.parse(readFileSync(dataFile, "utf8"))));

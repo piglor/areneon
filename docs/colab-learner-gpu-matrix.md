@@ -1,0 +1,71 @@
+# Measuring the learner step per GPU on Colab
+
+`notebooks/learner-gpu-matrix.ipynb` times the production learner step on a rented Colab GPU for a matrix of
+settings, so the gain of each setting is read per GPU type before choosing a machine. The code under test is the
+repo's own `Learner.train`. The data are synthetic: the committed random-play corpus of the Reg M-C format,
+repeated, and freshly initialised, seeded networks. No trained weight, real team, key or private file is used,
+and nothing is downloaded but the repo commit and the pinned Python packages.
+
+## What it measures
+
+| Setting | Values | Notes |
+| --- | --- | --- |
+| Micro-batch | 64, 128, 256, 512 | decisions per forward and backward pass |
+| Teacher-fetch workers | `LOADERS` (default 1, 2, 4) | CPU processes reading the teacher examples |
+| Teacher cache | on, off | on: encoded examples are read from a cache built once and timed on its own |
+| Precision | fp32, TF32, bf16 autocast | **measurement only**: the learner's default does not change |
+
+The first case of every run is the baseline (micro-batch 64, no teacher cache, fp32, the most workers). Every other
+case reports its speed-up over it. The profiles are `quick` (6 cases), `standard` (18) and `full` (32).
+
+It also runs the **equivalence pairs**: one update from identical weights, data and seeds under two settings, and
+how far apart the two updated networks end (64 vs 256, 64 vs 512, fp32 vs bf16, fp32 vs TF32), so the accuracy
+effect of a faster setting is measured, not assumed.
+
+## Running it
+
+1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, or upload the file).
+2. Runtime > Change runtime type, and pick the GPU to measure (T4, L4, A100 or H100, whichever Colab offers).
+   Repeat the whole run once per GPU type. Do not mix two GPUs in one run.
+3. In the first cell set `COMMIT` to the full hash to test (the default is pinned), and optionally `PROFILE`,
+   `BUDGET_MINUTES` and `LOADERS`.
+4. Runtime > Run all. The cells fetch the commit, install `uv` and the learner's packages (torch stays Colab's CUDA
+   build), record the GPU and driver, run the cases, then print the result and download it.
+
+The sweep stops starting new cases after `BUDGET_MINUTES` (default 60). The most informative cases run first, so
+a slow GPU finishes fewer cases rather than none; the skipped ones are listed under `not_run`. The setup takes a few
+minutes and the equivalence pairs (about eight training steps) run after the sweep, so the total is the budget
+plus those. A slower GPU takes longer per case; use `PROFILE = "quick"` for a first look.
+
+## Reading the JSON
+
+The notebook prints one block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and downloads the
+same text as `learner-gpu-matrix.json`. Paste either back.
+
+- `environment`: GPU name and memory, driver, torch and CUDA versions, CPU count, commit.
+- `baseline`, `best`: the baseline case and the case with the highest decisions per second.
+- `cases`: one row per case, named `mb<micro-batch>-lp<workers>-<cache|nocache>-<precision>`:
+  `status` (`ok`, `out_of_memory`, `unsupported` or `skipped_time_budget`), `decisions_per_second`,
+  `median_seconds` (one generation-sized set), `peak_memory_gib`, `speedup_vs_baseline`, and `phase_share` and
+  `phase_seconds` (the step breakdown: teacher fetch, frozen scoring, forward and loss, backward, copy,
+  optimiser, other; taken from a separate synchronised run, so read them as shares).
+- `teacher_cache_build_seconds`: the one-time cost of building the cache.
+- `equivalence`: per pair, `policy_kl_mean` and `policy_kl_max` (how far apart the two updated policies are on
+  held-out decisions), `top1_agreement`, `parameter_relative_max`, `value_mse`, and `update_moved_policy_kl_mean`
+  (how far one update moves the policy, to set the difference against). A difference far below the update's own
+  movement, with top-1 agreement near 1, means the setting is equivalent for training.
+- `raw`: the unabridged record.
+
+The synthetic games are shorter than real ones, so the seconds are a floor for the same machine; compare GPUs by
+the ratios and the step breakdown. `unsupported` means the GPU lacks the precision (TF32 needs an Ampere or newer
+GPU), and `out_of_memory` means that case does not fit; both are results.
+
+## From a checkout
+
+```bash
+python -m scripts.learner_production_benchmark --matrix quick --out matrix.json
+python -m scripts.learner_production_benchmark --matrix standard --budget-seconds 3600 --out matrix.json
+```
+
+`--matrix-loaders` and `--matrix-placement` set the worker counts and the data placement; the other options of the
+benchmark (`--decisions`, `--iterations`, `--warmup`, `--profile-runs`, `--probe`) apply.
