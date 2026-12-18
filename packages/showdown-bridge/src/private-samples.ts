@@ -1,6 +1,6 @@
 // The private team record's and the private snapshot manifest's share of the
 // sample corpus (ADR-008 §2, ADR-015 sections 2 and 5). Synthetic only: the
-// pastes are the committed synthetic team corpus (`fixtures/teams/`), and a
+// pastes are the committed synthetic team corpus (`fixtures/contracts/sample-inputs/teams/`), and a
 // manifest holds hashes and counts of nothing real (the same guard shape
 // check applies to its marker files, `PRIVATE_MANIFEST_MARKERS`).
 //
@@ -13,10 +13,8 @@
 // const). A test flips the label back and requires the sample to stay
 // invalid, so each one is refused for its own fault.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Engine } from "./engine.ts";
-import { TEAMS_DIR } from "./golden.ts";
+import { sampleTeamPaste } from "./sample-inputs.ts";
 import { HOLDOUT_PPM, HOLDOUT_RULE, privateLogicalSnapshotHash, type PrivateSnapshotManifest } from "./private-snapshot.ts";
 import { canonicalTeamHash, recordHash, shardLogicalHash } from "./team-records.ts";
 import { teamHash } from "./team-class.ts";
@@ -37,7 +35,7 @@ function mutated<T>(value: T, change: (copy: Record<string, unknown>) => void): 
 const hexOf = (c: string): string => c.repeat(64);
 /** The record samples' `valid` and `reader-invalid` cases carry the private label; `invalid` ones the synthetic one. */
 export function privateSamples(engine: Engine): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const pastes = PRIVATE_SAMPLE_PASTES.map((file) => readFileSync(join(TEAMS_DIR, file), "utf8")) as [string, string];
+  const pastes = PRIVATE_SAMPLE_PASTES.map((file) => sampleTeamPaste(file)) as [string, string];
   const hashesOf = (paste: string): { team_hash: string; canonical_team_hash: string } => {
     const sets = importPaste(engine, paste);
     return { team_hash: teamHash(sets), canonical_team_hash: canonicalTeamHash(sets) };

@@ -2,8 +2,8 @@
 // golden team (the recorder's own traces are long; its tests hold them to the contract). Reader-invalid traces pass the schema
 // and break one rule of the core's reader each (`@areneon/differential`'s `readBattleTrace`, whose tests read these files).
 import { SAMPLE_SHOWDOWN_COMMIT } from "./sample-engine.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED } from "./golden.ts";
-import { sampleSyntheticTeam } from "./sample-inputs.ts";
+import { GOLDEN_SEED } from "./golden.ts";
+import { SAMPLE_FORMAT, sampleSyntheticTeam } from "./sample-inputs.ts";
 import { teamHash } from "./team-class.ts";
 
 type Cases = Record<string, unknown>;
@@ -20,7 +20,7 @@ function minimal(): Record<string, unknown> {
     data_class: "synthetic",
     trace_format: 1,
     showdown_commit: SAMPLE_SHOWDOWN_COMMIT,
-    format_id: GOLDEN_FORMAT,
+    format_id: SAMPLE_FORMAT,
     battle_id: "sample/minimal",
     seed: GOLDEN_SEED,
     teams: { p1: structuredClone(team), p2: structuredClone(team) },
