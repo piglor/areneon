@@ -4,14 +4,14 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadEngine, showdownBattleBackend, TraceRecordError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, showdownBattleBackend, TraceRecordError } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { CampaignError, campaignSeed, type CampaignSource, reRecordAll, reRecordUnplayable, type UnplayableBattle, unplayableBattles, unplayableVerifier } from "../src/native-campaign.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { readShard, runShard } from "../src/native-campaign-cli.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const COMMIT = "c".repeat(40);
 const FORFEIT = { player: "p2", request_seq: 9, cause: "crash", detail: "no candidate features: assumed_set" } as const;
 const engine = loadEngine();

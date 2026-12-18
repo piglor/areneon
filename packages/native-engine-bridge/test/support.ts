@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadEngine, type NativeProbeCommand } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, type NativeProbeCommand } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 export const SERVER = join(ROOT, "packages/native-engine-bridge/python/battle_server.py");
-export const FORMAT = "gen9championsvgc2026regmc";
+export const FORMAT = ACTIVE_FORMAT;
 const PY = process.env.ARENEON_NINJASK_PYTHON;
 const DATA = process.env.ARENEON_NINJASK_DATA;
 const MODULE = process.env.ARENEON_NINJASK_PYTHONPATH;

@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ALLOWED_DIFFERING_FIELDS, actorRule, computedFeatureSetup, engineDataHash, featureSetIdentity, featureSetRebindSha256, unchangedHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ALLOWED_DIFFERING_FIELDS, actorRule, computedFeatureSetup, engineDataHash, featureSetIdentity, featureSetRebindSha256, unchangedHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
@@ -16,7 +16,7 @@ import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIde
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { approveForTest } from "../src/feature-set-rebind-verify.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FIXTURE_RUN = join(ROOT, "fixtures/loop/population-run");
 const FAKE_WORKER = join(ROOT, "packages/showdown-bridge/test/fake-policy-worker.ts");

@@ -24,6 +24,7 @@ import { type DuckdbPin, DuckdbWriter, labelTeam, locateDuckdb, readPin } from "
 import { standInRunner } from "../../team-dataset/test/shards/support.ts";
 import { labelPlan } from "../src/snapshot-plan.ts";
 import type { WriteSnapshotInput } from "../src/snapshot-writer.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 /** The element at `k` (negative counts from the end), or a failure: tests index without `!`. */
 export function at<T>(list: readonly T[] | RegExpExecArray | null | undefined, k: number): T {
@@ -33,7 +34,7 @@ export function at<T>(list: readonly T[] | RegExpExecArray | null | undefined, k
 }
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-export const FORMAT_ID = "gen9championsvgc2026regmc";
+export const FORMAT_ID = ACTIVE_FORMAT;
 export const engine: Engine = loadEngine();
 export const format = resolveFormat(engine, FORMAT_ID);
 export const labelSet = readTeamLabelSet(JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT_ID, "labels.json"), "utf8")));
