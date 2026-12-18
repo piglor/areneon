@@ -53,9 +53,9 @@ def test_the_dataset_constants_are_the_ones_the_campaign_workflow_pins() -> None
 def test_a_runtime_with_fewer_than_eight_vcpus_is_refused() -> None:
     assert np.require_vcpus(8) == 8
     assert np.require_vcpus(12) == 12
-    with pytest.raises(np.Refused, match="at least 8 vCPUs"):
+    with pytest.raises(np.Refused, match="needs at least 8"):
         np.require_vcpus(4)
-    with pytest.raises(np.Refused, match="at least 16 vCPUs"):
+    with pytest.raises(np.Refused, match="needs at least 16"):
         np.require_vcpus(12, minimum=16)
     assert np.vcpu_count() >= 1
 
