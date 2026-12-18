@@ -22,6 +22,10 @@ export interface BeliefConfig {
    */
   max_disguise_assignments: number;
   /**
+   * Optional (a minor change within v1; absent keeps every byte and hash of the config, and the belief then has no floor). The least probability, in parts per million, that every legal value of a field has under the prior: an item, an ability, a move's inclusion or the other-spread entry that a prior list gives no mass is raised to this share of the list's mass, so the sheet of an open-sheet game always has support and the belief conditions on it instead of refusing. The legal values come from the team vocabulary, never from this record; a value the vocabulary does not allow still has no support.
+   */
+  support_floor_ppm?: number;
+  /**
    * Optional (a minor change within v1; absent keeps every byte and hash of the config, and the belief then reads no damage). The reviewed rules of the damage evidence of slice 4 (ADR-025 section 7, finding N9): how many candidate sets are checked per event, how the engine's display rounds hit points to the shown percentage, which modifiers make a hit non-isolated (and so no evidence) and which candidate items and abilities the probe does not model. Every id is checked against the team vocabulary by the reader; no damage or modifier rule is written in code.
    */
   damage_evidence?: {
