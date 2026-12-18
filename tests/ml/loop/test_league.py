@@ -419,3 +419,45 @@ def test_the_bounded_exposure_maximum_across_native_game_counts(
     for wrong in {exact + 1, max(exact - 1, 0)} - {exact}:
         with pytest.raises(LeagueRecordError, match="max_expected_contaminated must be ceil"):
             read_league_run_record(with_max(wrong), native_config())
+
+
+# Games the native host skipped for a reader capacity refusal: neither played nor forfeited.
+def with_skips(skips: int) -> dict[str, Any]:
+    sample = raw("valid/native.json")
+    played = sample["played"] - skips
+    return sample | {"played": played, "episodes": 2 * played, "reader_capacity_skips": skips}
+
+
+def test_games_skipped_for_a_reader_capacity_refusal_are_counted_apart() -> None:
+    record = read_league_run_record(with_skips(1), native_config())
+    assert record.reader_capacity_skips == 1
+    assert record.played + record.forfeits + record.reader_capacity_skips == record.games
+    assert record.episodes == 2 * record.played
+    # every record that predates the field reads as before, with no skip
+    plain = read_league_run_record(raw("valid/native.json"), native_config())
+    assert plain.reader_capacity_skips == 0
+    assert read_league_run_record(raw(), tiny_config()).reader_capacity_skips == 0
+
+
+def test_skips_that_do_not_add_up_or_exceed_the_native_games_are_refused() -> None:
+    config = native_config()
+    sums = r"played \+ forfeits \+ reader_capacity_skips must equal games"
+    with pytest.raises(LeagueRecordError, match=sums):
+        read_league_run_record(with_skips(1) | {"reader_capacity_skips": 2}, config)
+    without = {k: v for k, v in with_skips(1).items() if k != "reader_capacity_skips"}
+    with pytest.raises(LeagueRecordError, match=sums):
+        read_league_run_record(without, config)
+    with pytest.raises(LeagueRecordError):  # a count of none is the absent field, not a zero
+        read_league_run_record(raw("valid/native.json") | {"reader_capacity_skips": 0}, config)
+    sample = with_skips(1)
+    few = dict(sample["native"]) | {
+        "native_games": 0,
+        "routed_games": 6,
+        "shadow_games": 0,
+        "divergences": 0,
+        "unadmitted_pair_games": 0,
+        "unadmitted_pair_sum": 0,
+        "shadow_unadmitted_games": 0,
+    }
+    with pytest.raises(LeagueRecordError, match="reader_capacity_skips cannot exceed native_games"):
+        read_league_run_record(sample | {"native": few}, config)
