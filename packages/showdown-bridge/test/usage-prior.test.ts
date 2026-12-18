@@ -107,6 +107,11 @@ describe("readUsagePrior (ADR-025 section 2)", () => {
     expect(readBeliefConfig(committed("v1/belief-config/valid/damage-evidence.json"), vocabulary).damage_evidence?.max_checked).toBe(32);
   });
 
+  it("reads the support-floor sample and refuses a zero or fractional floor", () => {
+    expect(readBeliefConfig(committed("v1/belief-config/valid/support-floor.json"), vocabulary).support_floor_ppm).toBe(10);
+    for (const name of ["support-floor-zero", "support-floor-fractional"]) expect(() => readBeliefConfig(committed(`v1/belief-config/invalid/${name}.json`), vocabulary), name).toThrow();
+  });
+
   it("reads the speed-evidence sample", () => {
     expect(readBeliefConfig(committed("v1/belief-config/valid/speed-evidence.json"), vocabulary).speed_evidence?.max_checked).toBe(32);
   });
