@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ UPDATES = 2
 PINNED_ENV = {
     "ATEN_CPU_CAPABILITY": "avx2",
     "MKL_CBWR": "AVX2,STRICT",
+    "ONEDNN_MAX_CPU_ISA": "AVX2",
     "OMP_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
 }
@@ -58,6 +60,8 @@ def _feed(digest: Any, tensor: torch.Tensor) -> None:
 
 def golden_digest(micro_batch: int, directory: Path) -> str:
     """The digest of ``UPDATES`` production learner updates on the tiny model (see the module)."""
+    torch.use_deterministic_algorithms(True)
+    torch.set_flush_denormal(False)
     inputs = lp.build_inputs("tiny", 1, directory, teacher_examples=400)
     inputs.teacher.fetch([0])  # the teacher cache, built once as a run builds it
     config = lp.production_config("tiny", 256, 2, "cpu", inputs.teacher_hash)
@@ -121,7 +125,19 @@ def pinned_digest(micro_batch: int) -> str:
 @pytest.mark.parametrize("micro_batch", sorted(GOLDEN))
 def test_the_learner_updates_are_bit_for_bit_the_golden_ones(micro_batch: int) -> None:
     found = pinned_digest(micro_batch)
-    assert found == GOLDEN[micro_batch], f"micro-batch {micro_batch}: {found}"
+    cpu = cpu_model()
+    warnings.warn(f"learner golden, micro-batch {micro_batch}: {found} on {cpu}", stacklevel=1)
+    assert found == GOLDEN[micro_batch], f"micro-batch {micro_batch}: {found} on {cpu}"
+
+
+def cpu_model(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
+    """The machine's CPU model name, for the record of which CPU computed a digest."""
+    if not cpuinfo.exists():
+        return "unknown"
+    for line in cpuinfo.read_text().splitlines():
+        if line.startswith("model name"):
+            return line.split(":", 1)[1].strip()
+    return "unknown"
 
 
 def test_the_golden_run_takes_optimiser_steps_with_the_anchor_and_the_teacher(
