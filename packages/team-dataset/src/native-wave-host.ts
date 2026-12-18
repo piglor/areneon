@@ -188,7 +188,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     const game = known(name);
     if (game.trace === undefined) {
       const actors = { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") };
-      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors, max_turns: options.max_turns })).trace as unknown as BattleTrace;
+      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors, max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
     }
     return game.trace;
   };

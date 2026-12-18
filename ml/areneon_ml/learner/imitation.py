@@ -109,6 +109,7 @@ class TeacherSet:
         self._cache_key = None if cache_key is None else dict(cache_key)
         self._cache: teacher_cache.EncodedCache | None = None
         self._cache_tried = False
+        self._build_tried = False
         self._offsets = tuple(offsets)
         self._encoder = encoder
         #: Worker processes a ``fetch`` may use (operational: the steps are the same bytes for
@@ -186,10 +187,13 @@ class TeacherSet:
         )
 
     def _ensure_cache(self) -> None:
-        """The cache, built from the whole stream where it is missing or not trusted."""
+        """The cache, built from the whole stream where it is missing or not trusted. The build
+        is tried once per set: where it fails (a full disk, a read-only directory) every fetch
+        goes on reading only its own draw."""
         self._open_cache()
-        if self._cache is not None or self._cache_key is None:
+        if self._cache is not None or self._cache_key is None or self._build_tried:
             return
+        self._build_tried = True
         step = MIN_FETCH_PER_WORKER * max(1, self.processes) * 8
         batches = (
             self._read_all(range(start, min(start + step, len(self._offsets))))

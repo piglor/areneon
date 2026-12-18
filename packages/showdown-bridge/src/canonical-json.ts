@@ -100,3 +100,76 @@ function assertIJson(value: Json): void {
 export function jcs(value: Json): string {
   return write(value, true, value);
 }
+
+const PLAIN_TEXT = /^[\x20-\x7e]*$/;
+const FAST_KEYS = new Map<string, string>();
+
+/** A leaf `JSON.stringify` and `jcs` print alike: a safe integer, a boolean, null, or a string of printable ASCII (quote and backslash escape the same way in both). */
+function leafOk(value: unknown): boolean {
+  switch (typeof value) {
+    case "string":
+      return PLAIN_TEXT.test(value);
+    case "number":
+      return Number.isSafeInteger(value);
+    case "boolean":
+      return true;
+    default:
+      return value === null;
+  }
+}
+
+/** The printed form of `value`, or undefined when it holds anything this writer does not prove to print as `jcs` does. */
+function fast(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return leafOk(value) ? JSON.stringify(value) : undefined;
+  if (Array.isArray(value)) {
+    let flat = true;
+    for (let i = 0; i < value.length; i++) {
+      if (!leafOk(value[i])) {
+        flat = false;
+        break;
+      }
+    }
+    if (flat) return JSON.stringify(value); // the common case: a log or a list of numbers, printed by the engine in one call
+    let out = "[";
+    for (let i = 0; i < value.length; i++) {
+      const item = fast(value[i]);
+      if (item === undefined) return undefined;
+      out += i === 0 ? item : `,${item}`;
+    }
+    return `${out}]`;
+  }
+  const proto = Object.getPrototypeOf(value) as unknown;
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  for (let i = 1; i < keys.length; i++) {
+    if ((keys[i - 1] as string) > (keys[i] as string)) {
+      keys.sort();
+      break;
+    }
+  }
+  let out = "{";
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i] as string;
+    let quoted = FAST_KEYS.get(key);
+    if (quoted === undefined) {
+      if (!PLAIN_TEXT.test(key)) return undefined;
+      quoted = JSON.stringify(key);
+      if (key.length <= 40 && FAST_KEYS.size < 4096) FAST_KEYS.set(key, quoted);
+    }
+    const item = fast(record[key]);
+    if (item === undefined) return undefined;
+    out += i === 0 ? `${quoted}:${item}` : `,${quoted}:${item}`;
+  }
+  return `${out}}`;
+}
+
+/**
+ * `jcs` for the values a training example is made of: when every number is a safe integer, every string and key is printable ASCII and
+ * every object is plain, the form is the same bytes (RFC 8785 and `JSON.stringify` agree on those, and keys are sorted here), printed
+ * with the engine's own stringifier for each flat array; anything else is handed to `jcs`, so the result, or the error, is always
+ * `jcs`'s own.
+ */
+export function jcsFast(value: Json): string {
+  return fast(value) ?? jcs(value);
+}

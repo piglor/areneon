@@ -276,6 +276,66 @@ def test_a_directory_that_cannot_take_the_cache_does_not_fail_the_fetch(
     assert caches(tmp_path) == []
 
 
+def test_a_failed_write_is_tried_once_and_every_later_fetch_reads_only_its_draw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encodes: Encodes
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no space left")
+
+    source = opened(tmp_path)
+    monkeypatch.setattr(os, "replace", refuse)  # after the whole stream was encoded and written
+    source.fetch([0, 1])
+    first = encodes.count
+    assert first >= len(source)  # the one attempt encoded the whole stream
+    source.fetch([2, 3, 4])
+    assert encodes.count == first + 3  # the draw only: no second build
+    source.fetch([5])
+    assert encodes.count == first + 4
+    assert caches(tmp_path) == []
+    assert list(tmp_path.glob(".encoded-*")) == []
+
+
+def test_a_write_that_fails_part_way_is_tried_once_and_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encodes: Encodes
+) -> None:
+    real = teacher_cache.one_blob
+    calls = {"n": 0}
+
+    def failing(step: Any) -> bytes:
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OSError("no space left")
+        return real(step)
+
+    source = opened(tmp_path)
+    monkeypatch.setattr(teacher_cache, "one_blob", failing)
+    source.fetch([0])
+    first = encodes.count
+    source.fetch([1, 2])
+    assert encodes.count == first + 2
+    assert calls["n"] == 3  # not tried again
+    assert list(tmp_path.glob(".encoded-*")) == []
+    assert caches(tmp_path) == []
+
+
+def test_a_successful_write_removes_the_caches_of_other_keys_and_only_those(
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / ("encoded-" + "a" * 64 + ".bin")
+    other.write_bytes(b"older code identity")
+    keep = [tmp_path / ("verified-" + "a" * 64 + ".json"), tmp_path / "stream.jsonl.bak"]
+    for path in keep:
+        path.write_bytes(b"x")
+    source = opened(tmp_path)
+    source.fetch([0])
+    (mine,) = caches(tmp_path)
+    assert mine != other
+    assert not other.exists()
+    assert all(path.exists() for path in keep)
+    opened(tmp_path).fetch([0])  # a later process finds its own and removes nothing
+    assert caches(tmp_path) == [mine]
+
+
 def test_a_killed_writers_stale_partial_is_removed_and_a_fresh_one_is_kept(tmp_path: Path) -> None:
     stale = tmp_path / ".encoded-old.partial"
     fresh = tmp_path / ".encoded-new.partial"

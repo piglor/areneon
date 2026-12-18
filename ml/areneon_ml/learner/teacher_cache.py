@@ -166,6 +166,16 @@ def _prune_partials(directory: Path) -> None:
                     os.unlink(path)
 
 
+def _remove_other_caches(directory: Path, keep: Path) -> None:
+    """Delete the caches of other keys (older code identities, other encoders): each is as large
+    as the whole encoded stream and is never read again."""
+    with contextlib.suppress(OSError):
+        for path in directory.glob(f"{PREFIX}*{SUFFIX}"):
+            if path != keep:
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+
+
 def write_cache(
     directory: Path, key: Mapping[str, Any], batches: Iterable[Sequence[Step]]
 ) -> EncodedCache | None:
@@ -206,6 +216,7 @@ def write_cache(
             os.fsync(handle.fileno())
         os.replace(partial, target)
         partial = None
+        _remove_other_caches(directory, target)
         flush = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(flush)

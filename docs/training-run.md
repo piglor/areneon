@@ -885,7 +885,10 @@ of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_
   draw names, so the per-generation fetch no longer reads, parses or encodes. The file is used only
   when the footer seals, holds this key and the stream's example count and the blobs hash to the
   footer's digest (a read of the file at the first use, like the stream's own digest check);
-  anything else is built again. It is written atomically, never committed, and is a pure cache: the
+  anything else is built again. A build that fails (a full disk, a read-only directory) is not
+  tried again by that process: its fetches read only their draw, as before the cache. A good
+  write deletes the other `encoded-*.bin` files of the directory (older code identities, other
+  encoders; each is as large as the whole encoded stream). It is written atomically, never committed, and is a pure cache: the
   draw and every step it returns are the bytes of the uncached path, and no generation file,
   checkpoint or hash depends on it. Delete it to force a rebuild. The disk it needs is the encoded
   size of the whole stream (not just one draw). `scripts/learner_production_benchmark.py` pays the
