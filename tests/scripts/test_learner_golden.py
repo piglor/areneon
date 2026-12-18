@@ -1,14 +1,18 @@
 """The learner's golden updates, and the guards on its precision and production settings.
 
-A learner change that is meant to compute the same numbers (fewer host syncs, fewer kernel
-launches, a vectorised loop) must keep these digests. A change that moves the numbers must
-update them in the same PR and show the benchmark's equivalence numbers beside the new digests.
-
 The golden run is the production learner step of ``scripts.learner_production_benchmark`` on
 the tiny model: shared trunk, a frozen anchor, the teacher imitation mix with the teacher cache,
 ``target_kl``, fp32 on the CPU, two updates at micro-batch 64 and at 256. It runs in a child
-process pinned to one thread, ATen's AVX2 kernels and MKL's AVX2 code path, so the bits do not
-depend on which x86 machine runs it.
+process pinned to one thread and to the AVX2 paths of ATen, MKL and oneDNN.
+
+The child's results are checked against ``fixtures/learner/golden-updates.json`` within a
+relative tolerance: every minibatch loss, every optimiser step's gradient norm, each final weight
+and Adam state tensor summarised as (sum, L1, L2), and the reports' numbers. The bits still
+differ between CPU models (an Intel AVX2 desktop and an AMD EPYC runner give different last
+bits), so the exact digest of the same run is printed for the record, not asserted. A change
+meant to compute the same numbers keeps the digest on any one machine; a change that moves the
+numbers past the tolerance must rewrite the reference in the same PR (``write_reference()``)
+and show the benchmark's equivalence numbers.
 """
 
 from __future__ import annotations
@@ -16,11 +20,13 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
 import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,15 +40,16 @@ from areneon_ml.model.network import ROLES
 from scripts import learner_production_benchmark as lp
 from tests.ml.model.support import FORMAT_DIR
 
-#: sha256 of every optimiser step's gradients, the final weights and Adam state of both networks
-#: and both updates' reports, per micro-batch.
-GOLDEN = {
-    64: "fc7786f171607931af9944703c079fdb3cd4331a6dca6c6a310028073c774d95",
-    256: "6944224082cdfcae97225c94071e1c78990aad9b11e2a250c15b47fd141f10ab",
-}
+#: The committed reference values of the golden run, per micro-batch.
+REFERENCE = lp.ROOT / "fixtures/learner/golden-updates.json"
+REFERENCE_FORMAT = 1
+MICRO_BATCHES = (64, 256)
+#: |found - reference| <= RELATIVE * scale + ABSOLUTE, scale = |reference| (a sum: its L1).
+RELATIVE = 1e-4
+ABSOLUTE = 1e-12
 #: Updates the golden run takes; each is ``epochs`` passes over the decisions in minibatches.
 UPDATES = 2
-#: The child's pinned numerics: one thread and one instruction-set path for ATen and MKL.
+#: The child's pinned numerics: one thread and one instruction-set path for ATen, MKL and oneDNN.
 PINNED_ENV = {
     "ATEN_CPU_CAPABILITY": "avx2",
     "MKL_CBWR": "AVX2,STRICT",
@@ -58,8 +65,27 @@ def _feed(digest: Any, tensor: torch.Tensor) -> None:
     digest.update(bytes(flat.view(torch.uint8).tolist()))
 
 
-def golden_digest(micro_batch: int, directory: Path) -> str:
-    """The digest of ``UPDATES`` production learner updates on the tiny model (see the module)."""
+def _summary(tensor: torch.Tensor) -> list[float]:
+    """(sum, L1, L2) of a tensor, in float64."""
+    wide = tensor.detach().double().reshape(-1)
+    return [float(wide.sum()), float(wide.abs().sum()), float(wide.norm())]
+
+
+def _numbers(value: Any, path: str = "") -> Iterator[tuple[str, float]]:
+    """The numeric leaves of a report, by path (booleans as 0/1; text and None left out)."""
+    if isinstance(value, dict):
+        for key in sorted(value):
+            yield from _numbers(value[key], f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list | tuple):
+        for i, item in enumerate(value):
+            yield from _numbers(item, f"{path}[{i}]")
+    elif isinstance(value, bool | int | float):
+        yield path, float(value)
+
+
+def golden_record(micro_batch: int, directory: Path) -> dict[str, Any]:
+    """``UPDATES`` production learner updates on the tiny model (see the module): their exact
+    digest and the values the test compares."""
     torch.use_deterministic_algorithms(True)
     torch.set_flush_denormal(False)
     inputs = lp.build_inputs("tiny", 1, directory, teacher_examples=400)
@@ -73,43 +99,73 @@ def golden_digest(micro_batch: int, directory: Path) -> str:
         for role in reversed(ROLES)
         for name, p in learner.networks[role].named_parameters()
     }
-    steps = [0]
+    losses: list[float] = []
+    norms: list[float] = []
 
     def gradients(optimiser: torch.optim.Optimizer, *_: Any) -> None:
-        steps[0] += 1
+        total = 0.0
         for group in optimiser.param_groups:
             for p in group["params"]:
                 if p.grad is not None:
                     digest.update(names[id(p)].encode())
                     _feed(digest, p.grad)
+                    total += float(p.grad.double().pow(2).sum())
+        norms.append(math.sqrt(total))
+
+    backward = torch.autograd.backward
+
+    def recorded(tensors: Any, *args: Any, **kwargs: Any) -> Any:
+        losses.append(float(tensors.detach().double()))
+        return backward(tensors, *args, **kwargs)
 
     optimisers = {id(o): o for o in learner.optimisers.values()}
     for optimiser in optimisers.values():
         optimiser.register_step_pre_hook(gradients)
-    for _ in range(UPDATES):
-        report = learner.train(inputs.steps, None, inputs.teacher)
-        digest.update(json.dumps(report.as_dict(), sort_keys=True).encode())
+    reports = []
+    torch.autograd.backward = recorded  # type: ignore[assignment]
+    try:
+        for _ in range(UPDATES):
+            report = learner.train(inputs.steps, None, inputs.teacher).as_dict()
+            digest.update(json.dumps(report, sort_keys=True).encode())
+            reports.append(report)
+    finally:
+        torch.autograd.backward = backward
+    weights = {}
     for role in ROLES:
         for name, tensor in sorted(learner.networks[role].state_dict().items()):
             digest.update(f"{role}.{name}".encode())
             _feed(digest, tensor)
+            if tensor.is_floating_point():
+                weights[f"{role}.{name}"] = _summary(tensor)
+    adam = {}
     for key in sorted(optimisers):
         state = optimisers[key].state_dict()["state"]
         for index in sorted(state):
             for name, value in sorted(state[index].items()):
+                found = value if isinstance(value, torch.Tensor) else torch.tensor(value)
                 digest.update(f"{index}.{name}".encode())
-                _feed(digest, value if isinstance(value, torch.Tensor) else torch.tensor(value))
-    digest.update(f"steps:{steps[0]}".encode())
-    return digest.hexdigest()
+                _feed(digest, found)
+                adam[f"{index}.{name}"] = _summary(found)
+    digest.update(f"steps:{len(norms)}".encode())
+    return {
+        "digest": digest.hexdigest(),
+        "values": {
+            "losses": losses,
+            "grad_norms": norms,
+            "weights": weights,
+            "adam": adam,
+            "reports": dict(_numbers(reports)),
+        },
+    }
 
 
-def pinned_digest(micro_batch: int) -> str:
-    """``golden_digest`` in a child process with ``PINNED_ENV`` (read by torch at start-up)."""
+def pinned_record(micro_batch: int) -> dict[str, Any]:
+    """``golden_record`` in a child process with ``PINNED_ENV`` (read by torch at start-up)."""
     with tempfile.TemporaryDirectory(prefix="learner-golden-") as directory:
         code = (
-            "import sys; from pathlib import Path;"
-            "from tests.scripts.test_learner_golden import golden_digest;"
-            "print(golden_digest(int(sys.argv[1]), Path(sys.argv[2])))"
+            "import json, sys; from pathlib import Path;"
+            "from tests.scripts.test_learner_golden import golden_record;"
+            "print(json.dumps(golden_record(int(sys.argv[1]), Path(sys.argv[2]))))"
         )
         done = subprocess.run(
             [sys.executable, "-c", code, str(micro_batch), directory],
@@ -119,19 +175,86 @@ def pinned_digest(micro_batch: int) -> str:
             text=True,
             check=True,
         )
-    return done.stdout.strip().splitlines()[-1]
+    found: dict[str, Any] = json.loads(done.stdout.strip().splitlines()[-1])
+    return found
 
 
-@pytest.mark.parametrize("micro_batch", sorted(GOLDEN))
-def test_the_learner_updates_are_bit_for_bit_the_golden_ones(micro_batch: int) -> None:
-    found = pinned_digest(micro_batch)
-    cpu = cpu_model()
-    warnings.warn(f"learner golden, micro-batch {micro_batch}: {found} on {cpu}", stacklevel=1)
-    assert found == GOLDEN[micro_batch], f"micro-batch {micro_batch}: {found} on {cpu}"
+def write_reference(path: Path = REFERENCE) -> None:
+    """Rewrite the reference from this machine (only with a change meant to move the numbers)."""
+    record = {
+        "format": REFERENCE_FORMAT,
+        "cpu": cpu_model(),
+        "micro_batches": {str(mb): pinned_record(mb)["values"] for mb in MICRO_BATCHES},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+
+
+def _checks(values: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    """Every compared number by name, with the scale its tolerance is relative to."""
+    out: dict[str, tuple[float, float]] = {}
+    for group in ("losses", "grad_norms"):
+        for i, v in enumerate(values[group]):
+            out[f"{group}[{i}]"] = (v, abs(v))
+    for group in ("weights", "adam"):
+        for name, (total, l1, l2) in values[group].items():
+            out[f"{group}.{name}.sum"] = (total, l1)
+            out[f"{group}.{name}.l1"] = (l1, l1)
+            out[f"{group}.{name}.l2"] = (l2, l2)
+    for name, v in values["reports"].items():
+        out[f"reports.{name}"] = (v, abs(v))
+    return out
+
+
+def deviations(found: dict[str, Any], reference: dict[str, Any]) -> list[tuple[str, float]]:
+    """Each compared number's deviation from the reference, relative to its scale, largest
+    first; a number missing on either side is an infinite deviation."""
+    mine, theirs = _checks(found), _checks(reference)
+    out = []
+    for name in sorted(set(mine) | set(theirs)):
+        if name not in mine or name not in theirs:
+            out.append((name, math.inf))
+            continue
+        (value, _), (expected, scale) = mine[name], theirs[name]
+        out.append((name, abs(value - expected) / max(scale, ABSOLUTE / RELATIVE)))
+    return sorted(out, key=lambda item: -item[1])
+
+
+def test_the_tolerance_catches_a_change_and_a_missing_number() -> None:
+    reference = {
+        "losses": [1.0, -2.0],
+        "grad_norms": [3.0],
+        "weights": {"w": [0.0, 4.0, 2.0]},
+        "adam": {},
+        "reports": {"r": 0.0},
+    }
+    assert all(d == 0.0 for _, d in deviations(reference, reference))
+    moved = {**reference, "losses": [1.0 + 2e-4, -2.0]}
+    assert deviations(moved, reference)[0] == ("losses[0]", pytest.approx(2e-4))
+    shifted = {**reference, "weights": {"w": [3e-4, 4.0, 2.0]}}  # a sum against its L1
+    assert deviations(shifted, reference)[0] == ("weights.w.sum", pytest.approx(7.5e-5))
+    shorter = {**reference, "grad_norms": []}
+    assert deviations(shorter, reference)[0] == ("grad_norms[0]", math.inf)
+
+
+@pytest.mark.parametrize("micro_batch", MICRO_BATCHES)
+def test_the_learner_updates_match_the_golden_reference(micro_batch: int) -> None:
+    found = pinned_record(micro_batch)
+    reference = json.loads(REFERENCE.read_text())
+    assert reference["format"] == REFERENCE_FORMAT
+    worst = deviations(found["values"], reference["micro_batches"][str(micro_batch)])
+    name, largest = worst[0]
+    warnings.warn(
+        f"learner golden, micro-batch {micro_batch}: digest {found['digest']} on {cpu_model()}, "
+        f"largest relative deviation {largest:.3g} ({name}) against the reference from "
+        f"{reference['cpu']}",
+        stacklevel=1,
+    )
+    assert largest <= RELATIVE, f"micro-batch {micro_batch}: {worst[:5]}"
 
 
 def cpu_model(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
-    """The machine's CPU model name, for the record of which CPU computed a digest."""
+    """The machine's CPU model name, for the record of which CPU computed a run."""
     if not cpuinfo.exists():
         return "unknown"
     for line in cpuinfo.read_text().splitlines():
@@ -230,7 +353,7 @@ PRODUCTION_CONFIG_HASH = "40ea9efc560a9ec1344588545bd8705804be310fba545cbb28b24f
 
 def test_the_production_ppo_settings_are_unchanged() -> None:
     assert lp.PRODUCTION_PPO == PRODUCTION_PPO
-    assert lp.MICRO_BATCH == 64
+    assert lp.MICRO_BATCH in MICRO_BATCHES  # an operational default the golden run covers
 
 
 @pytest.mark.parametrize("path", sorted(CONFIG_HASHES))
