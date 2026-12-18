@@ -8,10 +8,9 @@
 // are not engine outputs.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Engine, PokemonSet } from "./engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "./golden.ts";
+import { SAMPLE_FORMAT, sampleTeamPaste } from "./sample-inputs.ts";
 import { loadMechanicsConfig, type MechanicsConfig } from "./mechanics-config.ts";
 import { type MechanicsContext, probeMechanics } from "./mechanics-probe.ts";
 import { mechanicsQueryHash, type MechanicsQuery, readMechanicsQuery } from "./mechanics-query.ts";
@@ -31,7 +30,7 @@ function mutated<T>(value: T, change: (copy: Record<string, any>) => void): Reco
 
 /** One Pokemon of a committed synthetic team, as the engine's canonical PokePaste. */
 const setOf = (engine: Engine, file: string, index: number): string => {
-  const team = importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"));
+  const team = importPaste(engine, sampleTeamPaste(file));
   return exportPaste(engine, [team[index] as PokemonSet]);
 };
 
@@ -53,7 +52,7 @@ export interface HistoryParts {
  */
 export function historySamples(parts: HistoryParts): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
   const { own, foe, config, computed, unsupported, damage } = parts;
-  const wrap = (query: unknown) => ({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query });
+  const wrap = (query: unknown) => ({ schema_version: 1, data_class: "synthetic", format_id: SAMPLE_FORMAT, query });
   const boosts = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
   const combatant = (set: string, history?: unknown) => ({ set, boosts, status: null, hp: null, mega: false, ...(history === undefined ? {} : { history }) });
   const side = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
@@ -129,11 +128,11 @@ export function historySamples(parts: HistoryParts): { valid: Cases; invalid: Ca
 }
 
 export function mechanicsSamples(engine: Engine): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const config = loadMechanicsConfig(GOLDEN_FORMAT);
+  const config = loadMechanicsConfig(SAMPLE_FORMAT);
   const context: MechanicsContext = { engine, config };
   const own = setOf(engine, "legal-synthetic.txt", 0);
   const foe = setOf(engine, "legal-opponent.txt", 0);
-  const wrap = (query: unknown) => ({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query });
+  const wrap = (query: unknown) => ({ schema_version: 1, data_class: "synthetic", format_id: SAMPLE_FORMAT, query });
   const stats = wrap({ kind: "stats", set: own });
   const boosts = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
   const combatant = (set: string) => ({ set, boosts, status: null, hp: null, mega: false });

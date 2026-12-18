@@ -386,7 +386,9 @@ def test_a_variant_is_parsed_and_a_bad_one_refused() -> None:
     assert lp.parse_variant("64") == lp.Variant(64, None)
     assert lp.parse_variant("none:512") == lp.Variant(None, 512)
     assert lp.parse_variant("256:1024") == lp.Variant(256, 1024)
-    for bad in ("1:2:3", "x", "64:y"):
+    assert lp.parse_variant("64:256+prefetch") == lp.Variant(64, 256, "fp32", True, False)
+    assert lp.parse_variant("64+fused+prefetch") == lp.Variant(64, None, "fp32", True, True)
+    for bad in ("1:2:3", "x", "64:y", "64+turbo"):
         with pytest.raises(lp.BenchmarkError, match="variant"):
             lp.parse_variant(bad)
 
@@ -550,6 +552,7 @@ def test_a_configuration_says_whether_the_teacher_cache_was_on(inputs: lp.Inputs
 def test_a_variant_may_name_a_precision() -> None:
     assert lp.parse_variant("64@bf16") == lp.Variant(64, None, "bf16")
     assert lp.parse_variant("64:1024@tf32") == lp.Variant(64, 1024, "tf32")
+    assert lp.parse_variant("64@bf16+prefetch+fused") == lp.Variant(64, None, "bf16", True, True)
     for bad in ("64@fp8", "64@", "64@bf16@fp32"):
         with pytest.raises(lp.BenchmarkError, match="variant"):
             lp.parse_variant(bad)
@@ -703,3 +706,34 @@ def test_bf16_runs_the_matmuls_in_bf16_but_hands_the_loss_float32(inputs: lp.Inp
         assert PolicyNetwork.forward is not original
     assert PolicyNetwork.forward is original
     assert learner.networks["battle"](batch).logits.dtype == torch.float32
+
+
+# -- the overlap and fused-Adam options ---------------------------------------------------------
+
+
+def test_the_overlap_options_are_recorded_and_the_prefetch_changes_no_bit(
+    inputs: lp.Inputs,
+) -> None:
+    entry = run(inputs, prefetch=True, fused_adam=True)
+    assert entry["status"] == "ok"
+    assert (entry["prefetch"], entry["fused_adam"]) == (True, True)
+    assert run(inputs)["prefetch"] is False
+    found = equivalent(inputs, "64", "64+prefetch")
+    assert found["policy_between_variants"]["kl_mean"] == 0.0
+    assert found["variants"][1]["prefetch"] is True
+    fused = equivalent(inputs, "64", "64+fused")
+    assert fused["variants"][1]["fused_adam"] is True
+
+
+def test_the_cli_takes_the_overlap_flags(tmp_path: Path) -> None:
+    out = tmp_path / "r.json"
+    code = lp.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
+         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "0",
+         "--prefetch", "--fused-adam"]
+    )  # fmt: skip
+    assert code == 0
+    record = json.loads(out.read_text())
+    assert record["settings"]["prefetch"] is True
+    assert record["results"][0]["fused_adam"] is True

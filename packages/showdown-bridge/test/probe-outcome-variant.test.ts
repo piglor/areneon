@@ -1,14 +1,16 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine, probeOutcomeVariant } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { historyVariants } from "../src/mechanics-history.ts";
 import { type MechanicsContext, MechanicsProbeError, probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // `probeOutcomeVariant`: one `move_outcome` answer of the pinned probe under one resolved history, the per-case answer the native
 // layer's fixtures state. With a single variant it is the answer `probeMechanics` gives the whole query.
@@ -22,7 +24,7 @@ beforeAll(() => {
   context = { engine, config };
 });
 
-const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[index] as PokemonSet]);
+const setOf = (file: string, index: number): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[index] as PokemonSet]);
 const ZERO = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
 const NO_CONDITIONS = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
 const FIELD = { weather: null, terrain: null, trick_room: false, sides: [NO_CONDITIONS, NO_CONDITIONS] };

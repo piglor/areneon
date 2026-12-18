@@ -282,6 +282,8 @@ def build_learner(  # noqa: PLR0913, PLR0917
     micro_batch: int | None,
     resident_bytes: int | None,
     score_batch: int | None = None,
+    prefetch: bool = False,
+    fused_adam: bool = False,
 ) -> Learner:
     """A seeded learner as the loop builds one: both networks, the frozen anchor of the warm-started
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
@@ -290,7 +292,17 @@ def build_learner(  # noqa: PLR0913, PLR0917
     anchors: dict[str, PolicyNetwork] = {
         role: init_network(role, game, config.model, seeds[role]) for role in sorted(WARM_START)
     }
-    learner = Learner(config, networks, device, anchors, micro_batch, resident_bytes, score_batch)
+    learner = Learner(
+        config,
+        networks,
+        device,
+        anchors,
+        micro_batch,
+        resident_bytes,
+        score_batch,
+        prefetch=prefetch,
+        fused_adam=fused_adam,
+    )
     learner.generation = PRODUCTION_GENERATION
     return learner
 
@@ -511,6 +523,8 @@ def measure(  # noqa: PLR0913
     score_batch: int | None = None,
     precision: str = "fp32",
     teacher_cache: bool = True,
+    prefetch: bool = False,
+    fused_adam: bool = False,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
     on the device is a result, and so is a precision the device cannot run."""
@@ -527,6 +541,8 @@ def measure(  # noqa: PLR0913
         "minibatch_size": minibatch,
         "micro_batch": micro_batch,
         "score_batch": score_batch,
+        "prefetch": prefetch,
+        "fused_adam": fused_adam,
         "epochs": epochs,
         "placement": placement_name,
         "load_processes": load_processes,
@@ -548,6 +564,8 @@ def measure(  # noqa: PLR0913
             micro_batch,
             resident_mb << 20 if placement_name == "resident" else None,
             score_batch,
+            prefetch,
+            fused_adam,
         )
         teacher_set.processes = load_processes
 
@@ -607,12 +625,20 @@ class Variant:
     micro_batch: int | None
     score_batch: int | None
     precision: str = "fp32"
+    #: ``+prefetch``: copy the next chunk on a side stream (bit-identical, CUDA only).
+    prefetch: bool = False
+    #: ``+fused``: the fused Adam kernel (rounds differently from the default).
+    fused_adam: bool = False
 
 
 def parse_variant(text: str) -> Variant:
     """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value, each
-    optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``)."""
-    body, *tail = text.split("@")
+    optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``), then by
+    ``+prefetch`` and/or ``+fused`` (``64@bf16+prefetch+fused``)."""
+    head, *flags = text.split("+")
+    if not set(flags) <= {"prefetch", "fused"}:
+        raise BenchmarkError(f"a variant's options are +prefetch and +fused, not {flags}")
+    body, *tail = head.split("@")
     if len(tail) > 1 or (tail and tail[0] not in PRECISIONS):
         raise BenchmarkError(f"a variant ends in @{'|@'.join(PRECISIONS)} or nothing, not {text!r}")
     parts = body.split(":")
@@ -623,7 +649,13 @@ def parse_variant(text: str) -> Variant:
     except ValueError as error:
         raise BenchmarkError(f"a variant is made of integers or none, not {text!r}") from error
     second = values[1] if len(values) > 1 else None
-    return Variant(values[0], second, tail[0] if tail else "fp32")
+    return Variant(
+        values[0],
+        second,
+        tail[0] if tail else "fp32",
+        "prefetch" in flags,
+        "fused" in flags,
+    )
 
 
 def probe_steps(inputs: Inputs, config: RunConfig, size: int) -> tuple[Step, ...]:
@@ -736,7 +768,14 @@ def equivalence(  # noqa: PLR0913
     runs = []
     for variant in (first, second):
         learner = build_learner(
-            config, inputs.game, device, variant.micro_batch, None, variant.score_batch
+            config,
+            inputs.game,
+            device,
+            variant.micro_batch,
+            None,
+            variant.score_batch,
+            variant.prefetch,
+            variant.fused_adam,
         )
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
@@ -787,6 +826,8 @@ def run_sweep(  # noqa: PLR0913
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
     score_batch: int | None = None,
+    prefetch: bool = False,
+    fused_adam: bool = False,
 ) -> dict[str, Any]:
     """The sweep over data placement and fetch workers; the results record, ready to write.
 
@@ -825,6 +866,8 @@ def run_sweep(  # noqa: PLR0913
                         profile_runs=profile_runs,
                         clock=clock,
                         score_batch=score_batch,
+                        prefetch=prefetch,
+                        fused_adam=fused_adam,
                     )
                 results.append(entry)
                 progress(entry)
@@ -842,6 +885,8 @@ def run_sweep(  # noqa: PLR0913
             "ppo": PRODUCTION_PPO,
             "micro_batch": micro_batch,
             "score_batch": score_batch,
+            "prefetch": prefetch,
+            "fused_adam": fused_adam,
             "learner_generation": PRODUCTION_GENERATION,
             "shared_trunk": True,
         },
@@ -1074,6 +1119,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="decisions per no-gradient scoring forward pass (default: the micro-batch)",
     )
+    parser.add_argument(
+        "--prefetch",
+        action="store_true",
+        help="copy the next chunk's batch on a side CUDA stream while the current one computes "
+        "(copies only: bit-identical to the default; no effect with a resident store)",
+    )
+    parser.add_argument(
+        "--fused-adam",
+        action="store_true",
+        help="the fused Adam kernel (faster, rounds differently from the default Adam)",
+    )
     parser.add_argument("--resident-mb", type=int, default=8192)
     parser.add_argument("--decisions", type=int, default=9654)
     parser.add_argument("--teacher-examples", type=int, default=None)
@@ -1114,6 +1170,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         epochs=args.epochs,
         micro_batch=args.micro_batch,
         score_batch=args.score_batch,
+        prefetch=args.prefetch,
+        fused_adam=args.fused_adam,
         resident_mb=args.resident_mb,
         decisions=args.decisions,
         teacher_examples=args.teacher_examples,

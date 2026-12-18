@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Engine, PokemonSet } from "../src/engine.ts";
-import { GOLDEN_FORMAT, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
@@ -15,6 +15,10 @@ import { observationOf } from "../src/mechanics-outcome.ts";
 import { NATIVE_PROBE_FORMAT, NativeAbstain, settleVariants, recover, nativeAbstained, nativeCase, nativeOutcomeCases, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError } from "../src/native-probe-backend.ts";
 import { CHILD_ENV_ALLOWLIST, minimalEnv, NativeProbeError, NativeProbeProcess } from "../src/native-probe-process.ts";
 import { NativeProtocolError } from "../src/native-probe-wire.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const FAKE = fileURLToPath(new URL("./support/fake-native-probe.mjs", import.meta.url));
 const FORMAT = GOLDEN_FORMAT;
@@ -281,7 +285,7 @@ describe("settling the history variants of a move_outcome query", () => {
 });
 
 describe("a move_outcome query asked once per history variant", () => {
-  const setOf = (file: string): string => exportPaste(engine, [importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8"))[0] as PokemonSet]);
+  const setOf = (file: string): string => exportPaste(engine, [importPaste(engine, teamFx.paste(file))[0] as PokemonSet]);
   const ZERO = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
   const NONE = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
   const outcome = (stall: unknown): ParsedMechanicsQuery =>

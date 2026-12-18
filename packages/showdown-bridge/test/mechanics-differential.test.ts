@@ -3,12 +3,16 @@ import { join } from "node:path";
 import { calculate, toID, Field, Generations, Move, Pokemon } from "@smogon/calc";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, PokemonSet, SimModdedDex, StatTable } from "../src/engine.ts";
-import { GOLDEN_FORMAT, syntheticTeam, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig } from "../src/mechanics-config.ts";
 import { type MechanicsContext, probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 // ADR-016 section 4 item 3 (#935): an independent-tool comparison. Every damage
 // and stats fixture of slices 1 and 3 runs through the probe and through
@@ -202,10 +206,10 @@ function collectStats(): number {
     }
     syntheticTeam().forEach((set, index) => add(`golden-team-${index}`, set));
     for (const file of ["legal-synthetic.txt", "legal-opponent.txt"]) {
-      importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8")).forEach((set, index) => add(`${file}-${index}`, set));
+      importPaste(engine, teamFx.paste(file)).forEach((set, index) => add(`${file}-${index}`, set));
     }
     for (const file of ["teams-dev.jsonl", "teams-validation.jsonl"]) {
-      jsonl(join(TEAMS_DIR, "datasets", "fixtures-v1", file)).forEach((record, team) =>
+      jsonl(join(teamFx.datasetDir("fixtures-v1"), file)).forEach((record, team) =>
         importPaste(engine, record.paste).forEach((set, index) => add(`${file}-${team}-${index}`, set)));
     }
     return sets;

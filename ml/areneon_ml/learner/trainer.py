@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -47,6 +47,7 @@ from areneon_ml.learner.ppo import (
     uniform_kl,
 )
 from areneon_ml.learner.shaping import phi, shaped
+from areneon_ml.learner.transfer import prefetched
 from areneon_ml.model.batch import Batch, ResidentBudgetError, ResidentQueries, collate
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_trunk_of, tie_trunk
 
@@ -77,23 +78,27 @@ def configure_learner(config: Placement) -> torch.device:
     return torch.device(config.device)
 
 
-def to_device(batch: Batch, device: torch.device) -> Batch:
+def to_device(batch: Batch, device: torch.device, non_blocking: bool = False) -> Batch:
+    """The batch on ``device``; ``non_blocking`` (from pinned host memory) returns before the copy
+    has finished, the bytes are the same."""
     return Batch(
         kind=batch.kind,
-        token_mask=batch.token_mask.to(device),
-        own_mask=batch.own_mask.to(device),
-        mon_cat=batch.mon_cat.to(device),
-        mon_num=batch.mon_num.to(device),
-        field_cat=batch.field_cat.to(device),
-        field_num=batch.field_num.to(device),
-        cand_mask=batch.cand_mask.to(device),
-        cand_cat=batch.cand_cat.to(device),
-        cand_tok=batch.cand_tok.to(device),
-        team_tok=batch.team_tok.to(device),
-        pending=batch.pending.to(device),
-        cand_num=None if batch.cand_num is None else batch.cand_num.to(device),
+        token_mask=batch.token_mask.to(device, non_blocking=non_blocking),
+        own_mask=batch.own_mask.to(device, non_blocking=non_blocking),
+        mon_cat=batch.mon_cat.to(device, non_blocking=non_blocking),
+        mon_num=batch.mon_num.to(device, non_blocking=non_blocking),
+        field_cat=batch.field_cat.to(device, non_blocking=non_blocking),
+        field_num=batch.field_num.to(device, non_blocking=non_blocking),
+        cand_mask=batch.cand_mask.to(device, non_blocking=non_blocking),
+        cand_cat=batch.cand_cat.to(device, non_blocking=non_blocking),
+        cand_tok=batch.cand_tok.to(device, non_blocking=non_blocking),
+        team_tok=batch.team_tok.to(device, non_blocking=non_blocking),
+        pending=batch.pending.to(device, non_blocking=non_blocking),
+        cand_num=(
+            None if batch.cand_num is None else batch.cand_num.to(device, non_blocking=non_blocking)
+        ),
         **{
-            name: value.to(device)
+            name: value.to(device, non_blocking=non_blocking)
             for name in ("thr_idx", "thr_cat", "thr_num", "foe_idx", "foe_cat", "foe_num")
             if (value := getattr(batch, name)) is not None
         },
@@ -294,7 +299,7 @@ def _at_least_one(value: int | None, message: str) -> None:
 class Learner:
     """Both networks, their optimisers and the generator of one run."""
 
-    def __init__(  # noqa: PLR0913, PLR0917
+    def __init__(  # noqa: PLR0913, PLR0915, PLR0917
         self,
         config: RunConfig,
         networks: Mapping[str, PolicyNetwork],
@@ -303,6 +308,9 @@ class Learner:
         micro_batch: int | None = None,
         resident_bytes: int | None = None,
         score_batch: int | None = None,
+        *,
+        prefetch: bool = False,
+        fused_adam: bool = False,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -325,6 +333,11 @@ class Learner:
         #: output at float rounding (on a CPU and on a GPU), so a run that must stay bit-identical
         #: to an earlier one leaves it unset.
         self.score_batch = score_batch
+        #: Operational (not a config field): on a CUDA device, collate, pin and copy the next
+        #: chunk's batch on a side stream while the current chunk computes (micro-batched
+        #: training and the no-gradient scoring passes). Copies only: every value, gradient and
+        #: report is the default path's. Off keeps the copy inline.
+        self.prefetch = prefetch
         if set(networks) != set(ROLES):
             raise LearnerError(f"one network per role is needed: {sorted(ROLES)}")
         if (anchors is None) != (config.ppo.anchor is None):
@@ -364,6 +377,9 @@ class Learner:
                 lr=ppo.learning_rate,
                 betas=(ppo.adam_beta1, ppo.adam_beta2),
                 eps=ppo.adam_eps,
+                # None keeps torch's own choice (foreach on CUDA, the per-tensor loop on a CPU,
+                # both bit-identical to each other); the fused kernel rounds differently.
+                fused=True if fused_adam else None,
             )
 
         # Without shared_trunk: one Adam per role, as ever. With it: ONE Adam over the union of the
@@ -603,6 +619,25 @@ class Learner:
             return store.gather(index)
         return to_device(collate([steps[i].query for i in index]), self.device)
 
+    def _batches(
+        self,
+        steps: Sequence[Step],
+        store: ResidentQueries | None,
+        indexes: Sequence[Sequence[int]],
+    ) -> Iterator[Batch]:
+        """``self._batch(steps, store, index)`` for each ``index``, in order; with ``prefetch``
+        (and no resident store, whose gather is already on the device) the next batch is
+        collated, pinned and copied while the caller computes on the current one."""
+        if store is None and self.prefetch:
+            return prefetched(
+                lambda k: collate([steps[i].query for i in indexes[k]]),
+                len(indexes),
+                lambda host, non_blocking: to_device(host, self.device, non_blocking),
+                self.device,
+                True,
+            )
+        return (self._batch(steps, store, index) for index in indexes)
+
     def _score(
         self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -613,9 +648,12 @@ class Learner:
         log_probs, values = [], []
         network.eval()
         with torch.no_grad():
-            for start in range(0, len(steps), size):
+            starts = range(0, len(steps), size)
+            batches = self._batches(
+                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
+            )
+            for start, batch in zip(starts, batches, strict=True):
                 chunk = steps[start : start + size]
-                batch = self._batch(steps, store, range(start, start + len(chunk)))
                 out = network(batch)
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
                 log_probs.append(policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob)
@@ -668,8 +706,10 @@ class Learner:
         tau = self.config.generation.temperature_ppm
         out: list[torch.Tensor] = []
         with torch.no_grad():
-            for start in range(0, len(steps), size):
-                batch = self._batch(steps, store, range(start, min(start + size, len(steps))))
+            starts = range(0, len(steps), size)
+            for batch in self._batches(
+                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
+            ):
                 logits = temper(network(batch).logits, tau)
                 floor = torch.finfo(logits.dtype).min
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
@@ -796,8 +836,10 @@ class Learner:
         below = total = 0
         network.eval()
         with torch.no_grad():
-            for start in range(0, len(steps), size):
-                batch = self._batch(steps, store, range(start, min(start + size, len(steps))))
+            starts = range(0, len(steps), size)
+            for batch in self._batches(
+                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
+            ):
                 logits = network(batch).logits
                 _, has = uniform_kl(logits, batch.cand_mask, batch.pending, tau)
                 valid.extend(bool(v) for v in has.cpu().tolist())
@@ -931,6 +973,7 @@ class Learner:
         label_index: list[int] | None = None,
         teacher_index: list[int] | None = None,
         shares: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+        batch: Batch | None = None,
     ) -> tuple[torch.Tensor, Any, torch.Tensor | None]:
         """One minibatch of one role: the tensor to backpropagate, the loss terms and, with an
         anchor, the (detached-by-the-caller) mean KL to the anchor.
@@ -949,7 +992,8 @@ class Learner:
         tau = self.config.generation.temperature_ppm
         beta_micro = self.last_anchor_beta_micro if role in self.anchors else None
         beta = 0.0 if beta_micro is None else beta_micro / MICRO
-        batch = self._batch(table.steps, table.resident, index)
+        if batch is None:
+            batch = self._batch(table.steps, table.resident, index)
         aux = self.config.ppo.aux_moves if role == "battle" else None
         out, aux_ce, opp_ce = self._forward(role, table, index, batch)
         chosen = torch.tensor([table.steps[i].chosen for i in index], device=self.device)
@@ -1107,7 +1151,8 @@ class Learner:
         head_totals = {head: sum(found) for head, found in head_counts.items()}
         fields = [torch.zeros(()) for _ in range(6)]
         kl_total: torch.Tensor | None = None
-        for k, chunk in enumerate(chunks):
+        batches = self._batches(table.steps, table.resident, chunks)
+        for k, (chunk, batch) in enumerate(zip(chunks, batches, strict=True)):
             main = len(chunk) / len(index)
             label = len(labels[k] or ()) / len(label_index) if label_index else 1.0
             teacher = len(teachers[k] or ()) / len(teacher_index) if teacher_index else 1.0
@@ -1128,6 +1173,7 @@ class Learner:
                 labels[k],
                 teachers[k],
                 (main, label, teacher, aux_share, uniform_share, *head_shares),
+                batch,
             )
             torch.autograd.backward(backward)
             terms = (

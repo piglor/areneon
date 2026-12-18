@@ -1,4 +1,4 @@
-import fs, { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { loadEngine } from "../src/engine.ts";
-import { TEAMS_DIR, teamFixtureFiles } from "../src/golden.ts";
+
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import {
   PasteDirectorySource,
@@ -28,11 +28,15 @@ import {
   parseInventoryArgs,
   runInventory,
 } from "../src/team-inventory.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
 const FORMAT = "gen9championsvgc2026regmc";
-const fixture = (name: string): string => readFileSync(join(TEAMS_DIR, name), "utf8");
+const fixture = (name: string): string => teamFx.paste(name);
 
 // Everything here is synthetic: the committed fixtures, or a copy of one.
 const scratch = mkdtempSync(join(tmpdir(), "inventory-"));
@@ -150,7 +154,7 @@ describe("real gap records", () => {
   // editing a record in rules/gaps/ shows up here. Advisory name matches only.
   it("flag the fixture teams as pinned", () => {
     const flags = Object.fromEntries(
-      teamFixtureFiles().map((file) => {
+      teamFx.files().map((file) => {
         const team = inventoryTeam(engine, snapshot, FORMAT, file, fixture(file));
         return [file, team.quarantined.map((f) => `${f.kind}:${f.name}=${f.gaps.map((g) => g.gap_id).join("+")}`)];
       }),
@@ -209,7 +213,7 @@ describe("paths", () => {
   });
 
   it("refuses a directory with no private-data ancestor", () => {
-    expect(() => teamFiles(TEAMS_DIR)).toThrow(InventoryError);
+    expect(() => teamFiles(teamFx.dir)).toThrow(InventoryError);
     expect(() => privateDataRoot(join(scratch, "elsewhere"))).toThrow(/outside a private-data/);
     expect(() => privateDataRoot("/")).toThrow(InventoryError);
   });
@@ -253,7 +257,7 @@ describe("PasteDirectorySource", () => {
   });
 
   it("keeps the private-data check: nothing is yielded from outside", async () => {
-    await expect(collect(new PasteDirectorySource(TEAMS_DIR))).rejects.toThrow(/outside a private-data/);
+    await expect(collect(new PasteDirectorySource(teamFx.dir))).rejects.toThrow(/outside a private-data/);
   });
 
   it("names the file, not its content, when it cannot be read", async () => {
@@ -496,7 +500,7 @@ describe("runInventory", () => {
     for (const attempt of [
       () => runInventory({ engine, source: source(), snapshot }, terminalOf("refusing: nope")),
       () => runInventory({ engine, source: source(), snapshot, formatId: "gen9ou" }, terminalOf(null)),
-      () => runInventory({ engine, source: new PasteDirectorySource(TEAMS_DIR), snapshot }, terminalOf(null)),
+      () => runInventory({ engine, source: new PasteDirectorySource(teamFx.dir), snapshot }, terminalOf(null)),
     ]) {
       failures.push(String(await attempt().then(() => "", (e: unknown) => (e as Error).message)));
     }
@@ -641,11 +645,11 @@ print(json.dumps({"status": os.waitstatus_to_exitcode(status), "out": b"".join(c
       expect(status).toBe(1);
       expect(lines(out)).toEqual(["refusing: no controlling terminal to show the detail on"]);
       // The same outcome for a directory that would fail the path check: the terminal decision came first.
-      expect(lines(underPty("no-ctty", ["--teams-dir", TEAMS_DIR]).out)).toEqual(lines(out));
+      expect(lines(underPty("no-ctty", ["--teams-dir", teamFx.dir]).out)).toEqual(lines(out));
     });
 
     it("reaches the path check on a terminal: a directory outside private-data is refused (option or environment)", () => {
-      for (const result of [underPty("ctty", ["--teams-dir", TEAMS_DIR]), underPty("ctty", [], { ARENEON_TEAMS_DIR: TEAMS_DIR })]) {
+      for (const result of [underPty("ctty", ["--teams-dir", teamFx.dir]), underPty("ctty", [], { ARENEON_TEAMS_DIR: teamFx.dir })]) {
         expect(result.status).toBe(1);
         expect(lines(result.out)).toEqual(["refusing a path outside a private-data/ directory"]);
       }

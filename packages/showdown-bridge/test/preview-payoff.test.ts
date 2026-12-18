@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { GOLDEN_DIR, GOLDEN_FORMAT, syntheticTeam, TEAMS_DIR } from "../src/golden.ts";
+import { GOLDEN_DIR, GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import {
   backDraw,
   BACK_DRAW_PURPOSE,
@@ -31,6 +31,10 @@ import { decodeRequest } from "../src/request.ts";
 import { type FeatureConfigs, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
 import { AssumedSetError } from "../src/damage-aware-assumed-set.ts";
 import { config as baselineConfig, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const STREAM = new Uint8Array(32).fill(9);
 let engine: Engine;
@@ -43,7 +47,7 @@ beforeAll(() => {
   REAL = (log.channel.lines.find((line) => line.startsWith("|request|")) as string).slice("|request|".length);
   engine = loadEngine();
   own = syntheticTeam();
-  const base = importPaste(engine, readFileSync(join(TEAMS_DIR, "legal-opponent.txt"), "utf8"));
+  const base = importPaste(engine, teamFx.paste("legal-opponent.txt"));
   const named = base.map((set, i) => ({ ...set, name: ["Alpha", "Bravo", "Chuck", "Delta", "Echo", "Foxtrot"][i] as string }));
   worlds = [base, named];
 });
