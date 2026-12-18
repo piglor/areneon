@@ -180,7 +180,7 @@ SHOWDOWN_COMMIT = os.environ.get("ARENEON_SHOWDOWN_COMMIT")
 HAVE_SEAT = HAVE and None not in (PROBE, NINJASK_COMMIT, SHOWDOWN_COMMIT)
 if HAVE and not HAVE_SEAT and os.environ.get("ARENEON_REQUIRE_NINJASK") == "1":
     raise RuntimeError("ARENEON_REQUIRE_NINJASK=1: the native probe process and both commits")
-LEDGER = REPO / "config" / "backends" / f"{FORMAT}.native-probe.admission.27c735b6-b50684fa.jsonl"
+LEDGER = REPO / "config" / "backends" / f"{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
 BACKEND_COMMIT = "b" * 40
 
 

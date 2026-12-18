@@ -20,7 +20,7 @@ describe("the entities of the recorded damage-aware queries", () => {
   const engine = loadEngine();
   const facts = queryFacts(engine);
   // The committed ledger is the one of the live pin (#1636).
-  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl"), { showdown_commit: engine.commit });
+  const ledger = readAdmissionLines(read("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl"), { showdown_commit: engine.commit });
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {

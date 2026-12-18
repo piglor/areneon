@@ -91,7 +91,7 @@ fn process() -> Option<(ProcessSpec, Blockers)> {
 
 fn ledger_path() -> PathBuf {
     root().join(format!(
-        "config/backends/{FORMAT}.native-probe.admission.27c735b6-b50684fa.jsonl"
+        "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
     ))
 }
 

@@ -497,10 +497,10 @@ jobs:
           ARENEON_NATIVE_SEAT_GAMES="$RUNNER_TEMP/smoke.json" cargo test --locked -p areneon-loop --test damage_aware_native -- --nocapture
           # The committed ledger (suffixed `.27c735b6`) is the one of the live pins (#1636); the ledger of the pins before stays beside it as
           # history and the TypeScript tests assert the live pins refuse it. The admission run verifies it against the pins its header names.
-          ledger=config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl
+          ledger=config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl
           LEDGER_NINJASK=$(head -n 1 "$ledger" | jq -r .header.backend.backend_commit)
           LEDGER_SHOWDOWN=$(head -n 1 "$ledger" | jq -r .header.showdown_commit)
-          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" --mechanics config/mechanics/gen9championsvgc2026regmc.json --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.

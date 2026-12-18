@@ -819,7 +819,7 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         .expect("the mechanics config's ko blockers");
     let ledger = LedgerAdmission::read(
         &root().join(format!(
-            "config/backends/{FORMAT}.native-probe.admission.27c735b6-b50684fa.jsonl"
+            "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
         )),
         &commit,
         &engine,
