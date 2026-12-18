@@ -23,7 +23,6 @@ export function nativeWaveRefusals(input: EligibleInput): string[] {
   if (member(options, "opponent_sheet") !== undefined) why.push(`the opponent_sheet encoder option${tail}`);
   const set = member(member(options, "candidate_features"), "feature_set");
   if (set !== undefined && !NATIVE_FEATURE_SETS.includes(set as string)) why.push("the candidate feature set is not served natively (ADR-032 section 7)");
-  if (member(input.config, "sheet_regimes") !== undefined) why.push(`sheet_regimes${tail}`);
   if (member(member(input.config, "generation"), "search_labels") !== undefined) why.push(`generation.search_labels${tail}`);
   if (input.search === true) why.push(`a search candidate${tail}`);
   if (input.preview_solve === true) why.push(`a Team Preview solver${tail}`);

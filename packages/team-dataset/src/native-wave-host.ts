@@ -134,9 +134,11 @@ export interface WaveBackendOptions {
    * The native engine in natural mode (the composition root builds it): the shadow's source of steps for a record that carries none. The wave's own engine
    * output is not what the shadow compares; the steps come from re-simulating the recorded choices here, checked by channel equality (ADR-032 erratum, proposed).
    */
-  natural?: () => BattleBackend;
+  natural?: (format_id: string) => BattleBackend;
   /** The native engine in forced mode, for a game the shadow check found different (the composition root builds it). */
-  forced: () => BattleBackend;
+  forced: (format_id: string) => BattleBackend;
+  /** A run with `sheet_regimes`: the open-sheet format's id. A plan entry of that format is played as an open entry, and `natural` and `forced` are asked for an engine of the entry's own format (a game of either format is replayed on its own format's export). */
+  open_format?: string;
   /** The G-c and G-d counters this attempt feeds (the samples the host reports, the time the writers hold each record). */
   counters?: WaveCounters;
   /** Test seam: a microsecond clock. */
@@ -179,8 +181,9 @@ export function firstReplayDifference(record: Pick<NativeGameRecord, "channels" 
 
 export function waveBackend(options: WaveBackendOptions): NativeBackend {
   const kept = new Map<string, Kept>();
-  let forcedBackend: Closable | null = null;
-  let naturalBackend: Closable | null = null;
+  const forcedBackends = new Map<string, Closable>();
+  const naturalBackends = new Map<string, Closable>();
+  const formatOf = (entry: Pick<GamePlan, "format_id">): string => entry.format_id ?? options.format_id;
   const clock = options.now_us ?? ((): number => Math.round(performance.now() * 1000));
   const id = (entry: Pick<GamePlan, "game">): string => `game-${entry.game}`;
   const known = (name: string): Kept => {
@@ -201,11 +204,12 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
   const resimulate = async (name: string, game: Kept): Promise<void> => {
     if (game.steps !== undefined) return;
     if (options.natural === undefined) throw new WaveHostError("a record without steps needs the native engine in natural mode to be shadow-checked");
-    naturalBackend ??= options.natural() as Closable;
+    const format = formatOf(game.entry);
+    if (!naturalBackends.has(format)) naturalBackends.set(format, options.natural(format) as Closable);
     const { record } = game;
     const played = await playBackendGame({
       engine: options.engine,
-      backend: naturalBackend,
+      backend: naturalBackends.get(format) as Closable,
       battle_id: name,
       format_id: game.entry.format_id ?? options.format_id,
       seed: game.entry.seed,
@@ -248,7 +252,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         seen.add(game);
         return entry;
       };
-      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns });
+      const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns, ...(options.open_format === undefined ? {} : { open_format: options.open_format }) });
       options.counters?.expectSeats(request.entries.reduce((n, e) => n + (e.seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (e.seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0), 0));
       for await (const raw of options.host.play(request)) {
         const event = parseWaveEvent(raw);
@@ -314,8 +318,9 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     },
     async forced(name): Promise<ForcedOutcome> {
       const trace = await traceOf(name);
-      forcedBackend ??= options.forced() as Closable;
-      const [result] = compareBattles(forcedBackend, [trace]);
+      const format = formatOf(known(name).entry);
+      if (!forcedBackends.has(format)) forcedBackends.set(format, options.forced(format) as Closable);
+      const [result] = compareBattles(forcedBackends.get(format) as Closable, [trace]);
       return result?.difference === null ? "equal" : "differs";
     },
     forget: () => kept.clear(),
@@ -323,10 +328,10 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       try {
         await options.host.close();
       } finally {
-        const open = [forcedBackend, naturalBackend];
-        forcedBackend = null;
-        naturalBackend = null;
-        await Promise.allSettled(open.map((backend) => backend?.closeAndWait?.()));
+        const open = [...forcedBackends.values(), ...naturalBackends.values()];
+        forcedBackends.clear();
+        naturalBackends.clear();
+        await Promise.allSettled(open.map((backend) => backend.closeAndWait?.()));
       }
     },
   };
