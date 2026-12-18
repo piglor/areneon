@@ -1,0 +1,5 @@
+# Test threads of the Rust crates build and hold the observation readers, large fixed-capacity values, and a coverage
+# build enlarges every stack frame: libtest's test threads read this for their stack (default 2 MB). Production
+# threads never rely on it: the worker pool and the build threads set their own stack sizes.
+[env]
+RUST_MIN_STACK = "16777216"

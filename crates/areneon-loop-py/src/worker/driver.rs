@@ -254,6 +254,7 @@ mod tests {
         let pool = Arc::new(
             rayon::ThreadPoolBuilder::new()
                 .num_threads(2)
+                .stack_size(16 << 20)
                 .build()
                 .unwrap(),
         );

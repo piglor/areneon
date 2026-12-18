@@ -721,12 +721,7 @@ impl Setup {
             let text = std::fs::read_to_string(&self.dex_path)
                 .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
             let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
-            let pool = Arc::new(
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(self.threads)
-                    .build()
-                    .map_err(|_| SetupError::Threads)?,
-            );
+            let pool = Arc::new(worker_pool(self.threads).map_err(|_| SetupError::Threads)?);
             let sampling = if self.argmax {
                 SamplingMode::Argmax
             } else {
@@ -755,6 +750,22 @@ impl Setup {
         }
         result
     }
+}
+
+/// The stack of a pool worker: it holds the observation readers while it plays, large fixed-capacity values, so a worker
+/// gets a stack of its own, not the default 2 MB.
+pub const WORKER_STACK: usize = 16 << 20;
+
+/// The rayon pool a host plays on.
+///
+/// # Errors
+///
+/// The pool could not start its threads.
+pub fn worker_pool(threads: usize) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(WORKER_STACK)
+        .build()
 }
 
 /// A parked row as a tuple of words and integers; no candidate text.
