@@ -899,3 +899,4 @@ export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, reply
 export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";
 export { supersededRecords } from "./superseded-records.ts";
 export { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, ACTIVE_REGULATION, ActiveRegulationError, parseActiveRegulation, readActiveRegulation, type ActiveRegulation } from "./active-regulation.ts";
+export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
