@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.learner import trainer
 from areneon_ml.learner.trainer import Learner, LearnerError
 from areneon_ml.model.batch import ResidentQueries
 from areneon_ml.model.network import ROLES
@@ -105,3 +106,34 @@ def test_one_budget_covers_every_store_of_the_update(
     built.clear()
     run(case, None, tmp_path, sum(sizes.values()))
     assert sorted(built) == sorted(sizes.values())
+
+
+@pytest.mark.parametrize("name", ["imitation", "shared-trunk-imitation"])
+@pytest.mark.parametrize("micro", [None, MICRO])
+def test_with_a_store_no_query_is_collated_on_the_host_during_the_update(
+    name: str, micro: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drawn teacher steps are held on the device as the decisions are: the frozen and the
+    after cross-entropy and every minibatch's teacher part are gathered, not collated."""
+    collated: list[int] = []
+    original = trainer.collate
+
+    def spy(queries: Sequence[Any]) -> Any:
+        collated.append(len(queries))
+        return original(queries)
+
+    monkeypatch.setattr(trainer, "collate", spy)
+    run(CASES[name](), micro, tmp_path, BIG)
+    assert collated == []
+    run(CASES[name](), micro, tmp_path, None)
+    assert collated
+
+
+def test_a_table_holds_its_chosen_candidates_and_threat_flags_on_the_device() -> None:
+    case = CASES["anchor-threatened"]()
+    student = Learner(case.config, networks(case.config), CPU, dict(case.anchors or {}))
+    work = case.work if case.work is not None else trajs(case.config)
+    table = student._table("battle", [t for t in work if t.role == "battle"], True)
+    assert torch.equal(table.chosen, torch.tensor([s.chosen for s in table.steps]))
+    assert torch.equal(table.threatened, torch.tensor([bool(s.threatened) for s in table.steps]))
+    assert table.threatened.any()
