@@ -34,7 +34,7 @@ export interface LeagueRunRecord {
    */
   games: number;
   /**
-   * Games played to an end (each wrote two Episodes). played + forfeits = games.
+   * Games played to an end (each wrote two Episodes). played + forfeits + reader_capacity_skips = games.
    */
   played: number;
   /**
@@ -47,6 +47,10 @@ export interface LeagueRunRecord {
    * @minItems 1
    */
   forfeit_causes?: [ForfeitCauseCount, ...ForfeitCauseCount[]];
+  /**
+   * Games the native host skipped because the player-view reader refused a line for want of capacity: no Episode, no result and no training row, neither played nor forfeited. played + forfeits + reader_capacity_skips = games. Absent when no game was skipped, so every other record keeps its bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+   */
+  reader_capacity_skips?: number;
   /**
    * Episodes written: two per played game.
    */

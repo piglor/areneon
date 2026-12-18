@@ -102,6 +102,12 @@ export class WaveCounters {
     this.#seatsExpected += count;
   }
 
+  /** A skipped game's damage-aware seats: no report comes for them, so they are not awaited. */
+  skipSeats(count: number): void {
+    whole("skipped seat reports", count);
+    this.#seatsExpected = Math.max(0, this.#seatsExpected - count);
+  }
+
   /** The damage-aware seats' shadow counts of a `done` line's `seat_reports`, summed over the reports and the attempts; a `done` line with no reports adds nothing. */
   seats(reports: readonly { shadow: Record<string, number> }[] | undefined): void {
     if (reports === undefined) return;
