@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { runInNewContext } from "node:vm";
+import { setFlagsFromString } from "node:v8";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
@@ -86,7 +88,29 @@ const gone = async (m: Made): Promise<void> => {
   await vi.waitFor(() => expect(rings(m)).toEqual([]));
 };
 
+/** A full collection: the flag is set from here (the test process is not started with it), and a macrotask is awaited so no frame still holds what the caller dropped. */
+const collect = async (): Promise<void> => {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  for (let round = 0; round < 3; round++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    gc();
+  }
+};
+
 describe("runRingHost", () => {
+  it("keeps nothing of a finished wave reachable: a long session does not grow the heap with every generation", async () => {
+    const m = made("ok");
+    const played = async (generation: number): Promise<WeakRef<object>[]> => {
+      await m.host.begin({ generation, ...pair(generation) });
+      return (await events(m.host, request(6, generation))).map((event) => new WeakRef(event));
+    };
+    const refs = [...(await played(1)), ...(await played(2))];
+    expect(refs.length).toBeGreaterThan(10);
+    await collect();
+    expect(refs.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
+  });
+
   it("starts one service for the whole run, in control mode with the first pair, and reloads it between the generations", async () => {
     const m = made("ok");
     for (const generation of [1, 2, 3]) {
