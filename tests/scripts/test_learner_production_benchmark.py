@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -506,11 +507,33 @@ def test_a_tf32_configuration_runs_where_the_device_supports_it(
     assert entry["precision"] == "tf32"
 
 
+def same(a: Any, b: Any) -> bool:
+    """Equality that looks into tensors and dataclasses (``==`` on a tensor is not a bool)."""
+    if isinstance(a, torch.Tensor):
+        return isinstance(b, torch.Tensor) and a.shape == b.shape and torch.equal(a, b)
+    if dataclasses.is_dataclass(a) and not isinstance(a, type):
+        return type(a) is type(b) and all(
+            same(getattr(a, f.name), getattr(b, f.name)) for f in dataclasses.fields(a)
+        )
+    if isinstance(a, tuple | list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def test_the_tensor_aware_comparison_tells_equal_from_different() -> None:
+    one, two = torch.ones(3), torch.zeros(3)
+    assert same((one, 1), (one.clone(), 1))
+    assert not same(one, two)
+    assert not same(one, 1)
+    assert not same([one], [one, one])
+    assert not same([one, 2], [one, 3])
+
+
 def test_the_cache_off_teacher_shares_the_stream_but_reads_no_cache(inputs: lp.Inputs) -> None:
     plain = lp.uncached_teacher(inputs.teacher)
     assert len(plain) == len(inputs.teacher)
     assert plain._cache_key is None
-    assert plain.fetch([0, 1]) == inputs.teacher.fetch([0, 1])
+    assert same(plain.fetch([0, 1]), inputs.teacher.fetch([0, 1]))
     assert plain._cache is None
     assert inputs.teacher._cache is not None  # the original still has (and built) its cache
 
@@ -622,3 +645,46 @@ def test_the_parameter_bound_is_not_vacuous_a_perturbed_set_exceeds_it() -> None
     assert lp.parameter_distance(near, start, start)["relative_max"] < 1e-2
     assert lp.parameter_distance(far, start, start)["relative_max"] > 1e-2
     assert lp.parameter_distance(start, start, start)["relative_max"] == 0.0
+
+
+def test_a_failing_case_or_pair_is_a_result_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = lp.measure
+
+    def flaky(**arguments: Any) -> dict[str, Any]:
+        if arguments["micro_batch"] == 64:
+            raise ValueError("a value that must not be recorded")
+        return real(**arguments)
+
+    def broken(**_k: object) -> None:
+        raise ZeroDivisionError("nope")
+
+    monkeypatch.setattr(lp, "measure", flaky)
+    monkeypatch.setattr(lp, "equivalence", broken)
+    record = lp.run_matrix(
+        cases=small_cases(), equivalences=[("64", "128")], work_dir=tmp_path, **MATRIX_ARGS
+    )
+    first, second = record["results"]
+    assert first["status"] == "error"
+    assert first["error_type"] == "ValueError"
+    assert first["case"] == small_cases()[0].name
+    assert first["micro_batch"] == 64
+    assert "must not be recorded" not in json.dumps(record)
+    assert second["status"] == "ok"
+    assert record["equivalence"] == [
+        {"pair": "64,128", "status": "error", "error_type": "ZeroDivisionError"}
+    ]
+
+
+def test_bf16_scoring_passes_run_and_fp32_stays_bit_identical(inputs: lp.Inputs) -> None:
+    cfg = config(inputs)
+    learner = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+    steps = [s for t in inputs.steps if t.role == "battle" for s in t.steps][:8]
+    plain = learner._anchor_scores("battle", steps)
+    with lp.precision_context("bf16", CPU):
+        mixed = learner._anchor_scores("battle", steps)
+    assert len(mixed) == len(plain) == len(steps)
+    assert all(torch.isfinite(m).all() for m in mixed)
+    again = learner._anchor_scores("battle", steps)
+    assert all(torch.equal(a, b) for a, b in zip(plain, again, strict=True))

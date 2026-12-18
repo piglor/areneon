@@ -887,7 +887,8 @@ def run_matrix(  # noqa: PLR0913
                     "status": "skipped_time_budget",
                 }
             else:
-                entry = measure(
+                entry = _guarded(
+                    measure,
                     inputs=inputs,
                     model=model,
                     minibatch=minibatch,
@@ -946,6 +947,23 @@ def run_matrix(  # noqa: PLR0913
     }
 
 
+def _guarded(function: Callable[..., dict[str, Any]], **arguments: Any) -> dict[str, Any]:
+    """``function(**arguments)``, or, if it raises, a result with status ``error`` and the
+    exception's type (never its message), so one bad case never takes down the whole run."""
+    try:
+        return function(**arguments)
+    except Exception as error:
+        return {
+            "model": arguments.get("model"),
+            "micro_batch": arguments.get("micro_batch"),
+            "load_processes": arguments.get("load_processes"),
+            "teacher_cache": arguments.get("teacher_cache"),
+            "precision": arguments.get("precision"),
+            "status": "error",
+            "error_type": type(error).__name__,
+        }
+
+
 def _pair_record(
     pair: tuple[str, str],
     device: torch.device,
@@ -960,6 +978,8 @@ def _pair_record(
         record = {"status": "ok"} | compare(first, second)
     except torch.cuda.OutOfMemoryError:
         record = {"status": "out_of_memory"}
+    except Exception as error:
+        record = {"status": "error", "error_type": type(error).__name__}
     finally:
         gc.collect()
         if device.type == "cuda":
