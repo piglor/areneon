@@ -114,6 +114,7 @@ class Entry:
     teams: tuple[int, int]
     seats: tuple[int, int]
     baseline_seed: int
+    open: bool = False
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,12 @@ def _team(value: Any) -> Team:
 
 
 def _entry(value: Any, held: set[int]) -> Entry:
-    found = _closed("an entry", value, ("game", "seed", "teams", "seats", "baseline_seed"))
+    keys = ["game", "seed", "teams", "seats", "baseline_seed"]
+    if isinstance(value, dict) and "regime" in value:
+        keys.append("regime")  # optional: absent, the entry is what it was before the field
+    found = _closed("an entry", value, keys)
+    if found.get("regime", "open") != "open":
+        raise WaveRequestError("an entry's regime is open (a closed entry names none)")
     seed, baseline = found["seed"], found["baseline_seed"]
     if not (
         _count(found["game"]) and _text(seed) and _count(baseline) and baseline <= MAX_BASELINE_SEED
@@ -199,7 +205,12 @@ def _entry(value: Any, held: set[int]) -> Entry:
             "a seat code is 0 (policy), 1 (actor-rule), 2 (random-legal) or 3 (damage-aware)"
         )
     return Entry(
-        found["game"], seed, (teams["p1"], teams["p2"]), (seats["p1"], seats["p2"]), baseline
+        found["game"],
+        seed,
+        (teams["p1"], teams["p2"]),
+        (seats["p1"], seats["p2"]),
+        baseline,
+        "regime" in found,
     )
 
 
@@ -246,6 +257,8 @@ def parse_request(text: str) -> WaveRequest:
         raise WaveRequestError("the teams are sorted by index and unique")
     held = {t.index for t in teams}
     entries = tuple(_entry(e, held) for e in found["entries"])
+    if any(e.open for e in entries):
+        raise WaveRequestError("the Python wave host plays closed-sheet entries only")
     if len({e.game for e in entries}) != len(entries):
         raise WaveRequestError("the entries name each game once")
     if held != {i for e in entries for i in e.teams}:

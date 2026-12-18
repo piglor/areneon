@@ -34,7 +34,7 @@ export interface McWindowIo {
 const OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window.json" },
   config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: `config/backends/${ACTIVE_FORMAT}.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl` },
-  "probe-ledger": { type: "string", default: `config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-b50684fa.jsonl` },
+  "probe-ledger": { type: "string", default: `config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl` },
   "form-table": { type: "string", default: `fixtures/showdown/${ACTIVE_FORMAT}/form-table.json` },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
   "showdown-root": { type: "string", default: "vendor/pokemon-showdown" }, "run-dir": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },

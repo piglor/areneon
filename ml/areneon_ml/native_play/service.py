@@ -1027,6 +1027,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--stdio-base", type=int, default=WORKER_STDIO_BASE)
     parser.add_argument("--dex", help="the format export (dex.json) every worker reads")
+    parser.add_argument(
+        "--open-dex",
+        help="the open-sheet format's export (dex.json), for the entries that name the open regime",
+    )
     parser.add_argument("--root", help="the root of the engine data (default: the repository)")
     parser.add_argument("--slots", type=int, default=None, help="game slots of each worker")
     parser.add_argument("--regime", choices=["closed", "open"], default=None)
@@ -1048,6 +1052,8 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
     out = ["--root", root, "--encoder-config", str(encoder_config)]
     if args.dex is not None:
         out += ["--dex", args.dex]
+    if args.open_dex is not None:
+        out += ["--open-dex", args.open_dex]
     if args.rows is not None:
         out += ["--rows", str(args.rows)]
     if args.slots is not None:
