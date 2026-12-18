@@ -33,6 +33,7 @@ import {
   timerRulesOf,
 } from "../src/index.ts";
 import { comparable, readFixture, SEATS, withoutRqid } from "./a1-a2-equality.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 // ADR-008 §3-5, ADR-005 gate 3: the real session path through a reconnect. The
 // scripted server pushes the frames a recorded bot received (the committed
@@ -43,7 +44,7 @@ import { comparable, readFixture, SEATS, withoutRqid } from "./a1-a2-equality.ts
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
-const FORMAT_DIR = "gen9championsvgc2026regmc";
+const FORMAT_DIR = ACTIVE_FORMAT;
 const WITH_SENTCHOICE = `${FORMAT_DIR}/bot-vs-bot-3.json`;
 const WITHOUT_SNAPSHOT = `${FORMAT_DIR}/bot-vs-bot-4.json`;
 

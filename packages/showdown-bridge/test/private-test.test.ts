@@ -23,10 +23,11 @@ import { leagueGameStreams } from "../src/league-seed.ts";
 import { type CanaryWorld, expectNoLeak, findLeaks, makeCanaryWorld, observe } from "./support/private-canary.ts";
 import type { BeliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { fakePort } from "./damage-aware-world-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine();
 const ROOT = new URL("../../..", import.meta.url).pathname;
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const SALT_A = "ab".repeat(32);
 const SALT_B = "cd".repeat(32);
 const hex = (c: string): string => c.repeat(64);

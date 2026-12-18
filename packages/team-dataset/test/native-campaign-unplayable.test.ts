@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT } from "@areneon/native-engine-bridge";
-import { loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, traceOf } from "../src/differential-battle.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
@@ -17,7 +17,7 @@ import { poolHash } from "../src/differential-battle.ts";
 import { readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { scripted, UNPLAYABLE_CHOICES, UNPLAYABLE_SEED, UNPLAYABLE_TEAMS } from "./unplayable-case.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const ENGINE_ERROR = "Choices are done immediately after a request";
 const COMMIT = "c".repeat(40);
 const engine = loadEngine();

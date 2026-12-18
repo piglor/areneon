@@ -10,8 +10,9 @@ import { REPLY_MODEL_FORMAT } from "../src/reply-model.ts";
 import { loadSearchConfig, LEAF_FORMAT, readSearchConfig, SearchConfigError, searchConfigHash, searchIdentity, searchIdentityHash, type SearchIdentityInputs } from "../src/search-config.ts";
 import { SEARCH_HP_ROUNDING, SEARCH_PURPOSE, GENERATOR_MATCHED_LABEL } from "../src/world-sampler.ts";
 import { WORLD_BUILDER_FORMAT } from "../src/world-builder.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const FORMAT = "gen9championsvgc2026regmc";
+const FORMAT = ACTIVE_FORMAT;
 const SAMPLES = new URL("../../../fixtures/contracts/v1/search-config/", import.meta.url);
 const sample = (kind: string, name: string): unknown => JSON.parse(readFileSync(new URL(`${kind}/${name}.json`, SAMPLES), "utf8"));
 const names = (kind: string): string[] => ["rerank-1", "uniform-replies-hp-leaf", "slot-cover"].filter(() => kind === "valid");
