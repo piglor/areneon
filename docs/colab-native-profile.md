@@ -33,8 +33,8 @@ does. A commit with no Release is reported as such.
 1. Open `notebooks/native-profile.ipynb` in Colab and pick a GPU runtime with at least 8 vCPUs (an L4 or A100
    high-RAM runtime; a runtime with fewer cores is refused before anything is installed).
 2. Set `COMMIT` in the first cell to the full hash of a commit that has a Release (see above): its scripts and its
-   module are what run. The default is the commit that added the notebook; to test a change, point it at the
-   commit that has the change.
+   module are what run. The default is the commit whose release is `native-module-3521d96be0fc`; to test a
+   change, point it at the commit that has the change (publish its Release first, see above).
 3. Set the variants. A variant is a set of environment variables the arms' processes run with, for example
    `VARIANTS = {"A": {}, "B": {"SOME_FLAG": "1"}}`. A is the reference; A and B both empty measures the noise
    between two identical runs, which is worth doing once to know what a difference has to exceed. Names the harness
