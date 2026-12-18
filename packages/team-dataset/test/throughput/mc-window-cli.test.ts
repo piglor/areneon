@@ -30,10 +30,10 @@ function fakeProc(processes: { pid: number; comm: string; cmd: string[]; state?:
 const PROBE_PATH = join(repo, "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl");
 const PROBE = readFileSync(PROBE_PATH, "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
-const ledgerHeader = { backend: { backend_commit: probeHeader.backend.backend_commit, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
+const ledgerHeader = { backend: { backend_commit: PINNED_NINJASK_COMMIT, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };
 const ledgerLines = `${JSON.stringify({ header: ledgerHeader })}\n`;
 const hash = createHash("sha256").update(jcs({ ...ledgerHeader, entities: [], pairs: [], revoked: [] } as unknown as Json)).digest("hex");
-const BACKEND = { kind: "battle-native", backend_format: 1, backend_commit: probeHeader.backend.backend_commit, admission_hash: hash, routing_format: 2, tier: "full" };
+const BACKEND = { kind: "battle-native", backend_format: 1, backend_commit: PINNED_NINJASK_COMMIT, admission_hash: hash, routing_format: 2, tier: "full" };
 const formLines = `${JSON.stringify({ header: { ...ledgerHeader, admission_hash: hash } })}\n`;
 
 /** The files of a window at the real pins; the checkout says the pins the constants say. */
@@ -46,7 +46,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   mkdirSync(join(dir, "module"));
   mkdirSync(join(dir, "ext"));
   writeFileSync(join(dir, "ext", "areneon_ext.abi3.so"), "");
-  writeFileSync(join(dir, "module", "build.json"), JSON.stringify({ fork_commit: probeHeader.backend.backend_commit, fork_clean: true }));
+  writeFileSync(join(dir, "module", "build.json"), JSON.stringify({ fork_commit: PINNED_NINJASK_COMMIT, fork_clean: true }));
   // the pinned engine's build, and the native probe and its format export
   mkdirSync(join(dir, "showdown", "dist", "sim"), { recursive: true });
   writeFileSync(join(dir, "showdown", "dist", "sim", "index.js"), "");
@@ -93,7 +93,7 @@ function withWorkers(f: ReturnType<typeof files>, over: { build?: object | null;
   mkdirSync(join(f.dir, "bin"), { recursive: true });
   writeFileSync(worker, "#!/bin/sh\n");
   if (over.chmod !== null) chmodSync(worker, over.chmod ?? 0o755);
-  if (over.build !== null) writeFileSync(join(f.dir, "build.json"), JSON.stringify(over.build ?? { fork_commit: probeHeader.backend.backend_commit, worker: "bin/areneon-wave-worker" }));
+  if (over.build !== null) writeFileSync(join(f.dir, "build.json"), JSON.stringify(over.build ?? { fork_commit: PINNED_NINJASK_COMMIT, worker: "bin/areneon-wave-worker" }));
   const planPath = join(f.dir, "plan.json");
   writeFileSync(planPath, JSON.stringify({ ...JSON.parse(readFileSync(join(repo, "config/throughput/mc-window.json"), "utf8")) as object, native_workers: over.workers ?? 6 }));
   return { plan: planPath, worker, env: { ARENEON_NATIVE_AUDIT: "sampled:13", ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "py", "-m", "areneon_ml.native_play.service", "--worker-bin", join(f.dir, "bin", "areneon-wave-worker"), "--run-dir", "r"]) } };
@@ -145,9 +145,8 @@ describe("mc-window preconditions with native workers", () => {
 
 describe("mc-window preconditions", () => {
   it("passes on a coherent window at the repository's pins and prints the journal line", () => {
-    // the toy ledger is at PIN and the probe ledger's commit, which are the repository's pins today
+    // the toy ledgers are at the repository's pins (the committed probe ledger is bound to an earlier fork commit until its campaign is rerun)
     expect(probeHeader.showdown_commit).toBe(PINNED_SHOWDOWN_COMMIT);
-    expect(probeHeader.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
     const f = files();
     const fake = io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" });
     expect(runMcWindowCli(args(f), fake)).toBe(0);
@@ -355,7 +354,7 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     for (const name of ["engine build", "ninjask build", "wave worker record", "GPU"]) expect(fake.lines.some((l) => l.startsWith(`ok   ${name}:`))).toBe(true);
     const journal = JSON.parse(fake.lines.at(-1) as string) as { worker_sha256: string; worker_fork_commit: string };
     expect(journal.worker_sha256).toBe(createHash("sha256").update("#!/bin/sh\n").digest("hex"));
-    expect(journal.worker_fork_commit).toBe(probeHeader.backend.backend_commit);
+    expect(journal.worker_fork_commit).toBe(PINNED_NINJASK_COMMIT);
     expect(fake.lines.find((l) => l.startsWith("ok   wave worker record"))).toContain(journal.worker_sha256.slice(0, 16));
   });
   it("names the engine rule: no build, or a checkout at another commit than the pin", () => {

@@ -5,14 +5,16 @@ import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
 
-// Always runs (no engine, no build): the committed ledger of the native probe is for the live pins (fork b50684fa, Showdown 27c735b6,
-// #1656), built by a 600,000-answer campaign at them. The ledger of the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it
+// Always runs (no engine, no build): the committed ledger of the native probe was built by a 600,000-answer campaign at the fork b50684fa and
+// Showdown 27c735b6 (#1656). The live fork has moved on since (open-sheet channels), so the ledger is history of that fork: the router's reader
+// refuses it at the live fork (`readProbeLedger` checks the fork commit) until a campaign at the live fork is committed beside it. The ledger of the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it
 // unchanged as history, and the readers refuse it: every query routes to the engine, nothing is admitted from it.
 const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl", import.meta.url);
 const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6-b50684fa.json", import.meta.url);
 const HISTORY = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url);
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const HISTORY_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";
+const BUILT_AT_FORK = "b50684fa2cb9e9941bd5107bf05cdb96918be3c8";
 const HISTORY_SHOWDOWN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b";
 
 describe("the committed native-probe ledger", () => {
@@ -20,9 +22,10 @@ describe("the committed native-probe ledger", () => {
   const header = JSON.parse(text.split("\n")[0] as string) as { header: { backend: { backend_commit: string; backend_format: number; kind: string }; showdown_commit?: string } };
   const gitlink = (path: string): string | undefined => /^160000 commit ([0-9a-f]{40})\t/.exec(execFileSync("git", ["ls-tree", "HEAD", path], { cwd: ROOT, encoding: "utf8" }))?.[1];
 
-  it("is for the fork commit and the Showdown pin of the gitlinks", () => {
+  it("is for the fork commit it was built at and the Showdown pin of the gitlink; the fork gitlink has moved on", () => {
     expect(header.header.backend.kind).toBe("native-probe");
-    expect(header.header.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
+    expect(header.header.backend.backend_commit).toBe(BUILT_AT_FORK);
+    expect(BUILT_AT_FORK).not.toBe(PINNED_NINJASK_COMMIT);
     expect(gitlink("vendor/ninjask")).toBe(PINNED_NINJASK_COMMIT);
     expect(gitlink("vendor/pokemon-showdown")).toBe(PINNED_SHOWDOWN_COMMIT);
     expect(header.header.showdown_commit).toBe(PINNED_SHOWDOWN_COMMIT);
@@ -31,7 +34,7 @@ describe("the committed native-probe ledger", () => {
   it("is read at the live Showdown pin, and refused at the one before", () => {
     // `readProbeLedger` (the router's reader, native-probe-route.ts) reads through `readAdmissionLines` for the engine's pin first.
     const ledger = readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT });
-    expect(ledger.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
+    expect(ledger.backend.backend_commit).toBe(BUILT_AT_FORK);
     expect(() => readAdmissionLines(text, { showdown_commit: HISTORY_SHOWDOWN })).toThrow("another pinned engine");
   });
 
