@@ -129,14 +129,15 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   let reloading = false;
   let stopping = false;
   let failWave: ((error: RunHostError) => void) | undefined;
-  const failures: { promise: Promise<never>; reject: (error: RunHostError) => void } = (() => {
-    let reject: (error: RunHostError) => void = () => undefined;
-    const promise = new Promise<never>((_resolve, rej) => {
-      reject = rej;
+  // What waits on a failure of the run: each call that races its work against it adds itself here and leaves when it is done. A promise that never settles and
+  // is raced again and again keeps every race (and what the race resolved to) alive for the life of the process, so nothing here is shared across calls.
+  const watchers = new Set<(error: RunHostError) => void>();
+  /** `work`, or the run's failure when that comes first. Every caller checks `usable()` just before and registers in the same turn, so no failure falls between. */
+  const unlessFailed = <T>(work: Promise<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      watchers.add(reject);
+      work.then(resolve, reject).finally(() => watchers.delete(reject));
     });
-    promise.catch(() => undefined);
-    return { promise, reject };
-  })();
 
   const remove = (done: Live): void => {
     rmSync(done.directory, { recursive: true, force: true });
@@ -160,7 +161,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const fail = (error: RunHostError): RunHostError => {
     if (broken === undefined && !closed) {
       broken = error;
-      failures.reject(error);
+      for (const watcher of [...watchers]) watcher(error);
       failWave?.(error);
       void dispose();
     }
@@ -248,7 +249,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   };
 
   const reloadReply = async (done: Live, generation: number): Promise<ServedDigests> => {
-    const line = await Promise.race([done.control.next(), failures.promise]);
+    const line = await unlessFailed(done.control.next());
     if (line === null) throw new RunHostError("service_died", withTail("the inference service ended before it answered the reload"));
     let reply: unknown;
     try {
@@ -286,7 +287,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             (running.child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).write(`${JSON.stringify(share)}\n`);
             return readShare(running.workers[index] as Lines, share);
           });
-          return await Promise.race([Promise.all(readers), aborted, failures.promise]);
+          return await Promise.race([unlessFailed(Promise.all(readers)), aborted]);
         } catch (error) {
           const typed = error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message);
           // A worker's stderr is the service's: what it said before dying is in the tail, once the service has had a moment to end.
