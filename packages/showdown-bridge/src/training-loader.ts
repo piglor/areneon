@@ -24,6 +24,7 @@ import { jcs, jcsFast, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
+import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
 import { type ChunkLimits, ChunkedFileWriter, checkStringLength } from "./chunked-file.ts";
 import { enumerateCandidates, EnumerationError } from "./choices.ts";
@@ -234,8 +235,8 @@ export interface TrainingInput {
   /**
    * The formats the run's games may have (ADR-027 5a, only a run with `sheet_regimes`: the closed format and the open one): the loader
    * reads each game's regime from its Episode's own version manifest and refuses an Episode of any other format. With `sheet`, the
-   * block is recomputed by the run's closed source, so an open-format Episode, whose block comes from the engine-sheet source that
-   * is not built yet, is refused rather than given a closed-source block. Absent: no format check (a single-format run).
+   * block is recomputed by the regime of each Episode's format: the belief's block for a closed-format game, the engine sheet with
+   * `brought_ppm` from the belief for an open-format one (ADR-027 section 3). Absent: no format check (a single-format run, every game closed).
    */
   formats?: readonly string[];
 }
@@ -286,7 +287,7 @@ export function trainingExample(
 }
 
 /** The Episode's TrainingExamples, one per decision (only those of `only`'s request numbers when given: the label stream, #1290). */
-export async function examplesOf(episode: Episode, hash: string, features: TrainingInput["features"], sheet: TrainingInput["sheet"], only?: ReadonlySet<number>, known?: readonly Observation[]): Promise<TrainingExample[]> {
+export async function examplesOf(episode: Episode, hash: string, features: TrainingInput["features"], sheet: TrainingInput["sheet"], only?: ReadonlySet<number>, known?: readonly Observation[], regime: SheetRegime = "closed"): Promise<TrainingExample[]> {
   // Contract (#1686): each example is the reader's own, not a copy: it holds the observation, candidate_features and opponent_sheet it was built from
   // (shared, read-only; the stream only prints them) and the examples are for printing or reading, never for editing.
   // `known` are the observations `readTrainingObserved` built while checking this very Episode: the same bytes, built once (#1192).
@@ -297,7 +298,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
   const rows = given?.length === episode.decisions.length ? given : undefined;
   const givenSheets = sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
   const sheets = givenSheets?.length === episode.decisions.length ? givenSheets : undefined;
-  const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id });
+  const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id }, regime);
   return episode.decisions.flatMap(({ choice }, i) => {
     const observation = observations[i] as TrainingExample["observation"];
     if (only !== undefined && !only.has(observation.identity.request_seq)) return [];
@@ -319,14 +320,15 @@ function sheetOf(builder: ReturnType<typeof createSheetBuilder>, observation: Tr
   return block as NonNullable<TrainingExample["opponent_sheet"]>;
 }
 
-/** A mixed-format run's Episode (ADR-027 5a): its manifest's format is one of the run's, and an open-format game has no closed-source block to recompute. */
-function checkRegime(episode: Episode, hash: string, formats: readonly string[] | undefined, sheet: TrainingInput["sheet"]): void {
-  if (formats === undefined) return;
+/**
+ * A mixed-format run's Episode (ADR-027 5a): its manifest's format is one of the run's. Returns the Episode's sheet regime, the
+ * one its block is recomputed under (`closed` for a run without `formats`, whose games are all of the one closed format).
+ */
+function checkRegime(episode: Episode, hash: string, formats: readonly string[] | undefined): SheetRegime {
+  if (formats === undefined) return "closed";
   const { showdown_commit, format_id } = episode.provenance.manifest;
   if (!formats.includes(format_id)) throw new TrainingLoaderError(`Episode ${hash} was played in ${format_id}, which is none of the run's formats`);
-  if (sheet !== undefined && sheetRegimeOf(showdown_commit, format_id) === "open") {
-    throw new TrainingLoaderError(`Episode ${hash} is an open-format game: its opponent sheet block comes from the engine-sheet source, which is not built yet`);
-  }
+  return sheetRegimeOf(showdown_commit, format_id);
 }
 
 /** The recomputed rows of every decision of an Episode, in decision order: what the stream carries, computed on their own (#1185). */
@@ -536,9 +538,9 @@ export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_poli
 export async function spoolExamples(verified: { episode: Episode; observations: readonly Observation[] | undefined }, hash: string, setup: TrainSetup, limits: ChunkLimits, path: string): Promise<void> {
   const { episode, observations } = verified;
   checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id);
-  checkRegime(episode, hash, setup.formats, setup.sheet);
+  const regime = checkRegime(episode, hash, setup.formats);
   const lines: string[] = [];
-  for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations)) {
+  for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations, regime)) {
     const line = `${jcsFast(example as unknown as Json)}\n`;
     checkStringLength(line, limits, "a stream line");
     lines.push(line);
@@ -643,8 +645,8 @@ export async function streamTraining(
       }
       continue;
     }
-    checkRegime(episode, hash, formats, sheet);
-    for (const example of await examplesOf(episode, hash, features, sheet, undefined, observed)) {
+    const regime = checkRegime(episode, hash, formats);
+    for (const example of await examplesOf(episode, hash, features, sheet, undefined, observed, regime)) {
       const line = `${jcsFast(example as unknown as Json)}\n`;
       checkStringLength(line, limits, "a stream line");
       digest.update(line, "utf8");

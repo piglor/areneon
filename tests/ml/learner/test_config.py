@@ -240,3 +240,32 @@ def test_the_population_samples_are_read_and_hash_apart(name: str) -> None:
     assert config.population is True
     assert config.hash != read_run_config(raw()).hash
     assert config.raw["population"]["members"] in (1, 4)
+
+
+def mixed(source: str, option: bool) -> dict[str, Any]:
+    body = raw()
+    body["sheet_regimes"] = {
+        "open_format": "gen9championsvgc2026regmcbo3",
+        "closed_share_ppm": 500000,
+        "open_only_generations": 1,
+        "closed_sheet_source": source,
+    }
+    if option:
+        body["model"]["encoder"]["options"] = {
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "c" * 64}
+        }
+    return body
+
+
+def test_the_belief_is_the_closed_sheet_source_with_the_option_that_names_it() -> None:
+    config = read_run_config(mixed("belief", True))
+    assert config.sheet_regimes is not None
+    assert config.sheet_regimes.closed_sheet_source == "belief"
+
+
+def test_the_belief_needs_the_option_and_the_option_needs_the_belief() -> None:
+    with pytest.raises(RunConfigError, match="names the belief source"):
+        read_run_config(mixed("belief", False))
+    with pytest.raises(RunConfigError, match="unless closed_sheet_source is belief"):
+        read_run_config(mixed("revealed-only/1", True))
+    assert read_run_config(mixed("revealed-only/1", False)).sheet_regimes is not None
