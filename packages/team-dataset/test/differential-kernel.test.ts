@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines, type Backend, freshSeed, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
-import { abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA } from "../src/differential-mechanics.ts";
 import { freshBattle, importsKernel, interactionSweep, kernelSpecs, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
@@ -123,7 +123,7 @@ describe("2. negative controls", () => {
 });
 
 describe("3. the ledger", () => {
-  const datasetDir = fileURLToPath(new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url));
+  const datasetDir = `${teamFixtures("gen9championsvgc2026regmc").datasetDir("fixtures-v1")}/`;
   it("a small fresh corpus, drawn by the kernel version's own seed, builds a ledger that admits nothing below the minimum size", async () => {
     const dataset = readDataset(datasetDir, loadFixtureInputs(engine, "gen9championsvgc2026regmc", datasetDir));
     const pool = datasetPoolDetail(engine, { format_id: "gen9championsvgc2026regmc", team_dataset: { path: datasetDir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
